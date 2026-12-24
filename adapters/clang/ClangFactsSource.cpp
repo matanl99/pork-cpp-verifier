@@ -50,6 +50,7 @@ using namespace clang;
 using namespace clang::tooling;
 
 namespace pork {
+bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
 // STN-62: rounds of loan summaries over units (collect()): a chain of calls
@@ -1147,6 +1148,22 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.reasons = dep.all(*fd);
       if (!f.reasons.empty()) f.local = f.reasons.front();
       f.declHashes = dep.declHashes();
+    }
+    // Closed regions have no externally visible pointer parameters,
+    // aliases or results. The region proof checks every operation and
+    // hands the ordinary dependency pass all direct calls.
+    if (loans_.localOwners && !f.trusted && !f.local) {
+      std::vector<const FunctionDecl*> direct;
+      if (closedRegion(*fd, direct)) {
+        for (const auto* target : direct) {
+          const auto name = target->getQualifiedNameAsString();
+          f.callees.emplace(usrOf(*target), Callee{name, name});
+        }
+        f.flow.emplace().unsupported = "closed ownership region";
+        if (translate_) f.c = std::unexpected(std::string(kModelLimit) + "closed ownership region");
+        facts_.emplace(usr, std::move(f));
+        return true;
+      }
     }
     // STN-179, STN-180: what the method does with *this is the loan model's.
     const auto* selfMethod = dyn_cast<CXXMethodDecl>(fd);

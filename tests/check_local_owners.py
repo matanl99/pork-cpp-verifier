@@ -127,3 +127,8 @@ check("metadata.cpp", {"moved": "stone", "assigned": "stone",
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
 check("array_move.cpp", {"array_move": "stone", "after_move": "not-stone: loans: passes 'a.data_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
+bad_region = "not-stone: local variable"
+check("chains.cpp", {"many": bad_region})
+check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",
+                     "lost_tail": bad_region, "duplicate": bad_region, "alias": bad_region, "late": bad_region},
+      "--local-owners")

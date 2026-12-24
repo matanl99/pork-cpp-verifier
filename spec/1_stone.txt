@@ -5607,3 +5607,13 @@ On failure at k, destroy that prefix in reverse order and release storage.
 Successful completion publishes one array owner. The destructor must
 be nonthrowing and checked even if no element completes. Stored loans
 are excluded. Bronze declines unsupported local ownership effects.
+
+Exclusive chains [test: local_owner_chain_model]
+With --local-owners a closed noncopyable class may own a private root
+and trivial nested nodes with a successor and an int. Prepending creates
+a fresh node containing the old root and the argument before publication.
+A guarded removal saves the head, publishes its successor and deletes the
+detached head. The destructor repeats removal while the root is present.
+A client has one automatic object and only direct calls with literal
+arguments. Every member must satisfy the grammar. No node pointer or
+loan crosses a boundary. Allocation and call dependencies still apply.

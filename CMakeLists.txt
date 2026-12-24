@@ -95,6 +95,7 @@ add_library(pork_clang STATIC
   adapters/clang/LocalOwner.cpp
   adapters/clang/ResetOwner.cpp
   adapters/clang/ArrayOwner.cpp
+  adapters/clang/ClosedRegion.cpp
   adapters/clang/CheckerCalls.cpp
   adapters/clang/CheckerSharing.cpp
   adapters/clang/CheckerIterators.cpp

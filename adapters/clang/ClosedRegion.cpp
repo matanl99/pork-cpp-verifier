@@ -1,0 +1,205 @@
+// Closed region proofs. No address or loan may cross an operation boundary.
+#include "OwningField.hpp"
+
+using namespace clang;
+
+namespace pork {
+namespace {
+using Calls = std::vector<const FunctionDecl*>;
+
+const ValueDecl* name(const Expr* e) {
+  const auto* r = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  return r ? r->getDecl() : nullptr;
+}
+
+const VarDecl* local(const Stmt* s) {
+  const auto* d = dyn_cast<DeclStmt>(s);
+  const auto* v = d && d->isSingleDecl() ? dyn_cast<VarDecl>(d->getSingleDecl()) : nullptr;
+  return v && v->hasLocalStorage() && !v->hasAttrs() && v->hasInit() &&
+                 !v->getType().isVolatileQualified() ? v : nullptr;
+}
+
+bool field(const Expr* e, const FieldDecl* f, const ValueDecl* base = nullptr) {
+  const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (!m || m->getMemberDecl() != f) return false;
+  return base ? name(m->getBase()) == base : isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
+}
+
+const Expr* store(const Stmt* s, const FieldDecl* f, const ValueDecl* base = nullptr) {
+  const auto* b = dyn_cast<BinaryOperator>(s);
+  return b && b->getOpcode() == BO_Assign && field(b->getLHS(), f, base)
+             ? b->getRHS()->IgnoreParenImpCasts() : nullptr;
+}
+
+bool pointerTo(QualType t, const CXXRecordDecl* rd) {
+  return t->isPointerType() && !t.hasQualifiers() && !t->getPointeeType().hasQualifiers() &&
+         t->getPointeeType()->getAsCXXRecordDecl() == rd;
+}
+
+bool null(const Expr* e) {
+  return e && isa<CXXNullPtrLiteralExpr>(e->IgnoreParenImpCasts());
+}
+
+const CompoundStmt* guarded(const Stmt* s, const FieldDecl* root) {
+  const auto* test = dyn_cast<IfStmt>(s);
+  if (!test || test->isConstexpr() || test->isConsteval() || test->getInit() ||
+      test->getConditionVariable() || test->getElse() || !field(test->getCond(), root)) return nullptr;
+  return dyn_cast<CompoundStmt>(test->getThen());
+}
+
+bool allocation(const CXXNewExpr* n, Calls& calls) {
+  if (!n || n->isArray() || n->getNumPlacementArgs() ||
+      !owning_detail::globalAllocation(n->getOperatorNew())) return false;
+  calls.push_back(n->getOperatorNew());
+  if (const auto* d = n->getOperatorDelete()) {
+    if (!owning_detail::globalAllocation(d)) return false;
+    calls.push_back(d);
+  }
+  return true;
+}
+
+bool release(const CXXDeleteExpr* d, Calls& calls) {
+  if (!d || d->isArrayForm() || !owning_detail::globalAllocation(d->getOperatorDelete())) return false;
+  calls.push_back(d->getOperatorDelete());
+  return true;
+}
+
+bool selfCall(const Stmt* s, const CXXMethodDecl* target, Calls& calls) {
+  const auto* c = dyn_cast<CXXMemberCallExpr>(s);
+  if (!c || !target || c->getMethodDecl() != target || c->getNumArgs() ||
+      !isa<CXXThisExpr>(c->getImplicitObjectArgument()->IgnoreParenImpCasts())) return false;
+  calls.push_back(target);
+  return true;
+}
+
+struct Chain {
+  const FieldDecl* head = nullptr;
+  const FieldDecl* next = nullptr;
+  const CXXRecordDecl* node = nullptr;
+  const CXXMethodDecl* pop = nullptr;
+
+  bool layout(const CXXRecordDecl& rd) {
+    for (const auto* f : rd.fields()) {
+      if (head || f->getAccess() != AS_private || f->isMutable() || !null(f->getInClassInitializer())) return false;
+      head = f;
+    }
+    for (const Decl* d : rd.decls()) {
+      if (isa<AccessSpecDecl, FieldDecl, CXXMethodDecl>(d)) continue;
+      const auto* r = dyn_cast<CXXRecordDecl>(d);
+      if (!r) return false;
+      if (r->isInjectedClassName()) continue;
+      if (node || r->getAccess() != AS_private || !r->isCompleteDefinition()) return false;
+      node = r;
+    }
+    if (!head || !node || !pointerTo(head->getType(), node) || !node->isAggregate() ||
+        node->isUnion() || node->getNumBases() || !node->isTrivial() || !node->friends().empty() ||
+        std::distance(node->field_begin(), node->field_end()) != 2) return false;
+    for (const Decl* d : node->decls()) {
+      if (isa<FieldDecl>(d) || d->isImplicit()) continue;
+      return false;
+    }
+    auto it = node->field_begin();
+    next = *it++;
+    const auto* value = *it;
+    return pointerTo(next->getType(), node) && !next->isMutable() && !value->isBitField() &&
+           !value->isMutable() && node->getASTContext().hasSameType(value->getType(), node->getASTContext().IntTy);
+  }
+
+  // Publication is the final store. If new throws the old region is unchanged.
+  bool push(const Stmt* s, const ParmVarDecl* arg, Calls& calls) const {
+    const auto* n = dyn_cast_or_null<CXXNewExpr>(store(s, head));
+    if (!allocation(n, calls) || !pointerTo(n->getType(), node)) return false;
+    const auto* list = dyn_cast_or_null<InitListExpr>(n->getInitializer());
+    return list && list->getNumInits() == 2 && field(list->getInit(0), head) && name(list->getInit(1)) == arg;
+  }
+
+  // Open the region, detach its tail and discharge the old head.
+  bool detach(const CompoundStmt* block, Calls& calls) const {
+    if (!block || block->size() != 3) return false;
+    const auto* old = local(block->body_front());
+    const auto* tail = store(block->body_begin()[1], head);
+    const auto* d = dyn_cast<CXXDeleteExpr>(block->body_back());
+    return old && pointerTo(old->getType(), node) && field(old->getInit(), head) &&
+           tail && field(tail, next, old) && release(d, calls) && name(d->getArgument()) == old;
+  }
+
+  bool method(const CXXMethodDecl* m, const CompoundStmt* body, Calls& calls) const {
+    if (body->size() != 1) return false;
+    const auto* s = body->body_front();
+    if (isa<CXXDestructorDecl>(m)) {
+      const auto* w = dyn_cast<WhileStmt>(s);
+      return w && !w->getConditionVariable() && field(w->getCond(), head) &&
+             selfCall(w->getBody(), pop, calls);
+    }
+    if (m == pop) return detach(guarded(s, head), calls);
+    return m->getNumParams() == 1 && m->getASTContext().hasSameType(m->getParamDecl(0)->getType(),
+        m->getASTContext().IntTy) && push(s, m->getParamDecl(0), calls);
+  }
+};
+
+bool region(const CXXRecordDecl& rd, const CXXMethodDecl* current, Calls& calls) {
+  if (!rd.isCompleteDefinition() || rd.isUnion() || rd.isPolymorphic() || rd.getNumBases() ||
+      rd.isDependentContext() || rd.isLocalClass() || !rd.friends().empty() ||
+      isa<ClassTemplateSpecializationDecl>(rd)) return false;
+  Chain shape;
+  if (!shape.layout(rd)) return false;
+  for (const auto* m : rd.methods())
+    if (!m->isDeleted() && !isa<CXXConstructorDecl, CXXDestructorDecl>(m) && !m->getNumParams())
+      shape.pop = m;
+  bool init = false, finish = false, copy = false, assign = false;
+  for (const auto* m : rd.methods()) {
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    if (m->isDeleted()) {
+      copy |= ctor && ctor->isCopyConstructor();
+      assign |= m->isCopyAssignmentOperator();
+      continue;
+    }
+    const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
+    if (!body || !m->doesThisDeclarationHaveABody() || m->isStatic() || m->isVariadic() || m->isImplicit() || m->isTemplated() ||
+        m->isConst() || m->isVolatile() || m->hasAttrs()) return false;
+    for (const auto* p : m->parameters())
+      if (p->hasDefaultArg() || p->hasAttrs()) return false;
+    if (ctor) {
+      if (ctor->getNumParams() || !body->body_empty()) return false;
+      for (const auto* i : ctor->inits())
+        if (!i->isInClassMemberInitializer()) return false;
+      init = true;
+    } else {
+      Calls direct;
+      if (!m->getReturnType()->isVoidType() || !shape.method(m, body, direct)) return false;
+      if (m == current) calls = std::move(direct);
+      finish |= isa<CXXDestructorDecl>(m);
+    }
+  }
+  return init && finish && copy && assign;
+}
+}  // namespace
+
+// This grammar is closed over an entire class and clients with one local
+// object. Its only observable effects are the recorded direct calls.
+bool closedRegion(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls) {
+  if (fd.isTemplated() || fd.isVariadic()) return false;
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&fd))
+    return !m->getParent()->field_empty() && region(*m->getParent(), m, calls);
+  if (!fd.getReturnType()->isVoidType() || fd.getNumParams() || fd.hasAttrs()) return false;
+  const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (!block || block->body_empty()) return false;
+  const auto* v = local(block->body_front());
+  if (!v || v->getType().hasQualifiers() || !v->getType()->isRecordType()) return false;
+  const auto* ctor = dyn_cast<CXXConstructExpr>(v->getInit());
+  if (!ctor || ctor->getNumArgs() || !ctor->getConstructor()->isDefaultConstructor()) return false;
+  const auto* rd = ctor->getConstructor()->getParent();
+  if (!region(*rd, nullptr, calls)) return false;
+  calls.push_back(ctor->getConstructor());
+  calls.push_back(rd->getDestructor());
+  for (auto it = block->body_begin() + 1; it != block->body_end(); ++it) {
+    const auto* c = dyn_cast<CXXMemberCallExpr>(*it);
+    if (!c || !c->getMethodDecl() || c->getMethodDecl()->getParent() != rd ||
+        isa<CXXDestructorDecl>(c->getMethodDecl()) || name(c->getImplicitObjectArgument()) != v) return false;
+    for (const auto* arg : c->arguments())
+      if (!isa<IntegerLiteral>(arg->IgnoreParens())) return false;
+    calls.push_back(c->getMethodDecl());
+  }
+  return true;
+}
+}  // namespace pork
