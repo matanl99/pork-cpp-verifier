@@ -139,6 +139,12 @@ Changes since 0.15.0.
 
 ### Silver
 
+- **128-bit integers.** `__int128` and `unsigned __int128` are
+  translated, with the assumption `target supports __int128` in the
+  verdict. Constants, conversion checks, shift distances and indexes keep
+  the high bits, a conversion to or from a floating type is checked at
+  the limits of the 128-bit type, and Gold and Diamond compare the result
+  as one integer (SLV-2, SLV-9, SLV-11).
 - **`std::signbit` and `std::copysign`.** Silver has exact models of both
   for `float` and `double`, on the bits, so the sign of a zero and of a
   NaN is kept and a postcondition can say it:

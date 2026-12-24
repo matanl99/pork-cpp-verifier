@@ -220,6 +220,14 @@ using I = __int128;
 constexpr U top = U(1) << 127;
 constexpr I low = -I(top - 1) - 1;
 I minval() { PORK_POST(I r, r == low); return low; }
+constexpr U float_max = ~U(0) << 104;
+float fits(U x) { PORK_PRE(x == float_max); return static_cast<float>(x); }
+float high(U x) { PORK_PRE(x == float_max + 1); return static_cast<float>(x); }
+float any(U x) { return x; }
+I from_double() { return static_cast<I>(-0x1p127); }
+I from_float() { return static_cast<I>(-0x1p127f); }
+I too_low() { return static_cast<I>(-0x1.0000000000001p127); }
+I too_high() { return static_cast<I>(0x1p127); }
 unsigned long long mul_high(unsigned long long a, unsigned long long b) {
   return static_cast<unsigned long long>((U(a) * b) >> 64);
 }
@@ -238,7 +246,7 @@ int no_wide_type() { return 0; }
 """})
     if "no_wide_type" not in rows:
         assert "assuming target supports __int128" in text, text
-        for name in ("mul_high", "wide_sum"):
+        for name in ("mul_high", "wide_sum", "fits", "from_double", "from_float"):
             assert rows[name]["level"] == "silver", text
         for name in ("minval", "exact"):
             assert rows[name]["return_uniqueness"] == "at-most-one", text
@@ -247,6 +255,8 @@ int no_wide_type() { return 0; }
         assert rows["same"]["level"] == "diamond", text
         assert rows["different"]["diamond"]["status"] == "different", text
         assert "arithmetic overflow on signed +" in text, text
-        for name in ("overflow", "narrow", "shift"):
+        assert "floating-point conversion overflow" in text, text
+        assert "float-to-integer conversion out of range" in text, text
+        for name in ("overflow", "narrow", "shift", "high", "any", "too_low", "too_high"):
             assert rows[name]["level"] == "stone", text
         assert "integer conversion out of range" in text and "shift distance out of range" in text, text

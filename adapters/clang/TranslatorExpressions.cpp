@@ -651,6 +651,15 @@ Text Translator::castExpr(const CastExpr& c) {
       }
       [[fallthrough]];
     case CK_IntegralToFloating:
+      if (c.getCastKind() == CK_IntegralToFloating && c.getType()->isSpecificBuiltinType(BuiltinType::Float) &&
+          sub->getType()->isUnsignedIntegerOrEnumerationType() && ctx_.getIntWidth(sub->getType()) == 128) {
+        TRY(f, cType(sub->getType()));
+        TRY(x, expr(sub));
+        // FLT_MAX is (2^24 - 1) * 2^104. Check before rounding to float.
+        return checkedConversion(f, "float", x, "pork_cv <= ((unsigned __int128)0xffffff << 104)",
+                                 "floating-point conversion overflow");
+      }
+      [[fallthrough]];
     case CK_IntegralToBoolean:
     case CK_FloatingToBoolean: {
       TRY(t, cType(c.getType()));
@@ -1023,7 +1032,11 @@ Text Translator::floatToInt(QualType from, QualType to, const std::string& x) {
   unsigned bits = ctx_.getIntWidth(to);
   auto pow2 = [](unsigned n) { return llvm::toString(llvm::APInt::getOneBitSet(n + 1, n), 10, false); };
   std::string cond;
-  if (to->isSignedIntegerOrEnumerationType())
+  // At -2^127 the next smaller floating-point value is already out of
+  // range. Subtracting one would round back to the valid lower endpoint.
+  if (bits == 128 && to->isSignedIntegerOrEnumerationType())
+    cond = "pork_cv >= -0x1p127 && pork_cv < 0x1p127";
+  else if (to->isSignedIntegerOrEnumerationType())
     cond = "(long double)pork_cv > -" + pow2(bits - 1) + ".0L - 1.0L && (long double)pork_cv < " + pow2(bits - 1) + ".0L";
   else
     cond = "(long double)pork_cv > -1.0L && (long double)pork_cv < " + pow2(bits) + ".0L";
