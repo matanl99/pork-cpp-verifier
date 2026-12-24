@@ -72,3 +72,10 @@ expect(moves, "secondSource", "not-stone: loans", "b.b")
 expect(moves, "firstEmpty", "not-stone: loans", "a.a")
 expect(moves, "samePair Cross::operator=", "not-stone")
 expect(run(source=data.parents[1] / "corpus/160_owner_move.cpp"), "self_direct", "not-stone")
+
+# A Stone verdict alone can hide a non-empty source requirement.
+presence = run(source=data.parents[1] / "corpus" / "925_owner_presence.cpp")
+expect(presence, "sum sum_of_empty guarded_local move_empty_if assign_empty_if", "stone")
+moves = [line for line in presence.splitlines()
+         if (": Owner::Owner: " in line or ": Owner::operator=: " in line) and "std::exchange" in line]
+assert len(moves) == 2 and all(": stone:" in line and "requires non-empty" not in line for line in moves), moves

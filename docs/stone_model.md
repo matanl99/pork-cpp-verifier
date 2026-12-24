@@ -33,6 +33,25 @@ Stone checks each method body against this invariant under
 [STN-106](../spec/1_stone.txt). The same check applies when producing
 library receipts or analyzing a Shield delivery.
 
+### Reading and moving a value
+
+Design a custom owner as a value container. Return a copy from a reader
+and write through a method such as `set(int)`. A pointer from `get()` or
+a reference from `operator*()` could outlive the allocation after a reset
+or destruction. Adopting a raw pointer in a constructor or `reset` could
+give two objects ownership of the same allocation. Stone also requires
+a checked consumer for a released allocation.
+
+A non-virtual `operator bool() const` whose only statement is
+`return p != nullptr;` lets callers write `if (u)` or `u ? *u : 0`.
+The test establishes presence for that field alone. Clearing the owner
+invalidates the result of the test.
+
+A single-field owner can move an empty value with
+`std::exchange(o.p, nullptr)`. The destination inherits the source's
+previous state. Check for presence before reading a possibly empty
+destination or a moved-from object.
+
 ### Replacing a value
 
 Suppose `p` is an owning `int*` field. The following method allocates

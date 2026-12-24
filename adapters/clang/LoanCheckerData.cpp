@@ -480,6 +480,27 @@ std::vector<Place> LoanChecker::testedPlaces(const Expr* e, const State& s) {
   return {};
 }
 
+// A conversion is a presence test only when its whole body returns the
+// built-in comparison of this owner's field with nullptr. An arbitrary
+// operator bool can report a different field or have unrelated semantics.
+static const FieldDecl* testedOwnerField(const CXXMemberCallExpr& call, OwningFields& owners) {
+  const auto* method = dyn_cast_or_null<CXXConversionDecl>(call.getMethodDecl());
+  if (!method || !method->isConst() || method->isVirtual() ||
+      !method->getConversionType()->isBooleanType()) return nullptr;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(method->getBody());
+  if (!body || body->size() != 1) return nullptr;
+  const auto* ret = dyn_cast<ReturnStmt>(body->body_front());
+  if (!ret || !ret->getRetValue()) return nullptr;
+  const auto* cmp = dyn_cast<BinaryOperator>(ret->getRetValue()->IgnoreParens());
+  if (!cmp || cmp->getOpcode() != BO_NE) return nullptr;
+  const Expr* member = cmp->getLHS()->IgnoreParenImpCasts();
+  const Expr* other = cmp->getRHS()->IgnoreParenImpCasts();
+  if (isa<CXXNullPtrLiteralExpr>(member)) std::swap(member, other);
+  if (!isa<CXXNullPtrLiteralExpr>(other)) return nullptr;
+  const auto* f = owners.owningMember(member);
+  return f && f->getParent() == method->getParent() && owning_detail::isThisField(member, *f) ? f : nullptr;
+}
+
 void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
   c = c->IgnoreParens();
   if (const auto* rw = dyn_cast<CXXRewrittenBinaryOperator>(c)) return refineWith(e, rw->getSemanticForm(), truth);
@@ -500,6 +521,18 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
       return refineWith(e, b->getRHS(), false);
     }
   }
+  if (const auto* call = dyn_cast<CXXMemberCallExpr>(c->IgnoreParenImpCasts()))
+    if (const auto* field = testedOwnerField(*call, types_.owningFields())) {
+      auto places = trackedPlaces(call->getImplicitObjectArgument(), e);
+      // A test through one of several aliases cannot refine all of them.
+      if (places.size() == 1 && strong(places.front())) {
+        Place& p = places.front();
+        p.path.push_back(field);
+        if (truth) setFull(p, e);
+        else testedEmpty(p, e);
+      }
+      return;
+    }
   if (auto t = emptinessTest(c)) {
     bool nonEmpty = truth == t->positive;
     for (const Place& p : trackedPlaces(t->e, e)) {
@@ -1543,7 +1576,15 @@ void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
   Place t = tempPlace(c);
   clearUnder(t, s);
   if (from.size() != 1 || maybeEmpty(from.front(), s)) return setEmpty(t, s);
-  if (!s.full.contains(from.front())) recordRequire(from.front(), false);
+  if (!s.full.contains(from.front())) {
+    // The caller of a pure owner move transfers the actual slot state.
+    // The exchange itself never dereferences a possibly empty source.
+    const auto* m = dyn_cast<CXXMethodDecl>(&fd_);
+    if (slotTransfer(m, types_.owningFields()) && owning_detail::literalExchange(c) &&
+        types_.owningFields().sanctioned(c->getArg(0)->IgnoreParenImpCasts()))
+      return setEmpty(t, s);
+    recordRequire(from.front(), false);
+  }
   setFull(t, s);
 }
 

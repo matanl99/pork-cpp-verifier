@@ -33,7 +33,7 @@ class Box {
   Box(const Box&) = delete;
   Box& operator=(const Box&) = delete;
   // rules: STN-106
-  // expect: stone: assuming std::exchange; requires non-empty 'o.r_'
+  // expect: stone: assuming std::exchange
   Box(Box&& o) noexcept : r_(std::exchange(o.r_, nullptr)) {}
   // rules: STN-106
   // expect: stone: requires non-empty 'this->r_'

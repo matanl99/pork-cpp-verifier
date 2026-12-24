@@ -2350,6 +2350,13 @@ parameter, "non-empty" for a std::unique_ptr and an owning field, STN-106).
 Callers in the analysed sources are checked against it; the verdict tells
 callers outside them what it assumes.
 
+For an owning field under STN-106, a non-virtual const conversion to
+bool consisting solely of a return of the built-in comparison
+`p != nullptr` or `nullptr != p` tests that field of the receiver.
+For a uniquely identified receiver the true branch establishes that p
+is non-empty. This applies to both an if statement and a conditional
+expression. No other field gains that guarantee.
+
 STN-90  Moving std::unique_ptr
 A `std::unique_ptr` is empty after it has been moved from
 ([unique.ptr.single.ctor], [unique.ptr.single.asgn]: u.get() == nullptr),
@@ -2386,6 +2393,11 @@ holds)`). The choice is made for the function as a whole: either no such
 move requires anything, or each of them does.
 
 STN-108  Moving a class with owning fields
+For a single owning field, a direct move construction or guarded move
+assignment that transfers the field with `std::exchange(o.f, nullptr)`
+shall not require a non-empty source solely for that exchange. The
+destination receives the previous state of the source on transfer.
+
 Where every field of a class C is an owning field (STN-106) and C has no
 bases, a path x of type C shall be treated as a `std::unique_ptr` in
 STN-90: `std::move(x)` is allowed for any path, x may be used afterwards,
