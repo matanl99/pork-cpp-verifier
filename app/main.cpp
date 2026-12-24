@@ -568,6 +568,10 @@ int writeReasons(int rc, const std::string& json) {
   }
   return rc;
 }
+llvm::cl::opt<unsigned> rangeBoundNodesOpt(
+    "range-bound-nodes",
+    llvm::cl::desc("Nodes the STN-191 range check walks per bound before it rejects the range (a test hook)"),
+    llvm::cl::init(4096), llvm::cl::Hidden, llvm::cl::cat(category));
 llvm::cl::opt<bool> flowOracleOpt(
     "flow-oracle",
     llvm::cl::desc("Try to refute --flow with two runs per output part (needs --flow --silver; a test oracle)"),
@@ -851,6 +855,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   if (goldOpt) silverOpt = true;
   pork::positionIntervals = positionIntervalsOpt;
+  pork::rangeBoundNodes = rangeBoundNodesOpt;
+  if (rangeBoundNodesOpt.getNumOccurrences() > 0 && !receiptOut.empty()) {
+    llvm::errs() << "pork: --range-bound-nodes cannot be combined with receipt output\n";
+    return pork::analysisFailed;
+  }
   if (positionIntervalsOpt && !receiptOut.empty()) {
     llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
     return pork::analysisFailed;

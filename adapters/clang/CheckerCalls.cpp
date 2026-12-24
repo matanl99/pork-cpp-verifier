@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "PositionMode.hpp"
 #include "DeclaredEffect.hpp"
 #include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
@@ -1532,13 +1533,12 @@ class BoundWalk {
   Bound of(const Expr* e) {
     Bound b;
     walk(e, b);
-    b.exhausted = nodes_ > kMaxNodes;
+    b.exhausted = nodes_ > rangeBoundNodes;
     return b;
   }
 
  private:
   static constexpr std::size_t kMaxPositions = 64;
-  static constexpr std::size_t kMaxNodes = 4096;
 
   static void add(Bound& b, const array_positions::Position& p) {
     if (b.positions.size() >= kMaxPositions) return;
@@ -1562,7 +1562,7 @@ class BoundWalk {
   }
 
   void walk(const Expr* e, Bound& out) {
-    if (++nodes_ > kMaxNodes) return;
+    if (++nodes_ > rangeBoundNodes) return;
     e = e->IgnoreParenImpCasts();
     // `const int* e = std::end(a); ... std::find(e, b, x)` (STN-191): the
     // initialiser's positions, computed once however often it is reached.
