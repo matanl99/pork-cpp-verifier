@@ -3513,3 +3513,13 @@ negative for x > 0. An underflow is no error. Nothing more is assumed of
 the value, and nothing of the result when an argument is not finite. The
 unit test checks the contract against libm (SLV-69), with pairs at the
 bound on the overflow.
+
+SLV-195  Contracts for std::lround and std::llround  [test: MathContracts.Lround]
+contracts/std.c shall give std::lround and std::llround exact contracts
+for float, double and int: the nearest whole number, halfway away from
+zero. A NaN, an infinity and a value that rounds outside the result type
+have an unspecified result (C 7.12.9.7), so the precondition is that the
+rounded value fits (`precondition of 'std::lround': the rounded value fits
+in long`). The unit test compares the contracts with libm for every input
+(SLV-69) and checks that the precondition holds exactly where the value
+fits.

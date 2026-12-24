@@ -301,6 +301,29 @@ double std__round__double(double x) {
   return r;
 }
 
+// --- lround, llround (exact) ------------------------------------------------
+// The nearest whole number, halfway away from zero, as an integer. A NaN,
+// an infinity and a value that rounds outside the type have an unspecified
+// result ([c.math], C 7.12.9.7): a precondition. x - trunc(x) is exact.
+
+#define PORK_LROUND(R, NAME, FN, T, HALF, FITS)                                        \
+  R FN(T x) {                                                                          \
+    __CPROVER_assert(x >= -0x1p63 && x < 0x1p63,                                       \
+                     "precondition of '" NAME "': the rounded value fits in " FITS);   \
+    if (!(x >= -0x1p63 && x < 0x1p63)) return (R)nondet_long();                        \
+    R t = (R)x;                                                                        \
+    T rest = x - (T)t;                                                                 \
+    return rest >= HALF ? t + 1 : rest <= -HALF ? t - 1 : t;                           \
+  }
+
+PORK_LROUND(long, "std::lround", std__lround__float, float, 0.5f, "long")
+PORK_LROUND(long, "std::lround", std__lround__double, double, 0.5, "long")
+PORK_LROUND(long long, "std::llround", std__llround__float, float, 0.5f, "long long")
+PORK_LROUND(long long, "std::llround", std__llround__double, double, 0.5, "long long")
+// A whole number is converted to double ([cmath.syn]) and is its own value.
+long std__lround__int(int x) { return x; }
+long long std__llround__int(int x) { return x; }
+
 // --- isfinite, isnan, isinf (exakta) -------------------------------------------
 
 _Bool std__isfinite__float(float x) { return PORK_FINITE_F(x); }

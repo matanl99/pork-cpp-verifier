@@ -11,6 +11,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   a complete proof can win. It is saved with the standalone proofs, apart
   from the answers of the CBMC solvers. The default Silver run does not use it.
 
+- `std::lround` and `std::llround` have Silver contracts, exact ones: the
+  value is known, so `table[std::lround(x)]` is proved from the range of
+  `x`. A value that rounds outside `long` (or a NaN) is a finding,
+  `precondition of 'std::lround': the rounded value fits in long`.
+
 - `std::pow` has a Silver contract. A function that called it was `not
   silver (not supported): no contract for 'std::pow'`. A NaN result, a
   pole and an overflow are findings (`precondition of 'std::pow': ...`);

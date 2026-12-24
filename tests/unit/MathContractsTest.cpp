@@ -236,6 +236,38 @@ TEST(MathContracts, PowPreconditions) {
   EXPECT_TRUE(preconditionHolds);
 }
 
+// Exact: the value of libm wherever the precondition holds, and the
+// precondition holds exactly where the rounded value fits.
+template <typename T, typename R, typename Contract, typename Libm>
+void checkLround(Contract contract, Libm libm) {
+  std::vector<T> xs = finiteInputs<T>();
+  for (T x : {T(0x1p62), T(-0x1p62), T(0x1p63), T(-0x1p63), std::nextafter(T(0x1p63), T(0)),
+              std::nextafter(T(-0x1p63), T(0)), std::nextafter(T(-0x1p63), T(-0x1p64)), T(0x1p64),
+              std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity(),
+              std::numeric_limits<T>::quiet_NaN()})
+    xs.push_back(x);
+  int checked = 0;
+  for (T x : xs) {
+    preconditionHolds = true;
+    R r = contract(x);
+    bool fits = x >= T(-0x1p63) && x < T(0x1p63);
+    ASSERT_EQ(preconditionHolds, fits) << x;
+    if (!fits) continue;
+    ++checked;
+    ASSERT_EQ(r, libm(x)) << x;
+  }
+  EXPECT_GT(checked, 100000);
+}
+
+TEST(MathContracts, Lround) {
+  checkLround<float, long>(std__lround__float, [](float x) { return std::lround(x); });
+  checkLround<double, long>(std__lround__double, [](double x) { return std::lround(x); });
+  checkLround<float, long long>(std__llround__float, [](float x) { return std::llround(x); });
+  checkLround<double, long long>(std__llround__double, [](double x) { return std::llround(x); });
+  EXPECT_EQ(std__lround__int(-7), -7);
+  EXPECT_EQ(std__llround__int(7), 7);
+}
+
 // Exakta kontrakt: samma svar som libm för alla indata, också NaN och ±∞.
 template <typename T>
 std::vector<T> allInputs() {
