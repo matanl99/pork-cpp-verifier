@@ -91,3 +91,8 @@ public:
   ~SharedTail() { while (head) pop_front(); }
 };
 void duplicate() { SharedTail a; a.push_front(1); }
+void parameter(int) { Chain a; a.push_front(1); }
+constexpr int chain_value = 1;
+void variable_argument() { Chain a; a.push_front(chain_value); }
+void two_roots() { Chain a; Chain b; }
+int result() { Chain a; a.push_front(1); return 0; }

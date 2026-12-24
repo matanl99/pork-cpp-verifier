@@ -134,6 +134,8 @@ check("array_move.cpp", {"repeat_constructor": "not-stone: loans: passes 'a.data
 bad_region = "not-stone: local variable"
 check("chains.cpp", {"many": bad_region})
 check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",
+                     "parameter": bad_region, "variable_argument": bad_region,
+                     "two_roots": bad_region, "result": bad_region,
                      "lost_tail": bad_region, "duplicate": bad_region, "alias": bad_region, "late": bad_region},
       "--local-owners")
 check("drain.cpp", {"repeated_clear": "stone", "interrupted": bad_region, "expired_link": bad_region},

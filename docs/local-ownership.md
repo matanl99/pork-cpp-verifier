@@ -158,3 +158,21 @@ General cross edges, unbounded alias sets, shared ownership, external
 iterators, callbacks during rewiring and deletion through borrowed edges
 stay outside the grammar. The model tests exercise a decision criterion
 for concrete snapshots. They do not enable new verdicts.
+
+### Client boundary for exclusive chains
+
+A parameterless void function such as
+`void one() { Chain a; a.push_front(1); a.pop_front(); }` is accepted.
+The first statement constructs the only root. Each subsequent statement
+calls a checked method on that root with integer literals, if any.
+The examples in chains.cpp isolate a parameter, a named constant,
+two roots and an integer return. Each falls outside the current proof.
+
+Possible extensions require separate checks.
+
+- For scalar arguments, prove initialization and safe evaluation before
+  mutation, including any calls or exceptional exits.
+- For multiple roots, track disjoint ownership and the destruction order
+  at every exit. Reject transfers until both roots can be updated together.
+- For returns, check the expression before cleanup, prove that no loan
+  escapes and verify cleanup on every returning path.
