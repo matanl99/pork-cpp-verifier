@@ -1,5 +1,6 @@
 // Closed induction variables and interval proofs for STN-187 and STN-191.
 #include "ArrayPositions.hpp"
+#include "Dataflow.hpp"
 #include "MainArgs.hpp"
 
 #include <clang/Analysis/CFG.h>
@@ -160,10 +161,6 @@ bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& o
   options.setAlwaysAdd(Stmt::ArraySubscriptExprClass);
   auto graph = CFG::buildCFG(&fd, const_cast<CompoundStmt*>(&body), &uses.ctx, options);
   if (!graph) return false;
-  std::map<const CFGBlock*, Bounds> entry;
-  // The state on each edge, for a block that branches on the value of an
-  // || or && whose operands were evaluated in blocks before it.
-  std::map<std::pair<const CFGBlock*, const CFGBlock*>, Bounds> edges;
   // The value of `c` (an || or &&) on the edge from `p`: known when p ends
   // with the short-circuit test of c or of an operand on its left with the
   // same operator (true for ||, false for &&), and the edge is the one that
@@ -182,74 +179,69 @@ bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& o
     if (skip != &to) return std::nullopt;
     return orOp;
   };
-  std::vector<const CFGBlock*> todo{&graph->getEntry()};
-  entry.emplace(todo.front(), Bounds{});
-  while (!todo.empty()) {
-    const auto* block = todo.back();
-    todo.pop_back();
-    const auto* test = block->getTerminatorStmt();
-    // A branch on an || or && computed before: each arm gets the states of
-    // the edges on which the value may be what the arm needs.
-    std::optional<Bounds> armState[2];
-    const auto* logical = block->succ_size() == 2 && block->getLastCondition() != nullptr
-                              ? dyn_cast<BinaryOperator>(block->getLastCondition()->IgnoreParenImpCasts())
-                              : nullptr;
+  using States = dataflow::Forward<Bounds>;
+  // For a block that branches on an || or && computed before: each arm
+  // gets the states of the edges on which the value may be what the arm
+  // needs (the edges into the block, read once per visit).
+  const BinaryOperator* logical = nullptr;
+  std::optional<Bounds> armState[2];
+  auto atBlock = [&](const CFGBlock& block, const States& states) {
+    armState[0].reset();
+    armState[1].reset();
+    logical = block.succ_size() == 2 && block.getLastCondition() != nullptr
+                  ? dyn_cast<BinaryOperator>(block.getLastCondition()->IgnoreParenImpCasts())
+                  : nullptr;
     if (logical != nullptr && !logical->isLogicalOp()) logical = nullptr;
-    if (logical != nullptr)
-      for (const auto& pred : block->preds()) {
-        const CFGBlock* p = pred.getReachableBlock();
-        auto e = p != nullptr ? edges.find({p, block}) : edges.end();
-        if (e == edges.end()) continue;
-        std::optional<bool> value = shortCircuit(*p, *block, *logical);
-        for (int k = 0; k < 2; ++k)
-          if (!value || *value == (k == 0)) {
-            if (!armState[k]) armState[k] = e->second;
-            else armState[k]->merge(e->second);
-          }
-      }
-    unsigned arm = 0;
-    for (const auto& successor : block->succs()) {
-      bool yes = arm++ == 0;
-      const auto* next = successor.getReachableBlock();
-      if (!next) continue;
-      if (logical != nullptr && !armState[yes ? 0 : 1]) continue;  // no path gives that value
-      Bounds state = logical != nullptr ? *armState[yes ? 0 : 1] : entry.at(block);
-      if (const Expr* c = block->succ_size() == 2 ? block->getLastCondition() : nullptr) {
-        // `!` swaps the edges.
-        bool holds = yes;
-        for (c = c->IgnoreParenImpCasts();;) {
-          const auto* u = dyn_cast<UnaryOperator>(c);
-          if (u == nullptr || u->getOpcode() != UO_LNot) break;
-          holds = !holds;
-          c = u->getSubExpr()->IgnoreParenImpCasts();
+    if (logical == nullptr) return;
+    for (const auto& pred : block.preds()) {
+      const CFGBlock* p = pred.getReachableBlock();
+      auto e = p != nullptr ? states.edges.find({p, &block}) : states.edges.end();
+      if (e == states.edges.end()) continue;
+      std::optional<bool> value = shortCircuit(*p, block, *logical);
+      for (int k = 0; k < 2; ++k)
+        if (!value || *value == (k == 0)) {
+          if (!armState[k]) armState[k] = e->second;
+          else armState[k]->merge(e->second);
         }
-        if (auto g = uses.guards.find(c); g != uses.guards.end()) {
-          auto [op, n] = g->second;
-          if (!holds) op = BinaryOperator::negateComparisonOp(op);
-          // argc op n holds on this edge.
-          if (op == BO_GE || op == BO_EQ) state.least = std::max(state.least, n);
-          if (op == BO_GT) state.least = std::max(state.least, n + 1);
-          // argc != n with argc >= n known: argc >= n + 1.
-          if (op == BO_NE && state.least == n) state.least = n + 1;
-        }
-      }
-      if (const auto* f = dyn_cast_or_null<ForStmt>(test); f && uses.loops.contains(f)) {
-        auto* v = uses.loops.at(f);
-        state.indices.erase(v);
-        // A unit step from i < argc cannot overflow int, even at INT_MAX.
-        if (cast<BinaryOperator>(f->getCond())->getOpcode() == BO_NE &&
-            *number(v->getInit(), uses.ctx) > state.least) return false;
-        if (yes) state.indices.insert(v);
-      }
-      // Queue next again when its entry or this edge changed: a branch on
-      // an || or && reads the edges one by one.
-      auto [e, freshEdge] = edges.try_emplace({block, next}, state);
-      bool edgeChanged = freshEdge || e->second.merge(state);
-      auto [it, fresh] = entry.try_emplace(next, state);
-      bool entryChanged = fresh || it->second.merge(state);
-      if (entryChanged || edgeChanged) todo.push_back(next);
     }
-  }
+  };
+  auto atEdge = [&](const CFGBlock& block, unsigned arm, const CFGBlock&, const States& states, Bounds& state) {
+    bool yes = arm == 0;
+    if (logical != nullptr && !armState[yes ? 0 : 1]) return dataflow::Step::skip;  // no path gives that value
+    state = logical != nullptr ? *armState[yes ? 0 : 1] : states.entry.at(&block);
+    if (const Expr* c = block.succ_size() == 2 ? block.getLastCondition() : nullptr) {
+      // `!` swaps the edges.
+      bool holds = yes;
+      for (c = c->IgnoreParenImpCasts();;) {
+        const auto* u = dyn_cast<UnaryOperator>(c);
+        if (u == nullptr || u->getOpcode() != UO_LNot) break;
+        holds = !holds;
+        c = u->getSubExpr()->IgnoreParenImpCasts();
+      }
+      if (auto g = uses.guards.find(c); g != uses.guards.end()) {
+        auto [op, n] = g->second;
+        if (!holds) op = BinaryOperator::negateComparisonOp(op);
+        // argc op n holds on this edge.
+        if (op == BO_GE || op == BO_EQ) state.least = std::max(state.least, n);
+        if (op == BO_GT) state.least = std::max(state.least, n + 1);
+        // argc != n with argc >= n known: argc >= n + 1.
+        if (op == BO_NE && state.least == n) state.least = n + 1;
+      }
+    }
+    if (const auto* f = dyn_cast_or_null<ForStmt>(block.getTerminatorStmt()); f && uses.loops.contains(f)) {
+      auto* v = uses.loops.at(f);
+      state.indices.erase(v);
+      // A unit step from i < argc cannot overflow int, even at INT_MAX.
+      if (cast<BinaryOperator>(f->getCond())->getOpcode() == BO_NE &&
+          *number(v->getInit(), uses.ctx) > state.least)
+        return dataflow::Step::abort;
+      if (yes) state.indices.insert(v);
+    }
+    return dataflow::Step::take;
+  };
+  std::optional<States> flow = dataflow::forward(*graph, Bounds{}, atBlock, atEdge);
+  if (!flow) return false;
+  const auto& entry = flow->entry;
   for (const auto& [block, state] : entry)
     for (auto element : *block) {
       auto stmt = element.getAs<CFGStmt>();
