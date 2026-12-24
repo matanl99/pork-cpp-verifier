@@ -938,7 +938,7 @@ class Translator {
   static bool quietArgument(const Expr* x);
   std::string unrollHint(std::uint64_t trips) const;
   std::optional<std::uint64_t> constantTrips(const ForStmt& f) const;
-  std::optional<std::uint64_t> fixedTrips(const ForStmt& f) const;
+  std::optional<std::uint64_t> fixedTrips(const ForStmt& f, bool* atMost = nullptr) const;
 
   // SLV-125: a loop proven by induction over the contract of its step:
   //   for (std::size_t k = K0; k + M <= data.size(); k += M)     (or k < data.size())
@@ -1137,7 +1137,7 @@ class Translator {
     std::string check;
   };
   LoopCounter loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips = std::nullopt,
-                          SourceLocation loc = {}, bool container = false);
+                          SourceLocation loc = {}, bool container = false, bool atMost = false);
   static std::string loopBody(const std::string& body);
   Text positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at);
   Text rangeFor(const CXXForRangeStmt& rf, const std::string& at);

@@ -424,7 +424,7 @@ bool Translator::iteratorCondition(const Stmt* s) {
 // unwinding to --unwind. The check stays, so a loop that needs more is a
 // finding of the model, never a proof.
 Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips,
-                        SourceLocation loc, bool container) {
+                        SourceLocation loc, bool container, bool atMost) {
   std::string n = "pork_ln" + std::to_string(++loops_);
   unsigned k = options_.unwind;
   std::uint64_t body = doLoop ? k : (k == 0 ? 0 : k - 1);
@@ -443,7 +443,8 @@ Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLo
       msg = loopBoundFailure(static_cast<unsigned>(*trips));
       marker = std::string(kRoundsMarker) + std::to_string(*trips + 1) + " */\n";
       unsigned line = loc.isValid() ? sm_.getPresumedLineNumber(sm_.getExpansionLoc(loc)) : 0;
-      out_.assumptions.insert("loop at line " + std::to_string(line) + ": " + std::to_string(*trips) + " iterations");
+      out_.assumptions.insert("loop at line " + std::to_string(line) + ": " + (atMost ? "at most " : "") +
+                              std::to_string(*trips) + " iterations");
     } else {
       msg = std::string(kLoopBoundFailure) + std::to_string(options_.unwind) +
             " iterations (raise --unwind or --max-array-unwind)";

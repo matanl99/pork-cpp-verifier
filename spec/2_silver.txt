@@ -1188,6 +1188,12 @@ and `for (I i = c0; i < c1; ++i)` (also `i++`, `<=`, `!=`) with integer
 constants, c1 also `a.size()` of a std::array, K = c1 - c0 (+ 1 for `<=`),
 where the body only reads i (no write, no address, no reference, no capture
 by reference; `return i;`, which in C++23 moves i implicitly, is a read).
+When such a comparison of i with a constant is one conjunct of an && chain
+(`for (unsigned i = 0; i < 10000 && i < stop; ++i)`), and the other
+conjuncts only read i, K (the smallest such count) is an upper bound: the
+loop may stop earlier, never later. The counter's limit is K as above, and
+the derived count reads `loop at line L: at most K iterations`. A constant
+in a || chain bounds nothing.
 Exceeding the counter is the finding "loop may need more than K iterations
 (raise --unwind)". The count is derived from the code and checked by the
 counter, so it is no assumption: the verdict does not list it, and

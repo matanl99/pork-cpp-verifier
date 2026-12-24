@@ -725,8 +725,10 @@ Text Translator::stmt(const Stmt* s) {
       inc = x;
     }
     TRY(b, branch(f->getBody()));
-    std::optional<std::uint64_t> trips = fixedTrips(*f);
-    LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(), f->getCond() != nullptr && iteratorCondition(f->getCond()));
+    bool atMost = false;
+    std::optional<std::uint64_t> trips = fixedTrips(*f, &atMost);
+    LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(),
+                                f->getCond() != nullptr && iteratorCondition(f->getCond()), atMost);
     std::string hint = constantTrips(*f) ? unrollHint(*constantTrips(*f)) : std::string();
     return "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
   }
@@ -1021,13 +1023,15 @@ std::optional<std::uint64_t> Translator::constantTrips(const ForStmt& f) const {
   return static_cast<std::uint64_t>(n);
 }
 
-// SLV-81: `for (I i = c0; i < c1; ++i)` (också i++, <=, !=) med
-// heltalskonstanter, där c1 också får vara `a.size()` av en std::array
-// (översatt exakt, N ur typen), och kroppen bara läser i (ingen
-// skrivning, ingen adress, ingen referens). Antalet varv K = c1 - c0
-// (+ 1 för <=). Ett fel här ger ett onödigt fynd, aldrig ett bevis:
-// räknaren står kvar.
-std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f) const {
+// SLV-81: `for (I i = c0; i < c1; ++i)` (also i++, <=, !=) with integer
+// constants, c1 also `a.size()` of a std::array (translated exactly, N from
+// the type), where the body only reads i (no write, no address, no
+// reference). The count is K = c1 - c0 (+ 1 for <=). When `i < c1` is one
+// conjunct of an && chain (`i < 10000 && i < stop`), K is an upper bound
+// (*atMost becomes true) and the other conjuncts may only read i. A wrong K
+// gives a needless finding, never a proof: the counter stays.
+std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMost) const {
+  if (atMost != nullptr) *atMost = false;
   const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
   if (ds == nullptr || !ds->isSingleDecl()) return std::nullopt;
   const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl());
@@ -1035,24 +1039,45 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f) const {
     return std::nullopt;
   auto from = v->getInit()->getIntegerConstantExpr(ctx_);
   if (!from) return std::nullopt;
-  const auto* cond =
-      dyn_cast_or_null<BinaryOperator>(f.getCond() != nullptr ? f.getCond()->IgnoreParenImpCasts() : nullptr);
-  if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE && cond->getOpcode() != BO_NE))
-    return std::nullopt;
-  const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
-  if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
-  std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
-  if (!to) return std::nullopt;
   const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
   if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
   const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
   if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
-  Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
-  Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
-  Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
-  if (n <= 0 || n > 1'000'000'000) return std::nullopt;
   if (!onlyRead(*v, f.getBody())) return std::nullopt;
-  return static_cast<std::uint64_t>(n);
+  // The count that one comparison `v < c1` (or <=, !=) gives.
+  auto count = [&](const Expr* e) -> std::optional<std::uint64_t> {
+    const auto* cond = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+    if (cond == nullptr || (cond->getOpcode() != BO_LT && cond->getOpcode() != BO_LE && cond->getOpcode() != BO_NE))
+      return std::nullopt;
+    const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
+    if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
+    std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
+    if (!to) return std::nullopt;
+    Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
+    Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
+    Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
+    if (n <= 0 || n > 1'000'000'000) return std::nullopt;
+    return static_cast<std::uint64_t>(n);
+  };
+  if (f.getCond() == nullptr) return std::nullopt;
+  if (std::optional<std::uint64_t> n = count(f.getCond())) return n;
+  // `a && b && ...`: the smallest count among the conjuncts that have one;
+  // every conjunct only reads v.
+  std::vector<const Expr*> parts{f.getCond()};
+  std::optional<std::uint64_t> best;
+  while (!parts.empty()) {
+    const Expr* e = parts.back()->IgnoreParenImpCasts();
+    parts.pop_back();
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd) {
+      parts.push_back(b->getLHS());
+      parts.push_back(b->getRHS());
+      continue;
+    }
+    if (!onlyRead(*v, e)) return std::nullopt;
+    if (std::optional<std::uint64_t> n = count(e); n && (!best || *n < *best)) best = n;
+  }
+  if (best && atMost != nullptr) *atMost = true;
+  return best;
 }
 
 // Without implicit nodes, temporaries, copies and conversions between spans.

@@ -100,6 +100,7 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   EXPECT_EQ(assumptionKind("const char* parameter a C string of size <= 16"), AssumptionKind::bound);
   EXPECT_EQ(assumptionKind("std::span size <= PTRDIFF_MAX / element size"), AssumptionKind::derived);
   EXPECT_EQ(assumptionKind("loop at line 128: 64 iterations"), AssumptionKind::derived);
+  EXPECT_EQ(assumptionKind("loop at line 5: at most 1000 iterations"), AssumptionKind::derived);
   EXPECT_EQ(assumptionKind("something new and odd"), AssumptionKind::unknown);
   EXPECT_EQ(pork::kindName(AssumptionKind::bound), "bound");
 }

@@ -113,3 +113,41 @@ int overflow70(const std::array<int, 70>& a) {
   for (const int x : a) s += x;
   return s;
 }
+
+// A constant bound that is one conjunct of the condition is an upper bound
+// on the count: the loop may stop earlier, never later.
+// rules: SLV-81
+// expect: silver
+int stop_early(unsigned stop) {
+  int n = 0;
+  for (unsigned i = 0; i < 70 && i < stop; ++i) n = static_cast<int>(i) + 1;
+  return n;
+}
+
+// The bound counts as many rounds as can run: a value reached only after the
+// last round is still checked.
+// rules: SLV-81
+// expect: stone: not silver: division by zero
+int stop_early_last(unsigned stop) {
+  int n = 0;
+  for (unsigned i = 0; i < 70 && i < stop; ++i) n = static_cast<int>(i) + 1;
+  return 100 / (n - 70);
+}
+
+// With || the constant does not bound the loop.
+// rules: SLV-81
+// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+int or_bound(unsigned stop) {
+  int n = 0;
+  for (unsigned i = 0; i < 70 || i < stop; ++i) n = 1;
+  return n;
+}
+
+// Above --max-array-unwind the finding says what to raise.
+// rules: SLV-81
+// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind or --max-array-unwind)
+int stop_early_over_cap(unsigned stop) {
+  int n = 0;
+  for (unsigned i = 0; i < 2000 && i < stop; ++i) n = 1;
+  return n;
+}
