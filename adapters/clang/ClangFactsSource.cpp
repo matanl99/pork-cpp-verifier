@@ -1673,11 +1673,15 @@ class HiddenCode : public PPCallbacks {
     unsigned begin = sm_.getFileOffset(group.at);
     auto first = buf.find('\n', begin);
     auto last = buf.rfind('#', sm_.getFileOffset(loc));
-    bool uncertain = first == llvm::StringRef::npos || last == llvm::StringRef::npos || first >= last ||
-                     buf.slice(first + 1, last).contains('#');
+    bool uncertain = first == llvm::StringRef::npos || last == llvm::StringRef::npos || first >= last;
+    // Directives inside the block: only macro definitions and nested
+    // conditionals, whose macros the build view checks (BlockMacros).
+    bool directives = !uncertain && buf.slice(first + 1, last).contains('#');
+    if (directives && !onlyMacroDirectives(buf.slice(first + 1, last))) uncertain = true;
     auto where = path.str() + ":" + std::to_string(sm_.getSpellingLineNumber(group.at));
-    notes_.analysisBlocks.push_back({path.str(), where, unsigned(first + 1), unsigned(last),
-                                     group.alternatives || uncertain});
+    AnalysisBlock block{path.str(), where, unsigned(first + 1), unsigned(last), group.alternatives || uncertain};
+    block.directives = directives;
+    notes_.analysisBlocks.push_back(block);
   }
   void SourceRangeSkipped(SourceRange range, SourceLocation) override {
     if (!last_) return;
@@ -2234,9 +2238,33 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
       IgnoringDiagConsumer ignore;
       tool.setDiagnosticConsumer(&ignore);
       tool.setPrintErrorMessage(false);
-      std::vector<std::unique_ptr<ASTUnit>> units;
-      if (tool.buildASTs(units) == 0 && units.size() == 1)
-        checkWholeDefinitions(units.front()->getASTContext(), blocks);
+      // The build view, with the macros of blocks that hold directives
+      // followed through the whole unit (BlockMacros).
+      struct BuildView : ASTFrontendAction {
+        std::vector<AnalysisBlock>& blocks;
+        explicit BuildView(std::vector<AnalysisBlock>& b) : blocks(b) {}
+        bool BeginSourceFileAction(CompilerInstance& ci) override {
+          ci.getPreprocessor().addPPCallbacks(std::make_unique<BlockMacros>(ci.getSourceManager(), blocks));
+          return true;
+        }
+        std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, llvm::StringRef) override {
+          struct Check : ASTConsumer {
+            std::vector<AnalysisBlock>& blocks;
+            explicit Check(std::vector<AnalysisBlock>& b) : blocks(b) {}
+            void HandleTranslationUnit(ASTContext& ctx) override {
+              for (auto& b : blocks) b.macrosChecked = true;
+              checkWholeDefinitions(ctx, blocks);
+            }
+          };
+          return std::make_unique<Check>(blocks);
+        }
+      };
+      struct BuildViewFactory : FrontendActionFactory {
+        std::vector<AnalysisBlock>& blocks;
+        explicit BuildViewFactory(std::vector<AnalysisBlock>& b) : blocks(b) {}
+        std::unique_ptr<FrontendAction> create() override { return std::make_unique<BuildView>(blocks); }
+      } buildView(blocks);
+      tool.run(&buildView);
     }
     for (const auto& block : blocks) {
       if (!forDelivery && block.whole) continue;

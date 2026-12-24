@@ -3115,7 +3115,10 @@ body, type, constant or macro. Reject functions in that translation unit
 with the location of the conditional. This includes indirect expansions
 and elif branches. Only a branch without an alternative that is verified
 to enclose whole file-scope function definitions may leave independent
-verdicts unchanged. Shield requires agreement even for those definitions.
+verdicts unchanged. Inside those definitions the branch may hold #define,
+#undef and nested conditionals, provided no macro it defines or undefines
+is expanded or tested after it and it undefines no macro defined
+elsewhere. Any other directive keeps the branch from the exception. Shield requires agreement even for those definitions.
 The annotation header and system headers are exempt.
 
 STN-124  Destruction uses loans  [rejects]
