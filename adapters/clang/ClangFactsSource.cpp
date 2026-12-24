@@ -2097,6 +2097,7 @@ class Consumer : public SemaConsumer {
     }
     checkWholeDefinitions(ctx, names_.analysisBlocks);
     placeIgnoredAttributes(ctx, names_.pragmas);
+    for (auto& [key, reason] : declarationAttributes(ctx, names_.pragmas)) names_.pragmaRejects.try_emplace(key, reason);
     ArrayOwnerCache arrays(ctx);
     Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());

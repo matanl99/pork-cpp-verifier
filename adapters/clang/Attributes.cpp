@@ -3,6 +3,7 @@
 // is not on it may change what the compiler does with the code, and Stone
 // does not check it.
 #include "Attributes.hpp"
+#include "LocalCheck.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
@@ -190,6 +191,36 @@ std::optional<std::string> unknownAttribute(const FunctionDecl& fd) {
     for (const CXXCtorInitializer* init : ctor->inits()) w.body(init->getInit());
   w.body(fd.getBody());
   return w.found;
+}
+
+std::map<std::string, std::string> declarationAttributes(ASTContext& ctx, const std::vector<UnknownPragma>& ignored) {
+  struct Finder : DynamicRecursiveASTVisitor {
+    ASTContext& ctx;
+    const std::vector<UnknownPragma>& ignored;
+    std::map<std::string, std::string> out;
+    Finder(ASTContext& c, const std::vector<UnknownPragma>& i) : ctx(c), ignored(i) {}
+    bool VisitFunctionDecl(FunctionDecl* fd) override {
+      if (fd->isThisDeclarationADefinition() || fd->isImplicit() ||
+          ctx.getSourceManager().isInSystemHeader(ctx.getSourceManager().getExpansionLoc(fd->getLocation())))
+        return true;
+      Walk w{ctx};
+      w.attrs(*fd, "the function");
+      w.type(fd->getType());
+      for (const ParmVarDecl* p : fd->parameters()) w.var(*p, "the parameter");
+      std::optional<std::string> reason = w.found;
+      for (const UnknownPragma& p : ignored)
+        if (!reason && p.name.empty() && p.owner == fd)
+          reason = "an attribute at " + p.where + " that the compiler ignores (STN-251)";
+      if (reason) out.try_emplace(usrOf(*fd), "a declaration at " + where(*fd) + ": " + *reason);
+      return true;
+    }
+    std::string where(const FunctionDecl& fd) const {
+      PresumedLoc p = ctx.getSourceManager().getPresumedLoc(ctx.getSourceManager().getExpansionLoc(fd.getLocation()));
+      return p.isValid() ? std::string(p.getFilename()) + ":" + std::to_string(p.getLine()) : std::string("?");
+    }
+  } finder(ctx, ignored);
+  finder.TraverseDecl(ctx.getTranslationUnitDecl());
+  return std::move(finder.out);
 }
 
 std::optional<std::string> unknownPragma(const FunctionDecl& fd, const std::vector<UnknownPragma>& pragmas) {

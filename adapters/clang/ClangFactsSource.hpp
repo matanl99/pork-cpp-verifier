@@ -63,7 +63,8 @@ struct UnitNotes {
   std::set<std::string> noReturnPromises;
   std::set<std::string> asmLabels;
   // STN-251: the unit's pragmas that are not on the list, and the functions
-  // (usr) they reject, whichever unit comes first.
+  // (usr) that they or an attribute on a declaration in the unit reject,
+  // whichever unit comes first.
   std::vector<UnknownPragma> pragmas;
   std::map<std::string, std::string> pragmaRejects;
   std::set<std::string> reservedDefinitions;

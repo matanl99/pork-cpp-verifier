@@ -3,6 +3,7 @@
 #include <clang/AST/Decl.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,12 @@ std::optional<std::string> unknownPragma(const clang::FunctionDecl& fd, const st
 // sources that the compiler ignores (unknown to it, or on the wrong kind of
 // declaration): another compiler may not ignore it.
 void watchIgnoredAttributes(clang::CompilerInstance& ci, std::vector<UnknownPragma>& out);
+
+// The functions declared in the unit, without their body, that a
+// declaration here gives an attribute Stone does not know, or an ignored
+// one: usr -> reason. The definition in another unit is rejected with it.
+std::map<std::string, std::string> declarationAttributes(clang::ASTContext& ctx,
+                                                         const std::vector<UnknownPragma>& ignored);
 
 // Finds, for each ignored attribute, the function whose declaration or body
 // holds it.

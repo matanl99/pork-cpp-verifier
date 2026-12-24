@@ -6206,8 +6206,11 @@ it would hide such an attribute. An OpenMP pragma counts only with -fopenmp: wit
 compiler ignores it. The name is the pragma's first word, or its first two
 when the first is a namespace (`#pragma GCC optimize at f.cpp:3 is not one
 Stone knows (STN-251)`); `_Pragma("...")`, also one a macro builds
-(`_Pragma(#x)`), and `__pragma(...)` count as the directive. A function rejected so in one unit is rejected whichever
-unit comes first, as an inline function from a header that one unit
+(`_Pragma(#x)`), and `__pragma(...)` count as the directive. An attribute on a declaration of the function in another unit,
+also one the compiler ignores there, rejects it as well (`a declaration at
+g.cpp:1: attribute 'gnu::flatten' on the function 'f' ...`): the callers
+there are compiled with it. A function rejected so in one unit is rejected
+whichever unit comes first, as an inline function from a header that one unit
 includes after the pragma. Implicit attributes, and attributes and pragmas
 in system headers, do not count. A known attribute or pragma is one line
 in the list and one corpus case.
