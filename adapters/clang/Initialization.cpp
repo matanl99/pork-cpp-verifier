@@ -633,6 +633,17 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
     return v != nullptr && targets.contains(v) ? v : nullptr;
   };
+  // STN-17: only the destination of an implicit trivial assignment is
+  // write-only. Visit every use on the right before committing the write.
+  auto assignedStruct = [&](const Stmt* st) -> const VarDecl* {
+    const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(st);
+    if (!op || op->getOperator() != OO_Equal || op->getNumArgs() != 2) return nullptr;
+    const auto* method = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
+    if (!method || !method->isImplicit() || !method->isTrivial() ||
+        !(method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator())) return nullptr;
+    const VarDecl* v = target(op->getArg(0));
+    return v && targets.at(v).local && !targets.at(v).parts.contains("") ? v : nullptr;
+  };
   using Part = std::pair<const VarDecl*, std::string>;
   using Set = std::set<Part>;
   auto all = [&](Set& s, const VarDecl* v) {
@@ -691,6 +702,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           if (const VarDecl* v = target(m->getBase()))
             s.insert({v, m->getMemberDecl()->getNameAsString()});
       }
+      if (const VarDecl* dst = assignedStruct(st)) all(s, dst);
       if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && fillCalls.contains(call))
         all(s, fillCalls.at(call));
       if (const auto* call = dyn_cast<CallExpr>(st))
@@ -707,6 +719,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       if (v == nullptr || fillRefs.contains(d)) continue;  // intervallet i en fill läses inte
       if (aliasRefs.contains(d)) continue;                // pekare/lambda: `&x`, fångsten `[&x]`
       auto [child, parent] = up(d);
+      if (assignedStruct(parent) == v && cast<CXXOperatorCallExpr>(parent)->getArg(0)->IgnoreParens() == d)
+        continue;
       // Skrivningar och utargument hanteras vid sin förälder ovan.
       if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
           bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == child &&

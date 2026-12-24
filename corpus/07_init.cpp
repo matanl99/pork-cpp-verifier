@@ -105,3 +105,33 @@ int enum_and_float(bool b) { Mode m; float f; m = b ? Mode::a : Mode::b; f = 1.5
 // rules: STN-17
 // expect: stone
 int never_read(int n) { int s = 0; for (int i; s < n;) s += 1; return s; }
+
+// A trivial assignment writes the entire destination after reading its source.
+// rules: STN-17
+// expect: stone
+int assign_local(Vec2 src) { Vec2 v; v = src; return v.x; }
+
+// rules: STN-17
+// expect: stone
+int assign_both(Vec2 a, Vec2 b, bool first) {
+  Vec2 v;
+  if (first) v = a;
+  else v = b;
+  return v.y;
+}
+
+// rules: STN-17
+// expect: not-stone: local variable 'v' is not initialized
+int assign_one(Vec2 src, bool first) { Vec2 v; if (first) v = src; return v.x; }
+
+// rules: STN-17
+// expect: not-stone: local variable 'v' is not initialized
+int assign_self() { Vec2 v; v = v; return v.x; }
+
+// rules: STN-17
+// expect: not-stone: local variable 'v' is not initialized
+int assign_reads_field() { Vec2 v; v = Vec2{v.x, 0}; return v.y; }
+
+// rules: STN-17
+// expect: not-stone: local variable 'src' is not initialized
+int assign_partial() { Vec2 src; src.x = 1; Vec2 v; v = src; return v.x; }

@@ -45,3 +45,18 @@ int fields(int v, int w) {
   p.y = w;
   return p.x + p.y;
 }
+
+// flow: return <- p.x
+int assigned_copy(P p) {
+  P q;
+  q = p;
+  return q.x;
+}
+
+// flow: return <- a.y, b.y, first
+int assigned_choice(P a, P b, bool first) {
+  P q;
+  if (first) q = a;
+  else q = b;
+  return q.y;
+}

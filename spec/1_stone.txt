@@ -1112,8 +1112,11 @@ method call, a copy) counts as a read. After the call the local counts as
 assigned. This holds for a scalar and for a struct whose fields are all
 scalars (no bases, no union, no const field), declared `P p;` with a trivial
 default constructor, which shall have each field written (`p.f = e` or the
-call) before that field is read and the whole before any other use. The
-fact crosses translation units with the other facts; a callee without an
+call) before that field is read and the whole before any other use.
+An implicit trivial copy or move assignment to the entire local writes
+all its fields after evaluating the right operand. Every read on the
+right still requires the corresponding fields to have values.
+The fact crosses translation units with the other facts; a callee without an
 analysed body, a call through a port, and a callee that does not write the
 whole are rejected: `local variable 'x' without initializer is passed to
 'f', which reads 'out' before writing it` (or `which may return without

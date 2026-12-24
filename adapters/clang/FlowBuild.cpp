@@ -373,7 +373,11 @@ class Builder {
     const auto* copy = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
     if (!copy || copy->getNumArgs() != 1 || !copy->getConstructor()->isCopyConstructor() ||
         !copy->getConstructor()->isTrivial() || !partwise(dst.getType())) return false;
-    const auto* ref = dyn_cast<DeclRefExpr>(copy->getArg(0)->IgnoreParenImpCasts());
+    return copyParameter(dst, copy->getArg(0), initNote(dst));
+  }
+
+  bool copyParameter(const VarDecl& dst, const Expr* rhs, const FlowNote& note) {
+    const auto* ref = dyn_cast<DeclRefExpr>(rhs->IgnoreParenImpCasts());
     const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
     if (!src || src->getDeclContext() != &fd_ ||
         !fd_.getASTContext().hasSameUnqualifiedType(ref->getType(), dst.getType())) return false;
@@ -385,7 +389,7 @@ class Builder {
     auto source = place(ref);
     if (!source) return false;
     const std::string target = localName(&dst);
-    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, initNote(dst), false});
+    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, note, false});
     for (const FieldDecl* f : rd->fields()) {
       const auto suffix = "." + fieldId(*f);
       block_->stmts.push_back({FlowStmt::Kind::assign, target + suffix,
@@ -2352,9 +2356,17 @@ class Builder {
         !userCopyCode(op->getArg(0)->getType())) {
       bool weak = false;
       auto p = place(op->getArg(0), weak);
-      if (!p || weak ||
-          !fieldwiseList(*p, op->getArg(1), noteAt("the assignment to '" + display(*p) + "'", op->getArg(0))))
-        assign(op->getArg(0), eval(op->getArg(1)), false);
+      if (p && !weak) {
+        const auto note = noteAt("the assignment to '" + display(*p) + "'", op->getArg(0));
+        const auto* lhs = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParens());
+        const auto* dst = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
+        if ((dst && dst->hasLocalStorage() && !isa<ParmVarDecl>(dst) && !dst->getType()->isReferenceType() &&
+             callee->isImplicit() && callee->isTrivial() && partwise(dst->getType()) &&
+             copyParameter(*dst, op->getArg(1), note)) ||
+            fieldwiseList(*p, op->getArg(1), note))
+          return eval(op->getArg(0));
+      }
+      assign(op->getArg(0), eval(op->getArg(1)), false);
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
