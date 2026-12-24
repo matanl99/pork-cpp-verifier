@@ -183,6 +183,8 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
   AnalysisDeclContextManager mgr(fd.getASTContext());
   CFG::BuildOptions& opts = mgr.getCFGBuildOptions();
   opts.setAllAlwaysAdd();
+  // Check both arms even for a constant condition, as required by STN-244.
+  if (ownership(fd).owner()) opts.PruneTriviallyFalseEdges = false;
   opts.AddLifetime = true;
   opts.AddInitializers = true;
   AnalysisDeclContext* ac = mgr.getContext(&fd);
@@ -298,7 +300,14 @@ const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
   return s && s->known ? &*s : nullptr;
 }
 
-LoanContext::LoanContext(const LoanSummaries& lib) : impl_(std::make_unique<Impl>(Impl{lib, {}, {}})) {}
+LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners)
+    : impl_(std::make_unique<Impl>(Impl{lib, {}, {}})) {
+  impl_->localOwners = localOwners;
+}
+
+const OwnershipFacts& LoanContext::ownership(const FunctionDecl& fd) {
+  return impl_->ownership(fd);
+}
 LoanContext::~LoanContext() = default;
 
 Reason LoanContext::check(const FunctionDecl& fd) {

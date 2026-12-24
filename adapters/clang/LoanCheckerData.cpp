@@ -1,5 +1,6 @@
 // The loan model's checker: data() on a vector, span or view.
 #include "StdFunction.hpp"
+#include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
@@ -568,7 +569,46 @@ void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
   refineWith(e, cond, onTrue);
 }
 
+void LoanChecker::ownershipStep(const Stmt* st, State& s) {
+  auto line = [&](const Stmt* at) {
+    return std::to_string(sm_.getExpansionLineNumber(at->getBeginLoc()));
+  };
+  if (ownership_.checked(st)) {
+    if (isa<CXXNewExpr>(st)) {
+      s.ownerLive = true;
+    } else {
+      if (checking_ && (s.ownerReleased || !s.ownerLive))
+        fail(nullptr, "local ownership: second delete at line " + line(st));
+      s.ownerReleased = st;
+      s.ownerLive = false;
+    }
+    return;
+  }
+  if (!checking_) return;
+  if (isa<ReturnStmt>(st) && s.ownerLive)
+    fail(nullptr, "local ownership: live owner at return on line " + line(st));
+  const auto* ref = dyn_cast<DeclRefExpr>(st);
+  if (!ref) return;
+  const auto* v = dyn_cast<VarDecl>(ref->getDecl());
+  if (!v || !v->isLocalVarDecl() ||
+      !(v->getType()->isPointerType() || v->getType()->isReferenceType())) return;
+  // A missing origin is never evidence that a read is independent.
+  const auto it = s.find(v);
+  if (it == s.end() || it->second.empty()) {
+    fail(st, "local ownership: missing loan origin");
+    return;
+  }
+  for (int id : it->second)
+    if (loans_[id].place.root != rootOf(ownership_.owner(), Root::object)) {
+      fail(st, "local ownership: unknown loan origin");
+      return;
+    }
+  if (s.ownerReleased && !ownership_.deleteOperand(st))
+    fail(nullptr, "local ownership: released at line " + line(s.ownerReleased) + ", used at line " + line(st));
+}
+
 void LoanChecker::stmt(const Stmt* st, State& s) {
+  if (ownership_.owner()) ownershipStep(st, s);
   if (inArgvCopy(st)) return;  // STN-187: argv and argc in the copy are no loans
   // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
   // programmets data och inte lånar något.
@@ -1016,6 +1056,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (checking_ && !error_) unwinding(st, s);
     return;
   }
+  if (ownership_.checked(st)) return;
   // STN-106: new i ett ägande fälts initierare (owningInit tar resten),
   // delete av ett ägande fält i destruktorn (fältet dinglar: som tomt).
   if (const auto* n = dyn_cast<CXXNewExpr>(st); n != nullptr && types_.owningFields().sanctioned(n)) return;

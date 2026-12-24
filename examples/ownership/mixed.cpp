@@ -1,0 +1,16 @@
+#include <pork/annotations.hpp>
+
+int owned(int x) {
+  int* p = new int(x);
+  int result = *p;
+  delete p;
+  return result;
+}
+
+int direct(int x) { return owned(x); }
+int indirect(int x) { return direct(x); }
+
+int independent(int x) {
+  PORK_POST(int result, result == x);
+  return x;
+}

@@ -1,5 +1,6 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
 #include "Checker.hpp"
+#include "LocalOwner.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
 #include "Lookup.hpp"
@@ -819,7 +820,7 @@ Reason Checker::expr(const Expr* e) {
   // objekt (formen prövades med klassens typ). T:s konstruktor och
   // destruktor körs; operator new/delete är anrop som andra.
   if (const auto* n = dyn_cast<CXXNewExpr>(e)) {
-    if (!types_.owning().sanctioned(n)) return std::string("new-expression outside the initializer of an owning field (STN-106)");
+    if (!types_.owning().sanctioned(n) && !(ownership_ && ownership_->checked(n))) return std::string("new-expression outside the initializer of an owning field (STN-106)");
     if (n->getInitializer() == nullptr)
       return "new " + types_.typeName(n->getAllocatedType()) + " without an initializer (fields not initialized)";
     if (auto r = recordCallee(*n->getOperatorNew())) return r;
@@ -828,7 +829,7 @@ Reason Checker::expr(const Expr* e) {
     return expr(n->getInitializer());
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {
-    if (!types_.owning().sanctioned(d)) return std::string("delete-expression outside the destructor of an owning field (STN-106)");
+    if (!types_.owning().sanctioned(d) && !(ownership_ && ownership_->checked(d))) return std::string("delete-expression outside the destructor of an owning field (STN-106)");
     if (auto r = recordCallee(*d->getOperatorDelete())) return r;
     if (auto r = destroyed(d->getDestroyedType())) return r;
     return expr(d->getArgument());

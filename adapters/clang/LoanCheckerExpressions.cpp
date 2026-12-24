@@ -1,5 +1,6 @@
 // The loan model's checker: expressions, operands, the results of calls.
 #include "StdFunction.hpp"
+#include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
 #include "Lookup.hpp"
 #include "Crtp.hpp"
@@ -501,6 +502,10 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
         offset->getType()->isIntegerType())
       return values(pointer, s);
   }
+  // Give the scalar a place inside its unique owner. Pointer copies and
+  // reference bindings then use the ordinary loan IDs and origins.
+  if (isa<CXXNewExpr>(e) && ownership_.checked(e))
+    return {{{rootOf(ownership_.owner(), Root::object), {nullptr}}, false}};
   if (isa<CXXNullPtrLiteralExpr, IntegerLiteral, GNUNullExpr>(e)) return {};
   // T() / {} för en pekare: en nollpekare (`reset(pointer p = pointer())`).
   // Ett värdeinitierat aggregat eller en array (`int* v[2]` i `{}`) har

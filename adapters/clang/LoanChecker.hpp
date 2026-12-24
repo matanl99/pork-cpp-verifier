@@ -82,6 +82,17 @@ struct LoanContext::Impl {
   std::optional<std::map<std::string, const FieldDecl*>> fieldsByUsr{};
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
+  bool localOwners = false;
+  std::map<const FunctionDecl*, OwnershipFacts> owners{};
+  const OwnershipFacts& ownership(const FunctionDecl& fd) {
+    static const OwnershipFacts empty;
+    if (!localOwners) return empty;
+    // A summary request may reach the declaration before the definition.
+    // Always inspect the definition and share one entry across redeclarations.
+    const auto* definition = fd.getDefinition();
+    if (!definition) return empty;
+    return owners.try_emplace(fd.getCanonicalDecl(), *definition).first->second;
+  }
   const Summary* imported(const FunctionDecl& fd);
   const Summary* summary(const FunctionDecl& fd);
   Reason runOnce(const FunctionDecl& fd, Summary& summary);
@@ -102,6 +113,14 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // Lån som lagrats utanför funktionen (i en parameter, *this): de lever
   // efter funktionen, så de räknas som använda till slutet. Lån -> målet.
   std::map<int, Place> heldOutside;
+  // STN-244 has one allocation, with no back edge. Its identity is the
+  // place owner[*]. Keep both alternatives at a control-flow join.
+  bool ownerLive = false;
+  const Stmt* ownerReleased = nullptr;
+  void joinOwner(const State& from) {
+    ownerLive |= from.ownerLive;
+    if (!ownerReleased) ownerReleased = from.ownerReleased;
+  }
   std::set<Place> empty;
   std::set<Place> full;
   // Platser som funktionen själv kan ha tömt (en flytt, reset, en
@@ -143,7 +162,7 @@ class LoanChecker {
  public:
   LoanChecker(const FunctionDecl& fd, std::map<const Stmt*, std::set<const VarDecl*>> live,
               LoanContext::Impl& ctx, Summary& record, KeptMode* kept = nullptr, int* lenient = nullptr)
-      : fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record),
+      : ownership_(ctx.ownership(fd)), fd_(fd), sm_(fd.getASTContext().getSourceManager()), live_(std::move(live)), ctx_(ctx), record_(record),
         kept_(kept), lenient_(lenient) {}
 
   // In LoanCheckerState.cpp: the state and the loans, liveness per field, outer objects that may be the same, the
@@ -167,6 +186,7 @@ class LoanChecker {
   int issue(Place p, bool exclusive, const std::vector<const FieldDecl*>& slot = {});
   std::set<int> bind(const std::vector<PlaceRef>& refs);
   State parameters();
+  void ownershipStep(const Stmt* st, State& s);
   void fail(const Stmt* at, std::string why);
   void unsupported(const Expr* e, const char* what);
   static std::string declName(const NamedDecl& d);
@@ -568,6 +588,7 @@ class LoanChecker {
   std::set<const Stmt*, SrcLess> memsetParts_;
 
   // STN-17: &x i memset över hela x (memsetWhole)
+  const OwnershipFacts& ownership_;
   const FunctionDecl& fd_;
   const SourceManager& sm_;
   TryPaths tries_;

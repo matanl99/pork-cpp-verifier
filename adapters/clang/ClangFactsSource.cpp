@@ -1,4 +1,5 @@
 #include "QueuePorts.hpp"
+#include "LocalOwner.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
 #include "FunctionPointer.hpp"
@@ -1155,11 +1156,13 @@ class Visitor : public DynamicRecursiveASTVisitor {
       selfUse = !loanContext_.writesSelf(*fd)   ? SelfUse::readsOnly
                 : !loanContext_.lendsSelf(*fd) ? SelfUse::writesOnly
                                                : SelfUse::unknown;
+    const auto& owners = loanContext_.ownership(*fd);
+    if (!f.trusted && !f.local && owners.failure) f.local = owners.failure;
     if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras
       std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
                               &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr,
-                              selfUse, &f);
+                              selfUse, &f, owners);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     } else if (!f.trusted && loans_.allReasons) {
       // The preprocessor rejected it: the rules run only for the list, with
@@ -1188,8 +1191,15 @@ class Visitor : public DynamicRecursiveASTVisitor {
         f.loans = model;
         f.rulesRejected = f.local.has_value();
       }
-      if (loans_.allReasons && model) f.reasons.push_back("loans: " + *model);
-      if (!f.local && model) f.local = "loans: " + *model;
+      // Preserve the release and use locations even when a binding rule
+      // independently rejects the same reference.
+      if (model && owners.owner() && model->starts_with("local ownership: ")) {
+        if (loans_.allReasons) f.reasons.insert(f.reasons.begin(), *model);
+        f.local = *model;
+      } else if (model) {
+        if (loans_.allReasons) f.reasons.push_back("loans: " + *model);
+        if (!f.local) f.local = "loans: " + *model;
+      }
       // STN-207: a message of a queue port is valid only during the call.
       if (const auto* md = dyn_cast<CXXMethodDecl>(fd); !f.local && !model && md != nullptr)
         if (const CXXRecordDecl* q = queuePortOf(*md, trust_))
@@ -1228,7 +1238,14 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (once()) f.loanSummary = loanContext_.exportSummary(*fd);
       f.loanSummariesWanted = loanContext_.wanted(*fd);
     }
-    if (translate_ && !f.trusted && !f.local && !f.isConsteval) f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
+    if (translate_ && !f.trusted && !f.local && !f.isConsteval) {
+      // The proof planner checks this model limit for the function itself
+      // and for every translation that depends on its body.
+      if (owners.owner())
+        f.c = std::unexpected(std::string(kModelLimit) + "local scalar ownership does not fit the model");
+      else
+        f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
+    }
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
     if (!f.trusted) f.flow = buildFlowGraph(*fd, &loans_.summaries);
     facts_.emplace(usr, std::move(f));
@@ -1316,7 +1333,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
   const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
-  LoanContext loanContext_{loans_.summaries};  // sammanfattningar inom TU:n
+  LoanContext loanContext_{loans_.summaries, loans_.localOwners};  // Summaries for this translation unit.
 };
 
 class Consumer : public SemaConsumer {

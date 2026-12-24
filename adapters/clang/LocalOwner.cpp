@@ -1,0 +1,140 @@
+#include "LocalOwner.hpp"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/Basic/SourceManager.h>
+
+using namespace clang;
+
+namespace pork {
+namespace {
+
+
+const VarDecl* variable(const Expr* e) {
+  if (!e) return nullptr;
+  const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  return ref ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+}
+
+const VarDecl* declaration(const Stmt* s) {
+  const auto* decl = dyn_cast<DeclStmt>(s);
+  if (!decl || !decl->isSingleDecl()) return nullptr;
+  const auto* v = dyn_cast<VarDecl>(decl->getSingleDecl());
+  return v && v->hasLocalStorage() && !v->hasAttrs() && v->hasInit() ? v : nullptr;
+}
+
+bool scalar(QualType t) {
+  return t->isArithmeticType() && !t.isVolatileQualified();
+}
+
+struct Check {
+  const FunctionDecl& fd;
+  const VarDecl* owner;
+  std::set<const Stmt*>& nodes;
+  // Every permitted pointer or reference declaration must bind from
+  // another local in this closed grammar. LoanChecker tracks its origin.
+  bool pointer(const Expr* e) const {
+    const auto* v = variable(e);
+    return v && v->isLocalVarDecl() && v->getType()->isPointerType();
+  }
+
+  bool borrowedValue(const Expr* e) const {
+    const auto* operand = e->IgnoreParenImpCasts();
+    if (const auto* u = dyn_cast<UnaryOperator>(operand))
+      return u->getOpcode() == UO_Deref && pointer(u->getSubExpr());
+    const auto* v = variable(operand);
+    return v && v->isLocalVarDecl() && v->getType()->isLValueReferenceType() && scalar(operand->getType());
+  }
+
+  std::string line(const Stmt* s) const {
+    return std::to_string(fd.getASTContext().getSourceManager().getExpansionLineNumber(s->getBeginLoc()));
+  }
+
+  // Closed grammar. No call, implicit user conversion, assignment, escape
+  // or second allocation can hide in a scalar expression.
+  bool value(const Expr* e) const {
+    if (!e || !scalar(e->getType())) return false;
+    if (borrowedValue(e)) return true;
+    e = e->IgnoreParenImpCasts();
+    if (isa<IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr, CharacterLiteral>(e)) return true;
+    const auto* v = variable(e);
+    return v && v->hasLocalStorage() && scalar(v->getType());
+  }
+
+  std::optional<std::string> statement(const Stmt* s, bool& fallsThrough) {
+    if (!fallsThrough) return "unreachable statement at line " + line(s);
+    if (const auto* block = dyn_cast<CompoundStmt>(s)) {
+      for (const auto* child : block->body())
+        if (auto why = statement(child, fallsThrough)) return why;
+      return {};
+    }
+    if (const auto* branch = dyn_cast<IfStmt>(s)) {
+      if (branch->isConsteval() || branch->isConstexpr() || branch->getInit() ||
+          branch->getConditionVariable() || !value(branch->getCond()))
+        return "unsupported condition at line " + line(s);
+      bool yes = true, no = true;
+      if (auto why = statement(branch->getThen(), yes)) return why;
+      if (const auto* other = branch->getElse())
+        if (auto why = statement(other, no)) return why;
+      fallsThrough = yes || no;
+      return {};
+    }
+    if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
+      if (d->isArrayForm() || variable(d->getArgument()) != owner)
+        return "delete requires the scalar owner at line " + line(s);
+      nodes.insert(s);
+      return {};
+    }
+    if (const auto* local = declaration(s)) {
+      const auto* init = local->getInit();
+      QualType t = local->getType();
+      if ((t->isPointerType() && pointer(init)) ||
+          (t->isLValueReferenceType() && borrowedValue(init)) ||
+          (scalar(t) && value(init))) return {};
+    }
+    if (const auto* ret = dyn_cast<ReturnStmt>(s)) {
+      fallsThrough = false;
+      if (!ret->getRetValue() || value(ret->getRetValue())) return {};
+    }
+    if (const auto* op = dyn_cast<BinaryOperator>(s);
+        op && op->isAssignmentOp() && variable(op->getLHS()) == owner)
+      return "owner overwrite at line " + line(s);
+    return "unsupported statement at line " + line(s);
+  }
+
+  std::optional<std::string> body(const CompoundStmt* block, const CXXNewExpr* n) {
+    if (!owner->getType()->isPointerType() || !scalar(n->getAllocatedType()) ||
+        n->isArray() || n->getNumPlacementArgs() || !value(n->getInitializer()) ||
+        !n->getOperatorNew() || !n->getOperatorNew()->isReplaceableGlobalAllocationFunction())
+      return "requires initialized scalar and ordinary global new";
+    nodes.insert(n);
+    bool fallsThrough = true;
+    for (auto it = block->body_begin() + 1; it != block->body_end(); ++it)
+      if (auto why = statement(*it, fallsThrough)) return why;
+    return {};
+  }
+};
+}  // namespace
+
+OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
+  if (isa<CXXMethodDecl>(fd) || fd.isTemplated()) return;
+  if (!fd.getReturnType()->isVoidType() && !scalar(fd.getReturnType())) return;
+  const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (!block || block->body_empty()) return;
+  const auto* owner = declaration(block->body_front());
+  if (!owner) return;
+  const auto* n = dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts());
+  if (!n) return;
+  Check check{fd, owner, nodes_};
+  if (auto why = check.body(block, n)) {
+    nodes_.clear();
+    failure = "local ownership: " + *why;
+  } else {
+    owner_ = owner;
+    for (const Stmt* node : nodes_)
+      if (const auto* d = dyn_cast<CXXDeleteExpr>(node))
+        deleteOperands_.insert(d->getArgument()->IgnoreParenImpCasts());
+  }
+}
+
+}  // namespace pork

@@ -77,6 +77,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
             }
           }
           for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
+          s.joinOwner(e);
           s.empty.insert(e.empty.begin(), e.empty.end());
           s.emptied.insert(e.emptied.begin(), e.emptied.end());
           s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
@@ -157,6 +158,8 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
   if (!error_) {
     // Värdeparametrar förstörs efter funktionen: självlån kontrolleras här.
     State exit = in(&cfg.getExit());
+    if (ownership_.owner() && (exit.ownerLive || !exit.ownerReleased))
+      fail(nullptr, "local ownership: live owner at end of function");
     for (const ParmVarDecl* p : fd_.parameters())
       if (!error_) selfLoanOrder(*p, fd_.getBody(), exit);
   }
@@ -183,6 +186,7 @@ void LoanChecker::mergeAtEnd(State& s, const State& o) {
 }
 
 void LoanChecker::join(State& s, const State& old) {
+  s.joinOwner(old);
   for (const auto& [v, ids] : old) s[v].insert(ids.begin(), ids.end());
   s.heldOutside.insert(old.heldOutside.begin(), old.heldOutside.end());
   s.empty.insert(old.empty.begin(), old.empty.end());

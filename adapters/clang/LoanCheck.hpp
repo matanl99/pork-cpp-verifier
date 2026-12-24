@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "LocalOwner.hpp"
 #include "LoanSummaries.hpp"
 
 #include <clang/AST/Decl.h>
@@ -31,6 +32,7 @@ struct LoanOptions {
   // STN-62, over units: loan summaries of functions defined in other units
   // (USR -> text, LoanContext::exportSummary). Null: none.
   const std::map<std::string, std::string>* imports = nullptr;
+  bool localOwners = false;
 };
 
 // Lånemodellen för en funktion: platser, lån och sammanfattningar i stället
@@ -72,11 +74,12 @@ struct KeptOwnerCall {
 // anrop. Anropade funktioner sammanfattas vid behov, oavsett ordning.
 class LoanContext {
  public:
-  explicit LoanContext(const LoanSummaries& lib);  // lib måste överleva kontexten
+  explicit LoanContext(const LoanSummaries& lib, bool localOwners = false);  // The library must outlive the context.
   ~LoanContext();
   LoanContext(const LoanContext&) = delete;
   LoanContext& operator=(const LoanContext&) = delete;
 
+  const OwnershipFacts& ownership(const clang::FunctionDecl& fd);
   Reason check(const clang::FunctionDecl& fd);
 
   // Det funktionen förlitar sig på vid ingången (STN-89, STN-112), för domen:

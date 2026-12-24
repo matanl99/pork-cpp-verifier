@@ -1,0 +1,69 @@
+"""Regression cases for opt-in local ownership. Parse only, never execute inputs."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1] / "examples/ownership"
+
+
+def run(source, *flags):
+    return subprocess.run([sys.argv[1], "--color=never", "--jobs=1", "--no-warnings",
+                           "--trust", str(root / "scalar.trust"), *flags, str(root / source),
+                           "--", "-std=c++23", "-Wno-mismatched-new-delete"],
+                          text=True, capture_output=True, timeout=30)
+
+
+def check(source, expected, *flags):
+    result = run(source, *flags)
+    if result.returncode:
+        sys.exit(result.stderr)
+    rows = dict(re.findall(r":\d+:\d+: (\w+): (.*)", result.stdout))
+    for name, prefix in expected.items():
+        if not rows.get(name, "").startswith(prefix):
+            sys.exit(f"{name}: expected {prefix}\n{result.stdout}\n{result.stderr}")
+
+
+reject = "not-stone: local ownership: "
+check("scalar.cpp", {"pair_ok": "not-stone: new-expression"})
+check("scalar.cpp", {
+    "pair_ok": "stone",
+    "missing": reject + "live owner",
+    "twice": reject + "second delete",
+    "overwrite": reject + "owner overwrite",
+    "parameter": "not-stone: delete-expression",
+    "array_form": reject + "requires initialized scalar",
+    "wrong_delete": reject + "delete requires",
+}, "--local-owners")
+result = run("scalar.cpp", "--local-owners", "--receipt-out=unused")
+if not result.returncode or "--local-owners cannot" not in result.stderr:
+    sys.exit("expected refusal with receipt output")
+check("loans.cpp", {
+    "copy_read": "stone",
+    "reference_read": "stone",
+    "copy_expired": reject + "released at line 20, used at line 21",
+    "reference_expired": reject + "released at line 26, used at line 27",
+    "delete_alias": reject + "delete requires",
+}, "--local-owners")
+check("branches.cpp", {
+    "early_return": "stone",
+    "missing_return": reject + "live owner at return on line 13",
+    "duplicate": reject + "second delete at line 20",
+    "both": "stone",
+    "mixed_read": reject + "released at line 30, used at line 31",
+    "mixed_exit": reject + "live owner at end",
+}, "--local-owners")
+
+# The opt-in does not replace the ordinary cross-unit allocation checks.
+replacement = subprocess.run(
+    [sys.argv[1], "--local-owners", "--jobs=1", "--color=never",
+     str(root / "scalar.cpp"), str(root.parents[1] / "corpus/439_replaced_operator_new.cpp"),
+     "--", "-std=c++23", "-Wno-mismatched-new-delete"],
+    text=True, capture_output=True, timeout=30)
+if replacement.returncode or not re.search(
+        r"pair_ok: not-stone: calls non-stone 'operator (new|delete)'", replacement.stdout):
+    sys.exit(replacement.stdout + replacement.stderr)
+
+# A caller can request a summary before the visitor reaches its definition.
+check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "live owner"},
+      "--local-owners")

@@ -92,6 +92,7 @@ add_library(pork_clang STATIC
   adapters/clang/CheckerStreams.cpp
   adapters/clang/CheckerEffects.cpp
   adapters/clang/CheckerExpressions.cpp
+  adapters/clang/LocalOwner.cpp
   adapters/clang/CheckerCalls.cpp
   adapters/clang/CheckerSharing.cpp
   adapters/clang/CheckerIterators.cpp
@@ -258,7 +259,13 @@ add_test(NAME corpus_silver
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
-# Samma korpus med ESBMC som bevisare (Silver-fallen hoppas över utan esbmc).
+# STN-244: check local ownership with and without the option.
+add_test(NAME local_owner_paths
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_paths.py $<TARGET_FILE:pork>)
+add_test(NAME local_owners
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_local_owners.py $<TARGET_FILE:pork>)
+
+# Compare the loan model with the local rules across the corpus.
 add_test(NAME corpus_loans
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_loans.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
@@ -444,6 +451,10 @@ add_test(NAME invariant_unused
 add_test(NAME pre_bool
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_pre_bool.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pre_bool)
+add_test(NAME local_owners_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_proofs.py $<TARGET_FILE:pork>)
+set_tests_properties(local_owners_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+
 add_test(NAME pork_gold
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gold.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_gold PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
