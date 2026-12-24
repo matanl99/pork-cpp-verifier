@@ -129,6 +129,12 @@ Changes since 0.15.0.
 - **Local ownership (`--local-owners`).** `new` and `delete` of a scalar
   within one function, handed to and from functions whose ownership can be
   followed (STN-244). [Local ownership](docs/local-ownership.md)
+- **`--silver-small-witness`: a one-element try for witnesses.** For a
+  `std::vector` of records among the inputs, the questions that only
+  need one input, a witness for the preconditions and the reachability
+  markers, are first tried with one element and a short limit. When that
+  does not answer, the original question runs. The safety proof always
+  uses the whole model. Off by default and not part of `--silver-auto`.
 
 ### Receipts for libraries
 

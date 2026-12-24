@@ -115,6 +115,10 @@ llvm::cl::opt<bool> noSilverCache(
     llvm::cl::desc("Prove everything again: read no saved result, save only proofs and findings "
                    "(for an untouched cache give --silver-cache an empty directory)"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverSmallWitness(
+    "silver-small-witness", llvm::cl::desc("Experimental CBMC probe with one vector element for precondition "
+                                          "and reachability witnesses before the ordinary query"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverAuto(
     "silver-auto", llvm::cl::desc("Experimental Silver preset for CBMC with induction, solver retries and bound search. "
                                  "Explicit options take precedence. Timeouts apply per attempt"),
@@ -709,6 +713,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (silverSmallWitness && (!silverOpt || silverProver != "cbmc")) {
+    llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
+    return pork::analysisFailed;
+  }
   if (silverAuto) {
     if (!silverOpt || silverProver != "cbmc") {
       llvm::errs() << fatal << "--silver-auto requires Silver with CBMC\n";
@@ -834,7 +842,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

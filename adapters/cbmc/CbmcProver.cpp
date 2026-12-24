@@ -306,6 +306,14 @@ ProofResult CbmcProver::prove(const std::string& program) {
     std::lock_guard lock(notesMutex_);
     notes_.erase(program);
   }
+  if (program.contains("#define PORK_SINGLE_INPUT 1\n")) {
+    Options probe = options_;
+    probe.portfolio = false;
+    if (!probe.timeoutSeconds || probe.timeoutSeconds > 2) probe.timeoutSeconds = 2;
+    auto answer = CbmcProver(std::move(probe)).attemptAll(program, source.path.str().str(), !solverFlags_.empty());
+    if (!answer.crash.empty()) return std::unexpected(ProverError{answer.crash});
+    return std::move(answer.result);
+  }
   const bool arithmetic = options_.portfolio && program.contains(kDiamondArithmetic);
   if (options_.diamondBitwuzla && (arithmetic || program.contains(kDiamondDivision))) {
     if (arithmetic) ++arithmeticQueries_;
@@ -539,6 +547,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
   auto label = process::proofLabel(program);
+  if (program.contains("#define PORK_SINGLE_INPUT 1\n")) label = "single " + label;
   if (options_.solver == "minisat-raw") label = "minisat-raw " + label;
   auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, label});
   if (!failedMarker.path.empty())

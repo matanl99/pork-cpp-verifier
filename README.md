@@ -90,6 +90,10 @@ Each attempt gets its own timeout, so the whole run can take longer. Use
 `--silver-auto --silver-find-bound=false` to skip the range search.
 Plain `--silver` keeps its existing defaults.
 
+For vectors of records, try `--silver --silver-small-witness` with CBMC.
+This separate experiment looks for precondition and reachability witnesses
+with one element first. Safety checks still cover the full model.
+
 ### Try automatic solver selection
 
 From the repository root with a release build, run the same example at

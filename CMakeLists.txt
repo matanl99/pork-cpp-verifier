@@ -540,6 +540,9 @@ set_tests_properties(product_hints PROPERTIES LABELS silver SKIP_RETURN_CODE 77 
 add_test(NAME proved_for
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_proved_for.py $<TARGET_FILE:pork>)
 set_tests_properties(proved_for PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)
+add_test(NAME small_witness
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_small_witness.py $<TARGET_FILE:pork>)
+set_tests_properties(small_witness PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME pork_gold
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gold.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_gold PROPERTIES LABELS silver SKIP_RETURN_CODE 77)

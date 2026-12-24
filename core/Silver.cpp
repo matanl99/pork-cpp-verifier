@@ -666,7 +666,56 @@ std::vector<ContractProbe> silver(
       if (job.orderProof) run[*job.orderProof] = true;
     }
   }
+  auto hasWitness = [](const ProofResult& sat) {
+    return sat && sat->size() == 1 && sat->front().description == kSatisfiableMarker &&
+           sat->front().missingFunction.empty();
+  };
+  // WitnessProbe only ordinary model-A self-tests. Keep programs intact for
+  // induction retries, larger models and proof-range validation.
+  struct WitnessProbe {
+    std::size_t id;
+    const Job* job;
+  };
+  std::vector<WitnessProbe> witnessProbes;
+  for (const auto& job : work) {
+    if ((!run.empty() && !run[job.proof]) || !job.parts.front()->entry.contains("#ifdef PORK_SINGLE_INPUT\n"))
+      continue;
+    for (auto id : {job.selfTest, job.reachTest})
+      if (id) witnessProbes.push_back({*id, &job});
+  }
+  std::vector<std::string> originals;
+  for (auto [id, job] : witnessProbes) {
+    originals.push_back(std::move(programs[id]));
+    programs[id] = withDefines("#define PORK_SINGLE_INPUT 1\n", originals.back());
+  }
   auto results = proveAll(programs, prover, jobs, run, progress);
+  std::vector<std::string> fallback;
+  std::vector<std::size_t> retryIds;
+  for (std::size_t i = 0; i < witnessProbes.size(); ++i) {
+    auto [id, job] = witnessProbes[i];
+    programs[id] = std::move(originals[i]);
+    const auto& answer = results[id];
+    if (job->selfTest == id && hasWitness(answer)) continue;
+    if (job->reachTest == id && answer) {
+      std::set<std::string> remaining;
+      auto expect = [&](const CFunction& c) {
+        for (std::size_t k = 0; k < c.reach.size(); ++k)
+          remaining.insert(std::string(kReachMarker) + " " + c.name + " " + std::to_string(k));
+      };
+      expect(*job->parts.front());
+      for (const auto& in : job->inlined) expect(*in.first);
+      bool clean = !remaining.empty();
+      for (const auto& f : *answer)
+        if (!f.missingFunction.empty() || !remaining.erase(f.description)) clean = false;
+      if (clean && remaining.empty()) continue;
+    }
+    retryIds.push_back(id);
+    fallback.push_back(programs[id]);
+  }
+  if (!fallback.empty()) {
+    auto full = proveAll(fallback, prover, jobs);
+    for (std::size_t i = 0; i < full.size(); ++i) results[retryIds[i]] = std::move(full[i]);
+  }
   // SLV-125: a proof by induction that fails is made again with the loops
   // unrolled (PORK_UNROLL), as without SLV-125: after an induction loop only
   // the last round's postcondition is known. A finding may depend on an
@@ -746,10 +795,6 @@ std::vector<ContractProbe> silver(
       checkDomain[*job.domainTest] = answer ? answer->empty() : hitLimit(answer.error());
     }
   auto witnesses = proveAll(domainTests, prover, jobs, checkDomain);
-  auto hasWitness = [](const ProofResult& sat) {
-    return sat && sat->size() == 1 && sat->front().description == kSatisfiableMarker &&
-           sat->front().missingFunction.empty();
-  };
   auto witnessed = [&](const Job& job) { return hasWitness(witnesses[*job.domainTest]); };
   // The domain harness assumes every precondition before the extra bound.
   // Its marker therefore also witnesses the ordinary preconditions, but

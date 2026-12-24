@@ -839,6 +839,7 @@ The loop may be only one of several costs in the query.
 | `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
 | `--silver-induction-stats` | automatic | [Report loop matches and unrolled retries](#induction-statistics). Can be enabled without changing the proof strategy. |
 | `--silver-auto` | off | [Combined Silver preset](#combined-silver-preset) for CBMC. Explicit options take precedence. |
+| `--silver-small-witness` | off | Experimental CBMC option, separate from `--silver-auto`. Try one element per eligible input vector of records before ordinary precondition and reachability queries. Each probe gets up to two seconds of solver time or the shorter configured timeout. Missing witnesses or incomplete reachability trigger the full query and can increase total time. Safety and `PORK_PROVED_FOR` validation always keep the full input bounds. |
 | `--silver-accumulator-induction` | off | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
 | `--silver-slice-induction` | off | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
 | `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |

@@ -2833,7 +2833,14 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
       most = inputBound();
       if (n) most = "(" + most + " < " + std::to_string(*n) + "ul ? " + most + " : " + std::to_string(*n) + "ul)";
     }
-    std::string out = "  __CPROVER_assume(" + path + ".size <= " + most + ");\n";
+    std::string out;
+    // Keep the original bound and backing storage. The extra assumption
+    // is active only in a separate existential query for a record vector.
+    if (options_.smallWitness && options_.vectorBound > 1 && vectorSpec(spec) &&
+        optionalValue(*spec)->isRecordType() && !path.contains('[') &&
+        (path.starts_with("self.") || path.starts_with("pork_a")))
+      out = "#ifdef PORK_SINGLE_INPUT\n  __CPROVER_assume(" + path + ".size == 1ul);\n#endif\n";
+    out += "  __CPROVER_assume(" + path + ".size <= " + most + ");\n";
     if (!inner.empty())
       out += "  for (unsigned long " + k + " = 0; " + k + " < " + seqLimit(*spec) + "; ++" + k + ") {\n" + inner + "  }\n";
     return out;
