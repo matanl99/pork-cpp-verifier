@@ -1,5 +1,6 @@
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
+#include "NoReturn.hpp"
 #include "CompositionRoot.hpp"
 #include "MainArgs.hpp"
 
@@ -1996,9 +1997,9 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   // STN-113: [[noreturn]] som når sitt slut; STN-114: en funktion med
   // returvärde som når slutet av kroppen utan return ([stmt.return]: odefinierat).
   if (fd.hasBody() && !fd.isMain() && !isInterfaceContract(fd) && !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) &&
-      (fd.isNoReturn() || !fd.getReturnType()->isVoidType())) {
+      (declaredNoReturn(fd) || !fd.getReturnType()->isVoidType())) {
     EndReach end = endReach(fd);
-    if (fd.isNoReturn() && end.exit) return std::string("[[noreturn]] function may return");
+    if (declaredNoReturn(fd) && end.exit) return std::string("[[noreturn]] function may return");
     if (!fd.getReturnType()->isVoidType() && end.fallsOff)
       return std::string("the end of the function can be reached without a return");
   }

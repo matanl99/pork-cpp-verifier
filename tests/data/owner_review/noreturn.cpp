@@ -31,3 +31,6 @@ NORETURN void normal(){}
 void call_nil() { nil(); }
 void call_many() { many(); }
 ATTR void attributed() { std::free(nullptr); }
+void late_free() { std::free(nullptr); }
+NORETURN void late_free();
+void call_late() { late_free(); }

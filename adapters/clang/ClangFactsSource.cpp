@@ -14,6 +14,7 @@
 #include "FlowBuild.hpp"
 #include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
+#include "NoReturn.hpp"
 #include "MacroForms.hpp"
 #include "IncludeGroup.hpp"
 #include "StdintGroup.hpp"
@@ -1154,7 +1155,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Closed regions have no externally visible pointer parameters,
     // aliases or results. The region proof checks every operation and
     // hands the ordinary dependency pass all direct calls.
-    if (loans_.localOwners && !f.trusted && !f.local && !fd->isNoReturn()) {
+    if (loans_.localOwners && !f.trusted && !f.local && !declaredNoReturn(*fd)) {
       std::vector<const FunctionDecl*> direct;
       std::string reason;
       if (cStorage(*fd, direct, reason) || closedRegion(*fd, direct)) {

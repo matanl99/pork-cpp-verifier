@@ -61,6 +61,43 @@ unsigned checked(const Item* p) {
   return p->n;
 }
 
+// A later declaration changes the control flow assumed at subsequent calls.
+// rules: STN-113
+// expect: not-stone: [[noreturn]] function may return
+void stop() {}
+
+// rules: STN-113
+// expect: not-stone: calls non-stone 'stop'
+int before_attribute(int x) {
+  stop();
+  return x;
+}
+
+__attribute__((noreturn)) void stop();
+
+// rules: STN-113
+// expect: not-stone: calls non-stone 'stop'
+int caller(int x) {
+  stop();
+  return x;
+}
+
+// rules: STN-113
+// expect: not-stone: calls non-stone 'stop'
+int falls(int x) {
+  if (x > 0) return 1;
+  stop();
+}
+
+// rules: STN-113
+// expect: stone
+int ordinary(int x) { return x; }
+int ordinary(int);
+
+// rules: STN-113
+// expect: stone
+int ordinary_caller(int x) { return ordinary(x); }
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(

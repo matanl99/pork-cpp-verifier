@@ -25,8 +25,8 @@ transfer = analyze("transfer")
 for function in ("probe", "probeAssign"):
     expect(transfer, function, "not-stone: loans: passes 'a.r_', which may be empty")
 
-direct = ("Chain::push_front", "nil", "normal", "attributed")
-clients = ("one", "many", "call_many", "call_nil")
+direct = ("Chain::push_front", "nil", "normal", "attributed", "late_free")
+clients = ("one", "many", "call_many", "call_nil", "call_late")
 for options in ((), ("--local-owners",)):
     rejected = analyze("noreturn", *options)
     for function in direct:
