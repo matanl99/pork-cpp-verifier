@@ -516,8 +516,8 @@ void TextReport::finish() {
   clearProgress();
   // The summary: per level the functions that reached it or a higher one
   // (Gold also counts towards Silver, Bronze and Stone),
-  // then trusted and not-stone. Always show not-stone and, when
-  // requested, Gold, even with zero functions. Never starts with
+  // and Diamond, then trusted and not-stone. Always show not-stone and,
+  // when requested, Gold and Diamond, even with zero functions. Never starts with
   // file:line:column.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
   if (summary_ && units_ && total > 0) {
@@ -526,12 +526,12 @@ void TextReport::finish() {
     commonReasons();
   }
   if (summary_ && total > 0) {
-    // Gold is also counted in Silver.
-    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "trusted", "not-stone", "diamond"};
-    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kYellow, kRed, kGreen};
-    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::gold, Mark::trusted, Mark::notStone, Mark::diamond};
+    // Gold is also counted in Silver, and Diamond in Gold.
+    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "diamond", "trusted", "not-stone"};
+    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kGreen, kYellow, kRed};
+    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::gold, Mark::diamond, Mark::trusted, Mark::notStone};
     const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1],
-                                counts_[0], goldCount_, counts_[3], counts_[4], diamondCount_};
+                                counts_[0], goldCount_, diamondCount_, counts_[3], counts_[4]};
     // SLV-89: the silver line counts the proved functions only; those the
     // prover gave no answer for are counted and named on the 🚨 line.
     auto note = [&](int i) {
@@ -539,7 +539,7 @@ void TextReport::finish() {
       if (bounded == 0) return std::string();
       return " (" + std::to_string(bounded) + " of them only up to a size bound)";
     };
-    auto shown = [&](int i) { return reached[i] != 0 || i == 5 || (gold_ && i == 3) || (diamond_ && i == 6); };
+    auto shown = [&](int i) { return reached[i] != 0 || i == 6 || (gold_ && i == 3) || (diamond_ && i == 4); };
     Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';

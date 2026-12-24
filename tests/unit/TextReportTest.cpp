@@ -829,3 +829,20 @@ TEST(TextReport, NoteGoesToErrAtItsPlace) {
   q.note({"a.cpp", 12, 5, "'step' does nothing once 's.done' holds [HLP-FAST-BREAK-1]"});
   EXPECT_EQ(err2.str(), "");
 }
+
+// The summary lists Diamond after Gold, before trusted and not-stone, and
+// counts a Diamond function in every level below it.
+TEST(TextReport, SummaryListsDiamondAfterGold) {
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.gold.status = pork::GoldResult::Status::proved;
+  v.diamond = pork::DiamondResult{};
+  v.diamond->proved = true;
+  std::ostringstream out, err;
+  pork::TextReport report(out, err);
+  report.setGold(true);
+  report.setDiamond(true);
+  report.function(fact(), v);
+  report.finish();
+  EXPECT_TRUE(out.str().ends_with("pork: 1 function: 1 stone, 1 bronze, 1 silver, 1 gold, 1 diamond, 0 not-stone\n")) << out.str();
+}
