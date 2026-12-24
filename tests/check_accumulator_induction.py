@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert ": count: silver" in text and ": weights: silver" in text, text
         assert sum("accumulator induction" in c for c in programs) == 2*enabled, programs
         if enabled:
+            assert "2 of 2 loops matched a form, 2 in Silver functions without an unrolled retry" in text, text
             assert all("!defined(PORK_REACH_" in c and "accumulator initial bound" in c
                        and "loop invariant: accumulator bound" in c for c in programs)
 
@@ -69,10 +70,12 @@ with tempfile.TemporaryDirectory() as folder:
                          .replace("data[i] == key", "i < 8"))
     assert ": count: silver" in text, text
     assert any("#define PORK_UNROLL " in c for c in programs)
+    assert "2 of 2 loops matched a form" in text and "1 retried by unrolling" in text, text
 
     text, programs = run(tmp, "extra_write", source.replace("if (data[i] == key)",
                           "key = i; if (data[i] == key)").replace("total = 0", "total = 1"))
     assert not any("accumulator induction" in c for c in programs)
+    assert "0 of 2 loops matched a form" in text, text
     assert ": count: silver" in text and ": weights: silver" in text, text
 
     # An infeasible branch after the loop cannot be witnessed by a guessed exit.

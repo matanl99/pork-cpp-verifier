@@ -772,6 +772,16 @@ std::vector<ContractProbe> silver(
       results[job.proof] = std::move(retries[i]);
     }
   }
+  // Count each selected root once, independently of cache hits, inlining,
+  // reachability checks and retries with a larger input model.
+  for (const Job& job : work) {
+    if (!run.empty() && !run[job.proof]) continue;
+    auto& v = *job.verdict;
+    const auto& forms = job.parts.front()->inductionForms;
+    v.loopsSeen = static_cast<unsigned>(forms.size());
+    v.loopsMatched = static_cast<unsigned>(std::ranges::count_if(forms, [](const auto& f) { return f.second; }));
+    v.retriedUnrolled = job.unrolled;
+  }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
@@ -947,6 +957,17 @@ std::vector<ContractProbe> silver(
     if (!failures) {
       v.reason = failedText(failures.error());
       v.limitHit = hitLimit(failures.error());
+      v.safetyTimedOut = failures.error().timedOut && !failures.error().notRun &&
+                         (run.empty() || run[work[i].proof]);
+      if (v.safetyTimedOut && v.loopsSeen == v.loopsMatched) {
+        for (const auto* body : work[i].parts) {
+          if (body == work[i].parts.front() || work[i].asContract.contains(body)) continue;
+          if (std::ranges::any_of(body->inductionForms, [](const auto& f) { return !f.second; })) {
+            v.unmatchedCallee = factsOf.at(body)->name;
+            break;
+          }
+        }
+      }
       // SLV-16, SLV-89: a loop or a recursion that runs as often as the
       // inputs say is unrolled to --unwind; a precondition that bounds the
       // inputs makes the proof smaller, more time seldom does.
@@ -1190,6 +1211,7 @@ std::vector<ContractProbe> silver(
           } else {
             v.reason = failedText(provedB.error());
             v.limitHit = hitLimit(provedB.error());
+            v.safetyTimedOut = provedB.error().timedOut;
           }
         }
       }

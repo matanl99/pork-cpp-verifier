@@ -87,6 +87,7 @@ class TextReport : public IReport {
   // STN-198: a Silver run (--silver). Without it, the summary says once what
   // Stone does not check.
   void setSilver(bool on) { silver_ = on; }
+  void setInductionStats(bool on) { inductionStats_ = on; }
   void setDiamond(bool on) { diamond_ = on; }
   void setGold(bool on) { gold_ = on; }
   // --progress: one line on err that says how far the run has come, written
@@ -122,6 +123,8 @@ class TextReport : public IReport {
   bool silver_ = false;
   bool diamond_ = false;
   unsigned diamondCount_ = 0;
+  bool inductionStats_ = false;
+  unsigned loopsSeen_ = 0, loopsMatched_ = 0, loopsInSilver_ = 0, loopsRetried_ = 0;
   bool gold_ = false;
   unsigned goldCount_ = 0;
   std::vector<std::string> scopedFunctions_;

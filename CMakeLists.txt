@@ -558,6 +558,9 @@ set_tests_properties(inclusive_search PROPERTIES LABELS silver TIMEOUT 180)
 add_test(NAME loop_generator
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_loop_generator.py $<TARGET_FILE:pork>)
 set_tests_properties(loop_generator PROPERTIES LABELS silver TIMEOUT 180)
+add_test(NAME induction_stats
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_induction_stats.py $<TARGET_FILE:pork>)
+set_tests_properties(induction_stats PROPERTIES LABELS silver TIMEOUT 150 SKIP_RETURN_CODE 77)
 add_test(NAME accumulator_induction
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_accumulator_induction.py $<TARGET_FILE:pork>)
 set_tests_properties(accumulator_induction PROPERTIES LABELS silver TIMEOUT 180)

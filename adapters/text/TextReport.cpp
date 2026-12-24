@@ -231,6 +231,12 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   const bool gold = gold_ && v.kind == Verdict::Kind::silver && v.gold.status == GoldResult::Status::proved;
   const bool diamond = diamond_ && gold && v.diamond && v.diamond->proved;
   VerdictParts p = verdictParts(v, f.requirements, look, gold, diamond);
+  if (inductionStats_) {
+    loopsSeen_ += v.loopsSeen;
+    loopsMatched_ += v.loopsMatched;
+    if (v.retriedUnrolled) loopsRetried_ += v.loopsMatched;
+    else if (v.kind == Verdict::Kind::silver) loopsInSilver_ += v.loopsMatched;
+  }
   using U = Verdict::Uniqueness;
   const char* uniqueness = "not-run";
   switch (v.uniqueness) {
@@ -319,6 +325,18 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     out_ << '\n';
   }
   if (limit) out_ << "  limit: " << limitText(*limit) << '\n';
+  if (hints_ && inductionStats_ && v.safetyTimedOut && p.unanswered) {
+    unsigned missed = v.loopsSeen - v.loopsMatched;
+    if (missed)
+      out_ << "  induction: " << missed << (missed == 1 ? " loop did" : " loops did")
+           << " not match an induction form in this function. Try isolating the loop in a helper with a contract.\n";
+    else if (v.loopsMatched && v.retriedUnrolled)
+      out_ << "  induction: the proof matched a loop form but needed an unrolled retry. "
+              "Try isolating the loop in a helper with a contract.\n";
+    else if (!v.unmatchedCallee.empty())
+      out_ << "  induction: a loop in " << v.unmatchedCallee
+           << " did not match an induction form. Try a contract on that function.\n";
+  }
   if (allFindings_ && v.kind == Verdict::Kind::stone)
     for (const std::string& line : v.findings) out_ << "  finding: " << line << '\n';
   for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';
@@ -602,6 +620,10 @@ void TextReport::finish() {
       out_ << '\n';
     }
   }
+  if (summary_ && inductionStats_)
+    err_ << "pork: silver: induction: " << loopsMatched_ << " of " << loopsSeen_
+         << (loopsSeen_ == 1 ? " loop" : " loops") << " matched a form, " << loopsInSilver_ << " in Silver functions without an unrolled retry, "
+         << loopsRetried_ << " retried by unrolling\n";
   if (summary_ && !scopedFunctions_.empty()) {
     out_ << "  Outside the following ranges the proof gives no guarantee.\n";
     for (const auto& entry : scopedFunctions_) out_ << "    " << entry << '\n';

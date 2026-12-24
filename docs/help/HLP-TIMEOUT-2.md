@@ -17,6 +17,11 @@ within 47 steps, but each step is a division that the prover handles bit by bit,
 grows too large. More time seldom helps. A loop over a container or a span is never named: it
 ends within the model's sizes, so a timeout there gets HLP-TIMEOUT-1 (more time) instead.
 
+Try `--silver-induction-stats` to see which fraction of the loops matched
+an induction form. For a parser that also builds error messages, consider
+moving just the digit loop into a helper with a contract. See
+[one expensive operation per function](../provable_code.md#one-expensive-operation-per-function).
+
 **Instead:** state the range of inputs that the callers need, as a precondition. The proof then
 covers that range and no more.
 

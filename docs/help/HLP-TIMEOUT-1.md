@@ -26,6 +26,8 @@ outside its range. The earlier full attempt can miss errors there.
   for measured examples with division, digit parsing and multiplication.
 - One loop per function, with the loop body in a function of its own with a contract.
 - A contract on every function that is called, so the caller does not prove its body again.
+- Use `--silver-induction-stats` to check how many loops matched an
+  induction form and how many needed an unrolled retry.
 - The induction form for long loops (SLV-125), so the loop is not unrolled.
 - Cheap contracts: a shift instead of a multiplication, for example.
 

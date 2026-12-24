@@ -1059,6 +1059,7 @@ bool Translator::sizeOnly(const ParmVarDecl& p) const {
 // defined by Silver); called, the loop is unrolled, and its assumptions
 // count (CFunction::searchAssumptions).
 Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly) {
+  if (!unrolling_) out_.inductionForms[loop.getBeginLoc().getRawEncoding()] = true;
   bool was = unrolling_;
   unrolling_ = true;
   std::set<std::string> before = out_.assumptions;

@@ -145,6 +145,10 @@ llvm::cl::opt<std::string> silverLoopGenerator(
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverInductionStats(
+    "silver-induction-stats", llvm::cl::desc("Show source loop matches and unrolled retries "
+                                            "(automatic with experimental induction options)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverAccumulatorInduction(
     "silver-accumulator-induction",
     llvm::cl::desc("Try checked induction for fixed-trip integer accumulators (experimental)"),
@@ -719,6 +723,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-accumulator-induction requires --silver and CBMC\n";
     return pork::analysisFailed;
   }
+  if (silverInductionStats && !silverOpt) {
+    llvm::errs() << fatal << "--silver-induction-stats needs --silver\n";
+    return pork::analysisFailed;
+  }
   if (silverFindBound && !silverOpt) {
     llvm::errs() << fatal << "--silver-find-bound needs --silver\n";
     return pork::analysisFailed;
@@ -834,6 +842,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);
+  report.setInductionStats(silverInductionStats.getNumOccurrences() ? silverInductionStats.getValue()
+                           : silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off");
   report.setProver(silverProver);
   report.setGold(goldOpt);
   report.setDiamond(diamondOpt);

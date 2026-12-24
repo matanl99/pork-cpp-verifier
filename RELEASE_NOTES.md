@@ -5,6 +5,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `--silver-induction-stats` shows loop matches and retries by unrolling.
+  The experimental induction options enable this report automatically.
+
 - When a restricted proof hits a limit, Pork shows the attempted condition.
   The summary lists restricted proofs. In `--verdicts-out`, compare
   `declared_proved_for` with `proved_for` to see which bounds were needed.

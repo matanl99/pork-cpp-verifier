@@ -747,11 +747,39 @@ without `const` or `&` appended: `std::hypot(float, float)` becomes
 the name of a libc function the prover models itself. Without a contract:
 `not silver (not supported): no contract for 'f'`.
 
+### Induction statistics
+
+Add `--silver-induction-stats` to a Silver run to see how many loops fit
+the enabled forms. The option is on automatically with accumulator
+induction, slice induction or a loop generator other than `off`.
+Use `--silver-induction-stats=false` to turn it off. Solver selection
+alone does not enable these statistics.
+
+The summary on stderr counts source loops in the functions selected for
+Silver safety queries. Each function contributes its own loops once, even
+if it also appears inside other proofs. Saved results count. A function
+without a translated proof query contributes nothing. Extra checks for
+reachability, larger containers and contracts do not add loops.
+
+A match means the translator generated a one-step proof, including
+built-in induction and search forms. It does not mean that the solver
+proved the function. Of the matched loops, Pork separately counts those
+in functions that reached Silver or higher without retrying the root by
+unrolling, and those whose function was retried by unrolling, regardless
+of that retry's outcome. The counts need not add up to all matches.
+An unrolled retry can succeed. Check the verdict for coverage limits.
+
+On a safety timeout, an unmatched loop can prompt a suggestion to
+[extract a helper](provable_code.md#one-expensive-operation-per-function).
+The loop may be only one of several costs in the query.
+`--summary=no` hides the counts and `--hints=no` hides the suggestion.
+
 ### Provers and solvers
 
 | Option | Default | |
 |---|---|---|
 | `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
+| `--silver-induction-stats` | automatic | [Report loop matches and unrolled retries](#induction-statistics). Can be enabled without changing the proof strategy. |
 | `--silver-accumulator-induction` | off | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
 | `--silver-slice-induction` | off | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
 | `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |

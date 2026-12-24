@@ -744,6 +744,7 @@ Text Translator::stmt(const Stmt* s) {
     depths.b = &breakDepth_;
   }
   if (loop) {
+    if (!unrolling_) out_.inductionForms.try_emplace(s->getBeginLoc().getRawEncoding(), false);
     continueDepth_.push_back(scopes_.size());
     depths.c = &continueDepth_;
   }
@@ -1041,6 +1042,7 @@ Text Translator::stmt(const Stmt* s) {
     if (!unrolling_ && options_.sliceInduction && ((!trips && !count) || (fixed && *trips > 1))) {
       CFunction saved = out_;
       if (auto step = sliceStep(*f, trips.value_or(0), init, b, inc, at); step && !step->empty()) {
+        out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
         out_.sliceB = true;
         out_.unrolled = true;
         out_.accumulatorInduction = true;
@@ -1066,6 +1068,7 @@ Text Translator::stmt(const Stmt* s) {
     // continuation. Keep the original program for reachability and callers.
     auto induct = [&](const std::string& tag, const std::string& i, const std::string& inv, const std::string& havoc,
                       bool accumulator) {
+      out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
       out_.unrolled = true;
       out_.accumulatorInduction = true;
       std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +

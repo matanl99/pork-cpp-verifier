@@ -96,6 +96,19 @@ these selections on uncached queries. Without Bitwuzla, CBMC uses its
 usual SAT solver and the comparison may time out. See the
 [selection rules and retry order](docs/reference.md#provers-and-solvers).
 
+### Check whether induction applies
+
+Run the same input with and without experimental induction. The first
+command reports the built-in forms. The second also tries accumulators.
+
+```sh
+./build/release/pork --silver --silver-induction-stats examples/one_operation.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-accumulator-induction examples/one_operation.cpp -- -std=c++23 -Iinclude
+```
+
+A loop can reach Silver by unrolling even when no form matches. See
+[how the counters work](docs/reference.md#induction-statistics).
+
 ### Silver runtime
 
 Silver can take several minutes on a larger project, especially with an

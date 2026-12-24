@@ -295,6 +295,9 @@ struct CFunction {
   // eller en dispatch) har det. En inlinad funktions egen testram är inte med
   // i anroparens bevis.
   bool harnessBounded = false;
+  // One entry per source loop in this translation. Rebuilding the
+  // unrolled branch must not count the same statement twice.
+  std::map<unsigned, bool> inductionForms{};
   // SLV-125: the definition has induction loops, and with PORK_UNROLL defined
   // the same loops unrolled (the proof to fall back on).
   bool unrolled = false;
@@ -768,6 +771,11 @@ struct Verdict {
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
   std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
   std::string provedFor{};  // nonempty only when evidence needed the restricted domain
+  // Selected root queries only. A match describes the generated program,
+  // not a successful proof of the whole function.
+  unsigned loopsSeen = 0, loopsMatched = 0;
+  bool retriedUnrolled = false, safetyTimedOut = false;
+  std::string unmatchedCallee{};
   std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt
 
   std::string modelInputs{};
