@@ -1271,11 +1271,15 @@ const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
 // outside these, or a position outside [0, N], gives none for that path;
 // the others still count. Each position found is one the bound may have,
 // so when the budget of nodes or positions runs out, those found so far
-// are kept: a reversed pair among them is still a reason.
+// are kept: a reversed pair among them is still a reason. A walk that runs
+// out of nodes may have missed one, so the range is not accepted either
+// The cap of 64 positions drops positions too, but only past 64 distinct
+// ones of the bound, all of which are checked.
 using Positions = std::vector<array_positions::Position>;
 struct Bound {
   Positions positions;
-  bool chosen = false;  // a conditional chooses at run time
+  bool chosen = false;     // a conditional chooses at run time
+  bool exhausted = false;  // the walk stopped on its node budget: positions may be missing
 };
 
 // A std::array<T, N> specialisation with N in its arguments, else null.
@@ -1383,6 +1387,7 @@ class BoundWalk {
   Bound of(const Expr* e) {
     Bound b;
     walk(e, b);
+    b.exhausted = nodes_ > kMaxNodes;
     return b;
   }
 
@@ -1521,7 +1526,15 @@ Reason Checker::reversedRange(const CallParts& c) const {
                      " to another: they are two arrays, so the end is not reached from the start (STN-191, "
                      "[iterator.requirements.general])";
             }
-      if (first == nullptr) continue;
+      if (first == nullptr) {
+        // Unknown is rejected: positions the walk did not reach may be
+        // reversed ones.
+        if (firsts.exhausted || lasts.exhausted)
+          return "calls " + trustName(callee) +
+                 " with a range whose bounds have more positions than Stone follows, so it cannot check "
+                 "that the end is reached from the start (STN-191, [iterator.requirements.general])";
+        continue;
+      }
       const bool chosen = firsts.chosen || lasts.chosen;
       std::string array = "a";
       if (first->array != nullptr) {

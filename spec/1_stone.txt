@@ -1020,7 +1020,10 @@ within [0, N]:
     from element 3 to element 1`); the arms of each bound are taken one by
     one, not together with the other bound's (`c ? &a[0] : &a[2], c ? &a[1]
     : &a[3]` is rejected), and a bound with more positions than the check
-    follows keeps those it found; also of a std::array<T, N>, whose length
+    follows keeps those it found; a bound whose spellings the check cannot
+    walk to the end (a budget of nodes) may hide a reversed position, so
+    the range is rejected (`a range whose bounds have more positions than
+    Stone follows`); also of a std::array<T, N>, whose length
     is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
     std::begin(a), std::cend/std::cbegin, a constant step of them
     (`a.begin() + 3, a.begin() + 1`) and a.data() (with N = 0 begin() ==
