@@ -285,6 +285,10 @@ target_compile_definitions(pork_unit_tests PRIVATE PORK_CONTRACTS_DIR="${CMAKE_C
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
+# Exercise the adapter without pulling Clang into the core unit tests.
+add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp)
+target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
+gtest_discover_tests(pork_clang_tests)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Korpusen i två delar: utan Silver (sekunder, parallellt) och Silver-fallen
