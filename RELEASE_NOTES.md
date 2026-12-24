@@ -226,6 +226,15 @@ Changes since 0.15.0.
   timeout from one slow run. To leave the saved results untouched, give
   `--silver-cache` an empty directory. (SLV-191)
 
+- **A timeout names products of two values.** When a proof times out and
+  the function multiplies two values that the inputs choose, the reason
+  names the lines and says that a precondition bounding one of them makes
+  the proof smaller. Such products are what the provers handle worst:
+  that a product computed in halves equals the whole product is not proved
+  in minutes even for two 16-bit values. A few listed values or a small
+  bound are proved at once.
+  [HLP-TIMEOUT-3](docs/help/HLP-TIMEOUT-3.md) (SLV-192)
+
 ### Fixes
 
 - **The contract files are found from where the binary is.** A source

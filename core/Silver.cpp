@@ -286,13 +286,14 @@ unsigned long roundLine(const std::string& round) {
 // loops are not named. The function proved comes first, then the inlined
 // ones, each in the order of their lines.
 std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts,
-                                      const std::set<const CFunction*>& asContract) {
+                                      const std::set<const CFunction*>& asContract,
+                                      std::set<std::string> CFunction::* which = &CFunction::openRounds) {
   std::vector<std::string> out;
   std::vector<std::string> rest;
   for (std::size_t j = 0; j < parts.size(); ++j)
     if (!asContract.contains(parts[j]))
-      (j == 0 ? out : rest).insert((j == 0 ? out : rest).end(), parts[j]->openRounds.begin(),
-                                   parts[j]->openRounds.end());
+      (j == 0 ? out : rest).insert((j == 0 ? out : rest).end(), (parts[j]->*which).begin(),
+                                   (parts[j]->*which).end());
   std::ranges::stable_sort(out, {}, roundLine);
   std::ranges::stable_sort(rest, {}, roundLine);
   for (std::string& o : rest)
@@ -872,14 +873,29 @@ std::vector<ContractProbe> silver(
       // inputs makes the proof smaller, more time seldom does.
       if (v.limitHit && !failures.error().notRun) {
         std::vector<std::string> open = openRoundsOf(work[i].parts, work[i].asContract);
-        if (!open.empty()) {
+        auto listed = [](const std::vector<std::string>& all) {
           std::string named;
           std::size_t k = 0;
-          for (const std::string& o : open) {
+          for (const std::string& o : all) {
             if (k == 2) break;
-            named += (k++ == 0 ? "" : open.size() == 2 ? " and " : ", ") + o;
+            named += (k++ == 0 ? "" : all.size() == 2 ? " and " : ", ") + o;
           }
-          if (open.size() > 2) named += " and " + std::to_string(open.size() - 2) + " more";
+          if (all.size() > 2) named += " and " + std::to_string(all.size() - 2) + " more";
+          return named;
+        };
+        // SLV-192: without such a loop, a product of two values that the
+        // inputs choose is the likely cost; the advice on time stays, since
+        // the product need not be the reason.
+        if (open.empty() && failures.error().timedOut) {
+          std::vector<std::string> products =
+              openRoundsOf(work[i].parts, work[i].asContract, &CFunction::openProducts);
+          if (!products.empty())
+            v.reason += "; " + listed(products) + (products.size() == 1 ? " multiplies" : " multiply") +
+                        " two values that the inputs choose: a precondition that bounds one of them makes the "
+                        "proof smaller (SLV-192)";
+        }
+        if (!open.empty()) {
+          std::string named = listed(open);
           // more time is not the advice here
           if (auto at = v.reason.find(" (raise --silver-timeout)"); at != std::string::npos)
             v.reason.erase(at, std::string_view(" (raise --silver-timeout)").size());

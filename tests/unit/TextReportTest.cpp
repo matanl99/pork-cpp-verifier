@@ -944,3 +944,11 @@ TEST(TextReport, LimitInVerdictsOut) {
   EXPECT_NE(out.str().find("  limit: proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough\n"),
             std::string::npos);
 }
+
+// SLV-192: a timeout that names a product of two values has its own help page.
+TEST(TextReport, HelpForATimeoutOnAProduct) {
+  EXPECT_EQ(pork::helpFor("prover failed: cbmc timed out after 10 s (raise --silver-timeout); the product at line 5 "
+                          "multiplies two values that the inputs choose: a precondition that bounds one of them "
+                          "makes the proof smaller (SLV-192)"),
+            "HLP-TIMEOUT-3");
+}

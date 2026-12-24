@@ -52,6 +52,27 @@ TEST(Diamond, TimeoutStopsEachStage) {
   }
 }
 
+// SLV-192: only the equality question runs the two bodies, so only its
+// timeout names their products.
+TEST(Diamond, TimeoutNamesProductsOnlyInTheEqualityQuestion) {
+  for (unsigned stage : {1, 2, 3}) {
+    Fixture f;
+    (**f.facts["i"].c).openProducts = {"the product at line 9"};
+    (**f.facts["r"].c).openProducts = {"the product at line 4"};
+    f.prover.timeout = stage;
+    auto& v = f.run();
+    ASSERT_TRUE(v.diamond);
+    EXPECT_EQ(v.diamond->status, "timeout");
+    const bool named = v.reason.find("multiply two values that the inputs choose") != std::string::npos;
+    EXPECT_EQ(named, stage == 3) << v.reason;
+    if (stage == 3) {
+      EXPECT_NE(v.reason.find("the product at line 9 and the product at line 4 multiply"), std::string::npos)
+          << v.reason;
+      EXPECT_EQ(v.diamond->domain, "covered");
+    }
+  }
+}
+
 TEST(Diamond, EmptyDomainCannotProveEquality) {
   Fixture f;
   f.prover.empty = true;

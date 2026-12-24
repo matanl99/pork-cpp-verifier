@@ -277,6 +277,10 @@ struct CFunction {
   // to --unwind: "the loop at line 2", "the recursive call at line 3". A
   // timeout names them (SLV-89).
   std::set<std::string> openRounds;
+  // SLV-192: integer products of two values that are not constants, "the
+  // product at line 5". A prover handles such a product bit by bit; a
+  // timeout names them.
+  std::set<std::string> openProducts;
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;

@@ -597,6 +597,33 @@ TEST(Silver, TimeoutNamesTheLoopThatRunsAsTheInputsSay) {
   EXPECT_TRUE(r.verdicts.at("usr:f").limitHit);
 }
 
+// SLV-192: without such a loop, a timeout names the products of two values
+// that the inputs choose, and keeps the advice on time.
+TEST(Silver, TimeoutNamesTheProductOfTwoValues) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f");
+  f.c->value().openProducts = {"the product at line 5", "the product at line 12", "the product at line 7"};
+  run(r, {f});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s (raise --silver-timeout); the product at line 5, the "
+            "product at line 7 and 1 more multiply two values that the inputs choose: a precondition that "
+            "bounds one of them makes the proof smaller (SLV-192)");
+  EXPECT_TRUE(r.verdicts.at("usr:f").limitHit);
+}
+
+TEST(Silver, TimeoutWithALoopAsTheInputsSayDoesNotNameProducts) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});
+  FunctionFacts f = fn("f");
+  f.c->value().openRounds = {"the loop at line 2"};
+  f.c->value().openProducts = {"the product at line 5"};
+  run(r, {f});
+  EXPECT_EQ(r.verdicts.at("usr:f").reason,
+            "prover failed: cbmc timed out after 10 s; the loop at line 2 runs as often as the inputs say: a "
+            "precondition that bounds them makes the proof smaller (SLV-16)");
+}
+
 TEST(Silver, TimeoutWithoutSuchALoopKeepsItsAdvice) {
   Fixture r;
   r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});

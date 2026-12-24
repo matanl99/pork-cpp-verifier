@@ -34,6 +34,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-VLA-1](HLP-VLA-1.md) | `int buf[n]`: an array whose length is decided at run time | `std::vector`, or `std::array` with a bound and a precondition |
 | [HLP-TIMEOUT-1](HLP-TIMEOUT-1.md) | the prover timed out | a smaller proof: one loop per function, contracts, induction form |
 | [HLP-TIMEOUT-2](HLP-TIMEOUT-2.md) | the prover timed out on a loop or recursion that runs as often as the inputs say | a precondition that bounds the inputs to what the callers need |
+| [HLP-TIMEOUT-3](HLP-TIMEOUT-3.md) | the prover timed out on a function that multiplies two values the inputs choose | a precondition that bounds one of them to what the callers pass |
 | [HLP-RECURSIVE-1](HLP-RECURSIVE-1.md) | `recursive type Node (not translated yet)`: a type holding a container of itself | a table of nodes linked by index |
 | [HLP-BINARY-1](HLP-BINARY-1.md) | `read`, `write`, `tellg` or a stream iterator on a file | `>>` and `<<` a byte at a time, after `std::noskipws` |
 

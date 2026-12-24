@@ -207,6 +207,25 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
       v.reason = "PORK_EQUIVALENT: " + v.diamond->detail;
       if (v.diamond->status == "timeout" || v.diamond->status == "interrupted")
         v.reason = "prover failed: " + v.reason;
+      // SLV-192: the products of the function and of its reference. Only
+      // the equality question runs the two bodies; the questions about the
+      // domain before it hold the preconditions alone.
+      if (v.diamond->status == "timeout" && v.diamond->domain == "covered") {
+        std::vector<std::string> products;
+        for (const std::string& part : {id, v.diamond->binding.reference})
+          if (auto f = facts.find(part); f != facts.end() && f->second.c && f->second.c->has_value())
+            for (const std::string& p : f->second.c->value().openProducts)
+              if (std::ranges::find(products, p) == products.end()) products.push_back(p);
+        if (!products.empty()) {
+          std::string named = products[0];
+          if (products.size() == 2) named += " and " + products[1];
+          if (products.size() > 2)
+            named += ", " + products[1] + " and " + std::to_string(products.size() - 2) + " more";
+          v.reason += "; " + named + (products.size() == 1 ? " multiplies" : " multiply") +
+                      " two values that the inputs choose: a precondition that bounds one of them makes the "
+                      "proof smaller (SLV-192)";
+        }
+      }
       else if (v.diamond->status == "unknown" && v.diamond->domain == "unchecked")
         v.reason = std::string(kModelLimit) + v.reason;
       v.gold = {};

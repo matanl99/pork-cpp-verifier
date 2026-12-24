@@ -527,6 +527,12 @@ Text Translator::unmarkedExpr(const Expr* e) {
       const auto type = compound ? compound->getComputationResultType() : b->getType();
       if (type->isIntegerType()) {
         if (product) {
+          // SLV-192: a product of two values that the inputs choose
+          if (!b->getRHS()->getIntegerConstantExpr(ctx_) && !b->getLHS()->getIntegerConstantExpr(ctx_))
+            if (unsigned line = ctx_.getSourceManager().getPresumedLineNumber(
+                    ctx_.getSourceManager().getExpansionLoc(b->getOperatorLoc()));
+                line != 0)
+              out_.openProducts.insert("the product at line " + std::to_string(line));
           if (type->isUnsignedIntegerType() && !b->getRHS()->getIntegerConstantExpr(ctx_) &&
               !b->getLHS()->getIntegerConstantExpr(ctx_))
             out_.comparison.variableArithmetic = true;
