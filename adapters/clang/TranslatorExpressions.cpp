@@ -301,6 +301,8 @@ bool Translator::isThis(const Expr* e) {
   return u != nullptr && u->getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u->getSubExpr()));
 }
 
+static bool twiceIsOnce(const Expr* e);
+
 Text Translator::expr(const Expr* e) {
   // STN-20, andra stycket: en `++`, `--`, `=` eller `op=` inne i ett uttryck
   // får en markör. Översättningen får inte skriva den två gånger (en
@@ -597,12 +599,39 @@ Text Translator::unmarkedExpr(const Expr* e) {
       TRY(rt, cType(b->getRHS()->getType()));
       std::string k = "pork_ar" + std::to_string(++loops_);
       std::string done = "(" + l + " " + b->getOpcodeStr().str() + " " + k + ")";
+      std::string product;
+      if (auto zero = zeroTimesInfinity(*b, l, k)) {
+        if (!effectFree(b->getLHS())) return fail("a floating-point *= whose both sides have effects");
+        product = *zero + "; ";
+      }
       if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
         if (auto narrowed = narrowCompound(*ca, l, k)) {
           if (!*narrowed) return *narrowed;
           done = **narrowed;
         }
-      return "({ " + rt + " " + k + " = " + r + "; " + done + "; })";
+      return "({ " + rt + " " + k + " = " + r + "; " + product + done + "; })";
+    }
+    // SLV-196: the product of a zero and an infinity.
+    if (auto zero = zeroTimesInfinity(*b, l, r)) {
+      // Operands that only read are written twice, which keeps the
+      // prover's own text of the product; a long operand, as a product
+      // that has its own check, goes into a local instead.
+      if (twiceIsOnce(b->getLHS()) && twiceIsOnce(b->getRHS()) &&
+          (b->isAssignmentOp() || l.size() + r.size() <= 200)) {
+        std::string done = "(" + l + " " + b->getOpcodeStr().str() + " " + r + ")";
+        if (const auto* ca = dyn_cast<CompoundAssignOperator>(b))
+          if (auto narrowed = narrowCompound(*ca, l, r)) {
+            if (!*narrowed) return *narrowed;
+            done = **narrowed;
+          }
+        return "({ " + *zero + "; " + done + "; })";
+      }
+      if (b->isAssignmentOp()) return fail("a floating-point *= on a place with effects");
+      TRY(ft, cType(b->getType()));
+      std::string n = std::to_string(++loops_);
+      std::string pl = "pork_ml" + n, pr = "pork_mr" + n;
+      return "({ " + ft + " " + pl + " = " + l + "; " + ft + " " + pr + " = " + r + "; " +
+             *zeroTimesInfinity(*b, pl, pr) + "; (" + pl + " * " + pr + "); })";
     }
     if (auto shifted = signedShiftLeft(*b, l, r)) return *shifted;
     if (auto guarded = assumedArith(*b, l, r)) return *guarded;
@@ -950,6 +979,56 @@ Text Translator::checkedConversion(const std::string& f, const std::string& t, c
 // is defined is assumed first (PORK_ASSUMED), in C that cannot overflow,
 // so the operation after it always passes the prover's check. Float
 // arithmetic is not guarded: whether it overflows shows only in its result.
+// An expression that reads places and computes, without a call, an
+// assignment or a step: evaluating it twice gives the same value.
+static bool twiceIsOnce(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  if (isa<DeclRefExpr, IntegerLiteral, FloatingLiteral, CharacterLiteral, CXXBoolLiteralExpr, CXXThisExpr>(e))
+    return true;
+  if (const auto* m = dyn_cast<MemberExpr>(e)) return twiceIsOnce(m->getBase());
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return twiceIsOnce(a->getBase()) && twiceIsOnce(a->getIdx());
+  if (const auto* c = dyn_cast<CastExpr>(e)) return twiceIsOnce(c->getSubExpr());
+  if (const auto* u = dyn_cast<UnaryOperator>(e)) return !u->isIncrementDecrementOp() && twiceIsOnce(u->getSubExpr());
+  if (const auto* b = dyn_cast<BinaryOperator>(e))
+    return !b->isAssignmentOp() && b->getOpcode() != BO_Comma && twiceIsOnce(b->getLHS()) && twiceIsOnce(b->getRHS());
+  return false;
+}
+
+// SLV-196: a floating-point product is a NaN when one operand is zero and
+// the other an infinity. The prover's NaN check sees the infinity on the
+// left; this is the check for a zero on the left and an infinity on the
+// right, as an assertion before the product. A right operand that is a
+// finite constant and a left operand that is a constant other than zero
+// need none.
+std::optional<std::string> Translator::zeroTimesInfinity(const BinaryOperator& b, const std::string& l,
+                                                         const std::string& r) {
+  if (b.getOpcode() != BO_Mul && b.getOpcode() != BO_MulAssign) return std::nullopt;
+  const auto* compound = dyn_cast<CompoundAssignOperator>(&b);
+  QualType type = compound ? compound->getComputationResultType() : b.getType();
+  const auto* bt = type.getCanonicalType()->getAs<BuiltinType>();
+  if (bt == nullptr || !type->isRealFloatingType()) return std::nullopt;
+  const char* isinf = bt->getKind() == BuiltinType::Float    ? "__CPROVER_isinff"
+                      : bt->getKind() == BuiltinType::Double ? "__CPROVER_isinfd"
+                                                             : "__CPROVER_isinfld";
+  Expr::EvalResult v;
+  if (b.getRHS()->EvaluateAsRValue(v, ctx_) && !v.HasSideEffects && v.Val.isFloat() && v.Val.getFloat().isFinite())
+    return std::nullopt;
+  if (b.getRHS()->EvaluateAsRValue(v, ctx_) && !v.HasSideEffects && v.Val.isInt()) return std::nullopt;
+  if (b.getLHS()->EvaluateAsRValue(v, ctx_) && !v.HasSideEffects &&
+      ((v.Val.isFloat() && !v.Val.getFloat().isZero()) || (v.Val.isInt() && v.Val.getInt() != 0)))
+    return std::nullopt;
+  auto ct = cType(type);
+  if (!ct) return std::nullopt;
+  // The product as the source has it, on one line.
+  std::string shown;
+  for (char c : sourceText(b))
+    if (!std::isspace(static_cast<unsigned char>(c))) shown += c;
+    else if (!shown.empty() && shown.back() != ' ') shown += ' ';
+  if (shown.empty() || shown.size() > 120) shown = "a product";
+  return "__CPROVER_assert(!((" + *ct + ")(" + l + ") == 0 && " + isinf + "((" + *ct + ")(" + r + "))), " +
+         quoted("NaN on * in " + shown) + ")";
+}
+
 std::optional<Text> Translator::assumedArith(const BinaryOperator& b, const std::string& l, const std::string& r) {
   if (!assumedPost_) return std::nullopt;
   BinaryOperatorKind op = b.getOpcode();

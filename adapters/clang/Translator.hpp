@@ -856,6 +856,7 @@ class Translator {
   Text narrowIncrement(const UnaryOperator& u, QualType t, const std::string& x);
   std::optional<Text> signedShiftLeft(const BinaryOperator& b, const std::string& l, const std::string& r);
   std::optional<Text> assumedArith(const BinaryOperator& b, const std::string& l, const std::string& r);
+  std::optional<std::string> zeroTimesInfinity(const BinaryOperator& b, const std::string& l, const std::string& r);
   std::optional<Text> assumedNegation(const UnaryOperator& u, const std::string& x);
   static bool effectFree(const Expr* e);
   std::optional<Text> narrowCompound(const CompoundAssignOperator& ca, const std::string& l, const std::string& r);

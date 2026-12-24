@@ -3523,3 +3523,16 @@ rounded value fits (`precondition of 'std::lround': the rounded value fits
 in long`). The unit test compares the contracts with libm for every input
 (SLV-69) and checks that the precondition holds exactly where the value
 fits.
+
+SLV-196  A zero times an infinity
+A floating-point product is a NaN when one operand is zero and the other
+an infinity, in either order. CBMC's NaN check for a product sees the
+infinity only as the left operand, so for `l * r` and `l *= r` of float,
+double or long double the proof program shall assert, before the product,
+that l is not zero while r is an infinity (`NaN on * in l * r`). No
+assertion is needed where r is a finite constant or l is a constant other
+than zero. Operands with effects are evaluated once, into locals; a
+floating-point `*=` whose left side has effects is not translated. The
+OpenCL search (--silver-gpu=hunt) reads such a product without the
+assertion: it samples finite inputs and looks at every result that is not
+finite itself.

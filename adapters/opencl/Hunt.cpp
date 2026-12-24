@@ -451,13 +451,41 @@ public:
   }
 };
 
+// Silver writes a floating-point product whose operands are plain as
+// `({ __CPROVER_assert(!(...), "NaN on * in l * r"); (l * r); })`: the
+// check for a zero times an infinity. The search samples finite inputs and
+// looks at every result that is not finite itself, so here the product is
+// read without that assertion.
+string plainProducts(llvm::StringRef program) {
+  string text = program.str();
+  const string open = "({ __CPROVER_assert(!((", message = ", \"NaN on * in ", after = "\"); (";
+  for (size_t at = text.rfind(open); at != string::npos; at = at == 0 ? string::npos : text.rfind(open, at - 1)) {
+    size_t m = text.find(message, at);
+    size_t next = text.find("__CPROVER_assert(", at + open.size());
+    if (m == string::npos || (next != string::npos && next < m)) continue;
+    size_t product = text.find(after, m);
+    if (product == string::npos) continue;
+    product += after.size() - 1;
+    int depth = 0;
+    size_t end = product;
+    for (; end < text.size(); ++end) {
+      if (text[end] == '(') ++depth;
+      else if (text[end] == ')' && --depth == 0) break;
+    }
+    if (end == text.size() || text.compare(end + 1, 4, "; })") != 0) continue;
+    text.erase(end + 1, 4);
+    text.erase(at, product - at);
+  }
+  return text;
+}
+
 string query(Device& device, llvm::StringRef program, bool& reused) try {
   why.clear();
   unsigned count = 0;
   string code;
   // The contract library that may follow the program is only for the
   // instruction interpreter.
-  try {code=translate(program.substr(0,program.find("\n/* pork contract library */\n")),count);}
+  try {code=translate(plainProducts(program.substr(0,program.find("\n/* pork contract library */\n"))),count);}
   catch(const Unsupported&){why.clear();return device.structuredSearch(program,reused);}
   return device.search(code, count, reused);
 } catch (const Nothing&) {

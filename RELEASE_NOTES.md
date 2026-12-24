@@ -23,6 +23,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   for the arguments with `PORK_PRE`. Of the result Silver knows that it is
   finite and on which side of 1 it is, not its value.
 
+- A zero times an infinity is found in either order. With cbmc, `x * s`
+  with `x` possibly zero and `s` an infinity (from `std::bit_cast`, say)
+  was `silver` although the product is a NaN; only `s * x` was a finding.
+  The proof program now has its own check, and the finding is `NaN on * in
+  x * s`. The text of every proof program with a floating-point product of
+  two values that are not constants changes, so their cached answers are
+  not reused.
+
 - The `unchecked:` line no longer names lines past the end of the file. A
   function with a `std::vector&` parameter that grows had checks of the
   translation's own first statements on lines of the C program
