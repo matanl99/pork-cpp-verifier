@@ -752,7 +752,8 @@ assumptions and size bound (`gold (up to 8 elements)`). In
 ([verdicts.md](verdicts.md)). Gold says that the contract restricts the
 result, not that it is the contract callers need: that is for a reviewer.
 [Examples and limits](../examples/gold/README.md) ·
-[Corpus measurement](gold-corpus.md)
+[Corpus measurement](gold-corpus.md) ·
+[Try changes to a function body](contract-mutations.md)
 
 ## Diamond
 

@@ -30,7 +30,10 @@ Run from the directory that the paths in the plan refer to. Supply
 unit per entry. The tool checks the original with Gold and each edited
 copy with Silver, selecting the named function. It runs without a proof
 cache and writes one JSON object per function. It never writes to the
-original file. Edits must match once on the selected line. Check that they
+original file. Before starting any proof, the tool checks all edits against snapshots
+of the sources. Edits must match once on the selected line. Use function
+names that identify exactly one row in the report. Overloads with the
+same displayed name cannot be selected separately. Check that they
 are in the intended body, outside contracts, macros and comments. The tool
 rejects lines containing `PORK_` but does not parse C++.
 

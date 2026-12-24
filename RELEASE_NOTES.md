@@ -40,6 +40,14 @@ Changes since 0.15.0.
   within one function, handed to and from functions whose ownership can be
   followed (STN-244). [Local ownership](docs/local-ownership.md)
 
+### Tools
+
+- **`tools/contract_mutations.py`.** Runs a hand-written plan of edits
+  to function bodies, one edit per temporary copy, and records for each
+  whether the function's `PORK_POST` or another check stops it or the
+  edit survives. The whole plan is validated before the first proof.
+  [Which changes does a contract detect?](docs/contract-mutations.md)
+
 ### Documentation
 
 - The README, the reference, the quick start, the coverage page, the

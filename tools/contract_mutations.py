@@ -7,14 +7,38 @@ import subprocess
 import tempfile
 
 
+def validate(case):
+    src, name, edits = Path(case["source"]).resolve(), case["function"], case["edits"]
+    if not isinstance(name, str) or not name or not isinstance(edits, list) or not edits:
+        raise ValueError(f"{src}: expected a function name and nonempty edits list")
+    lines = src.read_text().splitlines(keepends=True)
+    seen = set()
+    for edit in edits:
+        if not isinstance(edit, list) or len(edit) != 3:
+            raise ValueError(f"{src}: invalid edit {edit!r}")
+        line, before, after = edit
+        if type(line) is not int or not 1 <= line <= len(lines):
+            raise ValueError(f"{src}: line {line!r} outside 1..{len(lines)}")
+        text = lines[line - 1].rstrip("\r\n")
+        where = f"{src}:{line} ({name})"
+        if (not isinstance(before, str) or not isinstance(after, str) or not before or
+                before == after or any(c in before + after for c in "\r\n")):
+            raise ValueError(f"{where}: invalid edit {edit!r}")
+        if tuple(edit) in seen:
+            raise ValueError(f"{where}: duplicate edit {edit!r}")
+        seen.add(tuple(edit))
+        if "PORK_" in text:
+            raise ValueError(f"{where}: protected line containing PORK_: {text}")
+        if before not in text:
+            raise ValueError(f"{where}: {before!r} not found in line: {text}")
+        if text.find(before, text.index(before) + 1) != -1:
+            raise ValueError(f"{where}: {before!r} occurs multiple times in line: {text}")
+    return src, lines
+
+
 def mutate(lines, edit):
     line, before, after = edit
-    if not 1 <= line <= len(lines) or not before or before == after or '\n' in before + after:
-        raise ValueError(f"invalid edit {edit}")
-    text = lines[line - 1]
-    if text.count(before) != 1 or "PORK_" in text:
-        raise ValueError(f"ambiguous or protected line for {edit}")
-    return ''.join(lines[:line - 1] + [text.replace(before, after)] + lines[line:])
+    return ''.join(lines[:line - 1] + [lines[line - 1].replace(before, after)] + lines[line:])
 
 
 def classify(row, name):
@@ -30,12 +54,8 @@ def classify(row, name):
     return "other-error" if reason else "undecided"
 
 
-def measure(case, args):
-    src, name = Path(case["source"]).resolve(), case["function"]
-    lines = src.read_text().splitlines(keepends=True)
-    edits = case["edits"]
-    if len(set(map(tuple, edits))) != len(edits):
-        raise ValueError(f"duplicate edits for {name}")
+def measure(case, src, lines, args):
+    name, edits = case["function"], case["edits"]
     results = []
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / src.name
@@ -52,9 +72,11 @@ def measure(case, args):
             rows = ([r for r in map(json.loads, report.read_text().splitlines())
                      if r["name"] == name] if report.exists() else [])
             if proc.returncode != 0 or len(rows) != 1:
+                detail = (f"{len(rows)} matching report rows for {name}, expected one"
+                          if len(rows) > 1 or proc.returncode == 0 else proc.stderr[-500:])
                 if not edit:
-                    raise RuntimeError(f"baseline failed for {name}: {proc.stderr[-500:]}")
-                results.append(dict(edit=edit, outcome="run-failed", detail=proc.stderr[-500:]))
+                    raise RuntimeError(f"baseline failed for {name}: {detail}")
+                results.append(dict(edit=edit, outcome="run-failed", detail=detail))
                 continue
             row = rows[0]
             outcome = classify(row, name)
@@ -76,8 +98,16 @@ def main():
     parser.add_argument("plan", type=Path)
     parser.add_argument("flags", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    for case in json.loads(args.plan.read_text()):
-        print(json.dumps(measure(case, args)), flush=True)
+    try:
+        cases = json.loads(args.plan.read_text())
+        if not isinstance(cases, list) or not cases:
+            raise ValueError("expected a nonempty list of cases")
+        # Validate every edit first. Run against those same source snapshots.
+        prepared = [(case, *validate(case)) for case in cases]
+        for case, src, lines in prepared:
+            print(json.dumps(measure(case, src, lines, args)), flush=True)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

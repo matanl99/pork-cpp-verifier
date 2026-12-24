@@ -32,3 +32,23 @@ int bit(int x) {
     plan.write_text(json.dumps([dict(source=str(source), function="bit", edits=[[3, "0", "1"]])]))
     bad = subprocess.run(cmd, capture_output=True, text=True)
     assert bad.returncode != 0 and "protected line" in bad.stderr, bad
+
+    # A bad edit in the last case must stop even the first baseline.
+    missing = cmd.copy()
+    missing[3] = str(Path(tmp) / "no-such-pork")
+    valid = dict(source=str(source), function="bit", edits=edits)
+    for edit, message in [([99, "x", "y"], "outside 1.."),
+                          ([4, "absent", "0"], "not found"),
+                          ([4, " ", "_"], "occurs multiple times"),
+                          ([3, "0", "1"], "protected line")]:
+        plan.write_text(json.dumps([valid, dict(valid, edits=[edit])]))
+        bad = subprocess.run(missing, capture_output=True, text=True)
+        assert bad.returncode == 2 and message in bad.stderr and "Traceback" not in bad.stderr, bad
+        if edit[0] == 4:
+            assert "return x & 1;" in bad.stderr, bad
+
+    source.write_text(body + "long bit(long x) { return x; }\n")
+    plan.write_text(json.dumps([valid]))
+    bad = subprocess.run(cmd, capture_output=True, text=True)
+    assert bad.returncode == 2 and "2 matching report rows for bit" in bad.stderr, bad
+    assert "Traceback" not in bad.stderr
