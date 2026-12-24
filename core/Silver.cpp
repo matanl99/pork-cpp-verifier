@@ -1684,7 +1684,10 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
       v.flowOracle.push_back("untested: " + why);
       continue;
     }
-    std::string program;
+    // SLV-125: the loops unrolled. A loop proved by induction starts a later
+    // round from any value of the locals it writes; that value is no input
+    // of the function, and the oracle would take it for a dependence.
+    std::string program = "#define PORK_UNROLL 1\n";
     std::set<std::string> declared;
     for (const CFunction* c : parts)
       for (const auto& [key, text] : c->decls)
