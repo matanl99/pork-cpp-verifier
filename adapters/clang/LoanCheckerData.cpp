@@ -86,17 +86,17 @@ static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
   return assign && owning_detail::literalExchange(assign->getRHS());
 }
 
-// --- data() på en vektor, span eller vy (STN-112) -------------------
-// resultNullIfEmpty på något annat än unique_ptr: data() är null bara om
-// objektet är tomt. Till skillnad från unique_ptr (STN-89) antas en parameter
-// kunna vara tom vid ingången: bara en kontroll eller ett känt icke-tomt
-// ursprung gör den icke-tom, och varje ändring glömmer det.
+// --- data() on a vector, span or view (STN-112) ---------------------
+// resultNullIfEmpty on anything but unique_ptr: data() is null only if
+// the object is empty. Unlike unique_ptr (STN-89), a parameter is assumed
+// to be possibly empty at entry: only a check or a known non-empty
+// origin makes it non-empty, and every change forgets that.
 bool LoanChecker::viewData(const CXXMemberCallExpr* mc) const {
   return mc != nullptr && libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty &&
          !isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType().getNonReferenceType());
 }
 
-// Typen har ett data() som ovan.
+// The type has a data() as above.
 bool LoanChecker::viewType(QualType t) const {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || isUniquePtr(t.getNonReferenceType())) return false;
@@ -116,7 +116,7 @@ bool LoanChecker::readsOwnSize(const MemberExpr& m) const {
   return (md->getName() == "size" || md->getName() == "empty") && viewType(m.getBase()->getType());
 }
 
-// Storleken står i typen och är > 0: T[N], std::array<T, N>, std::span<T, N>.
+// The size is in the type and is > 0: T[N], std::array<T, N>, std::span<T, N>.
 bool LoanChecker::fixedNonEmpty(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   if (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr())) return a->getSize().getZExtValue() > 0;
@@ -128,7 +128,7 @@ bool LoanChecker::fixedNonEmpty(QualType t) {
       spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
     return false;
   llvm::APSInt n = spec->getTemplateArgs()[1].getAsIntegral();
-  return n != 0 && !n.isMaxValue();  // dynamic_extent är size_t(-1)
+  return n != 0 && !n.isMaxValue();  // dynamic_extent is size_t(-1)
 }
 
 // `std::vector<int> v{a}`: the constructor from a std::initializer_list
@@ -162,7 +162,7 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
   }
   auto member = [&](const Expr* x, const char* name) -> const Expr* {
     const auto* mc = dyn_cast<CXXMemberCallExpr>(x->IgnoreParenImpCasts());
-    // getMethodDecl() är null för ett anrop genom en medlemspekare, `(s.*pm)()`.
+    // getMethodDecl() is null for a call through a member pointer, `(s.*pm)()`.
     if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
         mc->getMethodDecl()->getNameAsString() != name)
       return nullptr;
@@ -593,11 +593,11 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
   }
 }
 
-// STN-108: falska kanten ur vakten `this != &o` i en godkänd flyttilldelning.
-// Ingen analyserad anropare flyttar ett objekt till sig självt (STN-57: x får
-// inte förekomma två gånger i uttrycket; G3: två referenser till samma
-// objekt i samma anrop avvisas), så sammanfattningen gäller this != &o.
-// std-kod som gör det (std::swap(x, x)) använder inte sammanfattningen.
+// STN-108: the false edge from the guard `this != &o` in an approved move assignment.
+// No analyzed caller moves an object to itself (STN-57: x must not
+// occur twice in the expression; G3: two references to the same
+// object in the same call are rejected), so the summary holds for this != &o.
+// std code that does so (std::swap(x, x)) does not use the summary.
 bool LoanChecker::selfMoveEdge(const CFGBlock& pred, const CFGBlock& b) {
   if (pred.succ_size() != 2) return false;
   const auto* cond = dyn_cast_or_null<Expr>(pred.getTerminatorCondition(false));
@@ -610,12 +610,12 @@ bool LoanChecker::selfMoveEdge(const CFGBlock& pred, const CFGBlock& b) {
          (pred.succ_begin() + (1 - self))->getReachableBlock() != &b;
 }
 
-// STN-130: ett assert(c) ger ingen kunskap efter sig. assert kontrolleras
-// bara utan NDEBUG, och bara på de vägar som körs, så det är ett påstående,
-// inte `if (c)`. Inuti villkoret gäller grenarna som vanligt (`assert(p &&
-// p->n > 0)`), men vid utgången ur assert:en återställs tomhet och fullhet
-// till vad de var vid ingången. Villkoret är rent (LocalCheck), så inget
-// annat ändras inuti. Nyckeln är makroanropets plats.
+// STN-130: an assert(c) gives no knowledge after it. assert is checked
+// only without NDEBUG, and only on the paths that run, so it is an assertion,
+// not `if (c)`. Inside the condition the branches apply as usual (`assert(p &&
+// p->n > 0)`), but at the exit from the assert emptiness and fullness are
+// restored to what they were at entry. The condition is pure (LocalCheck), so nothing
+// else changes inside. The key is the place of the macro call.
 std::optional<unsigned> LoanChecker::assertKey(SourceLocation loc) const {
   if (!loc.isValid() || !loc.isMacroID()) return std::nullopt;
   const LangOptions& lang = fd_.getASTContext().getLangOpts();
@@ -632,7 +632,7 @@ std::optional<unsigned> LoanChecker::assertKey(const CFGBlock& b) const {
   return std::nullopt;
 }
 
-// Blocket kör något ur assert:en med nyckeln key (ett element eller villkoret).
+// The block runs something from the assert with the key `key` (an element or the condition).
 bool LoanChecker::touchesAssert(const CFGBlock& b, unsigned key) const {
   for (const CFGElement& el : b)
     if (auto cs = el.getAs<CFGStmt>(); cs && assertKey(cs->getStmt()->getBeginLoc()) == key) return true;
@@ -643,7 +643,7 @@ bool LoanChecker::touchesAssert(const CFGBlock& b, unsigned key) const {
 void LoanChecker::leaveAssert(State& e, unsigned key) const {
   auto it = assertEntry_.find(key);
   if (it == assertEntry_.end()) {
-    e.full.clear();  // ingången inte sedd än (första varvet): inget säkert
+    e.full.clear();  // entry not seen yet (first round): nothing certain
     e.nonEmpty.clear();
     e.backFull.clear();
     e.elementsFull.clear();
@@ -660,7 +660,7 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
   e.empty.insert(it->second.empty.begin(), it->second.empty.end());
 }
 
-// Kanten pred -> b: villkoret i pred är sant eller falskt.
+// The edge pred -> b: the condition in pred is true or false.
 void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
   // STN-210: leaving `for (std::jthread& t : v) t.join();` the normal way
   // (the body has nothing else, so no break) joined every thread of v.
@@ -744,8 +744,8 @@ void LoanChecker::ownershipStep(const Stmt* st, State& s) {
 void LoanChecker::stmt(const Stmt* st, State& s) {
   if (ownership_.owner()) ownershipStep(st, s);
   if (inArgvCopy(st)) return;  // STN-187: argv and argc in the copy are no loans
-  // STN-175: catch-satsen binder undantagsobjektet, som inte är något i
-  // programmets data och inte lånar något.
+  // STN-175: the catch statement binds the exception object, which is nothing in
+  // the program's data and borrows nothing.
   if (isa<CXXCatchStmt>(st)) return;
   // STN-192: a local future's task may read what it borrows until get()
   // returns (the call is here after its object and arguments).
@@ -784,8 +784,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       }
   // STN-208: get() or wait() right on a std::async call.
   if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && asyncInit(c) == c) asyncWaitedHere(*c, st, s);
-  // STN-17 (memset över hela objektet): en skrivning av hela x. Argumentet
-  // `&x` och dess omvandling till void* läses inte.
+  // STN-17 (memset over the whole object): a write of the whole x. The argument
+  // `&x` and its conversion to void* are not read.
   if (memsetParts_.contains(st)) return;
   if (const auto* c = dyn_cast<CallExpr>(st))
     if (auto m = wholeWrite(*c)) {
@@ -815,8 +815,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     return;
   }
-  // STN-39: slutpekaren jämförs bara med en pekare in i
-  // samma objekt (r.ptr == text.data() + text.size()).
+  // STN-39: the end pointer is compared only with a pointer into
+  // the same object (r.ptr == text.data() + text.size()).
   if (const auto* b = dyn_cast<BinaryOperator>(st);
       checking_ && b != nullptr && b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&
       b->getRHS()->getType()->isPointerType() &&
@@ -827,7 +827,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     else if (auto d = differentObjects(l, r))
       fail(st, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
   }
-  // STN-136: p - q för två pekare kräver element i samma array ([expr.add]/5).
+  // STN-136: p - q for two pointers requires elements in the same array ([expr.add]/5).
   if (const auto* b = dyn_cast<BinaryOperator>(st);
       checking_ && b != nullptr && b->getOpcode() == BO_Sub && b->getLHS()->getType()->isPointerType() &&
       b->getRHS()->getType()->isPointerType()) {
@@ -836,8 +836,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (auto d = differentObjects(l, r))
         fail(st, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
   }
-  // STN-89: avreferering av en lokal pekare som kan vara null, och
-  // aggregatinitiering av en typ med en unique_ptr.
+  // STN-89: dereference of a local pointer that may be null, and
+  // aggregate initialization of a type with a unique_ptr.
   if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_Deref)
     derefPointer(u->getSubExpr(), st, s);
   if (const auto* m = dyn_cast<MemberExpr>(st); m != nullptr && m->isArrow()) derefPointer(m->getBase(), st, s);
@@ -868,9 +868,9 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       const auto* vd = dyn_cast<VarDecl>(d);
       const Expr* init = vd ? vd->getInit() : nullptr;
       if (init == nullptr) continue;
-      // STN-170 del 1, STN-171, [ofstream.cons], [ostringstream.cons],
-      // [ifstream.cons], [istringstream.cons]: en lokal ström öppnas med
-      // sökvägen och läget, eller kopierar texten, och håller inget av dem.
+      // STN-170 part 1, STN-171, [ofstream.cons], [ostringstream.cons],
+      // [ifstream.cons], [istringstream.cons]: a local stream is opened with
+      // the path and the mode, or copies the text, and holds neither of them.
       if (vd->hasLocalStorage() && !localStreamType(vd->getType()).empty()) continue;
       // STN-187: `std::vector<std::string> args(argv, argv + argc);` in main
       // copies the command line and borrows nothing.
@@ -894,14 +894,14 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         else if (!vd->getType()->isReferenceType() && containsUnique(vd->getType()))
           initFrom({rootOf(vd, Root::object), {}}, init, s);
       } else if (vd->getType()->isReferenceType() || types_.loanBearing(vd->getType())) {
-        // En statisk lokal variabel överlever funktionen: som en lagring.
+        // A static local variable outlives the function: as a store.
         escape(vd->getType()->isReferenceType() ? places(init, s) : values(init, s), st, "stores");
       }
     }
     return;
   }
-  // STN-106: f = std::exchange(o.f, nullptr) i en flyttilldelning: fältet tar
-  // över o.f (owningInit); efter `delete f` dinglar det inte längre.
+  // STN-106: f = std::exchange(o.f, nullptr) in a move assignment: the field takes
+  // over o.f (owningInit); after `delete f` it no longer dangles.
   if (const auto* b = dyn_cast<BinaryOperator>(st);
       b != nullptr && b->getOpcode() == BO_Assign && types_.owningFields().sanctioned(b)) {
     std::vector<PlaceRef> target = places(b->getLHS(), s);
@@ -923,10 +923,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
     if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
-    // Ett observerande pekarfält får värdets null-tillstånd.
+    // An observing pointer field gets the value's null state.
     if (b->getOpcode() == BO_Assign && observingMember(b->getLHS()) != nullptr) assignObserving(b->getLHS(), b->getRHS(), s);
-    // `(c ? p : q) = v`: vilken som ändras är okänt, så en pekare som kan
-    // bli null kan vara null efteråt (svag uppdatering).
+    // `(c ? p : q) = v`: which one is changed is unknown, so a pointer that may
+    // become null may be null afterwards (weak update).
     if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
       for (const VarDecl* w : assignedPointers(b->getLHS())) {
         std::vector<Place> assumed;
@@ -985,8 +985,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         return;
     }
     std::vector<Operand> ops = operands(c, fd);
-    // STN-106: std::exchange(o.f, nullptr) i en flyttkonstruktor. Ägandet går
-    // över (owningInit); nullptr är inget lån. Anropet skriver bara o.f.
+    // STN-106: std::exchange(o.f, nullptr) in a move constructor. Ownership passes
+    // over (owningInit); nullptr is no loan. The call writes only o.f.
     if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
         m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
       ops.pop_back();
@@ -994,8 +994,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       callEffects(c, fd, ops, s);
       return;
     }
-    // STN-89: förvillkor (inte tom), krav i sammanfattningen, flytt mellan
-    // unique_ptr, resultatets tillstånd.
+    // STN-89: precondition (not empty), requirement in the summary, move between
+    // unique_ptr, the state of the result.
     const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
     const Summary* own = ownSummary(fd, c);
     // STN-57: a saved pointer can read the moved value even when its
@@ -1049,9 +1049,9 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (lrule.nonEmpty && !ops.empty() && (ops.front().object || explicitObject) && !backKnownFull(ops.front().e, s))
       requireFull(trackedPlaces(ops.front().e, s), st, s);
     const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
-    // En implicit kopierings- eller flyttilldelning av en klass med en
-    // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,
-    // och sammanfattningen (räknad under kravet att källan är full) gäller inte.
+    // An implicit copy or move assignment of a class with a
+    // unique_ptr: as for the constructor the state is carried over field by field,
+    // and the summary (counted under the requirement that the source is full) does not apply.
     const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
     const auto* transitions = types_.owningFields().transitions(amd);
     struct FieldUpdate {
@@ -1097,7 +1097,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (assign != nullptr && (assign->getOperator() != OO_Equal || assign->getNumArgs() != 2 ||
                               !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
       assign = nullptr;
-    // Källan sparas före anropet (som tömmer det den flyttas från).
+    // The source is saved before the call (which empties what it is moved from).
     const Expr* lhs = assign ? assign->getArg(0) : nullptr;
     const Expr* rhs = assign ? assign->getArg(1) : nullptr;
     std::optional<Place> source;
@@ -1105,8 +1105,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       source = Place{rootOf(c, Root::temporary), {}};
       initFrom(*source, rhs, s);
     }
-    // release(): pekaren är null precis när källan var tom; tillståndet sparas
-    // före anropet (som tömmer källan) för den nya ägaren (STN-90).
+    // release(): the pointer is null exactly when the source was empty; the state is saved
+    // before the call (which empties the source) for the new owner (STN-90).
     if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
       if (transitions && transitions->size() == 1 && transitions->front().releases) {
         // The returned pointer carries the field's pre-call occupancy.
@@ -1118,12 +1118,12 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         else setEmpty(*key, s);
       }
     }
-    // reset(o.release()): den nya ägaren ärver källans tillstånd.
+    // reset(o.release()): the new owner inherits the source's state.
     std::optional<Place> handed;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
         mc != nullptr && mc->getNumArgs() == 1 && isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
       handed = releaseKey(mc->getArg(0));
-    // swap: tillstånden byter plats ([unique.ptr.single.modifiers], [utility.swap]).
+    // swap: the states swap places ([unique.ptr.single.modifiers], [utility.swap]).
     std::vector<Place> swapped;
     std::vector<std::vector<Place>> swapTargets;
     if (lrule.swaps && ops.size() == 2) {
@@ -1135,12 +1135,12 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         swapped.push_back(key);
       }
     }
-    // STN-141: exchange(p, v) med en pekare: p är null som v efter anropet.
+    // STN-141: exchange(p, v) with a pointer: p is null like v after the call.
     std::optional<Null> exchangedNull;
     std::vector<Place> exchangedAssumed;
     if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && c->getArg(0)->getType()->isPointerType()) {
       exchangedNull = pointerNull(c->getArg(1)->IgnoreParenImpCasts(), s, &exchangedAssumed);
-      // Resultatet (p:s gamla värde) räknas efter effekterna: spara det nu.
+      // The result (p's old value) is counted after the effects: save it now.
       OldNull& old = exchangedOld_[c];
       old.assumed.clear();
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
@@ -1236,31 +1236,31 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       }
     }
     resultEmptiness(c, lrule, own, s);
-    // Tilldelning till en lånebärande lokal variabel: it = m.find(k). Till
-    // något annat (ett fält, `out.text = t`): som en inbyggd tilldelning, en
-    // lagring som modellen kontrollerar men inte följer (storeOutside).
+    // Assignment to a loan-bearing local variable: it = m.find(k). To
+    // anything else (a field, `out.text = t`): as a built-in assignment, a
+    // store that the model checks but does not follow (storeOutside).
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
         oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 &&
         types_.loanBearing(oc->getArg(0)->getType())) {
       const auto* dr = dyn_cast<DeclRefExpr>(strip(oc->getArg(0)));
       const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-      // Samma typ: en kopia eller flytt, målet håller precis det högerledet
-      // håller. En konverterande tilldelning (`o = s` för en
-      // std::optional<std::string_view>) bygger målet ur högerledet: målet kan
-      // låna det högerledet betecknar, och det gamla ursprunget finns kvar.
+      // The same type: a copy or move, the target holds exactly what the right-hand side
+      // holds. A converting assignment (`o = s` for a
+      // std::optional<std::string_view>) builds the target from the right-hand side: the target may
+      // borrow what the right-hand side denotes, and the old origin remains.
       const Expr* rhsExpr = oc->getArg(1);
       bool sameType = fd_.getASTContext().hasSameUnqualifiedType(
           oc->getArg(0)->getType().getNonReferenceType().getCanonicalType(),
           rhsExpr->getType().getNonReferenceType().getCanonicalType());
-      // LC9 (granskning 2026-12-04): en egen operator= (också i ett fält
-      // eller element) kan lämna lånebärande delar orörda: målet behåller
-      // då sina gamla lån, och högerledets läggs till.
+      // LC9 (review 2026-12-04): a custom operator= (also in a field
+      // or element) may leave loan-bearing parts untouched: the target then keeps
+      // its old loans, and the right-hand side's are added.
       std::set<const CXXRecordDecl*, SrcLess> seenAssign;
       bool replaces = sameType && memberwiseRunsNoUserCode(oc->getArg(0)->getType().getNonReferenceType(), seenAssign);
       std::vector<PlaceRef> rhs;
       if (types_.loanBearing(rhsExpr->getType()))
         rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
-      // STN-142: copiesIn (*bi = x) kopierar in högerledet, lånar det inte.
+      // STN-142: copiesIn (*bi = x) copies in the right-hand side, does not borrow it.
       // STN-199: `f = callable` for a std::function keeps a copy too.
       bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn ||
                       (oc->getDirectCallee() != nullptr && stdFunctionConversion(*oc->getDirectCallee()) != nullptr);
@@ -1298,19 +1298,19 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     constructEmptiness(c, s);
     const Summary* own = ownSummary(ctor);
-    // En implicit kopierings- eller flyttkonstruktor: constructEmptiness har
-    // fört över tillståndet fält för fält. Sammanfattningen är räknad under
-    // kravet att källans fält inte är tomma, så varken kravet eller
-    // utgångstillståndet gäller (en tom unique_ptr får flyttas); källan till
-    // en flytt kan vara tom efteråt.
+    // An implicit copy or move constructor: constructEmptiness has
+    // carried the state over field by field. The summary is counted under
+    // the requirement that the source's fields are not empty, so neither the requirement nor
+    // the exit state applies (an empty unique_ptr may be moved); the source of
+    // a move may be empty afterwards.
     bool transfer = ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided() && !inStd(*ctor);
     if (own && c->getNumArgs() == 1 && slotTransfer(ctor, types_.owningFields())) {
       initFrom(tempPlace(c), c->getArg(0), s);
       transfer = true;
     }
     if (own != nullptr && !transfer) ownRequirements(c, ctor, ops, *own, s);
-    // En flytt- eller implicit kopieringskonstruktor flyttar bara tillståndet
-    // (constructEmptiness): den avrefererar inget.
+    // A move or implicit copy constructor only moves the state
+    // (constructEmptiness): it dereferences nothing.
     else if (!transfer && !(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
       unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
     callEffects(c, ctor, ops, s);
@@ -1352,15 +1352,15 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (rt->isPointerType() && pointerNull(v, s) != Null::no) record_.returnsNonNull = false;
     return;
   }
-  // STN-83: ett kast avslutar funktionen (ingen användning efteråt). Det
-  // kastade objektet får inte bära lån ut ur funktionen.
+  // STN-83: a throw ends the function (no use afterwards). The
+  // thrown object must not carry loans out of the function.
   if (const auto* te = dyn_cast<CXXThrowExpr>(st)) {
     const Expr* op = te->getSubExpr();
     if (op == nullptr) {
       if (!ownership_.owner()) fail(st, "rethrow");
       return;
     }
-    for (;;) {  // T("...") är en konstruktion: följ den
+    for (;;) {  // T("...") is a construction: follow it
       op = op->IgnoreParens();
       if (const auto* x = dyn_cast<CXXFunctionalCastExpr>(op)) op = x->getSubExpr();
       else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(op)) op = x->getSubExpr();
@@ -1380,8 +1380,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     return;
   }
   if (ownership_.checked(st)) return;
-  // STN-106: new i ett ägande fälts initierare (owningInit tar resten),
-  // delete av ett ägande fält i destruktorn (fältet dinglar: som tomt).
+  // STN-106: new in an owning field's initializer (owningInit takes the rest),
+  // delete of an owning field in the destructor (the field dangles: as empty).
   if (const auto* n = dyn_cast<CXXNewExpr>(st); n != nullptr && types_.owningFields().sanctioned(n)) return;
   if (const auto* d = dyn_cast<CXXDeleteExpr>(st)) {
     if (consumesOwner(*d, types_.owningFields())) return;
@@ -1390,8 +1390,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       return;
     }
   }
-  // Tillåtelselista (designbeslut): ett element som ingen gren
-  // ovan hanterar måste vara känt för att sakna låneeffekt, annars nej.
+  // Allow-list (design decision): an element that no branch
+  // above handles must be known to have no loan effect, otherwise no.
   if (!withoutLoanEffect(st)) {
     // glibc's assert in GNU C (-std=gnu11) is a statement expression; with
     // -std=c11 or -std=c23 it is the form STN-20 knows.
@@ -1407,8 +1407,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   }
 }
 
-// Noder som bara läser eller räknar: de skapar, flyttar eller ändrar inga
-// lån. Det de betecknar följs när en hanterad nod använder dem.
+// Nodes that only read or count: they create, move or change no
+// loans. What they denote is followed when a handled node uses them.
 bool LoanChecker::withoutLoanEffect(const Stmt* st) {
   if (const auto* u = dyn_cast<UnaryOperator>(st)) {
     switch (u->getOpcode()) {
@@ -1416,7 +1416,7 @@ bool LoanChecker::withoutLoanEffect(const Stmt* st) {
       case UO_Real: case UO_Imag: case UO_Extension:
         return true;
       default:
-        return false;  // ++/-- hanteras ovan, co_await m.fl. är okända
+        return false;  // ++/-- are handled above, co_await etc. are unknown
     }
   }
   if (const auto* c = dyn_cast<ExplicitCastExpr>(st))
@@ -1437,8 +1437,8 @@ bool LoanChecker::withoutLoanEffect(const Stmt* st) {
          !assumptions(st).empty();  // STN-221: not evaluated; LocalCheck allows only a pure condition
 }
 
-// Källtexten för en temporär i ett meddelande (`: '1'`), när den är kort och
-// på en rad; annars inget.
+// The source text of a temporary in a message (`: '1'`), when it is short and
+// on one line; otherwise nothing.
 std::string LoanChecker::temporaryText(const Place& p) const {
   const auto* e = dyn_cast_or_null<Expr>(p.root.stmt);
   if (e == nullptr) return "";
@@ -1448,12 +1448,12 @@ std::string LoanChecker::temporaryText(const Place& p) const {
   return ": '" + text.str() + "'";
 }
 
-// Ett lån lagras i något annat än en lokal variabel (ett fält, ett element):
-// modellen kan inte följa det. Lån av parametrar och *this är tillåtna
-// (de lever längre än funktionen), lokala inte.
-// Lokala variabeln `vd` lånar dessutom `refs` (efter en lagring i den). En
-// temporär dör vid slutet av det fullständiga uttrycket: lagras ett lån av
-// den i en variabel som används senare dinglar det (STN-93).
+// A loan is stored in something other than a local variable (a field, an element):
+// the model cannot follow it. Loans of parameters and *this are allowed
+// (they outlive the function), local ones not.
+// The local variable `vd` also borrows `refs` (after a store in it). A
+// temporary dies at the end of the full expression: if a loan of
+// it is stored in a variable that is used later it dangles (STN-93).
 void LoanChecker::growLocal(const VarDecl* vd, const std::vector<PlaceRef>& refs, const Stmt* at, State& s, bool replace) {
   std::set<int> more = bind(refs);
   if (replace) s[vd] = more;
@@ -1465,18 +1465,18 @@ void LoanChecker::growLocal(const VarDecl* vd, const std::vector<PlaceRef>& refs
                           temporaryText(loans_[id].place));
 }
 
-// STN-93: en lagring i ett fält i en egen lokal variabel (`c.text = t`):
-// variabeln lånar dessutom det lagrade (ursprunget växer). STN-159: ersätter
-// lagringen hela fältet (`whole`: inbyggd `=`, eller kopia/flytt av samma typ)
-// och är fältet objektets enda lånebärande del, så är fältets lån alla lån
-// objektet håller: de ersätts (stark uppdatering).
+// STN-93: a store in a field of an own local variable (`c.text = t`):
+// the variable also borrows what is stored (the origin grows). STN-159: if the store replaces
+// the whole field (`whole`: built-in `=`, or copy/move of the same type)
+// and the field is the object's only loan-bearing part, then the field's loans are all the loans
+// the object holds: they are replaced (strong update).
 bool LoanChecker::storeInLocal(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
                   State& s, bool whole, QualType assigned) {
   if (target.size() != 1) return false;
   const VarDecl* vd = localHolder(target.front().place);
   if (vd == nullptr || target.front().place.path.empty()) return false;
-  // lånen ligger i fältet som lagringen går till (fälten fram till
-  // första elementet).
+  // the loans are in the field that the store goes to (the fields up to the
+  // first element).
   std::vector<const FieldDecl*> slot;
   for (const FieldDecl* f : target.front().place.path) {
     if (f == nullptr) break;
@@ -1488,9 +1488,9 @@ bool LoanChecker::storeInLocal(const std::vector<PlaceRef>& target, const std::v
   return true;
 }
 
-// STN-159: vägen från t är fält för fält (inga element, ingen förkortning),
-// slutar i typen `assigned`, och på varje nivå är inget annat fält eller
-// någon bas lånebärande.
+// STN-159: the path from t is field by field (no elements, no shortening),
+// ends in the type `assigned`, and at every level no other field or
+// base is loan-bearing.
 bool LoanChecker::soleLoanPath(QualType t, const Place& p, QualType assigned) {
   if (assigned.isNull() || p.extra != 0) return false;
   for (const FieldDecl* f : p.path) {
@@ -1640,11 +1640,11 @@ bool LoanChecker::selfReference(const std::vector<PlaceRef>& target, const Place
   return false;
 }
 
-// `initializing`: en medlemsinitierare. Objektet finns inte före
-// konstruktorn, så bara lån rotade i *this kan vara självreferens.
+// `initializing`: a member initializer. The object does not exist before the
+// constructor, so only loans rooted in *this can be self-reference.
 void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
                   State& s, bool initializing) {
-  // Det sparade lånet är en del av sammanfattningen (STN-93).
+  // The saved loan is part of the summary (STN-93).
   if (checking_ && !refs.empty()) recordStores(target, refs);
   std::string to = target.empty() ? std::string("?") : text(target.front().place);
   for (const PlaceRef& r : refs) {
@@ -1653,7 +1653,7 @@ void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::v
       return fail(at, "stores a loan of '" + text(r.place) + "' in '" + to + "'");
     if (selfReference(target, r, at, initializing)) return;
   }
-  // STN-92: lånet lever efter funktionen; en senare ändring av det lånade avvisas.
+  // STN-92: the loan outlives the function; a later change of what is borrowed is rejected.
   for (int id : bind(refs)) s.heldOutside[id] = target.empty() ? Place{} : target.front().place;
 }
 
@@ -1687,17 +1687,17 @@ void LoanChecker::initializer(const CXXCtorInitializer& init, State& s) {
   else if (types_.loanBearing(f->getType()))
     refs = values(init.getInit(), s);
   escape(refs, init.getInit(), "stores");
-  // LC7 (granskning 2026-12-04): lånet lever i *this.f efter konstruktorn,
-  // som vid tilldelning i kroppen (STN-92: självreferens, senare ändring).
+  // LC7 (review 2026-12-04): the loan lives in *this.f after the constructor,
+  // as with assignment in the body (STN-92: self-reference, later change).
   if (!error_ && !refs.empty()) {
     PlaceRef target;
     target.place = Place{rootOf(&fd_, Root::self), {f}};
     storeOutside({target}, refs, init.getInit(), s, true);
   }
-  // STN-89: fältet får sitt tillstånd av initieraren. Konstruktionen eller
-  // listan i den har redan besökts som en sats i CFG:n (före initieraren),
-  // med anropets effekter: att bygga den igen här skulle se källan till en
-  // flytt som redan tömd.
+  // STN-89: the field gets its state from the initializer. The construction or
+  // list in it has already been visited as a statement in the CFG (before the initializer),
+  // with the call's effects: building it again here would see the source of
+  // a move as already emptied.
   if (!f->getType()->isReferenceType() && containsUnique(f->getType()))
     initFrom({rootOf(&fd_, Root::self), {f}}, init.getInit(), s);
   if (observingField(f) != nullptr) {
@@ -1707,12 +1707,12 @@ void LoanChecker::initializer(const CXXCtorInitializer& init, State& s) {
   }
 }
 
-// STN-106: ett ägande fält tar sitt objekt (new: inte null), blir null, eller
-// tar över o.f i en flyttkonstruktor (std::exchange(o.f, nullptr): o.f blir
-// null). Inga lån lagras: det ägda flyttar med.
-// STN-141: resultatet av exchange(obj, v) bär obj:s tillstånd från före
-// anropet (tom/full), som swap: obj ändras av anropet, temporären inte. Inte
-// känd full (en parameter): ett krav vid ingången.
+// STN-106: an owning field takes its object (new: not null), becomes null, or
+// takes over o.f in a move constructor (std::exchange(o.f, nullptr): o.f becomes
+// null). No loans are stored: what is owned moves along.
+// STN-141: the result of exchange(obj, v) carries obj's state from before the
+// call (empty/full), like swap: obj is changed by the call, the temporary is not. Not
+// known full (a parameter): a requirement at entry.
 void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
   // Arithmetic values (including zero lengths) have no empty owner state.
   if (c->getNumArgs() != 2 || c->isGLValue() || c->getType()->isArithmeticType()) return;
@@ -1745,8 +1745,8 @@ void LoanChecker::owningInit(const FieldDecl& f, const Expr* init, State& s) {
   clearUnder(dst, s);
   if (isa<CXXNewExpr>(c)) return setFull(dst, s);
   if (const auto* call = dyn_cast<CallExpr>(c); call != nullptr && call->getNumArgs() == 2) {
-    // STN-141: std::exchange har redan tömt källan; resultatets temporär
-    // bär källans tillstånd från före anropet.
+    // STN-141: std::exchange has already emptied the source; the result's temporary
+    // carries the source's state from before the call.
     if (const FunctionDecl* callee = call->getDirectCallee();
         callee != nullptr && libraryRuleImpl(ctx_.lib, callee).exchanges && ownSummary(callee) == nullptr) {
       Place t = tempPlace(call);
@@ -1757,8 +1757,8 @@ void LoanChecker::owningInit(const FieldDecl& f, const Expr* init, State& s) {
     }
     std::vector<Place> from = trackedPlaces(call->getArg(0), s);
     if (from.size() == 1) {
-      // Fältet självt är platsen (inga spårade fält under en pekare): fullt
-      // om källan inte kan vara tom.
+      // The field itself is the place (no tracked fields under a pointer): full
+      // if the source cannot be empty.
       bool full = !maybeEmpty(from.front(), s);
       copyStates(dst, from.front(), f.getType(), s);
       if (full) setFull(dst, s);
@@ -1766,8 +1766,8 @@ void LoanChecker::owningInit(const FieldDecl& f, const Expr* init, State& s) {
       return setEmpty(from.front(), s);
     }
   }
-  // `f(o.f)` med `o.f = nullptr;` först i kroppen (STN-106): fältet
-  // tar över o.f:s tillstånd, och o.f är tom (inget når o.f mellan stegen).
+  // `f(o.f)` with `o.f = nullptr;` first in the body (STN-106): the field
+  // takes over o.f's state, and o.f is empty (nothing reaches o.f between the steps).
   if (types_.owningFields().sanctioned(c)) {
     std::vector<Place> from = trackedPlaces(c, s);
     if (from.size() == 1) {
@@ -1807,8 +1807,8 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
   for (const CFGElement& e : b) {
     if (auto cs = e.getAs<CFGStmt>(); cs && selfLockPart(cs->getStmt())) continue;  // STN-238
     if (auto cs = e.getAs<CFGStmt>()) {
-      // STN-130: in i ett assert mitt i blocket, och ut ur det vid det
-      // yttersta uttrycket (det som innehåller __assert_fail).
+      // STN-130: into an assert in the middle of the block, and out of it at the
+      // outermost expression (the one that contains __assert_fail).
       std::optional<unsigned> k = assertKey(cs->getStmt()->getBeginLoc());
       if (k && last != nullptr && assertKey(last->getBeginLoc()) != k) assertEntry_[*k] = AssertEntry{s.full, s.empty, s.nonEmpty};
       changed_.clear();
@@ -1838,8 +1838,8 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
   }
 }
 
-// vd går ur räckvidd vid `trigger`: inget som lever (`live`) får låna det.
-// `last`: satsen före (för fält som inte används efter den), eller nullptr.
+// vd goes out of scope at `trigger`: nothing that lives (`live`) may borrow it.
+// `last`: the statement before (for fields not used after it), or nullptr.
 void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                   const State& s) {
   // The protected state stops being available at guard destruction.
@@ -1885,8 +1885,8 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
     }
   }
   Place dead{rootOf(&vd, Root::object), {}};
-  // Temporärer som vd förlänger livstiden för dör med vd (en referens
-  // bunden till en temporär, range-for:s __range).
+  // Temporaries whose lifetime vd extends die with vd (a reference
+  // bound to a temporary, the range-for's __range).
   std::vector<Place> deadTemporaries = extendedTemporaries(vd);
   for (const VarDecl* v : live) {
     if (v == &vd) continue;
@@ -1895,7 +1895,7 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
         if (ends(dead, loans_[id].place) && !deadSlot(v, id, last, s, live))
           fail(nullptr, name(v) + " borrows '" + text(loans_[id].place) + "', which goes out of scope" +
                             scopeEndUse(v, trigger, " while "));
-        // Range-for:s egna __begin/__end dör med __range.
+        // The range-for's own __begin/__end die with __range.
         for (const Place& t : deadTemporaries)
           if (!(v->isImplicit() && vd.isImplicit()) && ends(t, loans_[id].place))
             fail(nullptr, name(v) + " borrows " + text(loans_[id].place) + temporaryText(t) + ", which " +
@@ -1906,8 +1906,8 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
   selfLoanOrder(vd, trigger, s);
 }
 
-// STN-175: in i hanterarna. Try-blockets lokala variabler förstörs före
-// hanteraren: det som lever i hanterarna får inte låna dem.
+// STN-175: into the handlers. The try block's local variables are destroyed before the
+// handler: what lives in the handlers must not borrow them.
 void LoanChecker::leaveTry(const CFGBlock& d, State& s) {
   const std::set<const VarDecl*>& found = tries_.localsOf.at(&d);
   const std::set<const VarDecl*, SrcLess> locals(found.begin(), found.end());
@@ -1926,7 +1926,7 @@ void LoanChecker::leaveTry(const CFGBlock& d, State& s) {
   for (const VarDecl* vd : locals) s.erase(vd);
 }
 
-// STN-175: tillståndet vid en punkt i try-blocket d slås ihop in i d.
+// STN-175: the state at a point in the try block d is merged into d.
 void LoanChecker::exceptionEdge(const Stmt* st, const State& s) {
   // Export the same losses a local handler would see, even in a wrapper
   // with no try block. Only the final pass contributes to the summary.
