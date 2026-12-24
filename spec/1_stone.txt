@@ -4024,6 +4024,16 @@ constructed as pair(a0, a1) ([pairs.pair]): a0 shall be taken to initialize the
 key and a1 the mapped value, and an argument that initializes a part whose type
 holds no loans (std::string) shall store no loan in the container. Other forms
 stay as STN-93: every argument may be stored in the element.
+These calls build the new node from the arguments before it is linked in,
+and an insertion invalidates no reference to an element
+([associative.reqmts.general], [unord.req.general]). An argument that is
+only read, a const T& or a view whose loans only read (std::string_view,
+std::span<const T>), may therefore point into the map
+(`m.emplace(k, Holder{})` with k a std::string_view, also when Holder holds
+loans). A non-const lvalue or an rvalue argument may be changed or moved
+from while the node is built (`m.emplace(k, std::move(m.at(x)))`) and stays
+checked as an operand that may be the same object. insert_or_assign is not
+covered: it may assign over an existing value.
 
 STN-169  Threads outside the analysis
 Stone assumes that while a Stone function runs, no thread other than those

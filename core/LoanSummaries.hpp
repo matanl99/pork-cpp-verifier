@@ -83,6 +83,13 @@ namespace pork {
 //                       elementet som pair(a0, a1): a0 initierar first (nyckeln),
 //                       a1 second. Ett argument lagrar inget lån i en del vars
 //                       typ inte bär lån (STN-168, [pairs.pair])
+//             nodeArguments  (with insertsArguments) the container is node based:
+//                       the new node is built from the arguments before it is
+//                       linked in, and an insertion invalidates no reference
+//                       to an element ([associative.reqmts.general],
+//                       [unord.req.general]). An argument that is only read
+//                       (a const T& or a view whose loans only read) may
+//                       therefore point into the container (STN-168)
 //             swaps     de två operanderna byter innehåll (swap)
 //             exchanges exchange(obj, v): v kopieras eller flyttas in i obj (obj får
 //                       det v håller, inte ett lån av v), resultatet är det obj höll
@@ -165,6 +172,7 @@ struct LoanRule {
   bool keepsElements = false;
   bool insertsArguments = false;
   bool pairArguments = false;
+  bool nodeArguments = false;
   bool swaps = false;
   bool exchanges = false;
   bool copiesIn = false;

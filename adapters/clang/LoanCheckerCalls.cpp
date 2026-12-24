@@ -448,9 +448,36 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     return rule.copies && k >= firstArg && !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
            ops[k].param->getPointeeType().isConstQualified() && !operandLoanBearing(ops[k]);
   };
+  // STN-168, nodeArguments: an argument that is only read while the new
+  // node is built (a const T&, or a view whose loans only read).
+  std::vector<char> readOnlyLoans(ops.size(), 0);
+  // A view that only reads what it points to: a pointer to const,
+  // std::basic_string_view, std::span<const T>, a const_iterator of a
+  // contiguous container.
+  auto readOnlyView = [](QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (t->isPointerType()) return t->getPointeeType().isConstQualified();
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || !spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation())) return false;
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    if (n == "std::basic_string_view") return true;
+    if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type) return false;
+    if (n == "std::span") return args[0].getAsType().isConstQualified();
+    if (n == "__gnu_cxx::__normal_iterator")
+      return args[0].getAsType()->isPointerType() && args[0].getAsType()->getPointeeType().isConstQualified();
+    return false;
+  };
+  auto nodeArgument = [&](std::size_t k) {
+    if (!rule.nodeArguments || k < firstArg) return false;
+    if (operandLoanBearing(ops[k]) && readOnlyView(ops[k].e->getType())) return true;
+    bool constRef = !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
+                    ops[k].param->getPointeeType().isConstQualified();
+    return constRef && (!operandLoanBearing(ops[k]) || readOnlyLoans[k] != 0);
+  };
   auto mayPointIntoObject = [&](std::size_t k) {
     if (k < firstArg) return false;
-    if (copiedIn(k)) return true;
+    if (copiedIn(k) || nodeArgument(k)) return true;
     // STN-150: med `position` och interval(0,j) är j slutet på samma intervall,
     // alltså också en position i objektet (samma objekt kontrolleras för intervallet).
     bool intervalEnd = rule.position && std::ranges::any_of(rule.intervals, [&](const auto& iv) {
@@ -545,6 +572,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       std::vector<PlaceRef> excl;
       for (const PlaceRef& r : held)
         if (r.exclusive) excl.push_back(r);
+      readOnlyLoans[k] = excl.empty() && !held.empty();
       if (writesThrough && own == nullptr) through.insert(through.end(), excl.begin(), excl.end());
       // G3: a writable pointer (`int*`) copied from what a parameter holds
       // (`int* q = v[0];` with a `const std::vector<int*>& v`) borrows it
@@ -951,7 +979,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       std::vector<Operand> stored = ops;
       if (std::set<const Expr*> copied = copiedIntoElement(ops, md); !copied.empty())
         std::erase_if(stored, [&](const Operand& o) { return !o.object && copied.contains(o.e); });
-      storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule));
+      storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule, md));
     }
   }
   if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
@@ -987,13 +1015,18 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
 // argument efter en eventuell position, och inte piecewise_construct:
 // elementet är pair(k, v) ([pairs.pair]). Svaret: argumentet -> den del av
 // value_type det initierar. Tomt = okänt, hela elementet (som förut).
-std::map<const Expr*, QualType, SrcLess> LoanChecker::pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const {
+std::map<const Expr*, QualType, SrcLess> LoanChecker::pairParts(const std::vector<Operand>& ops, const LoanRule& rule,
+                                                                const CXXMethodDecl* md) const {
   if (!rule.pairArguments || ops.empty() || !ops.front().object) return {};
   std::vector<const Expr*> args;
   for (const Operand& o : ops)
     if (!o.object) args.push_back(o.e);
   if (rule.position && !args.empty()) args.erase(args.begin());
-  if (args.size() != 2) return {};
+  // [map.modifiers], [unord.map.modifiers]: try_emplace(k, args...) builds
+  // the key from k alone and the mapped value from args, for any number
+  // of args; only k is known here unless there is exactly one more.
+  bool tryEmplace = md != nullptr && md->getIdentifier() != nullptr && md->getName() == "try_emplace";
+  if (tryEmplace ? args.empty() : args.size() != 2) return {};
   QualType first = args[0]->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
   if (const CXXRecordDecl* rd = first->getAsCXXRecordDecl();
       rd != nullptr && inStd(*rd) && rd->getName() == "piecewise_construct_t")
@@ -1006,7 +1039,9 @@ std::map<const Expr*, QualType, SrcLess> LoanChecker::pairParts(const std::vecto
       pair->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
       pair->getTemplateArgs()[1].getKind() != TemplateArgument::Type)
     return {};
-  return {{args[0], pair->getTemplateArgs()[0].getAsType()}, {args[1], pair->getTemplateArgs()[1].getAsType()}};
+  std::map<const Expr*, QualType, SrcLess> parts{{args[0], pair->getTemplateArgs()[0].getAsType()}};
+  if (args.size() == 2) parts.emplace(args[1], pair->getTemplateArgs()[1].getAsType());
+  return parts;
 }
 
 // emplace_back/emplace_front(args...) of vector, deque, list and

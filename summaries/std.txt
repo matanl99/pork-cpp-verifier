@@ -149,14 +149,19 @@ owner resize : default copies
 # with two arguments construct the element as pair(k, v): k becomes the key,
 # v the value (pairArguments). Other numbers of arguments and
 # piecewise_construct: as insertsArguments.
+# nodeArguments: the node is built from the arguments before it is linked
+# in, and an insertion invalidates no reference to an element, so an
+# argument that is only read may point into the map (`m.emplace(k, v)`
+# with k a std::string_view of a key in m). Not insert_or_assign, which
+# may assign over an existing value.
 owner std::map::insert : insert insertsArguments
-owner std::map::emplace std::map::try_emplace : insert insertsArguments pairArguments
+owner std::map::emplace std::map::try_emplace : insert insertsArguments pairArguments nodeArguments
 owner std::multimap::insert : insert insertsArguments
-owner std::multimap::emplace : insert insertsArguments pairArguments
+owner std::multimap::emplace : insert insertsArguments pairArguments nodeArguments
 owner std::set::insert std::set::emplace : insert insertsArguments
 owner std::multiset::insert std::multiset::emplace : insert insertsArguments
 owner std::map::insert(iterator,...) : insert position insertsArguments
-owner std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) : insert position insertsArguments pairArguments
+owner std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) : insert position insertsArguments pairArguments nodeArguments
 # [map.modifiers]: insert_or_assign(k, obj) inserts pair(k, obj) when
 # the key is absent, and otherwise assigns obj to the mapped value of the
 # existing element, which ends what that value held: writeAccess (every loan
@@ -166,7 +171,7 @@ owner std::map::emplace_hint(iterator,...) std::map::try_emplace(iterator,...) :
 owner std::map::insert_or_assign std::unordered_map::insert_or_assign : writeAccess insertsArguments pairArguments
 owner std::map::insert_or_assign(iterator,...) std::unordered_map::insert_or_assign(iterator,...) : writeAccess position insertsArguments pairArguments
 owner std::multimap::insert(iterator,...) : insert position insertsArguments
-owner std::multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments
+owner std::multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments nodeArguments
 owner std::set::insert(iterator,...) std::set::emplace_hint(iterator,...) : insert position insertsArguments
 owner std::multiset::insert(iterator,...) std::multiset::emplace_hint(iterator,...) : insert position insertsArguments
 # STN-137, [associative.reqmts] a.insert(i, j): [i, j) is a range that does
@@ -210,13 +215,13 @@ owner std::forward_list::erase_after(iterator,iterator) : default range keepsEle
 owner std::deque::push_back std::deque::push_front : insert copies insertsArguments keepsValues invalidatesIterators
 owner std::deque::emplace_back std::deque::emplace_front : insert insertsArguments keepsValues invalidatesIterators
 owner std::unordered_map::insert : insert insertsArguments invalidatesIterators
-owner std::unordered_map::emplace std::unordered_map::try_emplace : insert insertsArguments pairArguments invalidatesIterators
+owner std::unordered_map::emplace std::unordered_map::try_emplace : insert insertsArguments pairArguments nodeArguments invalidatesIterators
 owner std::unordered_map::insert(iterator,...) : insert position insertsArguments invalidatesIterators
-owner std::unordered_map::emplace_hint(iterator,...) std::unordered_map::try_emplace(iterator,...) : insert position insertsArguments pairArguments invalidatesIterators
+owner std::unordered_map::emplace_hint(iterator,...) std::unordered_map::try_emplace(iterator,...) : insert position insertsArguments pairArguments nodeArguments invalidatesIterators
 owner std::unordered_multimap::insert : insert insertsArguments invalidatesIterators
-owner std::unordered_multimap::emplace : insert insertsArguments pairArguments invalidatesIterators
+owner std::unordered_multimap::emplace : insert insertsArguments pairArguments nodeArguments invalidatesIterators
 owner std::unordered_multimap::insert(iterator,...) : insert position insertsArguments invalidatesIterators
-owner std::unordered_multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments invalidatesIterators
+owner std::unordered_multimap::emplace_hint(iterator,...) : insert position insertsArguments pairArguments nodeArguments invalidatesIterators
 owner std::unordered_set::insert std::unordered_set::emplace : insert insertsArguments invalidatesIterators
 owner std::unordered_set::insert(iterator,...) std::unordered_set::emplace_hint(iterator,...) : insert position insertsArguments invalidatesIterators
 owner std::unordered_multiset::insert std::unordered_multiset::emplace : insert insertsArguments invalidatesIterators

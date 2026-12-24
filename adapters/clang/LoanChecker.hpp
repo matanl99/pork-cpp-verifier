@@ -367,7 +367,8 @@ class LoanChecker {
   bool isOwnerMethod(const CXXMethodDecl& md) const;
   static bool ownIterator(const CXXRecordDecl& owner, QualType param);
   void callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s);
-  std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule) const;
+  std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule,
+                                                     const CXXMethodDecl* md) const;
   std::set<const Expr*> copiedIntoElement(const std::vector<Operand>& ops, const CXXMethodDecl* md);
   void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
                     State& s, const std::map<const Expr*, QualType, SrcLess>& parts = {});
