@@ -973,8 +973,9 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
         effectGranted_.insert(rc);
   if (auto r = shallowConst(c)) return r;
   if (auto r = viewArgument(c)) return r;  // STN-123
+  Reason eraseMismatch;
   if (effectHere)
-    if (const CallExpr* algorithm = eraseRemove(c)) effectGranted_.insert(algorithm);
+    if (const CallExpr* algorithm = eraseRemove(c, eraseMismatch)) effectGranted_.insert(algorithm);
   positionReads(c, effectHere);
   const FunctionDecl& callee = *c.callee;
   if (c.pointer == nullptr)
@@ -1117,7 +1118,12 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (auto r = object(c.object, c.arrow)) return r;
   for (unsigned i = 0; i < c.args.size(); ++i)
     if (!literalArg(c, i))
-      if (auto r = callArgument(c, i)) return r;
+      if (auto r = callArgument(c, i)) {
+        if (eraseMismatch && r->starts_with("side effect inside expression: call to '") &&
+            (r->ends_with("::begin' modifies its arguments") || r->ends_with("::end' modifies its arguments")))
+          return eraseMismatch;
+        return r;
+      }
   if (auto r = checkUses(uses, effectHere, "'" + displayName(callee) + "'", c.dispatch ? nullptr : &callee)) return r;
   return portEffect(c, uses, effectHere);
 }

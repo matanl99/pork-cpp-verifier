@@ -63,16 +63,24 @@ bool drop_and_check(std::vector<int>& v) {
 
 // --- underkänns -------------------------------------------------------------
 
+// rules: STN-85, STN-21
+// expect: not-stone: erase-remove (STN-85): erase with the result of std::remove alone erases one element
+void missing_end(std::vector<int>& v) { v.erase(std::remove(v.begin(), v.end(), 0)); }
+
+// rules: STN-85, STN-21
+// expect: not-stone: erase-remove (STN-85): erase with the result of std::unique alone erases one element
+void missing_unique_end(std::vector<int>& v) { v.erase(std::unique(v.begin(), v.end())); }
+
 // Algoritmen går över en annan behållare än den som raderas.
 // rules: STN-85, STN-21
-// expect: not-stone: side effect inside expression
+// expect: not-stone: erase-remove (STN-85): std::remove must use the whole range
 void other_container(std::vector<int>& v, std::vector<int>& w) {
   v.erase(std::remove(w.begin(), w.end(), 0), v.end());
 }
 
 // Slutet i erase kommer från en annan behållare.
 // rules: STN-85, STN-21
-// expect: not-stone
+// expect: not-stone: erase-remove (STN-85): the second argument of erase must be end() of the same container
 void other_end(std::vector<int>& v, std::vector<int>& w) {
   v.erase(std::remove(v.begin(), v.end(), 0), w.end());
 }
@@ -85,7 +93,7 @@ void other_algorithm(std::vector<int>& v) { v.erase(std::find(v.begin(), v.end()
 
 // Bara hela intervallet: c.begin() + n ingår inte i formen.
 // rules: STN-85, STN-21
-// expect: not-stone: side effect inside expression
+// expect: not-stone: erase-remove (STN-85): std::remove must use the whole range
 void tail_only(std::vector<int>& v) { v.erase(std::remove(v.begin() + 1, v.end(), 0), v.end()); }
 
 // erase inne i ett större uttryck: ingen av anropen får ha sidoeffekt där.

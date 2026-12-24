@@ -895,7 +895,7 @@ class Checker {
 
   // In CheckerIterators.cpp: positions, iterators, arrays, hidden aliasing, lambdas, visit.
   void positionReads(const CallParts& c, bool effectHere);
-  const CallExpr* eraseRemove(const CallParts& c) const;
+  const CallExpr* eraseRemove(const CallParts& c, Reason& mismatch) const;
   static const Expr* throughConversions(const Expr* e);
   bool containerCall(const Expr* e, std::initializer_list<const char*> names, const Path& c) const;
   static bool isComparison(OverloadedOperatorKind k);

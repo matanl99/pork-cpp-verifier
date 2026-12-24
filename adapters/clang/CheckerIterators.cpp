@@ -69,8 +69,8 @@ void Checker::positionReads(const CallParts& c, bool effectHere) {
 // [c.begin(), c.end()), aldrig storleken, så c.end() är samma iterator vilken
 // ordning argumenten än beräknas i. Den inre algoritmen får då samma rätt till
 // sidoeffekt som erase; lånemodellen granskar båda anropen som vanligt.
-const CallExpr* Checker::eraseRemove(const CallParts& c) const {
-  if (c.object == nullptr || c.arrow || c.args.size() != 2 || !inSystemHeader(*c.callee) ||
+const CallExpr* Checker::eraseRemove(const CallParts& c, Reason& mismatch) const {
+  if (c.object == nullptr || c.arrow || (c.args.size() != 1 && c.args.size() != 2) || !inSystemHeader(*c.callee) ||
       c.callee->getNameAsString() != "erase")
     return nullptr;
   const auto* algorithm = dyn_cast<CallExpr>(throughConversions(c.args[0]));
@@ -80,12 +80,23 @@ const CallExpr* Checker::eraseRemove(const CallParts& c) const {
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || !inSystemHeader(*fd)) return nullptr;
   std::string name = fd->getQualifiedNameAsString();
   if (name != "std::remove" && name != "std::remove_if" && name != "std::unique") return nullptr;
+  // Explain a mismatch only if the ordinary argument check rejects it.
+  const std::string prefix = "side effect inside expression: erase-remove (STN-85): ";
+  if (c.args.size() == 1) {
+    mismatch = prefix + "erase with the result of " + name +
+               " alone erases one element and is invalid at end(). Pass c.end() as the second argument";
+    return nullptr;
+  }
   std::optional<Path> container = pathOf(c.object);
   if (!container || container->open) return nullptr;
-  bool form = containerCall(algorithm->getArg(0), {"begin", "cbegin"}, *container) &&
-              containerCall(algorithm->getArg(1), {"end", "cend"}, *container) &&
-              containerCall(c.args[1], {"end", "cend"}, *container);
-  return form ? algorithm : nullptr;
+  if (!containerCall(c.args[1], {"end", "cend"}, *container))
+    mismatch = prefix + "the second argument of erase must be end() of the same container";
+  else if (!containerCall(algorithm->getArg(0), {"begin", "cbegin"}, *container) ||
+           !containerCall(algorithm->getArg(1), {"end", "cend"}, *container))
+    mismatch = prefix + name + " must use the whole range [c.begin(), c.end()) of the container being erased from";
+  else
+    return algorithm;
+  return nullptr;
 }
 
 // Genom implicita omslag och std-iteratorkonverteringar (iterator -> const_iterator).
