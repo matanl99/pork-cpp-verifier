@@ -48,6 +48,18 @@ int clamp_below_20(std::span<int> r) {
   return s;
 }
 
+// Above the model's size a precondition is no bound. A span of bool
+// written in a loop has neither model B nor induction (not every bit
+// pattern is a value), so the loop is unrolled and the bound stays.
+// rules: SLV-189
+// expect: silver: assuming std::span size <= 16
+int flip_below_20(std::span<bool> r) {
+  PORK_PRE(r.size() < 20);
+  int n = 0;
+  for (bool& b : r) { b = !b; n += b ? 1 : 0; }
+  return n;
+}
+
 // Under || the size is not bounded.
 // rules: SLV-189
 // expect: silver: assuming std::span size <= 16
