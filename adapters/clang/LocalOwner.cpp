@@ -239,6 +239,26 @@ struct Check {
       // Only a local site carries the array form. It cannot cross a scalar contract.
       if (!owner || owner->getInit()->IgnoreParenImpCasts() != n || !n->getArraySize() ||
           !value(*n->getArraySize())) return false;
+      if (!scalar(t)) {
+        // Induction over the completed prefix [0,k): each element owns
+        // only its scalar fields. On failure at k the same nonthrowing
+        // destructor applies independently to k-1 down to zero. No loan
+        // or owner can reach the caller before all n elements complete.
+        if (const auto* list = dyn_cast_or_null<InitListExpr>(n->getInitializer())) {
+          const auto* count = dyn_cast<IntegerLiteral>((*n->getArraySize())->IgnoreParenImpCasts());
+          if (!count || !list->getNumInits() || count->getValue() != list->getNumInits() ||
+              !n->getOperatorDelete() || list->hasArrayFiller()) return false;
+          for (const Expr* item : list->inits()) {
+            const auto* element = dyn_cast<CXXConstructExpr>(item->IgnoreParenImpCasts());
+            if (!element || !element->getConstructor()->isUserProvided() || !object(t, element))
+              return false;
+          }
+          return true;
+        }
+        const auto* ctor = dyn_cast_or_null<CXXConstructExpr>(n->getInitializer());
+        return ctor && !ctor->getNumArgs() && ctor->getConstructor()->isUserProvided() &&
+               n->getOperatorDelete() && object(t, ctor);
+      }
       const auto* init = dyn_cast_or_null<InitListExpr>(n->getInitializer());
       return scalar(t) && init && !init->getNumInits();
     }
@@ -332,7 +352,9 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (loop && !check.loopHeader(first)) return;
   if (const auto* n = dyn_cast<CXXNewExpr>(init)) {
     if (!check.allocation(n, owner->getType())) {
-      failure = "local ownership: requires initialized scalar or simple value object and ordinary global new";
+      failure = n->isArray()
+                    ? "local ownership: array requires checked elements without stored loans and a nonthrowing destructor"
+                    : "local ownership: requires initialized scalar or simple value object and ordinary global new";
       return;
     }
   } else if (const auto* call = dyn_cast<CallExpr>(init);

@@ -1,4 +1,4 @@
-# Local scalar ownership in Stone (STN-244)
+# Local ownership in Stone (STN-244)
 
 Run `python3 examples/ownership/check.py build/pork` from the source root
 to check the default STN-106 verdicts and ten hand-written event sequences.
@@ -7,11 +7,11 @@ Run `ctest --test-dir build -R '^local_owners$' --output-on-failure`
 to check the implementation with and without the option.
 
 In [local.cpp](local.cpp), the option admits balanced and branches.
-The missing_path function leaves an owner live on one path. General loops and
-explicit exceptions remain outside the supported subset even where both
+The missing_path function leaves an owner live on one path. Unrestricted loops and
+general exception handlers remain outside the supported subset even where both
 paths would release the object. The ordinary_loan case needs no option.
 
-## Running the experimental scalar check
+## Running the experimental ownership check
 
 From the repository root, run
 
@@ -34,3 +34,17 @@ against the same expected answers. Each run splits the cases across four
 translation units and checks the opt-in with one and four workers as well
 as the default rules. The separate order.cpp test covers a caller that
 requests a summary before the definition is visited.
+
+## Additional cases
+
+* loops.cpp and unwind.cpp exercise back edges and exceptional exits.
+* objects.cpp, factory.cpp, consume.cpp, forward.cpp and entry.cpp cover
+  object lifetimes, transfer contracts and argument evaluation.
+* reset.cpp, access.cpp, moves.cpp and copies.cpp exercise a private
+  resettable field. A full slot is required for value() and for moving.
+* arrays.cpp, elements.cpp and prefix.cpp cover allocation form, element
+  loans and failure during construction. A Stone verdict leaves index
+  bounds open. The local_owner_prefix test compares runtime destruction
+  traces with the completed-prefix model.
+
+Run the set with `ctest --test-dir build -R '^local_owner' --output-on-failure`.

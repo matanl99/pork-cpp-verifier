@@ -5536,20 +5536,64 @@ scalar arguments may produce a fresh owner. The caller must take ownership
 on successful return. A borrowed return never gives release permission.
 Check the recorded call obligations after merging translation units.
 
-A visible non-template void function with one scalar pointer parameter, noexcept and a single delete of that parameter requires exclusive ownership. A checked factory result can be consumed immediately. A named owner can be read before transfer. Transfer invalidates every outstanding loan.
+Consumption and forwarding [test: local_owners]
+A visible non-template void function with one scalar pointer parameter,
+noexcept and a single delete of that parameter requires exclusive ownership. A
+checked factory result can be consumed immediately. A named owner can be read
+before transfer. Transfer invalidates every outstanding loan.
 
-A single direct return of a producer or a single noexcept forwarding call of a consumer inherits its obligation. Each link needs a visible definition. Inference stops after sixteen functions and rejects unresolved chains. Diagnostics follow the direct contract path.
+A single direct return of a producer or a single noexcept forwarding call of a
+consumer inherits its obligation. Each link needs a visible definition.
+Inference stops after sixteen functions and rejects unresolved chains.
+Diagnostics follow the direct contract path.
 
-The caller owns the allocation until function entry. A consuming function may take a second boolean, delete the first parameter and then conditionally throw an integer literal. The sibling argument must be a checked scalar read or literal so no permitted argument order can leave a completed allocation unclaimed. After entry the consumer releases before either exit.
+The caller owns the allocation until function entry. A consuming function may
+take a second boolean, delete the first parameter and then conditionally throw
+an integer literal. The sibling argument must be a checked scalar read or
+literal so no permitted argument order can leave a completed allocation
+unclaimed. After entry the consumer releases before either exit.
 
-With the option, STN-106 also accepts a single private arithmetic pointer initialized to nullptr in a closed class with an empty constructor and deleted copying and moving. clear deletes the field and sets it to nullptr. allocate clears first and stores a fresh scalar initialized from its argument. Failure leaves the field empty. The destructor calls clear. A client starts with an automatic object of this type.
+Resettable fields [test: local_owners]
+With the option, STN-106 also accepts a single private arithmetic pointer
+initialized to nullptr in a closed class with an empty constructor and deleted
+copying and moving. clear deletes the field and sets it to nullptr. allocate
+clears first and stores a fresh scalar initialized from its argument. Failure
+leaves the field empty. The destructor calls clear. A client starts with an
+automatic object of this type.
 
-A const value() method may return a const lvalue reference from dereferencing the field. Its inferred requirement is a full slot. Releasing, replacing or destroying the object ends that loan. Reject handlers in clients because normal summaries cannot describe an interrupted allocation.
+A const value() method may return a const lvalue reference from dereferencing
+the field. Its inferred requirement is a full slot. Releasing, replacing or
+destroying the object ends that loan. Reject handlers in clients because
+normal summaries cannot describe an interrupted allocation.
 
-Allow noexcept moves from a full slot by taking the field and resetting the source immediately. Assignment requires a self guard and clear before taking the field. STN-108 still rejects an explicit self move and a possibly empty source. Bronze cannot summarize resettable field effects.
+Allow noexcept moves from a full slot by taking the field and resetting the
+source immediately. Assignment requires a self guard and clear before taking
+the field. STN-108 still rejects an explicit self move and a possibly empty
+source. Bronze cannot summarize resettable field effects.
 
-A copy starts empty and calls the checked allocate operation on the source value only when the source is full. Assignment guards against self copy, clears first and follows the same protocol. Failure leaves an empty destination and preserves the source. Direct assignment of a local to itself leaves that object unchanged.
+A copy starts empty and calls the checked allocate operation on the source
+value only when the source is full. Assignment guards against self copy,
+clears first and follows the same protocol. Failure leaves an empty
+destination and preserves the source. Direct assignment of a local to itself
+leaves that object unchanged.
 
-A local new T[n]{} of arithmetic elements uses the array form. The length must be a simple scalar expression. Even zero-length allocations require delete[] on the original base. The array form cannot cross a scalar transfer contract.
+Local arrays [test: local_owners]
+A local new T[n]{} of arithmetic elements uses the array form. The length must
+be a simple scalar expression. Even zero-length allocations require delete[]
+on the original base. The array form cannot cross a scalar transfer contract.
 
-A reference to p[i] or pointer formed by &p[i] borrows the allocation through the existing array place model. Copies keep that origin. Only the original base may be released. Stone checks lifetime only. Proving 0 <= i < n for an element read requires value analysis. Silver and Gold currently report a model limit for these bodies.
+A reference to p[i] or pointer formed by &p[i] borrows the allocation through
+the existing array place model. Copies keep that origin. Only the original
+base may be released. Stone checks lifetime only. Proving 0 <= i < n for an
+element read requires value analysis. Silver and Gold currently report a model
+limit for these bodies.
+
+Object arrays [test: local_owner_prefix]
+Ordinary new T[n] may repeat a user-provided zero-argument constructor.
+A fixed literal length may also have an explicit list of exactly that
+many checked element constructions. Apply the local value object rules
+to every element. After k successful constructions only [0,k) is live.
+On failure at k, destroy that prefix in reverse order and release storage.
+Successful completion publishes one array owner. The destructor must
+be nonthrowing and checked even if no element completes. Stored loans
+are excluded. Bronze declines unsupported local ownership effects.

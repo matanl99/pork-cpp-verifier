@@ -836,8 +836,19 @@ Reason Checker::expr(const Expr* e) {
     if (const FunctionDecl* d = n->getOperatorDelete())
       if (auto r = recordCallee(*d)) return r;
     // Empty braces on a scalar array have no user expressions to visit.
-    if (n->isArray() && ownership_ && ownership_->checked(n) && n->getAllocatedType()->isArithmeticType())
-      return {};
+    if (n->isArray() && ownership_ && ownership_->checked(n)) {
+      if (n->getAllocatedType()->isArithmeticType()) return {};
+      // Check both dependencies at acquisition. A failed constructor
+      // destroys only the completed prefix, before any explicit delete[].
+      if (const auto* list = dyn_cast<InitListExpr>(n->getInitializer())) {
+        for (const Expr* item : list->inits())
+          if (auto r = expr(item)) return r;
+      } else {
+        const auto* ctor = cast<CXXConstructExpr>(n->getInitializer());
+        if (auto r = recordCallee(*ctor->getConstructor())) return r;
+      }
+      return destroyed(n->getAllocatedType());
+    }
     return expr(n->getInitializer());
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {

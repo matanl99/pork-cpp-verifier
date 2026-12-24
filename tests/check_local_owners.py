@@ -117,3 +117,6 @@ check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
 check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
                        "inner": reject + "delete requires", "old_ref": reject + "released at line"},
       "--local-owners")
+check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
+                     "throwing_destructor": reject + "array requires", "borrowed_field": reject + "array requires",
+                     "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
