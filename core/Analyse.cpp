@@ -2,6 +2,7 @@
 
 #include "Bronze.hpp"
 #include "Gold.hpp"
+#include "Diamond.hpp"
 #include "Receipt.hpp"
 #include "Silver.hpp"
 #include "Stone.hpp"
@@ -87,6 +88,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     if (!probes.empty())
       gold(std::move(probes), verdict, *prover, jobs,
            [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
+    diamond(*facts, verdict, *prover, jobs);
   }
 
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.

@@ -2013,7 +2013,6 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       if (!slot) slot = b;
       else if (slot->reference != b.reference || slot->signature != b.signature || !b.error.empty())
         slot->error = "conflicting declarations at " + b.location;
-      if (translate_) it->second.c = std::unexpected(std::string(kModelLimit) + "unproved PORK_EQUIVALENT");
     }
     // An inline body may have been compiled with different options in
     // different units. Preserve the limit regardless of merge order.

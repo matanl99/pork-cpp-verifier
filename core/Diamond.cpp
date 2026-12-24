@@ -134,10 +134,46 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
       if (stage != Stage::equality) next.push_back(std::move(q));
       else {
         d.status = "equal";
-        d.proved = !q.bounded && q.alternative;
+        // A nonempty domain and two legal scalar outputs give a
+        // restricting postcondition: change one bit of a valid result.
+        if (q.alternative) v.gold = {GoldResult::Status::proved};
+        d.proved = !q.bounded && v.gold.status == GoldResult::Status::proved;
+        if (q.bounded) d.detail = "size bound limits coverage";
       }
     }
     pending = std::move(next);
+  }
+  std::set<std::string> failed;
+  for (auto& [id, v] : verdicts) {
+    if (!v.diamond || v.diamond->status == "equal") continue;
+    failed.insert(id);
+    if (v.kind == Verdict::Kind::silver) {
+      v.kind = Verdict::Kind::stone;
+      v.reason = "PORK_EQUIVALENT: " + v.diamond->detail;
+      v.gold = {};
+    }
+  }
+  if (failed.empty()) return;
+  // A modular caller must lose its evidence even when its proof used
+  // only the explicit POST of a failed replacement.
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const auto& [id, f] : facts) {
+      if (failed.contains(id)) continue;
+      for (const auto& [target, callee] : f.callees) {
+        if (!failed.contains(target)) continue;
+        changed = true;
+        failed.insert(id);
+        auto& v = verdicts.at(id);
+        if (v.kind == Verdict::Kind::silver) {
+          v.kind = Verdict::Kind::stone;
+          v.reason = "depends on an unproved PORK_EQUIVALENT";
+          v.gold = {};
+        }
+        break;
+      }
+    }
   }
 }
 
