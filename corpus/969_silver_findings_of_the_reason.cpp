@@ -24,7 +24,8 @@ int unused(int x, std::vector<int>& v) {
 }
 
 // rules: SLV-145
-// expect: bronze: not silver (error): division by zero in 10 / x at 969_silver_findings_of_the_reason.cpp:30
+// expect: bronze: not silver (error): division by zero in 10 / x at 969_silver_findings_of_the_reason.cpp:31
+// expect[esbmc]: bronze: not silver (error): division by zero at 969_silver_findings_of_the_reason.cpp:31 (with PORK_PRE(x != 0) the proof holds)
 void scaled(int x, int& y) {
   PORK_DEPENDS(y, x);
   y = 10 / x;

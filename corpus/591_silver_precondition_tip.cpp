@@ -87,29 +87,30 @@ int below_hundred(int total, int parts) {
 
 // The elements of a parameter pack have no names of their own in C++ (in C
 // they are t_pork0, t_pork1, ...), and a PORK_PRE in a template holds for
-// every instance: no tip names them.
+// every instance: no tip names them. esbmc's texts name no expression, so
+// its two divisions are one finding, and so are its two overflows (SLV-145).
 // rules: SLV-133
-// expect: stone: not silver: division by zero in x / t_pork1 at 591_silver_precondition_tip.cpp:94 (+3 more)
-// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:94 (+3 more)
+// expect: stone: not silver: division by zero in x / t_pork1 at 591_silver_precondition_tip.cpp:95 (+3 more)
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:95 (+1 more)
 template <class... T> int divide_all(int x, T... t) { return (x / ... / t); }
 // rules: SLV-133
-// expect: stone: not silver: division by zero in (x / t_pork1) / t_pork2 at 591_silver_precondition_tip.cpp:94
-// expect[esbmc]: stone: not silver: division by zero at 591_silver_precondition_tip.cpp:94
+// expect: stone: not silver: division by zero in (x / t_pork1) / t_pork2 at 591_silver_precondition_tip.cpp:95
+// expect[esbmc]: stone: not silver: division by zero at 591_silver_precondition_tip.cpp:95
 int divide_some() { return divide_all(10, 2, 0); }
 
 // Zero is ruled out and only INT_MIN / -1 is left: parts > 0 would leave
 // no input, parts != -1 is the tip.
 // rules: SLV-133
-// expect: stone: not silver: arithmetic overflow on signed division in total / parts at 591_silver_precondition_tip.cpp:107 (with PORK_PRE(parts != -1) the proof holds)
-// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:107 (with PORK_PRE(parts != -1) the proof holds)
+// expect: stone: not silver: arithmetic overflow on signed division in total / parts at 591_silver_precondition_tip.cpp:108 (with PORK_PRE(parts != -1) the proof holds)
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:108 (with PORK_PRE(parts != -1) the proof holds)
 int negative_share(int total, int parts) {
   PORK_PRE(parts < 0);
   return total / parts;
 }
 
 // rules: SLV-133
-// expect: stone: not silver: result of signed mod is not representable in total % parts at 591_silver_precondition_tip.cpp:115 (with PORK_PRE(parts != -1) the proof holds)
-// expect[esbmc]: stone: not silver: arithmetic overflow on modulus at 591_silver_precondition_tip.cpp:115 (with PORK_PRE(parts != -1) the proof holds)
+// expect: stone: not silver: result of signed mod is not representable in total % parts at 591_silver_precondition_tip.cpp:116 (with PORK_PRE(parts != -1) the proof holds)
+// expect[esbmc]: stone: not silver: arithmetic overflow on modulus at 591_silver_precondition_tip.cpp:116 (with PORK_PRE(parts != -1) the proof holds)
 int negative_leftover(int total, int parts) {
   PORK_PRE(parts < 0);
   return total % parts;
@@ -117,8 +118,8 @@ int negative_leftover(int total, int parts) {
 
 // Zero and -1 may both come, and nothing positive is left.
 // rules: SLV-133
-// expect: stone: not silver: division by zero in total / parts at 591_silver_precondition_tip.cpp:124 (+1 more) (with PORK_PRE(parts != 0 && parts != -1) the proof holds)
-// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:124 (+1 more) (with PORK_PRE(parts != 0 && parts != -1) the proof holds)
+// expect: stone: not silver: division by zero in total / parts at 591_silver_precondition_tip.cpp:125 (+1 more) (with PORK_PRE(parts != 0 && parts != -1) the proof holds)
+// expect[esbmc]: stone: not silver: arithmetic overflow on signed / at 591_silver_precondition_tip.cpp:125 (+1 more) (with PORK_PRE(parts != 0 && parts != -1) the proof holds)
 int non_positive_share(int total, int parts) {
   PORK_PRE(parts <= 0);
   return total / parts;
