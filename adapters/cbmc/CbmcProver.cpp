@@ -454,7 +454,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(d);
   }
   // SLV-52: a self-test's answer is which properties fail, not their traces.
-  bool plain = !options_.counterexample && !isProofProgram(program);
+  bool plain = !options_.counterexample && !isProofProgram(program) && !program.contains(kGoldMarker);
   for (const char* a : kFlags) {
     if (plain && std::string_view(a) == "--json-ui") continue;
     args.push_back(a);
@@ -601,6 +601,11 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
     }
   }
   if (!haveResult) return std::unexpected(ProverError{"cbmc gave no result (exit " + std::to_string(rc) + ")"});
+  // A Gold witness must be the only failed check in a completed query.
+  // An ordinary counterexample can still be useful with undecided checks.
+  if (std::ranges::any_of(failures, [](const auto& f) { return f.description == kGoldMarker; }) &&
+      (!undecided.empty() || gaveUp || rc != 10 || cproverStatus != "failure"))
+    return std::unexpected(ProverError{"incomplete CBMC result for the Gold query"});
   // SLV-90: fynd före gränsen är riktiga fynd (med motexempel) och redovisas;
   // utan fynd, eller i ett nåbarhetsprogram, finns inget svar.
   if (gaveUp && (failures.empty() || reach))

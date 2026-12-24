@@ -1,5 +1,4 @@
 #include "Silver.hpp"
-#include "ProofBatch.hpp"
 
 #include "Reasons.hpp"
 
@@ -102,7 +101,7 @@ std::string callSiteOf(const FactsMap& facts, const FunctionFacts& root, const F
 }
 
 std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractMap& contracts,
-                                          const FunctionFacts& root) {
+                                          const FunctionFacts& root, bool contractOnly = false) {
   std::vector<const FunctionFacts*> order{&root};
   std::set<std::string> seen{root.usr};
   auto visit = [&](const std::string& usr) {
@@ -111,7 +110,7 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
     order.push_back(&it->second);
   };
   for (std::size_t i = 0; i < order.size(); ++i) {
-    if (i > 0 && modular(*order[i])) {  // bara det kontraktet (PRE/POST/invarianter) anropar
+    if ((i == 0 && contractOnly) || (i > 0 && modular(*order[i]))) {  // bara det kontraktet (PRE/POST/invarianter) anropar
       for (const std::string& usr : (*order[i]->c)->contractCallees) visit(usr);
       continue;
     }
@@ -291,11 +290,12 @@ std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts
 
 }  // namespace
 
-void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
-            unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
-            const std::function<bool(const FunctionFacts&)>& chosen,
-            const std::function<void(std::size_t, std::size_t)>& progress,
-            const std::map<std::string, bool>& receiptCharUnsigned) {
+std::vector<ContractProbe> silver(
+    const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
+    unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
+    const std::function<bool(const FunctionFacts&)>& chosen,
+    const std::function<void(std::size_t, std::size_t)>& progress,
+    const std::map<std::string, bool>& receiptCharUnsigned) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -323,6 +323,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     bool unrolled = false;
     // SLV-125: the called functions' induction loops are unrolled in the results.
     bool calleesUnrolled = false;
+    std::optional<std::string> probe{};
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -477,6 +478,22 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
         if (!contract.empty() && !defined.contains(name) && declared.insert("#define " + name).second)
           program += "#define " + name + " " + contract + "\n";
     for (const CFunction* c : parts) program += c->prototype;
+    // Reuse Silver's declarations. The probe never executes the root.
+    // Include only helpers reached by its contract. A modular stub can
+    // invent a result, so it cannot supply an existential witness.
+    std::optional<std::string> probe;
+    if (!parts.front()->goldEntry.empty()) {
+      probe = program;
+      for (const auto* g : closure(facts, interfaceContracts, f, true)) {
+        if (g == &f) continue;
+        if (asContract.contains(&**g->c)) {
+          probe.reset();
+          break;
+        }
+        *probe += (**g->c).definition;
+      }
+      if (probe) *probe += parts.front()->goldEntry;
+    }
     for (const CFunction* c : parts) program += asContract.contains(c) ? c->contract : c->definition;
 
     // Liskov: samma program, plus kontraktets villkor och en egen ingång.
@@ -535,6 +552,7 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
                     std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract, orderProof});
+    work.back().probe = std::move(probe);
     programs.push_back(std::move(program));
   }
 
@@ -1466,6 +1484,17 @@ void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IPr
       threads.emplace_back(lister);
     lister();
   }
+  // The input model and the selection belong to the final verdict. A
+  // model B proof can regain a size bound through its callees (SLV-130).
+  std::vector<ContractProbe> probes;
+  for (std::size_t i = 0; i < work.size(); ++i) {
+    auto& job = work[i];
+    if (job.verdict->kind != Verdict::Kind::silver || job.parts.front()->goldEntry.empty()) continue;
+    if (job.probe && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
+      job.probe->insert(0, "#define PORK_VECTOR_B\n");
+    probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof]});
+  }
+  return probes;
 }
 
 std::vector<std::string> uncheckedItems(const std::vector<ProgramCheck>& checks, const std::string& function,

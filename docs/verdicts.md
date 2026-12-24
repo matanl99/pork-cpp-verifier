@@ -25,12 +25,18 @@ file cannot be written: then pork says so and exits with 2, as for
 
 - **`name`, `loc`**: as in the report. The file has a line for every function
   the report shows, in the same order.
-- **`level`**: `silver`, `bronze`, `stone`, `trusted` or `not-stone`, the first
-  word of the verdict.
+- **`level`** gives the first word of the verdict. The possible levels are
+  `gold` (with `--gold`), `silver`, `bronze`, `stone`, `trusted` and `not-stone`.
+- **`gold`** appears only with `--gold`. A successful witness gives `proved`.
+  A completed query excluding any witness gives `nonrestricting`. An
+  inconclusive query gives `unknown`. Other functions have `no-post` (no
+  explicit postcondition in the prologue), `not-silver` (a postcondition
+  but no Silver verdict), or `not-run` (no saved answer for an unselected
+  query). See [Pork Gold](../examples/gold/README.md).
 - **`verdict`**: the text after `name: ` on the report's line, with the
   assumptions in their full form (`--assumptions=full`) and without help
   entries.
-- **`size_bound`**: for `silver (up to N elements)`, N; otherwise 0.
+- **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.
 - **`no_answer`**: the prover gave no answer (`not silver (no answer)`).
 - **`assuming`**: every assumption in its full form, as the trust files name
   them, each with its kind:

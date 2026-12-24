@@ -28,6 +28,7 @@ add_library(pork_core STATIC
   core/Bronze.cpp
   core/Silver.cpp
   core/ProofBatch.cpp
+  core/Gold.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
   core/Assumptions.cpp
@@ -224,6 +225,7 @@ add_executable(pork_unit_tests
   tests/unit/CompileCheckProverTest.cpp
   tests/unit/BronzeTest.cpp
   tests/unit/SilverTest.cpp
+  tests/unit/GoldTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp
@@ -442,6 +444,9 @@ add_test(NAME invariant_unused
 add_test(NAME pre_bool
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_pre_bool.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pre_bool)
+add_test(NAME pork_gold
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gold.py $<TARGET_FILE:pork>)
+set_tests_properties(pork_gold PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME post_unused
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_post_unused.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/post_unused)

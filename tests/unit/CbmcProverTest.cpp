@@ -533,3 +533,14 @@ TEST(CbmcProver, ChecksFromTheListOfProperties) {
                                              {"assertion", "precondition of 'g'", 9, "f"}}));
   EXPECT_TRUE(pork::CbmcProver::parseChecks("not json").empty());
 }
+
+TEST(CbmcProver, GoldRequiresACompleteQueryEvenWhenItsAssertionFails) {
+  auto answer = [](const std::string& other, int rc) {
+    std::string json = R"([{"result":[)" + prop(pork::kGoldMarker, "FAILURE") + "," + prop("overflow", other) +
+                       R"(]},{"cProverStatus":"failure"}])";
+    return CbmcProver::interpret(json, rc, CbmcProver::Options{}, false);
+  };
+  EXPECT_TRUE(answer("SUCCESS", 10));
+  EXPECT_FALSE(answer("UNKNOWN", 10));
+  EXPECT_FALSE(answer("SUCCESS", 6));
+}

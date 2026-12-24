@@ -39,6 +39,21 @@ falsify each guarantee and where the current checks leave gaps.
 
 [Silver specification](../spec/2_silver.txt) · [Equivalence prototype and limitations](equivalence.md) · [Silver corpus example](../corpus/20_silver.cpp)
 
+## Pork Gold (experimental)
+
+Silver proves that the implementation satisfies its declared postconditions.
+Gold additionally shows that a legal alternative output would violate a
+postcondition for some allowed input. A reviewer still needs to check
+whether the postcondition expresses the requirement.
+
+The [end-to-end test](../tests/check_gold.py) exercises tautologies, a
+contradictory precondition, undefined arithmetic, saved state, mutable
+arguments and a witness just outside the size bound. The [unit tests](../tests/unit/GoldTest.cpp)
+reject a marker accompanied by a failed safety check. A timeout or an
+inconclusive witness leaves the Silver guarantee intact.
+
+[Gold examples and limits](../examples/gold/README.md) · [Corpus measurement](gold-corpus.md)
+
 ## Recording evidence
 
 Record the rule ID, test link, commit and tool versions, representation

@@ -1,6 +1,7 @@
 #include "Analyse.hpp"
 
 #include "Bronze.hpp"
+#include "Gold.hpp"
 #include "Receipt.hpp"
 #include "Silver.hpp"
 #include "Stone.hpp"
@@ -78,10 +79,15 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
         verdict.at(usr).flow = s.known ? flowLines(s) : std::vector<std::string>{"not computed: " + s.why};
 
   using Choice = std::function<bool(const FunctionFacts&)>;
-  if (prover != nullptr)
-    silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
-           [&](std::size_t done, std::size_t total) { report.progress("Silver proofs done (a function can need several)", done, total); },
-           trust.receipts != nullptr ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{});
+  if (prover != nullptr) {
+    auto probes = silver(*facts, verdict, *prover, jobs, inScope, chosenNames.empty() ? Choice{} : Choice(chosen),
+                         [&](std::size_t done, std::size_t total) {
+                           report.progress("Silver proofs done (a function can need several)", done, total);
+                         }, trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{});
+    if (!probes.empty())
+      gold(std::move(probes), verdict, *prover, jobs,
+           [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
+  }
 
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.
   if (prover != nullptr && trust.receipts != nullptr)
@@ -124,6 +130,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     return std::tie(f->file, f->line, f->column, f->name);
   });
 
+  int rc = ok;
   for (const FunctionFacts* f : order) report.function(*f, verdict.at(f->usr));
 
   // BRZ-7: satser utan verkan i varje Stone-funktion, också utan krav. En mall
@@ -154,7 +161,6 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   }
   for (const std::string& w : source.trustWarnings()) report.notice(w);  // STN-4
 
-  int rc = ok;
   for (const FunctionFacts* f : order) {
     const Verdict& v = verdict.at(f->usr);
     bool notBronze = v.bronze && !v.bronze->empty();  // BRZ-6

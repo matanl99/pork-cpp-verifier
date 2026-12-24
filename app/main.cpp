@@ -66,6 +66,9 @@ llvm::cl::opt<std::string> assumeFields(
 llvm::cl::opt<bool> printStdTrust(
     "print-std-trust", llvm::cl::desc("Print the built-in std trust list and exit"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> goldOpt(
+    "gold", llvm::cl::desc("Check whether a proved PORK_POST restricts outputs (implies --silver)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverOpt(
     "silver", llvm::cl::desc("Prove absence of run-time errors in Stone functions (needs cbmc)"),
     llvm::cl::cat(category));
@@ -527,6 +530,11 @@ int run(int argc, const char** argv) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
   }
+  if (goldOpt && silverProver != "cbmc") {
+    llvm::errs() << "pork: --gold requires --silver-prover=cbmc\n";
+    return pork::analysisFailed;
+  }
+  if (goldOpt) silverOpt = true;
   if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never") {
     llvm::errs() << "pork: --color=" << colorOpt << ": expected auto, always or never\n";
     return pork::analysisFailed;
@@ -683,7 +691,7 @@ int run(int argc, const char** argv) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty()})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -701,6 +709,7 @@ int run(int argc, const char** argv) {
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);
+  report.setGold(goldOpt);
   {
     const char* term = std::getenv("TERM");
     bool dumb = term != nullptr && std::string_view(term) == "dumb";

@@ -380,7 +380,7 @@ std::string proofLabel(std::string_view program) {
   std::size_t h = program.rfind("void pork_harness(void)");
   if (h == std::string_view::npos) return {};
   std::string_view body = program.substr(h);
-  for (std::string_view tail : {"__entry(", "__sat(", "__lsp(", "("}) {
+  for (std::string_view tail : {"__entry(", "__sat(", "__lsp(", "__gold(", "("}) {
     std::size_t at = body.find(tail, std::string_view("void pork_harness(void)").size());
     if (at == std::string_view::npos) continue;
     std::size_t b = at;
@@ -388,6 +388,7 @@ std::string proofLabel(std::string_view program) {
     if (b == at) continue;
     std::string fn(body.substr(b, at - b));
     if (fn.starts_with("__VERIFIER") || fn.starts_with("__CPROVER")) continue;
+    if (tail == "__gold(") return "gold " + kind + fn;
     return (tail == std::string_view("__sat(") ? "self-test " : kind) + fn;
   }
   return {};

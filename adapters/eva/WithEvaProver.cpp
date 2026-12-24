@@ -17,7 +17,7 @@ ProofResult WithEvaProver::runEva(const std::string& program) {
 }
 
 ProofResult WithEvaProver::prove(const std::string& program) {
-  if (program.starts_with("#define PORK_REACH_")) return other_.prove(program);
+  if (program.starts_with("#define PORK_REACH_") || program.contains(kGoldMarker)) return other_.prove(program);
   ++programs_;
   switch (order_) {
     case EvaOrder::First: return first(program);

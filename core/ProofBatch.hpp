@@ -9,6 +9,14 @@
 
 namespace pork {
 
+// Silver supplies the input model after resolving contract dependencies.
+// No program means the contract depends on a helper available only as a stub.
+struct ContractProbe {
+  std::string usr;
+  std::optional<std::string> program;
+  bool selected;
+};
+
 using ProofProgress = std::function<void(std::size_t done, std::size_t total)>;
 
 // Up to jobs workers, with answers in input order. For an unselected

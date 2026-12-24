@@ -1110,15 +1110,22 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (const CXXMethodDecl* m = contractedMethod(*fd)) f.contractFor = usrOf(*m);
     // Kontraktsinledningen som översättaren läser den: PORK_PRE, PORK_POST
     // och PORK_DEPENDS i valfri ordning (STN-56 ser hela inledningen).
-    if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody()); body != nullptr && isa<CXXMethodDecl>(fd))
+    const bool collectPost = translate_ && translate_->gold;
+    if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
+        body != nullptr && (isa<CXXMethodDecl>(fd) || collectPost))
       for (const Stmt* st : body->body()) {
         if (flowRequirement(st) != nullptr ||
             assertMacro(st, ctx_.getSourceManager(), ctx_.getLangOpts()) ||
             disabledAssert(st, ctx_.getSourceManager(), ctx_.getLangOpts()))
           continue;
-        if (preCondition(st) == nullptr && postCondition(st) == nullptr && unchangedValue(st) == nullptr) break;
-        f.declContract = true;
-        break;
+        const bool post = postCondition(st) != nullptr;
+        if (!post && preCondition(st) == nullptr && unchangedValue(st) == nullptr) break;
+        if (isa<CXXMethodDecl>(fd)) f.declContract = true;
+        if (!collectPost) break;
+        if (post) {
+          f.declaresPost = true;
+          break;
+        }
       }
     // BRZ-6: varje krav i funktionen, och om något står utanför inledningen.
     if (fd->hasBody()) {

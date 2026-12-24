@@ -1,0 +1,77 @@
+#include "Gold.hpp"
+#include "Silver.hpp"
+
+#include <gtest/gtest.h>
+
+namespace {
+
+using namespace pork;
+using Status = GoldResult::Status;
+
+class ProbeProver : public IProver {
+ public:
+  std::vector<std::string> seen;
+  std::string configuration() const override { return "test"; }
+  ProofResult prove(const std::string& program) override {
+    seen.push_back(program);
+    if (program.contains(kGoldMarker)) return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
+    return std::vector<ProofFailure>{};
+  }
+};
+
+TEST(Gold, RequiresOnlyTheDedicatedFailure) {
+  std::vector<ProofFailure> failures;
+  EXPECT_EQ(checkGold(failures).status, Status::nonrestricting);
+  failures.push_back({kGoldMarker, "test.cpp", 1, ""});
+  EXPECT_EQ(checkGold(failures).status, Status::proved);
+  failures.front().missingFunction = "unavailable";
+  EXPECT_EQ(checkGold(failures).status, Status::unknown);
+  failures.front().missingFunction.clear();
+  failures.push_back({"division by zero", "test.cpp", 2, ""});
+  EXPECT_EQ(checkGold(failures).status, Status::unknown);
+  failures.resize(1);
+  failures.front().description += " extra";
+  EXPECT_EQ(checkGold(failures).status, Status::unknown);
+  EXPECT_EQ(checkGold(std::unexpected(ProverError{"timeout", true})).status, Status::unknown);
+}
+
+TEST(Gold, ProbeSharesDeclarationsButDoesNotRunTheImplementation) {
+  FunctionFacts f;
+  f.name = f.usr = "root";
+  f.c = CFunction{};
+  CFunction& c = **f.c;
+  c.name = f.name;
+  c.decls = {{"type", "<type>"}};
+  c.prototype = "<prototype>";
+  c.definition = "<body>";
+  c.entry = "<entry>";
+  c.goldEntry = kGoldMarker;
+  ProbeProver prover;
+  std::map<std::string, Verdict> verdicts{{f.usr, Verdict::stone()}};
+  auto probes = silver({{f.usr, f}}, verdicts, prover);
+  ASSERT_EQ(prover.seen.size(), 1u);
+  EXPECT_EQ(prover.seen.front(), "<type><prototype><body><entry>");
+  gold(std::move(probes), verdicts, prover);
+  ASSERT_EQ(prover.seen.size(), 2u);
+  EXPECT_EQ(prover.seen.back(), std::string("<type><prototype>") + kGoldMarker);
+  EXPECT_EQ(verdicts.at(f.usr).gold.status, Status::proved);
+}
+
+TEST(Gold, SkipsDemotedAndUnselectedFunctionsAndPreservesBounds) {
+  ProbeProver prover;
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  v.sizeBound = 8;
+  std::map<std::string, Verdict> verdicts{{"failed", Verdict::stone()}, {"bounded", v}, {"skipped", v}, {"stub", v}};
+  gold({{"failed", kGoldMarker, true}, {"bounded", kGoldMarker, true},
+        {"skipped", kGoldMarker, false}, {"stub", std::nullopt, true}}, verdicts, prover);
+  EXPECT_EQ(prover.seen.size(), 1u);
+  EXPECT_EQ(verdicts.at("failed"), Verdict::stone());
+  EXPECT_EQ(verdicts.at("skipped").gold.status, Status::notRun);
+  EXPECT_EQ(verdicts.at("stub").gold.status, Status::unknown);
+  EXPECT_EQ(verdicts.at("bounded").gold.status, Status::proved);
+  EXPECT_EQ(verdicts.at("bounded").sizeBound, 8u);
+  EXPECT_EQ(verdicts.at("bounded").kind, Verdict::Kind::silver);
+}
+
+}  // namespace

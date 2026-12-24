@@ -24,13 +24,14 @@ constexpr const char* kReset = "\033[0m";
 
 // Emojis med färgen på: bara kodpunkter, utan variant-väljare (två
 // teckenrutor). En tabell, så att de är lätta att byta.
-enum class Mark { stone, bronze, silver, notStone, trusted, timeout, unanswered, error, warning, pork, pig };
+enum class Mark { stone, bronze, silver, gold, notStone, trusted, timeout, unanswered, error, warning, pork, pig };
 
 const char* emoji(Mark m) {
   switch (m) {
     case Mark::stone: return "\U0001F5FF";     // 🗿
     case Mark::bronze: return "\U0001F949";    // 🥉
     case Mark::silver: return "\U0001F948";    // 🥈
+    case Mark::gold: return "🥇";
     case Mark::notStone: return "\U0001F47A";  // 👺
     case Mark::trusted: return "\U0001F4E6";   // 📦
     case Mark::timeout: return "⏳";       // ⏳
@@ -74,7 +75,7 @@ struct VerdictParts {
   bool unanswered = false;  // the same, with or without emojis
 };
 
-VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look) {
+VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requirements, Look look, bool gold = false) {
   VerdictParts p{Mark::stone, "", ""};
   std::string& os = p.rest;
   switch (v.kind) {
@@ -84,8 +85,8 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       bool notBronze = v.bronze && !v.bronze->empty();
       // BRZ-4: bronze = Stone med flödeskrav som håller.
       bool bronze = v.bronze && !notBronze;
-      p.mark = silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
-      p.word = paint(look.color, kGreen, silver ? "silver" : bronze ? "bronze" : "stone");
+      p.mark = gold ? Mark::gold : silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
+      p.word = paint(look.color, kGreen, gold ? "gold" : silver ? "silver" : bronze ? "bronze" : "stone");
       // a proof within the model's bound says so in the verdict, before
       // the assumptions where `std::vector size <= N` is easy to miss.
       if (silver && (v.sizeBound != 0 || !v.proverNote.empty())) {
@@ -95,6 +96,10 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       bool said = false;
       if (notBronze) {
         os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;
+        said = true;
+      }
+      if (silver && !v.gold.detail.empty()) {
+        os += ": " + paint(look.color, kBold, "not gold") + ": " + v.gold.detail;
         said = true;
       }
       if (!silver && !v.reason.empty()) {
@@ -212,8 +217,14 @@ void TextReport::clearProgress() {
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   clearProgress();
   Look look{colorOut_, style_, fullAssumptions_};
-  VerdictParts p = verdictParts(v, f.requirements, look);
+  // Only promote the final verdict, after flow and callee checks.
+  const bool gold = gold_ && v.kind == Verdict::Kind::silver && v.gold.status == GoldResult::Status::proved;
+  VerdictParts p = verdictParts(v, f.requirements, look, gold);
   switch (p.mark) {  // sammanfattningen: högsta nivån
+    case Mark::gold:
+      ++goldCount_;
+      if (v.sizeBound != 0) ++boundedGold_;
+      [[fallthrough]];
     case Mark::silver:
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
@@ -226,7 +237,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   if (v.kind == Verdict::Kind::stone && !v.reason.empty()) ++notSilverKinds_[notSilverKind(v.reason)];
   if (units_) {
     // Stone or higher; trusted is not (its body is not analysed).
-    bool stone = p.mark == Mark::stone || p.mark == Mark::bronze || p.mark == Mark::silver;
+    bool stone = v.isStone();
     auto add = [&](Unit& u) {
       ++u.total;
       if (stone) {
@@ -275,12 +286,13 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   for (const std::string& line : v.flowOracle) out_ << "  flow oracle: " << line << '\n';
   if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;
   if (json_ != nullptr) {
-    VerdictParts plain = verdictParts(v, f.requirements, Look{false, style_, true});
+    VerdictParts plain = verdictParts(v, f.requirements, Look{false, style_, true}, gold);
     std::ostringstream loc;
     where(loc, f.file, f.line, f.column);
     std::string at = loc.str();
     at = at.substr(0, at.size() - 2);  // without the ": " after the column
-    const char* level = plain.mark == Mark::silver   ? "silver"
+    const char* level = plain.mark == Mark::gold     ? "gold"
+                        : plain.mark == Mark::silver ? "silver"
                         : plain.mark == Mark::bronze ? "bronze"
                         : plain.mark == Mark::stone  ? "stone"
                         : plain.mark == Mark::trusted ? "trusted"
@@ -300,7 +312,17 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       *json_ << sep << jsonString(a);
       sep = ", ";
     }
-    *json_ << "]}\n";
+    *json_ << "]";
+    if (gold_) {
+      const char* status = "not-run";
+      if (!f.declaresPost) status = "no-post";
+      else if (v.kind != Verdict::Kind::silver) status = "not-silver";
+      else if (gold) status = "proved";
+      else if (v.gold.status == GoldResult::Status::nonrestricting) status = "nonrestricting";
+      else if (v.gold.status == GoldResult::Status::unknown) status = "unknown";
+      *json_ << ", \"gold\": " << jsonString(status);
+    }
+    *json_ << "}\n";
   }
 }
 
@@ -459,10 +481,9 @@ void TextReport::commonReasons() {
 void TextReport::finish() {
   clearProgress();
   // The summary: per level the functions that reached it or a higher one
-  // (stone, bronze, silver: a silver function is also bronze and stone),
-  // then trusted and not-stone, which no level includes. A level no
-  // function reached is left out, except not-stone: that none is not-stone
-  // is the news. The words in the verdicts' colours. Never starts with
+  // (Gold also counts towards Silver, Bronze and Stone),
+  // then trusted and not-stone. Always show not-stone and, when
+  // requested, Gold, even with zero functions. Never starts with
   // file:line:column.
   unsigned total = counts_[0] + counts_[1] + counts_[2] + counts_[3] + counts_[4];
   if (summary_ && units_ && total > 0) {
@@ -471,19 +492,20 @@ void TextReport::finish() {
     commonReasons();
   }
   if (summary_ && total > 0) {
-    // stone, bronze, silver, trusted, not-stone
-    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "trusted", "not-stone"};
-    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kYellow, kRed};
-    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::trusted, Mark::notStone};
-    const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1], counts_[0], counts_[3],
-                                counts_[4]};
+    // Gold is also counted in Silver.
+    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "trusted", "not-stone"};
+    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kYellow, kRed};
+    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::gold, Mark::trusted, Mark::notStone};
+    const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1],
+                                counts_[0], goldCount_, counts_[3], counts_[4]};
     // SLV-89: the silver line counts the proved functions only; those the
     // prover gave no answer for are counted and named on the 🚨 line.
     auto note = [&](int i) {
-      if (i != 2 || boundedSilver_ == 0) return std::string();
-      return " (" + std::to_string(boundedSilver_) + " of them only up to a size bound)";
+      const unsigned bounded = i == 2 ? boundedSilver_ : i == 3 ? boundedGold_ : 0;
+      if (bounded == 0) return std::string();
+      return " (" + std::to_string(bounded) + " of them only up to a size bound)";
     };
-    auto shown = [&](int i) { return reached[i] != 0 || i == 4; };
+    auto shown = [&](int i) { return reached[i] != 0 || i == 5 || (gold_ && i == 3); };
     Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
@@ -491,7 +513,7 @@ void TextReport::finish() {
       // With emojis one level a line, under the pig, its emoji first
       // (`🥈 22 silver`); with --verdict=emoji without the word.
       out_ << '\n';
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 6; ++i) {
         if (!shown(i)) continue;
         out_ << emoji(kMarks[i]) << ' ' << reached[i];
         if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
@@ -499,7 +521,7 @@ void TextReport::finish() {
       }
     } else {
       const char* sep = " ";
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 6; ++i) {
         if (!shown(i)) continue;
         out_ << sep << reached[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]) << note(i);
         sep = ", ";

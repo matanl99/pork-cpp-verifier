@@ -3,6 +3,7 @@
 #include "Facts.hpp"
 #include "Flow.hpp"
 #include "Ports.hpp"
+#include "ProofBatch.hpp"
 
 #include <functional>
 #include <map>
@@ -21,11 +22,13 @@ namespace pork {
 // SLV-100: med `chosen` (--silver-function) körs bevisaren bara för de valda
 // funktionerna och det deras bevis bygger på (eftervillkor, implementationer);
 // övriga får ett sparat svar (IProver::saved) eller "not proved in this run".
-void silver(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
-            unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
-            const std::function<bool(const FunctionFacts&)>& chosen = {},
-            const std::function<void(std::size_t done, std::size_t total)>& progress = {},
-            const std::map<std::string, bool>& receiptCharUnsigned = {});
+// Returns the requested contract probes of the final Silver functions.
+std::vector<ContractProbe> silver(
+    const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
+    unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
+    const std::function<bool(const FunctionFacts&)>& chosen = {},
+    const std::function<void(std::size_t done, std::size_t total)>& progress = {},
+    const std::map<std::string, bool>& receiptCharUnsigned = {});
 
 // SLV-150: the items of an `unchecked:` line from the checks of a proof
 // program, those of the C function `function` (the one proved, named `name`

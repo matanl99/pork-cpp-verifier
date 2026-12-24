@@ -51,6 +51,7 @@ struct TranslateOptions {
   // STN-228 (--receipt-out): also the contract version of a function
   // without a postcondition (CFunction::outside), for a receipt.
   bool outsideContracts = false;
+  bool gold = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

@@ -158,10 +158,11 @@ inline constexpr std::string_view kModelLimit = "pork model limit: ";
 
 // Ett bevisprogram: inte ett självtest (nåbarheten, förvillkoren) eller ett
 // beroendeorakel, där en FAILURE är ett svar och inte ett fel.
+inline constexpr const char* kGoldMarker = "pork: alternative output violates POST";
 inline constexpr const char* kOracleMarker = "pork flow oracle";
 inline bool isProofProgram(std::string_view program) {
   return !program.starts_with("#define PORK_REACH_") && program.find(kSatisfiableMarker) == std::string_view::npos &&
-         program.find(kOracleMarker) == std::string_view::npos;
+         program.find(kOracleMarker) == std::string_view::npos && program.find(kGoldMarker) == std::string_view::npos;
 }
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 // SLV-127: defined in the programs whose root (the function proved) is cname.
@@ -275,6 +276,7 @@ struct CFunction {
   // uppfyller eftervillkoret (T&-parametrar och *this får godtyckliga nya
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
+  std::string goldEntry{};  // Optional witness query, with the same arbitrary outputs as contract.
   // STN-228: the contract version for a caller outside the library, in a
   // receipt: as `contract`, also without a postcondition (the precondition
   // is checked, what the function may write gets arbitrary values). Only
@@ -434,6 +436,7 @@ struct FunctionFacts {
   std::map<std::string, std::pair<std::string, unsigned>> declHashes;
   bool required = false;                 // märkt pork::stone: måste bli Stone
   std::string patternUsr;                // STN-45: the function template of a specialization
+  bool declaresPost = false;             // Explicit PORK_POST in the contract prologue.
   bool declaresDepends = false;          // PORK_DEPENDS någonstans i funktionen (BRZ-6)
   bool misplacedDepends = false;         // ett PORK_DEPENDS utanför kontraktsinledningen
   // Förekomsterna (StrayRequirement::occurrence) för kraven utanför
@@ -675,6 +678,13 @@ inline bool threadName(const std::string& qualifiedName) {
 }
 inline constexpr const char* threadsNotSupported = "threads are not supported (STN-169)";
 
+struct GoldResult {
+  enum class Status { notRun, proved, nonrestricting, unknown };
+  Status status = Status::notRun;
+  std::string detail{};
+  bool operator==(const GoldResult&) const = default;
+};
+
 // Slutligt besked för en funktion.
 struct Verdict {
   enum class Kind { silver, stone, trusted, notStone };
@@ -717,6 +727,8 @@ struct Verdict {
   // proof, by the name "no contract for" gives it ("" when the name is that
   // of several, overloads), so that a receipt can say why it has none.
   std::map<std::string, std::string> contractUsrs{};
+
+  GoldResult gold{};
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }

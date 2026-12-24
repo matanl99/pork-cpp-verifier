@@ -13,14 +13,17 @@ Pork is not affiliated with AdaCore or the SPARK project.
 |---|---|---|
 | 🗿 | **Stone** | Code you can reason about: every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds, which Silver proves. [Specification](spec/1_stone.txt) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
-| 🥈 | **Silver** | No runtime errors (signed overflow, division by zero, out-of-bounds access) for any input that meets the preconditions, proved by a model checker. [Specification](spec/2_silver.txt) |
+| 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and declared postconditions hold within the proof's assumptions. [Specification](spec/2_silver.txt) |
+| 🥇 | **Pork Gold** (experimental) | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
 
 Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
 prevents Silver too. A Silver proof rests on the translation to C, the
 function's preconditions and the assumptions the verdict lists. A proof that
-holds only up to a size bound says so in the verdict.
+holds only up to a size bound says so in the verdict. Gold inherits that
+bound and uses the same input domain for its witness query. Gold may
+never introduce a narrower bound.
 
-To see one bug found at each level, with the fix next to it, run the three
+For examples of errors caught by Stone, Bronze and Silver, run the three
 short files in [examples/showcase](examples/showcase/).
 
 What each verdict promises, and how that promise is tested, is described in

@@ -628,12 +628,16 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-163: the contract would return an arbitrary address.
   if (contracted && returnsPath(fd_))
     return fail("a contract of a function that returns a non-const reference (not translated yet)");
+  std::string goldQuery;
   auto contractText = [&]() -> std::expected<std::string, std::string> {
-    std::string c = where + ret + " " + out_.name + "(" + params + ")\n{\n";
-    for (const Cond& p : pre) c += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+    std::string head = where + ret + " " + out_.name + "(" + params + ")\n{\n";
+    for (const Cond& p : pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
     for (unsigned i : nonNullParams_)
-      c += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
+      head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
            quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
+    // The contract and the Gold query share the old values, arbitrary
+    // outputs, type invariants and UNCHANGED constraints, in that order.
+    std::string c;
     for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
     c += savedOlds;
     // *this och T&: nya värden; const& till en objekttyp: det dess
@@ -677,10 +681,18 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!posts.empty()) {
       TRY(post, postText(posts, "pork_result", true));
-      c += "  __CPROVER_assume(" + assumedChecks(post) + ");\n";
+      const std::string condition = assumedChecks(post);
+      if (options_.gold && contractOf_ == nullptr) {
+        goldQuery = where + "void " + out_.name + "__gold(" + params + ")\n{\n";
+        for (const Cond& p : pre) goldQuery += p.line + "__CPROVER_assume(" + p.text + ");\n";
+        for (unsigned i : nonNullParams_)
+          goldQuery += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
+        goldQuery += c + where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
+      }
+      c += "  __CPROVER_assume(" + condition + ");\n";
     }
     c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
-    return holds + c;
+    return holds + head + c;
   };
   if (contracted) {
     TRY(c, contractText());
@@ -766,6 +778,8 @@ std::expected<CFunction, std::string> Translator::run() {
       out_.lsp[usrOf(*u)] = text;
     }
   }
+  if (!goldQuery.empty())
+    out_.goldEntry = goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
   out_.order = orderHarness(harness, paramHarness, harnessArgs);
   out_.bodyBounded = inputBounds_ > harnessBounds;
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
