@@ -88,6 +88,41 @@ class Pointed {
 // expect: not-stone: parameter 'p' has type Pointed & (field 'handle_' of Pointed is marked PORK_TRUSTED, but 'Pointed::reset' names it and is not PORK_TRUSTED (STN-257))
 int use_pointed(Pointed& p) { return p.send(1); }
 
+// Outside a body: a static member's initializer and a default argument
+// (evaluated by the caller, also for a trusted function).
+class Published {
+  PORK_TRUSTED void* handle_ = nullptr;
+
+ public:
+  PORK_TRUSTED Published();
+  PORK_TRUSTED ~Published();
+  Published(const Published&) = delete;
+  Published& operator=(const Published&) = delete;
+  PORK_TRUSTED int send(int v);
+  static constexpr auto member = &Published::handle_;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'p' has type Published & (field 'handle_' of Published is marked PORK_TRUSTED, but 'Published::member' names it outside a PORK_TRUSTED member function (STN-257))
+int use_published(Published& p) { return p.send(1); }
+
+class Defaulted {
+ public:
+  PORK_TRUSTED Defaulted();
+  PORK_TRUSTED ~Defaulted();
+  Defaulted(const Defaulted&) = delete;
+  Defaulted& operator=(const Defaulted&) = delete;
+  PORK_TRUSTED int send(int v);
+  PORK_TRUSTED static void visit(void* Defaulted::* p = &Defaulted::handle_);
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'd' has type Defaulted & (field 'handle_' of Defaulted is marked PORK_TRUSTED, but a default argument of 'Defaulted::visit' names it (STN-257))
+int use_defaulted(Defaulted& d) { return d.send(1); }
+
 class Lambda {
  public:
   PORK_TRUSTED Lambda();

@@ -44,7 +44,8 @@ inline bool trustedField(const clang::FieldDecl& f) {
 
 // STN-257: why the class cannot vouch for the trusted field f, or nothing:
 // f is private and named (by a member access or a pointer to the member)
-// only in the bodies of PORK_TRUSTED member functions (not in a lambda or a local class in them, not by a friend or
+// only in the bodies of PORK_TRUSTED member functions (not in a default
+// argument, a static member's or another field's initializer) (not in a lambda or a local class in them, not by a friend or
 // by a member of a nested class that is not trusted); every constructor
 // that is not deleted is trusted, or f has an initializer; the copy and
 // move constructors and assignments are deleted or trusted, none of them
@@ -98,15 +99,48 @@ inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, 
           if (auto w = scan(*inner->getDefinition())) return w;
         continue;
       }
+      auto names = [&](const Decl* x) {
+        Uses u;
+        u.field = &f;
+        u.TraverseDecl(const_cast<Decl*>(x));
+        return u;
+      };
+      auto namesIn = [&](const Expr* e) {
+        Uses u;
+        u.field = &f;
+        u.TraverseStmt(const_cast<Expr*>(e));
+        return u.found;
+      };
       const FunctionDecl* fd = nullptr;
       if (const auto* t = dyn_cast<FunctionTemplateDecl>(d)) fd = t->getTemplatedDecl();
       else fd = dyn_cast<FunctionDecl>(d);
-      if (fd == nullptr) continue;
+      if (fd == nullptr) {
+        // Anything else in the class (a static member and its initializer,
+        // also one defined outside, another field's initializer, an alias
+        // or static_assert): only the bodies of trusted member functions
+        // may name the field.
+        const auto* vd = dyn_cast<VarDecl>(d);
+        const VarDecl* vdef = vd != nullptr ? vd->getDefinition() : nullptr;
+        if (names(d).found || (vdef != nullptr && vdef != vd && names(vdef).found)) {
+          const auto* nd = dyn_cast<NamedDecl>(d);
+          return (nd != nullptr && !nd->getName().empty() ? "'" + nd->getQualifiedNameAsString() + "'"
+                                                          : std::string("a declaration in the class")) +
+                 " names it outside a PORK_TRUSTED member function";
+        }
+        continue;
+      }
       const FunctionDecl* def = nullptr;
-      if (!fd->hasBody(def) || def == nullptr) continue;
-      Uses u;
-      u.field = &f;
-      u.TraverseDecl(const_cast<FunctionDecl*>(def));
+      fd->hasBody(def);
+      // A default argument is evaluated by the caller, also for a trusted
+      // function.
+      for (const FunctionDecl* x : {fd, def})
+        if (x != nullptr)
+          for (const ParmVarDecl* p : x->parameters())
+            if (p->hasDefaultArg() && !p->hasUnparsedDefaultArg() && !p->hasUninstantiatedDefaultArg() &&
+                namesIn(p->getDefaultArg()))
+              return "a default argument of " + name(*fd) + " names it";
+      if (def == nullptr) continue;
+      Uses u = names(def);
       if (!u.found) continue;
       if (!trusted(*fd)) return name(*fd) + " names it and is not PORK_TRUSTED";
       if (u.inNested) return "a lambda or local class in " + name(*fd) + " names it";
