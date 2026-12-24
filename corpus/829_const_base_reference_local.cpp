@@ -96,8 +96,8 @@ int captured() {
 // expect: stone: assuming dispatch local_alias::Base::get
 int task(const Base& x) { return x.get(); }
 
-// rules: STN-50, STN-192
-// expect: not-stone: calls std::async with the argument std::cref(b), which lends the task a local_alias::Base, which is not a value type that borrows nothing
+// rules: STN-50, STN-192, STN-250
+// expect: not-stone: calls std::async with the argument std::cref(b), which lends the task a local_alias::Base, which may not be shared: it is not a value type
 int lent_to_task() {
   D d;
   const Base& b = d;

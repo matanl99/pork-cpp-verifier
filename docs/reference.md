@@ -546,7 +546,10 @@ A few points that are easy to miss:
   `std::for_each_n` and `std::transform` with an execution policy
   (STN-190, STN-204 to STN-211). Within them no two threads access the
   same object when one of them writes it, and no task outlives what it
-  borrows. Code outside the analysis that calls Stone functions from
+  borrows. What a task gets is checked by two properties of its type
+  (STN-250): whether it may change thread (a copy, a move, or a loan to
+  write) and whether it may be shared (a loan to read, given to several
+  tasks at once); a reason names the one that is missing. Code outside the analysis that calls Stone functions from
   several threads is not checked. See
   [What each level covers](coverage.md#threads-and-tasks).
 

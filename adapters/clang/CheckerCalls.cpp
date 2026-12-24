@@ -651,10 +651,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
         return via + " with a lambda that captures '" + cap.getCapturedVar()->getNameAsString() +
                "' by reference, which is not a local variable (STN-209)";
       QualType target = vd->getType().getNonReferenceType();
-      if (auto w = types_.whyNotValue(target.getUnqualifiedType()); w || types_.borrows(target))
+      if (auto w = types_.whyNotSend(target))
         return via + " with a lambda that captures '" + vd->getNameAsString() + "' by reference, which lends the task a " +
-               types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
-               " (STN-209)";
+               types_.typeName(target) + ", which may not change thread" + *w + " (STN-209, STN-250)";
       refCaptures = true;
     }
     taskLambdas_.insert(le);
@@ -663,12 +662,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       return std::string(via + " with a mutable lambda: the task would share its state (STN-190)");
     for (const FieldDecl* fd : cls->fields()) {
       if (fd->getType()->isReferenceType()) continue;  // a capture by reference, above
-      if (auto w = types_.whyNotValue(fd->getType()))
+      if (auto w = types_.whyNotSend(fd->getType()))
         return via + " with a lambda that captures a " + types_.typeName(fd->getType()) +
-               ", which is not a value type" + *w + ": the task would share it (STN-190)";
-      if (types_.borrows(fd->getType()))
-        return via + " with a lambda that captures a " + types_.typeName(fd->getType()) +
-               ", which borrows: the task would share what it borrows (STN-190)";
+               ", which may not change thread" + *w + " (STN-190, STN-250)";
     }
     if (refCaptures && !waited())
       return via + " with a lambda that captures by reference, which lends the task what it captures: only a "
@@ -747,10 +743,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       if (!part) return part.error();
       QualType element = cast<ClassTemplateSpecializationDecl>(at.getCanonicalType()->getAsCXXRecordDecl())
                              ->getTemplateArgs()[0].getAsType();
-      if (auto w = types_.whyNotValue(element); w || types_.borrows(element))
+      if (auto w = types_.whyNotSend(element))
         return via + " with the argument " + sourceOf(a) + ", which lends the task a " +
-               types_.typeName(element) + ", which is not a value type that borrows nothing" + w.value_or("") +
-               " (STN-205)";
+               types_.typeName(element) + ", which may not change thread" + *w + " (STN-205, STN-250)";
       if (!waited())
         return via + " with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, or "
@@ -768,10 +763,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     if (QualType target = readOnlyLoanTarget(at); !target.isNull()) {
       // A value type has no mutable member (STN-2), so a const access
       // changes nothing the other thread reads.
-      if (auto w = types_.whyNotValue(target); w || types_.borrows(target))
+      if (auto w = types_.whyNotSync(target))
         return via + " with the argument " + sourceOf(a) + ", which lends the task a " +
-               types_.typeName(target) + ", which is not a value type that borrows nothing" + w.value_or("") +
-               " (STN-192)";
+               types_.typeName(target) + ", which may not be shared" + *w + " (STN-192, STN-250)";
       if (!waited() && !(!jthread && heldByFutureVector(cast<CallExpr>(call))))
         return via + " with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, a local "
@@ -809,9 +803,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       if (writes)
         return via + " with " + sourceOf(a) +
                " beside a part of an array that the task may write: only that part may be borrowed (STN-205)";
-      if (auto w = types_.whyNotValue(target.getUnqualifiedType()); w || types_.borrows(target))
+      if (auto w = types_.whyNotSend(target))
         return via + " with the argument " + sourceOf(a) + ", which lends the task a " + types_.typeName(target) +
-               ", which is not a value type that borrows nothing" + w.value_or("") + " (" + rule + ")";
+               ", which may not change thread" + *w + " (" + rule + ", STN-250)";
       if (!waited())
         return via + " with the argument " + sourceOf(a) +
                ", which lends the task what it borrows: only a local std::future initialized by the call, or "
@@ -819,12 +813,9 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       copied.push_back(at);
       continue;
     }
-    if (auto w = types_.whyNotValue(at))
+    if (auto w = types_.whyNotSend(at))
       return via + " with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
-             ", which is not a value type" + *w + " (STN-190)";
-    if (types_.borrows(at))
-      return via + " with the argument " + sourceOf(a) + " of type " + types_.typeName(at) +
-             ", which borrows: the task would share what it borrows (STN-190)";
+             ", which may not change thread" + *w + " (STN-190, STN-250)";
     // STN-237: a shared owner lends the task the object behind it until it
     // is waited for.
     {

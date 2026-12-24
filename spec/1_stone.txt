@@ -5940,3 +5940,33 @@ return or a throw), or `... is used other than by the join() right after
 its declaration` (a second join, a move, a reference). Silver translates t
 as a std::jthread (SLV-159). A std::jthread (STN-206) needs no such form,
 since its destructor joins.
+
+STN-250  Types that may change thread or be shared  [allows] [rejects]
+The rules for tasks and threads (STN-190 and the rules that extend it)
+shall check what they give a task by two properties of its type:
+(a) it may change thread: a value of it may be copied or moved to another
+    thread, or lent to it exclusively, to write (an argument by value, a
+    capture by copy, std::ref(x), a part of an array to write, a capture by
+    reference of STN-209);
+(b) it may be shared: an object of it may be read by several threads at
+    once through const access (std::cref(x), std::span<const T>,
+    std::string_view, const T* of STN-192).
+Both are derived from the type, not promised: a value type that borrows
+nothing (STN-2, STN-190) has both, since it reaches nothing but itself, is
+bound to no thread, and has no mutable member, so a const access changes
+nothing another thread reads. Every other type has neither: a polymorphic
+type, whose implementation may reach anything or be bound to its thread; a
+type that borrows (a pointer, a reference or a view, also in a field or a
+template argument), which would let the other thread reach what it
+borrows; and so a type with a field of such a type, or of a type bound to
+a thread (std::jthread). The reason names the missing property and why
+(`which lends the task a Port, which may not change thread: it is not a
+value type (Port is polymorphic)`, `..., which may not be shared: ...`,
+`of type Window, which may not change thread: it borrows, and the other
+thread would reach what it borrows`). That a type may change thread does
+not let two threads write it: the loan model still keeps every other user
+off an object lent to write (STN-206, STN-208). The self-locking class of
+STN-238 is the one form of a type that may be shared while it is written,
+through a std::shared_ptr; it is not a value type and has neither property
+here. No trust entry promises either property yet: a queue port (STN-207)
+keeps its own promise, which covers calls from one thread.

@@ -147,8 +147,8 @@ void not_waited() {
   (void)std::async(std::launch::async, [&a] { a = 1; });
 }
 
-// rules: STN-209
-// expect: not-stone: calls std::async with a lambda that captures 'local' by reference, which lends the task a std::vector<std::span<int>>, which is not a value type that borrows nothing
+// rules: STN-209, STN-250
+// expect: not-stone: calls std::async with a lambda that captures 'local' by reference, which lends the task a std::vector<std::span<int>>, which may not change thread: it borrows
 void borrowing_capture(std::vector<std::span<int>>& parts) {
   std::vector<std::span<int>> local = parts;
   auto f = std::async(std::launch::async, [&local] { return local.size(); });

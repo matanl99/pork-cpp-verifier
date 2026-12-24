@@ -227,6 +227,32 @@ class TypeRules {
     std::set<const CXXRecordDecl*> open;
     return borrows(t, depth, open);
   }
+  // STN-250: whether a value of t may change thread: be copied or moved to
+  // another thread, or lent to it exclusively (to write). nullopt, or why
+  // not, to follow ", which may not change thread". Derived: a value type
+  // that borrows nothing reaches nothing but itself, and is bound to no
+  // thread.
+  std::optional<std::string> whyNotSend(QualType t) {
+    // const changes nothing here; volatile stays (not a value type).
+    t = t.getNonReferenceType().getCanonicalType();
+    t.removeLocalConst();
+    if (auto w = whyNotValue(t)) return ": it is not a value type" + *w;
+    if (borrows(t)) return ": it borrows, and the other thread would reach what it borrows";
+    return std::nullopt;
+  }
+  // STN-250: whether an object of type t may be shared: read by several
+  // threads at once through const access. nullopt, or why not, to follow
+  // ", which may not be shared". Derived: a value type has no mutable
+  // member (STN-2), so a const access changes nothing another thread reads,
+  // and if it borrows nothing it reaches nothing that may change.
+  std::optional<std::string> whyNotSync(QualType t) {
+    // const changes nothing here; volatile stays (not a value type).
+    t = t.getNonReferenceType().getCanonicalType();
+    t.removeLocalConst();
+    if (auto w = whyNotValue(t)) return ": it is not a value type" + *w;
+    if (borrows(t)) return ": it borrows, and the threads would reach what it borrows through it";
+    return std::nullopt;
+  }
   bool borrows(QualType t, int depth, std::set<const CXXRecordDecl*>& open) {
     t = t.getCanonicalType();
     if (depth > 8 || t->isPointerType() || t->isReferenceType() || t->isMemberPointerType()) return true;

@@ -137,8 +137,8 @@ long mutable_lambda(int k) {
   auto f = std::async([k]() mutable { return ++k; });
   return f.get();
 }
-// rules: STN-190
-// expect: not-stone: calls std::async with the argument values.data() of type int *, which is not a value type
+// rules: STN-190, STN-250
+// expect: not-stone: calls std::async with the argument values.data() of type int *, which may not change thread: it is not a value type
 long pointer_argument(std::vector<int>& values) {
   auto f = std::async([](const int* p) { return *p + 0L; }, values.data());
   return f.get();
