@@ -638,10 +638,9 @@ std::vector<ContractProbe> silver(
   auto results = proveAll(programs, prover, jobs, run, progress);
   // SLV-125: a proof by induction that fails is made again with the loops
   // unrolled (PORK_UNROLL), as without SLV-125: after an induction loop only
-  // the last round's postcondition is known. A proved unrolled program is
-  // the verdict; so is one that finds a run-time error. When it stops at a
-  // bound of the model or gives no answer, the induction proof's finding
-  // stays.
+  // the last round's postcondition is known. A finding may depend on an
+  // unreachable state. Always report the unrolled result, including a
+  // model bound or timeout, so that only confirmed findings survive.
   //
   // An induction loop in a called function makes that function's result
   // depend on the round the proof jumps to, not only on its inputs: a type
@@ -655,12 +654,6 @@ std::vector<ContractProbe> silver(
   // follows as above.
   {
     auto failed = [&](const ProofResult& r) { return !r || !r->empty(); };
-    auto onlyModel = [](const ProofResult& r) {
-      return !r || std::ranges::all_of(*r, [](const ProofFailure& f) {
-        return f.description.starts_with(kLoopBoundFailure) || f.description.find("(raise --") != std::string::npos ||
-               !f.missingFunction.empty();
-      });
-    };
     auto inlined = [](const Job& job, const CFunction* c) { return !job.asContract.contains(c); };
     auto calleeInduction = [&](const Job& job) {
       return std::ranges::any_of(job.parts, [&](const CFunction* c) {
@@ -672,12 +665,10 @@ std::vector<ContractProbe> silver(
       bool selfFailed = job.selfTest && !results[*job.selfTest];
       return !selfFailed && failed(results[job.proof]);
     };
-    // The job's programs again with `defines`; keep(job, proof) says whether
-    // the new results replace the old ones.
-    auto retry = [&](auto defines, auto select, auto keep) {
+    // Replace the proof and its companion checks together.
+    auto retry = [&](auto defines, auto select, bool Job::*mode) {
       std::vector<std::vector<std::size_t>> again;
       std::vector<std::string> variant;
-      std::vector<Job*> who;
       for (Job& job : work) {
         if (!pending(job) || !select(job)) continue;
         std::vector<std::size_t> ids{job.proof};
@@ -686,45 +677,33 @@ std::vector<ContractProbe> silver(
         if (job.orderProof) ids.push_back(*job.orderProof);
         for (std::size_t id : ids) variant.push_back(withDefines(defines(job), programs[id]));
         again.push_back(std::move(ids));
-        who.push_back(&job);
+        job.*mode = true;
       }
       auto second = proveAll(variant, prover, jobs);
       std::size_t at = 0;
-      for (std::size_t w = 0; w < again.size(); ++w) {
-        const std::vector<std::size_t>& ids = again[w];
-        if (keep(*who[w], second[at]))
-          for (std::size_t k = 0; k < ids.size(); ++k) {
-            results[ids[k]] = std::move(second[at + k]);
-            programs[ids[k]] = std::move(variant[at + k]);
-          }
+      for (const auto& ids : again) {
+        for (std::size_t k = 0; k < ids.size(); ++k) {
+          results[ids[k]] = std::move(second[at + k]);
+          programs[ids[k]] = std::move(variant[at + k]);
+        }
         at += ids.size();
       }
     };
-    std::set<const Job*> calleesTried;
     retry(
         [](const Job& job) {
           return "#define PORK_CALLEES_UNROLLED 1\n#define " + rootMacro(job.parts.front()->name) + " 1\n";
         },
-        calleeInduction,
-        [&](Job& job, const ProofResult&) {
-          job.calleesUnrolled = true;
-          calleesTried.insert(&job);
-          return true;
-        });
+        calleeInduction, &Job::calleesUnrolled);
     retry(
         [](const Job&) { return std::string("#define PORK_UNROLL 1\n"); },
         [&](const Job& job) {
           // Without loops of its own the root's proof above was the unrolled one.
-          if (calleesTried.contains(&job) && !job.parts.front()->unrolled) return false;
+          if (job.calleesUnrolled && !job.parts.front()->unrolled) return false;
           return std::ranges::any_of(job.parts, [&](const CFunction* c) {
             return c->unrolled && inlined(job, c) && (c == job.parts.front() || c->unrolledInCallers);
           });
         },
-        [&](Job& job, const ProofResult& proof) {
-          if (failed(proof) && onlyModel(proof)) return false;
-          job.unrolled = true;
-          return true;
-        });
+        &Job::unrolled);
   }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.

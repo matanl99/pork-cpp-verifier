@@ -37,9 +37,9 @@ int full() {
   return n;
 }
 
-// Counterexample: 10001 only after all 10000 rounds.
+// The error needs all 10000 rounds. The retry stops before it can confirm it.
 // rules: SLV-125
-// expect: stone: not silver (error): assertion 'n >= 0 && n <= 10000'
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 int count_bad(std::size_t stop) {
   int n = 0;
   for (std::size_t i = 0; i < 10000 && i < stop; ++i) n = next(n, i);
@@ -48,9 +48,9 @@ int count_bad(std::size_t stop) {
   return n;
 }
 
-// One round past the invariant.
+// One round past the invariant, also beyond the unrolled bound.
 // rules: SLV-125
-// expect: stone: not silver (error): loop invariant: the postcondition of 'next' keeps its precondition
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 int too_far(std::size_t stop) {
   int n = 0;
   for (std::size_t i = 0; i < 10001 && i < stop; ++i) n = next(n, i);
@@ -80,4 +80,23 @@ std::size_t shrink(std::size_t stop, std::size_t i) {
 std::size_t moving(std::size_t stop) {
   for (std::size_t i = 0; i < 10000 && i < stop; ++i) stop = shrink(stop, i);
   return stop;
+}
+
+// Start close enough to the end to confirm the same failures by unrolling.
+// rules: SLV-125
+// expect: stone: not silver (error): assertion 'n >= 0 && n <= 10000'
+int count_bad_near_end(std::size_t stop) {
+  int n = 9998;
+  for (std::size_t i = 9998; i < 10000 && i < stop; ++i) n = next(n, i);
+  if (n == 10000) n = 10001;
+  assert(n >= 0 && n <= 10000);
+  return n;
+}
+
+// rules: SLV-125
+// expect: stone: not silver (error): precondition of 'next'
+int too_far_near_end(std::size_t stop) {
+  int n = 9998;
+  for (std::size_t i = 9998; i < 10001 && i < stop; ++i) n = next(n, i);
+  return n;
 }

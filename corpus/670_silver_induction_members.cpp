@@ -1,4 +1,4 @@
-// pork-args: --silver
+// pork-args: --silver --unwind=3
 //
 // SLV-125 over fields: the loop's data may be a field of *this or of a
 // parameter (`pixels_`, `f.pixels`), and the step a method called on *this
@@ -82,7 +82,9 @@ public:
     // The step's contract does not say how seen_ changes, so after a round
     // seen_ is any value: the next round's precondition is not proved. The
     // round after a jump starts from any object where the precondition
-    // holds, not from the object at the start of the loop.
+    // holds, not from the object at the start of the loop. Three unrolled
+    // rounds suffice to confirm the contract failure without copying
+    // the 4096-element plane through 64 calls.
     // rules: SLV-125
     // expect: stone: not silver (error): precondition of 'members::Frame::count_at'
     void count_all() {

@@ -51,6 +51,9 @@ bool add_block(std::size_t k, std::span<const std::uint8_t, 4> block, Sum& s) {
 // rules: SLV-125
 // expect: stone: not silver: loop invariant: the postcondition of 'add_block' keeps its precondition
 std::uint32_t total_unbounded(std::span<const std::uint8_t> in) {
+  // A leading zero denotes an empty payload. Reading it also exercises
+  // the any-size retry (SLV-130), where the invariant fails past kMax.
+  if (!in.empty() && in.front() == 0) return 0;
   Sum s{0};
   for (std::size_t k = 0; k + 4 <= in.size(); k += 4)
     if (!add_block(k, in.subspan(k).first<4>(), s)) break;

@@ -93,9 +93,10 @@ std::uint8_t xor_of(std::span<const std::uint8_t> bytes) {
 }
 
 // Without the bound on the size the invariant breaks: past kMax the
-// precondition of the next round does not follow.
+// precondition of the next round does not follow within the induction proof.
+// The unrolled retry cannot reach that round in 64 iterations.
 // rules: SLV-125
-// expect: stone: not silver: loop invariant: the postcondition of 'induct::add_eight' keeps its precondition at 564_silver_induction_loops.cpp:101
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 std::uint32_t total_unbounded(std::span<const std::uint8_t> bytes) {
     Total acc{0};
     for (std::size_t done = 0; done + 8 <= bytes.size(); done += 8) {

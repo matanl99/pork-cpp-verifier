@@ -440,7 +440,10 @@ Three things decide whether the invariant holds:
    See section 14 for why a flag is slow.
 
 When the proof by induction fails, pork tries again with the loop unrolled,
-inside the usual bounds. A loop of any other form is unrolled as before.
+inside the usual bounds. The retry decides the verdict. If it times out
+or hits a model bound, pork reports that limit. An earlier finding might
+depend on a state that no iteration can reach. A loop of any other form
+is unrolled as before.
 More examples: [corpus 564](../corpus/564_silver_induction_loops.cpp) (span
 parts), [568](../corpus/568_silver_induction_range_for.cpp) (range-for),
 [569](../corpus/569_silver_induction_while.cpp) (while),

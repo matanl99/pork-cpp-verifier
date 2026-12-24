@@ -1210,6 +1210,40 @@ TEST(Silver, SecondProofThatHoldsAddsNothing) {
   EXPECT_TRUE(v.at("usr:a").proverNote.empty());
 }
 
+// Induction can invent a state that the concrete loop never reaches.
+TEST(Silver, OnlyTheUnrolledRetryCanConfirmAnInductionFinding) {
+  class Retry final : public FakeProver {
+   public:
+    pork::ProofResult prove(const std::string& p) override {
+      if (p.starts_with("#define PORK_UNROLL 1\n")) return answer;
+      return std::vector<ProofFailure>{{"precondition of 'accept'", "digits.cpp", 4, ""}};
+    }
+  } prover;
+  auto check = [&](pork::ProofResult retry) {
+    prover.answer = std::move(retry);
+    auto a = fn("a");
+    (*a.c)->unrolled = true;
+    FactsMap facts{{a.usr, a}};
+    std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+    pork::silver(facts, verdicts, prover);
+    return verdicts.at(a.usr);
+  };
+  auto timeout = check(std::unexpected(pork::ProverError{"cbmc timed out after 2 s", true}));
+  EXPECT_EQ(timeout.kind, Verdict::Kind::stone);
+  EXPECT_EQ(timeout.reason, "prover failed: cbmc timed out after 2 s");
+  EXPECT_TRUE(timeout.limitHit);
+  EXPECT_TRUE(timeout.findings.empty());
+
+  auto bound = check(std::vector<ProofFailure>{{pork::loopBoundFailure(4), "digits.cpp", 9, ""}});
+  EXPECT_EQ(bound.kind, Verdict::Kind::stone);
+  EXPECT_EQ(bound.findings, (std::vector<std::string>{"digits.cpp:9: " + pork::loopBoundFailure(4)}));
+
+  auto error = check(std::vector<ProofFailure>{{"division by zero", "digits.cpp", 12, ""}});
+  EXPECT_EQ(error.kind, Verdict::Kind::stone);
+  EXPECT_EQ(error.reason, "division by zero at digits.cpp:12");
+  EXPECT_EQ(check(std::vector<ProofFailure>{}).kind, Verdict::Kind::silver);
+}
+
 // SLV-125: the unrolled retry of a reachability program keeps the
 // `#define PORK_REACH_` lines first (the provers know the program by them).
 TEST(Silver, UnrolledRetryKeepsReachPrefix) {

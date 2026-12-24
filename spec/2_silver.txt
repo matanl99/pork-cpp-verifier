@@ -2116,10 +2116,11 @@ not keep the size; add 'PORK_UNCHANGED(d.size());' to 'step'
 When the proof by induction fails, the function shall be proved again with
 its induction loops unrolled as without this rule (inside the model's
 bounds the state after an unrolled loop is known exactly, not only by the
-last round's postcondition). That proof gives the verdict when it holds or
-finds a run-time error; when it stops at a bound of the model (`loop may
-need more than`, `raise --`) or gives no answer, the finding of the proof
-by induction stays. The derived counts that only the unrolled loops have
+last round's postcondition). The unrolled proof gives the verdict.
+A finding by induction may depend on an unreachable state. If the
+unrolled proof stops at a model bound or gives no answer, report that
+limit or lack of an answer and discard the unconfirmed finding.
+The derived counts that only the unrolled loops have
 (`loop at line N: K iterations`, SLV-81) are listed only with a verdict from
 that proof.
 An induction loop in a called function (one whose body is in the proof)
@@ -2129,9 +2130,8 @@ when a called function has induction loops, the failed proof shall first
 be made again with those loops unrolled and the root's kept
 (PORK_CALLEES_UNROLLED, with PORK_ROOT_<root>); its findings replace the
 first proof's. It gives the verdict when it holds, or when the root has
-no loops of its own (it is then the unrolled program); otherwise the
-unrolled program follows as above, with this proof's findings kept when
-that one stops at a bound. The called functions' unrolled assumptions
+no loops of its own (it is then the unrolled program). Otherwise the
+unrolled program follows as above. The called functions' unrolled assumptions
 count with a verdict from it.
 
 SLV-126  std::list operations and std::forward_list

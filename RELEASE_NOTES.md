@@ -194,6 +194,14 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A finding of an induction proof that the unrolled loop does not
+  confirm.** When a proof by induction failed and the proof with the loop
+  unrolled ran out of time or stopped at a bound of the model, the
+  induction proof's finding was reported as an error, although induction
+  can start from a state the loop never reaches. The unrolled proof now
+  decides: without its answer the verdict is `not silver (no answer)`
+  or the model limit, and a finding it confirms stays an error
+  (SLV-125).
 - **A range-for over a span that the body rebinds.** The translation
   read the span's data and size again on every round, while C++ takes
   `begin()` and `end()` once. A body that assigned the span, as in
