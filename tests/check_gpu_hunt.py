@@ -186,6 +186,20 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(run(work, "bitfields", False), *bits)
         expect(run(work, "bitfields", True), *bits,
                "5 confirmed by CBMC, 5 candidates, 1 misses, 0 unsupported, 0 unavailable")
+    # A temporary in a full expression, a string literal as a value, a
+    # pointer parameter that the harness may make null and a long double
+    # input.
+    if sys.platform.startswith("linux"):
+        forms = [name + ": stone: not silver (error): " for name in
+                 ("temporary", "literal", "through_pointer", "wide")]
+        forms.append("safe_forms: silver")
+        expect(run(work, "forms", False), *forms)
+        expect(run(work, "forms", True), *forms,
+               "4 confirmed by CBMC, 4 candidates", "0 unsupported, 0 unavailable")
+        # Every reason says what the program has, not where it was refused.
+        report = run(work / "why-forms", "heap", True, why=True) + run(work / "why-controls", "controls", True, why=True)
+        if "a limit or form checked at" in report:
+            raise RuntimeError(f"A reason without a text: {report}")
     if "--fp64" in sys.argv[2:]:
         floating = ["square: stone: not silver (error)",
                     "quotient: stone: not silver (error)",

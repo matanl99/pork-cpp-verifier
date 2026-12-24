@@ -1,0 +1,29 @@
+#include <cstddef>
+#include <string_view>
+
+struct Pair {
+  int a;
+  int b;
+};
+const Pair& pick(const Pair& p) { return p; }
+// A temporary that lives to the end of the full expression.
+int temporary(int x) { return 10 / (pick(Pair{x, 2}).a - 7); }
+
+std::size_t length(const char* p) {
+  if (p == nullptr) return 0;
+  const std::string_view s{p};
+  return s.size();
+}
+// A string literal as a value: its bytes and the zero after them.
+int literal(int x) { return 10 / (static_cast<int>(length("abc")) - x); }
+
+// A pointer parameter may be null: the harness makes that choice.
+int through_pointer(const int* p, int x) {
+  if (p == nullptr) return 0;
+  return 10 / (x - 5);
+}
+
+// A long double input runs as a double.
+int wide(long double d, int x) { return d < 1 ? 10 / (x - 9) : 0; }
+
+int safe_forms(int x) { return static_cast<int>(length("abc")) + pick(Pair{x, 2}).b; }

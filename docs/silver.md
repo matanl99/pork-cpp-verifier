@@ -422,7 +422,13 @@ of a floating-point value. Any other `memcpy` is outside the subset. An
 infinity (`std::numeric_limits<T>::infinity()`, `INFINITY`, `HUGE_VAL`) is
 a value: an operation that carries it along is no candidate. An overflow
 from finite operands is one, and so is a NaN from operands that are not
-NaN. The replay replaces the initializer of each input with the sampled
+NaN. A string literal used as a value is an array of its bytes with a zero
+after them, a temporary lives to the end of the run, and `long double` runs
+as `double`. A call through an interface that gives nothing back does
+nothing. A free value of the harness that is not the initializer of an
+input, such as the choice of a null pointer for a pointer parameter, is
+sampled like a value left open inside a function and is not part of the
+replay. The replay replaces the initializer of each input with the sampled
 numbers and leaves the rest of the harness unchanged.
 
 On Linux, one helper handles all requests in a Pork invocation.
@@ -435,7 +441,11 @@ no input could make anything in them fail, as in a getter. `unsupported`
 is left for programs outside the subset. With `PORK_GPU_WHY=1` in the
 environment the helper writes the reason for each to standard error, after
 the name of the program's function (`pork-gpu-hunt: f_area_1c2d3e4f:
-unsupported: a call of 'qsort', which has no body`). On Linux `pork`
+unsupported: a call of 'qsort', which has no body`). Every reason says what
+the program has that the search does not run (`local variable 'buffer' with
+static storage`, `malloc of other than a constant number of scalars`), and
+a form of C it does not know is named as the compiler names it, with its
+line (`GotoStmt at parse.cpp:12`). On Linux `pork`
 passes that on, with whatever the OpenCL driver writes there; without the
 variable the helper's standard error is dropped.
 Other platforms start a fresh helper per request.

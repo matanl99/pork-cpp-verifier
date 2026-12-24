@@ -151,6 +151,9 @@ struct Builder {
   std::vector<uint64_t> hints;
   std::vector<int64_t> pool,exact;
   std::vector<string> texts;
+  // The bytes of the string literals: cells with a value from the start.
+  std::map<const clang::StringLiteral*,unsigned> strings;
+  std::vector<std::pair<unsigned,uint64_t>> fixed;
   string alphabet="0x1-+9aAfF.eE \t\r\"'\\";
   std::vector<unsigned> returns,breaks,continues;
   std::map<const SwitchCase*,unsigned> cases;
@@ -158,10 +161,10 @@ struct Builder {
   bool fp=false, harness=true;
   explicit Builder(ASTContext& c):ctx(c){}
   unsigned alloc(unsigned n=1){
-    require(n && n<=maxCells-cells);unsigned v=cells;cells+=n;return v;
+    require(n && n<=maxCells-cells,"a model of more than 65536 cells");unsigned v=cells;cells+=n;return v;
   }
   unsigned emit(Op op,unsigned d=0,unsigned x=0,unsigned y=0,unsigned t=0){
-    require(code.size()<maxCode);
+    require(code.size()<maxCode,"a model of more than 65536 instructions");
     code.push_back({op|(t<<8),d,x,y});return code.size()-1;
   }
   // One cell per constant value, written into every lane before the run
@@ -182,21 +185,21 @@ struct Builder {
     // long double only widens a range check in the model. Run it as double.
     if(t->isSpecificBuiltinType(BuiltinType::Double)||t->isSpecificBuiltinType(BuiltinType::LongDouble)){fp=true;return 256;}
     if(t->isSpecificBuiltinType(BuiltinType::Float)){fp=true;return 257;}
-    require(t->isIntegerType() && ctx.getIntWidth(t)<=64);
+    if(!t->isIntegerType()||ctx.getIntWidth(t)>64){why="a value of type '"+t.getAsString()+"'";throw Unsupported{};}
     return t->isBooleanType()?1:ctx.getIntWidth(t)+(t->isSignedIntegerType()?128:0);
   }
   unsigned width(QualType t){
     if(auto* a=ctx.getAsConstantArrayType(t)){
       auto n=a->getSize().getLimitedValue();
-      require(n && n<=256);auto size=n*width(a->getElementType());require(size<=maxCells);return size;
+      require(n && n<=256,"an array of no elements or of more than 256");auto size=n*width(a->getElementType());require(size<=maxCells,"an object of more than 65536 cells");return size;
     }
     if(auto* r=t->getAsRecordDecl()){
       // The members of a union lie side by side. Reading another member
       // than the one written does not see its bytes, which the model's
       // tagged unions never do.
-      require(r->isCompleteDefinition());
+      require(r->isCompleteDefinition(),"a struct that is only declared");
       unsigned n=0;
-      for(auto* f:r->fields()){require(!f->isUnnamedBitField());n+=width(f->getType());require(n<=maxCells);}
+      for(auto* f:r->fields()){require(!f->isUnnamedBitField(),"an unnamed bit-field");n+=width(f->getType());require(n<=maxCells,"an object of more than 65536 cells");}
       return std::max(n,1u);
     }
     kind(t);return 1;
@@ -207,7 +210,7 @@ struct Builder {
     unsigned k=kind(f->getType());
     if(!f->isBitField()||k==1)return k;
     unsigned bits=f->getBitWidthValue();
-    require(k<256&&bits&&bits<=(k&127));
+    require(k<256&&bits&&bits<=(k&127),"a bit-field of no width or wider than its type");
     return bits+(k&128);
   }
   // Store through an lvalue. A bit-field keeps the low bits, and that is
@@ -227,7 +230,7 @@ struct Builder {
     if(!e||isa<ImplicitValueInitExpr>(e))return;
     if(auto* text=dyn_cast<clang::StringLiteral>(e->IgnoreParens())){
       auto* a=ctx.getAsConstantArrayType(t);
-      require(a&&text->getCharByteWidth()==1&&text->getLength()<=a->getSize().getLimitedValue());
+      require(a&&text->getCharByteWidth()==1&&text->getLength()<=a->getSize().getLimitedValue(),"a string literal that does not fit the array it initializes");
       remember(text->getBytes().str());
       for(unsigned j=0;j<text->getLength();++j)
         emit(Store,literal(base+j),literal(uint64_t(int64_t(int8_t(text->getBytes()[j])))));
@@ -247,7 +250,7 @@ struct Builder {
         }
         unsigned w=width(a->getElementType());unsigned offset=0;
         for(auto* item:list->inits()){
-          require(offset+w<=width(t));initialize(base+offset,a->getElementType(),item);offset+=w;
+          require(offset+w<=width(t),"more initializers than the array has elements");initialize(base+offset,a->getElementType(),item);offset+=w;
         }
       } else if(auto* r=t->getAsRecordDecl();r&&r->isUnion()){
         auto* active=list->getInitializedFieldInUnion();
@@ -335,18 +338,37 @@ struct Builder {
   }
   unsigned variable(const VarDecl* v){
     auto it=vars.find(v);if(it!=vars.end())return it->second;
-    require(v->hasGlobalStorage() && v->hasInit() && v->getType().isConstQualified());
+    if(!v->hasGlobalStorage()||!v->hasInit()||!v->getType().isConstQualified()){
+      why="variable '"+v->getNameAsString()+"', which is neither a local nor a constant with an initializer";throw Unsupported{};
+    }
     auto base=alloc(width(v->getType()));vars[v]=base;
     initialize(base,v->getType(),v->getInit());return base;
   }
   unsigned address(const Expr* e){
-    require(e);e=e->IgnoreParens();
+    require(e,"an expression that is missing");e=e->IgnoreParens();
+    // A temporary and the end of its full expression, where a compound
+    // literal goes out of scope, are nothing to run: a cell is never taken
+    // back.
+    if(auto* full=dyn_cast<FullExpr>(e))return address(full->getSubExpr());
+    if(auto* temporary=dyn_cast<MaterializeTemporaryExpr>(e))return address(temporary->getSubExpr());
+    // A string literal is an array of its own: cells that hold its bytes
+    // from the start of every lane, and a zero after them.
+    if(auto* text=dyn_cast<clang::StringLiteral>(e)){
+      auto [it,fresh]=strings.try_emplace(text,0);
+      if(fresh){
+        require(text->getCharByteWidth()==1&&text->getLength()<4096,"a string literal of wide characters or of 4096 bytes or more");
+        it->second=alloc(text->getLength()+1);remember(text->getBytes().str());
+        for(unsigned j=0;j<text->getLength();++j)
+          fixed.push_back({it->second+j,uint64_t(int64_t(int8_t(text->getBytes()[j])))});
+      }
+      return literal(it->second);
+    }
     if(auto* d=dyn_cast<DeclRefExpr>(e)){
-      auto* v=dyn_cast<VarDecl>(d->getDecl());require(v);return literal(variable(v));
+      auto* v=dyn_cast<VarDecl>(d->getDecl());require(v,"a name that is no variable");return literal(variable(v));
     }
     if(auto* m=dyn_cast<MemberExpr>(e)){
       auto t=m->getBase()->getType();if(m->isArrow())t=t->getPointeeType();
-      auto* r=t->getAsRecordDecl();require(r);
+      auto* r=t->getAsRecordDecl();require(r,"a member of something that is no struct");
       auto base=expr(m->getBase());unsigned off=0;
       for(auto* f:r->fields()){
         if(f==m->getMemberDecl())return off?binary(Add,base,literal(off)):base;
@@ -372,15 +394,15 @@ struct Builder {
   // The contents are sampled like the model's other open values and are
   // not part of the reply: CBMC keeps them free during replay.
   unsigned heap(const CallExpr* c,QualType pointer){
-    require(c->getNumArgs()==1&&pointer->isPointerType());
+    require(c->getNumArgs()==1&&pointer->isPointerType(),"malloc that is not one size cast to a pointer");
     auto elem=pointer->getPointeeType();
     Expr::EvalResult bytes;
-    require(!aggregate(elem)&&width(elem)==1&&c->getArg(0)->EvaluateAsInt(bytes,ctx));
+    require(!aggregate(elem)&&width(elem)==1&&c->getArg(0)->EvaluateAsInt(bytes,ctx),"malloc of other than a constant number of scalars");
     uint64_t size=ctx.getTypeSizeInChars(elem).getQuantity(),n=bytes.Val.getInt().getZExtValue();
-    require(size&&n&&n%size==0&&n/size<=4096);
+    require(size&&n&&n%size==0&&n/size<=4096,"malloc of more than 4096 elements, or of a size that is no multiple of the element");
     unsigned count=n/size,blocks=std::min<unsigned>(64,8192/count);
     auto counter=alloc(),base=alloc(count*blocks);
-    require(internals.size()<256);
+    require(internals.size()<256,"more than 256 values left open inside the model");
     internals.push_back({base,ctx.getConstantArrayType(elem,llvm::APInt(64,count*blocks),nullptr,ArraySizeModifier::Normal,0)});
     auto j=emit(Unless,0,binary(Eq,binary(Lt,counter,literal(blocks)),literal(0)));
     emit(Stop);patch(j);
@@ -393,40 +415,42 @@ struct Builder {
   // floating-point value are read as an integer and back. A cell holds a
   // value and no bytes, so nothing else is a copy the model can make.
   unsigned copyObject(const CallExpr* c){
-    require(c->getNumArgs()==3);
+    require(c->getNumArgs()==3,"memcpy without three arguments");
     auto object=[&](const Expr* a){
       auto t=a->IgnoreParenCasts()->getType();
-      require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType());
+      require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType(),"memcpy of an object of an incomplete type");
       return t->getPointeeType().getUnqualifiedType();
     };
     auto to=object(c->getArg(0)),from=object(c->getArg(1));
     Expr::EvalResult bytes;
-    require(c->getArg(2)->EvaluateAsInt(bytes,ctx));
+    require(c->getArg(2)->EvaluateAsInt(bytes,ctx),"memcpy of a size that is no constant");
     auto n=bytes.Val.getInt().getZExtValue();
-    require(n==uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n==uint64_t(ctx.getTypeSizeInChars(from).getQuantity()));
+    require(n==uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n==uint64_t(ctx.getTypeSizeInChars(from).getQuantity()),
+            "memcpy of other than the whole of both objects");
     auto dest=expr(c->getArg(0)),src=expr(c->getArg(1));
     if(ctx.hasSameType(to,from)){
       if(aggregate(to))emit(Move,dest,src,width(to));
       else emit(Store,dest,binary(Load,src));
       return dest;
     }
-    require(!aggregate(to)&&!aggregate(from)&&!to->isPointerType()&&!from->isPointerType());
+    require(!aggregate(to)&&!aggregate(from)&&!to->isPointerType()&&!from->isPointerType(),
+            "memcpy between two different types that are not both numbers");
     unsigned kt=kind(to),kf=kind(from);
-    require(kt!=1&&kf!=1);
+    require(kt!=1&&kf!=1,"memcpy between bool and another type");
     auto value=binary(Load,src);
-    if(kf==257){require(kt<256);value=binary(FloatBits,value,0,kt);}
-    else if(kt==257){require(kf<256);value=binary(BitsFloat,value,0,257);}
+    if(kf==257){require(kt<256,"memcpy between two different floating-point types");value=binary(FloatBits,value,0,kt);}
+    else if(kt==257){require(kf<256,"memcpy between two different floating-point types");value=binary(BitsFloat,value,0,257);}
     // A double's cell is its bits.
     else if(kt<256)value=binary(Cast,value,0,kt);
-    else require(kf<256);
+    else require(kf<256,"memcpy between two different floating-point types");
     emit(Store,dest,value);
     return dest;
   }
   unsigned call(const CallExpr* c){
-    auto* f=c->getDirectCallee();require(f);
+    auto* f=c->getDirectCallee();require(f,"a call through a pointer to a function");
     string name=f->getNameAsString();
     if(name=="__CPROVER_assert"||name=="__CPROVER_assume"){
-      require(c->getNumArgs());
+      require(c->getNumArgs(),"an assertion or assumption without a condition");
       bool limit=false;
       if(name=="__CPROVER_assert"&&c->getNumArgs()==2)
         if(auto* msg=dyn_cast<clang::StringLiteral>(c->getArg(1)->IgnoreParenImpCasts()))
@@ -436,14 +460,20 @@ struct Builder {
       return 0;
     }
     if(name=="free"&&!f->getDefinition()){for(auto* a:c->arguments())expr(a);return 0;}
-    if(name=="__CPROVER_isnand"||name=="__CPROVER_isnanf")return binary(IsNan,expr(c->getArg(0)),0,256);
-    if(name=="__CPROVER_isinfd"||name=="__CPROVER_isinff")return binary(IsInf,expr(c->getArg(0)),0,256);
+    if(name=="__CPROVER_isnand"||name=="__CPROVER_isnanf"||name=="__CPROVER_isnanld")return binary(IsNan,expr(c->getArg(0)),0,256);
+    if(name=="__CPROVER_isinfd"||name=="__CPROVER_isinff"||name=="__CPROVER_isinfld")return binary(IsInf,expr(c->getArg(0)),0,256);
     // The infinity as a value. A float cell holds it as the double.
     if(name=="__builtin_inf"||name=="__builtin_inff"||name=="__builtin_huge_val"||name=="__builtin_huge_valf"){
-      require(!c->getNumArgs()&&kind(c->getType())>=256);
+      require(!c->getNumArgs()&&kind(c->getType())>=256,"an infinity that takes arguments");
       return literal(std::bit_cast<uint64_t>(std::numeric_limits<double>::infinity()));
     }
     if(name=="memcpy"&&!f->getDefinition())return copyObject(c);
+    // A call through an interface that gives nothing back: the model
+    // leaves it open, and CBMC lets such a call write nothing.
+    if(name.starts_with("pork_ic_")&&!f->getDefinition()&&c->getType()->isVoidType()){
+      for(auto* a:c->arguments())expr(a);
+      return 0;
+    }
     // So does a call through an interface, which the model leaves open
     // (pork_ic_...): its result is sampled and its arguments are untouched.
     // And so does a function the program only declares, as a trusted one
@@ -451,18 +481,22 @@ struct Builder {
     // in and a number out, so that nothing it could write is missed.
     bool numbers=!f->getDefinition()&&c->getType()->isArithmeticType();
     for(auto* a:c->arguments())numbers=numbers&&a->getType()->isArithmeticType();
-    if((name.starts_with("__VERIFIER_nondet_pork_")&&!harness)||name.starts_with("nondet_")||numbers||
+    // A free value of the harness that is no initializer of an input (the
+    // choice of a null pointer, the size of an initializer list) is open
+    // in the same way.
+    if(name.starts_with("__VERIFIER_nondet_pork_")||name.starts_with("nondet_")||numbers||
        (name.starts_with("pork_ic_")&&!f->getDefinition()&&!c->getType()->isVoidType())){
       for(auto* a:c->arguments())expr(a);
       // An unconstrained value inside the model gets one sampled value
       // per call site and lane. It is not part of the reply: CBMC still
       // quantifies over its original domain during replay.
       auto t=c->getType();auto v=alloc(width(t));
-      require(internals.size()<256);internals.push_back({v,t});return read(literal(v),t);
+      require(internals.size()<256,"more than 256 values left open inside the model");internals.push_back({v,t});return read(literal(v),t);
     }
     f=f->getDefinition();
     if(!f){why="a call of '"+name+"', which has no body";throw Unsupported{};}
-    require(f->getNumParams()==c->getNumArgs() && depth<12);
+    require(f->getNumParams()==c->getNumArgs(),"a call with another number of arguments than the function has parameters");
+    require(depth<12,"calls nested more than 12 deep");
     std::vector<unsigned> args;
     for(auto* a:c->arguments())args.push_back(expr(a));
     auto oldRet=ret;auto oldJumps=std::move(returns);returns.clear();
@@ -481,15 +515,17 @@ struct Builder {
     return result;
   }
   unsigned expr(const Expr* e){
-    require(e);e=e->IgnoreParens();
+    require(e,"an expression that is missing");e=e->IgnoreParens();
+    if(auto* full=dyn_cast<FullExpr>(e))return expr(full->getSubExpr());
+    if(auto* temporary=dyn_cast<MaterializeTemporaryExpr>(e))return expr(temporary->getSubExpr());
     if(auto* n=dyn_cast<IntegerLiteral>(e)){
-      require(n->getValue().getBitWidth()<=64);auto v=n->getValue().getZExtValue();
+      require(n->getValue().getBitWidth()<=64,"an integer literal wider than 64 bits");auto v=n->getValue().getZExtValue();
       if(v>1 && hints.size()<128 && std::find(hints.begin(),hints.end(),v)==hints.end())hints.push_back(v);
       return literal(v);
     }
     if(auto* n=dyn_cast<CharacterLiteral>(e))return literal(n->getValue());
     if(auto* n=dyn_cast<FloatingLiteral>(e)){
-      require(kind(e->getType())>=256);
+      require(kind(e->getType())>=256,"a floating-point literal of another type");
       // A whole constant is a candidate for a floating-point input too.
       auto value=n->getValue();bool inexact=false;
       value.convert(llvm::APFloat::IEEEdouble(),llvm::APFloat::rmNearestTiesToEven,&inexact);
@@ -514,7 +550,7 @@ struct Builder {
         return binary(IntToFp,x,from&128?1:0,kind(e->getType()));
       }
       case CK_FloatingToIntegral:{
-        require(!e->getType()->isBooleanType());
+        require(!e->getType()->isBooleanType(),"a floating-point value converted to bool as an integer");
         ++checks;return binary(FpToInt,x,0,kind(e->getType()));
       }
       case CK_FloatingCast:{
@@ -529,7 +565,7 @@ struct Builder {
     if(isa<UnaryExprOrTypeTraitExpr>(e)){
       // sizeof and _Alignof are constants of the C program.
       Expr::EvalResult size;
-      require(e->EvaluateAsInt(size,ctx));return literal(size.Val.getInt().getZExtValue());
+      require(e->EvaluateAsInt(size,ctx),"a sizeof that is no constant");return literal(size.Val.getInt().getZExtValue());
     }
     if(auto* c=dyn_cast<CallExpr>(e))return call(c);
     if(auto* c=dyn_cast<CompoundLiteralExpr>(e)){
@@ -600,7 +636,7 @@ struct Builder {
       default:reject(ctx,b,b->getOpcodeStr());
       }
       auto t=kind(l->getType());
-      if(ins==Shl||ins==Shr||ins==Rem||ins==And||ins==Or||ins==Xor)require(t<256);
+      if(ins==Shl||ins==Shr||ins==Rem||ins==And||ins==Or||ins==Xor)require(t<256,"a shift, remainder or bit operator on floating-point values");
       if(ins==Div||ins==Rem||ins==Shl||ins==Shr||((ins==Mul||ins==Add||ins==Sub)&&t>128))++checks;
       auto val=binary(ins,x,y,t);if(ptr)val=assign(l,ptr,val);return val;
     }
@@ -619,12 +655,13 @@ struct Builder {
     if(auto* b=dyn_cast<CompoundStmt>(s)){for(auto* child:b->body())stmt(child);return;}
     if(auto* d=dyn_cast<DeclStmt>(s)){
       for(auto* decl:d->decls()){
-        auto* v=dyn_cast<VarDecl>(decl);require(v&&!v->isStaticLocal());
+        auto* v=dyn_cast<VarDecl>(decl);require(v,"a declaration in a function that is no variable");
+        if(v->isStaticLocal()){why="local variable '"+v->getNameAsString()+"' with static storage";throw Unsupported{};}
         auto t=v->getType();auto base=alloc(width(t));vars[v]=base;
         if(harness&&v->hasInit()){
           auto* c=dyn_cast<CallExpr>(v->getInit()->IgnoreParenImpCasts());
           if(c&&c->getDirectCallee()&&c->getDirectCallee()->getName().starts_with("__VERIFIER_nondet_pork_")){
-            require(inputs.size()<12);inputs.push_back({base,t});continue;
+            require(inputs.size()<12,"more than 12 inputs");inputs.push_back({base,t});continue;
           }
         }
         emit(Zero,base,width(t));initialize(base,t,v->getInit());
@@ -651,15 +688,15 @@ struct Builder {
     if(auto* w=dyn_cast<SwitchStmt>(s)){
       // Compare with every label, then run the body with its labels as
       // jump targets. continue still belongs to the enclosing loop.
-      require(!w->getInit()&&!w->getConditionVariable());
+      require(!w->getInit()&&!w->getConditionVariable(),"a switch with an initializer or a condition variable");
       auto value=expr(w->getCond());auto t=kind(w->getCond()->getType());
       unsigned other=0;bool hasDefault=false;
       std::vector<const SwitchCase*> labels;
       for(auto* c=w->getSwitchCaseList();c;c=c->getNextSwitchCase())labels.push_back(c);
-      require(labels.size()<=64);
+      require(labels.size()<=64,"a switch with more than 64 labels");
       for(auto* c:labels){
         if(isa<DefaultStmt>(c)){hasDefault=true;continue;}
-        auto* k=cast<CaseStmt>(c);require(!k->getRHS());
+        auto* k=cast<CaseStmt>(c);require(!k->getRHS(),"a case with a range");
         auto n=k->getLHS()->EvaluateKnownConstInt(ctx);
         cases[c]=emit(Unless,0,binary(Ne,value,literal(n.isSigned()?uint64_t(n.getSExtValue()):n.getZExtValue()),t));
       }
@@ -673,7 +710,7 @@ struct Builder {
       return;
     }
     if(auto* c=dyn_cast<SwitchCase>(s)){
-      auto it=cases.find(c);require(it!=cases.end());
+      auto it=cases.find(c);require(it!=cases.end(),"a case label outside its switch");
       patch(it->second);stmt(c->getSubStmt());return;
     }
     if(isa<ContinueStmt>(s)){continues.push_back(emit(Jump));return;}
@@ -703,9 +740,10 @@ struct Builder {
       // One member holds a value, the one its tag chose. The reply names
       // it by position, and only members called a<position> are sampled.
       std::vector<const FieldDecl*> members(r->field_begin(),r->field_end());
-      require(!members.empty());
+      require(!members.empty(),"a union without members");
       unsigned c=std::min<unsigned>(row.choice,members.size()-1);row.choice=0;
-      require(members[c]->getName()=="a"+std::to_string(c)&&!members[c]->isBitField());
+      require(members[c]->getName()=="a"+std::to_string(c)&&!members[c]->isBitField(),
+              "a union input whose members are not the model's a0, a1, ...");
       for(unsigned j=0;j<c;++j)base+=width(members[j]->getType());
       row.append("{."+std::to_string(c)+"=");sample(row,base,members[c]->getType());row.append("}");
       return;
@@ -791,6 +829,7 @@ struct Builder {
   }
   void fill(uint64_t* memory,unsigned lane,string* reply=nullptr){
     for(auto [value,cell]:constants)memory[cell]=value;
+    for(auto [cell,value]:fixed)memory[cell]=value;
     Row row{memory,lane,0,reply};
     for(auto& input:inputs){
       row.append("|");sample(row,input.start,input.type);

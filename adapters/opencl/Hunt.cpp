@@ -27,9 +27,10 @@ struct DeviceError {};
 // Why the last program was outside the search. Diagnostic text only: it
 // goes to stderr and never into a reply.
 string why;
-void require(bool ok, std::source_location at = std::source_location::current()) {
+void require(bool ok, const char* what = nullptr, std::source_location at = std::source_location::current()) {
   if (ok) return;
-  if (why.empty()) {
+  if (what) why = what;
+  else if (why.empty()) {
     llvm::StringRef file = at.file_name();
     why = ("a limit or form checked at " + file.substr(file.find_last_of('/') + 1) + ":" + llvm::Twine(at.line())).str();
   }
@@ -268,7 +269,7 @@ string translate(llvm::StringRef program, unsigned& count) {
   require(program.size() <= 65536 && !program.contains("#include") && !program.contains("#embed"));
   string source = "void __CPROVER_assume(int); void __CPROVER_assert(int,const char*);\n";
   source += "int __CPROVER_isnand(double);int __CPROVER_isinfd(double);int __CPROVER_isnanf(float);int "
-            "__CPROVER_isinff(float);\n";
+            "__CPROVER_isinff(float);int __CPROVER_isnanld(long double);int __CPROVER_isinfld(long double);\n";
   source += program.str();
   auto ast = parse(source);
   require(ast && !ast->getDiagnostics().hasErrorOccurred());
@@ -378,21 +379,22 @@ public:
     // The common spellings of a directive that names a file are refused
     // early. The empty file system in parse() covers the rest.
     require(program.size()<=524288 && !program.contains("#include") && !program.contains("#embed") &&
-            !program.contains("%:") && !program.contains("?\?="));
+            !program.contains("%:") && !program.contains("?\?="),"a program over 512 KiB, or with a directive that names a file");
     string text="void __CPROVER_assume(int);void __CPROVER_assert(int,const char*);"
                 "int __CPROVER_isnand(double);int __CPROVER_isinfd(double);"
                 "int __CPROVER_isnanf(float);int __CPROVER_isinff(float);"
+                "int __CPROVER_isnanld(long double);int __CPROVER_isinfld(long double);"
                 "void *memcpy(void *,const void *,unsigned long);void *memset(void *,int,unsigned long);"
                 "int memcmp(const void *,const void *,unsigned long);unsigned long strlen(const char *);\n";
     text+=program.str();
     auto ast=parse(text);
-    require(ast&&!ast->getDiagnostics().hasErrorOccurred());
+    require(ast&&!ast->getDiagnostics().hasErrorOccurred(),"a program that does not compile as C on its own");
     auto& ctx=ast->getASTContext();
     Builder model(ctx);
     auto pos=program.find("#define PORK_BOUND ");
     if(pos!=llvm::StringRef::npos){
       auto value=program.drop_front(pos+19);
-      require(!value.consumeInteger(10,model.bound)&&model.bound<=128);
+      require(!value.consumeInteger(10,model.bound)&&model.bound<=128,"a size bound of the model over 128");
     }
     for(auto* d:ctx.getTranslationUnitDecl()->decls()){
       auto* h=dyn_cast<FunctionDecl>(d);
@@ -406,7 +408,7 @@ public:
     if(!this->ctx)init();
     if(model.fp){
       cl_device_fp_config fp=0;
-      require(clGetDeviceInfo(device,CL_DEVICE_DOUBLE_FP_CONFIG,sizeof fp,&fp,nullptr)==CL_SUCCESS&&fp);
+      require(clGetDeviceInfo(device,CL_DEVICE_DOUBLE_FP_CONFIG,sizeof fp,&fp,nullptr)==CL_SUCCESS&&fp,"floating point on a device without double precision");
     }
     auto kernel=lookup(structured::source(model.fp),reused);
     const unsigned lanes=laneCount(model.cells);
@@ -429,7 +431,7 @@ public:
     if(result[0]>=lanes)return "miss";
     string reply;
     model.fill(rows.data(),result[0],&reply);
-    require(reply.size()<16384);
+    require(reply.size()<16384,"sampled inputs of 16384 bytes or more");
     return reply;
   }
 
