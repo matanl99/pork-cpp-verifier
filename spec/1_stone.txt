@@ -851,6 +851,12 @@ std::end(a) or `a + k` by std::next or std::prev with constant counts
 `*(std::end(a) - 1)`; one past the end, `std::next(std::begin(a), N)`, or
 a run-time count may be null); `nullptr`, a call of an own function returning a pointer (STN-11, unless STN-140) and a free
 std function returning a pointer (`std::get_if`, `std::strchr`) may be null;
+a function object in std::ranges answers as the spelling it stands for:
+`std::ranges::data(v)` and cdata as std::data(v) ([range.prim.data]: null
+for an empty container), std::ranges::begin, end, cbegin and cend as
+std::begin and std::end of an array and as begin() and end() of a
+std::array or another range (`*std::ranges::end(a)` may be null as
+`*a.end()` is);
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
 conversion], [ptr.launder]); a static member function (`std::char_traits::
 find`) is a free function, and so is a call of the function objects

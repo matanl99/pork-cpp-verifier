@@ -1340,6 +1340,34 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       if (auto p = array_positions::position(call, fd_.getASTContext())) return p->readable() ? Null::no : Null::maybe;
       return Null::maybe;
     }
+    // A function object in std::ranges (`std::ranges::data(v)` calls the
+    // operator() of a CPO) answers as the spelling it stands for, not as a
+    // member of that object: std::ranges::data and cdata are std::data
+    // ([range.prim.data]), null for an empty container and non-null for an
+    // array with elements or a string; std::ranges::begin and end (and
+    // cbegin, cend) are std::begin and std::end of an array, and begin()
+    // and end() of a std::array (emptyArrayPosition) or of another std
+    // range; of a class of the program's own, maybe null.
+    if (std::string object = niebloid(*callee);
+        object == "data" || object == "cdata" || object == "begin" || object == "cbegin" || object == "end" ||
+        object == "cend") {
+      const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;  // the object's operator()
+      if (call->getNumArgs() != first + 1) return Null::maybe;
+      QualType r = call->getArg(first)->getType().getNonReferenceType();
+      const bool end = object == "end" || object == "cend";
+      const bool data = object == "data" || object == "cdata";
+      if (const auto* a = fd_.getASTContext().getAsConstantArrayType(r))
+        return end || a->getSize().isZero() ? Null::maybe : Null::no;
+      const CXXRecordDecl* rd = r->getAsCXXRecordDecl();
+      if (rd != nullptr && fixedSize(*rd)) return end || !nonEmptyStdArray(*rd) ? Null::maybe : Null::no;
+      if (data)
+        return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "basic_string" ? Null::no
+                                                                                               : Null::maybe;
+      // An iterator of another std range, as its begin() member gives; a
+      // class of the program's own may give a null pointer
+      // ([range.access.begin]: r.begin()).
+      return rd != nullptr && library::inStdNamespace(*rd) ? Null::no : Null::maybe;
+    }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() is null for an empty vector, view or span ([vector.data],
       // [string.view.cons], [span.cons]); a string always has its NUL
