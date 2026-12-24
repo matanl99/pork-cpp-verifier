@@ -11,3 +11,4 @@ type std::allocator
 std::allocator::allocator
 std::next
 std::prev
+std::addressof

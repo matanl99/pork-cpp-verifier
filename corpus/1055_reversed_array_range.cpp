@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <vector>
 
@@ -57,6 +58,21 @@ bool reversed_next(const int (&a)[4]) { return std::find(std::next(std::begin(a)
 bool reversed_prev(const int (&a)[4]) {
   return std::find(std::prev(std::end(a), 2), std::prev(std::end(a), 3), 1) != std::end(a);
 }
+// The address of a[k] in every spelling: std::addressof, the builtin, and
+// &*(a + k).
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 0
+bool reversed_addressof(const int (&a)[4]) {
+  return std::find(std::addressof(a[3]), std::addressof(a[0]), 1) != std::end(a);
+}
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 1
+bool reversed_builtin_addressof(const int (&a)[4]) {
+  return std::find(__builtin_addressof(a[3]), __builtin_addressof((a[1])), 1) != std::end(a);
+}
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 0
+bool reversed_address_of_element(const int (&a)[4]) { return std::find(&*(a + 3), &*(a + 0), 1) != std::end(a); }
 
 // rules: STN-191
 // expect: stone: assuming
@@ -73,6 +89,11 @@ void forward_insert(std::vector<int>& v, const int (&a)[4]) { v.insert(v.end(), 
 // rules: STN-191
 // expect: stone: assuming
 bool forward_addresses(const int (&a)[4]) { return std::find(&a[0], &a[3], 1) != &a[3]; }
+// rules: STN-191
+// expect: stone: assuming
+bool forward_addressof(const int (&a)[4]) {
+  return std::find(std::addressof(a[0]), std::addressof(a[3]), 1) != std::end(a);
+}
 // rules: STN-191
 // expect: stone: assuming
 bool empty_next(const int (&a)[4]) { return std::find(&a[2], std::next(std::begin(a), 2), 1) != std::end(a); }

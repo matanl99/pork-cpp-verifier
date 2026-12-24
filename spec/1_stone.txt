@@ -990,7 +990,8 @@ within [0, N]:
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor are
     rejected however they are written, also `std::end(a), std::begin(a)`,
-    `&a[3], &a[0]` and std::next or std::prev of a position with a constant
+    `&a[3], &a[0]` (or std::addressof(a[3]), __builtin_addressof, `&*(a + 3)`)
+    and std::next or std::prev of a position with a constant
     count, where nothing else needs a permission: last is not reachable from first
     ([iterator.requirements.general]), so the call is undefined whatever
     the elements are (`calls std::find with a range of 'a' from element 4
