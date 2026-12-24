@@ -20,3 +20,19 @@ observations outside the product have no effect.
 
 This internal check assumes the inventory producer has validated its
 inputs. It cannot certify a build or issue a command-line verdict alone.
+
+## Deriving a level
+
+An assessment consumes final function verdicts. A missing observation
+prevents coverage. A trusted or rejected function inside a fully observed
+product prevents a level. The assessment retains the affected functions.
+
+For Stone functions, only an explicit successful flow check raises the
+level to Bronze. A failed flow requirement leaves Stone. Silver retains
+its existing proof requirements. Gold additionally requires a proved
+witness. A missing, inconclusive or nonrestricting witness leaves Silver.
+
+The product receives the lowest supported level. All functions at that
+level are listed. Preconditions, assumptions and input bounds remain
+attached to each function, including functions above the minimum.
+Complete coverage can coexist with a proof limited to eight elements.

@@ -1,6 +1,8 @@
 // Coverage is relative to an independently established delivery inventory.
 #pragma once
 
+#include "Facts.hpp"
+#include <optional>
 #include <compare>
 #include <map>
 #include <set>
@@ -45,5 +47,23 @@ struct Coverage {
 
 // Extra observations never expand the delivery or fill another object's gap.
 Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& analyzed);
+
+enum class Level { stone, bronze, silver, gold };
+
+struct Evidence {
+  Function function;
+  Verdict verdict;
+  std::vector<std::string> preconditions;
+};
+
+struct Assessment {
+  Coverage coverage;
+  std::optional<Level> level;
+  std::map<Function, Evidence> evidence;
+  std::set<Function> limiting;
+  std::set<Function> unverified;
+};
+
+Assessment assess(const Inventory& inventory, const std::vector<Evidence>& results);
 
 }  // namespace pork::shield

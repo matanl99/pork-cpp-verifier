@@ -34,4 +34,43 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
   return out;
 }
 
+namespace {
+std::optional<Level> levelOf(const Verdict& verdict) {
+  if (!verdict.isStone()) return std::nullopt;
+  if (verdict.bronze && !verdict.bronze->empty()) return Level::stone;
+  if (verdict.kind == Verdict::Kind::silver)
+    return verdict.gold.status == GoldResult::Status::proved ? Level::gold : Level::silver;
+  return verdict.bronze ? Level::bronze : Level::stone;
+}
+}  // namespace
+
+Assessment assess(const Inventory& inventory, const std::vector<Evidence>& results) {
+  Assessment out;
+  std::vector<Function> keys;
+  for (const auto& result : results) keys.push_back(result.function);
+  out.coverage = checkCoverage(inventory, keys);
+  if (!out.coverage.complete()) return out;
+
+  for (const auto& result : results) {
+    const auto& key = result.function;
+    if (!out.coverage.product.contains(key)) continue;
+    out.evidence.emplace(key, result);
+    auto level = levelOf(result.verdict);
+    if (!level) {
+      out.unverified.insert(key);
+      continue;
+    }
+    if (!out.level || *level < *out.level) {
+      out.level = level;
+      out.limiting.clear();
+    }
+    if (level == out.level) out.limiting.insert(key);
+  }
+  if (!out.unverified.empty()) {
+    out.level.reset();
+    out.limiting.clear();
+  }
+  return out;
+}
+
 }  // namespace pork::shield

@@ -61,5 +61,51 @@ TEST(Shield, StableGapsForMalformedInventory) {
   std::reverse(inv.items.begin(), inv.items.end());
   EXPECT_EQ(report.gaps, checkCoverage(inv, {{}, mainFn}).gaps);
 }
+
+TEST(Shield, BronzeRequiresExplicitEvidence) {
+  auto v = Verdict::stone();
+  EXPECT_EQ(assess(app, {{mainFn, v, {}}}).level, Level::stone);
+  v.bronze = "invalid flow";
+  EXPECT_EQ(assess(app, {{mainFn, v, {}}}).level, Level::stone);
+  v.bronze = "";
+  EXPECT_EQ(assess(app, {{mainFn, v, {}}}).level, Level::bronze);
+}
+
+TEST(Shield, OnlyProvedWitnessRaisesSilver) {
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  for (auto status : {GoldResult::Status::notRun, GoldResult::Status::unknown,
+                      GoldResult::Status::nonrestricting}) {
+    v.gold.status = status;
+    EXPECT_EQ(assess(app, {{mainFn, v, {}}}).level, Level::silver);
+  }
+  v.gold.status = GoldResult::Status::proved;
+  v.sizeBound = 8;
+  v.assumptions.insert("external call");
+  auto report = assess(app, {{mainFn, v, {"n > 0"}}});
+  EXPECT_EQ(report.level, Level::gold);
+  const auto& saved = report.evidence.at(mainFn);
+  EXPECT_EQ(saved.verdict, v);
+  EXPECT_EQ(saved.preconditions.at(0), "n > 0");
+}
+
+TEST(Shield, MixedLevelsIdentifyEveryLimitingFunction) {
+  auto inv = app;
+  inv.items.push_back({ref, Role::product});
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  auto result = assess(inv, {{ref, v, {}}, {mainFn, Verdict::stone(), {}}});
+  EXPECT_EQ(result.level, Level::stone);
+  EXPECT_EQ(result.limiting, std::set<Function>{mainFn});
+  EXPECT_EQ(assess(inv, {{ref, v, {}}, {mainFn, v, {}}}).limiting.size(), 2u);
+  EXPECT_FALSE(assess(inv, {{ref, v, {}}}).level);
+  for (auto failure : {Verdict::trust(), Verdict::notStone("loan")}) {
+    auto blocked = assess(inv, {{ref, failure, {}}, {mainFn, v, {}}});
+    EXPECT_TRUE(blocked.coverage.complete());
+    EXPECT_FALSE(blocked.level);
+    EXPECT_EQ(blocked.unverified, std::set<Function>{ref});
+    EXPECT_TRUE(blocked.limiting.empty());
+  }
+}
 }  // namespace
 }  // namespace pork::shield
