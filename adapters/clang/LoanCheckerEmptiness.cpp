@@ -96,7 +96,7 @@ void LoanChecker::escape(const std::vector<PlaceRef>& refs, const Stmt* at, cons
 bool LoanChecker::keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                     const std::vector<PlaceRef>& places) {
   if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call) || places.empty()) return false;
-  if (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || fd->getDefinition() != nullptr) return false;
+  if (library::usesLibraryLoanRules(*fd) || fd->getDefinition() != nullptr) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
   if (index >= fd->getNumParams()) return false;
   QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
@@ -123,7 +123,7 @@ bool LoanChecker::nothingRequiredAssumption(const Expr* call, const FunctionDecl
 bool LoanChecker::nothingRequiredOf(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                        const std::string& what, bool pointer) {
   if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call)) return false;
-  if (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || fd->getDefinition() != nullptr) return false;
+  if (library::usesLibraryLoanRules(*fd) || fd->getDefinition() != nullptr) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
   if (index >= fd->getNumParams()) return false;
   QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
@@ -1079,7 +1079,7 @@ void LoanChecker::unknownRequirements(const Expr* call, const FunctionDecl* fd, 
   // STN-112: egen kod utan sammanfattning (en annan TU, betrodd egen kod,
   // ett dispatchande anrop) antas avreferera varje pekarargument. std-kodens
   // regler för pekare står i summaries/std.txt (reset(nullptr) är giltigt).
-  if (fd == nullptr || (!inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()))) {
+  if (fd == nullptr || !library::usesLibraryLoanRules(*fd)) {
     std::string callee = calleeName(fd);
     const std::size_t first = !ops.empty() && ops.front().object ? 1 : 0;
     for (std::size_t k = 0; k < ops.size(); ++k) {
@@ -1093,7 +1093,7 @@ void LoanChecker::unknownRequirements(const Expr* call, const FunctionDecl* fd, 
       requireNonNull(o.e, call, callee, s);
     }
   }
-  bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
+  bool stdCallee = fd != nullptr && library::usesLibraryLoanRules(*fd);
   bool observer = isa_and_nonnull<CXXMethodDecl>(fd) &&
                   (rule.effect == Effect::reads || rule.effect == Effect::access) && !rule.origin.empty();
   std::string name = calleeName(fd);
@@ -1272,7 +1272,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   if (const auto* call = dyn_cast<CallExpr>(e)) {
     const FunctionDecl* callee = call->getDirectCallee();
     if (callee == nullptr) return Null::maybe;
-    bool stdCallee = inStd(*callee) || sm_.isInSystemHeader(callee->getLocation());
+    bool stdCallee = library::usesLibraryLoanRules(*callee);
     if (!stdCallee) {
       // STN-140: en egen funktion vars alla returer är kända icke-null
       // (sammanfattningen; okänd, virtuell, utan definition, rekursion pågår:

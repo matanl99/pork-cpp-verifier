@@ -121,8 +121,6 @@ bool LoanChecker::manyObjects(const Root& r) {
   return types_.loanObjects(holder) > 1;
 }
 
-// En fri funktion (eller statisk) i en systemheader, eller en niebloid i
-// std::ranges: std::sort, std::copy, std::ranges::sort.
 // copy() of a std::basic_string or std::basic_string_view.
 bool LoanChecker::stringCopy(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
@@ -131,8 +129,10 @@ bool LoanChecker::stringCopy(const FunctionDecl& fd) {
          md->getName() == "copy" && (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
 }
 
+// En fri funktion (eller statisk) i en systemheader, eller en niebloid i
+// std::ranges: std::sort, std::copy, std::ranges::sort.
 bool LoanChecker::freeStdFunction(const FunctionDecl* fd) const {
-  if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || !inStd(*fd)) return false;
+  if (fd == nullptr || !library::systemDeclaration(*fd) || !inStd(*fd)) return false;
   if (!niebloid(*fd).empty()) return true;
   const auto* md = dyn_cast<CXXMethodDecl>(fd);
   // LC2 (granskning 2026-12-04): en statisk std `operator()` (std::ranges::
@@ -265,7 +265,7 @@ bool LoanChecker::offsetOf(const Expr* e, const Expr* base, bool plus) const {
   if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); op != nullptr && op->getNumArgs() == 2 &&
                                                         op->getOperator() == (plus ? OO_Plus : OO_Minus)) {
     const FunctionDecl* f = op->getDirectCallee();
-    if (f == nullptr || !(inStd(*f) || sm_.isInSystemHeader(f->getLocation()))) return false;
+    if (f == nullptr || !library::usesLibraryLoanRules(*f)) return false;
     lhs = op->getArg(0), rhs = op->getArg(1);
   } else if (const auto* bo = dyn_cast<BinaryOperator>(e);
              bo != nullptr && bo->getOpcode() == (plus ? BO_Add : BO_Sub) && bo->getType()->isPointerType()) {
@@ -318,7 +318,7 @@ bool LoanChecker::onlyStdCalls(const Stmt* s) const {
   if (s == nullptr) return true;
   if (const auto* c = dyn_cast<CallExpr>(s)) {
     const FunctionDecl* f = c->getDirectCallee();
-    if (f == nullptr || !(inStd(*f) || sm_.isInSystemHeader(f->getLocation()))) return false;
+    if (f == nullptr || !library::usesLibraryLoanRules(*f)) return false;
   } else if (isa<CXXConstructExpr>(s) || isa<LambdaExpr>(s)) {
     const auto* ce = dyn_cast<CXXConstructExpr>(s);
     if (ce == nullptr || !sm_.isInSystemHeader(ce->getConstructor()->getLocation())) return false;
@@ -462,7 +462,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     const auto* mm = dyn_cast<CXXMethodDecl>(fd);
     const auto* mc = dyn_cast_or_null<CXXConstructorDecl>(mm);
     bool move = (mc != nullptr && mc->isMoveConstructor()) || (mm != nullptr && mm->isMoveAssignmentOperator());
-    bool opaque = inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()) || ownSummary(fd) == nullptr;
+    bool opaque = library::usesLibraryLoanRules(*fd) || ownSummary(fd) == nullptr;
     for (std::size_t k = 0; k < ops.size(); ++k) {
       const Operand& src = ops[k];
       if (src.object || !types_.loanBearing(src.e->getType())) continue;
@@ -871,7 +871,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // two iterator parameters of one type of the program's own
       // function point into one object (the callee takes them so); the
       // arguments must, and then they are a range, not an alias.
-      if (fd != nullptr && !inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation()) && refs[i].loanSet && refs[j].loanSet && refs[i].operand >= firstArg &&
+      if (fd != nullptr && !library::usesLibraryLoanRules(*fd) && refs[i].loanSet && refs[j].loanSet && refs[i].operand >= firstArg &&
           refs[j].operand >= firstArg) {
         unsigned pi = static_cast<unsigned>(refs[i].operand - firstArg);
         unsigned pj = static_cast<unsigned>(refs[j].operand - firstArg);
@@ -899,7 +899,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // LC11 (granskning 2026-12-04): likaså två vyer eller iteratorer
       // (two_spans(m, m)): den egna funktionen räknar två parametrars
       // referenter som olika objekt (mayAlias).
-      bool pointerPair = fd != nullptr && !inStd(*fd) && !sm_.isInSystemHeader(fd->getLocation());
+      bool pointerPair = fd != nullptr && !library::usesLibraryLoanRules(*fd);
       if (refs[i].loanSet && refs[j].loanSet && !pointerPair) {
         // STN-77: en std-funktion utan sammanfattning som kan skriva genom
         // iteratorerna: överlappande iteratorer måste vara ett intervall
@@ -957,7 +957,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   // STN-89: det ett anrop utan egen sammanfattning kan ändra kan vara tomt
   // efteråt; nya element i en behållare kommer ur argumenten.
   if (own == nullptr && effect != Effect::identity) {
-    bool stdCallee = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
+    bool stdCallee = fd != nullptr && library::usesLibraryLoanRules(*fd);
     bool anyWritten = false;
     std::vector<Place> emptied;
     for (const Reach& w : refs) {
@@ -1106,7 +1106,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       const Operand& o = ops[w.operand];
       QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
                                                                 : o.e->getType().getNonReferenceType();
-      bool keeps = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation())) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
+      bool keeps = fd != nullptr && library::usesLibraryLoanRules(*fd) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
       for (const PlaceRef& r : w.places) {
         if (keeps) change(r.place, call, s, keeps);
         else changeParts(r.place, t, call, s);  // STN-129
@@ -1144,7 +1144,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     s.externalEmpty = true;
   }
   // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
-  bool keepsThrough = own == nullptr && fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation())) &&
+  bool keepsThrough = own == nullptr && fd != nullptr && library::usesLibraryLoanRules(*fd) &&
                       rule.keepsValues && !ops.empty() && ops.front().object &&
                       isUniquePtr(elementType(ops.front().e->getType()->isPointerType()
                                                   ? ops.front().e->getType()->getPointeeType()

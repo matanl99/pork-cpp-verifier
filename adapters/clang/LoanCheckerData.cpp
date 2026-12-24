@@ -393,7 +393,7 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   } apply{pushed, s, keepElements, sizeCap};
   auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
-    bool std = fd != nullptr && (inStd(*fd) || sm_.isInSystemHeader(fd->getLocation()));
+    bool std = fd != nullptr && library::usesLibraryLoanRules(*fd);
     if (std && !rule.origin.empty() && (rule.effect == Effect::reads || rule.effect == Effect::access)) return;
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
     if (object != nullptr && !(md != nullptr && md->isConst()) && object->isGLValue())
