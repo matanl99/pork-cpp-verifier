@@ -1,0 +1,21 @@
+# Copy to pork.toml in the directory where you run pork.
+# Omit any setting to inherit it from your user file or Pork itself.
+[analysis]
+level = "bronze"  # bronze, silver, gold, diamond or all
+jobs = 8          # translation units in parallel
+
+# These settings apply only when the selected level includes Silver.
+[silver]
+prover = "cbmc"
+timeout = 10      # seconds per attempt
+budget = 30       # seconds per function, 0 disables the shared limit
+hunt = 4          # iterations, 0 disables the search pass
+# jobs = 2        # concurrent proofs
+# memory = 4096   # MB per CBMC run
+# effort = "quick"
+# strict = true
+# counterexample = true
+
+# Leave these unset for automatic detection of Frama-C and cc.
+# eva = true
+# fuzz_reach = true

@@ -36,6 +36,13 @@ pork file.cpp -- -std=c++23 -Iinclude
 pork --all file.cpp -- -std=c++23 -Iinclude
 ```
 
+To share defaults, copy [examples/pork.toml](examples/pork.toml) to
+`pork.toml` in the directory where you run Pork. For example, set
+`level = "all"` under `[analysis]` to try every level by default.
+Command-line options override project settings, which override your
+personal settings in `~/.config/pork/config.toml`. Use `--no-config` to
+ignore both files. See [configuration](docs/reference.md#configuration).
+
 For examples of errors caught by Stone, Bronze, Silver, Gold and Diamond,
 run the five short files in [examples/showcase](examples/showcase/).
 
@@ -48,7 +55,8 @@ You need CMake 3.28 or later, Ninja for the commands below, a C++23 compiler,
 and LLVM/Clang 23 with development libraries and CMake package files. Put a
 matching `clang` on `PATH`. Configuring fails with another major version of
 Clang, since verdicts are only tested against this one; `pork --version`
-shows the Clang version it was built with. CMake also requires GoogleTest and Python 3
+shows the Clang version it was built with. Install toml++ 3.3 or later
+with its CMake package (`tomlplusplus` on Arch). CMake also requires GoogleTest and Python 3
 because the build configures the test suite.
 
 ```sh

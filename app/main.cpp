@@ -12,6 +12,7 @@
 
 #include <csignal>
 #include "Analyse.hpp"
+#include "Config.hpp"
 #include "SilverRace.hpp"
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
@@ -51,6 +52,7 @@
 #include <algorithm>
 #include <array>
 #include <expected>
+#include <format>
 #include <cstdlib>
 #include <string_view>
 #include <iostream>
@@ -65,6 +67,12 @@
 
 namespace {
 llvm::cl::OptionCategory category("pork options");
+llvm::cl::opt<std::string> configFile(
+    "config", llvm::cl::value_desc("file"),
+    llvm::cl::desc("Use only this TOML file for defaults (normally user config.toml then ./pork.toml)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> noConfig(
+    "no-config", llvm::cl::desc("Ignore user and project TOML files"), llvm::cl::cat(category));
 llvm::cl::list<std::string> trustFiles(
     "trust", llvm::cl::desc("File with trusted function names, one per line (repeatable; added to the built-in std trust)"),
     llvm::cl::value_desc("file"), llvm::cl::cat(category));
@@ -81,9 +89,9 @@ llvm::cl::opt<bool> printStdTrust(
 llvm::cl::opt<bool> diamondOpt(
     "diamond", llvm::cl::desc("Prove replacement of a PORK_EQUIVALENT reference (implies --gold)"),
     llvm::cl::cat(category));
-llvm::cl::alias allOpt(
-    "all", llvm::cl::aliasopt(diamondOpt), llvm::cl::NotHidden,
-    llvm::cl::desc("Try every applicable level per function up to Diamond (alias for --diamond, needs cbmc)"));
+llvm::cl::opt<bool> allOpt(
+    "all", llvm::cl::desc("Try every applicable level per function up to Diamond (alias for --diamond, needs cbmc)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> goldOpt(
     "gold", llvm::cl::desc("Check whether a proved PORK_POST restricts outputs (implies --silver)"),
     llvm::cl::cat(category));
@@ -137,7 +145,7 @@ llvm::cl::opt<bool> silverSmallWitness(
     llvm::cl::cat(category));
 llvm::cl::list<std::string> racers(
     "silver-racers", llvm::cl::CommaSeparated, llvm::cl::desc("Experimental parallel Silver portfolio, e.g. minisat,cadical with optional esbmc-cpp observer "
-                                             "or esbmc-cpp-native participant; plain Silver only, not with --gold or --diamond"),
+                                             "or esbmc-cpp-native participant; plain Silver only, not with --gold, --diamond or --all"),
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> firstSeconds("silver-first-timeout", llvm::cl::init(3),
     llvm::cl::desc("First portfolio round in seconds (default 3)"), llvm::cl::cat(category));
@@ -460,6 +468,46 @@ llvm::cl::opt<std::string> keepC(
     "keep-c", llvm::cl::desc("Keep the generated C programs in this directory"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(category));
 
+// Apply defaults after parsing so even options from @files take precedence.
+// addOccurrence preserves explicit false and zero through Silver's automatic
+// tool selection and budget calculation.
+template <typename T>
+bool setDefaultOption(llvm::cl::opt<T>& option, const std::optional<T>& value) {
+  if (!value || option.getNumOccurrences()) return true;
+  return !option.addOccurrence(0, option.ArgStr, std::format("{}", *value));
+}
+
+bool applyConfig() {
+  if (noConfig && configFile.getNumOccurrences()) {
+    llvm::errs() << "pork: --config and --no-config cannot be combined\n";
+    return false;
+  }
+  if (noConfig) return true;
+  std::optional<std::string> path;
+  if (configFile.getNumOccurrences()) path = configFile.getValue();
+  auto config = pork::loadConfig(path);
+  if (!config) {
+    llvm::errs() << "pork: " << config.error() << '\n';
+    return false;
+  }
+  if (!silverOpt.getNumOccurrences() && !goldOpt.getNumOccurrences() &&
+      !diamondOpt.getNumOccurrences() && !allOpt.getNumOccurrences()) {
+    silverOpt = config->level == "silver";
+    goldOpt = config->level == "gold";
+    allOpt = config->level == "all";
+    diamondOpt = config->level == "diamond" || allOpt;
+  }
+  if (!setDefaultOption(stoneJobs, config->jobs)) return false;
+  if (!silverOpt && !goldOpt && !diamondOpt) return true;
+  const auto& s = config->silver;
+  return setDefaultOption(silverProver, s.prover) && setDefaultOption(silverEffort, s.effort) &&
+         setDefaultOption(silverJobs, s.jobs) && setDefaultOption(silverMemory, s.memory) &&
+         setDefaultOption(proverTimeout, s.timeout) && setDefaultOption(silverBudget, s.budget) &&
+         setDefaultOption(silverHunt, s.hunt) && setDefaultOption(silverEva, s.eva) &&
+         setDefaultOption(silverFuzzReach, s.fuzzReach) && setDefaultOption(silverStrict, s.strict) &&
+         setDefaultOption(silverCounterexample, s.counterexample);
+}
+
 // Stone: en TU per tråd. En TU med std-headers tar några hundra MB, så högst
 // en per 2 GB RAM (oomd dödar annars terminalen, se --silver-memory).
 unsigned analysisJobs() {
@@ -667,9 +715,17 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
   }
+  // Keep the last spelling for diagnostics, including in response files.
+  // LLVM's cl::alias forwards only the target name.
+  if (allOpt.getPosition() > diamondOpt.getPosition())
+    diamondOpt = allOpt.getValue();
+  else
+    allOpt = false;
+  if (!delivery && !applyConfig()) return pork::analysisFailed;
+  const char* levelFlag = allOpt ? "--all" : diamondOpt ? "--diamond" : "--gold";
   if (diamondOpt) goldOpt = true;
   if (goldOpt && silverProver != "cbmc") {
-    llvm::errs() << "pork: --gold requires --silver-prover=cbmc\n";
+    llvm::errs() << "pork: " << levelFlag << " requires --silver-prover=cbmc\n";
     return pork::analysisFailed;
   }
   if (goldOpt) silverOpt = true;
@@ -853,8 +909,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     // which one the command line breaks.
     std::vector<std::string> broken;
     if (!silverOpt) broken.push_back("it needs --silver");
-    if (goldOpt)
-      broken.push_back(std::string("it runs plain Silver, not ") + (diamondOpt ? "--diamond" : "--gold"));
+    if (goldOpt) broken.push_back(std::string("it runs plain Silver, not ") + levelFlag);
     if (silverProver != "cbmc") broken.push_back("it needs --silver-prover=cbmc");
     if (silverSolver.getNumOccurrences()) broken.push_back("it chooses the solvers itself: leave out --silver-solver");
     if (silverConflicts) broken.push_back("it cannot run with --silver-conflicts");

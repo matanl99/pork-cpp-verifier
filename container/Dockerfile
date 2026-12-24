@@ -22,7 +22,7 @@ ARG ARCH_SNAPSHOT
 RUN echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist \
  && sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf \
  && pacman -Syyuu --noconfirm \
- && pacman -S --noconfirm --needed gcc clang llvm-libs clang22 llvm22-libs boost-libs z3 gmp cadical \
+ && pacman -S --noconfirm --needed gcc clang llvm-libs clang22 llvm22-libs boost-libs z3 gmp cadical tomlplusplus \
  && pacman -Scc --noconfirm
 
 # --- build: compilers and build tools -------------------------------------

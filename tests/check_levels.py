@@ -61,7 +61,11 @@ int broken(int x, int y) { PORK_DEPENDS_RESULT(x); return y; }
         code, text, rows = run(folder, mixed, "--all", "--no-silver-cache", env=env)
         assert code == 0 and "cbmc not found" in text, text
         assert rows["same"]["level"] == "stone" and not rows["same"]["diamond"]["proved"], rows
-        for flag in ("--all", "--diamond"):
-            error = subprocess.run([pork, flag, "--silver-prover=esbmc", folder / "levels.cpp", "--"],
-                                   text=True, capture_output=True, env=env)
-            assert error.returncode == 2 and "requires --silver-prover=cbmc" in error.stderr, error
+        for levels in [("--all",), ("--diamond",), ("--gold",),
+                       ("--all", "--diamond"), ("--diamond", "--all")]:
+            flag = levels[-1]
+            for other, expected in [("--silver-prover=esbmc", f"{flag} requires --silver-prover=cbmc"),
+                                    ("--silver-racers=minisat", f"it runs plain Silver, not {flag}")]:
+                error = subprocess.run([pork, *levels, other, folder / "levels.cpp", "--"],
+                                       text=True, capture_output=True, env=env)
+                assert error.returncode == 2 and expected in error.stderr, error

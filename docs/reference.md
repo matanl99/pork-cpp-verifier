@@ -9,6 +9,54 @@ For the rules themselves, see the specifications:
 [Shield](shield.md). `pork --help`
 lists every option.
 
+## Configuration
+
+For source analysis, Pork reads `$XDG_CONFIG_HOME/pork/config.toml`
+(normally `~/.config/pork/config.toml`) and then `pork.toml` in the current
+working directory. Each project setting overrides the corresponding user
+setting. Neither file is required. With no settings, Pork checks Stone and
+declared Bronze dependencies without running a prover.
+
+```toml
+[analysis]
+level = "all"
+jobs = 8
+
+[silver]
+timeout = 15
+budget = 60
+```
+
+Command-line options take precedence, including options read from an
+`@file`. A level flag replaces the configured level, so `--silver` selects
+Silver even when the file requests `all`. Use `--silver=false` for the
+default Stone and Bronze checks while keeping the configured job count.
+
+```sh
+pork file.cpp -- -std=c++23
+pork --silver --silver-timeout=20 file.cpp -- -std=c++23
+pork --config=ci.toml file.cpp -- -std=c++23
+pork --no-config file.cpp -- -std=c++23
+```
+
+`--config=FILE` loads only the named file. `--no-config` skips both files.
+Choose at most one of these flags. Shield uses its own explicit options.
+An unreadable file, invalid TOML, unknown key or wrong value type stops
+analysis with exit code 2. See the [example file](../examples/pork.toml).
+
+| Table | Keys | Meaning |
+|---|---|---|
+| `[analysis]` | `level` | `"bronze"`, `"silver"`, `"gold"`, `"diamond"` or `"all"`. Bronze includes Stone. |
+| `[analysis]` | `jobs` | Number of translation units in parallel. Zero selects the automatic limit. |
+| `[silver]` | `prover`, `effort` | Strings accepted by `--silver-prover` and `--silver-effort`. Gold and Diamond require CBMC. |
+| `[silver]` | `jobs`, `memory`, `timeout`, `budget`, `hunt` | Integers for the corresponding `--silver-*` options. Times are in seconds and memory is in MB. |
+| `[silver]` | `eva`, `fuzz_reach`, `strict`, `counterexample` | Booleans for `--silver-eva`, `--silver-fuzz-reach`, `--silver-strict` and `--silver-counterexample`. |
+
+Pork validates both tables and applies the Silver settings only when
+Silver or higher is selected. Omit `eva` and `fuzz_reach` to let Pork detect
+the tools. An explicit `false` disables the step. Use `budget = 0` to
+disable the shared time limit even when Silver auto is enabled.
+
 ## Output
 
 Pork writes one line per function on stdout, sorted by file and line:

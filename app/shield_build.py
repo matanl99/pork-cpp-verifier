@@ -105,7 +105,7 @@ def produce(plan_path, work, pork):
         receipt = name + ".receipt"
         # Reproduce the export receipt, then analyze selected source bodies
         # together with the application. An export list omits private code.
-        run(work, pork, "--jobs=1", "--color=never", "--no-warnings",
+        run(work, pork, "--no-config", "--jobs=1", "--color=never", "--no-warnings",
             "--receipt-library=" + name, "--receipt-out=" + receipt,
             *[units[m]["source"] for m in members], "--", *flags)
         record(receipt)

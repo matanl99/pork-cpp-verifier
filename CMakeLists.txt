@@ -243,7 +243,8 @@ endif()
 # contracts/ as seen from the directory of the binary: a source tree that is
 # moved or copied together with its build directory keeps finding its own.
 file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
-add_executable(pork app/main.cpp app/ShieldRun.cpp app/SilverRace.cpp)
+find_package(tomlplusplus 3.3 CONFIG REQUIRED)
+add_executable(pork app/main.cpp app/Config.cpp app/ShieldRun.cpp app/SilverRace.cpp)
 option(PORK_OPENCL "Build the experimental OpenCL witness search helper" OFF)
 if(PORK_OPENCL)
   find_package(OpenCL REQUIRED)
@@ -254,7 +255,8 @@ if(PORK_OPENCL)
   target_compile_definitions(pork PRIVATE PORK_OPENCL=1)
   add_dependencies(pork pork-gpu-hunt)
 endif()
-target_link_libraries(pork PRIVATE pork_process pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
+target_link_libraries(pork PRIVATE pork_process pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text
+  tomlplusplus::tomlplusplus)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
   PORK_SHIELD_BUILDER="${CMAKE_CURRENT_SOURCE_DIR}/app/shield_build.py"
   PORK_VERSION="${PROJECT_VERSION}"
@@ -826,6 +828,8 @@ add_test(NAME annotation_copy
 add_test(NAME late_annotations
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_late_annotations.py $<TARGET_FILE:pork>)
 
+add_test(NAME config
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_config.py $<TARGET_FILE:pork>)
 add_test(NAME default_levels
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_levels.py $<TARGET_FILE:pork>)
 add_test(NAME all_levels
@@ -851,3 +855,8 @@ set_tests_properties(silver_string_prepass PROPERTIES LABELS silver SKIP_RETURN_
 add_test(NAME silver_string_scan
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_string_scan.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_string_scan PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 240)
+
+# Keep personal Pork defaults out of the test suite. The config test supplies its own home.
+get_property(pork_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${pork_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+  "XDG_CONFIG_HOME=set:${CMAKE_CURRENT_BINARY_DIR}/test-config")
