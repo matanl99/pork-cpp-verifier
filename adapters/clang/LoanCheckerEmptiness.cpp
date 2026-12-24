@@ -948,9 +948,18 @@ std::vector<Place> LoanChecker::targetsFor(const Expr* call, const std::vector<O
 void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own,
                      const State& s) {
   std::string name = calleeName(fd);
-  auto check = [&](const Place& m, bool all) {
+  auto check = [&](const Place& m, bool all, unsigned slot = 0) {
     if (all ? anyEmpty(m, s) : maybeEmpty(m, s)) {
-      fail(call, "passes '" + text(m) + "', which may be empty, to '" + name + "', which assumes it is not");
+      std::string why = "passes '" + text(m) + "', which may be empty, to '" + name + "', which assumes it is not";
+      const auto* md = dyn_cast<CXXMethodDecl>(fd);
+      if (md && md->getParent()->isLambda() && slot && slot <= fd->getNumParams() &&
+          isUniquePtr(fd->getParamDecl(slot - 1)->getType().getNonReferenceType())) {
+        PresumedLoc loc = sm_.getPresumedLoc(md->getParent()->getBeginLoc());
+        if (loc.isValid())
+          why += ". Check the pointer before dereferencing it in the lambda at " + std::string(loc.getFilename()) +
+                 ":" + std::to_string(loc.getLine()) + ":" + std::to_string(loc.getColumn());
+      }
+      fail(call, why);
       return;
     }
     if (all || !s.full.contains(m)) recordRequire(m, all);
@@ -962,7 +971,7 @@ void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, cons
       if (const Operand* o = operandFor(ops, slot)) requireNonNull(o->e, call, name, s);
       continue;
     }
-    for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, false);
+    for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, false, slot);
   }
   for (const auto& [slot, path] : own.requiresAll)
     for (const Place& m : targetsFor(call, ops, slot, path, s)) check(m, true);

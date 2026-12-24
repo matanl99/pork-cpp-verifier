@@ -269,6 +269,11 @@ Changes since 0.15.0.
 - **An explicitly defaulted move assignment is accepted like the
   implicit one.** `T& operator=(T&&) = default;` was rejected where the
   same class without the line was accepted (STN-72).
+- **The reason for a lambda that needs a non-empty pointer names the
+  lambda.** When a lambda passed to a generic function dereferences a
+  `std::unique_ptr` argument, the reason gives the lambda's location and
+  suggests checking the pointer there, besides the call in the generic
+  function (STN-89).
 
 ### Silver
 

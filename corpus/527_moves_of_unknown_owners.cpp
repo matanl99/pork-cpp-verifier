@@ -152,3 +152,18 @@ PORK_RUN_CASES(
     {"fixed_slots", [] { return fixed_slots() == 7 ? 0 : 1; }},
     {"resized_scene", [] { return resized_scene() == 7 ? 0 : 1; }})
 #endif
+
+// A generic caller cannot promise an engaged pointer to a callback.
+template<class F>
+// rules: STN-89
+// expect: not-stone: Check the pointer before dereferencing it in the lambda at
+int invoke_empty(F f) {
+  std::unique_ptr<int> p;
+  return f(std::move(p));
+}
+
+// rules: STN-89
+// expect: not-stone: calls non-stone
+int unchecked_callback() {
+  return invoke_empty([](std::unique_ptr<int> p) { return *p; });
+}
