@@ -1,5 +1,6 @@
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
+#include "LockRegions.hpp"
 #include "LiveAfter.hpp"
 #include "NoReturn.hpp"
 #include "CompositionRoot.hpp"
@@ -1778,14 +1779,8 @@ const FieldDecl* localcheck::selfLockingMutexOf(const CXXRecordDecl& decl) {
   return mutex;
 }
 
-namespace {
-// STN-238: the lock of a member function of a self-locking class: its first
-// statement, `std::scoped_lock lock(m_);` or `std::lock_guard<std::mutex>
-// lock(m_);` on the class's mutex of *this. Held to the end of the body.
-const VarDecl* selfLockGuard(const CXXMethodDecl& md, const FieldDecl& mutex) {
-  const auto* cs = dyn_cast_or_null<CompoundStmt>(md.getBody());
-  if (cs == nullptr || cs->body_empty()) return nullptr;
-  const auto* ds = dyn_cast<DeclStmt>(cs->body_front());
+const VarDecl* regionGuard(const Stmt* statement, const FieldDecl& mutex, bool unique) {
+  const auto* ds = dyn_cast<DeclStmt>(statement);
   if (ds == nullptr || !ds->isSingleDecl()) return nullptr;
   const auto* vd = dyn_cast<VarDecl>(ds->getSingleDecl());
   if (vd == nullptr || vd->isStaticLocal() || vd->getType()->isReferenceType() || vd->getInit() == nullptr)
@@ -1794,7 +1789,7 @@ const VarDecl* selfLockGuard(const CXXMethodDecl& md, const FieldDecl& mutex) {
       dyn_cast_or_null<ClassTemplateSpecializationDecl>(vd->getType().getCanonicalType()->getAsCXXRecordDecl());
   if (spec == nullptr) return nullptr;
   const std::string t = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-  if (t != "std::scoped_lock" && t != "std::lock_guard") return nullptr;
+  if (t != "std::scoped_lock" && t != "std::lock_guard" && !(unique && t == "std::unique_lock")) return nullptr;
   const auto* ce = dyn_cast<CXXConstructExpr>(vd->getInit()->IgnoreImplicit());
   if (ce == nullptr || ce->getNumArgs() != 1) return nullptr;
   const auto* me = dyn_cast<MemberExpr>(ce->getArg(0)->IgnoreParenImpCasts());
@@ -1803,6 +1798,12 @@ const VarDecl* selfLockGuard(const CXXMethodDecl& md, const FieldDecl& mutex) {
   return vd;
 }
 
+namespace {
+// The production rule still requires the guard as the first statement.
+const VarDecl* selfLockGuard(const CXXMethodDecl& md, const FieldDecl& mutex) {
+  const auto* cs = dyn_cast_or_null<CompoundStmt>(md.getBody());
+  return cs && !cs->body_empty() ? regionGuard(cs->body_front(), mutex, false) : nullptr;
+}
 }  // namespace
 
 const VarDecl* localcheck::selfLockGuardOf(const FunctionDecl& fd) {
@@ -1812,7 +1813,6 @@ const VarDecl* localcheck::selfLockGuardOf(const FunctionDecl& fd) {
   return mutex != nullptr ? selfLockGuard(*md, *mutex) : nullptr;
 }
 
-namespace {
 // STN-238: a call that waits for another thread, or starts one that may be
 // waited for under the lock (a std::jthread joins in its destructor).
 bool waitsForThread(const Expr& e) {
@@ -1840,6 +1840,7 @@ bool waitsForThread(const Expr& e) {
   return false;
 }
 
+namespace {
 class SelfLockWalk : public DynamicRecursiveASTVisitor {
  public:
   SelfLockWalk(const CXXRecordDecl& cls, const FieldDecl& mutex, const VarDecl* guard, bool locked)

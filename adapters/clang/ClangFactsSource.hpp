@@ -6,6 +6,7 @@
 #include "AnalysisBlock.hpp"
 #include "CTranslate.hpp"
 #include "LoanCheck.hpp"
+#include "LockRegions.hpp"
 #include "Ports.hpp"
 
 #include <clang/Tooling/CompilationDatabase.h>
@@ -23,6 +24,7 @@ namespace pork {
 // What a unit tells the whole program beyond its functions' facts.
 struct ReceiptOut;
 struct UnitNotes {
+  LockRegions lockRegions;
   std::vector<std::pair<std::string, Replacement>> replacements{};
   std::map<std::string, std::string> definitionFiles;
   std::vector<AnalysisBlock> analysisBlocks;

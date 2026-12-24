@@ -1,0 +1,195 @@
+#include "LockRegions.hpp"
+#include "TypeRules.hpp"
+
+#include <llvm/Support/raw_ostream.h>
+
+namespace pork {
+namespace {
+using namespace clang;
+using namespace localcheck;
+
+// A guard has exactly one lexical owner. Returning or unwinding past its
+// block destroys it. A private helper borrows its caller's lock on both exits.
+class RegionWalk : public DynamicRecursiveASTVisitor {
+ public:
+  RegionWalk(const CXXMethodDecl& method, const FieldDecl& mutex, TypeRules& types, LockRegion& result)
+      : method_(method), mutex_(mutex), types_(types), result_(result) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitLambdaBody = true;
+  }
+
+  bool dataTraverseStmtPre(Stmt* s) override {
+    if (const auto* block = dyn_cast<CompoundStmt>(s)) {
+      for (const auto* child : block->body())
+        if (const auto* guard = regionGuard(child, mutex_, true))
+          guards_[child] = {guard, block};
+    }
+    if (auto it = guards_.find(s); it != guards_.end()) {
+      if (held()) return fail("nested acquisition");
+      const auto* v = it->second.first;
+      if (!v->hasLocalStorage()) return fail("nonlocal guard");
+      result_.acquires = true;
+      scope_ = it->second.second;
+      locks_.insert(v);
+      return false;  // the checked initializer is the only permitted use of the mutex
+    }
+    if (isa<GotoStmt, IndirectGotoStmt, CoroutineBodyStmt>(s))
+      return fail("unsupported control flow");
+    return true;
+  }
+  bool dataTraverseStmtPost(Stmt* s) override {
+    if (s == scope_) {
+      scope_ = nullptr;
+      locals_.clear();
+    }
+    return true;
+  }
+
+  bool VisitVarDecl(VarDecl* v) override {
+    if (held() && v->hasLocalStorage()) locals_.insert(v);
+    return true;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr* e) override {
+    const auto* v = dyn_cast<VarDecl>(e->getDecl());
+    if (!v) return true;
+    if (locks_.contains(v)) return fail("guard used explicitly");
+    // A borrow stored outside the block could survive guard destruction.
+    // Keep borrow carriers local. Scalar copies may cross the boundary.
+    if (held() && !locals_.contains(v)) {
+      const auto type = v->getType();
+      if (isa<ParmVarDecl>(v)) {
+        const auto value = type.getNonReferenceType();
+        if (!value.isConstQualified() && borrowed(value)) return fail("potential output loan");
+      } else if (borrowed(type)) {
+        return fail("outer loan in locked region");
+      }
+    }
+    return true;
+  }
+  bool VisitMemberExpr(MemberExpr* e) override {
+    if (const auto* self = dyn_cast<CXXThisExpr>(e->getBase()->IgnoreParenImpCasts()))
+      receivers_.insert(self);
+    const auto* f = dyn_cast<FieldDecl>(e->getMemberDecl());
+    if (!f || f->getParent()->getCanonicalDecl() != mutex_.getParent()->getCanonicalDecl()) return true;
+    if (f == &mutex_) return fail("uncontrolled mutex use");
+    if (!isa<CXXThisExpr>(e->getBase()->IgnoreParenImpCasts())) return fail("foreign receiver");
+    return held() || fail("unlocked field access");
+  }
+  bool VisitCXXThisExpr(CXXThisExpr* e) override {
+    return receivers_.contains(e) || fail("untracked this alias");
+  }
+  bool VisitCXXThrowExpr(CXXThrowExpr* e) override {
+    if (held() && e->getSubExpr() && borrowed(e->getSubExpr()->getType()))
+      return fail("borrowed exception");
+    return true;
+  }
+  bool VisitLambdaExpr(LambdaExpr* e) override {
+    for (const auto& capture : e->captures())
+      if (capture.capturesThis()) return fail("lambda captures this");
+    return true;
+  }
+  bool VisitCallExpr(CallExpr* c) override {
+    const auto* f = c->getDirectCallee();
+    if (!f) return !held() || fail("indirect call under lock");
+    const auto* m = dyn_cast<CXXMethodDecl>(f);
+    if (m && !m->isStatic() && m->getParent()->getCanonicalDecl() == method_.getParent()->getCanonicalDecl() &&
+        m->getAccess() == AS_private) {
+      const auto* call = dyn_cast<CXXMemberCallExpr>(c);
+      if (!held() || !call || !call->getImplicitObjectArgument() ||
+          !isa<CXXThisExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+        return fail("private helper requires this lock");
+    }
+    if (held()) {
+      if (waitsForThread(*c)) return fail("thread operation under lock");
+      if (m && (m->isVirtual() || m->getParent()->getQualifiedNameAsString() == "std::function"))
+        return fail("indirect call under lock");
+    }
+    record(*f);
+    return true;
+  }
+  bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
+    if (held() && waitsForThread(*c)) return fail("thread operation under lock");
+    record(*c->getConstructor());
+    return true;
+  }
+  bool borrowed(QualType t) {
+    return t->isReferenceType() || t->isPointerType() || types_.borrows(t);
+  }
+
+ private:
+  bool held() const { return scope_ || result_.requiresLock; }
+  bool fail(const char* reason) {
+    if (result_.failure.empty()) result_.failure = reason;
+    return false;
+  }
+  void record(const FunctionDecl& f) {
+    if (f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return;
+    (held() ? result_.heldCalls : result_.otherCalls).insert(usrOf(f));
+  }
+  const CXXMethodDecl& method_;
+  const FieldDecl& mutex_;
+  TypeRules& types_;
+  LockRegion& result_;
+  const CompoundStmt* scope_ = nullptr;
+  std::map<const Stmt*, std::pair<const VarDecl*, const CompoundStmt*>> guards_;
+  std::set<const CXXThisExpr*> receivers_;
+  std::set<const VarDecl*> locks_, locals_;
+};
+}  // namespace
+
+void inspectLocks(const FunctionDecl& fd, const TrustList& trust, LockRegions& regions) {
+  const auto* m = dyn_cast<CXXMethodDecl>(&fd);
+  if (!m || !m->hasBody() || m->isStatic() || isa<CXXConstructorDecl, CXXDestructorDecl>(m)) return;
+  const auto* mutex = selfLockingMutexOf(*m->getParent());
+  if (!mutex) return;
+  auto& r = regions[usrOf(fd)];
+  r.name = m->getQualifiedNameAsString();
+  r.requiresLock = m->getAccess() == AS_private;
+  std::set<std::string> assumptions;
+  TypeRules types(fd.getASTContext(), trust, assumptions);
+  RegionWalk walk(*m, *mutex, types, r);
+  const auto t = m->getReturnType();
+  if (!t->isVoidType() && (walk.borrowed(t) || !types.isValueType(t)))
+    r.failure = "borrowed result";
+  else
+    walk.TraverseStmt(m->getBody());
+}
+
+void reportLocks(const LockRegions& regions, const FactsMap& facts) {
+  for (const auto& [id, r] : regions) {
+    std::string failure = r.failure;
+    std::set<std::pair<std::string, bool>> seen;
+    auto visit = [&](auto&& recurse, const std::string& key, bool held) -> void {
+      if (!failure.empty() || !seen.emplace(key, held).second) return;
+      if (auto it = regions.find(key); it != regions.end()) {
+        const auto& target = it->second;
+        if (held && target.acquires) failure = "nested acquisition";
+        else if (!held && target.requiresLock) failure = "missing caller lock";
+        else if (!target.failure.empty()) failure = "unproved method " + target.name;
+        for (const auto& call : target.heldCalls) recurse(recurse, call, true);
+        for (const auto& call : target.otherCalls) recurse(recurse, call, held);
+        return;
+      }
+      const auto it = facts.find(key);
+      if (it == facts.end()) {
+        if (held) failure = "unknown locked call";
+        return;
+      }
+      if (held && !it->second.locks.empty()) failure = "nested acquisition";
+      for (const auto& [call, info] : it->second.callees) {
+        if (held && call.starts_with(kDispatchPrefix)) failure = "indirect call under lock";
+        if (held && (call.starts_with(kAsyncPrefix) || call.starts_with(kParallelPrefix)))
+          failure = "thread operation under lock";
+        if (info.inProject || facts.contains(call)) recurse(recurse, call, held);
+      }
+    };
+    visit(visit, id, r.requiresLock);
+    // With no manual release, both exits restore exactly the entry state.
+    const std::string exit = !failure.empty() ? "unknown" : r.requiresLock ? "held" : "free";
+    llvm::errs() << "lock-flow " << r.name << " proof=" << (failure.empty() ? "yes" : "no")
+                 << " entry=" << (r.requiresLock ? "held" : "free")
+                 << " normal=" << exit << " exceptional=" << exit
+                 << (failure.empty() ? "" : " reason=" + failure) << "\n";
+  }
+}
+}  // namespace pork

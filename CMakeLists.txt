@@ -90,6 +90,7 @@ endif()
 
 add_library(pork_clang STATIC
   adapters/clang/LocalCheck.cpp
+  adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp
   adapters/clang/CheckerEffects.cpp
@@ -300,6 +301,8 @@ add_test(NAME silver_owners
 set_tests_properties(silver_owners PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME array_effects
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_effects.py $<TARGET_FILE:pork>)
+add_test(NAME lock_regions
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_lock_regions.py $<TARGET_FILE:pork>)
 add_test(NAME array_flow
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_flow.py $<TARGET_FILE:pork>)
 add_test(NAME owner_effects

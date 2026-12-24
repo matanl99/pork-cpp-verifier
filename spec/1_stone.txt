@@ -5654,6 +5654,27 @@ lock of Twice again, while holding it`). Without nested locks no two threads
 wait for each other through these locks. Two locks at once (a lock order,
 std::scoped_lock over two mutexes) are not supported yet.
 
+Comparison only, proposed replacement for (a) and (c)
+The production rule above remains in force during review. Under the
+candidate rule a public method enters unlocked. A private instance
+helper requires the lock of the same receiver on entry and cannot
+acquire it again. Normal return and exceptional exit both restore the
+entry state. Constructors, destructors and static methods keep their
+existing rules.
+
+A local scoped_lock, lock_guard or unique_lock constructed directly
+from the mutex of *this acquires that lock until the end of its block.
+No explicit use of the guard or other access to the mutex is permitted.
+Every access to a data field requires the receiver's lock. Access to
+another receiver's fields and lambdas capturing this remain excluded.
+Only independent values can cross the end of the protected region.
+No pointer, reference, view or iterator into the state may escape,
+including through an output parameter or an exception.
+
+The restrictions in (d) and the transitive rule on nested acquisition
+apply to calls made within a protected region, including private
+helpers. A call after destruction of the guard may acquire a new lock.
+
 STN-239  What a parameter holds, by type  [allows]
 What a reference parameter or `*this` holds in its loan fields (STN-93: the
 targets of its pointers, references and std::reference_wrapper, also in its
