@@ -29,8 +29,8 @@ int sum16(std::span<const std::uint8_t, 16> c) {
     return s;
 }
 
-// rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// rules: SLV-17, SLV-189
+// expect: silver: assuming type std::span
 int sum_upto16(std::span<const std::uint8_t> c) {
     PORK_PRE(c.size() <= 16);
     PORK_POST(int r, r >= 0 && r <= 16 * 255);

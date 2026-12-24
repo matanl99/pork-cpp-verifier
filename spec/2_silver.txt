@@ -3173,3 +3173,15 @@ or conflicts (SLV-89) is `tool error, not a limit of the model`, never a
 timeout. --verdicts-out shall give the same as an object `limit` with the
 fields phase, tool, kind, value, unit, option and rerun (docs/verdicts.md);
 the other fields are unchanged.
+
+SLV-189  A precondition that bounds the size
+A std::span parameter of dynamic extent whose size the leading PORK_PRE
+bounds by a conjunct at its top (under && only) of the form `p.size() < K`,
+`p.size() <= K`, `K > p.size()` or `K >= p.size()`, with K an integer
+constant and at most --vector-bound elements allowed, shall not count as an
+input of bounded size (SLV-128): the precondition allows no input above the
+model's size, so every input it allows is in the proof. The parameter's
+size assumption (`std::span size <= N`) is not shown, and without another
+bounded input the verdict is silver without a size. A bound above the
+model's size, a bound under ||, a size read in another form and the
+contract version of the function (SLV-18, SLV-129) keep the bound.

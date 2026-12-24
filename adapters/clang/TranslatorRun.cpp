@@ -14,6 +14,62 @@ using namespace clang;
 namespace pork::ctranslate {
 
 namespace {
+
+// SLV-189: the most elements the leading PORK_PRE of fd allows the
+// parameter p, from a conjunct `p.size() < K`, `p.size() <= K`,
+// `K > p.size()` or `K >= p.size()` with K an integer constant; nullopt
+// when no such conjunct stands at the top of a PORK_PRE (under && only).
+std::optional<std::uint64_t> preSizeBound(const FunctionDecl& fd, const ParmVarDecl& p, const ASTContext& ctx) {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (body == nullptr) return std::nullopt;
+  auto sizeOfP = [&](const Expr* e) {
+    const auto* call = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+    if (call == nullptr || call->getNumArgs() != 0 || call->getMethodDecl() == nullptr ||
+        call->getMethodDecl()->getName() != "size")
+      return false;
+    const auto* ref = dyn_cast<DeclRefExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts());
+    return ref != nullptr && ref->getDecl() == &p;
+  };
+  auto constant = [&](const Expr* e) -> std::optional<llvm::APSInt> {
+    Expr::EvalResult r;
+    if (e->isValueDependent() || !e->EvaluateAsInt(r, ctx)) return std::nullopt;
+    return r.Val.getInt();
+  };
+  std::optional<std::uint64_t> most;
+  std::function<void(const Expr*)> conjuncts = [&](const Expr* e) {
+    const auto* b = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+    if (b == nullptr) return;
+    if (b->getOpcode() == BO_LAnd) {
+      conjuncts(b->getLHS());
+      conjuncts(b->getRHS());
+      return;
+    }
+    BinaryOperatorKind op = b->getOpcode();
+    const Expr* size = b->getLHS();
+    const Expr* k = b->getRHS();
+    if (op == BO_GT || op == BO_GE) {  // K > p.size()
+      std::swap(size, k);
+      op = op == BO_GT ? BO_LT : BO_LE;
+    }
+    if ((op != BO_LT && op != BO_LE) || !sizeOfP(size)) return;
+    std::optional<llvm::APSInt> v = constant(k);
+    if (!v || v->isNegative() || v->getActiveBits() > 63) return;
+    std::uint64_t n = v->getZExtValue();
+    if (op == BO_LT) {
+      if (n == 0) return;  // no size at all: the self-test reports it
+      --n;
+    }
+    most = most ? std::min(*most, n) : n;
+  };
+  const SourceManager& sm = ctx.getSourceManager();
+  for (const Stmt* s : body->body()) {
+    if (const Expr* c = preCondition(s)) conjuncts(c);
+    else if (postCondition(s) == nullptr && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr &&
+             !assertMacro(s, sm, ctx.getLangOpts()) && !disabledAssert(s, sm, ctx.getLangOpts()))
+      break;
+  }
+  return most;
+}
 // C11 `restrict`, C23 `typeof` and `typeof_unqual`: identifiers in C++.
 // PORK_LIMIT(c, m): a check of the model's limit (a container that may grow
 // beyond it), also assumed after it, so that no execution goes on past the
@@ -139,6 +195,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-128: the size assumption of each span or view parameter, with its
   // name, so that two of one type with different bounds can be told apart.
   std::vector<std::pair<std::string, std::string>> paramSizes;
+  unsigned inactiveBounds = 0;  // SLV-189
   // STN-187: main's copy of its arguments, `std::vector<std::string>
   // args(argv, argv + argc);`, is its only input: any vector of strings
   // ([basic.start.main]/2: argc >= 0, argv[0..argc) C strings), given as a
@@ -278,6 +335,7 @@ std::expected<CFunction, std::string> Translator::run() {
       if (!inner.empty())
         harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
       std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
+      bool preBounded = false;
       // SLV-125: a span whose elements the body never reads has any size.
       bool anySize = spanSpec != nullptr && !extent && sizeOnly(*p);
       // SLV-130: a span of integers used in place has model B as well.
@@ -290,6 +348,14 @@ std::expected<CFunction, std::string> Translator::run() {
       } else if (!anySize) {
         harness += "  __CPROVER_assume(" + h + ".size " +
                    (extent ? "== " + std::to_string(*extent) + "ul" : "<= " + inputBound()) + ");\n";
+        // SLV-189: a precondition that allows at most the model's size
+        // makes the model's bound no bound: every input it allows is in
+        // the proof.
+        if (!extent && contractOf_ == nullptr) {
+          std::optional<std::uint64_t> most = preSizeBound(fd_, *p, ctx_);
+          preBounded = most && *most <= options_.vectorBound;
+          if (preBounded) ++inactiveBounds;
+        }
       } else {
         // An object has at most PTRDIFF_MAX bytes. The data is an
         // object of that size, which the provers keep symbolic (an array
@@ -306,7 +372,7 @@ std::expected<CFunction, std::string> Translator::run() {
       }
       // SLV-67: en span med fast storlek har exakt N element (inget antagande);
       // en dynamisk span redovisas som span, inte vektor.
-      if (!extent && !anySize) {
+      if (!extent && !anySize && !preBounded) {
         std::string size =
             std::string(view != nullptr ? "std::string_view" : "std::span") + " size <= " + std::to_string(options_.vectorBound);
         out_.assumptions.insert(size);
@@ -356,7 +422,7 @@ std::expected<CFunction, std::string> Translator::run() {
   std::string rest;
   nameParameterSizes(paramSizes);
   // Testramen är klar; gränser efter det gäller kropp och kontrakt.
-  out_.harnessBounded = inputBounds_ > 0;
+  out_.harnessBounded = inputBounds_ > inactiveBounds;
   const unsigned harnessBounds = inputBounds_;
   // STN-175: a function-try-block (not of a constructor or destructor) is a
   // try block around the body, with no contract at its start.
