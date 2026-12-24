@@ -1278,33 +1278,64 @@ struct Bound {
   bool chosen = false;  // a conditional chooses at run time
 };
 
+// A std::array<T, N> specialisation with N in its arguments, else null.
+const ClassTemplateSpecializationDecl* stdArrayClass(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getSpecializedTemplate()->getName() != "array" ||
+      spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
+    return nullptr;
+  return spec;
+}
+
+// The std::array whose member `member` a call on an object of class rd
+// runs: rd itself, or its one std::array base, reached through single
+// non-virtual bases none of which declares a member of that name (one that
+// does hides the std::array's). Else null.
+const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, llvm::StringRef member) {
+  for (int depth = 0; rd != nullptr && rd->hasDefinition() && depth < 16; ++depth) {
+    rd = rd->getDefinition();
+    if (const auto* spec = stdArrayClass(rd)) return spec;
+    for (const NamedDecl* d : rd->lookup(DeclarationName(&rd->getASTContext().Idents.get(member)))) {
+      (void)d;
+      return nullptr;
+    }
+    if (rd->getNumBases() != 1 || rd->getNumVBases() != 0) return nullptr;
+    rd = rd->bases_begin()->getType()->getAsCXXRecordDecl();
+  }
+  return nullptr;
+}
+
 // A bound of a std::array<T, N> (N in the type): `a.begin()`, `a.cbegin()`
 // (0), `a.end()`, `a.cend()` (N), and std::begin/std::end/std::cbegin/
-// std::cend of it, with the key of `a.data()`. Only for the range check:
-// whether such an iterator may be stepped or read is the array model's.
+// std::cend of it, with the key of `a.data()`. Also of an object of a class
+// derived from std::array that runs the std::array's own member (`struct
+// D : std::array<int, 4> {}`, `d.end()`): the base is the same storage.
+// Only for the range check: whether such an iterator may be stepped or read
+// is the array model's.
 std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext& ctx) {
   const Expr* object = nullptr;
   std::string name;
+  const ClassTemplateSpecializationDecl* spec = nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     if (md == nullptr || md->getIdentifier() == nullptr) return std::nullopt;
     object = mc->getImplicitObjectArgument();
     name = md->getName().str();
+    spec = stdArrayClass(md->getParent());  // the class whose member runs
   } else if (const auto* c = dyn_cast<CallExpr>(e);
              c != nullptr && !isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c) && c->getNumArgs() == 1) {
     const FunctionDecl* f = c->getDirectCallee();
     if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
     object = c->getArg(0);
     name = f->getName().str();
+    // [iterator.range]: std::begin(c) runs c.begin(), std::cbegin(c) runs
+    // std::begin(c); end and cend likewise.
+    llvm::StringRef member = name == "end" || name == "cend" ? "end" : "begin";
+    spec = stdArrayOwning(object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(), member);
   }
   if (object == nullptr || (name != "begin" && name != "cbegin" && name != "end" && name != "cend")) return std::nullopt;
-  if (!e->getType()->isPointerType()) return std::nullopt;
+  if (!e->getType()->isPointerType() || spec == nullptr) return std::nullopt;
   object = object->IgnoreParenImpCasts();
-  const auto* spec =
-      dyn_cast_or_null<ClassTemplateSpecializationDecl>(object->getType().getNonReferenceType()->getAsCXXRecordDecl());
-  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getSpecializedTemplate()->getName() != "array" ||
-      spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
-    return std::nullopt;
   auto key = array_positions::pathKey(object, ctx);
   if (!key) return std::nullopt;
   array_positions::Position p;

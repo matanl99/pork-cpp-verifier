@@ -1018,8 +1018,11 @@ within [0, N]:
     is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
     std::begin(a), std::cend/std::cbegin, a constant step of them
     (`a.begin() + 3, a.begin() + 1`) and a.data() (with N = 0 begin() ==
-    end(), and rbegin()/rend() go backwards as they should), where nothing
-    else needs a permission:
+    end(), and rbegin()/rend() go backwards as they should), also of an
+    object of a class derived from std::array whose begin() and end() are
+    the std::array's own (`struct D : std::array<int, 4> {};`, `d.end(),
+    d.begin()`; a class between them that declares its own is not followed),
+    where nothing else needs a permission:
     last is not reachable from first
     ([iterator.requirements.general]), so the call is undefined whatever
     the elements are (`calls std::find with a range of 'a' from element 4
