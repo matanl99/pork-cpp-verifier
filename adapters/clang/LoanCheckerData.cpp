@@ -1742,10 +1742,19 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
               reachable.insert(ref).second) todo.push_back(ref);
         }
       }
+      if (v->getType()->isReferenceType() && v->hasInit()) {
+        // An init-capture has no local declaration in the enclosing CFG.
+        for (const auto& ref : places(v->getInit(), s))
+          if (const auto* root = rootVar(ref.place); root && reachable.insert(root).second)
+            todo.push_back(root);
+      }
       if (const auto it = s.find(v); it != s.end())
-        for (int id : it->second)
+        for (int id : it->second) {
+          if (const auto* root = rootVar(loans_[id].place); root && reachable.insert(root).second)
+            todo.push_back(root);
           if (fromReceiver(id) && (!live.contains(v) || !deadSlot(v, id, last, s, live)))
             fail(nullptr, name(v) + " borrows from the receiver after unlocking");
+        }
     }
   }
   Place dead{rootOf(&vd, Root::object), {}};

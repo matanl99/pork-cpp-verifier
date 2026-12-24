@@ -475,8 +475,19 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
   }
   if (const auto* l = dyn_cast<LambdaExpr>(e)) {
     std::vector<PlaceRef> out;
-    for (const Expr* i : l->capture_inits())
-      if (i != nullptr) collectInit(i, out, s);
+    auto init = l->capture_init_begin();
+    for (const LambdaCapture& capture : l->captures()) {
+      const auto* i = *init++;
+      if (!i) continue;
+      collectInit(i, out, s);
+      // A reference to a view observes subsequent assignments to the
+      // view object. Keep that identity even across callable erasure.
+      if (ctx_.regionGuards && capture.getCaptureKind() == LCK_ByRef &&
+          i->isGLValue() && types_.loanBearing(i->getType())) {
+        auto refs = places(i, s);
+        out.insert(out.end(), refs.begin(), refs.end());
+      }
+    }
     return out;
   }
   if (isa<CXXThrowExpr>(e)) return {};  // STN-220, as in places()

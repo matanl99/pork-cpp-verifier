@@ -78,3 +78,16 @@ for names, reason in [
     for name in names.split():
         row = rows['Counter::' + name]
         assert row.startswith('no ') and reason in row, (name, row)
+
+rows = compare('tests/lock_regions/bindings.cpp')
+for name in 'erasedCopy directAlias unchanged outside'.split():
+    row = rows['Bindings::' + name]
+    assert row.startswith('yes '), (name, row)
+for names, reason in [
+    ('aliasCapture chain initCapture caughtInit erasedCapture erasedAlias erasedAssign',
+     'borrows from the receiver after unlocking'),
+    ('invoke viaRef delegated', 'indirect call under lock'),
+]:
+    for name in names.split():
+        row = rows['Bindings::' + name]
+        assert row.startswith('no ') and reason in row, (name, row)

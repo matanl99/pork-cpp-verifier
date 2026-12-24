@@ -105,6 +105,9 @@ class UserCodeScan {
  public:
   explicit UserCodeScan(const SourceManager& sm) : sm_(sm) {}
 
+  // Like seen_, this covers all library bodies visited by this scan.
+  bool hasIndirectCall() const { return indirect_; }
+
   std::vector<const FunctionDecl*> from(const FunctionDecl& f) {
     out_.clear();
     exprs_.clear();
@@ -168,6 +171,8 @@ class UserCodeScan {
     if (s == nullptr) return;
     if (const auto* c = dyn_cast<CallExpr>(s)) {
       if (const FunctionDecl* f = c->getDirectCallee()) function(*f);
+      // Scalar pseudo-destruction has no callee and runs no callback.
+      else if (!isa<CXXPseudoDestructorExpr>(c->getCallee()->IgnoreParenImpCasts())) indirect_ = true;
     } else if (const auto* c = dyn_cast<CXXConstructExpr>(s)) {
       function(*c->getConstructor());
     } else if (const auto* c = dyn_cast<CXXInheritedCtorInitExpr>(s)) {
@@ -193,6 +198,7 @@ class UserCodeScan {
     for (const Stmt* c : s->children()) walk(c);
   }
 
+  bool indirect_ = false;
   const SourceManager& sm_;
   std::set<const FunctionDecl*> seen_;
   std::vector<const FunctionDecl*> out_;

@@ -15,9 +15,16 @@ using namespace localcheck;
 // even when their targets have no entry in the ordinary call graph.
 class IndirectCalls : public DynamicRecursiveASTVisitor {
  public:
+  explicit IndirectCalls(const SourceManager& sm) : scan_(sm) {}
   bool VisitCallExpr(CallExpr* call) override {
-    return call->getDirectCallee() != nullptr;
+    const auto* f = call->getDirectCallee();
+    if (!f) return isa<CXXPseudoDestructorExpr>(call->getCallee()->IgnoreParenImpCasts());
+    scan_.from(*f);
+    return !scan_.hasIndirectCall();
   }
+
+ private:
+  UserCodeScan scan_;
 };
 
 // A guard has exactly one lexical owner. Returning or unwinding past its
@@ -60,6 +67,10 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
   bool VisitVarDecl(VarDecl* v) override {
     if (v->hasLocalStorage()) {
       if (held()) locals_.insert(v);
+      // VisitVarDecl precedes the initializer. Report a thread start
+      // before any indirect library calls made during its destruction.
+      if (const auto* init = v->getInit(); init && waitsForThread(*init->IgnoreImplicit()))
+        if (!hazard("thread operation under lock")) return false;
       // A local declared after the guard is destroyed before it, on
       // both return and unwind. Earlier locals outlive the guard.
       const auto type = method_.getASTContext().getBaseElementType(v->getType());
@@ -179,6 +190,7 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     auto& calls = held() ? result_.heldCalls : result_.otherCalls;
     auto& scan = held() ? lockedCode_ : unlockedCode_;
     for (const auto* user : scan.from(f)) calls.insert(usrOf(*user));
+    if (scan.hasIndirectCall()) hazard("indirect call under lock");
   }
   const CXXMethodDecl& method_;
   const FieldDecl& mutex_;
@@ -200,7 +212,7 @@ void inspectLocks(const FunctionDecl& fd, const TrustList& trust, const LoanOpti
   if (!fd.hasBody()) return;
   const auto* mutex = m ? selfLockingMutexOf(*m->getParent()) : nullptr;
   if (!mutex || isa<CXXConstructorDecl, CXXDestructorDecl>(m)) {
-    IndirectCalls calls;
+    IndirectCalls calls(fd.getASTContext().getSourceManager());
     if (!calls.TraverseStmt(fd.getBody()))
       regions[usrOf(fd)].failureWhenHeld = "indirect call under lock";
     return;
