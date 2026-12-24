@@ -500,7 +500,9 @@ bool Checker::readOnlyPointerUse(const Expr* e) {
     }
     if (const auto* u = dyn_cast<UnaryOperator>(up)) return u->getOpcode() == UO_Deref && readOnlyUse(u);
     if (const auto* m = dyn_cast<MemberExpr>(up)) return m->isArrow() && m->getBase() == cur && readOnlyUse(m);
-    if (const auto* b = dyn_cast<BinaryOperator>(up)) return b->isComparisonOp();
+    if (const auto* b = dyn_cast<BinaryOperator>(up))
+      // STN-136 checks the common origin. Pointer minus integer still yields a pointer.
+      return b->isComparisonOp() || (b->getOpcode() == BO_Sub && b->getType()->isIntegerType());
     // STN-39: en std-konstruktor ur ett intervall läser bara
     // genom iteratorerna (`std::string(buf.data(), r.ptr)`).
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && inSystemHeader(*ce->getConstructor())) {
@@ -511,6 +513,12 @@ bool Checker::readOnlyPointerUse(const Expr* e) {
     if (const auto* call = dyn_cast<CallExpr>(up)) {
       const FunctionDecl* f = call->getDirectCallee();
       if (f == nullptr) return false;
+      // The iterator pair of basic_string::append is a source range.
+      const auto* method = dyn_cast<CXXMethodDecl>(f);
+      if (method && inSystemHeader(*method) && method->getParent()->isInStdNamespace() && hasName(method, "append") &&
+          hasName(method->getParent(), "basic_string") && types_.libraryInterval(*method, 0, 1) &&
+          call->getNumArgs() == 2 && (call->getArg(0) == cur || call->getArg(1) == cur))
+        return true;
       unsigned first = objectBeforeParameters(call, f) ? 1 : 0;
       for (unsigned i = first; i < call->getNumArgs(); ++i)
         if (call->getArg(i) == cur)

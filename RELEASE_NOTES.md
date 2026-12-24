@@ -229,6 +229,11 @@ Changes since 0.15.0.
   characters by field instead of saying that what the struct holds may be
   empty. The alias check itself is unchanged.
   [HLP-ALIAS-1](docs/help/HLP-ALIAS-1.md)
+- **Reading a pointer field of a const local.** A pointer read from a
+  const object, as the `ptr` of a `std::to_chars_result`, may be used in
+  a pointer difference (STN-136) and as an endpoint of the source range
+  of a std constructor or `std::string::append` (STN-39) without being
+  taken as a write through the pointer.
 
 ### Silver
 

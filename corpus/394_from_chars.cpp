@@ -62,6 +62,26 @@ std::string to_text(const int n) {
   return std::string(buf.data(), r.ptr);
 }
 
+// rules: STN-39, STN-123, STN-136
+// expect: stone: assuming std::allocator::allocator, std::array::data, std::array::size, std::basic_string::append
+std::string append_hex(unsigned v) {
+  std::array<char, 16> hex{};
+  const std::to_chars_result r = std::to_chars(hex.data(), hex.data() + hex.size(), v, 16);
+  std::string text = "x";
+  text.append(hex.data(), r.ptr);
+  return text;
+}
+
+// rules: STN-39, STN-123, STN-136
+// expect: stone: assuming std::allocator::allocator, std::array::data, std::array::size, std::basic_string::append
+std::string append_hex_count(unsigned v) {
+  std::array<char, 16> hex{};
+  const std::to_chars_result r = std::to_chars(hex.data(), hex.data() + hex.size(), v, 16);
+  std::string text = "x";
+  text.append(hex.data(), static_cast<std::size_t>(r.ptr - hex.data()));
+  return text;
+}
+
 // Antalet lästa tecken: två pekare in i samma objekt (STN-136).
 // rules: STN-39, STN-136
 // expect: stone: assuming std::from_chars, type std::basic_string_view, type std::char_traits
@@ -256,6 +276,8 @@ PORK_RUN_CASES(
     {"parse_whole", [] { return parse_whole("42") == 42 && parse_whole("4x") == -1 && parse_whole({}) == -1 ? 0 : 1; }},
     {"parse_ec_only", [] { return parse_ec_only("7") == 7 && parse_ec_only(std::string_view{}) == -1 ? 0 : 1; }},
     {"parse_two", [] { return parse_two("3-1") == 2 && parse_two("12") == -1 && parse_two("") == -1 ? 0 : 1; }},
+    {"append_hex", [] { return append_hex(42) == "x2a" ? 0 : 1; }},
+    {"append_hex_count", [] { return append_hex_count(42) == "x2a" ? 0 : 1; }},
     {"to_text", [] { return to_text(-123) == "-123" ? 0 : 1; }},
     {"consumed", [] { return consumed("12x") == 2 && consumed({}) == 0 ? 0 : 1; }},
     {"count_a", [] { return count_a("banana") == 3 && count_a({}) == 0 ? 0 : 1; }},

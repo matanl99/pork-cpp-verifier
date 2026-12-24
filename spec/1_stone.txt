@@ -3211,7 +3211,9 @@ std::span<unsigned int> to 'std::ranges::fill', which may copy it or write
 through it`); comparison operators only read;
 (e) a pointer field to a non-const object read from a const object (type
 `int* const`) shall only be dereferenced for reading, compared, tested, or
-converted, bound or passed as `const T*` (`write access through pointer
+used in a pointer difference (STN-136), passed as an endpoint of the
+source iterator range of a std constructor or std::basic_string::append
+(STN-39), or converted, bound or passed as `const T*` (`write access through pointer
 field 'p' of a const object`). A user class with a pointer field is not a
 value type (STN-4), so this is reached through a constant at static storage
 (`*with_pointer.p = x`, STN-22) and through a public pointer field of a
