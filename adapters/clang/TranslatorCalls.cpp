@@ -199,8 +199,10 @@ std::optional<Text> Translator::signedShiftLeft(const BinaryOperator& b, const s
   if (!cc) return Text(std::unexpected(cc.error()));
   if (!cu) return Text(std::unexpected(cu.error()));
   std::string width = std::to_string(ctx_.getIntWidth(comp));
+  auto distance = cType(b.getRHS()->getType());
+  if (!distance) return Text(std::unexpected(distance.error()));
   auto shift = [&](const std::string& value) {
-    return "({ " + *cc + " pork_sa = " + value + "; long long pork_sd = (long long)(" + r +
+    return "({ " + *cc + " pork_sa = " + value + "; " + *distance + " pork_sd = (" + r +
            "); __CPROVER_assert(pork_sd >= 0 && pork_sd < " + width +
            ", \"shift distance out of range\"); (" + *cc + ")((" + *cu + ")pork_sa << pork_sd); })";
   };

@@ -209,3 +209,44 @@ PORK_EQUIVALENT(identity) int stopped(int x){if(x==1) throw 1; return x;}
         assert rows[name]["level"] in ("stone", "not-stone"), text
     assert rows["two"]["diamond"]["status"] == "different", text
     assert rows["also_nothing"]["level"] == "silver", text
+
+# On targets with 128-bit integers the proof must see the upper half, both
+# when comparing results and when checking conversions and shift counts.
+with tempfile.TemporaryDirectory() as tmp:
+    rows, text = check(Path(tmp), {"wide.cpp": """
+#ifdef __SIZEOF_INT128__
+using U = unsigned __int128;
+using I = __int128;
+constexpr U top = U(1) << 127;
+constexpr I low = -I(top - 1) - 1;
+I minval() { PORK_POST(I r, r == low); return low; }
+unsigned long long mul_high(unsigned long long a, unsigned long long b) {
+  return static_cast<unsigned long long>((U(a) * b) >> 64);
+}
+bool wide_sum(long long a, long long b) { return I(a) + b > 0; }
+U exact(U x) { PORK_POST(U r, r == (x ^ top)); return x ^ top; }
+U multi() { PORK_POST(U r, r == 0 || r == top); return top; }
+U wide_spec(U x) { return x ^ top; }
+PORK_EQUIVALENT(wide_spec) U same(U x) { return x ^ top; }
+PORK_EQUIVALENT(wide_spec) U different(U x) { return x; }
+I overflow(I x) { return x + 1; }
+unsigned long long narrow(U x) { PORK_PRE(x == top); return x; }
+I shift(I x, U n) { PORK_PRE(n == top); return x << n; }
+#else
+int no_wide_type() { return 0; }
+#endif
+"""})
+    if "no_wide_type" not in rows:
+        assert "assuming target supports __int128" in text, text
+        for name in ("mul_high", "wide_sum"):
+            assert rows[name]["level"] == "silver", text
+        for name in ("minval", "exact"):
+            assert rows[name]["return_uniqueness"] == "at-most-one", text
+        assert rows["multi"]["return_uniqueness"] == "multiple", text
+        assert str(1 << 127) in rows["multi"]["return_witness"], text
+        assert rows["same"]["level"] == "diamond", text
+        assert rows["different"]["diamond"]["status"] == "different", text
+        assert "arithmetic overflow on signed +" in text, text
+        for name in ("overflow", "narrow", "shift"):
+            assert rows[name]["level"] == "stone", text
+        assert "integer conversion out of range" in text and "shift distance out of range" in text, text

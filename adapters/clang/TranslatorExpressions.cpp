@@ -17,6 +17,13 @@ Text Translator::intLiteral(const llvm::APSInt& v, QualType t) {
   const auto* bt = t->getAs<BuiltinType>();
   if (bt == nullptr) return fail("integer constant of type " + t.getAsString());
   if (bt->getKind() == BuiltinType::Bool) return std::string(v.getBoolValue() ? "1" : "0");
+  if (bt->getKind() == BuiltinType::Int128 || bt->getKind() == BuiltinType::UInt128) {
+    TRY(ct, cType(t));
+    // C has no 128-bit literal suffix. Combine two unsigned halves before casting.
+    auto bits = v.extOrTrunc(128);
+    return "((" + ct + ")(((unsigned __int128)" + std::to_string(bits.extractBitsAsZExtValue(64, 64)) +
+           "ULL << 64) | " + std::to_string(bits.extractBitsAsZExtValue(64, 0)) + "ULL))";
+  }
   std::string digits;
   if (v.isSigned() && v.isMinSignedValue() && v.getBitWidth() > 1) {
     llvm::APSInt one(llvm::APInt(v.getBitWidth(), 1), false);
@@ -826,6 +833,12 @@ Text Translator::intToEnum(QualType from, QualType to, const EnumDecl& ed, const
   TRY(t, cType(to));
   auto range = enumRange(ed);
   if (!range) return fail("conversion to an enum whose values do not fit in long long");
+  if (ctx_.getIntWidth(from) > 64) {
+    std::string cond = "pork_cv < " + std::to_string(range->second) + "LL";
+    if (from->isSignedIntegerOrEnumerationType())
+      cond += " && pork_cv >= " + std::to_string(range->first) + "LL";
+    return checkedConversion(f, t, x, cond, "conversion to enum out of range");
+  }
   std::string cond = "(long long)pork_cv >= " + std::to_string(range->first) + "LL && (long long)pork_cv < " +
                      std::to_string(range->second) + "LL";
   if (!from->isSignedIntegerOrEnumerationType())  // stora unsigned-värden blir negativa i long long
@@ -874,7 +887,8 @@ std::optional<Text> Translator::assumedArith(const BinaryOperator& b, const std:
   if (!ta) return Text(std::unexpected(ta.error()));
   if (!tb) return Text(std::unexpected(tb.error()));
   unsigned w = ctx_.getIntWidth(t);
-  std::string mx = llvm::toString(llvm::APSInt::getMaxValue(w, !sgn), 10) + (sgn ? "LL" : "ULL");
+  std::string mx = w == 128 ? (sgn ? "((__int128)(~(unsigned __int128)0 >> 1))" : "(~(unsigned __int128)0)")
+                            : llvm::toString(llvm::APSInt::getMaxValue(w, !sgn), 10) + (sgn ? "LL" : "ULL");
   std::string mn = sgn ? "(-" + mx + " - 1)" : "0ULL";
   std::string k = std::to_string(++loops_);
   std::string A = "pork_ga" + k, B = "pork_gb" + k;
@@ -896,7 +910,7 @@ std::optional<Text> Translator::assumedArith(const BinaryOperator& b, const std:
     case BO_Rem: cond = B + " != 0" + (sgn ? " && !(" + A + " == " + mn + " && " + B + " == -1)" : std::string());
       break;
     default: {  // a shift: the distance, and for a signed left operand of << (not C++20) no overflow
-      cond = "(long long)" + B + " >= 0 && (long long)" + B + " < " + std::to_string(w);
+      cond = B + " >= 0 && " + B + " < " + std::to_string(w);
       if (op == BO_Shl && sgn) cond += " && " + A + " >= 0 && " + A + " <= (" + mx + " >> " + B + ")";
     }
   }
@@ -910,7 +924,8 @@ std::optional<Text> Translator::assumedNegation(const UnaryOperator& u, const st
   if (!assumedPost_ || u.getOpcode() != UO_Minus || !t->isSignedIntegerType()) return std::nullopt;
   auto ct = cType(t);
   if (!ct) return Text(std::unexpected(ct.error()));
-  std::string mx = llvm::toString(llvm::APSInt::getMaxValue(ctx_.getIntWidth(t), false), 10) + "LL";
+  std::string mx = ctx_.getIntWidth(t) == 128 ? "((__int128)(~(unsigned __int128)0 >> 1))"
+      : llvm::toString(llvm::APSInt::getMaxValue(ctx_.getIntWidth(t), false), 10) + "LL";
   std::string A = "pork_ga" + std::to_string(++loops_);
   return Text("({ " + *ct + " " + A + " = " + x + "; PORK_ASSUMED(" + A + " != (-" + mx + " - 1), \"\"); (-" + A +
               "); })");
@@ -933,7 +948,7 @@ Text Translator::compared(const BinaryOperator& b, const Expr* operand) {
   TRY(f, cType(sub->getType()));
   TRY(t, cType(ic->getType()));
   TRY(x, expr(sub));
-  return checkedConversion(f, t, x, "(long long)pork_cv >= 0LL",
+  return checkedConversion(f, t, x, "pork_cv >= 0LL",
                            "signed operand of a comparison with unsigned is negative");
 }
 
@@ -943,21 +958,22 @@ Text Translator::intToInt(QualType from, QualType to, const std::string& x) {
   TRY(f, cType(from));
   TRY(t, cType(to));
   // fits() är falsk, så källan är signed och målet smalare eller unsigned,
-  // eller källan unsigned och målet inte bredare. Målet är som mest 64 bitar.
+  // eller källan unsigned och målet inte bredare.
   unsigned bits = ctx_.getIntWidth(to);
   bool targetSigned = to->isSignedIntegerOrEnumerationType();
-  std::string hi = llvm::toString(llvm::APSInt::getMaxValue(bits, !targetSigned), 10);
+  // Compare before narrowing. A negative signed source must also be
+  // rejected when the unsigned destination is wider.
+  bool sourceSigned = from->isSignedIntegerOrEnumerationType();
   std::string cond;
-  if (from->isSignedIntegerOrEnumerationType()) {
-    if (targetSigned) {  // smalare än källan, så gränserna ryms i long long
-      std::string lo = llvm::toString(llvm::APSInt::getMinValue(bits, false), 10);
-      cond = "(long long)pork_cv >= " + lo + "LL && (long long)pork_cv <= " + hi + "LL";
-    } else {
-      cond = "(long long)pork_cv >= 0LL";
-      if (ctx_.getIntWidth(from) > bits) cond += " && (unsigned long long)pork_cv <= " + hi + "ULL";
-    }
-  } else {
-    cond = "(unsigned long long)pork_cv <= " + hi + "ULL";
+  if (sourceSigned && !targetSigned) cond = "pork_cv >= 0";
+  if (sourceSigned && targetSigned) {
+    TRY(lo, intLiteral(llvm::APSInt::getMinValue(bits, false), to));
+    cond = "pork_cv >= " + lo;
+  }
+  if (targetSigned || ctx_.getIntWidth(from) > bits) {
+    TRY(hi, intLiteral(llvm::APSInt::getMaxValue(bits, !targetSigned), to));
+    if (!cond.empty()) cond += " && ";
+    cond += "pork_cv <= " + hi;
   }
   return checkedConversion(f, t, x, cond, "integer conversion out of range");
 }
@@ -979,8 +995,8 @@ Text Translator::implicitIntToInt(QualType from, QualType to, const std::string&
   if (isByte(from)) return "((" + t + ")" + x + ")";
   TRY(f, cType(from));
   std::string cond = from->isSignedIntegerOrEnumerationType()
-                         ? "(long long)pork_cv >= -128LL && (long long)pork_cv <= 255LL"
-                         : "(unsigned long long)pork_cv <= 255ULL";
+                         ? "pork_cv >= -128LL && pork_cv <= 255LL"
+                         : "pork_cv <= 255ULL";
   return checkedConversion(f, t, x, cond, "integer conversion out of range");
 }
 

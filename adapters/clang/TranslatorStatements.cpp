@@ -1040,6 +1040,7 @@ std::optional<std::uint64_t> Translator::constantTrips(const ForStmt& f) const {
   if (inc == nullptr || !inc->isIncrementOp()) return std::nullopt;
   const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
   if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
+  if (from.getBitWidth() > 64 || to->getBitWidth() > 64) return std::nullopt;
   Int128 a = from.isSigned() ? Int128(from.getExtValue()) : Int128(from.getZExtValue());
   Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
   Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);
@@ -1077,6 +1078,7 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMo
     if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
     std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
     if (!to) return std::nullopt;
+    if (from->getBitWidth() > 64 || to->getBitWidth() > 64) return std::nullopt;
     Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
     Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
     Int128 n = b - a + (cond->getOpcode() == BO_LE ? 1 : 0);

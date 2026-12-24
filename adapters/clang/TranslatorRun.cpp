@@ -1334,6 +1334,10 @@ Text Translator::cType(QualType t) {
       case BuiltinType::UInt: return "unsigned int";
       case BuiltinType::Long: return "long";
       case BuiltinType::ULong: return "unsigned long";
+      case BuiltinType::Int128:
+      case BuiltinType::UInt128:
+        out_.assumptions.insert("target supports __int128");
+        return bt->getKind() == BuiltinType::Int128 ? "__int128" : "unsigned __int128";
       case BuiltinType::LongLong: return "long long";
       case BuiltinType::ULongLong: return "unsigned long long";
       case BuiltinType::Float: return "float";
@@ -1411,6 +1415,9 @@ Text Translator::checkedIndex(const Expr* idx, const llvm::APInt& size, const st
   const auto* dr = dyn_cast<DeclRefExpr>(bare);
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   bool pure = (vd != nullptr && !vd->getType().isVolatileQualified()) || bare->isIntegerConstantExpr(ctx_);
+  if (ctx_.getIntWidth(idx->getType()) > 64)
+    return "({ " + it + " pork_ix = " + i + "; " +
+           check("(unsigned __int128)pork_ix < " + n + "ULL", message, thrown) + "; pork_ix; })";
   if (pure)
     return "(" + check("(unsigned long long)(" + i + ") < " + n + "ULL", message, thrown) + ", (" + i + "))";
   std::string cond = idx->getType()->isSignedIntegerOrEnumerationType()

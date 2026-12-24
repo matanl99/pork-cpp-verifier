@@ -24,6 +24,7 @@ a guess.
 |---|---|
 | function, method, template instance | `f_<qualified name>_<hash of USR>`: unique per overload and instance, the same in every translation unit |
 | value struct | `struct s_<name>_<hash> { fields }`, declared after the types it uses |
+| `__int128`, `unsigned __int128` | the same 128-bit integer type, assuming `target supports __int128` |
 | `bool`, enum | `_Bool`, the enum's underlying integer type |
 | `std::optional<T>` (trusted type) | `struct { _Bool has; T v; }`, with the operations modelled directly (below) |
 | integer conversion that may lose the value (only `--silver-strict`) | `pork_<from>_to_<to>_checked(x)`: assert that the value fits, then the C cast |
@@ -95,6 +96,16 @@ transitively, and last the root's `__entry` with the harness.
 
 Not mapped back yet: the expression text in CBMC's messages is C
 (`self->n + 1`).
+
+## Wide integers
+
+On targets with `__int128`, widening before a calculation preserves the
+high bits. For example, `(static_cast<unsigned __int128>(a) * b) >> 64`
+gives the high half of the product of two unsigned 64-bit inputs.
+CBMC and ESBMC support these arithmetic operations. When Eva cannot parse
+the extension, the selected prover handles the proof. Gold checks return
+uniqueness and Diamond compares results over all 128 bits as a single
+integer. Large multiplication equivalence checks can still time out.
 
 ## Signed zero
 

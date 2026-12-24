@@ -33,6 +33,11 @@ variable in an inner block with the name of a parameter or of a local of
 an enclosing block gets a name of its own (`pork_l<k>_`), so the checks at
 a return there (PORK_POST, PORK_UNCHANGED, invariants) still read the
 parameter and a lambda call there passes the variable it captured.
+On targets providing __int128 and unsigned __int128, Silver shall retain
+all 128 bits in integer arithmetic, shifts, comparisons and conversions.
+The proof reports `target supports __int128`. Gold and Diamond compare
+the whole integer as a single value.
+
 Silver models separate rounding of multiplication and addition. When
 contraction is enabled and the target may fuse these operations, floating
 point functions and proofs requiring their bodies have a model limit.
