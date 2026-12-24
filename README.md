@@ -551,7 +551,9 @@ relevant source files to cover the whole project. Add `--flow` to show
 inferred dependencies or `--silver` to check for runtime errors. Pork also
 warns about statements and conditions in Stone functions that have no effect,
 such as `if (valid);` or a check whose result is discarded (`--no-warnings`
-turns this off). Run
+turns this off). The compiler's own warnings from the project's flags
+(`-Wall` and the like) are not shown, as they are not Pork's findings;
+`--compiler-warnings` shows them. Compile errors are always shown. Run
 `./build/pork --help` from the Pork repository for more options.
 
 ## Check a built executable (Shield)

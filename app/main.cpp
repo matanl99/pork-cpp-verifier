@@ -300,6 +300,12 @@ llvm::cl::opt<bool> stoneStrict(
 llvm::cl::opt<bool> noWarnings(
     "no-warnings", llvm::cl::desc("Do not warn about statements and conditions without effect (BRZ-7)"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> compilerWarnings(
+    "compiler-warnings",
+    llvm::cl::desc("Show the compiler's own warnings from the project's flags (-Wall and the like), for debugging; "
+                   "by default pork passes -w, as they are not pork's findings. Compile errors are always shown. "
+                   "Not pork's warnings: see --no-warnings"),
+    llvm::cl::cat(category));
 llvm::cl::opt<std::string> verdictsOut(
     "verdicts-out", llvm::cl::value_desc("file"),
     llvm::cl::desc("Write each function's verdict with every assumption and its kind (trusted, io, bound, derived, "
@@ -655,12 +661,22 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   std::vector<const char*> args(argv, argv + argc);
   {
     std::string_view mode = "auto";
+    bool showWarnings = false;
     for (int i = 1; i < argc; ++i) {
       std::string_view a(argv[i]);
       if (a == "--") break;
       for (std::string_view prefix : {"--color=", "-color="})
         if (a.starts_with(prefix)) mode = a.substr(prefix.size());
+      for (std::string_view name : {"--compiler-warnings", "-compiler-warnings"}) {
+        if (a == name || a == std::string(name) + "=true" || a == std::string(name) + "=1") showWarnings = true;
+        if (a == std::string(name) + "=false" || a == std::string(name) + "=0") showWarnings = false;
+      }
     }
+    // The compiler's warnings come from the project's flags, often written
+    // for another compiler, and are not pork's verdicts: -w unless asked
+    // for. pork reads -w as ignoring warnings, so the annotation header's
+    // scoped pragmas still apply (Action::BeginInvocation).
+    if (!showWarnings) args.insert(args.begin() + 1, "--extra-arg=-w");
     const char* nc = std::getenv("NO_COLOR");
     bool noColor = nc != nullptr && *nc != '\0';
     if (mode == "never" || (mode == "auto" && noColor))
