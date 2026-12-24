@@ -1815,8 +1815,8 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
   // STN-196, STN-197: a std::indirect or std::polymorphic moved from is
   // valueless, followed the same way.
-  if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) || types_.owning().ownerOnly(arg->getType()) ||
-            mixedOwner(arg->getType(), types_.owning(), metadataProblem))) {
+  if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) ||
+            types_.owning().ownerOnly(arg->getType()) || mixedOwner(arg->getType(), types_.owning(), metadataProblem))) {
     noteWrite(*p);
     markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
     if (auto r = sameExpression(call, *p, true)) return r;
@@ -1830,9 +1830,9 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     noteWrite(*p);
     if (auto r = sameExpression(call, *p, false)) return r;
     if (auto r = usedAfterMove(call, *p)) {
-    if (!metadataProblem.empty()) return *r + " (" + metadataProblem + ", STN-57)";
-    return r;
-  }
+      if (!metadataProblem.empty()) return *r + " (" + metadataProblem + ", STN-57)";
+      return r;
+    }
     return expr(arg);
   }
   const auto* parm = dyn_cast_or_null<ParmVarDecl>(root);
