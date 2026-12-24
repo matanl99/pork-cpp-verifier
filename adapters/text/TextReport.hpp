@@ -165,6 +165,9 @@ class TextReport : public IReport {
   void where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const;
   // Antal funktioner per högsta nivå: silver, bronze, stone, trusted, not-stone.
   unsigned counts_[5] = {0, 0, 0, 0, 0};
+  // STN-257: the trusted fields the verdicts rest on, counted on the
+  // trusted line.
+  std::set<std::string> trustedFields_;
   unsigned boundedSilver_ = 0;  // silver up to --vector-bound
   std::map<std::string, unsigned> notSilverKinds_;  // SLV-149: not silver per kind
 };

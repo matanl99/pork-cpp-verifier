@@ -6439,3 +6439,30 @@ writes through a span or a pointer, as before. Silver proves that the
 position is not negative, that the bytes written and read are inside their
 buffers (the span's size, the array's length on entry), and for memcpy
 between two positions that the bytes do not overlap (memmove allows it).
+
+STN-257  A trusted field holds a library's handle  [allows] [rejects]
+PORK_TRUSTED on a field (a C library's `void*` or `lib_conn*` handle, a
+file descriptor) says that the class keeps the field to itself: its
+value is not part of what Stone checks, and the class shall be a value or
+object type as if the field were not there. The verdict of every function
+that relies on it carries the assumption `trusted field C::f`, and the
+summary line counts the trusted fields with the trusted functions. It
+holds only when the class keeps the field to itself, and a type with a
+marked field that does not is rejected with the reason (a mark never goes
+without effect):
+- the field is private and not mutable, and the class (and every class
+  nested in it) has no friends;
+- only member functions marked PORK_TRUSTED name it, and not from a lambda
+  or a local class inside them (a nested class's member counts as a
+  member);
+- every constructor that is not deleted (other than copy and move) is
+  PORK_TRUSTED, or the field has a default member initializer, and there is
+  no implicit default constructor unless it has one;
+- the copy and move constructors and assignments are each deleted or
+  PORK_TRUSTED, none implicit or defaulted (which would copy the handle);
+- a destructor written in the class is PORK_TRUSTED.
+A moved-from object is used after the move under the rules for std::move
+(STN-57), as any other: `send` on it is rejected. What a trusted member
+function writes or keeps is as for any trusted function: everything
+reachable from its arguments, so a call with a borrowed argument may be
+rejected by the loan rules.

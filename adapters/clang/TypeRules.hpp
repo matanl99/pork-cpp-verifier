@@ -23,14 +23,139 @@
 #include "PortArray.hpp"
 
 #include "Assumptions.hpp"
+#include "PorkHeader.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace pork {
+// STN-257: the field is marked PORK_TRUSTED.
+inline bool trustedField(const clang::FieldDecl& f) {
+  for (const auto* a : f.specific_attrs<clang::AnnotateAttr>())
+    if (isAnnotation(*a, Annotation::trusted)) return true;
+  return false;
+}
+
+// STN-257: why the class cannot vouch for the trusted field f, or nothing:
+// f is private and named only in the bodies of PORK_TRUSTED member
+// functions (not in a lambda or a local class in them, not by a friend or
+// by a member of a nested class that is not trusted); every constructor
+// that is not deleted is trusted, or f has an initializer; the copy and
+// move constructors and assignments are deleted or trusted, none of them
+// implicit and usable (it would copy the handle); a destructor written in
+// the class is trusted.
+inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, const clang::CXXRecordDecl& rd) {
+  using namespace clang;
+  if (f.getAccess() != AS_private) return std::string("it is not private");
+  if (!rd.friends().empty()) return std::string("the class has friends");
+  auto trusted = [](const FunctionDecl& fd) { return hasAnnotation(fd, Annotation::trusted); };
+  auto name = [](const FunctionDecl& fd) { return "'" + fd.getQualifiedNameAsString() + "'"; };
+  // Where f is named: a function that is not trusted, or a lambda or a
+  // local class inside a trusted one.
+  struct Uses : DynamicRecursiveASTVisitor {
+    const FieldDecl* field = nullptr;
+    unsigned nested = 0;
+    bool found = false, inNested = false;
+    bool TraverseLambdaExpr(LambdaExpr* l) override {
+      ++nested;
+      bool r = DynamicRecursiveASTVisitor::TraverseLambdaExpr(l);
+      --nested;
+      return r;
+    }
+    bool TraverseCXXRecordDecl(CXXRecordDecl* d) override {
+      ++nested;
+      bool r = DynamicRecursiveASTVisitor::TraverseCXXRecordDecl(d);
+      --nested;
+      return r;
+    }
+    bool VisitMemberExpr(MemberExpr* m) override {
+      if (m->getMemberDecl() == field) {
+        found = true;
+        inNested = inNested || nested != 0;
+      }
+      return true;
+    }
+  };
+  std::function<std::optional<std::string>(const CXXRecordDecl&)> scan =
+      [&](const CXXRecordDecl& r) -> std::optional<std::string> {
+    for (const Decl* d : r.decls()) {
+      if (const auto* inner = dyn_cast<CXXRecordDecl>(d); inner != nullptr && !inner->isImplicit()) {
+        if (inner->hasDefinition() && !inner->getDefinition()->friends().empty())
+          return "the nested class '" + inner->getNameAsString() + "' has friends";
+        if (inner->hasDefinition())
+          if (auto w = scan(*inner->getDefinition())) return w;
+        continue;
+      }
+      const FunctionDecl* fd = nullptr;
+      if (const auto* t = dyn_cast<FunctionTemplateDecl>(d)) fd = t->getTemplatedDecl();
+      else fd = dyn_cast<FunctionDecl>(d);
+      if (fd == nullptr) continue;
+      const FunctionDecl* def = nullptr;
+      if (!fd->hasBody(def) || def == nullptr) continue;
+      Uses u;
+      u.field = &f;
+      u.TraverseDecl(const_cast<FunctionDecl*>(def));
+      if (!u.found) continue;
+      if (!trusted(*fd)) return name(*fd) + " names it and is not PORK_TRUSTED";
+      if (u.inNested) return "a lambda or local class in " + name(*fd) + " names it";
+    }
+    return std::nullopt;
+  };
+  if (auto w = scan(rd)) return w;
+  const bool hasInit = f.hasInClassInitializer();
+  for (const CXXConstructorDecl* c : rd.ctors()) {
+    if (c->isDeleted() || c->isCopyOrMoveConstructor()) continue;
+    if (c->isImplicit()) {
+      if (!hasInit) return std::string("the implicit default constructor leaves it unset");
+      continue;
+    }
+    if (!trusted(*c) && !hasInit) return name(*c) + " is not PORK_TRUSTED and it has no initializer";
+  }
+  if (rd.needsImplicitDefaultConstructor() && !hasInit)
+    return std::string("the implicit default constructor leaves it unset");
+  const CXXMethodDecl *copyCtor = nullptr, *moveCtor = nullptr, *copyAssign = nullptr, *moveAssign = nullptr;
+  for (const CXXConstructorDecl* c : rd.ctors()) {
+    if (c->isCopyConstructor()) copyCtor = c;
+    if (c->isMoveConstructor()) moveCtor = c;
+  }
+  for (const CXXMethodDecl* m : rd.methods()) {
+    if (m->isCopyAssignmentOperator()) copyAssign = m;
+    if (m->isMoveAssignmentOperator()) moveAssign = m;
+  }
+  // Not declared yet (clang declares an implicit member where it is used):
+  // implicit and usable by the rules of [class.copy].
+  const bool userCopy = rd.hasUserDeclaredCopyConstructor(), userCopyAssign = rd.hasUserDeclaredCopyAssignment(),
+             userMove = rd.hasUserDeclaredMoveConstructor(), userMoveAssign = rd.hasUserDeclaredMoveAssignment(),
+             userDtor = rd.hasUserDeclaredDestructor();
+  if (copyCtor == nullptr && !userMove && !userMoveAssign && !rd.defaultedCopyConstructorIsDeleted())
+    return std::string("the implicit copy constructor copies it");
+  if (copyAssign == nullptr && !userMove && !userMoveAssign) return std::string("the implicit copy assignment copies it");
+  if (moveCtor == nullptr && !userCopy && !userCopyAssign && !userMoveAssign && !userDtor &&
+      !rd.defaultedMoveConstructorIsDeleted())
+    return std::string("the implicit move constructor copies it");
+  if (moveAssign == nullptr && !userCopy && !userCopyAssign && !userMove && !userDtor)
+    return std::string("the implicit move assignment copies it");
+  for (auto [m, what] : {std::pair<const CXXMethodDecl*, const char*>{copyCtor, "copy constructor"},
+                         {moveCtor, "move constructor"},
+                         {copyAssign, "copy assignment"},
+                         {moveAssign, "move assignment"}}) {
+    if (m == nullptr || m->isDeleted() || trusted(*m)) continue;
+    if (m->isImplicit() || m->isDefaulted())
+      return std::string("the ") + (m->isImplicit() ? "implicit " : "defaulted ") + what + " copies it";
+    return name(*m) + " is not PORK_TRUSTED";
+  }
+  if (const CXXDestructorDecl* d = rd.getDestructor(); d != nullptr && d->isUserProvided() && !trusted(*d))
+    return name(*d) + " is not PORK_TRUSTED";
+  return std::nullopt;
+}
+
+}  // namespace pork
 
 namespace pork::localcheck {
 
@@ -875,6 +1000,11 @@ class TypeRules {
       if (f == lockField) continue;  // STN-238
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isMutable()) return field + " is mutable";
+      if (trustedField(*f)) {  // STN-257, as for a value type
+        if (auto w = whyNotTrustedField(*f, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
+        assumed_.insert("trusted field " + f->getQualifiedNameAsString());
+        continue;
+      }
       if (isPortReference(f->getType())) continue;
       if (isPortArray(f->getType())) continue;
       if (isContextReference(f->getType())) continue;
@@ -1346,6 +1476,14 @@ class TypeRules {
       }
       std::string field = "field '" + o.field->getNameAsString() + "' of " + name;
       if (o.field->isMutable()) return field + " is mutable";
+      // STN-257: a field marked PORK_TRUSTED (a library's handle) is opaque:
+      // the class is a value for its users when only trusted code can touch
+      // or copy the field. Visible as an assumption.
+      if (trustedField(*o.field)) {
+        if (auto w = whyNotTrustedField(*o.field, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
+        assumed_.insert("trusted field " + o.field->getQualifiedNameAsString());
+        continue;
+      }
       // STN-106: ett ägande pekarfält (RAII) är en del av värdet.
       // STN-172: ett observerande `const T*` är ett lån som kan vara null.
       if (o.type()->isPointerType()) {

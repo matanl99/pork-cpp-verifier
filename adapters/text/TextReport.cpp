@@ -251,6 +251,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case U::multiple: uniqueness = "multiple"; break;
     case U::unknown: uniqueness = "unknown"; break;
   }
+  for (const std::string& a : v.assumptions)
+    if (a.starts_with("trusted field ")) trustedFields_.insert(a);
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::diamond:
       ++diamondCount_;
@@ -647,9 +649,14 @@ void TextReport::finish() {
       std::string text;
       if (bounded) text += " (" + std::to_string(bounded) + " of them only up to a size bound)";
       if (scoped) text += " (" + std::to_string(scoped) + " of them only under PORK_PROVED_FOR)";
+      if (i == 5 && !trustedFields_.empty())  // STN-257
+        text += " (and " + std::to_string(trustedFields_.size()) +
+                (trustedFields_.size() == 1 ? " trusted field)" : " trusted fields)");
       return text;
     };
-    auto shown = [&](int i) { return reached[i] != 0 || i == 6 || (gold_ && i == 3) || (diamond_ && i == 4); };
+    auto shown = [&](int i) {
+      return reached[i] != 0 || i == 6 || (gold_ && i == 3) || (diamond_ && i == 4) || (i == 5 && !trustedFields_.empty());
+    };
     Look look{colorOut_, style_};
     std::string pig = mark(colorOut_, style_);
     out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';

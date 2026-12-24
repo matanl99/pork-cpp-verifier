@@ -1,0 +1,143 @@
+// STN-257: a field marked PORK_TRUSTED holds a C library's handle; the
+// class keeps it to itself, so the class is a type for its users. Every
+// way of not keeping it to itself is rejected with the reason.
+#include <pork/annotations.hpp>
+
+#include <optional>
+#include <string_view>
+#include <utility>
+
+extern "C" {
+struct lib_conn;
+}
+
+class Channel {
+ public:
+  PORK_TRUSTED static std::optional<Channel> open(std::string_view endpoint);
+  PORK_TRUSTED Channel(Channel&&) noexcept;
+  PORK_TRUSTED ~Channel();
+  Channel(const Channel&) = delete;
+  Channel& operator=(const Channel&) = delete;
+  PORK_TRUSTED int send(int value);
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: stone: assuming Channel::send, trusted field Channel::handle_
+int greet(Channel& ch) { return ch.send(1); }
+
+// A moved-from object is used after std::move.
+// rules: STN-257, STN-57
+// expect: not-stone: 'a' is used after std::move(a)
+int after_move(Channel a) {
+  Channel b(std::move(a));
+  return a.send(1) + b.send(2);
+}
+
+// An opaque struct, a file descriptor, two marked fields.
+class Conn {
+ public:
+  PORK_TRUSTED Conn();
+  PORK_TRUSTED ~Conn();
+  Conn(const Conn&) = delete;
+  Conn& operator=(const Conn&) = delete;
+  PORK_TRUSTED int send(int value);
+
+ private:
+  PORK_TRUSTED lib_conn* c_ = nullptr;
+  PORK_TRUSTED int fd_ = -1;
+};
+
+// rules: STN-257
+// expect: stone: assuming Conn::send, trusted field Conn::c_, trusted field Conn::fd_
+int use_conn(Conn& c) { return c.send(7); }
+
+class Peek {
+ public:
+  PORK_TRUSTED Peek();
+  PORK_TRUSTED ~Peek();
+  Peek(const Peek&) = delete;
+  Peek& operator=(const Peek&) = delete;
+  // rules: STN-257
+  // expect: not-stone: member of non-object type Peek (field 'handle_' of Peek is marked PORK_TRUSTED, but 'Peek::open' names it and is not PORK_TRUSTED (STN-257))
+  bool open() const { return handle_ != nullptr; }
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+class Lambda {
+ public:
+  PORK_TRUSTED Lambda();
+  PORK_TRUSTED ~Lambda();
+  Lambda(const Lambda&) = delete;
+  Lambda& operator=(const Lambda&) = delete;
+  // rules: STN-257
+  // expect: trusted
+  PORK_TRUSTED int send(int v) {
+    auto f = [this] { return handle_ != nullptr; };
+    return f() ? v : 0;
+  }
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'l' has type Lambda & (field 'handle_' of Lambda is marked PORK_TRUSTED, but a lambda or local class in 'Lambda::send' names it (STN-257))
+int use_lambda(Lambda& l) { return l.send(1); }
+
+class Copied {
+ public:
+  PORK_TRUSTED Copied();
+  PORK_TRUSTED int send(int v);
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'c' has type Copied & (field 'handle_' of Copied is marked PORK_TRUSTED, but the implicit copy constructor copies it (STN-257))
+int use_copied(Copied& c) { return c.send(1); }
+
+class Unset {
+ public:
+  // rules: STN-257
+  // expect: not-stone: member of non-object type Unset (field 'handle_' of Unset is marked PORK_TRUSTED, but 'Unset::Unset' is not PORK_TRUSTED and it has no initializer (STN-257))
+  explicit Unset(int) {}
+  PORK_TRUSTED ~Unset();
+  Unset(const Unset&) = delete;
+  Unset& operator=(const Unset&) = delete;
+
+ private:
+  PORK_TRUSTED void* handle_;
+};
+
+class Friendly {
+  friend int poke(Friendly&);
+
+ public:
+  PORK_TRUSTED Friendly();
+  PORK_TRUSTED ~Friendly();
+  Friendly(const Friendly&) = delete;
+  Friendly& operator=(const Friendly&) = delete;
+  PORK_TRUSTED int send(int v);
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'f' has type Friendly & (field 'handle_' of Friendly is marked PORK_TRUSTED, but the class has friends (STN-257))
+int use_friendly(Friendly& f) { return f.send(1); }
+
+// A mark on a public field is no longer without effect.
+struct Bare {
+  PORK_TRUSTED int fd = -1;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'b' has type Bare & (field 'fd' of Bare is marked PORK_TRUSTED, but it is not private (STN-257))
+int use_bare(Bare& b) { return b.fd; }

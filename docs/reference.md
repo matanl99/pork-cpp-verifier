@@ -181,6 +181,34 @@ and its body is not analysed. Callers carry the assumption by name:
 `stone: assuming sensor`. Silver needs a C contract for it (see
 [Calls and contracts](#calls-and-contracts)).
 
+On a private field it marks a C library's handle (a `void*`, a pointer to
+an opaque struct, a file descriptor) that the class keeps to itself
+(STN-257). The class is then a type for its users, and their verdicts say
+`assuming trusted field Channel::handle_`; the summary line counts the
+trusted fields with the trusted functions:
+
+```cpp
+class Channel {
+ public:
+  PORK_TRUSTED static std::optional<Channel> open(std::string_view endpoint);
+  PORK_TRUSTED Channel(Channel&&) noexcept;
+  PORK_TRUSTED ~Channel();
+  Channel(const Channel&) = delete;
+  Channel& operator=(const Channel&) = delete;
+  PORK_TRUSTED int send(std::string_view text);
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+```
+
+Only trusted member functions may name the field (not a lambda or local
+class inside them); the class has no friends; each constructor is trusted
+or the field has an initializer; copy and move are deleted or trusted; a
+written destructor is trusted. Otherwise the type is rejected with the
+condition that fails. A moved-from object is used after `std::move` as any
+other.
+
 ### `PORK_PRE`: preconditions
 
 ```cpp
