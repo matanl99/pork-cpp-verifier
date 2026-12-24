@@ -202,20 +202,28 @@ class ProgramThrows {
     return type(e->getType());
   }
 
- private:
-  static bool nothrow(const clang::FunctionDecl& f) {
-    const auto* p = f.getType()->getAs<clang::FunctionProtoType>();
-    return f.isDeleted() || f.isDefaulted() || (p != nullptr && p->isNothrow());
+  // Declared in a system header: std, and libstdc++'s __gnu_cxx iterators.
+  // A specialization the program writes in namespace std (std::hash<Key>,
+  // std::less<Key>) is code of the program: its members are gone through.
+  static bool library(const clang::Decl& d) {
+    return d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation());
   }
 
   bool function(const clang::FunctionDecl& f) {
-    if (f.isInStdNamespace() || nothrow(f)) return false;
+    if (library(f) || nothrow(f)) return false;
     const clang::FunctionDecl* def = f.getDefinition();
     if (def == nullptr) return true;
     // A recursion adds no throw of its own: the first visit decides.
     if (!seenFn_.insert(def).second) return false;
     return body(def->getBody());
   }
+
+ private:
+  static bool nothrow(const clang::FunctionDecl& f) {
+    const auto* p = f.getType()->getAs<clang::FunctionProtoType>();
+    return f.isDeleted() || f.isDefaulted() || (p != nullptr && p->isNothrow());
+  }
+
 
   // The operators of the program declared at namespace scope or as friends.
   const std::vector<const clang::FunctionDecl*>& freeOperators() {
@@ -225,7 +233,7 @@ class ProgramThrows {
     struct Collect : RecursiveASTVisitor<Collect> {
       std::vector<const FunctionDecl*>* out;
       bool VisitFunctionDecl(FunctionDecl* f) {
-        if (f->isOverloadedOperator() && !isa<CXXMethodDecl>(f) && !f->isInStdNamespace()) out->push_back(f);
+        if (f->isOverloadedOperator() && !isa<CXXMethodDecl>(f) && !library(*f)) out->push_back(f);
         return true;
       }
     } c;
@@ -262,10 +270,6 @@ class ProgramThrows {
     return false;
   }
 
-  // Declared in std or in a system header (libstdc++'s __gnu_cxx iterators).
-  static bool library(const clang::Decl& d) {
-    return d.isInStdNamespace() || d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation());
-  }
 
   // A call of the library goes by the tables of stdCallMayThrow: what is
   // not in them may throw (a function of another library included).
@@ -298,6 +302,12 @@ inline bool stdCallMayThrow(const clang::FunctionDecl& f, llvm::ArrayRef<const c
                             ProgramThrows& program) {
   using namespace clang;
   ASTContext& ctx = program.context();
+  // A function the program declares in std (a member of its own
+  // std::hash<Key>, a specialization of a std function template): its body
+  // decides, as for any function of the program.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&f);
+      !ProgramThrows::library(f) && (m == nullptr || !ProgramThrows::library(*m->getParent())))
+    return program.function(f);
   if (const auto* p = f.getType()->getAs<FunctionProtoType>(); p != nullptr && p->isNothrow()) return false;
   if (f.isDeleted()) return false;
   const auto* md = dyn_cast<CXXMethodDecl>(&f);

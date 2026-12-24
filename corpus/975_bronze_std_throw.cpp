@@ -13,7 +13,9 @@
 #include <optional>
 #include <print>
 #include <stdexcept>
+#include <set>
 #include <string>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -131,6 +133,52 @@ void throwing_predicate(int& out, int a, const std::vector<int>& v) {
     if (e < 0) throw std::invalid_argument("negative");
     return e > 3;
   });
+  out = a;
+}
+
+// A specialization of std::hash or std::less that the program writes is
+// code of the program, though it is declared in namespace std.
+struct Tag {
+  int k;
+  // rules: BRZ-2
+  // expect: stone
+  bool operator==(const Tag&) const = default;
+};
+template <>
+struct std::hash<Tag> {
+  // rules: STN-83
+  // expect: stone: assuming throws std::invalid_argument
+  std::size_t operator()(const Tag& t) const {
+    if (t.k < 0) throw std::invalid_argument("negative tag");
+    return static_cast<std::size_t>(t.k);
+  }
+};
+struct Rank {
+  int r;
+};
+template <>
+struct std::less<Rank> {
+  // rules: STN-83
+  // expect: stone: assuming throws std::invalid_argument
+  bool operator()(const Rank& a, const Rank& b) const {
+    if (a.r < 0 || b.r < 0) throw std::invalid_argument("negative rank");
+    return a.r < b.r;
+  }
+};
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void own_hash(int& out, int a, const std::unordered_set<Tag>& s, int k) {
+  PORK_DEPENDS(out, a);
+  (void)s.count(Tag{k});
+  out = a;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void own_order(int& out, int a, const std::set<Rank>& s, int r) {
+  PORK_DEPENDS(out, a);
+  (void)s.count(Rank{r});
   out = a;
 }
 

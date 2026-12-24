@@ -84,8 +84,10 @@ list does not name. A call on the list may still throw through code of the
 program that it runs: a member, an operator or a callable of the program (an
 element's copy, an operator< that std::sort uses, a lambda that
 std::for_each calls) whose body has a throw, a call through a pointer, a
-call that may throw, or no definition; then the std call is an exit too. A
-call of a noexcept function is no exit: an exception that would leave it ends the program instead
+call that may throw, or no definition; then the std call is an exit too.
+A specialization the program writes in namespace std (std::hash<Key>,
+std::less<Key>) is code of the program. A call of a noexcept function is no
+exit: an exception that would leave it ends the program instead
 (std::terminate, [except.spec]), as a broken PORK_PRE does; for the same
 reason a throw in a noexcept function, or a call in it that may throw, is
 no exit of it, and no condition for what follows: as with a broken PORK_PRE,
