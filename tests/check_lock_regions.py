@@ -1,5 +1,5 @@
-"""Compare the lexical lock proof without changing production verdicts."""
-import os
+"""Check STN-238 through ordinary Stone verdicts, including other applicable rules."""
+from functools import cache
 from pathlib import Path
 import re
 import subprocess
@@ -8,94 +8,92 @@ import sys
 root = Path(__file__).resolve().parents[1]
 
 
-def compare(*files):
+@cache
+def verdicts(*files):
     cmd = [sys.argv[1], '--jobs=1', '--no-warnings', '--color=never',
            *(str(root / name) for name in files), '--', '-std=c++23']
-    env = os.environ.copy()
-    env.pop('PORK_TEST_LOCK_FLOW', None)
-    old = subprocess.run(cmd, check=True, capture_output=True, env=env, text=True, timeout=60)
-    env['PORK_TEST_LOCK_FLOW'] = 'compare'
-    new = subprocess.run(cmd, check=True, capture_output=True, env=env, text=True, timeout=60)
-    assert old.stdout == new.stdout, files
-    assert 'lock-flow ' not in old.stderr
-    rows = dict(re.findall(r'^lock-flow (\S+) proof=(.*)$', new.stderr, re.M))
-    assert rows, new.stderr
-    for name in re.findall(r': (\S+): stone(?:$|:)', old.stdout, re.M):
-        if name in rows:
-            assert rows[name].startswith('yes '), (name, rows[name])
-    print(files[0], old.stdout.splitlines()[-1])
+    run = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=60)
+    rows = dict(re.findall(r': (\S+): ((?:not-)?stone\b.*)$', run.stdout, re.M))
+    assert rows, run.stdout
+    print(files[0], run.stdout.splitlines()[-1])
     return rows
 
 
-rows = compare('tests/lock_regions/variants.cpp')
-for name in 'read localBorrow basic choose checked unique copy twice helper separate callback reacquire'.split():
-    assert rows['Counter::' + name].startswith('yes '), (name, rows)
-for name in ('push', 'first'):
-    assert rows['Queue::' + name].startswith('yes '), (name, rows)
-for name in ('iterator', 'view'):
-    assert rows['Queue::' + name].startswith('no '), (name, rows)
-for name in ('before after unlocked badHelper indirect early deferred raw lambda reference '
-             'pointer output thrown nested blocked handler').split():
-    assert rows['Counter::' + name].startswith('no '), (name, rows)
-assert 'entry=held normal=held exceptional=held' in rows['Counter::read']
-assert 'entry=free normal=free exceptional=free' in rows['Counter::reacquire']
-assert len(rows) == 32
-print('variants:', len(rows), 'methods,', sum(r.startswith('yes ') for r in rows.values()), 'proved')
-rows = compare('corpus/823_self_locking_class.cpp')
-assert 'nested acquisition' in rows['Counter::quadrupled']
+def check(file, cls, accepted, rejected):
+    rows = verdicts('tests/lock_regions/' + file + '.cpp')
+    methods = {key.removeprefix(cls + '::'): value for key, value in rows.items()
+               if key.startswith(cls + '::')}
+    assert set(methods) == set((accepted + ' ' + rejected).split()), methods
+    for name in accepted.split():
+        assert methods[name].startswith('stone'), (name, methods[name])
+    for name in rejected.split():
+        assert methods[name].startswith('not-stone'), (name, methods[name])
+    return methods
+
+
+rows = verdicts('tests/lock_regions/variants.cpp')
+expected = {'Counter::' + name for name in
+            'read localBorrow basic choose checked unique copy twice helper separate'.split()}
+expected.update(['Queue::push', 'Queue::first'])
+assert len(rows) == 32, rows
+assert {key for key, val in rows.items() if val.startswith('stone')} == expected, rows
+assert "parameter 'f'" in rows['Counter::callback']
+assert 'throws something other' in rows['Counter::reacquire']
+assert 'std::unique_lock' in rows['Counter::unique']
+assert 'unlocked field access' in rows['Counter::handler']
+assert 'nested acquisition' in rows['Counter::badHelper']
+
+rows = verdicts('corpus/823_self_locking_class.cpp')
+assert 'takes the lock of Counter again' in rows['Counter::quadrupled']
 for name in ('Waiter::direct', 'Waiter::indirect'):
-    assert 'thread operation' in rows[name], (name, rows)
-rows = compare('corpus/824_self_locking_cross_tu/account.cpp', 'corpus/824_self_locking_cross_tu/ledger.cpp')
+    assert rows[name].startswith('not-stone') and 'thread' in rows[name], (name, rows)
+rows = verdicts('corpus/824_self_locking_cross_tu/account.cpp', 'corpus/824_self_locking_cross_tu/ledger.cpp')
 for name in ('Account::settle', 'Ledger::audit'):
-    assert 'nested acquisition' in rows[name], (name, rows)
+    assert 'takes the lock of' in rows[name], (name, rows)
 
-rows = compare('tests/lock_regions/review.cpp')
-for name in 'read safe get finalCall span view outside lateGuard via after callback'.split():
-    assert rows['Counter::' + name].startswith('yes '), (name, rows['Counter::' + name])
-for name, reason in {
-    'unlocked': 'private helper',
-    'foreign': 'private helper',
-    'cleanup': 'thread operation',
-    'temporary': 'thread operation',
-    'twoSteps': 'thread operation',
-    'indirect': 'thread operation',
-    'call': 'indirect call',
-    'leak': 'potential output loan',
-    'leak2': 'potential output loan',
-}.items():
-    row = rows['Counter::' + name]
-    assert row.startswith('no ') and reason in row, (name, row)
+check('review', 'Counter',
+      'read safe get finalCall span view outside lateGuard via after',
+      'callback unlocked foreign cleanup temporary twoSteps indirect call leak leak2')
+check('closures', 'Counter',
+      'read length simpleLambda outside readCapture',
+      'viaLambda nestedCapture caughtCapture wrapped emplaced vectorCase lateCall pass forwarded')
+bindings = check('bindings', 'Bindings',
+      'directAlias',
+      'erasedCopy unchanged outside aliasCapture chain initCapture caughtInit erasedCapture erasedAlias erasedAssign '
+      'invoke viaRef delegated')
+for name in 'aliasCapture chain erasedCapture'.split():
+    assert 'borrows from the receiver after unlocking' in bindings[name], bindings[name]
+assert 'dispatches to non-stone' in bindings['erasedCopy']
+assert 'STN-219' in bindings['unchanged']
 
-rows = compare('tests/lock_regions/closures.cpp')
-for name in 'read length simpleLambda outside readCapture'.split():
-    row = rows['Counter::' + name]
-    assert row.startswith('yes '), (name, row)
-for names, reason in [
-    ('viaLambda nestedCapture caughtCapture', 'borrows from the receiver after unlocking'),
-    ('wrapped emplaced vectorCase lateCall', 'thread operation under lock'),
-    ('pass forwarded', 'indirect call under lock'),
-]:
-    for name in names.split():
-        row = rows['Counter::' + name]
-        assert row.startswith('no ') and reason in row, (name, row)
-
-rows = compare('tests/lock_regions/bindings.cpp')
-for name in 'erasedCopy directAlias unchanged outside'.split():
-    row = rows['Bindings::' + name]
-    assert row.startswith('yes '), (name, row)
-for names, reason in [
-    ('aliasCapture chain initCapture caughtInit erasedCapture erasedAlias erasedAssign',
-     'borrows from the receiver after unlocking'),
-    ('invoke viaRef delegated', 'indirect call under lock'),
-]:
-    for name in names.split():
-        row = rows['Bindings::' + name]
-        assert row.startswith('no ') and reason in row, (name, row)
-
-rows = compare('tests/lock_regions/invocation.cpp')
+invocations = check('invocation', 'Invocation', '', 'invoke wrapped algorithm both harmless outside')
 for name in 'invoke wrapped algorithm both'.split():
-    row = rows['Invocation::' + name]
-    assert row.startswith('no ') and 'thread operation under lock' in row, (name, row)
+    assert 'thread operation under lock' in invocations[name], invocations[name]
+# Passing a local closure to invoke still falls outside Stone's lambda rules.
 for name in 'harmless outside'.split():
-    row = rows['Invocation::' + name]
-    assert row.startswith('yes '), (name, row)
+    assert 'can only be called' in invocations[name], invocations[name]
+
+exits = check('exits', 'Exits', 'reacquire before', 'unlocked')
+assert 'unlocked field access' in exits['unlocked']
+
+inputs = check('inputs', 'Box',
+               'ref mut read increment span spanConst viewRef spanRef ptr vec',
+               'viewOut helperOut escaped late lateMutable unlocked')
+for name in 'viewOut helperOut'.split():
+    assert 'potential output loan' in inputs[name], inputs[name]
+for name in 'late lateMutable'.split():
+    assert 'borrows from the receiver after unlocking' in inputs[name], inputs[name]
+assert 'only values leave the lock' in inputs['escaped']
+assert 'without the receiver' in inputs['unlocked']
+
+copies = check('inputs', 'ViewCopies',
+               'copyView copyString readView readString copyRef',
+               'rebindAlias rebindAfterCopy')
+for name in 'rebindAlias rebindAfterCopy'.split():
+    assert 'potential output loan' in copies[name], copies[name]
+
+uses = check('inputs', 'ViewUses',
+             'refBraces stringBraces forward forwardRef copyAssign',
+             'escape escapeCopy alias')
+for name in 'escape escapeCopy alias'.split():
+    assert 'potential output loan' in uses[name], uses[name]

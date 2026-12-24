@@ -1,9 +1,7 @@
 #include "LockRegions.hpp"
 #include "TypeRules.hpp"
 #include "Checker.hpp"
-#include "LoanChecker.hpp"
-
-#include <llvm/Support/raw_ostream.h>
+#include <clang/AST/ParentMapContext.h>
 
 namespace pork {
 namespace {
@@ -13,12 +11,29 @@ using namespace localcheck;
 // A conditional Stone verdict for a callback does not establish that
 // the callback is lock-free. Preserve indirect calls in ordinary helpers
 // even when their targets have no entry in the ordinary call graph.
-class IndirectCalls : public DynamicRecursiveASTVisitor {
+bool unknownTarget(const FunctionDecl& f) {
+  const auto* m = dyn_cast<CXXMethodDecl>(&f);
+  return m && ((m->isVirtual() && !m->hasAttr<FinalAttr>() && !m->getParent()->hasAttr<FinalAttr>()) ||
+               m->getParent()->getQualifiedNameAsString() == "std::function");
+}
+
+class HelperEffects : public DynamicRecursiveASTVisitor {
  public:
-  explicit IndirectCalls(const SourceManager& sm) : scan_(sm) {}
+  explicit HelperEffects(const SourceManager& sm) : scan_(sm) {}
+  LockHazard effect = LockHazard::indirect;
+  bool VisitCXXConstructExpr(CXXConstructExpr* ctor) override {
+    if (!waitsForThread(*ctor)) return true;
+    effect = LockHazard::thread;
+    return false;
+  }
   bool VisitCallExpr(CallExpr* call) override {
+    if (waitsForThread(*call)) {
+      effect = LockHazard::thread;
+      return false;
+    }
     const auto* f = call->getDirectCallee();
     if (!f) return isa<CXXPseudoDestructorExpr>(call->getCallee()->IgnoreParenImpCasts());
+    if (unknownTarget(*f)) return false;
     scan_.from(*f);
     return !scan_.hasIndirectCall();
   }
@@ -29,10 +44,70 @@ class IndirectCalls : public DynamicRecursiveASTVisitor {
 
 // A guard has exactly one lexical owner. Returning or unwinding past its
 // block destroys it. A private helper borrows its caller's lock on both exits.
+struct LockRegion {
+  std::string failure;
+  LockHazard failureWhenHeld = LockHazard::none;
+  bool requiresLock = false, acquires = false;
+  std::set<std::string> heldCalls;
+};
+
+// A writable reference to a view may rebind the caller's view. Admit
+// observations of the view, but reject assignments and unknown uses.
+bool observesView(const DeclRefExpr& use, ASTContext& ctx) {
+  const Expr* current = &use;
+  for (;;) {
+    auto parents = ctx.getParents(*current);
+    // Clang can report both the initializer list and its argument's
+    // implicit conversion as parents. Follow the actual conversion.
+    if (parents.empty()) return false;
+    const auto* parent = parents[0].get<Expr>();
+    if (parents.size() == 2) {
+      const auto* other = parents[1].get<Expr>();
+      if (isa_and_nonnull<InitListExpr>(parent)) std::swap(parent, other);
+      const auto* list = dyn_cast_or_null<InitListExpr>(other);
+      if (!list || list->getNumInits() != 1 || list->getInit(0) != parent) return false;
+    } else if (parents.size() != 1) return false;
+    if (!parent) return false;
+    // Clang qualifies the source view as const when binding a const
+    // reference, including the input of a copy constructor or assignment.
+    // Check the binding itself, independently of the enclosing syntax.
+    if (const auto* cast = dyn_cast<ImplicitCastExpr>(parent))
+      return cast->getCastKind() == CK_NoOp && cast->isLValue() &&
+             cast->getType().isConstQualified() &&
+             ctx.hasSameUnqualifiedType(cast->getType(), use.getType());
+    if (const auto* member = dyn_cast<MemberExpr>(parent)) {
+      const auto* method = dyn_cast<CXXMethodDecl>(member->getMemberDecl());
+      return method && method->isConst() && member->getBase() == current;
+    }
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(parent)) {
+      const auto* method = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
+      return method && method->isConst() && op->getNumArgs() && op->getArg(0) == current;
+    }
+    if (!isa<ParenExpr>(parent)) return false;
+    current = parent;
+  }
+}
+
+bool inputUse(const DeclRefExpr& use, QualType type, ASTContext& ctx) {
+  const auto value = type.getNonReferenceType();
+  // A scalar element cannot hold a loan. Do not extend this to a
+  // pointer to a pointer or a record containing mutable loan fields.
+  if (value->isPointerType())
+    return !type->isReferenceType() && value->getPointeeType()->isArithmeticType();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(value->getAsCXXRecordDecl());
+  if (!spec) return false;
+  const auto name = view_detail::viewName(*spec);
+  if (name != "std::span" && name != "std::basic_string_view") return false;
+  const auto element = spec->getTemplateArgs()[0].getAsType();
+  if (!element.isConstQualified() && !element->isArithmeticType()) return false;
+  return !type->isReferenceType() || value.isConstQualified() || observesView(use, ctx);
+}
+
 class RegionWalk : public DynamicRecursiveASTVisitor {
  public:
   RegionWalk(const CXXMethodDecl& method, const FieldDecl& mutex, TypeRules& types, LockRegion& result)
       : method_(method), mutex_(mutex), types_(types), result_(result) {
+    exclusive_ = isa<CXXConstructorDecl, CXXDestructorDecl>(method);
     ShouldVisitImplicitCode = true;
     ShouldVisitLambdaBody = true;
   }
@@ -40,11 +115,11 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
   bool dataTraverseStmtPre(Stmt* s) override {
     if (const auto* block = dyn_cast<CompoundStmt>(s)) {
       for (const auto* child : block->body())
-        if (const auto* guard = regionGuard(child, mutex_, true))
+        if (const auto* guard = regionGuard(child, mutex_))
           guards_[child] = {guard, block};
     }
     if (auto it = guards_.find(s); it != guards_.end()) {
-      if (held()) return fail("nested acquisition");
+      if (exclusive_ || held()) return fail("nested acquisition");
       const auto* v = it->second.first;
       if (!v->hasLocalStorage()) return fail("nonlocal guard");
       result_.acquires = true;
@@ -70,7 +145,7 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
       // VisitVarDecl precedes the initializer. Report a thread start
       // before any indirect library calls made during its destruction.
       if (const auto* init = v->getInit(); init && waitsForThread(*init->IgnoreImplicit()))
-        if (!hazard("thread operation under lock")) return false;
+        if (!hazard(LockHazard::thread)) return false;
       // A local declared after the guard is destroyed before it, on
       // both return and unwind. Earlier locals outlive the guard.
       const auto type = method_.getASTContext().getBaseElementType(v->getType());
@@ -94,12 +169,8 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
       const auto type = v->getType();
       if (isa<ParmVarDecl>(v)) {
         const auto value = type.getNonReferenceType();
-        // Top-level const cannot protect an indirect store or a mutable
-        // field. A read-only view may be passed by value or const reference.
-        const auto* rd = value->getAsCXXRecordDecl();
-        const bool inputView = (!type->isReferenceType() || value.isConstQualified()) &&
-            (constSpanSpec(value) || (rd && view_detail::viewName(*rd) == "std::basic_string_view"));
-        if (!inputView && borrowed(value) && !value->isFunctionPointerType())
+        if (borrowed(value) && !value->isFunctionPointerType() &&
+            !inputUse(*e, type, method_.getASTContext()))
           return fail("potential output loan");
       } else if (borrowed(type)) {
         return fail("outer loan in locked region");
@@ -113,11 +184,13 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     const auto* f = dyn_cast<FieldDecl>(e->getMemberDecl());
     if (!f || f->getParent()->getCanonicalDecl() != mutex_.getParent()->getCanonicalDecl()) return true;
     if (f == &mutex_) return fail("uncontrolled mutex use");
-    if (!isa<CXXThisExpr>(e->getBase()->IgnoreParenImpCasts())) return fail("foreign receiver");
-    return held() || fail("unlocked field access");
+    if (!isa<CXXThisExpr>(e->getBase()->IgnoreParenImpCasts()))
+      return fail("reaches field '" + f->getNameAsString() + "' of another " +
+        method_.getParent()->getNameAsString() + ", whose lock it does not hold");
+    return exclusive_ || held() || fail("unlocked field access");
   }
   bool VisitCXXThisExpr(CXXThisExpr* e) override {
-    return receivers_.contains(e) || fail("untracked this alias");
+    return exclusive_ || receivers_.contains(e) || fail("untracked this alias");
   }
   bool VisitCXXThrowExpr(CXXThrowExpr* e) override {
     if (held() && e->getSubExpr() && borrowed(e->getSubExpr()->getType()))
@@ -126,24 +199,22 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
   }
   bool VisitLambdaExpr(LambdaExpr* e) override {
     for (const auto& capture : e->captures())
-      if (capture.capturesThis()) return fail("lambda captures this");
+      if (capture.capturesThis()) return fail("lambda captures this, which could leave the lock");
     return true;
   }
   bool VisitCallExpr(CallExpr* c) override {
     const auto* f = c->getDirectCallee();
-    if (!f) return hazard("indirect call under lock");
+    if (!f) return hazard(LockHazard::indirect);
     const auto* m = dyn_cast<CXXMethodDecl>(f);
     if (m && !m->isStatic() && m->getParent()->getCanonicalDecl() == method_.getParent()->getCanonicalDecl() &&
         m->getAccess() == AS_private) {
       const auto* call = dyn_cast<CXXMemberCallExpr>(c);
-      if (!held() || !call || !call->getImplicitObjectArgument() ||
+      if ((!held() && !exclusive_) || !call || !call->getImplicitObjectArgument() ||
           !isa<CXXThisExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts()))
-        return fail("private helper requires this lock");
+        return fail("calls private helper '" + m->getNameAsString() + "' without the receiver's lock");
     }
-    if (waitsForThread(*c) && !hazard("thread operation under lock")) return false;
-    if (m && ((m->isVirtual() && !m->hasAttr<FinalAttr>() && !m->getParent()->hasAttr<FinalAttr>()) ||
-              m->getParent()->getQualifiedNameAsString() == "std::function"))
-      return hazard("indirect call under lock");
+    if (waitsForThread(*c) && !hazard(LockHazard::thread)) return false;
+    if (unknownTarget(*f)) return hazard(LockHazard::indirect);
     // A local closure need not have its own entry in the ordinary call
     // graph. Check its body in the lock state at the call site as well.
     if (m && m->getParent()->isLambda() && m->getOverloadedOperator() == OO_Call)
@@ -152,36 +223,29 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     return true;
   }
   bool VisitCXXConstructExpr(CXXConstructExpr* c) override {
-    if (waitsForThread(*c) && !hazard("thread operation under lock")) return false;
+    if (waitsForThread(*c) && !hazard(LockHazard::thread)) return false;
     record(*c->getConstructor());
     return true;
   }
-  Reason checkLoans(const LoanOptions& options) const {
-    if (locks_.empty()) return std::nullopt;
-    LoanContext::Impl context{options.summaries, {}, {}};
-    context.imports = options.imports;
-    context.localOwners = options.localOwners;
-    context.regionGuards = &locks_;
-    return context.run(method_);
-  }
+  const GuardMap& guards() const { return locks_; }
   bool borrowed(QualType t) {
     return t->isReferenceType() || t->isPointerType() || types_.borrows(t);
   }
 
  private:
   bool held() const { return scope_ || result_.requiresLock; }
-  bool hazard(const char* reason) {
-    if (held()) return fail(reason);
-    if (result_.failureWhenHeld.empty()) result_.failureWhenHeld = reason;
+  bool hazard(LockHazard effect) {
+    if (held()) return fail(effect == LockHazard::thread ? "thread operation under lock" : "indirect call under lock");
+    if (result_.failureWhenHeld == LockHazard::none) result_.failureWhenHeld = effect;
     return true;
   }
-  bool fail(const char* reason) {
+  bool fail(const std::string& reason) {
     if (result_.failure.empty()) result_.failure = reason;
     return false;
   }
   bool invokeLambda(const CXXMethodDecl& op) {
     if (!op.hasBody() || !activeLambdas_.insert(&op).second)
-      return hazard("unknown lambda under lock");
+      return hazard(LockHazard::indirect);
     const bool ok = TraverseStmt(op.getBody());
     activeLambdas_.erase(&op);
     return ok;
@@ -189,18 +253,18 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
   void record(const FunctionDecl& f) {
     // STN-67/68: library wrappers may destroy user-defined elements.
     // Use separate scans so an earlier unlocked call cannot hide a locked one.
-    auto& calls = held() ? result_.heldCalls : result_.otherCalls;
     auto& scan = held() ? lockedCode_ : unlockedCode_;
     for (const auto* user : scan.from(f)) {
       const auto* op = dyn_cast<CXXMethodDecl>(user);
       if (op && op->getParent()->isLambda() && op->getOverloadedOperator() == OO_Call) {
         if (!invokeLambda(*op)) return;
-      } else {
-        calls.insert(usrOf(*user));
+      } else if (held()) {
+        result_.heldCalls.insert(usrOf(*user));
       }
     }
-    if (scan.hasIndirectCall()) hazard("indirect call under lock");
+    if (scan.hasIndirectCall()) hazard(LockHazard::indirect);
   }
+  bool exclusive_ = false;
   const CXXMethodDecl& method_;
   const FieldDecl& mutex_;
   TypeRules& types_;
@@ -216,73 +280,59 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
 };
 }  // namespace
 
-void inspectLocks(const FunctionDecl& fd, const TrustList& trust, const LoanOptions& options, LockRegions& regions) {
+GuardMap regionGuards(const FunctionDecl& fd) {
+  GuardMap guards;
   const auto* m = dyn_cast<CXXMethodDecl>(&fd);
-  if (!fd.hasBody()) return;
   const auto* mutex = m ? selfLockingMutexOf(*m->getParent()) : nullptr;
-  if (!mutex || isa<CXXConstructorDecl, CXXDestructorDecl>(m)) {
-    IndirectCalls calls(fd.getASTContext().getSourceManager());
-    if (!calls.TraverseStmt(fd.getBody()))
-      regions[usrOf(fd)].failureWhenHeld = "indirect call under lock";
-    return;
-  }
-  auto& r = regions[usrOf(fd)];
-  r.name = m->getQualifiedNameAsString();
-  r.requiresLock = !m->isStatic() && m->getAccess() == AS_private;
-  std::set<std::string> assumptions;
-  TypeRules types(fd.getASTContext(), trust, assumptions);
-  RegionWalk walk(*m, *mutex, types, r);
-  const auto t = m->getReturnType();
-  if (!t->isVoidType() && (walk.borrowed(t) || !types.isValueType(t)))
-    r.failure = "borrowed result";
-  else if (walk.TraverseStmt(m->getBody()) && r.failure.empty()) {
-    if (auto why = walk.checkLoans(options)) r.failure = "loans: " + *why;
-  }
+  if (!mutex) return guards;
+  auto visit = [&](auto&& recurse, const Stmt* s) -> void {
+    if (!s || isa<LambdaExpr>(s)) return;
+    if (const auto* block = dyn_cast<CompoundStmt>(s))
+      for (const auto* child : block->body())
+        if (const auto* v = regionGuard(child, *mutex)) guards.emplace(v, child);
+    for (const auto* child : s->children()) recurse(recurse, child);
+  };
+  visit(visit, fd.getBody());
+  return guards;
 }
 
-void reportLocks(const LockRegions& regions, const FactsMap& facts) {
-  for (const auto& [id, r] : regions) {
-    if (r.name.empty()) continue;  // auxiliary summary for an ordinary function
-    std::string failure = r.failure;
-    std::set<std::pair<std::string, bool>> seen;
-    auto visit = [&](auto&& recurse, const std::string& key, bool held) -> void {
-      if (!failure.empty() || !seen.emplace(key, held).second) return;
-      const auto region = regions.find(key);
-      if (held && region != regions.end() && !region->second.failureWhenHeld.empty()) {
-        failure = region->second.failureWhenHeld;
-        return;
-      }
-      if (region != regions.end() && !region->second.name.empty()) {
-        const auto& target = region->second;
-        if (held && target.acquires) failure = "nested acquisition";
-        else if (!held && target.requiresLock) failure = "missing caller lock";
-        else if (!target.failure.empty()) failure = "unproved method " + target.name;
-        for (const auto& call : target.heldCalls) recurse(recurse, call, true);
-        for (const auto& call : target.otherCalls) recurse(recurse, call, held);
-        return;
-      }
-      const auto it = facts.find(key);
-      if (it == facts.end()) {
-        if (held) failure = "unknown locked call";
-        return;
-      }
-      // A rejected body can have an incomplete ordinary call graph.
-      if (held && it->second.local) failure = "unproved locked call " + it->second.name;
-      if (held && !it->second.locks.empty()) failure = "nested acquisition";
-      for (const auto& [call, info] : it->second.callees) {
-        if (held && call.starts_with(kDispatchPrefix)) failure = "indirect call under lock";
-        if (held && (call.starts_with(kAsyncPrefix) || call.starts_with(kParallelPrefix)))
-          failure = "thread operation under lock";
-        if (info.inProject || facts.contains(call)) recurse(recurse, call, held);
-      }
-    };
-    visit(visit, id, r.requiresLock);
-    // With no manual release, both exits restore exactly the entry state.
-    const std::string exit = !failure.empty() ? "unknown" : r.requiresLock ? "held" : "free";
-    llvm::errs() << "lock-flow " << r.name << " proof=" << (failure.empty() ? "yes" : "no")
-                 << " entry=" << (r.requiresLock ? "held" : "free")
-                 << " normal=" << exit << " exceptional=" << exit
-                 << (failure.empty() ? "" : " reason=" + failure) << "\n";
+Reason inspectLocks(const FunctionDecl& fd, TypeRules& types, Checker& checker, FunctionFacts* facts) {
+  if (!fd.hasBody()) return std::nullopt;
+  const auto* m = dyn_cast<CXXMethodDecl>(&fd);
+  const auto* mutex = m ? selfLockingMutexOf(*m->getParent()) : nullptr;
+  if (!mutex) {
+    if (facts) {
+      HelperEffects calls(fd.getASTContext().getSourceManager());
+      if (!calls.TraverseStmt(fd.getBody())) facts->failureWhenHeld = calls.effect;
+    }
+    return std::nullopt;
   }
+  LockRegion r;
+  const bool special = isa<CXXConstructorDecl, CXXDestructorDecl>(m);
+  r.requiresLock = !special && !m->isStatic() && m->getAccess() == AS_private;
+  RegionWalk walk(*m, *mutex, types, r);
+  const auto t = m->getReturnType();
+  // Returning to a caller that still holds this lock does not end
+  // the loan. The caller checks its lifetime at guard destruction.
+  const bool internalRef = r.requiresLock && t->isLValueReferenceType();
+  if (!special && !m->isStatic() && !internalRef && !t->isVoidType() && (walk.borrowed(t) || !types.isValueType(t)))
+    return "returns " + types.typeName(t) + ": only values leave the lock (STN-238)";
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(m))
+    for (const auto* init : ctor->inits())
+      if (!walk.TraverseStmt(init->getInit())) break;
+  if (r.failure.empty()) walk.TraverseStmt(m->getBody());
+  if (!r.failure.empty()) return r.failure + " (STN-238)";
+  for (const auto& [guard, stmt] : walk.guards()) {
+    checker.allowSelfLock(guard);
+    const auto* spec = cast<ClassTemplateSpecializationDecl>(guard->getType().getCanonicalType()->getAsCXXRecordDecl());
+    types.assume(spec->getSpecializedTemplate()->getQualifiedNameAsString());
+  }
+  if (facts) {
+    facts->requiresLock = r.requiresLock;
+    if (r.acquires || r.requiresLock) facts->locks = m->getParent()->getQualifiedNameAsString();
+    facts->heldCalls = std::move(r.heldCalls);
+    facts->failureWhenHeld = r.failureWhenHeld;
+  }
+  return std::nullopt;
 }
 }  // namespace pork

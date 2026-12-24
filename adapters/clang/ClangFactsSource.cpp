@@ -1,5 +1,4 @@
 #include "Alignment.hpp"
-#include <cstdlib>
 #include "ReservedNames.hpp"
 #include "FloatingMode.hpp"
 #include "TargetModel.hpp"
@@ -929,11 +928,6 @@ std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const Sour
   return calls.out;
 }
 
-static const bool compareLocks = [] {
-  const char* mode = std::getenv("PORK_TEST_LOCK_FLOW");
-  return mode && std::string_view(mode) == "compare";
-}();
-
 class Visitor : public DynamicRecursiveASTVisitor {
  public:
   Visitor(UnitNotes& notes, ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
@@ -1075,8 +1069,6 @@ class Visitor : public DynamicRecursiveASTVisitor {
     PresumedLoc p = sm.getPresumedLoc(loc);
     FunctionFacts f;
     f.usr = usr;
-    if (compareLocks && !hasAnnotation(*fd, "pork::trusted"))
-      inspectLocks(*fd, trust_, loans_, notes_.lockRegions);
     f.definitionHash = bodyHash;
     if (trust_.writingReceipt && fd->isExternallyVisible())
       if (auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(fd->getLocation()))))
@@ -2174,11 +2166,6 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
     }
-  }
-  if (compareLocks) {
-    LockRegions regions;
-    for (auto& unit : namesPerFile) regions.merge(unit.lockRegions);
-    reportLocks(regions, facts);
   }
   return facts;
 }

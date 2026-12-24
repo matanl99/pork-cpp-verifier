@@ -5646,25 +5646,35 @@ object type (STN-50) whose mutex is no part of its value, and the object
 behind a std::shared_ptr<T> of a self-locking T (STN-88) may be written and
 handed to other threads; it is no shared place (STN-236, STN-237), as its
 member functions lock. In a member function of a self-locking class C:
-(a) a member function that is not private, other than a constructor, the
-    destructor and a static member function, shall start with
-    `std::scoped_lock lock(m_);` or `std::lock_guard<std::mutex> lock(m_);`
-    on the mutex of *this, held to the end of the body (`member function of
-    the self-locking class NoLock does not take its lock first`). The lock
-    is an assumption (`assuming std::scoped_lock`);
-(b) such a function returns void or a value type that borrows nothing: no
-    reference, pointer, iterator or view leaves the lock (`returns const
-    std::string &: only values leave the lock`);
-(c) the mutex is used only by that lock (`uses the mutex 'm_' of the
-    self-locking class Manual other than to lock it in its first
-    statement`), and the fields only of *this (`reaches field 'n_' of
-    another Other, whose lock it does not hold`); no lambda captures this;
-    a private instance helper may be called only on this. A static method
-    has no such receiver and must use the public locking interface;
-(d) while it holds the lock it calls no code it does not see (a call through
-    a pointer, a std::function, a virtual function), and starts or waits
-    for no other thread (std::async, std::jthread, a future's get() or
-    wait()).
+(a) a public instance method enters unlocked. A private instance helper
+    requires the lock of *this on entry and cannot acquire it again.
+    A local std::scoped_lock, std::lock_guard or std::unique_lock
+    constructed directly from the mutex of *this in a block holds the
+    lock until block exit, including return and unwinding. The guard
+    is an assumption (`assuming std::scoped_lock`). No explicit use of
+    the guard or other access to the mutex is permitted.
+(b) instance methods return void or a value type that borrows nothing.
+    A private helper may also return an lvalue reference within its
+    caller's protected region. The caller must end any loan of protected
+    state before unlocking. A reference to a view may be inspected
+    without rebinding the caller's view. A use that takes the view
+    as a const reference of the same type observes its binding. This
+    includes copying from it by construction or assignment and passing
+    it to a helper by value or const reference.
+    Only independent values can cross the end of the protected region.
+    No pointer, reference, view or iterator into the state may escape,
+    including through an output parameter or an exception.
+(c) every data field access requires the lock of *this, except during
+    construction and destruction of *this. Access to another receiver's
+    fields and lambdas capturing this are excluded. Private instance
+    helpers may be called only on *this with the lock held or during
+    construction and destruction of *this. Static methods have no such
+    receiver and must use the public locking interface.
+(d) while the lock is held, no call may reach an unknown target (a
+    function pointer, std::function or unresolved virtual call), start
+    another thread, or wait for one. This includes implicit destruction,
+    library callbacks and calls through private helpers. After a guard
+    is destroyed a subsequent call may acquire a new lock.
 Deadlock, step 1: while a function holds the lock of a self-locking class,
 nothing it calls, transitively through the program's functions, takes a
 lock of a self-locking class or starts and waits for a thread (`calls
@@ -5675,27 +5685,6 @@ ever`). A second lock of the same mutex is undefined behavior
 lock of Twice again, while holding it`). Without nested locks no two threads
 wait for each other through these locks. Two locks at once (a lock order,
 std::scoped_lock over two mutexes) are not supported yet.
-
-Comparison only, proposed replacement for (a) and (c)
-The production rule above remains in force during review. Under the
-candidate rule a public method enters unlocked. A private instance
-helper requires the lock of the same receiver on entry and cannot
-acquire it again. Normal return and exceptional exit both restore the
-entry state. Constructors, destructors and static methods keep their
-existing rules.
-
-A local scoped_lock, lock_guard or unique_lock constructed directly
-from the mutex of *this acquires that lock until the end of its block.
-No explicit use of the guard or other access to the mutex is permitted.
-Every access to a data field requires the receiver's lock. Access to
-another receiver's fields and lambdas capturing this remain excluded.
-Only independent values can cross the end of the protected region.
-No pointer, reference, view or iterator into the state may escape,
-including through an output parameter or an exception.
-
-The restrictions in (d) and the transitive rule on nested acquisition
-apply to calls made within a protected region, including private
-helpers. A call after destruction of the guard may acquire a new lock.
 
 STN-239  What a parameter holds, by type  [allows]
 What a reference parameter or `*this` holds in its loan fields (STN-93: the

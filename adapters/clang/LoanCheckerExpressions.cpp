@@ -482,7 +482,7 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
       collectInit(i, out, s);
       // A reference to a view observes subsequent assignments to the
       // view object. Keep that identity even across callable erasure.
-      if (ctx_.regionGuards && capture.getCaptureKind() == LCK_ByRef &&
+      if (!guards_.empty() && capture.getCaptureKind() == LCK_ByRef &&
           i->isGLValue() && types_.loanBearing(i->getType())) {
         auto refs = places(i, s);
         out.insert(out.end(), refs.begin(), refs.end());

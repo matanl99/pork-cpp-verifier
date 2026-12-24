@@ -282,9 +282,8 @@ class Checker {
   // STN-170: en egen inserterare returnerar sin ström (`return out << x;`).
   void allowStreamReturn(const ParmVarDecl* stream) { streamReturn_ = stream; }
   void allowThisReturn() { thisReturn_ = true; }
-  // STN-238: the lock of a self-locking class's member function (its first
-  // statement), checked by selfLockingProblem.
-  void allowSelfLock(const VarDecl* v) { selfLock_ = v; }
+  // STN-238: guard initializers are checked by the region walk.
+  void allowSelfLock(const VarDecl* v) { selfLocks_.insert(v); }
   void allowMemberRef() { memberRef_ = true; }
 
   // STN-187: the one declaration in main that copies the command line.
@@ -1074,7 +1073,7 @@ class Checker {
 
   // se allowStreamReturn
   const FunctionDecl* analysed_ = nullptr;
-  const VarDecl* selfLock_ = nullptr;  // STN-238
+  std::set<const VarDecl*> selfLocks_;  // STN-238
 
           // allowUnassigned
   std::set<const VarDecl*> maybeUnassigned_;

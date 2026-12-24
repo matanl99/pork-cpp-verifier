@@ -364,3 +364,31 @@ TEST(Classify, AsyncWhileTheProgramChangesTheLocaleIsNotStone) {
   EXPECT_NE(v.at("usr:a").reason.find("changes the locale with std::setlocale"), std::string::npos);
   EXPECT_EQ(run({startsTask("b", "work"), fn("work")}).at("usr:b").kind, Verdict::Kind::stone);
 }
+
+TEST(Classify, LockOnlyCoversCallsInsideGuard) {
+  auto caller = fn("caller", {"callee"});
+  caller.locks = "Counter";
+  auto callee = fn("callee");
+  callee.locks = "Counter";
+  EXPECT_EQ(run({caller, callee}).at("usr:caller"), Verdict::stone());
+  caller.heldCalls.insert(callee.usr);
+  EXPECT_EQ(run({caller, callee}).at("usr:caller").kind, Verdict::Kind::notStone);
+  callee.requiresLock = true;
+  EXPECT_EQ(run({caller, callee}).at("usr:caller"), Verdict::stone());
+}
+
+TEST(Classify, LockFollowsHelperEffectsAcrossCalls) {
+  auto caller = fn("caller", {"helper"});
+  caller.locks = "Counter";
+  auto helper = fn("helper", {"leaf"});
+  auto leaf = fn("leaf");
+  for (auto hazard : {pork::LockHazard::thread, pork::LockHazard::indirect}) {
+    leaf.failureWhenHeld = hazard;
+    caller.heldCalls.clear();
+    EXPECT_EQ(run({caller, helper, leaf}).at("usr:caller"), Verdict::stone());
+    caller.heldCalls.insert(helper.usr);
+    auto verdicts = run({caller, helper, leaf});
+    EXPECT_EQ(verdicts.at("usr:caller").kind, Verdict::Kind::notStone);
+    EXPECT_EQ(verdicts.at("usr:helper"), Verdict::stone());
+  }
+}

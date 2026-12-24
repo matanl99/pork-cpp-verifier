@@ -457,6 +457,7 @@ Reason sharedSentProblem(const FactsMap& facts, const FunctionFacts& f) {
 // STN-238: the lock of a self-locking class that a function takes, itself or
 // through what it calls (a function of the program, transitively), first
 // found; empty when none. memo: "" none, "?" in progress.
+constexpr std::string_view kUnknownLock = "\x01unknown";
 constexpr std::string_view kThreadLock = "\x01thread";
 std::string takesLock(const FactsMap& facts, const Implementations& impl, const std::string& usr,
                       std::map<std::string, std::string>& memo, std::string& via) {
@@ -475,7 +476,12 @@ std::string takesLock(const FactsMap& facts, const Implementations& impl, const 
   if (auto it = memo.find(usr); it != memo.end()) return it->second == "?" ? std::string() : it->second;
   auto f = facts.find(usr);
   if (f == facts.end()) return {};
-  if (!f->second.locks.empty()) {
+  if (f->second.failureWhenHeld != LockHazard::none) {
+    via = f->second.name;
+    return memo[usr] = f->second.failureWhenHeld == LockHazard::thread
+                         ? std::string(kThreadLock) : std::string(kUnknownLock);
+  }
+  if (!f->second.locks.empty() && !f->second.requiresLock) {
     via = f->second.name;
     return memo[usr] = f->second.locks;
   }
@@ -503,11 +509,13 @@ std::string takesLock(const FactsMap& facts, const Implementations& impl, const 
 Reason nestedLockProblem(const FactsMap& facts, const Implementations& impl, const FunctionFacts& f) {
   if (f.locks.empty()) return std::nullopt;
   std::map<std::string, std::string> memo;
-  for (const auto& [callee, c] : f.callees) {
-    if (callee.starts_with(kAsyncPrefix) || callee.starts_with(kParallelPrefix)) continue;
+  for (const auto& callee : f.heldCalls) {
+    if (!facts.contains(callee)) return "unknown locked call (STN-238)";
     std::string via;
     std::string l = takesLock(facts, impl, callee, memo, via);
     if (l.empty()) continue;
+    if (l == kUnknownLock)
+      return "calls '" + via + "' with an indirect call under lock (STN-238)";
     if (l == kThreadLock)
       return "calls '" + via + "', which starts and waits for another thread, while holding the lock of " + f.locks +
              ": that thread may wait for the lock (STN-238)";

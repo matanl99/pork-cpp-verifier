@@ -1,5 +1,6 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
 #include "LoanChecker.hpp"
+#include "LockRegions.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 
@@ -13,6 +14,7 @@ namespace pork::loancheck {
 
 Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
   types_.owningFields().allowReset = ownership_.reset();
+  guards_ = regionGuards(fd_);
   fieldLiveness(cfg);
   std::function<bool(const Stmt*)> refLambda = [&](const Stmt* st) {
     if (st == nullptr) return false;

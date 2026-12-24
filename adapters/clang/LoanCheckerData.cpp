@@ -11,10 +11,6 @@
 
 using namespace clang;
 
-namespace pork::localcheck {
-const clang::VarDecl* selfLockGuardOf(const clang::FunctionDecl& fd);  // STN-238, LocalCheck.cpp
-}
-
 namespace pork::loancheck {
 
 static bool optionalOwner(QualType t) {
@@ -1657,11 +1653,7 @@ bool LoanChecker::selfLockPart(const Stmt* st) {
   if (selfLock_.empty()) {
     selfLock_.insert(nullptr);  // computed
     std::vector<const Stmt*> todo;
-    if (ctx_.regionGuards)
-      for (const auto& [guard, stmt] : *ctx_.regionGuards)
-        if (guard->getDeclContext() == &fd_) todo.push_back(stmt);
-    if (todo.empty() && localcheck::selfLockGuardOf(fd_))
-      todo.push_back(cast<CompoundStmt>(fd_.getBody())->body_front());
+    for (const auto& [guard, stmt] : guards_) todo.push_back(stmt);
     if (!todo.empty()) {
       while (!todo.empty()) {
         const Stmt* t = todo.back();
@@ -1716,7 +1708,7 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
                   const State& s) {
   // The protected state stops being available at guard destruction.
   // leaveTry calls this same check for loans live in a handler.
-  if (ctx_.regionGuards && ctx_.regionGuards->contains(&vd)) {
+  if (guards_.contains(&vd)) {
     auto fromReceiver = [&](int id) { return loans_[id].place.root.kind == Root::self; };
     for (const auto& [id, target] : s.heldOutside)
       if (fromReceiver(id)) fail(nullptr, "receiver loan stored outside the lock");

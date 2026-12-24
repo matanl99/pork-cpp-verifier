@@ -1,5 +1,5 @@
-// STN-238: a self-locking class takes its own std::mutex in every member
-// function that is not private, and lets only values leave the lock. It may
+// STN-238: a self-locking class protects field access with its own
+// std::mutex, and lets only values leave the lock. It may
 // be written through a std::shared_ptr from several threads. While one holds
 // its lock, nothing it calls takes a lock (deadlock, step 1).
 // std-trust: builtin
@@ -78,7 +78,7 @@ class Counter {
     return twice();
   }
   // rules: STN-238
-  // expect: not-stone: member function of the self-locking class Counter does not take its lock first
+  // expect: not-stone: unlocked field access (STN-238)
   int peek() const { return n_; }
   // rules: STN-238
   // expect: not-stone: calls 'Counter::doubled', which takes the lock of Counter again, while holding it
@@ -93,7 +93,7 @@ class Counter {
     return n_ + o.n_;
   }
   // rules: STN-238
-  // expect: not-stone: uses the mutex 'm_' of the self-locking class Counter other than to lock it
+  // expect: not-stone: uncontrolled mutex use (STN-238)
   void reset() {
     std::scoped_lock lock(m_);
     n_ = 0;
@@ -117,7 +117,7 @@ class Names {
     return first_;
   }
   // rules: STN-238
-  // expect: not-stone: calls code it does not see while holding the lock of Names
+  // expect: not-stone: indirect call under lock (STN-238)
   void visit(const std::function<void(const std::string&)>& f) const {
     std::scoped_lock lock(m_);
     f(first_);
@@ -149,7 +149,7 @@ int wait_for_answer() {
 class Waiter {
  public:
   // rules: STN-238, STN-190
-  // expect: not-stone: starts or waits for another thread while holding the lock of Waiter
+  // expect: not-stone: thread operation under lock (STN-238)
   int direct() {
     std::scoped_lock lock(m_);
     auto f = std::async(answer);

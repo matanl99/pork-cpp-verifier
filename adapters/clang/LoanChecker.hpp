@@ -82,9 +82,6 @@ struct LoanContext::Impl {
   std::optional<std::map<std::string, const FieldDecl*>> fieldsByUsr{};
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
-  // Only a separate comparison run supplies guard lifetimes. Keep its
-  // loan summaries isolated from production verdicts and receipts.
-  const std::map<const VarDecl*, const Stmt*>* regionGuards = nullptr;
   bool localOwners = false;
   std::map<const FunctionDecl*, OwnershipFacts> owners{};
   const OwnershipFacts& ownership(const FunctionDecl& fd) {
@@ -173,8 +170,8 @@ class LoanChecker {
   Reason run(const CFG& cfg, AnalysisDeclContext& ac);
 
  private:
-  // STN-238: the statements of a self-locking class's lock (its first
-  // statement): the rules check it, the loan model does not follow it.
+  // STN-238: guard declarations and the ends of their protected regions.
+  std::map<const VarDecl*, const Stmt*> guards_;
   std::set<const Stmt*> selfLock_;
   bool selfLockPart(const Stmt* st);
   // STN-239: the types of what an object of type t holds in its loan fields

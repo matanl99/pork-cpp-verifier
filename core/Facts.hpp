@@ -382,6 +382,8 @@ struct Warning {
   auto operator<=>(const Warning&) const = default;
 };
 
+enum class LockHazard { none, thread, indirect };
+
 // Det som samlas in per funktionsdefinition, oberoende av andra funktioner.
 // Om funktionen är Stone avgörs först när alla översättningsenheter är lästa
 // (se Classify.hpp), eftersom det beror på vad den anropar.
@@ -509,9 +511,12 @@ struct FunctionFacts {
   // thread (Classify).
   std::set<std::string> sharedWrites;
   std::set<std::string> sharedSent;
-  // STN-238: the self-locking class whose lock the function holds through its
-  // body (empty: none). While it holds it, nothing it calls takes a lock.
+  // STN-238: only calls made inside a guard inherit its lock. An
+  // ordinary helper may also be entered while its caller holds a lock.
   std::string locks;
+  std::set<std::string> heldCalls;
+  bool requiresLock = false;
+  LockHazard failureWhenHeld = LockHazard::none;
   std::vector<CallableFlow> callableFlows;
   std::vector<BorrowedCallable> borrowedCallables;
   // Metod: klassens form (STN-55). fieldReach = typer som fälten (även

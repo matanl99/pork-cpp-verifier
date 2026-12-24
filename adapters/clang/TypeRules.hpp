@@ -50,10 +50,8 @@ std::optional<std::string> repeatedBase(const CXXRecordDecl& rd);
 
 bool sharedOwnership(const std::string& tmpl);
 bool sharedOwnerTemplate(const std::string& tmpl);
-// STN-238: the mutex of a self-locking class (nullptr: not one), and the
-// lock a member function of one takes in its first statement (nullptr: none).
+// STN-238: the mutex of a self-locking class, if any.
 const FieldDecl* selfLockingMutexOf(const CXXRecordDecl& decl);
-const VarDecl* selfLockGuardOf(const FunctionDecl& fd);
 std::string withoutTemplateArgs(const std::string& qn);
 std::string assumptionClass(const CXXRecordDecl& rd, const std::string& tmpl);
 
