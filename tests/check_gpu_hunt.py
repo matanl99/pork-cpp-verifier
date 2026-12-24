@@ -1,5 +1,6 @@
 """Opt-in OpenCL hardware checks. Run with a GPU build of pork and CBMC."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -10,7 +11,7 @@ root = Path(__file__).resolve().parent
 pork = Path(sys.argv[1]).resolve()
 
 
-def run(work, sample, gpu, cached=False, racers=None):
+def run(work, sample, gpu, cached=False, racers=None, why=False):
     mode = "hunt" if gpu else "off"
     cmd = [str(pork), "--silver", "--silver-eva=false", "--silver-prover=cbmc",
            "--silver-jobs=2", "--silver-gpu=" + mode, "--color=never",
@@ -24,7 +25,11 @@ def run(work, sample, gpu, cached=False, racers=None):
     cmd.extend([str(root / "data/gpu" / (sample + ".cpp")), "--", "-std=c++23",
                 "-I" + str(root.parent / "include")])
     start = time.monotonic()
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    env = dict(os.environ)
+    env.pop("PORK_GPU_WHY", None)
+    if why:
+        env["PORK_GPU_WHY"] = "1"
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, env=env)
     print(sample, mode, "race" if racers else "cached" if cached else "fresh", round(time.monotonic()-start, 3), "s")
     report = proc.stdout + proc.stderr
     if proc.returncode:
@@ -85,6 +90,14 @@ with tempfile.TemporaryDirectory() as tmp:
            "1 confirmed by CBMC, 1 candidates, 2 misses, 1 unsupported, 0 unavailable",
            "safe: silver", "rare: stone: not silver (error): postcondition",
            "unsupported: stone: not silver (error)", "signed_input: stone: not silver (error)")
+    # The reason for a program outside the search is written only when it is
+    # asked for, and it names the function.
+    if "pork-gpu-hunt:" in run(work / "quiet", "controls", True):
+        raise RuntimeError("A reason was written without PORK_GPU_WHY")
+    if sys.platform.startswith("linux"):
+        report = run(work / "why", "controls", True, why=True)
+        if not re.search(r"^pork-gpu-hunt: f_unsupported_\w+: unsupported: \S", report, re.M):
+            raise RuntimeError(f"Expected the reason for the unsupported program: {report}")
     if sys.platform.startswith("linux"):
         expect(run(work, "reuse", True),
                "reciprocal: stone: not silver (error): division by zero",
@@ -192,6 +205,17 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(run(work, "float_mixed", False), *mixed)
         expect(run(work, "float_mixed", True), *mixed,
                "6 confirmed by CBMC, 6 candidates, 1 misses, 0 unsupported, 0 unavailable")
+        # The bits of a floating-point value read as an integer and back
+        # (std::bit_cast, and memcpy in the contracts of std::signbit,
+        # std::copysign and std::pow), and an infinity as a value: carried
+        # along it is no finding, and a NaN that it makes is one.
+        bits = [name + ": stone: not silver (error): " for name in
+                ("double_bits", "float_bits", "from_bits", "sign", "magnitude", "inverse_square",
+                 "cell", "least", "least_float")]
+        bits += ["difference: stone: not silver (error): NaN on -", "carried: silver"]
+        expect(run(work, "float_bits", False), *bits)
+        expect(run(work, "float_bits", True), *bits,
+               "10 confirmed by CBMC, 10 candidates, 1 misses, 0 unsupported, 0 unavailable")
         # std::variant as a tagged union, and functions whose bodies are in
         # the contract file.
         variant = [name + ": stone: not silver (error): " for name in

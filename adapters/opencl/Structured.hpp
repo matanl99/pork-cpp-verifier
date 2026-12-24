@@ -4,7 +4,8 @@ namespace structured {
 enum Op : unsigned {
   Lit, Copy, Load, Store, Move, Zero, Jump, Unless, Stop, Check, Add, Sub,
   Mul, Div, Rem, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Xor, Cast, Neg, Not,
-  Finite, ToBool, Skip, Candidate, Shl, Shr, IntToFp, FpToInt
+  IsInf, ToBool, Skip, Candidate, Shl, Shr, IntToFp, FpToInt, IsNan,
+  FloatBits, BitsFloat
 };
 struct Instruction { unsigned op, d, x, y; };
 static_assert(sizeof(Instruction)==16);
@@ -20,7 +21,8 @@ string source(bool fp64) {
   OP(Lit) OP(Copy) OP(Load) OP(Store) OP(Move) OP(Zero) OP(Jump) OP(Unless)
   OP(Stop) OP(Check) OP(Add) OP(Sub) OP(Mul) OP(Div) OP(Rem) OP(Eq) OP(Ne)
   OP(Lt) OP(Le) OP(Gt) OP(Ge) OP(And) OP(Or) OP(Xor) OP(Cast) OP(Neg)
-  OP(Not) OP(Finite) OP(ToBool) OP(Skip) OP(Candidate) OP(Shl) OP(Shr) OP(IntToFp) OP(FpToInt)
+  OP(Not) OP(IsInf) OP(ToBool) OP(Skip) OP(Candidate) OP(Shl) OP(Shr) OP(IntToFp) OP(FpToInt)
+  OP(IsNan) OP(FloatBits) OP(BitsFloat)
 #undef OP
   s+="#define STEPS "+std::to_string(steps)+"u\n";
   return s+R"CLC(
@@ -79,24 +81,30 @@ __kernel void search(__global uint *out, __global const uint4 *program,
       }
       continue;
     }
+    // The object representation of a float, which its cell does not hold.
+    if(op==OP_FloatBits){r[d]=narrow((ulong)as_uint((float)as_double(a)),t);continue;}
+    if(op==OP_BitsFloat){r[d]=as_ulong((double)as_float((uint)a));continue;}
     if(t>=256){
       double u=as_double(a),w=as_double(b),z=0.;
       switch(op){
         // y carries the sign of the integer source.
-        case OP_IntToFp:z=y?(double)as_long(a):(double)a;break;
-        case OP_Cast:z=u;break;
+        case OP_IntToFp:z=y?(double)as_long(a):(double)a;u=w=0.;break;
+        case OP_Cast:z=u;w=0.;break;
         case OP_Add:z=u+w;break;case OP_Sub:z=u-w;break;
         case OP_Mul:z=u*w;break;case OP_Div:if(w==0.)goto found;z=u/w;break;
-        case OP_Neg:z=-u;break;
+        case OP_Neg:z=-u;w=0.;break;
         case OP_Eq:r[d]=u==w;continue;case OP_Ne:r[d]=u!=w;continue;
         case OP_Lt:r[d]=u<w;continue;case OP_Le:r[d]=u<=w;continue;
         case OP_Gt:r[d]=u>w;continue;case OP_Ge:r[d]=u>=w;continue;
         case OP_ToBool:r[d]=u!=0.;continue;
-        case OP_Finite:r[d]=!isfinite(u);continue;
+        case OP_IsInf:r[d]=isinf(u);continue;
+        case OP_IsNan:r[d]=isnan(u);continue;
         default:return;
       }
       if(t==257)z=(double)(float)z;
-      if(!isfinite(z))goto found;
+      // An overflow or a new NaN is a finding. An infinity or a NaN that
+      // an operand already was is a value that is carried along.
+      if(isnan(z)?!isnan(u)&&!isnan(w):isinf(z)&&isfinite(u)&&isfinite(w))goto found;
       r[d]=as_ulong(z);continue;
     }
 #endif
@@ -380,6 +388,40 @@ struct Builder {
     emit(Add,counter,counter,literal(1),64);
     return p;
   }
+  // memcpy of one whole object onto another of the same size: the same
+  // type, or a scalar read as another scalar, as when the bits of a
+  // floating-point value are read as an integer and back. A cell holds a
+  // value and no bytes, so nothing else is a copy the model can make.
+  unsigned copyObject(const CallExpr* c){
+    require(c->getNumArgs()==3);
+    auto object=[&](const Expr* a){
+      auto t=a->IgnoreParenCasts()->getType();
+      require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType());
+      return t->getPointeeType().getUnqualifiedType();
+    };
+    auto to=object(c->getArg(0)),from=object(c->getArg(1));
+    Expr::EvalResult bytes;
+    require(c->getArg(2)->EvaluateAsInt(bytes,ctx));
+    auto n=bytes.Val.getInt().getZExtValue();
+    require(n==uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n==uint64_t(ctx.getTypeSizeInChars(from).getQuantity()));
+    auto dest=expr(c->getArg(0)),src=expr(c->getArg(1));
+    if(ctx.hasSameType(to,from)){
+      if(aggregate(to))emit(Move,dest,src,width(to));
+      else emit(Store,dest,binary(Load,src));
+      return dest;
+    }
+    require(!aggregate(to)&&!aggregate(from)&&!to->isPointerType()&&!from->isPointerType());
+    unsigned kt=kind(to),kf=kind(from);
+    require(kt!=1&&kf!=1);
+    auto value=binary(Load,src);
+    if(kf==257){require(kt<256);value=binary(FloatBits,value,0,kt);}
+    else if(kt==257){require(kf<256);value=binary(BitsFloat,value,0,257);}
+    // A double's cell is its bits.
+    else if(kt<256)value=binary(Cast,value,0,kt);
+    else require(kf<256);
+    emit(Store,dest,value);
+    return dest;
+  }
   unsigned call(const CallExpr* c){
     auto* f=c->getDirectCallee();require(f);
     string name=f->getNameAsString();
@@ -394,8 +436,14 @@ struct Builder {
       return 0;
     }
     if(name=="free"&&!f->getDefinition()){for(auto* a:c->arguments())expr(a);return 0;}
-    if(name=="__CPROVER_isnand"||name=="__CPROVER_isinfd"||name=="__CPROVER_isnanf"||name=="__CPROVER_isinff")
-      return binary(Finite,expr(c->getArg(0)),0,256);
+    if(name=="__CPROVER_isnand"||name=="__CPROVER_isnanf")return binary(IsNan,expr(c->getArg(0)),0,256);
+    if(name=="__CPROVER_isinfd"||name=="__CPROVER_isinff")return binary(IsInf,expr(c->getArg(0)),0,256);
+    // The infinity as a value. A float cell holds it as the double.
+    if(name=="__builtin_inf"||name=="__builtin_inff"||name=="__builtin_huge_val"||name=="__builtin_huge_valf"){
+      require(!c->getNumArgs()&&kind(c->getType())>=256);
+      return literal(std::bit_cast<uint64_t>(std::numeric_limits<double>::infinity()));
+    }
+    if(name=="memcpy"&&!f->getDefinition())return copyObject(c);
     // So does a call through an interface, which the model leaves open
     // (pork_ic_...): its result is sampled and its arguments are untouched.
     if((name.starts_with("__VERIFIER_nondet_pork_")&&!harness)||name.starts_with("nondet_")||

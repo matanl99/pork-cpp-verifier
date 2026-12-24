@@ -23,6 +23,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   for the arguments with `PORK_PRE`. Of the result Silver knows that it is
   finite and on which side of 1 it is, not its value.
 
+- The OpenCL search (`--silver-gpu=hunt`) runs programs that read the bits
+  of a floating-point value (`std::bit_cast`, and the contracts of
+  `std::signbit`, `std::copysign` and `std::pow`) and programs with an
+  infinity as a value; they were `unsupported`. `PORK_GPU_WHY=1` now shows
+  the reason for an unsupported program when the helper runs under `pork`,
+  with the name of the function; the line never arrived.
+
 - `std::numeric_limits<T>::infinity()` for `float` and `double`, and the
   macros `INFINITY` and `HUGE_VAL`, are translated for Silver as the value.
   A function that started a search for the least value from infinity was

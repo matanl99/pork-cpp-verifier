@@ -411,7 +411,15 @@ constant number of scalars, as in the harness of a vector of
 free in the replay; other heap storage is outside it. A bit-field holds a value of its
 width: a store keeps the low bits, and its inputs come from that range. `float` runs as the `double` of the same
 value with every result rounded to `float`, and a conversion to an integer
-outside the target's range is a candidate. The replay replaces the initializer of each input with the sampled
+outside the target's range is a candidate. `memcpy` of one whole object
+onto another of the same size is a copy of the value: the same type, or a
+scalar read as another scalar, which is how `std::bit_cast` and the
+contracts of `std::signbit`, `std::copysign` and `std::pow` read the bits
+of a floating-point value. Any other `memcpy` is outside the subset. An
+infinity (`std::numeric_limits<T>::infinity()`, `INFINITY`, `HUGE_VAL`) is
+a value: an operation that carries it along is no candidate. An overflow
+from finite operands is one, and so is a NaN from operands that are not
+NaN. The replay replaces the initializer of each input with the sampled
 numbers and leaves the rest of the harness unchanged.
 
 On Linux, one helper handles all requests in a Pork invocation.
@@ -422,7 +430,11 @@ The summary counts these hits separately from Silver's proof cache. It
 also counts the programs `without a check`: the search could run them, but
 no input could make anything in them fail, as in a getter. `unsupported`
 is left for programs outside the subset. With `PORK_GPU_WHY=1` in the
-environment the helper writes the reason for each to standard error.
+environment the helper writes the reason for each to standard error, after
+the name of the program's function (`pork-gpu-hunt: f_area_1c2d3e4f:
+unsupported: a call of 'qsort', which has no body`). On Linux `pork`
+passes that on, with whatever the OpenCL driver writes there; without the
+variable the helper's standard error is dropped.
 Other platforms start a fresh helper per request.
 
 Each request has a five-second timeout. If the helper stalls, exits or

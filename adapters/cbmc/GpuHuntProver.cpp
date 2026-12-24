@@ -1,6 +1,7 @@
 #include "GpuHuntProver.hpp"
 #include "ProverProcess.hpp"
 #include <charconv>
+#include <cstdlib>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 
@@ -51,10 +52,13 @@ bool GpuHuntProver::startWorker() {
   bool init = posix_spawn_file_actions_init(&actions) == 0;
   char mode[] = "--serve";
   char* args[] = {helper_.data(), mode, nullptr};
+  // The helper's standard error is the driver's chatter, except when a
+  // person asked for the reason a program was outside the search.
+  const bool reasons = std::getenv("PORK_GPU_WHY") != nullptr;
   bool started = init && pair[1] > STDOUT_FILENO &&
                  !posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO) &&
                  !posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO) &&
-                 !posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) &&
+                 (reasons || !posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) &&
                  !posix_spawn(&pid_, args[0], &actions, nullptr, args, environ);
   if (init) posix_spawn_file_actions_destroy(&actions);
   close(pair[1]);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <source_location>
 #include <bit>
+#include <limits>
 #include <clang/AST/Expr.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/Support/VirtualFileSystem.h>
@@ -479,6 +480,15 @@ string plainProducts(llvm::StringRef program) {
   return text;
 }
 
+// The function a proof program is about, for the diagnostic line.
+string entryName(llvm::StringRef program) {
+  auto call = program.rfind("__entry(");
+  if (call == llvm::StringRef::npos) return "?";
+  auto start = call;
+  while (start > 0 && (llvm::isAlnum(program[start - 1]) || program[start - 1] == '_')) --start;
+  return program.slice(start, call).str();
+}
+
 string query(Device& device, llvm::StringRef program, bool& reused) try {
   why.clear();
   unsigned count = 0;
@@ -489,11 +499,11 @@ string query(Device& device, llvm::StringRef program, bool& reused) try {
   catch(const Unsupported&){why.clear();return device.structuredSearch(program,reused);}
   return device.search(code, count, reused);
 } catch (const Nothing&) {
-  if (std::getenv("PORK_GPU_WHY")) std::cerr << "pork-gpu-hunt: nothing to search: " << why << std::endl;
+  if (std::getenv("PORK_GPU_WHY")) std::cerr << "pork-gpu-hunt: " << entryName(program) << ": nothing to search: " << why << std::endl;
   return "nothing";
 } catch (const Unsupported&) {
   // The reply stays one fixed word. The reason is for a person.
-  if (std::getenv("PORK_GPU_WHY")) std::cerr << "pork-gpu-hunt: unsupported: " << why << std::endl;
+  if (std::getenv("PORK_GPU_WHY")) std::cerr << "pork-gpu-hunt: " << entryName(program) << ": unsupported: " << why << std::endl;
   return "unsupported";
 }
 } // namespace
