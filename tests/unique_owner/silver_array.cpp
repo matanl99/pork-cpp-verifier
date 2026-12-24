@@ -11,6 +11,17 @@ public:
   explicit Array(size_t n) : p(nullptr), len(n) { p = new int[len]{}; }
   Array(const Array&) = delete;
   Array& operator=(const Array&) = delete;
+  Array(Array&& o) noexcept : p(nullptr), len(0) {
+    len = std::exchange(o.len, 0);
+    p = std::exchange(o.p, nullptr);
+  }
+  Array& operator=(Array&& o) noexcept {
+    if (&o == this) return *this;
+    delete[] p;
+    len = std::exchange(o.len, 0);
+    p = std::exchange(o.p, nullptr);
+    return *this;
+  }
   ~Array() { if (p) delete[] p; }
   void resize(size_t n) {
     const size_t count = n;
@@ -76,3 +87,20 @@ int swapped() {
 }
 int swappedEnd() { Array a(2); Array b(1); a.swap(b); return a.at(1); }
 int selfSwap() { Array a(1); a.swap(a); return a.at(0); }
+
+int constructed() {
+  PORK_POST(int r, r == 9);
+  Array a(2);
+  a.at(1) = 9;
+  Array b(std::move(a));
+  return b.at(1);
+}
+int assigned() {
+  PORK_POST(int r, r == 7);
+  Array a(2);
+  a.at(1) = 7;
+  Array b(1);
+  b = std::move(a);
+  return b.at(1);
+}
+int assignedEnd() { Array a(1); Array b(2); b = std::move(a); return b.at(1); }

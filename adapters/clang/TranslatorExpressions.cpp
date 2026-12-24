@@ -488,13 +488,13 @@ Text Translator::unmarkedExpr(const Expr* e) {
         return "(" + selfPointer() + (b->getOpcode() == BO_EQ ? " == " : " != ") + source + ")";
       }
     }
-    // Preserve the validated self-move guard using the actual C addresses.
-    if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); b->getOpcode() == BO_NE &&
-        m && m->isMoveAssignmentOperator() && owning_detail::selfGuard(b, *m->getParamDecl(0)) &&
-        translatedAssignment(*m, owning_)) {
+    // A validated guard may skip a transfer or return early on self.
+    if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && b->isEqualityOp() &&
+        m->getNumParams() == 1 && owning_.sanctioned(b) &&
+        owning_detail::selfComparison(b, *m->getParamDecl(0), b->getOpcode())) {
       const auto* arg = isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS();
       TRY(source, expr(arg));
-      return "(" + selfPointer() + " != " + source + ")";
+      return "(" + selfPointer() + (b->getOpcode() == BO_EQ ? " == " : " != ") + source + ")";
     }
     // SLV-50: bara jämförelse med null; två objekt är aldrig samma i beviset.
     if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() &&

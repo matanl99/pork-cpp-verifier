@@ -146,12 +146,7 @@ std::expected<CFunction, std::string> Translator::run() {
     // This check limits Silver and cannot grant Stone.
     for (const auto* f : m->getParent()->fields()) {
       if (!f->getType()->isPointerType()) continue;
-      if (arrayLength(*f)) {
-        const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-        if ((ctor && ctor->isMoveConstructor()) || m->isMoveAssignmentOperator())
-          return fail("array move method has no Silver translation");
-        continue;
-      }
+      if (arrayLength(*f)) continue;
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
     }
@@ -870,8 +865,15 @@ std::expected<CFunction, std::string> Translator::run() {
     out_.goldEntry = goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
   out_.order = orderHarness(harness, paramHarness, harnessArgs);
   out_.bodyBounded = inputBounds_ > harnessBounds;
+  // The method proof covers both alias cases. Exercise the early return
+  // on self assignment as well as the transfer between distinct objects.
+  std::string entryArgs = args;
+  if (const auto* effects = owning_.transitions(&fd_); effects && effects->size() == 1 &&
+      effects->front().hasPeer && arrayLength(*effects->front().field) &&
+      harnessArgs.size() == 2 && harnessArgs[0] == "&self" && harnessArgs[1] == "&pork_a0")
+    entryArgs = "&self, (" + nondet("_Bool") + " ? &self : &pork_a0)";
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
-               traceInputs + "  " + out_.name + "__entry(" + args + ");\n}\n";
+               traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(harness, harnessArgs, ret);
   auto& pair = out_.comparison;
