@@ -27,8 +27,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   literal used as a value, a temporary in a full expression, a `long
   double`, a pointer parameter that may be null, a call through an
   interface that gives nothing back, a `try` block with its handlers, an
-  output statement (`std::cout << x`), and a vector or a span whose storage
-  has the size an input says. With `PORK_GPU_WHY=1` every reason for
+  output statement (`std::cout << x`), a vector or a span whose storage
+  has the size an input says, `memcpy` and `memset` of bytes between
+  objects of different types, and arrays of more than 256 elements (with
+  their first 256). A finding in a program whose harness has a free value
+  that is not an input no longer turns the search off for the rest of the
+  run. With `PORK_GPU_WHY=1` every reason for
   a program outside the search says what the program has; many said only
   where in the helper it was refused.
 

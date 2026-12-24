@@ -14,6 +14,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <map>
 #include <set>
+#include <clang/AST/RecordLayout.h>
 #include <string>
 #include <vector>
 

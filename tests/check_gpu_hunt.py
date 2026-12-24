@@ -189,15 +189,16 @@ with tempfile.TemporaryDirectory() as tmp:
     # A temporary in a full expression, a string literal as a value, a
     # pointer parameter that the harness may make null, a long double
     # input, the jump into a catch handler, the stream that an output
-    # statement writes, and a vector and a span whose storage has the size
-    # the input says.
+    # statement writes, a vector and a span whose storage has the size
+    # the input says, bytes read as the numbers of a struct and an array
+    # of more elements than the search gives cells.
     if sys.platform.startswith("linux"):
         forms = [name + ": stone: not silver (error): " for name in
-                 ("temporary", "literal", "through_pointer", "wide", "caught", "printed", "tired", "cleared")]
+                 ("temporary", "literal", "through_pointer", "wide", "caught", "printed", "tired", "cleared", "framed", "big")]
         forms.append("safe_forms: silver")
         expect(run(work, "forms", False), *forms)
         expect(run(work, "forms", True), *forms,
-               "9 confirmed by CBMC, 9 candidates", "0 unsupported, 0 unavailable")
+               "11 confirmed by CBMC, 11 candidates", "0 unsupported, 0 unavailable")
         # Every reason says what the program has, not where it was refused.
         report = run(work / "why-forms", "heap", True, why=True) + run(work / "why-controls", "controls", True, why=True)
         if "a limit or form checked at" in report:

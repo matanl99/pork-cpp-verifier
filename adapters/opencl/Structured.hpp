@@ -10,6 +10,9 @@ enum Op : unsigned {
 struct Instruction { unsigned op, d, x, y; };
 static_assert(sizeof(Instruction)==16);
 constexpr unsigned minLanes=64, maxLanes=16384, maxCells=65536, maxCode=65536, steps=131072;
+// The elements of an array that have cells. A larger array runs with these
+// first ones, and a lane that reaches past them stops without a finding.
+constexpr unsigned maxElements=256;
 // More lanes for small models and fewer for large ones, within 32 MiB of
 // lane memory.
 inline unsigned laneCount(unsigned cells){return std::clamp((1u<<22)/std::max(cells,1u),minLanes,maxLanes);}
@@ -199,8 +202,8 @@ struct Builder {
   }
   unsigned width(QualType t){
     if(auto* a=ctx.getAsConstantArrayType(t)){
-      auto n=a->getSize().getLimitedValue();
-      require(n && n<=256,"an array of no elements or of more than 256");auto size=n*width(a->getElementType());require(size<=maxCells,"an object of more than 65536 cells");return size;
+      require(!a->getSize().isZero(),"an array of no elements");
+      auto size=uint64_t(extent(a))*width(a->getElementType());require(size<=maxCells,"an object of more than 65536 cells");return size;
     }
     if(auto* r=t->getAsRecordDecl()){
       // The members of a union lie side by side. Reading another member
@@ -213,7 +216,28 @@ struct Builder {
     }
     kind(t);return 1;
   }
+  static unsigned extent(const ConstantArrayType* a){return unsigned(std::min<uint64_t>(a->getSize().getLimitedValue(),maxElements));}
   static bool aggregate(QualType t){return t->isRecordType()||t->isArrayType();}
+  // The names of the inputs that pork sets in the replay: the receiver, a
+  // parameter pork_a<n>, its storage pork_a<n>__<part>, and what a
+  // reference in an input refers to, pork_r<n> (GpuHuntProver.cpp).
+  static bool replayed(llvm::StringRef id){
+    if(id=="self")return true;
+    if(!id.consume_front("pork_a")&&!id.consume_front("pork_r"))return false;
+    auto digits=id.find_first_not_of("0123456789");
+    return !id.empty()&&digits!=0&&(digits==llvm::StringRef::npos||id.substr(digits).starts_with("__"));
+  }
+  // Nothing in a value of the type is an address.
+  static bool pointerFree(QualType t){
+    t=t.getCanonicalType();
+    if(auto* a=dyn_cast<ArrayType>(t.getTypePtr()))return pointerFree(a->getElementType());
+    if(auto* r=t->getAsRecordDecl()){
+      if(!r->isCompleteDefinition())return false;
+      for(auto* f:r->fields())if(!pointerFree(f->getType()))return false;
+      return true;
+    }
+    return t->isArithmeticType()||t->isEnumeralType();
+  }
   // A bit-field has a cell of its own and holds a value of its width.
   unsigned fieldKind(const FieldDecl* f){
     unsigned k=kind(f->getType());
@@ -447,6 +471,7 @@ struct Builder {
       unsigned base=expr(a->getBase()),i=expr(a->getIdx());
       if(auto* ar=ctx.getAsConstantArrayType(a->getBase()->IgnoreParenImpCasts()->getType())){
         emit(Check,0,binary(Lt,i,literal(ar->getSize().getLimitedValue())));++checks;
+        if(ar->getSize().getLimitedValue()>maxElements)emit(Skip,0,binary(Lt,i,literal(maxElements)));
       }
       return binary(Add,base,binary(Mul,i,literal(width(a->getType()))));
     }
@@ -515,6 +540,70 @@ struct Builder {
   // type, or a scalar read as another scalar, as when the bits of a
   // floating-point value are read as an integer and back. A cell holds a
   // value and no bytes, so nothing else is a copy the model can make.
+  // The numbers of an object with the bytes they lie in: where a cell
+  // holds a value, memcpy and memset between different types move bytes.
+  struct Piece { uint64_t offset; unsigned size,cell,kind; };
+  void pieces(QualType t,uint64_t offset,unsigned cell,std::vector<Piece>& out){
+    if(auto* a=ctx.getAsConstantArrayType(t)){
+      auto elem=a->getElementType();
+      require(a->getSize().getLimitedValue()<=maxElements,"bytes copied to or from an array of more than 256 elements");
+      for(unsigned j=0;j<extent(a);++j)
+        pieces(elem,offset+j*uint64_t(ctx.getTypeSizeInChars(elem).getQuantity()),cell+j*width(elem),out);
+      return;
+    }
+    if(auto* r=t->getAsRecordDecl()){
+      require(r->isCompleteDefinition()&&!r->isUnion(),"bytes copied to or from a union");
+      auto& layout=ctx.getASTRecordLayout(r);unsigned i=0;
+      for(auto* f:r->fields()){
+        require(!f->isBitField(),"bytes copied to or from a bit-field");
+        pieces(f->getType(),offset+layout.getFieldOffset(i++)/8,cell,out);cell+=width(f->getType());
+      }
+      return;
+    }
+    require(!t->isPointerType(),"bytes copied to or from a pointer");
+    out.push_back({offset,unsigned(ctx.getTypeSizeInChars(t).getQuantity()),cell,kind(t)});
+  }
+  // The object representation of the number in a cell.
+  unsigned bitsOf(unsigned value,const Piece& p){
+    if(p.kind==257)return binary(FloatBits,value,0,32);
+    if(p.kind>=256||p.size>=8)return value;
+    return binary(Cast,value,0,p.size*8);
+  }
+  // Write the first n bytes of an object, each from byteAt(offset): a cell
+  // that holds the byte, or zero for none.
+  template<class F> void writeBytes(unsigned dest,QualType to,uint64_t n,F byteAt){
+    std::vector<Piece> out;pieces(to,0,0,out);
+    for(auto& p:out){
+      if(p.offset>=n)continue;
+      auto at=p.cell?binary(Add,dest,literal(p.cell)):dest;
+      // A number that the bytes cover only in part keeps its other bytes.
+      unsigned bits=p.offset+p.size<=n?literal(0):bitsOf(binary(Load,at),p);
+      for(unsigned b=0;b<p.size&&p.offset+b<n;++b){
+        if(p.offset+p.size>n)bits=binary(And,bits,literal(~(uint64_t(255)<<(8*b))));
+        if(auto byte=byteAt(p.offset+b))bits=binary(Or,bits,b?binary(Shl,byte,literal(8*b)):byte);
+      }
+      unsigned value=p.kind==257?binary(BitsFloat,bits,0,257):p.kind==256?bits:p.kind==1?binary(ToBool,bits,0,64):binary(Cast,bits,0,p.kind);
+      emit(Store,at,value);
+    }
+  }
+  unsigned copyBytes(const CallExpr* c,QualType to,QualType from,uint64_t n){
+    require(n<=uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n<=uint64_t(ctx.getTypeSizeInChars(from).getQuantity())&&n<=256,
+            "memcpy of more bytes than an object has, or of more than 256");
+    auto dest=expr(c->getArg(0)),src=expr(c->getArg(1));
+    std::vector<Piece> in;pieces(from,0,0,in);
+    // Read the source before the first store.
+    std::vector<unsigned> bits;
+    for(auto& p:in)bits.push_back(p.offset<n?bitsOf(binary(Load,p.cell?binary(Add,src,literal(p.cell)):src),p):0);
+    writeBytes(dest,to,n,[&](uint64_t offset)->unsigned{
+      for(unsigned i=0;i<in.size();++i)
+        if(offset>=in[i].offset&&offset<in[i].offset+in[i].size){
+          unsigned k=8*unsigned(offset-in[i].offset);
+          return binary(And,k?binary(Shr,bits[i],literal(k)):bits[i],literal(255));
+        }
+      return 0;  // padding
+    });
+    return dest;
+  }
   unsigned copyObject(const CallExpr* c){
     require(c->getNumArgs()==3,"memcpy without three arguments");
     // Free bytes copied over elements: every element gets a sampled value,
@@ -536,6 +625,8 @@ struct Builder {
       }
     auto object=[&](const Expr* a){
       auto t=a->IgnoreParenCasts()->getType();
+      // An array that decays is the object itself.
+      if(t->isArrayType())return t.getUnqualifiedType();
       require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType(),"memcpy of an object of an incomplete type");
       return t->getPointeeType().getUnqualifiedType();
     };
@@ -543,8 +634,11 @@ struct Builder {
     Expr::EvalResult bytes;
     require(c->getArg(2)->EvaluateAsInt(bytes,ctx),"memcpy of a size that is no constant");
     auto n=bytes.Val.getInt().getZExtValue();
-    require(n==uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n==uint64_t(ctx.getTypeSizeInChars(from).getQuantity()),
-            "memcpy of other than the whole of both objects");
+    bool whole=n==uint64_t(ctx.getTypeSizeInChars(to).getQuantity())&&n==uint64_t(ctx.getTypeSizeInChars(from).getQuantity());
+    // Part of an object, or two different types that are not both numbers:
+    // the bytes move.
+    if(!whole||(!ctx.hasSameType(to,from)&&(aggregate(to)||aggregate(from)||to->isBooleanType()||from->isBooleanType())))
+      return copyBytes(c,to,from,n);
     auto dest=expr(c->getArg(0)),src=expr(c->getArg(1));
     if(ctx.hasSameType(to,from)){
       if(aggregate(to))emit(Move,dest,src,width(to));
@@ -591,12 +685,20 @@ struct Builder {
       require(c->getNumArgs()==3,"memset without three arguments");
       auto t=c->getArg(0)->IgnoreParenCasts()->getType();
       Expr::EvalResult value,bytes;
-      require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType()&&
-              c->getArg(1)->EvaluateAsInt(value,ctx)&&value.Val.getInt().isZero()&&c->getArg(2)->EvaluateAsInt(bytes,ctx)&&
-              bytes.Val.getInt().getZExtValue()==uint64_t(ctx.getTypeSizeInChars(t->getPointeeType()).getQuantity()),
-              "memset of other than zeros over one whole object");
-      unsigned w=width(t->getPointeeType());
+      auto object=t->isArrayType()?t:t->getPointeeType();
+      require((t->isArrayType()||t->isPointerType())&&!object->isIncompleteType()&&
+              c->getArg(1)->EvaluateAsInt(value,ctx)&&c->getArg(2)->EvaluateAsInt(bytes,ctx),
+              "memset of a byte or a size that is no constant");
+      uint64_t n=bytes.Val.getInt().getZExtValue(),size=ctx.getTypeSizeInChars(object).getQuantity();
       auto dest=expr(c->getArg(0));
+      if(!value.Val.getInt().isZero()||n!=size){
+        // Another byte, or part of the object: each number gets its bytes.
+        require(n<=size&&n<=256,"memset of more bytes than the object has, or of more than 256");
+        auto byte=literal(value.Val.getInt().getZExtValue()&255);
+        writeBytes(dest,object,n,[&](uint64_t)->unsigned{return byte;});
+        return dest;
+      }
+      unsigned w=width(object);
       // A block that nothing writes is zero in every lane.
       emit(Move,dest,literal(alloc(w)),w);
       return dest;
@@ -612,8 +714,12 @@ struct Builder {
     // And so does a function the program only declares, as a trusted one
     // without a contract: CBMC leaves its result free. Only with numbers
     // in and a number out, so that nothing it could write is missed.
-    bool numbers=!f->getDefinition()&&c->getType()->isArithmeticType();
-    for(auto* a:c->arguments())numbers=numbers&&a->getType()->isArithmeticType();
+    bool numbers=!f->getDefinition()&&(c->getType()->isVoidType()||pointerFree(c->getType()));
+    for(auto* a:c->arguments())numbers=numbers&&pointerFree(a->getType());
+    if(numbers&&c->getType()->isVoidType()){
+      for(auto* a:c->arguments())expr(a);
+      return 0;
+    }
     // A free value of the harness that is no initializer of an input (the
     // choice of a null pointer, the size of an initializer list) is open
     // in the same way.
@@ -803,6 +909,9 @@ struct Builder {
         if(harness&&v->hasInit()){
           auto* c=dyn_cast<CallExpr>(v->getInit()->IgnoreParenImpCasts());
           if(c&&c->getDirectCallee()&&c->getDirectCallee()->getName().starts_with("__VERIFIER_nondet_pork_")){
+            // The reply sets the inputs by position, and pork puts them
+            // back by name: one it would not know must not be sampled.
+            if(!replayed(v->getName())){why="input '"+v->getNameAsString()+"', which the replay does not set";throw Unsupported{};}
             require(inputs.size()<12,"more than 12 inputs");inputs.push_back({base,t});continue;
           }
         }
@@ -924,7 +1033,7 @@ struct Builder {
     }
     if(auto* a=ctx.getAsConstantArrayType(t)){
       row.append("{");auto elem=a->getElementType();unsigned w=width(elem);
-      for(unsigned j=0;j<a->getSize().getLimitedValue();++j){
+      for(unsigned j=0;j<extent(a);++j){
         if(j)row.append(",");
         sample(row,base+j*w,elem,false,elem->isCharType()?j+1:0);
       }

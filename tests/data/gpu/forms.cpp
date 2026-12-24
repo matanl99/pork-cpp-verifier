@@ -1,4 +1,7 @@
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <span>
 #include <stdexcept>
@@ -57,5 +60,20 @@ int cleared(std::span<unsigned char> out, int x) {
   for (unsigned char& c : out) c = 0;
   return 10 / (x - 12);
 }
+
+struct Header {
+  std::uint16_t kind;
+  std::uint16_t length;
+};
+// The bytes of an array read as the numbers of a struct.
+int framed(const std::uint8_t (&raw)[4]) {
+  Header h;
+  std::memcpy(&h, raw, sizeof h);
+  return 1000 / (h.length - 0x3030);
+}
+
+// An array of more elements than the search gives cells runs with its
+// first ones.
+int big(const std::array<int, 1000>& a, int x) { return a[0] / (x - 13); }
 
 int safe_forms(int x) { return static_cast<int>(length("abc")) + pick(Pair{x, 2}).b; }

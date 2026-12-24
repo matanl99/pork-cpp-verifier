@@ -343,6 +343,29 @@ TEST(GpuHunt, ReplaysFiniteFloatingBitsWithoutDecimalRounding) {
   EXPECT_TRUE(GpuHuntProver::restrictInputs(single, "4294967296\n").empty());
 }
 
+TEST(GpuHunt, AFreeValueThatIsAssignedIsNoInput) {
+  using pork::GpuHuntProver;
+  const std::string program =
+      "\nvoid pork_harness(void)\n{\n"
+      "  struct P pork_a0 = __VERIFIER_nondet_pork_struct_P();\n"
+      "  struct C pork_r1 = __VERIFIER_nondet_pork_struct_C();\n"
+      "  pork_a0.game = &pork_r1;\n"
+      "  pork_a0.size = __VERIFIER_nondet_pork_unsigned_long();\n"
+      "  f__entry(pork_a0);\n}\n";
+  auto replay = GpuHuntProver::restrictInputs(program, "|{1,2}|{3}\n");
+  EXPECT_TRUE(replay.contains("struct P pork_a0 = {1,2};"));
+  EXPECT_TRUE(replay.contains("struct C pork_r1 = {3};"));
+  EXPECT_TRUE(replay.contains("  pork_a0.size = __VERIFIER_nondet_pork_unsigned_long();\n"));
+  // One part of the reply for each declared input, no more and no fewer.
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(program, "|{1,2}\n").empty());
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(program, "|{1,2}|{3}|4\n").empty());
+  const std::string other =
+      "\nvoid pork_harness(void)\n{\n"
+      "  int local = __VERIFIER_nondet_pork_int();\n"
+      "  f__entry(local);\n}\n";
+  EXPECT_TRUE(GpuHuntProver::restrictInputs(other, "|1\n").empty());
+}
+
 TEST(GpuHunt, LibraryHasNoLineThatNamesAFile) {
   llvm::SmallString<128> dir;
   ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pork-test-lib", dir));
@@ -387,7 +410,7 @@ TEST(GpuHunt, StructuredReplayOnlyReplacesInputInitializers) {
   // The smallest 64-bit value is written without a literal of its own.
   auto lowest = pork::GpuHuntProver::restrictInputs(input, "|{2,{-1,0}}|-9223372036854775808\n");
   EXPECT_TRUE(lowest.contains("int pork_a0 = (-9223372036854775807-1);"));
-  // Only the receiver, pork_a<n> and pork_a<n>__<part> are inputs.
+  // Only the receiver, pork_a<n>, pork_a<n>__<part> and pork_r<n> are inputs.
   for (auto name : {"pork_argv", "pork_a", "pork_a0x", "pork_ax0"}) {
     auto other = input;
     for (auto at = other.find("pork_a0"); at != other.npos; at = other.find("pork_a0", at + 1))

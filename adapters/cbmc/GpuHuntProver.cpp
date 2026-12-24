@@ -136,13 +136,18 @@ bool initializer(std::string_view& in, std::string& out, unsigned depth=0) {
 std::string sampledHarness(const std::string& p,size_t main,size_t call,std::string_view reply){
   if(reply.size()>16384||reply.back()!='\n')return {};
   reply.remove_suffix(1);
-  size_t cursor=main;
+  size_t cursor=main,scan=main;
   std::string result=p.substr(0,main);
   constexpr std::string_view marker=" = __VERIFIER_nondet_pork_";
   unsigned count=0;
   while(true){
-    auto start=p.find(marker,cursor);
+    auto start=p.find(marker,scan);
     if(start>=call)break;
+    // A free value that is assigned, not declared (`pork_a0.size = ...`),
+    // is no input of the search: the helper samples it without a reply,
+    // and it stays free here.
+    auto first=p.find_first_not_of(" \t",p.rfind('\n',start)+1);
+    if(p.find(' ',first)==start){scan=start+marker.size();continue;}
     auto end=p.find("();",start+marker.size());
     if(end>=call||reply.empty()||reply.front()!='|'||++count>12)return {};
     if(p.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_",start+marker.size())!=end)return {};
@@ -150,11 +155,13 @@ std::string sampledHarness(const std::string& p,size_t main,size_t call,std::str
     auto name=p.rfind(' ',start-1);
     if(name<=line || name>=start)return {};
     auto id=std::string_view(p).substr(name+1,start-name-1);
-    // An input is the receiver, a parameter pork_a<n>, or the storage
-    // the harness declares for one, pork_a<n>__<part>.
+    // An input is the receiver, a parameter pork_a<n>, the storage the
+    // harness declares for one, pork_a<n>__<part>, or what a reference in
+    // an input refers to, pork_r<n>. The helper refuses a program with an
+    // input of another name (Structured.hpp, replayed).
     if(id!="self"){
       auto rest=id;
-      if(!rest.starts_with("pork_a"))return {};
+      if(!rest.starts_with("pork_a")&&!rest.starts_with("pork_r"))return {};
       rest.remove_prefix(6);
       auto digits=rest.find_first_not_of("0123456789");
       if(rest.empty()||!digits||(digits!=rest.npos&&!rest.substr(digits).starts_with("__")))return {};
@@ -162,7 +169,7 @@ std::string sampledHarness(const std::string& p,size_t main,size_t call,std::str
     result.append(p,cursor,start+3-cursor);
     reply.remove_prefix(1);
     if(!initializer(reply,result))return {};
-    cursor=end+2;
+    cursor=end+2;scan=cursor;
   }
   if(!count||!reply.empty())return {};
   return result+p.substr(cursor);

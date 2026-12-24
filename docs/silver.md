@@ -407,8 +407,9 @@ the tag picks. The bodies of the contract functions (`contracts/std.c` and
 to the helper, so `std::clamp` or `std::fabs` runs as its contract. A call through an
 interface that the model leaves open gives a sampled result, and so does
 a call of a function the program only declares (a trusted function without
-a contract, such as `std::exp`) when its arguments and its result are
-numbers; with a pointer among them the program is outside the subset. `malloc` of a
+a contract, such as `std::exp`) when there is no pointer in its arguments
+or its result; one that gives nothing back then does nothing, as in CBMC.
+With a pointer among them the program is outside the subset. `malloc` of a
 constant number of scalars, as in the harness of a vector of
 `std::string_view`, gives blocks with sampled contents that CBMC keeps
 free in the replay. `malloc` of a size that the run decides, as the storage
@@ -416,16 +417,21 @@ of a vector or a span whose size is an input, takes its elements from a
 region of at least 64 with sampled contents, and a lane that asks for more
 stops. An array of bytes with such a size that is only copied from (the
 model's way to leave what a loop wrote open) gives each element it is
-copied over a sampled value. `memset` of zeros over one whole object makes
-its cells zero. Other uses of `memset` and other heap storage are outside
-it. A bit-field holds a value of its
+copied over a sampled value. Other heap storage is outside it. An array
+of more than 256 elements runs with its first 256: a lane that reaches a
+later one through the array stops without a finding, and the replay sets
+the later ones to zero. A bit-field holds a value of its
 width: a store keeps the low bits, and its inputs come from that range. `float` runs as the `double` of the same
 value with every result rounded to `float`, and a conversion to an integer
 outside the target's range is a candidate. `memcpy` of one whole object
 onto another of the same size is a copy of the value: the same type, or a
 scalar read as another scalar, which is how `std::bit_cast` and the
 contracts of `std::signbit`, `std::copysign` and `std::pow` read the bits
-of a floating-point value. Any other `memcpy` is outside the subset. An
+of a floating-point value. Any other `memcpy` of a constant size up to 256
+bytes moves the bytes between the numbers of the two objects, as from an
+array of bytes into a struct of integers, and `memset` of a constant byte
+gives each number its bytes; a pointer, a union or a bit-field in such an
+object is outside the subset. An
 infinity (`std::numeric_limits<T>::infinity()`, `INFINITY`, `HUGE_VAL`) is
 a value: an operation that carries it along is no candidate. An overflow
 from finite operands is one, and so is a NaN from operands that are not
@@ -455,7 +461,9 @@ unsupported: a call of 'qsort', which has no body`). Every reason says what
 the program has that the search does not run (`local variable 'buffer' with
 static storage`, `malloc of other than a constant number of scalars`), and
 a form of C it does not know is named as the compiler names it, with its
-line (`GotoStmt at parse.cpp:12`). On Linux `pork`
+line (`GotoStmt at parse.cpp:12`). An input of the harness that the replay
+could not set (`pork_argv`, the arguments of `main`) puts the program
+outside the search. On Linux `pork`
 passes that on, with whatever the OpenCL driver writes there; without the
 variable the helper's standard error is dropped.
 Other platforms start a fresh helper per request.
