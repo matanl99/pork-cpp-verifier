@@ -1019,8 +1019,23 @@ std::expected<CFunction, std::string> Translator::run() {
         !exact(fd_.getBody())) pair.unsupported = "unsupported floating representation or operation";
   }
   if (places > 1) pair.unsupported = "possible aliasing between input objects";
-  if (out_.definition.contains("__CPROVER_assume(") || out_.definition.contains("PORK_ASSUMED(") ||
-      out_.unrolled || out_.searchLoops)
+  // Substitute only complete blocks emitted by orUnrolled. Recheck the
+  // entire executable definition, including code outside the loop.
+  if (out_.unrolled && !out_.searchLoops && out_.unrolledAssumptions.empty() && !spanLoops_.empty()) {
+    auto body = out_.definition;
+    for (const auto& [block, plain] : spanLoops_) {
+      auto pos = body.find(block);
+      if (pos == std::string::npos) {
+        body.clear();
+        break;
+      }
+      body.replace(pos, block.size(), plain);
+    }
+    if (!body.contains("PORK_UNROLL")) pair.executable = std::move(body);
+  }
+  const auto& executable = pair.executable.empty() ? out_.definition : pair.executable;
+  if (executable.contains("__CPROVER_assume(") || executable.contains("PORK_ASSUMED(") ||
+      (out_.unrolled && pair.executable.empty()) || out_.searchLoops)
     pair.unsupported = "normal return requires an assumption-free body";
   if (pair.unsupported.empty()) {
     pair.alternative = !fd_.getReturnType()->isVoidType();

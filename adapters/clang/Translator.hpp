@@ -1429,6 +1429,8 @@ class Translator {
                  // unika loopvariabler i harnessen
   // SLV-125: translating the unrolled variant of an induction loop.
   bool unrolling_ = false;
+  // Generated induction block and its executable branch for a direct span traversal.
+  std::vector<std::pair<std::string, std::string>> spanLoops_;
 
   // A statement's reach marker, kept when the statement is translated again.
   std::map<const Stmt*, unsigned> reachIds_;

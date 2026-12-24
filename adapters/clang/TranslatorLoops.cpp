@@ -687,6 +687,15 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     TRY(rv, expr(range));
     v = rv;
   }
+  // [stmt.ranged] captures begin and end before the first iteration.
+  // Rebinding a span in the body changes later uses of the span, while
+  // the current traversal keeps its original data pointer and size.
+  if (silverSpanSpec(range->getType())) {
+    TRY(ct, cType(range->getType().getUnqualifiedType()));
+    std::string name = "pork_range" + std::to_string(++loops_);
+    rangeAt += at + ct + " " + name + " = " + v + ";\n";
+    v = name;
+  }
   const VarDecl& var = *rf.getLoopVariable();
   std::string x = varName(var);
   std::string i = x + "__i";
@@ -708,16 +717,16 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
   if (!unrolling_ && !derefRange) {
     if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
       TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));
-      return orUnrolled(proof, rf);
+      return orUnrolled(inBlock(proof), rf);
     }
     if (roundLocalType(var.getType()) && searchRound(rf.getBody(), &var)) {  // SLV-127
       TRY(proof, searchRange(rf, at, i, decl, v + ".size"));
-      return orUnrolled(proof, rf, true);
+      return orUnrolled(inBlock(proof), rf, true);
     }
     if (std::optional<GenericRange> g = genericRange(rf)) {  // SLV-125, a round of statements
       CFunction saved = out_;
       std::set<const VarDecl*> savedPointers = pointers_;
-      if (Text proof = genericRangeLoop(rf, *g, at, i, decl, v + ".size")) return orUnrolled(*proof, rf);
+      if (Text proof = genericRangeLoop(rf, *g, at, i, decl, v + ".size")) return orUnrolled(inBlock(*proof), rf);
       out_ = std::move(saved);
       pointers_ = std::move(savedPointers);
     }

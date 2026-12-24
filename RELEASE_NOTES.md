@@ -43,6 +43,12 @@ Changes since 0.15.0.
   reference and its reason, in the text and in `--verdicts-out`, before
   any limit of the replacement's own body. What a proof needs is the
   same. [Pork Diamond](docs/diamond.md)
+- **Diamond compares loops over the input span.** A range-for or an
+  indexed loop up to `v.size()` straight over a span parameter no longer
+  leaves the comparison `unknown`: Diamond runs the loop bodies
+  themselves in a copy of the program, without induction assumptions,
+  and checks the whole body again. A search loop, or an assumption left
+  in the body, still blocks the comparison. [Pork Diamond](docs/diamond.md)
 - **Pork Shield (`--shield=DIR`).** The level of one built executable: a
   builder (`app/shield_build.py`) records every object and function the
   linker put into it, Pork analyses the reproduced build, and the
@@ -173,6 +179,12 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A range-for over a span that the body rebinds.** The translation
+  read the span's data and size again on every round, while C++ takes
+  `begin()` and `end()` once. A body that assigned the span, as in
+  `v = {};`, then ended the loop early in the model. The data and size
+  are now taken at the entry of the loop; an indexed loop still reads
+  the size on every round.
 - **A Diamond comparison that was not run is a model limit, not an
   error.** A `PORK_EQUIVALENT` whose comparison Pork could not set up, as
   when the reference is not Stone, was reported as `not silver (error)`,

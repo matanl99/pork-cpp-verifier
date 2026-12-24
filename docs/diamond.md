@@ -102,11 +102,15 @@ int head(std::span<const int> s) {
 }
 ```
 
-A span alone does not prevent comparison. The example above can reach
-Diamond. A range-for or indexed loop over the span can lead Silver to
-generate induction assumptions. Diamond cannot use that body to compare
-return values, even if Silver proved the loop safe. In that case the
-comparison stays `unknown`.
+A range-for over the span or an indexed loop with `i < s.size()`
+can use induction for its Silver proof. Diamond runs the executable
+loop after checking that every reference input fits the model. If the
+translation has no executable loop or the body still contains
+an assumption, the comparison stays `unknown`.
+
+For example, summing `x % 100` over the span agrees with returning
+`n ? *p % 100 : 0` for lengths zero and one. At length two, the span
+`[1, 2]` gives 3 and the reference gives 1.
 
 The reference still follows the observing-pointer rules (STN-112).
 It may read the pointed-to value. Pointer indexing, pointer arithmetic

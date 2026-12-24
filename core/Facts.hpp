@@ -234,6 +234,7 @@ struct Replacement {
 };
 
 struct Comparison {
+  std::string executable{};  // Optional definition without induction branches.
   std::string predicate, inputs, arguments, result, signature, unsupported;
   std::string copies, copiedArguments, observations, model;
   bool alternative = false;

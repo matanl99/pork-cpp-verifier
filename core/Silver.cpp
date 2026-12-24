@@ -318,7 +318,8 @@ std::expected<std::string, std::string> comparisonProgram(const Bodies& parts) {
   std::string program = "#define PORK_DIAMOND_QUERY 1\n";
   declarations(parts, program, declared);
   prototypes(parts, program);
-  for (const auto* c : parts) program += c->definition;
+  for (const auto* c : parts)
+    program += c->comparison.executable.empty() ? c->definition : c->comparison.executable;
   return program;
 }
 

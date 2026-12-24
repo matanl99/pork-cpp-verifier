@@ -107,6 +107,20 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "input span[" not in rows["ignores_empty_pointer"]["diamond"]["detail"], text
     assert "Diamond buffer exceeds model capacity" in rows["capped"]["diamond"]["detail"], text
 
+    traversal = root / "tests/data/diamond/traversal.cpp"
+    rows, text = check(folder, {"traversal.cpp": traversal.read_text()})
+    for name in ("one_term", "one_index", "scan_empty", "init_once"):
+        assert rows[name]["level"] == "diamond", text
+    for name in ("scan", "scan_index"):
+        result = rows[name]["diamond"]
+        assert result["status"] == "different" and "input span[1]" in result["detail"], text
+    assert rows["init_twice_would_match"]["diamond"]["status"] == "different", text
+    assert rows["shortened"]["diamond"]["status"] == "different", text
+    for name in ("rebound", "reread"):
+        assert rows[name]["level"] == "diamond", text
+    assert "assumption-free body" in rows["blocked_loop"]["diamond"]["detail"], text
+    assert "Diamond buffer exceeds model capacity" in rows["scan_large"]["diamond"]["detail"], text
+
     fp = root / "tests/data/diamond/float.cpp"
     rows, text = check(folder, {"float.cpp": fp.read_text()})
     assert rows["copy"]["level"] == "diamond", text

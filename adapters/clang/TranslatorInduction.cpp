@@ -1062,7 +1062,10 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
   bool was = unrolling_;
   unrolling_ = true;
   std::set<std::string> before = out_.assumptions;
-  Text plain = stmt(&loop);
+  // stmt already placed the range-for initializer outside both branches.
+  // Rebuild only the traversal, even when the initializer has side effects.
+  const auto* rangeLoop = dyn_cast<CXXForRangeStmt>(&loop);
+  Text plain = rangeLoop && rangeLoop->getInit() ? rangeFor(*rangeLoop, lineOf(loop.getBeginLoc())) : stmt(&loop);
   unrolling_ = was;
   for (const std::string& a : out_.assumptions)
     if (!before.contains(a)) (rootOnly ? out_.searchAssumptions : out_.unrolledAssumptions).insert(a);
@@ -1075,7 +1078,25 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
   std::string root = "defined(" + rootMacro(out_.name) + ")";
   std::string use = rootOnly ? "#if !defined(PORK_UNROLL) && " + root + "\n"
                              : "#if !defined(PORK_UNROLL) && (!defined(PORK_CALLEES_UNROLLED) || " + root + ")\n";
-  return use + proof + "#else\n" + *plain + "#endif\n";
+  std::string block = use + proof + "#else\n" + *plain + "#endif\n";
+  // Diamond proves that the input span fits before running either body.
+  // Limit this path to a traversal of that parameter, so the model cap
+  // on the executable loop cannot shorten the traversal.
+  if (!rootOnly && !was && out_.comparison.buffer == Comparison::Buffer::span) {
+    const auto* span = fd_.getParamDecl(0);
+    bool direct = false;
+    if (const auto* range = dyn_cast<CXXForRangeStmt>(&loop))
+      direct = refTo(range->getRangeInit(), span) != nullptr;
+    if (const auto* f = dyn_cast<ForStmt>(&loop); f && f->getCond()) {
+      const auto* test = dyn_cast<BinaryOperator>(f->getCond()->IgnoreParenImpCasts());
+      if (test && test->getOpcode() == BO_LT) {
+        const auto* size = dyn_cast<CXXMemberCallExpr>(test->getRHS()->IgnoreParenImpCasts());
+        direct = size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span);
+      }
+    }
+    if (direct) spanLoops_.emplace_back(block, *plain);
+  }
+  return block;
 }
 
 // The state of a round: st and what step writes.
