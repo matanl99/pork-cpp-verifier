@@ -1463,6 +1463,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       out.write_escaped(llvm::sys::path::filename(path)) << " sha256 " << *hash << "\n";
     }
   }
+  // SLV-21: one contract per function over the receipts too.
+  if (std::string clash = receipts.contractClash(); !clash.empty()) {
+    llvm::errs() << fatal << "--receipt: " << clash << "\n";
+    return pork::analysisFailed;
+  }
   // STN-228: the receipts' contracts, a C file each, for the calls of their
   // silver functions; removed when pork ends.
   std::vector<std::unique_ptr<llvm::FileRemover>> receiptContracts;
@@ -1484,7 +1489,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // definitions uses one of them and does not say which. A definition
   // counts when clang sees it, in either reading of the file, or CBMC
   // does: the proof reads the files with a preprocessor and name rules of
-  // its own. Two receipts with the same function are not compared. Also
+  // its own. Two receipts are compared above (contractClash). Also
   // with receipts alone: a receipt's contract may define a name std.c
   // defines (a function `std__abs(int)` of the library is std__abs__int).
   if (contracts.size() > 1) {

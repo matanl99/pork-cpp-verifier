@@ -15,6 +15,10 @@
   - and so does a receipt alone whose contract has the name of a function
     of contracts/std.c (a library function `std__abs(int)` is
     std__abs__int, as std::abs(int) is), with --receipt in the message,
+  - two receipts stop --silver when one function has different contracts
+    in them (two versions of a library), or when the contracts of two
+    functions have one C name (`a::b__c(int)` and `a__b::c(int)` are both
+    a__b__c__int); the same receipt twice does not,
   - a static helper of the same name in two files is no clash, and neither
     is a contract for a function that no other file defines.
 """
@@ -159,6 +163,45 @@ def main():
         check(alone.returncode != 0 and "--receipt: 'std__abs__int' has a contract in both " in alone.stderr and
               "the contracts of a receipt" in alone.stderr and "g:" not in alone.stdout,
               f"a receipt alone against std.c: {alone.stdout}{alone.stderr}")
+
+        # Two receipts: two versions of one function, and two functions
+        # with one C name.
+        def library(dirname, header, source, archive):
+            d = work / dirname
+            d.mkdir()
+            (d / "lib.hpp").write_text(header)
+            (d / "lib.cpp").write_text(source)
+            subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(d), "-c", "lib.cpp", "-o", "lib.o"],
+                           cwd=d, check=True, timeout=60)
+            subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", archive, "lib.o"], cwd=d, check=True, timeout=60)
+            subprocess.run([*base, f"--receipt-out={d / 'r.receipt'}", f"--receipt-library={d / archive}",
+                            str(d / "lib.cpp"), "--", "-std=c++23", "-I", str(d)],
+                           capture_output=True, text=True, timeout=300)
+            return d / "r.receipt"
+
+        half = "namespace lib { int half(int x); }\n"
+        v1 = library("v1", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n', "libhalf.a")
+        v2 = library("v2", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 4; }\n', "libhalf.a")
+        n1 = library("n1", "namespace a { int b__c(int x); }\n",
+                     '#include "lib.hpp"\nint a::b__c(int x) { return x / 2; }\n', "liba.a")
+        n2 = library("n2", "namespace a__b { int c(int x); }\n",
+                     '#include "lib.hpp"\nint a__b::c(int x) { return x / 4; }\n', "libab.a")
+        (work / "v1" / "use.cpp").write_text('#include "lib.hpp"\nint use(int x) { return lib::half(x); }\n')
+        (work / "n1" / "use.cpp").write_text('#include "lib.hpp"\nint use(int x) { return a::b__c(x); }\n')
+
+        def with_receipts(receipts, source):
+            return subprocess.run([*base, *(f"--receipt={r}" for r in receipts), str(source), "--", "-std=c++23",
+                                   "-I", str(source.parent)], capture_output=True, text=True, timeout=300)
+
+        same = with_receipts([v1, v1], work / "v1" / "use.cpp")
+        check(same.returncode == 0 and "use: silver" in same.stdout, f"one receipt twice: {same.stdout}{same.stderr}")
+        versions = with_receipts([v1, v2], work / "v1" / "use.cpp")
+        check(versions.returncode != 0 and "--receipt: 'lib::half' has different contracts in the receipts of "
+              in versions.stderr and "use:" not in versions.stdout,
+              f"two versions of one function: {versions.stdout}{versions.stderr}")
+        names = with_receipts([n1, n2], work / "n1" / "use.cpp")
+        check(names.returncode != 0 and "have one C name, 'a__b__c__int'" in names.stderr and
+              "use:" not in names.stdout, f"two functions with one C name: {names.stdout}{names.stderr}")
 
 
 main()

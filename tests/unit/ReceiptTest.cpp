@@ -307,3 +307,39 @@ TEST(Receipt, TellsOverloadsApartByTheUsrOfTheCall) {
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", ""}}),
             "no contract for 'scale'");
 }
+
+// SLV-21: one contract per function over all receipts.
+TEST(Receipt, TwoReceiptsWithOneContractNameClash) {
+  auto receipt = [](std::string library, std::string usr, std::string name, std::string contract) {
+    pork::Receipt r;
+    r.library = std::move(library);
+    pork::ReceiptEntry e;
+    e.name = std::move(name);
+    e.level = "silver";
+    e.contract = std::move(contract);
+    r.entries.emplace(std::move(usr), std::move(e));
+    return r;
+  };
+  const std::string three = "#define f_lib__half_1 lib__half__int\nint f_lib__half_1(int a) { return 3; }\n";
+  const std::string five = "#define f_lib__half_1 lib__half__int\nint f_lib__half_1(int a) { return 5; }\n";
+  // The same contract twice: one library reached two ways.
+  EXPECT_EQ((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", three),
+                       receipt("liba.a", "c:@F@half", "lib::half", three)}})
+                .contractClash(),
+            "");
+  EXPECT_NE((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", three),
+                       receipt("libb.a", "c:@F@half", "lib::half", five)}})
+                .contractClash()
+                .find("'lib::half' has different contracts in the receipts of liba.a and libb.a"),
+            std::string::npos);
+  // Two functions, one C name.
+  EXPECT_NE((pork::Receipts{{receipt("liba.a", "c:@N@a@F@b__c", "a::b__c", three),
+                       receipt("libb.a", "c:@N@a__b@F@c", "a__b::c", five)}})
+                .contractClash()
+                .find("have one C name, 'lib__half__int'"),
+            std::string::npos);
+  // Not silver: no contract is used, no clash.
+  pork::Receipt stone = receipt("libb.a", "c:@F@half", "lib::half", five);
+  stone.entries.begin()->second.level = "stone";
+  EXPECT_EQ((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", three), stone}}).contractClash(), "");
+}

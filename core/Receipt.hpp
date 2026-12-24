@@ -142,6 +142,13 @@ struct Receipts {
         if (!e.contract.empty() && e.level == "silver" && seen.insert(usr).second) out.push_back(e.contract);
     return out;
   }
+  // SLV-21: a function has one contract, over all receipts too. A clash:
+  // one function whose contract differs between two receipts (the proof
+  // would use the first without saying so), or two functions whose
+  // contracts have one C name (the prover uses one of the two
+  // definitions). Empty: none. The same contract in two receipts (one
+  // library reached two ways) is no clash.
+  std::string contractClash() const;
   // SLV-2: whether the unit of each contract above (by usr) took plain char
   // as unsigned (the line the translation starts with; without it, signed).
   std::map<std::string, bool> contractCharUnsigned() const {

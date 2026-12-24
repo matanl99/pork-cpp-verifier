@@ -295,4 +295,56 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   return r;
 }
 
+namespace {
+// The C name a receipt's contract defines its function under: the target
+// of its `#define f_... NAME` line, or empty.
+std::string contractCName(const std::string& contract) {
+  std::size_t at = 0;
+  while (at < contract.size()) {
+    std::size_t end = contract.find('\n', at);
+    if (end == std::string::npos) end = contract.size();
+    std::string_view line(contract.data() + at, end - at);
+    if (line.starts_with("#define f_")) {
+      std::size_t space = line.find(' ', 8);
+      if (space != std::string_view::npos) {
+        std::string_view name = line.substr(space + 1);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\r')) name.remove_suffix(1);
+        return std::string(name);
+      }
+    }
+    at = end + 1;
+  }
+  return {};
+}
+}  // namespace
+
+std::string Receipts::contractClash() const {
+  struct Seen {
+    const ReceiptEntry* entry;
+    std::string library;
+  };
+  std::map<std::string, Seen> byUsr;
+  std::map<std::string, std::string> usrOfName;
+  for (const Receipt& r : all)
+    for (const auto& [usr, e] : r.entries) {
+      if (e.contract.empty() || e.level != "silver") continue;
+      auto [it, fresh] = byUsr.try_emplace(usr, Seen{&e, r.library});
+      if (!fresh) {
+        if (it->second.entry->contract != e.contract)
+          return "'" + e.name + "' has different contracts in the receipts of " + it->second.library + " and " +
+                 r.library + ": a function has one contract, use one of the receipts";
+        continue;
+      }
+      std::string name = contractCName(e.contract);
+      if (name.empty()) continue;
+      auto [other, freshName] = usrOfName.try_emplace(name, usr);
+      if (!freshName && other->second != usr) {
+        const Seen& first = byUsr.at(other->second);
+        return "the contracts of '" + first.entry->name + "' (" + first.library + ") and '" + e.name + "' (" +
+               r.library + ") have one C name, '" + name + "': a function has one contract, rename one of them";
+      }
+    }
+  return {};
+}
+
 }  // namespace pork
