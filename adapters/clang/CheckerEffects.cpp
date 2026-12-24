@@ -1291,9 +1291,20 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     if (auto w = ref != nullptr && value->isConstantArrayType() ? types_.whyNotOwnedArray(value)
                                                                 : types_.whyNotValue(value);
-        w && !polymorphicAlias && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd))))
+        w && !polymorphicAlias && !(ref == nullptr && (types_.polymorphicValue(value) || roots_.contains(vd)))) {
+      // A lock guard outside the one form that holds a lock (STN-238): say
+      // so, not what the mutex is made of.
+      if (const auto* rd = value->getAsCXXRecordDecl(); ref == nullptr && rd != nullptr) {
+        std::string name = rd->getQualifiedNameAsString();
+        for (const char* guard : {"std::lock_guard", "std::scoped_lock", "std::unique_lock", "std::shared_lock"})
+          if (name == guard)
+            return "local variable '" + localName(*vd) + "' of type " + name +
+                   " locks a mutex that is not the mutex field of a self-locking class in one of its member "
+                   "functions (STN-238)";
+      }
       return "local variable '" + localName(*vd) + "' has type " +
              types_.typeName(vd->getType()) + *w;
+    }
     if (!isInitialized(*vd)) {
       if (outInitStructs_.contains(vd)) continue;  // skrivs före varje läsning (localInitialization)
       if (!mayBeUnassigned(*vd)) return notInitialized(*vd);

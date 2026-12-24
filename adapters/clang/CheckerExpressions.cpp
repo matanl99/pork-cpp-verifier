@@ -627,6 +627,13 @@ Reason Checker::expr(const Expr* e) {
         return expr(u->getSubExpr());
       case UO_Deref:
         if (isa<CXXThisExpr>(stripNoOp(u->getSubExpr()))) return std::nullopt;  // *this
+        // errno is a macro for an lvalue the library hands out per thread
+        // (`*__errno_location()`): state outside the function.
+        if (SourceLocation at = u->getBeginLoc(); at.isMacroID()) {
+          const ASTContext& ctx = types_.context();
+          if (Lexer::getImmediateMacroName(at, ctx.getSourceManager(), ctx.getLangOpts()) == "errno")
+            return "uses errno, which is thread-local state outside the function (STN-22)";
+        }
         // *p för en pekare (ett lånevärde): lånemodellen följer vad p pekar på.
         if (types_.isLoanValue(u->getSubExpr()->getType())) return expr(u->getSubExpr());
         return "unsupported unary operator: *";

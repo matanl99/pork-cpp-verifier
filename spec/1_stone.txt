@@ -1393,6 +1393,9 @@ storage`, or, where only the value shows it, `variable 'v' with static
 storage holds an address that does not point into a string literal`. A null
 pointer among them is as any pointer that may be null: a dereference is
 rejected (STN-39), and what a library function requires of it is Silver's.
+A use of errno is rejected by name (`uses errno, which is thread-local state
+outside the function`): the macro stands for an lvalue that the library
+hands out per thread.
 
 STN-99  Static local constants
 A local variable with static storage may also be a const value type with
@@ -1496,6 +1499,10 @@ An argument for a `T&` parameter, or the object of a non-const method, shall
 be a path: a variable or a field (`a`, `p.x`, `this->x`, `*this`), so that
 what the call writes is known (G4). Whether it overlaps another argument is
 decided by the loan model (STN-62).
+When the object is the reference that a call without arguments returns
+(`Registry::instance().add(v)`), the reason names it: `writes through the
+reference returned by 'Registry::instance', which takes no argument: the
+object is state outside the function`.
 
 STN-27  (removed)
 Overlapping reference arguments (`swap(a, a)`, `move_x(p, p.x)`) are
@@ -5682,6 +5689,10 @@ member functions lock. In a member function of a self-locking class C:
     lock until block exit, including return and unwinding. The guard
     is an assumption (`assuming std::scoped_lock`). No explicit use of
     the guard or other access to the mutex is permitted.
+    A local guard anywhere else (of a mutex with static storage, of a
+    parameter) is rejected as such: `local variable 'lock' of type
+    std::lock_guard locks a mutex that is not the mutex field of a
+    self-locking class in one of its member functions`.
 (b) instance methods return void or a value type that borrows nothing.
     A private helper may also return an lvalue reference within its
     caller's protected region. The caller must end any loan of protected

@@ -382,7 +382,18 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
       noteWrites(uses[i].e);
       continue;
     }
-    if (!p) return std::string("argument for a non-const reference must be a variable or a field");
+    if (!p) {
+      // `Registry::instance().add(v)`: the reference comes from a call that
+      // takes no object to return a part of, so it names state outside the
+      // function.
+      const auto* call = uses[i].e != nullptr ? dyn_cast<CallExpr>(uses[i].e->IgnoreParenImpCasts()) : nullptr;
+      const FunctionDecl* from = call != nullptr ? call->getDirectCallee() : nullptr;
+      if (from != nullptr && call->isLValue() && call->getNumArgs() == 0 && !isa<CXXMemberCallExpr>(call) &&
+          !isa<CXXOperatorCallExpr>(call))
+        return "writes through the reference returned by '" + from->getQualifiedNameAsString() +
+               "', which takes no argument: the object is state outside the function (STN-26)";
+      return std::string("argument for a non-const reference must be a variable or a field");
+    }
     noteWrite(*p);
   }
   return std::nullopt;
