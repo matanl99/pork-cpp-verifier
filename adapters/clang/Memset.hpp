@@ -8,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "Lookup.hpp"
 #include "Span.hpp"
@@ -105,10 +106,9 @@ inline std::optional<BufferPlace> bufferPlace(const Expr* e) {
     e = b->getLHS()->IgnoreParenImpCasts();
     if (!offset->getType()->isIntegerType()) return std::nullopt;
   }
-  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
-  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getName() != "data")
-    return std::nullopt;
-  const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  auto mc = library::noArgumentCall(e, "data");
+  if (!mc) return std::nullopt;
+  const auto* dr = dyn_cast<DeclRefExpr>(mc->object->IgnoreParenImpCasts());
   const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (v == nullptr || v->getType()->isReferenceType()) return std::nullopt;
   const auto* spec = silverSpanSpec(v->getType());

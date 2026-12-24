@@ -1,4 +1,5 @@
 // Checker's rules for effects and their order, declarations, bindings.
+#include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
@@ -1487,15 +1488,12 @@ Reason Checker::bindReference(const VarDecl& vd) {
 // namngivna objekt x av en sammanhängande std-typ: slutpekaren för x.
 bool Checker::endPointer(const BinaryOperator& b) const {
   if (b.getOpcode() != BO_Add || !b.getType()->isPointerType()) return false;
-  const auto* d = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getLHS()));
-  const auto* n = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getRHS()));
-  if (d == nullptr || n == nullptr || d->getMethodDecl() == nullptr || n->getMethodDecl() == nullptr ||
-      d->getMethodDecl()->getNameAsString() != "data" || n->getMethodDecl()->getNameAsString() != "size" ||
-      d->getNumArgs() != 0 || n->getNumArgs() != 0)
-    return false;
-  const CXXRecordDecl* rd = d->getMethodDecl()->getParent();
-  if (rd != n->getMethodDecl()->getParent() || !inSystemHeader(*d->getMethodDecl())) return false;
-  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  auto d = library::noArgumentCall(stripNoOp(b.getLHS()), "data");
+  auto n = library::noArgumentCall(stripNoOp(b.getRHS()), "size");
+  if (!d || !n) return false;
+  const CXXRecordDecl* rd = d->method->getParent();
+  if (rd != n->method->getParent() || !inSystemHeader(*d->method)) return false;
+  const ClassTemplateSpecializationDecl* spec = d->spec;
   if (spec == nullptr) return false;
   std::string t = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   if (t != "std::basic_string" && t != "std::basic_string_view" && t != "std::vector" && t != "std::array" &&
@@ -1503,7 +1501,7 @@ bool Checker::endPointer(const BinaryOperator& b) const {
     return false;
   if (rd->getQualifiedNameAsString() == "std::vector" && spec->getTemplateArgs()[0].getAsType()->isBooleanType())
     return false;
-  auto x = pathOf(d->getImplicitObjectArgument()), y = pathOf(n->getImplicitObjectArgument());
+  auto x = pathOf(d->object), y = pathOf(n->object);
   return x && y && !x->open && !y->open && x->root == y->root && x->fields == y->fields;
 }
 
@@ -1528,12 +1526,9 @@ bool Checker::arrayDataStep(const BinaryOperator& b) const {
       !b.getRHS()->getType()->isIntegerType())
     return false;
   if (const auto* inner = dyn_cast<BinaryOperator>(stripNoOp(b.getLHS()))) return arrayDataStep(*inner);
-  const auto* d = dyn_cast<CXXMemberCallExpr>(stripNoOp(b.getLHS()));
-  if (d == nullptr || d->getMethodDecl() == nullptr || d->getMethodDecl()->getNameAsString() != "data" ||
-      d->getNumArgs() != 0 || !inSystemHeader(*d->getMethodDecl()))
-    return false;
-  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d->getMethodDecl()->getParent());
-  return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
+  auto d = library::noArgumentCall(stripNoOp(b.getLHS()), "data");
+  if (!d || !inSystemHeader(*d->method)) return false;
+  return d->spec != nullptr && d->spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
 }
 
 std::string Checker::sourceOf(const Expr* e) const {

@@ -143,14 +143,12 @@ inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
 // `c.data()` on std::vector, std::basic_string, std::span or std::array: the
 // object c.
 inline const Expr* dataObject(const Expr* e, const char* method) {
-  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParens());
-  const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
-  if (m == nullptr || m->getNameAsString() != method || mc->getNumArgs() != 0) return nullptr;
-  const CXXRecordDecl* rd = m->getParent();
+  auto mc = library::noArgumentCall(e->IgnoreParens(), method);
+  const CXXRecordDecl* rd = mc ? mc->method->getParent() : nullptr;
   if (rd == nullptr || !library::inStdNamespace(*rd)) return nullptr;
   std::string n = rd->getNameAsString();
   if (n != "vector" && n != "basic_string" && n != "span" && n != "array") return nullptr;
-  return mc->getImplicitObjectArgument();
+  return mc->object;
 }
 
 // STN-191 (data()): position 0 of c's elements.
