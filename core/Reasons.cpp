@@ -138,7 +138,8 @@ std::string notSilverKind(const std::string& reason) {
       return notSilverKind(std::string(r.substr(colon + 19)));
   if (r.starts_with("prover failed") || r.starts_with("not proved in this run")) return "no answer";
   if (r.starts_with("preconditions can never hold")) return "contradiction";
-  if (r.starts_with("preconditions cannot hold within the model's bounds") || r.contains(" is never reached in the proof") ||
+  if (r.starts_with(kModelLimit) || r.starts_with("preconditions cannot hold within the model's bounds") ||
+      r.contains(" is never reached in the proof") ||
       r.contains(" does not fit the model") || r.contains(" is larger than the model (") || modelFinding(r))
     return "model limit";
   // STN-228: a function of a receipt that is not silver there is a callee;
@@ -194,6 +195,14 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     l.rerun = rerun.empty() ? std::string() : chosen + " " + rerun;
     return l;
   };
+  // Diamond marks an unchecked domain before the equality comparison.
+  // Choosing the function again cannot make its reference eligible.
+  if (r.starts_with(kModelLimit) && r.substr(kModelLimit.size()).starts_with("PORK_EQUIVALENT: ")) {
+    l.phase = "selection";
+    l.tool = "pork";
+    l.kind = "not run";
+    return l;
+  }
   if (r.starts_with("not proved in this run")) {
     l.phase = "selection";
     l.tool = "pork";

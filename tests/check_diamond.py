@@ -78,11 +78,17 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     rows, text = check(folder, {"buffer.cpp": buffer.read_text()})
     assert rows["head"]["level"] == "diamond", text
     blocked = rows["sum_span"]["diamond"]
-    assert blocked["status"] == "unknown", text
+    assert rows["sum_span"]["level"] == "stone", text
+    assert blocked["status"] == "unknown" and blocked["domain"] == "unchecked" and not blocked["proved"], text
+    reason = "not silver (model limit): pork model limit: PORK_EQUIVALENT: " + blocked["detail"]
+    assert reason in rows["sum_span"]["verdict"] and reason in text, text
+    limit = rows["sum_span"]["limit"]
+    assert (limit["phase"], limit["tool"], limit["kind"], limit["rerun"]) == ("selection", "pork", "not run", ""), text
     assert blocked["detail"].startswith("reference sum_ptr is not Stone:"), text
     assert "ArraySubscriptExpr" in blocked["detail"], text
     for name in ("second", "ignores_empty_pointer"):
         assert rows[name]["diamond"]["status"] == "different", text
+        assert "not silver (error)" in rows[name]["verdict"], text
     for name in ("shorter", "cannot_represent"):
         assert rows[name]["diamond"]["domain"] == "uncovered", text
     for name in ("wrong_type", "writable", "fixed_extent", "wrong_count"):

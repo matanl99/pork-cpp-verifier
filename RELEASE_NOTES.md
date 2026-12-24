@@ -173,6 +173,13 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A Diamond comparison that was not run is a model limit, not an
+  error.** A `PORK_EQUIVALENT` whose comparison Pork could not set up, as
+  when the reference is not Stone, was reported as `not silver (error)`,
+  the kind that stands for a counterexample. It is now `not silver (model
+  limit)`, counted as such in the summary, with the reference and its
+  reason kept. A difference that was found stays an error, and a time
+  limit stays no answer (SLV-149).
 - **A marker after the definition was dropped without a word.**
   `PORK_EQUIVALENT`, `PORK_STONE`, `PORK_TRUSTED`,
   `PORK_INTERFACE_CONTRACT` or `PORK_QUEUE` on a declaration that follows

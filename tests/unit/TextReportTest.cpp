@@ -227,6 +227,10 @@ TEST(TextReport, SilverRunSaysNothingOfWhatStoneLeaves) {
 // SLV-149: the kind of a not silver answer, from its reason.
 TEST(TextReport, NotSilverKindFromTheReason) {
   using pork::notSilverKind;
+  EXPECT_EQ(notSilverKind("pork model limit: PORK_EQUIVALENT: reference sum_ptr is not Stone: unsupported expression"),
+            "model limit");
+  EXPECT_EQ(notSilverKind("PORK_EQUIVALENT: different observable results"), "error");
+  EXPECT_EQ(notSilverKind("prover failed: PORK_EQUIVALENT: timeout: cbmc timed out after 10 s"), "no answer");
   EXPECT_EQ(notSilverKind("division by zero in a / b at x.cpp:4"), "error");
   EXPECT_EQ(notSilverKind("precondition of 'std::span::subspan': offset <= size() at a.cpp:24 (+1 more)"), "error");
   EXPECT_EQ(notSilverKind("postcondition of 'f' at a.cpp:3"), "error");
@@ -275,6 +279,7 @@ TEST(TextReport, SummaryCountsTheKindsOfNotSilver) {
   pork::TextReport r(out, err);
   r.setSilver(true);
   for (const char* reason : {"division by zero in a / b at x.cpp:4", "overflow at x.cpp:5",
+                             "pork model limit: PORK_EQUIVALENT: reference signature mismatch",
                              "std::vector may grow beyond 24 elements (raise --vector-growth) at x.cpp:6",
                              "prover failed: cbmc timed out after 10 s (raise --silver-timeout)"}) {
     auto v = pork::Verdict::stone();
@@ -283,7 +288,7 @@ TEST(TextReport, SummaryCountsTheKindsOfNotSilver) {
   }
   r.function(fact(), pork::Verdict::stone());  // not tried: no kind
   r.finish();
-  EXPECT_EQ(err.str(), "pork: silver: 4 not silver: 2 errors, 1 model limit, 1 no answer\n");
+  EXPECT_EQ(err.str(), "pork: silver: 5 not silver: 2 errors, 2 model limits, 1 no answer\n");
 }
 
 TEST(TextReport, StoneNotSilverPutsAssumptionsLast) {
@@ -894,6 +899,8 @@ TEST(TextReport, ToolErrorIsNoTimeout) {
 }
 
 TEST(TextReport, LimitOfTheModel) {
+  EXPECT_EQ(limitLine("pork model limit: PORK_EQUIVALENT: reference sum_ptr is not Stone: unsupported expression"),
+            "selection (pork): not run");
   EXPECT_EQ(limitLine("loop may need more than 64 iterations (raise --unwind or --max-array-unwind) at x.cpp:5"),
             "proof (cbmc): 64 iterations; raise --max-array-unwind");
   EXPECT_EQ(limitLine("std::string may grow beyond 24 characters (raise --vector-growth) at x.cpp:3"),
