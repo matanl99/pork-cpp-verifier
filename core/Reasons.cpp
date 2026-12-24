@@ -229,7 +229,7 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     return l;
   }
   if (kind == "no answer") {
-    l.phase = "proof";
+    l.phase = r.starts_with("prover failed (reachability self-test):") ? "reachability" : "proof";
     constexpr std::string_view native = "prover failed: ESBMC C++ native: ";
     if (r.starts_with(native)) {
       r.remove_prefix(native.size());

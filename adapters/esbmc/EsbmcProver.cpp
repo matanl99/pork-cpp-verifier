@@ -206,7 +206,7 @@ std::string EsbmcProver::configuration() const {
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
     out += " (--fp2bv for floating byte copies and sign contracts)";
-    out += " (first without --multi-property)";
+    out += " (first without --multi-property, complete reach required)";
     out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
@@ -284,8 +284,9 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   if (single && single->empty()) return single;
   if (!single && single.error().timedOut) return single;
   ProofResult all = once(true);
-  // The full list did not come within the limits: the first run's
-  // failures are still findings.
+  // A single counterexample is a finding, but a partial list of reached
+  // markers says nothing about the missing ones. Preserve the limit.
+  if (program.starts_with("#define PORK_REACH_")) return all;
   if (!all && hitLimit(all.error()) && single && !single->empty()) return single;
   return all;
 }
