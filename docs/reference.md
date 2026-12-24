@@ -229,6 +229,12 @@ what the function does instead, in the words of the std summaries
 - `self`: as `reads`, and changes the object itself (the handle), not
   through what it holds. A view into the object does not survive the call.
 
+The mark is all the function does: a call of it is not a call that may
+reach a polymorphic object, also when the object is one. A virtual
+function's mark applies to a call by qualified name (`r.Reader::count(v)`),
+which runs that function; a call through the object may run an override
+and keeps the worst case.
+
 The loan model uses it as the function's summary, in the same form as a
 summary from a receipt, and every caller's verdict says what was declared:
 `assuming Channel::send (changes only the object, reads its arguments,

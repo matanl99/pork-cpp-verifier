@@ -990,14 +990,14 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
         m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
       ops.pop_back();
-      if (fd != nullptr && libraryRuleImpl(ctx_.lib, fd).exchanges && ownSummary(fd) == nullptr) exchangeResult(c, s);
+      if (fd != nullptr && libraryRuleImpl(ctx_.lib, fd).exchanges && ownSummary(fd, c) == nullptr) exchangeResult(c, s);
       callEffects(c, fd, ops, s);
       return;
     }
     // STN-89: förvillkor (inte tom), krav i sammanfattningen, flytt mellan
     // unique_ptr, resultatets tillstånd.
     const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
-    const Summary* own = ownSummary(fd);
+    const Summary* own = ownSummary(fd, c);
     // STN-57: a saved pointer can read the moved value even when its
     // address stays valid. For optional, also check loans of the payload.
     if (const Expr* arg = moveArg(c); checking_ && arg) {

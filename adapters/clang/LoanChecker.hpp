@@ -177,6 +177,23 @@ class LoanChecker {
   // function's summary.
   Reason run(const CFG& cfg, AnalysisDeclContext& ac);
 
+  // What is known of a called function: one answer for every rule that
+  // asks. `call` is the call when there is one: a call by qualified name
+  // (`b.Base::f(v)`) runs that function, not an override, so a virtual
+  // function then has its own summary.
+  enum class CalleeSource {
+    analysed,    // its definition is in this unit; summary when the model accepts it
+    imported,    // defined in another unit (STN-62); summary from there, if any
+    declared,    // trusted, with a declared effect (STN-258)
+    library,     // std and the library rules (LoanSummaries)
+    dispatched,  // a virtual call: any override may run
+    none,        // no summary: a template, or no body
+  };
+  struct CalleeKnowledge {
+    CalleeSource source = CalleeSource::none;
+    const Summary* summary = nullptr;
+    bool trusted = false;  // pork::trusted
+  };
  private:
   // STN-238: guard declarations and the ends of their protected regions.
   std::map<const VarDecl*, const Stmt*> guards_;
@@ -302,7 +319,10 @@ class LoanChecker {
   bool hasParts(const CXXRecordDecl* rd);
   static bool ownerOperand(const Operand& o);
   bool lambdaWritesCaptures(const CXXRecordDecl& rd);
-  const Summary* ownSummary(const FunctionDecl* fd);
+  CalleeKnowledge calleeKnowledge(const FunctionDecl* fd, const Expr* call = nullptr);
+  const Summary* ownSummary(const FunctionDecl* fd, const Expr* call = nullptr) {
+    return calleeKnowledge(fd, call).summary;
+  }
   static const Operand* operandFor(const std::vector<Operand>& ops, unsigned slot);
   bool pointerLike(const Operand& o) const;
   std::vector<PlaceRef> heldByOperand(const Operand& o, const State& s);

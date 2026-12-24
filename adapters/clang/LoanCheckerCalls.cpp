@@ -462,7 +462,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     const auto* mm = dyn_cast<CXXMethodDecl>(fd);
     const auto* mc = dyn_cast_or_null<CXXConstructorDecl>(mm);
     bool move = (mc != nullptr && mc->isMoveConstructor()) || (mm != nullptr && mm->isMoveAssignmentOperator());
-    bool opaque = library::usesLibraryLoanRules(*fd) || ownSummary(fd) == nullptr;
+    bool opaque = library::usesLibraryLoanRules(*fd) || ownSummary(fd, call) == nullptr;
     for (std::size_t k = 0; k < ops.size(); ++k) {
       const Operand& src = ops[k];
       if (src.object || !types_.loanBearing(src.e->getType())) continue;
@@ -485,7 +485,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     }
   }
   // Egen funktion med sammanfattning: exakt vad den ändrar, per operand.
-  const Summary* own = isa<CallExpr>(call) ? ownSummary(fd) : nullptr;
+  const CalleeKnowledge known = isa<CallExpr>(call) ? calleeKnowledge(fd, call) : CalleeKnowledge{};
+  const Summary* own = known.summary;
   std::vector<std::vector<PlaceRef>> ownChanges(ops.size());
   std::vector<std::vector<unsigned char>> ownKeeps(ops.size());  // parallellt med ownChanges
   std::vector<char> ownDirect(ops.size(), 0), ownThrough(ops.size(), 0);
@@ -587,12 +588,16 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     // och den håller inget ur programmet (ovan). STN-216: an object of a
     // final class is of that class: its own methods run, with their
     // summaries.
+    // STN-258: a declared effect is all that the function does, also what
+    // it reaches through the object (a call that runs that function, not
+    // an override: CalleeSource::dispatched has no declared effect).
     if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
-        rd && rd->hasDefinition() && rd->isPolymorphic() && !rd->getDefinition()->hasAttr<FinalAttr>() &&
-        localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
+        known.source != CalleeSource::declared && rd && rd->hasDefinition() && rd->isPolymorphic() &&
+        !rd->getDefinition()->hasAttr<FinalAttr>() && localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
       port = true;
     for (const PlaceRef& r : held)
-      if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl); f && r.place.root.kind == Root::referent)
+      if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl);
+          f && r.place.root.kind == Root::referent && known.source != CalleeSource::declared)
         if (const CXXRecordDecl* rd = f->getType()->getPointeeCXXRecordDecl(); rd && rd->hasDefinition() && rd->isPolymorphic())
           port = true;
     if (own != nullptr) {

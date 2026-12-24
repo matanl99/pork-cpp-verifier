@@ -901,20 +901,49 @@ bool LoanChecker::lambdaWritesCaptures(const CXXRecordDecl& rd) {
   return false;
 }
 
-// Sammanfattningen av en egen anropad funktion, eller nullptr (std, virtuell,
-// ingen kropp i TU:n, rekursion, eller modellen avvisar den).
-const Summary* LoanChecker::ownSummary(const FunctionDecl* fd) {
-  if (fd == nullptr || library::usesLibraryLoanRules(*fd)) return nullptr;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return nullptr;
+namespace {
+// Does the call run exactly `fd`, whatever the object's dynamic type? Only
+// a member call by qualified name (`b.Base::f()`), as the language says.
+bool staticDispatch(const Expr* call) {
+  const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(call);
+  const auto* me = mc != nullptr ? dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()) : nullptr;
+  return me != nullptr && me->hasQualifier();
+}
+}  // namespace
+
+// The summary of a called function, or nullptr (std, a virtual call, no body
+// in the unit, recursion, or the model rejects it), and where it comes from.
+LoanChecker::CalleeKnowledge LoanChecker::calleeKnowledge(const FunctionDecl* fd, const Expr* call) {
+  CalleeKnowledge k;
+  if (fd == nullptr) return k;
+  if (library::usesLibraryLoanRules(*fd)) {
+    k.source = CalleeSource::library;
+    return k;
+  }
+  k.trusted = hasAnnotation(*fd, Annotation::trusted);
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual() && !staticDispatch(call)) {
+    k.source = CalleeSource::dispatched;
+    return k;
+  }
   // STN-258: a trusted function's declared effect, as a summary from
   // another unit would be.
-  if (hasAnnotation(*fd, Annotation::trusted))
-    if (const Summary* d = ctx_.declared(*fd)) return d;
+  if (k.trusted)
+    if (const Summary* d = ctx_.declared(*fd)) {
+      k.source = CalleeSource::declared;
+      k.summary = d;
+      return k;
+    }
   const FunctionDecl* def = fd->getDefinition();
   // STN-62: defined in another unit: its summary from there, if any.
-  if (def == nullptr) return ctx_.imported(*fd);
-  if (!def->hasBody() || def->isTemplated()) return nullptr;
-  return ctx_.summary(*def);
+  if (def == nullptr) {
+    k.source = CalleeSource::imported;
+    k.summary = ctx_.imported(*fd);
+    return k;
+  }
+  if (!def->hasBody() || def->isTemplated()) return k;
+  k.source = CalleeSource::analysed;
+  k.summary = ctx_.summary(*def);
+  return k;
 }
 
 // Operanden för plats `slot` (0 = objektet, i+1 = argument i), eller nullptr.
@@ -1362,7 +1391,7 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   Effect effect = rule.effect;
   std::vector<Operand> ops = operands(c, fd);
-  if (const Summary* own = ownSummary(fd)) {
+  if (const Summary* own = ownSummary(fd, c)) {
     std::vector<PlaceRef> out;
     for (const Summary::Ret& r : own->returns) {
       if (r.slot < 0) {
@@ -1392,13 +1421,13 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
   // STN-141: exchange(obj, v) ger obj:s gamla värde, det obj höll. Efter
   // anropet håller obj också v:s lån (storeIn lägger till), så också när
   // resultatet räknas efter effekterna är det en övermängd.
-  if (rule.exchanges && ownSummary(fd) == nullptr) {
+  if (rule.exchanges && ownSummary(fd, c) == nullptr) {
     if (ops.empty() || !operandLoanBearing(ops.front())) return {};
     return ops.front().e->isGLValue() ? heldBy(ops.front().e, s) : values(ops.front().e, s);
   }
   // resultIn(i): en position i det parameter i pekar in i (std::remove ger
   // slutet på det nya intervallet), inget annat.
-  if (rule.resultIn && ownSummary(fd) == nullptr) {
+  if (rule.resultIn && ownSummary(fd, c) == nullptr) {
     const Operand* o = operandFor(ops, *rule.resultIn + 1);
     if (o != nullptr && operandLoanBearing(*o) && !o->object) return values(o->e, s);
     // a range form (ranges::remove(v, x)): the position is in the

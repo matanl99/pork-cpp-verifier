@@ -92,12 +92,21 @@ void LoanChecker::escape(const std::vector<PlaceRef>& refs, const Stmt* at, cons
 // funktionen förlitar sig på blir ett krav i sammanfattningen, som anroparen
 // kontrolleras mot. Lokala variabler och temporärer är inte tomma om inget
 // har gjort dem tomma (konstruktionen sätter tillståndet).
+namespace {
+// A function of the program's own that this call runs and that is defined
+// in another unit: its summary there decides (the core checks the
+// assumption against it).
+bool otherUnit(const LoanChecker::CalleeKnowledge& k, const FunctionDecl& fd) {
+  return (k.source == LoanChecker::CalleeSource::imported || k.source == LoanChecker::CalleeSource::declared) &&
+         fd.getDefinition() == nullptr;
+}
+}  // namespace
+
 // Över enheter: får (och gör) körläget antagandet för argument `index`?
 bool LoanChecker::keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                     const std::vector<PlaceRef>& places) {
   if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call) || places.empty()) return false;
-  if (library::usesLibraryLoanRules(*fd) || fd->getDefinition() != nullptr) return false;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
+  if (!otherUnit(calleeKnowledge(fd, call), *fd)) return false;
   if (index >= fd->getNumParams()) return false;
   QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
   if (!t->isLValueReferenceType() || t->getPointeeType().isConstQualified() || !isUniquePtr(t)) return false;
@@ -123,14 +132,14 @@ bool LoanChecker::nothingRequiredAssumption(const Expr* call, const FunctionDecl
 bool LoanChecker::nothingRequiredOf(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                        const std::string& what, bool pointer) {
   if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call)) return false;
-  if (library::usesLibraryLoanRules(*fd) || fd->getDefinition() != nullptr) return false;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return false;
+  const CalleeKnowledge known = calleeKnowledge(fd, call);
+  if (!otherUnit(known, *fd)) return false;
   if (index >= fd->getNumParams()) return false;
   QualType t = fd->getParamDecl(static_cast<unsigned>(index))->getType();
   if (pointer ? !t->isPointerType() : !t->isLValueReferenceType()) return false;
   // Trusted code of the program's own (pork::trusted) is not analysed: it
   // keeps the cautious rule and its reason.
-  if (hasAnnotation(*fd, Annotation::trusted)) return false;
+  if (known.trusted) return false;
   std::pair<const Expr*, unsigned> key{call, static_cast<unsigned>(index)};
   if (!kept_->all && !kept_->allowed.contains(key)) return false;
   kept_->used.emplace(key, KeptOwnerCall{fd, static_cast<unsigned>(index),
@@ -1288,7 +1297,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       // STN-140: en egen funktion vars alla returer är kända icke-null
       // (sammanfattningen; okänd, virtuell, utan definition, rekursion pågår:
       // kanske null).
-      const Summary* own = ownSummary(callee);
+      const Summary* own = ownSummary(callee, call);
       return own != nullptr && own->returnsNonNull ? Null::no : Null::maybe;
     }
     // Också operatorer (unique_ptr::operator->: tomheten följs för sig,
