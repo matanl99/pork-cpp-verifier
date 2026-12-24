@@ -159,6 +159,7 @@ int self_local_ref(int v) {
 int move_twice(int v) {
   Owner a{v};
   Owner b{std::move(a)};
+  // analyzer: cplusplus.Move: moving the empty source again leaves 'c' empty, and 'c' is only read through the guarded read() (STN-108)
   Owner c{std::move(a)};
   return b.read() + c.read();
 }
@@ -192,6 +193,7 @@ class Mixed {
 int mixed(int v) {
   Mixed a{v};
   Mixed b{std::move(a)};
+  // analyzer: cplusplus.Move: the move constructor copies the scalar 'n_', so 'a.n()' reads a defined value (STN-57)
   return a.n() + b.n();
 }
 
@@ -242,9 +244,9 @@ PORK_RUN_CASES(
     {"take", [] { return take(Owner{1}, 1) == 2 ? 0 : 1; }},
     {"same_call", [] { return same_call(1) == 1 ? 0 : 1; }},
     {"move_twice", [] { return move_twice(1) == 1 ? 0 : 1; }},
-    {"Mixed::Mixed@171", [] { Mixed m{1}; return m.n() == 1 ? 0 : 1; }},
+    {"Mixed::Mixed@172", [] { Mixed m{1}; return m.n() == 1 ? 0 : 1; }},
     {"Mixed::~Mixed", [] { { Mixed m{1}; } return 0; }},
-    {"Mixed::Mixed@179", [] { Mixed a{1}; Mixed b{std::move(a)}; return b.n() == 1 ? 0 : 1; }},
+    {"Mixed::Mixed@180", [] { Mixed a{1}; Mixed b{std::move(a)}; return b.n() == 1 ? 0 : 1; }},
     {"Mixed::n", [] { Mixed m{2}; return m.n() == 2 ? 0 : 1; }},
     {"mixed", [] { return mixed(1) == 2 ? 0 : 1; }},
     {"twice_unchecked", [] { return twice_unchecked(1) == 2 ? 0 : 1; }},

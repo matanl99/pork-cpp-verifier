@@ -30,7 +30,10 @@ public:
   double& at(std::size_t i) { return data_[i]; }
   // rules: STN-106, STN-108, STN-62
   // expect: stone: requires non-empty
-  double unchecked(std::size_t i) const { return data_[i]; }
+  double unchecked(std::size_t i) const {
+    // analyzer: core.uninitialized.UndefReturn: 'new double[n]{}' value-initializes the storage, which the analyzer does not model for a parameter 'n'
+    return data_[i];
+  }
 };
 class Buffer {
   Storage data_;
@@ -80,6 +83,7 @@ double independent_buffer() {
 double before_replace() {
   Buffer a(3);
   const double& r = a.at(0);
+  // analyzer: core.uninitialized.Assign: 'new double[n]{}' value-initializes the storage, which the analyzer does not model for a parameter 'n'
   double result = r;
   a.replace(1);
   return result;

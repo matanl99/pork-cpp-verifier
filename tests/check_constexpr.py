@@ -174,8 +174,10 @@ def compile_copy(copy, text, flags, timeout):
 
 
 def declared_constexpr(f, text, places, copy):
-    """with_constexpr, också på tidigare deklarationer: clang pekar ut dem
-    ("constexpr declaration of 'f' follows non-constexpr declaration")."""
+    """with_constexpr, also on other declarations: clang points out an earlier
+    one ("constexpr declaration of 'f' follows non-constexpr declaration") and
+    a later one ("non-constexpr declaration of 'f' follows constexpr
+    declaration")."""
     for _ in range(5):
         base = with_constexpr(text, places)
         copy.write_text(base)
@@ -190,6 +192,10 @@ def declared_constexpr(f, text, places, copy):
                 continue
             if m.group(4) == "error":
                 follows = "follows non-constexpr declaration" in m.group(5)
+                if m.group(5).startswith("non-constexpr declaration of ") and \
+                        m.group(5).endswith("follows constexpr declaration") and \
+                        Path(m.group(1)).resolve() == copy.resolve():
+                    found.add((int(m.group(2)), int(m.group(3))))
             elif follows and m.group(4) == "note" and m.group(5).startswith("previous declaration is here") and \
                     Path(m.group(1)).resolve() == copy.resolve():
                 found.add((int(m.group(2)), int(m.group(3))))
