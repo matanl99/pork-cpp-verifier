@@ -11,6 +11,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   a complete proof can win. It is saved with the standalone proofs, apart
   from the answers of the CBMC solvers. The default Silver run does not use it.
 
+- `std::pow` has a Silver contract. A function that called it was `not
+  silver (not supported): no contract for 'std::pow'`. A NaN result, a
+  pole and an overflow are findings (`precondition of 'std::pow': ...`);
+  the bound on the overflow is sufficient and not exact, so state a range
+  for the arguments with `PORK_PRE`. Of the result Silver knows that it is
+  finite and on which side of 1 it is, not its value.
+
 - The `unchecked:` line no longer names lines past the end of the file. A
   function with a `std::vector&` parameter that grows had checks of the
   translation's own first statements on lines of the C program

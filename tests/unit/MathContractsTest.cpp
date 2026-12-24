@@ -161,6 +161,81 @@ TEST(MathContracts, Hypot) {
   }
 }
 
+// pow takes two arguments: pairs of the finite inputs, and pairs of a
+// moderate base with a moderate exponent, where the precondition holds.
+template <typename T, typename Contract>
+void checkPow(Contract contract) {
+  std::vector<T> xs = finiteInputs<T>();
+  std::mt19937_64 random(11);
+  using L = std::numeric_limits<T>;
+  std::uniform_real_distribution<double> base(-40.0, 40.0), power(-60.0, 60.0), unit(0.0, 2.0), edge(0.97, 1.01);
+  int checked = 0;
+  for (int i = 0; i < 900000; ++i) {
+    T x, y;
+    switch (i % 6) {
+      case 0: x = xs[random() % xs.size()], y = xs[random() % xs.size()]; break;
+      // At the bound on the overflow: just below a power of two, and a power of two below 1.
+      case 4: {
+        int k = 1 + int(random() % (L::max_exponent - 1));
+        x = std::nextafter(std::ldexp(T(1), k), T(0));
+        y = T((L::max_exponent - 1) / double(k) * edge(random));
+        break;
+      }
+      case 5: {
+        int k = 1 + int(random() % (L::max_exponent - 1));
+        x = std::ldexp(T(1), -k);
+        y = T(-(L::max_exponent - 1) / double(k) * edge(random));
+        break;
+      }
+      case 1: x = T(base(random)), y = T(power(random)); break;
+      case 2: x = T(base(random)), y = T(std::trunc(power(random))); break;
+      default: x = T(unit(random)), y = T(power(random) * 15.0); break;
+    }
+    T expected = std::pow(x, y);
+    if constexpr (sizeof(T) == 4) pork_math_test::nextFloat = expected;
+    else pork_math_test::nextDouble = expected;
+    preconditionHolds = true;
+    assumptionsHold = true;
+    T r = contract(x, y);
+    if (!preconditionHolds) continue;
+    ++checked;
+    ASSERT_TRUE(assumptionsHold) << "pow(" << x << ", " << y << ") = " << expected << " is excluded by the contract";
+    ASSERT_EQ(r, expected) << "pow(" << x << ", " << y << ")";
+  }
+  EXPECT_GT(checked, 300000);
+}
+
+TEST(MathContracts, Pow) {
+  checkPow<float>(std__pow__float__float);
+  checkPow<double>(std__pow__double__double);
+}
+
+TEST(MathContracts, PowPreconditions) {
+  auto holds = [](double x, double y) {
+    preconditionHolds = true;
+    pork_math_test::nextDouble = 0.0;
+    std__pow__double__double(x, y);
+    return preconditionHolds;
+  };
+  EXPECT_FALSE(holds(-8.0, 0.5));    // NaN
+  EXPECT_FALSE(holds(0.0, -1.0));    // a pole
+  EXPECT_FALSE(holds(10.0, 400.0));  // overflows
+  EXPECT_FALSE(holds(0.1, -400.0));
+  EXPECT_FALSE(holds(1.5, 1100.0));  // finite, outside the sufficient bound
+  EXPECT_TRUE(holds(1.5, 1000.0));
+  EXPECT_TRUE(holds(-8.0, 3.0));
+  EXPECT_TRUE(holds(10.0, 250.0));
+  EXPECT_TRUE(holds(1e-300, 5.0));   // underflow is no error
+  EXPECT_TRUE(holds(0.0, 2.5));
+  // Mixed arguments go through double.
+  preconditionHolds = true;
+  pork_math_test::nextDouble = 8.0;
+  EXPECT_EQ(std__pow__double__int(2.0, 3), 8.0);
+  EXPECT_EQ(std__pow__int__int(2, 3), 8.0);
+  EXPECT_EQ(std__pow__float__int(2.0f, 3), 8.0);
+  EXPECT_TRUE(preconditionHolds);
+}
+
 // Exakta kontrakt: samma svar som libm för alla indata, också NaN och ±∞.
 template <typename T>
 std::vector<T> allInputs() {

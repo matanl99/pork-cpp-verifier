@@ -133,6 +133,97 @@ double std__sqrt__double(double x) {
   return r;
 }
 
+// --- pow -------------------------------------------------------------------
+// For finite arguments. A NaN result and a pole are preconditions: x >= 0
+// or y a whole number, and x != 0 or y > 0. So is an overflow, as for *,
+// by a bound that is sufficient and not exact: with e = floor(log2 |x|),
+// |x|^y < 2^(y * (e + 1)) for |x| >= 1 and y > 0, and |x|^y <= 2^(y * e)
+// for |x| < 1 and y < 0, so the exponent of two is required to be at most
+// 1023 (127 for float). pow(1.5, 1100) is finite and outside the bound.
+// The result is finite, 1 for y == 0 or x == 1, zero for x == 0, at least
+// 1 in magnitude when |x| >= 1 and y > 0 or |x| < 1 and y < 0, at most 1
+// otherwise, and not negative for x > 0. An underflow is not an error.
+// An assumption about libm (glibc): the result is on the right side of 1.
+// With an argument that is not finite nothing is assumed of the result.
+
+int pork_pow_exponent_d(double ax) {  // floor(log2 ax) for a normal ax > 0; a lower bound for a subnormal
+  unsigned long long bits;
+  memcpy(&bits, &ax, sizeof bits);
+  int biased = (int)((bits >> 52) & 0x7ffULL);
+  return biased == 0 ? -1074 : biased - 1023;
+}
+
+int pork_pow_exponent_f(float ax) {
+  unsigned int bits;
+  memcpy(&bits, &ax, sizeof bits);
+  int biased = (int)((bits >> 23) & 0xffU);
+  return biased == 0 ? -149 : biased - 127;
+}
+
+double pork_pow_d(double x, double y) {
+  if (!PORK_FINITE_D(x) || !PORK_FINITE_D(y)) return nondet_double();
+  if (y == 0.0 || x == 1.0) return 1.0;
+  double ax = x < 0.0 ? 0.0 - x : x;
+  _Bool whole = y >= 0x1p53 || y <= -0x1p53 || (double)(long long)y == y;
+  __CPROVER_assert(x >= 0.0 || whole, "precondition of 'std::pow': x >= 0 or y is a whole number");
+  __CPROVER_assert(x != 0.0 || y > 0.0, "precondition of 'std::pow': x != 0 or y > 0");
+  double r = PORK_NONDET_FINITE_D();
+  __CPROVER_assume(PORK_FINITE_D(r));
+  if (ax == 0.0) {
+    __CPROVER_assume(r == 0.0);
+    return r;
+  }
+  int e = pork_pow_exponent_d(ax);
+  if (ax >= 1.0 && y > 0.0)
+    __CPROVER_assert(y <= 1023.0 / (double)(e + 1),
+                     "precondition of 'std::pow': no overflow: y * (floor(log2 |x|) + 1) <= 1023");
+  if (ax < 1.0 && y < 0.0)
+    __CPROVER_assert(0.0 - y <= 1023.0 / (double)(0 - e),
+                     "precondition of 'std::pow': no overflow: y * floor(log2 |x|) <= 1023");
+  if ((ax >= 1.0) == (y > 0.0)) __CPROVER_assume(r >= 1.0 || r <= -1.0);
+  else __CPROVER_assume(r <= 1.0 && r >= -1.0);
+  if (x > 0.0) __CPROVER_assume(r >= 0.0);
+  return r;
+}
+
+float pork_pow_f(float x, float y) {
+  if (!PORK_FINITE_F(x) || !PORK_FINITE_F(y)) return nondet_float();
+  if (y == 0.0f || x == 1.0f) return 1.0f;
+  float ax = x < 0.0f ? 0.0f - x : x;
+  _Bool whole = y >= 0x1p24f || y <= -0x1p24f || (float)(int)y == y;
+  __CPROVER_assert(x >= 0.0f || whole, "precondition of 'std::pow': x >= 0 or y is a whole number");
+  __CPROVER_assert(x != 0.0f || y > 0.0f, "precondition of 'std::pow': x != 0 or y > 0");
+  float r = PORK_NONDET_FINITE_F();
+  __CPROVER_assume(PORK_FINITE_F(r));
+  if (ax == 0.0f) {
+    __CPROVER_assume(r == 0.0f);
+    return r;
+  }
+  int e = pork_pow_exponent_f(ax);
+  if (ax >= 1.0f && y > 0.0f)
+    __CPROVER_assert(y <= 127.0f / (float)(e + 1),
+                     "precondition of 'std::pow': no overflow: y * (floor(log2 |x|) + 1) <= 127");
+  if (ax < 1.0f && y < 0.0f)
+    __CPROVER_assert(0.0f - y <= 127.0f / (float)(0 - e),
+                     "precondition of 'std::pow': no overflow: y * floor(log2 |x|) <= 127");
+  if ((ax >= 1.0f) == (y > 0.0f)) __CPROVER_assume(r >= 1.0f || r <= -1.0f);
+  else __CPROVER_assume(r <= 1.0f && r >= -1.0f);
+  if (x > 0.0f) __CPROVER_assume(r >= 0.0f);
+  return r;
+}
+
+// An argument of another arithmetic type is converted to double
+// ([cmath.syn]); float with float stays float.
+double std__pow__double__double(double x, double y) { return pork_pow_d(x, y); }
+float std__pow__float__float(float x, float y) { return pork_pow_f(x, y); }
+double std__pow__double__float(double x, float y) { return pork_pow_d(x, (double)y); }
+double std__pow__float__double(float x, double y) { return pork_pow_d((double)x, y); }
+double std__pow__double__int(double x, int y) { return pork_pow_d(x, (double)y); }
+double std__pow__int__double(int x, double y) { return pork_pow_d((double)x, y); }
+double std__pow__float__int(float x, int y) { return pork_pow_d((double)x, (double)y); }
+double std__pow__int__float(int x, float y) { return pork_pow_d((double)x, (double)y); }
+double std__pow__int__int(int x, int y) { return pork_pow_d((double)x, (double)y); }
+
 // --- ceil ------------------------------------------------------------------
 // Ett heltal r >= x med r - 1 < x. Från 2^23 (float) / 2^52 (double) är alla
 // flyttal heltal och ceil(x) == x; där är r - 1 == r, så r == x krävs.

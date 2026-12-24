@@ -3496,3 +3496,20 @@ line. Every other parameter, and `this`, has no value here and is named
 on one last line, `(inputs not shown: this, b)`, so that a finding whose
 inputs are objects does not look like an option without effect. A
 function whose inputs are all shown has no such line.
+
+SLV-194  Contract for std::pow  [test: MathContracts.Pow, MathContracts.PowPreconditions]
+contracts/std.c shall give std::pow a contract for finite arguments of
+float and float, of double and double, and of the mixes of float, double
+and int, which are computed in double ([cmath.syn]). Its preconditions
+are that the result is no NaN (`x >= 0 or y is a whole number`), that it
+is no pole (`x != 0 or y > 0`) and that it does not overflow. The last is
+a bound that is sufficient and not exact: with e = floor(log2 |x|),
+y * (e + 1) <= 1023 for |x| >= 1 and y > 0, and y * e <= 1023 for |x| < 1
+and y < 0 (127 for float), so a power that is finite and near the
+largest value can be a finding. The result is finite; it is 1 for
+y == 0 or x == 1, zero for x == 0, at least 1 in magnitude where the
+power is mathematically at least 1 and at most 1 otherwise, and not
+negative for x > 0. An underflow is no error. Nothing more is assumed of
+the value, and nothing of the result when an argument is not finite. The
+unit test checks the contract against libm (SLV-69), with pairs at the
+bound on the overflow.
