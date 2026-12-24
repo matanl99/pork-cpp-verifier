@@ -1,9 +1,6 @@
 // A bounded array field and its length form one resource.
 #include "ArrayOwnerCache.hpp"
 #include "ArrayMethods.hpp"
-#include <cstdlib>
-#include <iostream>
-#include <syncstream>
 #include "PureExchange.hpp"
 
 using namespace clang;
@@ -193,24 +190,14 @@ static OwnerProof callerProof(const FieldDecl& f, const FieldDecl& length, const
 static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted, std::optional<OwnerProof>* proofOut) {
   const auto* size = arrayShape(f);
   if (!size) return nullptr;
-  const char* mode = std::getenv("PORK_TEST_ARRAY_FLOW");
-  if (mode && std::string_view(mode) == "primary") {
-    const auto proof = proveArrayMethods(f, *size);
-    if (!proof.failure.empty()) return nullptr;
-    // Keep the existing translation and caller model for the proven subset.
-    if (fixedArray(f, size, accepted)) return size;
-    if (accepted) accepted->sanctioned.insert(proof.operations.begin(), proof.operations.end());
-    if (proofOut) *proofOut = callerProof(f, *size, proof);
-    return size;
-  }
-  const auto* fixed = fixedArray(f, size, accepted);
-  if (mode && std::string_view(mode) == "compare") {
-    const auto proof = proveArrayMethods(f, *size);
-    std::osyncstream(std::cerr) << "array-flow " << f.getQualifiedNameAsString()
-        << " fixed=" << (fixed ? "yes" : "no") << " proof="
-        << (proof.failure.empty() ? "yes" : "no " + proof.failure) << '\n';
-  }
-  return fixed;
+  const auto proof = proveArrayMethods(f, *size);
+  if (!proof.failure.empty()) return nullptr;
+  // Only after the proof succeeds, select the existing caller model
+  // for arrays whose methods Silver can translate.
+  if (fixedArray(f, size, accepted)) return size;
+  if (accepted) accepted->sanctioned.insert(proof.operations.begin(), proof.operations.end());
+  if (proofOut) *proofOut = callerProof(f, *size, proof);
+  return size;
 }
 
 const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted, std::optional<OwnerProof>* proofOut) {

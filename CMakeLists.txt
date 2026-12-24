@@ -296,7 +296,7 @@ add_test(NAME local_owner_paths
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_paths.py $<TARGET_FILE:pork>)
 add_test(NAME array_effects
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_effects.py $<TARGET_FILE:pork>)
-add_test(NAME array_flow_comparison
+add_test(NAME array_flow
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_flow.py $<TARGET_FILE:pork>)
 add_test(NAME owner_effects
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_effects.py $<TARGET_FILE:pork>)

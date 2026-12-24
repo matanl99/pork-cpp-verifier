@@ -453,21 +453,18 @@ argument is not a value type). Emptiness is as for any std::unique_ptr
 
 STN-106  RAII: an owning pointer field
 The array form is a closed class with one private arithmetic array owner
-and one private size_t length. The constructor initializes both from the
-same parameter, using ordinary new T[n]{}. Copying is deleted. A move
-constructor exchanges the pointer with nullptr and the length with zero.
-Move assignment guards against self assignment and deletes the old array
-before making those same exchanges.
-The destructor performs delete[] on the original field. An accessor
-returns data[i] through this, optionally preceded by PORK_PRE(i < n).
-Index bounds are a Silver obligation (SLV-75).
+and one private size_t length. Copying is deleted. Stone shall check the
+method bodies against the array invariant below. Allocation uses ordinary
+new T[n]{}. An accessor returns data[i] through this, optionally preceded
+by PORK_PRE(i < n). Index bounds are a Silver obligation (SLV-75).
 
-Array method proof under review. The comparison mode leaves all
-verdicts unchanged. In the experimental primary mode the method proof
-must succeed before an array owner qualifies. The existing array forms
-retain their translation. Other proved forms receive no Silver translation.
-Primary mode cannot consume or publish receipts or certify a Shield
-delivery.
+Silver translates only the subset with direct initialization of both fields
+from the same parameter, a destructor that performs delete[] on the
+original field and indexed accessors. Optional moves exchange the source
+pointer with nullptr and its length with zero. Move assignment guards
+against self assignment and deletes the old array before those exchanges.
+Other proved array classes have no Silver translation.
+
 At every ordinary method boundary either the pointer is null and the
 length is zero, or it exclusively owns one live array of exactly that
 length. A zero-length allocation may have a non-null pointer. Only a
@@ -494,8 +491,8 @@ A valid empty array after a throw is insufficient if the caller knew
 the array was non-empty on entry. A handler can still rely on that fact
 under the current caller rules. Normal and exceptional exits are
 checked separately for each input occupancy and for distinct and
-identical objects. An unsupported operation or failed proof has no
-successful comparison result, even if the fixed rule accepts.
+identical objects. An unsupported operation or failed proof disqualifies
+the field as an array owner.
 
 For additional array methods the caller uses the receiver and peer
 occupancies at entry to select the applicable normal exits. It may rely

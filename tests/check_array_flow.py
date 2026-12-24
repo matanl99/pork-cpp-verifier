@@ -1,5 +1,4 @@
-"""Compare array method proofs with the shipped Stone rule."""
-import os
+"""Check array method proofs through the standard Stone verdicts."""
 from pathlib import Path
 import subprocess
 import sys
@@ -91,29 +90,10 @@ if __name__ == '__main__':
                         ''.join(source(k, v) for k, v in (variants | invalid).items()))
         trust = Path(__file__).resolve().parents[1] / 'examples/ownership/scalar.trust'
         cmd = [sys.argv[1], '--jobs=1', '--color=never', '--trust', str(trust), str(path), '--', '-std=c++23']
-        result = subprocess.run(cmd, text=True, capture_output=True, timeout=30,
-                                env=dict(os.environ, PORK_TEST_ARRAY_FLOW=''))
+        result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stderr
-        fixed = {'Basic', 'Reordered', 'Move', 'Assignment'}
-        assert 'array-flow ' not in result.stderr
-        comparison = subprocess.run(cmd, text=True, capture_output=True, timeout=30,
-                                    env=dict(os.environ, PORK_TEST_ARRAY_FLOW='compare'))
-        assert comparison.returncode == result.returncode and comparison.stdout == result.stdout
         for name in variants | invalid:
-            rows = {line for line in comparison.stderr.splitlines() if line.startswith(f'array-flow {name}::p ')}
-            assert len(rows) == 1, (name, rows)
-            line = rows.pop()
-            assert ('fixed=yes' in line) == (name in fixed), line
-            assert ('proof=yes' in line) == (name in variants), line
-            if name == 'EmptyOnThrow':
-                assert 'exceptional exit changes occupancy' in line, line
-            if name == 'LiveTemporary':
-                assert 'temporary still owns array' in line, line
-        primary = subprocess.run(cmd, text=True, capture_output=True, timeout=30,
-                                 env=dict(os.environ, PORK_TEST_ARRAY_FLOW='primary'))
-        assert primary.returncode == 0, primary.stderr
-        for name in variants | invalid:
-            lines = [line for line in primary.stdout.splitlines() if f': {name}::' in line]
+            lines = [line for line in result.stdout.splitlines() if f': {name}::' in line]
             assert lines, name
             for line in lines:
                 if 'ThrowWithTemporary::update:' in line:
@@ -122,4 +102,4 @@ if __name__ == '__main__':
                     assert 'throws something other' in line, line
                 else:
                     assert (': stone' in line) == (name in variants), line
-        print(f'{len(fixed)} fixed, {len(variants)} proved, {len(invalid)} rejected')
+        print(f'{len(variants)} proved, {len(invalid)} rejected')

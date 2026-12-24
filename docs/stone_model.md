@@ -33,14 +33,14 @@ Stone checks each method body against this invariant under
 [STN-106](../spec/1_stone.txt). The same check applies when producing
 library receipts or analyzing a Shield delivery.
 
-### Testing array owners
+### Array owners
 
-The default array rule still checks the fixed protocol in STN-106.
-Set `PORK_TEST_ARRAY_FLOW=compare` to see the independent method proof
-on stderr while keeping the default verdicts. For a caller analysis
-with the new proof, use `PORK_TEST_ARRAY_FLOW=primary`. The latter
-disables receipts, verdict export and Shield. Silver declines methods
-outside its existing array translation.
+Stone checks the method bodies of an array owner under STN-106.
+Silver translates a narrower set of classes with direct construction,
+destruction, indexed access and optional moves. Adding a method such
+as `resize` can therefore leave the whole class and callers that depend
+on its methods at Stone. The report explains when the array method
+proof has no Silver translation.
 
 An array owner pairs a pointer with an element count. A successful
 `resize` that installs a fresh allocation lets callers use the new

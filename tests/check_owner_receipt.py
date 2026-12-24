@@ -102,3 +102,38 @@ with tempfile.TemporaryDirectory() as work:
     for name in ("empty", "empty_direct", "returned_empty", "after"):
         for output in (joint, imported):
             require(output, rf": {name}: not-stone: loans: .*may be empty")
+
+# A library using the extended array proof can publish its Stone verdict.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "array.hpp").write_text("int array_value();\n")
+    (root / "array.cpp").write_text("""
+#include "array.hpp"
+#include <cstddef>
+class Array {
+  int* p;
+  std::size_t len;
+public:
+  Array() : p(nullptr), len(0) {}
+  Array(const Array&) = delete;
+  Array& operator=(const Array&) = delete;
+  ~Array() { delete[] p; }
+  void resize(std::size_t n) {
+    int* next = new int[n]{};
+    delete[] p;
+    p = next;
+    len = n;
+  }
+  int read(std::size_t i) const { return p[i]; }
+};
+int array_value() { Array a; a.resize(1); return a.read(0); }
+""")
+    (root / "client.cpp").write_text('#include "array.hpp"\nint main() { return array_value(); }\n')
+    run(compiler, "-std=c++23", "-c", "array.cpp", "-o", "array.o")
+    run(archiver, "rcs", "libarray.a", "array.o")
+    run(compiler, "-std=c++23", "client.cpp", "libarray.a", "-o", "client")
+    run(root / "client")
+    exported = analyse("array.cpp", "--trust", trust, "--receipt-out=array.receipt",
+                       "--receipt-library=libarray.a", "--receipt-header=array.hpp")
+    require(exported, r"array_value: stone")
+    require(analyse("client.cpp", "--receipt=array.receipt"), r"main: stone: assuming receipt libarray\.a")
