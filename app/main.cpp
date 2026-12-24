@@ -509,8 +509,15 @@ std::string receiptHeaderName(const std::string& header) {
 }
 
 // --receipt-out: written after the analysis, as --reasons-out.
-int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef contractHashes = {}) {
+int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef contractHashes = {},
+                     const std::map<std::string, std::string>& definedIn = {}) {
   if (receipt == nullptr || rc == pork::analysisFailed) return rc;
+  // SLV-21: a contract the receipt carries under a name a contract file
+  // of this run defines would stop every client; stop here instead.
+  if (std::string clash = pork::receiptOwnClash(receipt->text, definedIn); !clash.empty()) {
+    llvm::errs() << "error: --receipt-out: " << clash << "\n";
+    return pork::analysisFailed;
+  }
   for (const std::string& name : receipt->leftOut)
     llvm::errs() << "pork: note: '" << name << "' is not defined in --receipt-library=" << receiptLibrary
                  << ": left out of the receipt (STN-228)\n";
@@ -1492,7 +1499,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // its own. Two receipts are compared above (contractClash). Also
   // with receipts alone: a receipt's contract may define a name std.c
   // defines (a function `std__abs(int)` of the library is std__abs__int).
-  if (contracts.size() > 1) {
+  // The names each file defines, in every reading a prover uses; also for
+  // --receipt-out alone, which checks the receipt it writes against them.
+  std::vector<std::set<std::string>> definitions;
+  if (contracts.size() > 1 || receiptPtr != nullptr) {
     // With Eva, the file as Frama-C reads it too (__FRAMAC__, its own
     // preprocessor): it takes the first of two definitions with a warning.
     // What it adds to every file (the header's declarations) is not the file's.
@@ -1514,7 +1524,6 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         evaAdds = evaDefinitions(std::string(empty));
       }
     }
-    std::map<std::string, std::size_t> definedIn;
     for (std::size_t k = 0; k < contracts.size(); ++k) {
       std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
       // A file CBMC does not read is no file it proves with: stop when it
@@ -1539,7 +1548,16 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       }
       for (const std::string& name : evaDefinitions(contracts[k]))
         if (!evaAdds.contains(name)) names.insert(name);
-      for (const std::string& name : names) {
+      definitions.push_back(std::move(names));
+    }
+  }
+  std::map<std::string, std::string> ownDefinedIn;  // for --receipt-out
+  for (std::size_t k = 0; k < definitions.size() && k < ownContracts; ++k)
+    for (const std::string& name : definitions[k]) ownDefinedIn.try_emplace(name, contracts[k]);
+  if (contracts.size() > 1) {
+    std::map<std::string, std::size_t> definedIn;
+    for (std::size_t k = 0; k < contracts.size(); ++k) {
+      for (const std::string& name : definitions[k]) {
         auto [known, fresh] = definedIn.try_emplace(name, k);
         if (fresh || (known->second >= ownContracts && k >= ownContracts)) continue;
         auto shown = [&](std::size_t i) {
@@ -1783,7 +1801,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                            silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget);
     evaSummary();
     report.finish();
-    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
+    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes,
+                            ownDefinedIn);
   }
 
   std::string dir = cacheDirectory();
@@ -1812,6 +1831,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                  << " from cache (" << dir << ")\n";
   standaloneSummary();
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
-  return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
+  return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes,
+                            ownDefinedIn);
 }
 }  // namespace

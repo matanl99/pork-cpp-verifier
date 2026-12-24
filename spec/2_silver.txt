@@ -250,8 +250,12 @@ when a --contracts file or the contracts of a receipt define a function
 that contracts/std.c, another --contracts file or (for a --contracts file)
 the contracts of a receipt also define, pork shall stop
 before any proof with `--contracts: 'f' has a contract in both A and B`
-(`--receipt: ...` when no --contracts file is given),
-since a prover given two definitions uses one of them without saying which.
+(`--receipt: ...` when no --contracts file is given), since a prover
+given two definitions uses one of them without saying which. The
+library's run checks the receipt it writes the same way: --receipt-out
+with a contract whose C name contracts/std.c or a --contracts file of that
+run defines stops without a receipt (`the contract of 'f' is 'C', which F
+defines too`), since every client would stop on it.
 So shall two receipts in which one function has different contracts
 (`--receipt: 'f' has different contracts in the receipts of A and B`), or
 whose contracts give two functions one C name (`a::b__c(int)` and

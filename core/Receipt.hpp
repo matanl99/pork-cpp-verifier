@@ -211,6 +211,16 @@ inline std::string explainReceiptContracts(std::string text, const Receipts& rec
 
 // --receipt-out: what the receipt says about the library file; `text`
 // receives the receipt after the analysis.
+// The C name a receipt's contract defines its function under: the target
+// of its `#define f_... NAME` line, or empty.
+std::string contractCName(const std::string& contract);
+
+// SLV-21 for --receipt-out: a contract of the receipt text whose C name a
+// contract file of the run (std.c, --contracts) defines too (`definedIn`:
+// C name -> file). Every client would stop on it, so the library's run
+// does. Empty: none.
+std::string receiptOwnClash(std::string_view text, const std::map<std::string, std::string>& definedIn);
+
 struct ReceiptOut {
   std::string porkVersion;
   std::string library;

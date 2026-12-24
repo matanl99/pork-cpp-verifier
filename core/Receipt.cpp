@@ -295,9 +295,6 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   return r;
 }
 
-namespace {
-// The C name a receipt's contract defines its function under: the target
-// of its `#define f_... NAME` line, or empty.
 std::string contractCName(const std::string& contract) {
   std::size_t at = 0;
   while (at < contract.size()) {
@@ -316,7 +313,19 @@ std::string contractCName(const std::string& contract) {
   }
   return {};
 }
-}  // namespace
+
+std::string receiptOwnClash(std::string_view text, const std::map<std::string, std::string>& definedIn) {
+  auto receipt = parseReceipt(text);
+  if (!receipt) return "";
+  for (const auto& [usr, e] : receipt->entries) {
+    if (e.level != "silver") continue;
+    std::string name = contractCName(e.contract);
+    if (auto it = definedIn.find(name); !name.empty() && it != definedIn.end())
+      return "the contract of '" + e.name + "' is '" + name + "', which " + it->second +
+             " defines too: a client cannot use both, rename the function";
+  }
+  return "";
+}
 
 std::string Receipts::contractClash() const {
   struct Seen {

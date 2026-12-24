@@ -19,6 +19,8 @@
     in them (two versions of a library), or when the contracts of two
     functions have one C name (`a::b__c(int)` and `a__b::c(int)` are both
     a__b__c__int); the same receipt twice does not,
+  - a library run whose receipt would carry a contract under a name
+    std.c defines stops before it writes the receipt,
   - with Eva, a definition that only Frama-C's reading has (#ifdef
     __FRAMAC__) stops --silver too (Frama-C takes the first of two
     definitions); without Eva it changes nothing,
@@ -181,7 +183,8 @@ def main():
                   "the contracts of a receipt" in both.stderr and "quarter:" not in both.stdout,
                   f"a contract file against a receipt: {both.stdout}{both.stderr}")
 
-        # A receipt alone: its contract takes the name of std::abs(int).
+        # A library whose contract takes the name of std::abs(int): its own
+        # run stops before it writes the receipt.
         (work / "abs.hpp").write_text("int std__abs(int a);\n")
         (work / "abs.cpp").write_text('#include "abs.hpp"\nint std__abs(int a) { return a < 0 ? 0 : 7; }\n')
         (work / "user.cpp").write_text("#include <cstdlib>\n"
@@ -191,9 +194,25 @@ def main():
         subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "libabs.a", "abs.o"], cwd=work, check=True, timeout=60)
         made = subprocess.run([*base, f"--receipt-out={work / 'abs.receipt'}", f"--receipt-library={work / 'libabs.a'}",
                                str(work / "abs.cpp"), *tail], capture_output=True, text=True, timeout=300)
-        text = (work / "abs.receipt").read_text() if (work / "abs.receipt").exists() else ""
-        check(" std__abs__int\n" in text, f"a receipt with the contract std__abs__int: {made.stdout}{made.stderr}")
-        alone = subprocess.run([*base, f"--receipt={work / 'abs.receipt'}", str(work / "user.cpp"), *tail],
+        check(made.returncode != 0 and not (work / "abs.receipt").exists() and
+              "--receipt-out: the contract of 'std__abs' is 'std__abs__int', which " in made.stderr,
+              f"a library with the contract std__abs__int: {made.stdout}{made.stderr}")
+
+        # A receipt alone (made elsewhere, with another std.c): the client
+        # stops too. Made here from xstd__abs, its C name renamed.
+        (work / "xabs.hpp").write_text("int xstd__abs(int a);\n")
+        (work / "xabs.cpp").write_text('#include "xabs.hpp"\nint xstd__abs(int a) { return a < 0 ? 0 : 7; }\n')
+        subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(work), "-c", "xabs.cpp", "-o",
+                        "xabs.o"], cwd=work, check=True, timeout=60)
+        subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "libxabs.a", "xabs.o"], cwd=work, check=True,
+                       timeout=60)
+        made = subprocess.run([*base, f"--receipt-out={work / 'xabs.receipt'}",
+                               f"--receipt-library={work / 'libxabs.a'}", str(work / "xabs.cpp"), *tail],
+                              capture_output=True, text=True, timeout=300)
+        text = (work / "xabs.receipt").read_text() if (work / "xabs.receipt").exists() else ""
+        check(" xstd__abs__int\n" in text, f"a receipt with the contract xstd__abs__int: {made.stdout}{made.stderr}")
+        (work / "xabs.receipt").write_text(text.replace("xstd__abs__int", "std__abs__int"))
+        alone = subprocess.run([*base, f"--receipt={work / 'xabs.receipt'}", str(work / "user.cpp"), *tail],
                                capture_output=True, text=True, timeout=300)
         check(alone.returncode != 0 and "--receipt: 'std__abs__int' has a contract in both " in alone.stderr and
               "the contracts of a receipt" in alone.stderr and "g:" not in alone.stdout,
