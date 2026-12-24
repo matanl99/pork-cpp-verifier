@@ -41,6 +41,7 @@ class CachingProverTest : public ::testing::Test {
   void TearDown() override { (void)llvm::sys::fs::remove_directories(dir); }
 
   CachingProver make(bool retryTimeouts = false) { return CachingProver(inner, {dir, retryTimeouts}); }
+  CachingProver proveAgain() { return CachingProver(inner, {dir, false, true}); }
 
   std::string dir;
   CountingProver inner;
@@ -344,4 +345,55 @@ TEST_F(CachingProverTest, SavedGivesAnyStoredAnswerWithoutProving) {
   ASSERT_FALSE(slow->has_value());
   EXPECT_TRUE(slow->error().timedOut);
   EXPECT_EQ(again.timeouts(), 1u);
+}
+
+TEST_F(CachingProverTest, ProveAgainReadsNothingAndSavesAnAnswer) {
+  (void)make().prove("int f(void);");
+  auto again = proveAgain();
+  auto r = again.prove("int f(void);");
+  EXPECT_EQ(inner.calls, 2);
+  EXPECT_EQ(again.hits(), 0u);
+  EXPECT_EQ(again.stored(), 1u);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_FALSE(again.saved("int f(void);").has_value());
+  (void)proveAgain().prove("int g(void);");
+  auto reader = make();
+  EXPECT_TRUE(reader.prove("int g(void);").has_value());
+  EXPECT_EQ(reader.hits(), 1u);
+  EXPECT_EQ(inner.calls, 3);
+}
+
+TEST_F(CachingProverTest, ProveAgainReplacesASavedTimeoutWithAnAnswer) {
+  inner.answer = std::unexpected(ProverError{"cbmc timed out after 30 s", true});
+  (void)make().prove("int f(void);");
+  inner.answer = std::vector<ProofFailure>{};
+  EXPECT_TRUE(proveAgain().prove("int f(void);").has_value());
+  auto reader = make();
+  EXPECT_TRUE(reader.prove("int f(void);").has_value());
+  EXPECT_EQ(reader.hits(), 1u);
+  EXPECT_EQ(inner.calls, 2);
+}
+
+TEST_F(CachingProverTest, ProveAgainDoesNotSaveATimeout) {
+  inner.answer = std::unexpected(ProverError{"cbmc timed out after 30 s", true});
+  auto again = proveAgain();
+  auto r = again.prove("int f(void);");
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error().message, "cbmc timed out after 30 s");
+  EXPECT_EQ(again.stored(), 0u);
+  EXPECT_EQ(again.timeouts(), 1u);
+  auto reader = make();
+  (void)reader.prove("int f(void);");
+  EXPECT_EQ(reader.hits(), 0u);
+  EXPECT_EQ(inner.calls, 2);
+}
+
+TEST_F(CachingProverTest, ProveAgainKeepsASavedAnswerOnATimeout) {
+  (void)make().prove("int f(void);");
+  inner.answer = std::unexpected(ProverError{"cbmc timed out after 30 s", true});
+  EXPECT_FALSE(proveAgain().prove("int f(void);").has_value());
+  auto reader = make();
+  EXPECT_TRUE(reader.prove("int f(void);").has_value());
+  EXPECT_EQ(reader.hits(), 1u);
+  EXPECT_EQ(inner.calls, 2);
 }

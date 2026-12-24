@@ -204,6 +204,14 @@ Changes since 0.15.0.
   containers. Another temporary range gets the advice to name it in a
   local first (SLV-183).
 
+- **`--no-silver-cache` saves what it proves.** The option still reads no
+  saved result and proves everything again, but a proof or a finding from
+  such a run is now saved and replaces a saved timeout. A timeout from such
+  a run is not saved, and a saved proof is never replaced by a timeout. A
+  function whose proof is close to the limit no longer stays at a saved
+  timeout from one slow run. To leave the saved results untouched, give
+  `--silver-cache` an empty directory. (SLV-191)
+
 ### Fixes
 
 - **The contract files are found from where the binary is.** A source

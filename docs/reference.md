@@ -729,8 +729,17 @@ Time and memory limits are not part of the key: an answer holds whatever the
 limit. A timeout, an out-of-memory result and a solver that gave up are
 saved with their limit and reused only while the new limit is not larger, so
 raising the limit retries only those functions. `--silver-slow` retries them
-even with the same limit, and `--no-silver-cache` neither reads nor writes
-the cache. `--keep-c <dir>` also bypasses it, so that the C files are written.
+even with the same limit. `--keep-c <dir>` bypasses the cache, so that the C
+files are written.
+
+`--no-silver-cache` proves everything again: it reads no saved result. A
+proof or a finding from such a run is still saved, because it holds whatever
+the limit and the load of the machine, and it replaces a saved timeout. A
+timeout from such a run is not saved, so a run on a busy machine never makes
+the saved results worse. A function whose proof is close to the limit can
+have a saved timeout from an unlucky run: one run with `--no-silver-cache`
+or `--silver-slow` that proves it puts the proof in its place. To leave the
+saved results untouched, give `--silver-cache` an empty directory.
 
 ### Findings
 

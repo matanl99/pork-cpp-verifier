@@ -136,6 +136,7 @@ std::string CachingProver::key(const std::string& program) const {
 }
 
 std::optional<ProofResult> CachingProver::saved(const std::string& program) {
+  if (options_.proveAgain) return std::nullopt;  // nothing is read
   llvm::SmallString<256> path(options_.dir);
   std::string k = key(program);
   llvm::sys::path::append(path, k.substr(0, 2), k + ".json");
@@ -157,7 +158,7 @@ ProofResult CachingProver::prove(const std::string& program) {
   std::string k = key(program);
   llvm::sys::path::append(path, k.substr(0, 2), k + ".json");
 
-  if (auto buf = llvm::MemoryBuffer::getFile(path)) {
+  if (auto buf = llvm::MemoryBuffer::getFile(path); buf && !options_.proveAgain) {
     auto e = fromJson((*buf)->getBuffer());
     bool reuse = false;
     if (e && e->result)
@@ -199,6 +200,9 @@ ProofResult CachingProver::prove(const std::string& program) {
   if (r && !r->empty() && inner_.conflictLimit() != 0) return r;
   if (!r && r.error().timedOut) ++timeouts_;
   if (ranOutOfMemory(r)) ++outOfMemory_;
+  // A run that reads nothing saves only what holds whatever the limits and
+  // the load: a timeout from it would otherwise come back as "(cached)".
+  if (options_.proveAgain && !r) return r;
 
   // Fynd 4 (granskning av cache/process 2026-12-04): en samtidig körning kan
   // ha sparat något bättre under tiden. Ett svar (bevisat eller fynd) vinner
@@ -232,7 +236,10 @@ ProofResult CachingProver::prove(const std::string& program) {
     written = !os.has_error();
     os.clear_error();  // fynd 3: aldrig report_fatal_error i destruktorn
   }
-  if (!written || llvm::sys::fs::rename(temp, path)) (void)llvm::sys::fs::remove(temp);
+  if (!written || llvm::sys::fs::rename(temp, path))
+    (void)llvm::sys::fs::remove(temp);
+  else if (r)
+    ++stored_;
   return r;
 }
 

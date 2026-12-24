@@ -3360,3 +3360,16 @@ access to the object (a member, a non-dispatching call, `get()`,
 `release()`, `*p` as a value), `std::make_unique<T>` of such a T, and T
 without a virtual destructor. A std::unique_ptr<T> with T final is an
 ordinary std::unique_ptr (SLV-77): it owns a T.
+
+SLV-191  Proving again (--no-silver-cache)  [test: CachingProverTest.ProveAgainReadsNothingAndSavesAnAnswer, CachingProverTest.ProveAgainReplacesASavedTimeoutWithAnAnswer, CachingProverTest.ProveAgainDoesNotSaveATimeout, CachingProverTest.ProveAgainKeepsASavedAnswerOnATimeout]
+With --no-silver-cache no saved result shall be read: every proof runs
+again, and --silver-function gives a function that was not chosen no saved
+answer. A proof or a finding from such a run shall be saved, since it holds
+whatever the limits and the load of the machine, and it shall replace a
+saved timeout, out-of-memory result or solver that gave up. A timeout, an
+out-of-memory result and a solver that gave up from such a run shall not be
+saved, so a run on a loaded machine never makes the saved results worse. In
+every run a saved proof or finding shall never be replaced by a timeout.
+The run shall name how many answers it saved (`pork: silver: saved N of M
+answers (<dir>)`). --silver-cache with an empty directory leaves the saved
+results untouched.

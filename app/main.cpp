@@ -111,7 +111,9 @@ llvm::cl::opt<std::string> silverCache(
     "silver-cache", llvm::cl::desc("Directory for saved Silver results (default ~/.cache/pork/silver)"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(category));
 llvm::cl::opt<bool> noSilverCache(
-    "no-silver-cache", llvm::cl::desc("Prove everything again, do not read or save results"),
+    "no-silver-cache",
+    llvm::cl::desc("Prove everything again: read no saved result, save only proofs and findings "
+                   "(for an untouched cache give --silver-cache an empty directory)"),
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverConflicts(
     "silver-conflicts",
@@ -1080,7 +1082,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       jobs = static_cast<unsigned>(std::clamp<unsigned long>(ramMB * 3 / 4 / silverMemory, 1, jobs));
     }
   }
-  if (noSilverCache || !keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
+  if (!keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
     std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
                            silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
@@ -1099,12 +1101,17 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::sys::path::append(home, "pork", "silver");
     dir = std::string(home);
   }
-  pork::CachingProver cached(prover, {dir, silverSlow});
+  // --no-silver-cache reads nothing but saves proofs and findings (SLV-191).
+  pork::CachingProver cached(prover, {dir, silverSlow, noSilverCache});
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
                          silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
   evaSummary();
-  if (cached.hits() + cached.misses() > 0)
+  if (noSilverCache) {
+    if (cached.stored() > 0)
+      llvm::errs() << "pork: silver: saved " << cached.stored() << " of " << cached.misses()
+                   << " answers (" << dir << ")\n";
+  } else if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist

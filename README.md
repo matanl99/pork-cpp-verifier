@@ -520,7 +520,7 @@ counterexample is replayed natively before it counts as a difference.
 | Configure and build Pork | `build/pork`, `build/pork_unit_tests`, and `build/compile_commands.json` | Run `pork` to analyze code and use CTest to run the test suite. The compilation database records the compiler flags for Pork's own sources. To analyze another project, use that project's database. |
 | Configure Pork | `build/generated/std.txt` and `build/generated/StdSummaries.cpp` | CMake copies the standard-library loan summaries and embeds their contents in the executable through the generated C++ source. Edit `summaries/std.txt` to change the build input. |
 | Run Silver | Temporary C programs and prover output | Pork passes the generated C to CBMC or ESBMC and reads the prover's result before cleaning up the temporary files. ESBMC also receives a temporary compatibility header. |
-| Run Silver with caching enabled | JSON files under `$XDG_CACHE_HOME/pork/silver`, or `~/.cache/pork/silver` by default | Pork reuses stored prover results for matching inputs and settings. Use `--no-silver-cache` to run without reading or writing the cache. |
+| Run Silver with caching enabled | JSON files under `$XDG_CACHE_HOME/pork/silver`, or `~/.cache/pork/silver` by default | Pork reuses stored prover results for matching inputs and settings. Use `--no-silver-cache` to prove everything again: nothing is read, and only proofs and findings are saved. |
 
 Pork prints analysis verdicts to standard output and diagnostics to standard
 error. To inspect the exact C input sent to the prover, run the quick-start
