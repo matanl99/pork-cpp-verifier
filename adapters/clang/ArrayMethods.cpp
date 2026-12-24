@@ -63,6 +63,8 @@ struct Execution {
       return fail(throwing ? "invalid array at exceptional exit" : "invalid array at normal exit");
     }
     if (peer && !source().matches()) return fail("invalid source array");
+    // A temporary must be consumed on normal return. An exceptional
+    // leak does not affect the invariant of a surviving object.
     if (!throwing && !temporary.slot.canDiscard()) return fail("temporary still owns array");
     const bool survives = !dtor && !(ctor && throwing);
     ArrayOccupancy out{survives && self.data.slot.canDereference(), peer && source().data.slot.canDereference()};
@@ -139,6 +141,8 @@ struct Execution {
     bool yes = false;
     if (peer && selfGuard(c, *peer)) {
       yes = !row.same;
+    } else if (peer && selfComparison(c, *peer, BO_EQ)) {
+      yes = row.same;
     } else {
       bool positive = true;
       if (const auto* u = dyn_cast<UnaryOperator>(c); u && u->getOpcode() == UO_LNot) {

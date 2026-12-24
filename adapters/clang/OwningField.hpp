@@ -153,10 +153,10 @@ inline std::vector<const Expr*> nulledByHand(const CXXConstructorDecl& c, const 
   return {from, cleared};
 }
 
-// `this != &o` eller `&o != this`.
-inline bool selfGuard(const Expr* c, const ParmVarDecl& o) {
+// Keep the polarity explicit. A guard for a transfer must exclude self.
+inline bool selfComparison(const Expr* c, const ParmVarDecl& o, BinaryOperatorKind op) {
   const auto* b = dyn_cast<BinaryOperator>(skipParens(c));
-  if (b == nullptr || b->getOpcode() != BO_NE) return false;
+  if (!b || !b->isEqualityOp() || b->getOpcode() != op) return false;
   auto isThis = [](const Expr* e) { return isa<CXXThisExpr>(e->IgnoreParenImpCasts()); };
   auto isAddr = [&](const Expr* e) {
     const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
@@ -165,6 +165,10 @@ inline bool selfGuard(const Expr* c, const ParmVarDecl& o) {
     return dr != nullptr && dr->getDecl() == &o;
   };
   return (isThis(b->getLHS()) && isAddr(b->getRHS())) || (isAddr(b->getLHS()) && isThis(b->getRHS()));
+}
+
+inline bool selfGuard(const Expr* c, const ParmVarDecl& o) {
+  return selfComparison(c, o, BO_NE);
 }
 
 // STN-106 (e): flyttilldelningen har formen

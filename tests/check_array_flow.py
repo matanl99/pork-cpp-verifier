@@ -21,6 +21,7 @@ init = 'p(new int[n]{}), len(n) {}'
 move = 'X(X&& o) : p(std::exchange(o.p, nullptr)), len(std::exchange(o.len, 0)) {}'
 assign = ('X& operator=(X&& o) { if (this != &o) { delete[] p; p = std::exchange(o.p, nullptr); '
           'len = std::exchange(o.len, 0); } return *this; }')
+early = assign.replace('if (this != &o) {', 'if (&o == this) return *this;').replace('} return', 'return')
 resize = 'void resize(size_t n) { int* q = new int[n]{}; delete[] p; p = q; len = n; }'
 swap = 'void swap(X& o) { std::swap(p, o.p); std::swap(len, o.len); }'
 clear = 'void clear() { delete[] p; p = nullptr; len = 0; }'
@@ -36,6 +37,10 @@ variants = {
     'EarlyExit': ('delete[] p;', 'if (!p) return; delete[] p;'),
     'Move': move,
     'Assignment': assign,
+    'SelfReturn': early,
+    'SelfReturnReversed': early.replace('&o == this', 'this == &o'),
+    'SwapMove': swap.replace('void swap(X& o)', 'X& operator=(X&& o)').replace(' }', ' return *this; }'),
+    'ThrowWithTemporary': 'void update(size_t n) { int* q = new int[n]{}; throw 1; }',
     'ReverseAssignment': assign.replace('p = std::exchange(o.p, nullptr); len = std::exchange(o.len, 0);',
                                         'len = std::exchange(o.len, 0); p = std::exchange(o.p, nullptr);'),
     'Clear': clear,
@@ -52,6 +57,10 @@ variants = {
     'Full': move + assign + clear + resize + swap,
 }
 invalid = {
+    'WrongReturnGuard': early.replace('&o == this', '&o != this'),
+    'WrongTransferGuard': assign.replace('this != &o', 'this == &o'),
+    'LiveTemporary': 'void update(size_t n) { int* q = new int[n]{}; }',
+    'EmptyOnThrow': 'void resize(size_t n) { delete[] p; p = nullptr; len = 0; p = new int[n]{}; len = n; }',
     'WrongDelete': ('delete[] p;', 'delete p;'),
     'DoubleDelete': ('delete[] p;', 'delete[] p; delete[] p;'),
     'WrongLength': ('len(n)', 'len(n + 1)'),
@@ -96,4 +105,8 @@ if __name__ == '__main__':
             line = rows.pop()
             assert ('fixed=yes' in line) == (name in fixed), line
             assert ('proof=yes' in line) == (name in variants), line
+            if name == 'EmptyOnThrow':
+                assert 'exceptional exit changes occupancy' in line, line
+            if name == 'LiveTemporary':
+                assert 'temporary still owns array' in line, line
         print(f'{len(fixed)} fixed, {len(variants)} proved, {len(invalid)} rejected')

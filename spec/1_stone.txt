@@ -471,16 +471,27 @@ method that allocates, releases or transfers storage may change the
 length. A new array records the value of its bound at allocation.
 Storing a length requires the same value at exit, possibly through a
 local constant. Moves transfer both components and clear both source
-fields. A swap transfers both components in each direction. Destruction
-must release every owned array with delete[].
+fields on a direct transfer. A swap transfers both components in each
+direction, including when used for move assignment. The method proof
+follows both equality and inequality tests between this and the address
+of the other object, in either operand order. A move assignment can
+therefore return early for self assignment. Destruction must release
+every owned array with delete[].
 
 Intermediate writes may separate the two components within a method.
 Before any possible throw, every surviving object must have matching
 fields and its entry occupancy. A failed constructor has no surviving
-receiver. The source of a failed move still survives. Normal and
-exceptional exits are checked separately for each input occupancy and
-for distinct and identical objects. An unsupported operation or failed
-proof has no successful comparison result, even if the fixed rule accepts.
+receiver. The source of a failed move still survives. A temporary
+allocation must be consumed before a normal return. Stone makes no
+leak-freedom guarantee during unwinding. An allocation left without an
+owner on that path does not by itself invalidate the proof.
+
+A valid empty array after a throw is insufficient if the caller knew
+the array was non-empty on entry. A handler can still rely on that fact
+under the current caller rules. Normal and exceptional exits are
+checked separately for each input occupancy and for distinct and
+identical objects. An unsupported operation or failed proof has no
+successful comparison result, even if the fixed rule accepts.
 
 The scalar form follows.
 A scalar field `T* f` or `const T* f` of a class C qualifies as an owning
