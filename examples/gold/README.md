@@ -1,4 +1,4 @@
-# Pork Gold proof of concept
+# Gold proof of concept
 
 From the repository root, with CBMC installed, run
 

@@ -4,19 +4,20 @@
 
 Pork is an experimental tool for verifying C++. It uses Clang
 to identify functions in an analyzable subset of C++, check declared data
-dependencies, and prove the absence of selected runtime errors. The project
-draws on the
+dependencies, and prove the absence of selected runtime errors. The level
+names are inspired by the
 [SPARK assurance levels](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html).
-Pork is not affiliated with AdaCore or the SPARK project.
+The levels themselves are Pork's own, defined below and in the
+specifications. Pork is not affiliated with AdaCore or the SPARK project.
 
 | | Level | Aims for |
 |---|---|---|
 | 🗿 | **Stone** | Code you can reason about: every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds, which Silver proves. [Specification](spec/1_stone.txt) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and declared postconditions hold within the proof's assumptions. [Specification](spec/2_silver.txt) |
-| 🥇 | **Pork Gold** | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
-| 💎 | **Pork Diamond** | Gold for a function that replaces a named reference (`PORK_EQUIVALENT`): for every input the reference allows, both return the same observable result. [How it works](docs/diamond.md) |
-| 🛡️ | **Pork Shield** | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
+| 🥇 | **Gold** | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
+| 💎 | **Diamond** | Gold for a function that replaces a named reference (`PORK_EQUIVALENT`): for every input the reference allows, both return the same observable result. [How it works](docs/diamond.md) |
+| 🛡️ | **Shield** | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
 
 Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
 prevents Silver too. A Silver proof rests on the translation to C, the
@@ -558,7 +559,7 @@ turns this off). The compiler's own warnings from the project's flags
 
 ## Check a built executable (Shield)
 
-Function verdicts say nothing about code they did not see. Pork Shield
+Function verdicts say nothing about code they did not see. Shield
 starts from one built executable instead: a builder records every object
 and function that the linker put into it, and Pork checks each of them.
 The executable gets the lowest level among its functions, and only when
@@ -617,7 +618,7 @@ to it and `--no-std-trust` turns it off.
 Clang resolves C++ types, overloads, template instantiations, and implicit
 conversions. [`CTranslate.cpp`](adapters/clang/CTranslate.cpp) uses that
 typed AST to express supported operations as C. ESBMC can also analyze C++
-directly through its own Clang frontend. Pork Silver uses the generated C
+directly through its own Clang frontend. Silver uses the generated C
 with either prover so that CBMC and ESBMC check the same model, including
 Pork's contracts and library bounds. Some constructs in the Stone subset
 still lack a Silver translation.
@@ -691,11 +692,11 @@ Use a fresh output directory to retain files from multiple runs.
   derived flow, requirements and the dependency oracle.
 - [The Silver implementation](docs/silver.md): how C++ is translated to C,
   the models of the std types, and the provers.
-- [Pork Gold](examples/gold/README.md): what the extra question proves, with
+- [Gold](examples/gold/README.md): what the extra question proves, with
   examples, and the [corpus measurement](docs/gold-corpus.md).
-- [Pork Diamond](docs/diamond.md): a replacement proved to return what a
+- [Diamond](docs/diamond.md): a replacement proved to return what a
   named reference returns, and its limits.
-- [Pork Shield](docs/shield.md): coverage of a built executable, the build
+- [Shield](docs/shield.md): coverage of a built executable, the build
   profile and how a delivery is checked.
 - [Local ownership](docs/local-ownership.md): the experimental
   `--local-owners` checks for `new` and `delete` within a function.

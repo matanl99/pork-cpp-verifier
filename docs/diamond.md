@@ -1,4 +1,4 @@
-# 💎 Pork Diamond
+# 💎 Diamond
 
 Run the example from the source directory with CBMC on PATH.
 

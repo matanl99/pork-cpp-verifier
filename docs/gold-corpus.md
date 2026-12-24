@@ -1,4 +1,4 @@
-# Pork Gold on the 0.15.0 corpus
+# Gold on the 0.15.0 corpus
 
 This run used the local 0.15.0 base `57f8095` and CBMC 6.11.0. Of 923
 function reports in 80 corpus cases, 259 contained an explicit `PORK_POST`

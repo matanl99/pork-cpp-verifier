@@ -188,13 +188,13 @@ std::uint32_t word_at(std::span<const std::uint8_t> in, std::size_t k) {
    postcondition rules out some result; `silver: not gold: POST excludes no
    output in the model` means it rules out none. Write the postcondition
    callers need, and let a reviewer read it: Gold does not say it is the
-   right one. See [Pork Gold](../examples/gold/README.md).
+   right one. See [Gold](../examples/gold/README.md).
 8. **`--diamond` when a function replaces another**. Keep the
    simple version as the reference, put `PORK_EQUIVALENT(reference)` before
    the fast one, and run `--diamond`. An input where the two differ is an
    error, also under plain `--silver`. A reviewer still reads the
    reference: Diamond says the two agree, not that it is right. See
-   [Pork Diamond](diamond.md).
+   [Diamond](diamond.md).
 
 ## 6. When a verdict says no
 

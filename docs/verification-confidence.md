@@ -7,7 +7,7 @@ preserving the relevant behavior, and the library models and contracts
 holding under the reported assumptions. The matrices show what could
 falsify each guarantee and where the current checks leave gaps.
 
-## Pork Stone
+## Stone
 
 | Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
 |---|---|---|---|
@@ -18,7 +18,7 @@ falsify each guarantee and where the current checks leave gaps.
 
 [Stone specification](../spec/1_stone.txt) · [Runtime oracle](../tests/check_runtime.py) · [Library-summary oracle](../tests/check_summaries.py) · [Analyzer oracle](../tests/check_analyzer.py)
 
-## Pork Bronze
+## Bronze
 
 | Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
 |---|---|---|---|
@@ -28,7 +28,7 @@ falsify each guarantee and where the current checks leave gaps.
 
 [Bronze specification](../spec/3_bronze.txt) · [Flow tests and oracle](../tests/check_flow.py)
 
-## Pork Silver
+## Silver
 
 | Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
 |---|---|---|---|
@@ -39,7 +39,7 @@ falsify each guarantee and where the current checks leave gaps.
 
 [Silver specification](../spec/2_silver.txt) · [Equivalence prototype and limitations](equivalence.md) · [Silver corpus example](../corpus/20_silver.cpp)
 
-## Pork Gold
+## Gold
 
 Silver proves that the implementation satisfies its declared postconditions.
 Gold additionally shows that a legal alternative output would violate a
@@ -54,7 +54,7 @@ inconclusive witness leaves the Silver guarantee intact.
 
 [Gold examples and limits](../examples/gold/README.md) · [Corpus measurement](gold-corpus.md)
 
-## Pork Diamond
+## Diamond
 
 Diamond adds to Gold that the function returns what a named reference
 returns, for every input the reference allows. The two run on copies of
@@ -73,7 +73,7 @@ the reference and the helpers both functions call.
 
 [Diamond: supported forms and limits](diamond.md) · [Specification](../spec/4_diamond.txt)
 
-## Pork Shield
+## Shield
 
 | Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
 |---|---|---|---|
@@ -113,7 +113,7 @@ Pork's AST visitor gathers facts about each function definition, including
 its callees and annotations. Function templates are classified per
 instantiation. [ClangFactsSource.cpp](../adapters/clang/ClangFactsSource.cpp)
 
-### Pork Stone
+### Stone
 
 The local checker examines AST nodes in context. For example, STN-20 permits
 an assignment at statement level and rejects one nested inside a return
@@ -141,7 +141,7 @@ and captures the classification reasons before Bronze runs.
 
 [LoanCheck.cpp](../adapters/clang/LoanCheck.cpp) · [Classify.cpp](../core/Classify.cpp)
 
-### Pork Bronze
+### Bronze
 
 Pork builds its own data-flow representation from the AST and checks
 declared dependencies against inferred ones. Consider a function with
@@ -152,7 +152,7 @@ fails Bronze. The core checks declared requirements before Silver.
 `--flow` displays the inferred dependencies.
 [FlowBuild.cpp](../adapters/clang/FlowBuild.cpp) · [Flow.cpp](../core/Flow.cpp) · [Analyse.cpp](../core/Analyse.cpp)
 
-### Pork Silver
+### Silver
 
 For `return 100 / x;`, the AST identifies the division and connects the
 denominator to the parameter declaration. Pork translates the function to C

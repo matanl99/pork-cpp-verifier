@@ -32,7 +32,7 @@ file cannot be written: then pork says so and exits with 2, as for
   inconclusive query gives `unknown`. Other functions have `no-post` (no
   explicit postcondition in the prologue), `not-silver` (a postcondition
   but no Silver verdict), or `not-run` (no saved answer for an unselected
-  query). See [Pork Gold](../examples/gold/README.md).
+  query). See [Gold](../examples/gold/README.md).
 - **`return_uniqueness`** accompanies `gold`. It is `at-most-one` if no
   allowed input admits two different return values, `multiple` if one does,
   `unknown` for an inconclusive check, `unsupported` for unsupported outputs,
@@ -46,7 +46,7 @@ file cannot be written: then pork says so and exits with 2, as for
   `empty` or `unchecked`, `status` is `equal`, `different`, `unknown`,
   `timeout` or `interrupted`, `proved` is true when the relation earns
   Diamond, `detail` holds the finding and `shared` the project helpers both
-  functions call. See [Pork Diamond](diamond.md).
+  functions call. See [Diamond](diamond.md).
 - **`verdict`**: the text after `name: ` on the report's line, with the
   assumptions in their full form (`--assumptions=full`) and without help
   entries.
