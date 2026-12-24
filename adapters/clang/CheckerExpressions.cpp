@@ -700,7 +700,8 @@ Reason Checker::expr(const Expr* e) {
       return expr(isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS());
     // STN-74: `it != v.end()` där iteratorn är en pekare (std::array): som
     // jämförelsen av iteratorklasser läser den bara v.
-    if (b->isEqualityOp() && b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
+    if ((b->isEqualityOp() || positions_.loopConditions.contains(b)) &&
+        b->getLHS()->getType()->isPointerType() && b->getRHS()->getType()->isPointerType())
       for (const Expr* side : {b->getLHS(), b->getRHS()})
         if (const Expr* call = iteratorSource(side)) readCalls_.insert(call);
     return all(expr(b->getLHS()), expr(b->getRHS()));

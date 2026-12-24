@@ -337,6 +337,18 @@ guard, a read before the guard or in a lambda, a guard that does not
 return) rejects main with a reason that names STN-187. The verdict carries
 `input argv`; Silver does not translate this form (the copy is SLV-151).
 
+Experimental interval mode (--position-intervals). The same text-copy
+and no-escape requirements apply. Each read must prove 0 <= k < argc.
+Start with argc >= 0. Comparisons with nonnegative integer constant
+expressions refine this lower bound on each successor. At a join take
+the smaller lower bound and keep only index facts true on every path.
+For a local int i initialized to a nonnegative constant, the true edge
+of i < argc with unit increment widens i to [0, argc). The back edge
+is safe since i + 1 <= argc <= INT_MAX. With i != argc the initial
+value must also be at most the known lower bound of argc. No alias,
+extra use or write of i is permitted. An unproved read rejects main.
+Only the copied text survives the expression, including on exceptions.
+
 STN-188  Composition roots  [allows]
 A local of a polymorphic class whose fields (also in its bases) are value
 types or references (ports), not abstract, with a virtual destructor or
@@ -919,6 +931,22 @@ within [0, N]:
     are positions i <= j of the same array, T is the element type (const
     added at most: a pointer to a base steps by the base's size,
     [expr.add]/6), and the body uses p only as `*p` or `p->m`.
+Experimental interval mode (--position-intervals). Each cursor must
+remain in [0,N] and each read must lie in [0,N). Widen the loop header
+to the progression from the initial position in the direction of the
+constant step. Intersect with the true edge of < or <=, or the reverse
+comparisons for decreasing positions. Check the last reachable body
+position and the step from it, even when the next guard fails. Accept
+!= only for a unit step towards the endpoint. For two local cursors
+moving inward by one under p < q require q initially below N. On the
+true edge 0 <= p < q < N proves both reads and both steps. No cursor
+may be changed or escape in the body. A symbolic c.size() permits
+only a forward unit step from c.data() towards its matching end.
+The same loans must protect the container throughout the loop.
+Silver reports new loop forms as `not silver (not supported)` with
+`interval position loop (not translated yet)`.
+No failed interval check falls back to the default loop recognizer.
+
 The pointer borrows the array, as indexing does (STN-62). Given to a std
 function (a range or copy's destination), it writes the array's elements
 and nothing else: the flow writes them with values from all arguments, a

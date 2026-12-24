@@ -2,6 +2,7 @@
 // `std::vector<std::string> args(argv, argv + argc);`. Shared by the rules
 // (LocalCheck) and the loan model (LoanCheck), so both see the same form.
 #pragma once
+#include "PositionMode.hpp"
 
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
@@ -223,20 +224,16 @@ struct ArgvReads {
   std::set<const ArraySubscriptExpr*> reads;
 };
 
-inline std::expected<ArgvReads, std::string> argvReadsOf(const FunctionDecl& fd) {
+bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& out,
+                  std::set<const DeclRefExpr*>& allowed);
+
+inline bool guardedArgv(const FunctionDecl& fd, const CompoundStmt& block, ArgvReads& out,
+                        std::set<const DeclRefExpr*>& allowed) {
   const ParmVarDecl* argc = fd.getParamDecl(0);
   const ParmVarDecl* argv = fd.getParamDecl(1);
-  const std::string form =
-      "main's argc and argv may only be copied as `std::vector<std::string> args(argv, argv + argc);` at the top of "
-      "its body, or read as argv[k] after `if (argc < n) return ...;` with k < n (STN-187)";
-  const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
-  if (const auto* ts = dyn_cast_or_null<CXXTryStmt>(fd.getBody())) body = ts->getTryBlock();
-  if (body == nullptr) return std::unexpected(form);
-  ArgvReads out;
   unsigned long long least = 0;
-  std::set<const DeclRefExpr*> allowed;
   std::set<const Stmt*> after;  // top-level statements after the guard
-  for (const Stmt* st : body->body()) {
+  for (const Stmt* st : block.body()) {
     if (out.guard != nullptr) {
       after.insert(st);
       continue;
@@ -252,7 +249,7 @@ inline std::expected<ArgvReads, std::string> argvReadsOf(const FunctionDecl& fd)
           allowed.insert(d);
     }
   }
-  if (out.guard == nullptr || least == 0) return std::unexpected(form);
+  if (out.guard == nullptr || least == 0) return false;
   ASTContext& ctx = fd.getASTContext();
   // Each read of argv in a later top-level statement, outside lambdas.
   struct Reads : DynamicRecursiveASTVisitor {
@@ -283,7 +280,27 @@ inline std::expected<ArgvReads, std::string> argvReadsOf(const FunctionDecl& fd)
     }
   } reads(argv, least, ctx, out, allowed);
   for (const Stmt* st : after) reads.TraverseStmt(const_cast<Stmt*>(st));
-  if (reads.bad || out.reads.empty()) return std::unexpected(form);
+  if (reads.bad || out.reads.empty()) return false;
+  return true;
+}
+
+inline std::expected<ArgvReads, std::string> argvReadsOf(const FunctionDecl& fd) {
+  const ParmVarDecl* argc = fd.getParamDecl(0);
+  const ParmVarDecl* argv = fd.getParamDecl(1);
+  const std::string form =
+      "main's argc and argv may only be copied as `std::vector<std::string> args(argv, argv + argc);` at the top of "
+      "its body, or read as argv[k] after `if (argc < n) return ...;` with k < n (STN-187)";
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (const auto* ts = dyn_cast_or_null<CXXTryStmt>(fd.getBody())) body = ts->getTryBlock();
+  if (body == nullptr) return std::unexpected(form);
+  ArgvReads out;
+  std::set<const DeclRefExpr*> allowed;
+  if (positionIntervals) {
+    if (!intervalArgv(fd, *body, out, allowed))
+      return std::unexpected("main must prove 0 <= k < argc for every copied argv[k] and keep argc and argv local (STN-187)");
+  } else if (!guardedArgv(fd, *body, out, allowed)) {
+    return std::unexpected(form);
+  }
   // No other use of argc or argv anywhere in main, lambdas and handlers
   // included.
   struct Uses : DynamicRecursiveASTVisitor {

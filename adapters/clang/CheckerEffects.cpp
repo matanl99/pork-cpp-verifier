@@ -22,7 +22,7 @@ Reason Checker::exprStmt(const Expr* e) {
     if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
       return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));
     // STN-39: p += n och p -= n är pekararitmetik, som p + n.
-    if (b->isCompoundAssignmentOp() && b->getLHS()->getType()->isPointerType() &&
+    if (b->isCompoundAssignmentOp() && !positions_.steps.contains(b) && b->getLHS()->getType()->isPointerType() &&
         !iteratorStep(b->getLHS(), b->getRHS()) &&
         !(b->getOpcode() == BO_AddAssign && viewFieldStep(b->getLHS(), b->getRHS(), true)))
       return "pointer arithmetic or ordering: " + b->getOpcodeStr().str();

@@ -23,6 +23,8 @@
 // (`a + k`, `++p`) of these forms, and LocalCheck lets exactly those nodes
 // through. Any other decay or arithmetic is rejected as before (STN-39).
 
+#include "PositionMode.hpp"
+
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
@@ -285,6 +287,7 @@ struct Loop {
 };
 
 inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx);
+std::optional<Loop> intervalLoop(const ForStmt& f, ASTContext& ctx);
 
 class Finder : public DynamicRecursiveASTVisitor {
  public:
@@ -352,11 +355,12 @@ class Finder : public DynamicRecursiveASTVisitor {
     return true;
   }
   bool VisitForStmt(ForStmt* f) override {
-    auto loop = permittedLoop(*f, ctx_);
+    auto loop = positionIntervals ? intervalLoop(*f, ctx_) : permittedLoop(*f, ctx_);
     if (!loop) return true;
     commit(loop->start);
     commit(loop->end);
     out.steps.insert(f->getInc());
+    if (positionIntervals) out.steps.insert(f->getCond());
     out.loopConditions.insert(f->getCond());
     return true;
   }

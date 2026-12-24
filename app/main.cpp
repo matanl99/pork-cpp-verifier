@@ -21,6 +21,7 @@
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
+#include "PositionMode.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
 #include "ShieldRun.hpp"
@@ -176,6 +177,9 @@ llvm::cl::opt<std::string> silverEffort(
     llvm::cl::value_desc("level"), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> positionIntervalsOpt(
+    "position-intervals", llvm::cl::desc("Use experimental Stone interval proofs for argv and array positions"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> localOwnersOpt(
     "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
@@ -544,6 +548,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     return pork::analysisFailed;
   }
   if (goldOpt) silverOpt = true;
+  pork::positionIntervals = positionIntervalsOpt;
+  if (positionIntervalsOpt && !receiptOut.empty()) {
+    llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
+    return pork::analysisFailed;
+  }
   if (localOwnersOpt && !receiptOut.empty()) {
     llvm::errs() << "pork: --local-owners cannot be combined with receipt output\n";
     return pork::analysisFailed;
