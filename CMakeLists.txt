@@ -29,6 +29,7 @@ add_library(pork_core STATIC
   core/Silver.cpp
   core/ProofBatch.cpp
   core/Gold.cpp
+  core/Diamond.cpp
   core/Shield.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp

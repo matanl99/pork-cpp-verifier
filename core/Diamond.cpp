@@ -86,5 +86,59 @@ bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
   return true;
 }
 
+std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence& verdicts,
+                                          const FunctionFacts& f, DiamondResult& d) {
+  auto pair = independent(facts, verdicts, f, d);
+  if (!pair) return std::unexpected(pair.error());
+  auto program = comparisonProgram(pair->bodies);
+  if (!program) return std::unexpected(program.error());
+  const auto& i = **f.c;
+  const auto& r = **facts.at(d.binding.reference).c;
+  const auto& a = i.comparison;
+  if (a.observations.empty()) return std::unexpected("no observable output");
+  auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" + a.inputs +
+               "__CPROVER_assume(" + r.name + "__domain(" + a.copiedArguments + "));\n";
+  auto covered = i.name + "__domain(" + a.arguments + ")";
+  auto compare = a.result + " pork_ra = " + i.name + "(" + a.arguments + ");\n" +
+                 a.result + " pork_rb = " + r.name + "(" + a.copiedArguments + ");\n" +
+                 "__CPROVER_input(\"implementation\", pork_ra);\n__CPROVER_input(\"reference\", pork_rb);\n" +
+                 "__CPROVER_assert(1" + a.observations + ", \"" + difference + "\");\n";
+  return Query{f.usr, setup, covered, compare, pair->bounded, a.alternative};
+}
+
 }  // namespace
+
+void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigned jobs) {
+  std::vector<Query> pending;
+  for (const auto& [id, f] : facts) {
+    if (!f.replacement) continue;
+    auto& v = verdicts.at(id);
+    auto& d = v.diamond.emplace();
+    d.binding = *f.replacement;
+    d.status = "unknown";
+    auto q = prepare(facts, verdicts, f, d);
+    if (!q) d.detail = q.error();
+    else pending.push_back(std::move(*q));
+  }
+  for (Stage stage : {Stage::witness, Stage::coverage, Stage::equality}) {
+    if (pending.empty()) break;
+    std::vector<std::string> programs;
+    for (const auto& q : pending) programs.push_back(q.program(stage));
+    auto answers = runPrograms(programs, prover, jobs, {}, {});
+    std::vector<Query> next;
+    for (std::size_t k = 0; k < pending.size(); ++k) {
+      auto& q = pending[k];
+      auto& v = verdicts.at(q.id);
+      auto& d = *v.diamond;
+      if (!accept(stage, answers[k], d)) continue;
+      if (stage != Stage::equality) next.push_back(std::move(q));
+      else {
+        d.status = "equal";
+        d.proved = !q.bounded && q.alternative;
+      }
+    }
+    pending = std::move(next);
+  }
+}
+
 }  // namespace pork
