@@ -110,8 +110,10 @@ Exit 0 means a level was established, which can be lower than the requested
 proof effort. Exit 1 means no level, including a failed reproduction.
 Exit 2 indicates a usage or analysis error.
 
-The fixed startup has no C runtime. Builds that require runtime support,
-including compiler-generated stack checks, can fail to link. Use this
+The fixed startup has no TLS initialization. The profile explicitly uses
+`-fno-stack-protector` for both compilation and analysis. Stack protection
+is absent in this experimental executable. The static link must resolve
+every reference within the delivery, including weak references. Use this
 experimental profile only for small compatible programs. A production
 build with other settings requires its own inventory and verification.
 

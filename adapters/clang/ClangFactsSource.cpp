@@ -1,4 +1,5 @@
 #include "Alignment.hpp"
+#include "ReservedNames.hpp"
 #include "FloatingMode.hpp"
 #include "TargetModel.hpp"
 #include "Receipt.hpp"
@@ -1082,6 +1083,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
             notes_.preconditions[usr].push_back(os.str());
           }
     }
+    if (reservedDefinition(*fd)) notes_.reservedDefinitions.insert(usr);
     f.name = displayName(*fd);
     f.file = p.getFilename();
     f.line = p.getLine();
@@ -1966,6 +1968,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     for (const auto& [key, reason] : n.proofLimits)
       if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
     names.receiptProblems.insert(n.receiptProblems.begin(), n.receiptProblems.end());
+    names.reservedDefinitions.insert(n.reservedDefinitions.begin(), n.reservedDefinitions.end());
     names.asmLabels.insert(n.asmLabels.begin(), n.asmLabels.end());
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
     names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
@@ -2010,6 +2013,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           it->second.trusted = false;
           it->second.local = "header definition differs from receipt of " + receipt.library;
         }
+  for (const auto& usr : names.reservedDefinitions)
+    if (auto it = facts.find(usr); it != facts.end()) {
+      it->second.trusted = false;
+      it->second.local = "reserved compiler or runtime function name (STN-248)";
+    }
   // STN-247: an assembler name can bypass the definition selected by USR.
   if (!names.asmLabels.empty())
     for (auto& [usr, f] : facts) {

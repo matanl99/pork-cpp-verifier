@@ -67,7 +67,7 @@ def produce(plan_path, work, pork):
     require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
             and not d.startswith("PORK_") for d in defines), "unsupported macro")
     flags = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", "-O0", "-fno-inline",
-             "-Xclang", "-disable-llvm-passes", "-ffunction-sections", "-fno-lto",
+             "-Xclang", "-disable-llvm-passes", "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
              "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines]]
     compiler = run(work, "clang++", "--version").decode().splitlines()[0]
     require("clang version 23." in compiler, "requires matching Clang 23")
@@ -124,6 +124,9 @@ def produce(plan_path, work, pork):
     unused = sorted(set(units) - set(objects))
     units = {obj: units[obj] for obj in objects}
     record("product")
+    # Weak unresolved references can survive a successful static link.
+    unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
+    require(not unresolved, f"unresolved product symbols: {unresolved}")
     expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]]
     actual = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
                                              "product").decode().splitlines() if line.split()[1] in ("T", "t", "W")]

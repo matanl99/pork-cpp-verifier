@@ -84,3 +84,14 @@ int main() { PORK_DEPENDS_RESULT(); return 0; }
     build("bronze", sources=["main.cpp"])
     bronze = json.loads(command(pork, "--shield=bronze", "--shield-json"))
     assert bronze["level"] == "bronze", bronze
+
+    (root / "main.cpp").write_text('''extern "C" int memcpy(int x) { return x; }
+extern "C" int memset(int x) { return x; }
+extern "C" void __stack_chk_fail() {}
+int main() { return 0; }
+''')
+    build("reserved", sources=["main.cpp"])
+    rejected = json.loads(command(pork, "--shield=reserved", "--shield-json", expected=1))
+    assert rejected["level"] is None
+    assert {row["name"] for row in rejected["functions"] if "STN-248" in row["reason"]} == {
+        "memcpy", "memset", "__stack_chk_fail"}

@@ -5747,3 +5747,11 @@ Reject a function and calls to it if any project declaration assigns an
 asm label, including through #pragma redefine_extname. Redirects declared
 in system headers retain their existing trust rules. An asm label on a
 global variable does not exempt it from the rules on global state.
+
+STN-248  Reserved runtime definitions [allows] [rejects]
+Reject a project function definition whose identifier starts with two
+underscores or an underscore followed by an uppercase letter. With C
+linkage also reject compiler library builtin names, even with conflicting
+signatures. Compiler-generated calls rely on the runtime implementations.
+This rule applies to definitions, leaving independently checked callers
+and system header declarations under their existing rules.

@@ -44,3 +44,14 @@ with tempfile.TemporaryDirectory() as tmp:
     call("linked", "--build", plan)
     linked = json.loads(call("linked"))
     assert len(linked["units"]) == 3 and not linked["specification"]
+
+    # The minimal startup supplies no thread-local stack guard.
+    plan.write_text(json.dumps(dict(sources=["main.cpp"])))
+    (root / "main.cpp").write_text("int main() { int a[2]; a[0] = 0; return a[0]; }")
+    call("array", "--build", plan)
+    assert "-fno-stack-protector" in json.loads(call("array"))["flags"]
+    subprocess.run([root / "array/product"], check=True, timeout=5)
+
+    (root / "main.cpp").write_text(
+        "extern int absent() __attribute__((weak)); int main(){ return absent(); }")
+    assert "unresolved product symbols" in call("weak", "--build", plan, ok=False)
