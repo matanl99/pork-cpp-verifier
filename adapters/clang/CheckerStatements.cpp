@@ -1409,6 +1409,14 @@ bool Checker::isOwnedArrayName(const Expr* e) const {
 
 std::optional<Path> Checker::pathOf(const Expr* e) const {
   e = stripNoOp(e);
+  // Clang builds static_cast<X&&>(rhs).field in a defaulted move
+  // assignment. The cast changes the value category, not the source path.
+  if (const auto* c = dyn_cast<CXXStaticCastExpr>(e); c && c->getCastKind() == CK_NoOp && c->isXValue()) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(moveFunction_);
+    const auto* dr = dyn_cast<DeclRefExpr>(c->getSubExpr()->IgnoreParens());
+    if (md && md->isDefaulted() && md->isMoveAssignmentOperator() && dr && dr->getDecl() == md->getParamDecl(0))
+      return pathOf(dr);
+  }
   // STN-2: en bas (icke-virtuell) är en del av objektet; vägen är hela
   // objektet (överlappar allt i det).
   if (const auto* c = dyn_cast<ImplicitCastExpr>(e);

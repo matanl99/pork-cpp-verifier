@@ -395,3 +395,36 @@ int chained() {
   a += b += c;
   return a.n;
 }
+
+template<class T> struct DefaultMove {
+  std::optional<T> data;
+  // rules: STN-72
+  // expect: stone: assuming
+  DefaultMove& operator=(DefaultMove&&) = default;
+};
+
+// rules: STN-72
+// expect: stone: assuming
+void assign_default(DefaultMove<int>& dst, DefaultMove<int> src) {
+  dst = std::move(src);
+}
+
+// An implicit assignment still calls a user-written field assignment.
+struct CountMove {
+  int n;
+  // rules: STN-72, STN-22
+  // expect: not-stone: uses variable 'seen' with static storage
+  CountMove& operator=(CountMove&& other) {
+    ++seen;
+    n = other.n;
+    return *this;
+  }
+};
+
+struct ImplicitMove { CountMove count; };
+
+// rules: STN-72
+// expect: not-stone: calls non-stone 'CountMove::operator='
+void assign_implicit(ImplicitMove& dst, ImplicitMove src) {
+  dst = std::move(src);
+}

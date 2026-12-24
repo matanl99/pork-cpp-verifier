@@ -266,6 +266,9 @@ Changes since 0.15.0.
 - **An exception class of your own may initialize `std::exception`.**
   The constructors and the destructor of the `std::exception` base are in
   the built-in trust list, so no trust file is needed for them (STN-83).
+- **An explicitly defaulted move assignment is accepted like the
+  implicit one.** `T& operator=(T&&) = default;` was rejected where the
+  same class without the line was accepted (STN-72).
 
 ### Silver
 
