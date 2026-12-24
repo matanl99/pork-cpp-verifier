@@ -147,7 +147,8 @@ int element_across_move(std::vector<int>& v) {
 int element_across_container(std::vector<int>& v) {
   if (v.empty()) return 0;
   std::vector<Builder> bs;
-  bs.push_back(Builder(&v));
+  Builder b(&v);
+  bs.push_back(std::move(b));
   const int& e = v[0];
   for (int i = 0; i < 64; ++i) bs[0].Add(i);
   return e;

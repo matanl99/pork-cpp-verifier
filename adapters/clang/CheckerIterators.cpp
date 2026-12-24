@@ -361,8 +361,10 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
       if (u.e != nullptr || !aliasUses_.contains(dyn_cast_or_null<VarDecl>(p->root)))
         if (auto r = boundUnassigned(*p)) return r;
   }
+  // A pointer argument to a non-const object may be written through, as
+  // a reference argument (withPointerArguments).
   bool modifies = false;
-  for (const Use& u : uses) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
+  for (const Use& u : withPointerArguments(uses)) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
   if (modifies && !effectHere)
     return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
   // STN-109: a call on a temporary of the program's own class
