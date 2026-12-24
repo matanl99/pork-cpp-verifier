@@ -1,0 +1,33 @@
+#include <pork/annotations.hpp>
+#include <cstddef>
+#include <utility>
+using std::size_t;
+
+class Array {
+  int* p;
+  size_t len;
+public:
+  Array() : p(nullptr), len(0) {}
+  explicit Array(size_t n) : p(nullptr), len(n) { p = new int[len]{}; }
+  Array(const Array&) = delete;
+  Array& operator=(const Array&) = delete;
+  ~Array() { if (p) delete[] p; }
+  int& at(size_t i) { PORK_PRE(i < len); return p[i]; }
+};
+
+int last() { Array a(2); return a.at(1); }
+int end() { Array a(2); return a.at(2); }
+void empty() { Array a; }
+void zero() { Array a(0); }
+class Late {
+  int* p;
+  size_t len;
+public:
+  explicit Late(size_t n) : p(new int[n]{}), len(0) { len = n; }
+  Late(const Late&) = delete;
+  Late& operator=(const Late&) = delete;
+  ~Late() { if (!p) return; delete[] p; }
+  int read(size_t i) const { PORK_PRE(i < len); return p[i]; }
+};
+int lateLast() { Late a(2); return a.read(1); }
+int lateEnd() { Late a(2); return a.read(2); }

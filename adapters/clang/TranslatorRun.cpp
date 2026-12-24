@@ -1,5 +1,6 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "OwnerAssignment.hpp"
+#include "ArrayMethods.hpp"
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
@@ -146,8 +147,13 @@ std::expected<CFunction, std::string> Translator::run() {
     // This check limits Silver and cannot grant Stone.
     for (const auto* f : m->getParent()->fields()) {
       if (!f->getType()->isPointerType()) continue;
-      if (arrayLength(*f))
+      if (const auto* length = arrayLength(*f)) {
+        const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+        if ((ctor && !ctor->isMoveConstructor()) || isa<CXXDestructorDecl>(m) ||
+            arrayAccessor(*m, *f, *length))
+          continue;
         return fail("array method proof (STN-106) has no Silver translation");
+      }
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
     }
