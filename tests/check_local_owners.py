@@ -2,6 +2,7 @@
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1] / "examples/ownership"
@@ -154,6 +155,30 @@ check("array_move.cpp", {"self_assignment": "stone",
                          "repeat_assignment": "not-stone: loans: passes 'a.data_'",
                          "array_move": "stone", "after_move": "not-stone: loans: passes 'a.data_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
+# Adding an unused swap makes emptiness part of the class protocol.
+# The second transfer is valid, but its destination cannot be read.
+with tempfile.TemporaryDirectory() as work:
+    variant = Path(work) / "with_swap.cpp"
+    original = (root / "array_move.cpp").read_text()
+    swap = """  void swap(Storage& o) {
+    std::swap(data_, o.data_);
+    std::swap(n_, o.n_);
+  }
+"""
+    variant.write_text(original.replace("  ~Storage()", swap + "  ~Storage()") + """
+double read_after_repeat() {
+  Storage a(2);
+  Storage b(3);
+  b = std::move(a);
+  Storage c(4);
+  c = std::move(a);
+  return c.at(0);
+}
+""")
+    check(variant, {"repeat_assignment": "stone",
+                    "read_after_repeat": "not-stone: loans: passes 'c.data_'"},
+          "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
+
 bad_region = "not-stone: local variable"
 check("chains.cpp", {"many": bad_region})
 check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",

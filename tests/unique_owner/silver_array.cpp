@@ -167,3 +167,40 @@ public:
 int boundary() { Bounded a(0); a.resize(8); return a.read(7); }
 int overConstructor() { Bounded a(9); return a.read(0); }
 int overResize() { Bounded a(1); a.resize(9); return a.read(0); }
+
+class Drain {
+  int* p;
+  size_t len;
+public:
+  explicit Drain(size_t n) : p(new int[n]{}), len(n) {}
+  Drain(const Drain&) = delete;
+  Drain& operator=(const Drain&) = delete;
+  ~Drain() { delete[] p; }
+  Drain& operator=(Drain&& o) noexcept {
+    delete[] p;
+    if (this == &o) {
+      p = nullptr;
+      len = 0;
+    } else {
+      p = std::exchange(o.p, nullptr);
+      len = std::exchange(o.len, 0);
+    }
+    return *this;
+  }
+  size_t size() const { return len; }
+  int& at(size_t i) { PORK_PRE(i < len); return p[i]; }
+};
+size_t drained() {
+  PORK_POST(size_t r, r == 0);
+  Drain a(2);
+  a = std::move(a);
+  return a.size();
+}
+size_t wrongDrain() {
+  PORK_POST(size_t r, r == 2);
+  Drain a(2);
+  a = std::move(a);
+  return a.size();
+}
+int readDrained() { Drain a(1); a = std::move(a); return a.at(0); }
+int staleDrain() { Drain a(1); int& r = a.at(0); a = std::move(a); return r; }
