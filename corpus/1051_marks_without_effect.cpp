@@ -46,6 +46,21 @@ int marked_statement(int x) {
   [[clang::annotate("pork::trusted")]] return x;
 }
 
+// A lambda's body is analysed as part of the function that writes it: no
+// rule reads a mark on its call operator.
+int lambdas(int x) {
+  // rules: STN-259
+  // expect-error: PORK_TRUSTED on a lambda has no effect: it marks a function or a field
+  auto trusted = [] PORK_TRUSTED (int a) { return a; };
+  // rules: STN-259
+  // expect-error: PORK_STONE on a lambda has no effect: it marks a function
+  auto stone = [] PORK_STONE (int a) { return a; };
+  // rules: STN-259
+  // expect-error: PORK_EFFECT on a lambda has no effect: it marks a function
+  auto effect = [] PORK_EFFECT(reads) (auto a) { return a; };
+  return trusted(x) + stone(x) + effect(x);
+}
+
 // rules: STN-259
 // expect-error: a pork mark on a type has no effect
 int marked_type(int* [[clang::annotate_type("pork::trusted")]] p);

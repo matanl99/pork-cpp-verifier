@@ -164,11 +164,21 @@ const char* macroName(Annotation a) {
   }
 }
 
+// A lambda's call operator (also of a generic lambda): no rule reads a
+// mark there, its body is analysed as part of the function that writes it.
+bool lambdaOperator(const clang::Decl& d) {
+  const clang::Decl* x = &d;
+  if (const auto* t = llvm::dyn_cast<clang::FunctionTemplateDecl>(x)) x = t->getTemplatedDecl();
+  const auto* md = llvm::dyn_cast<clang::CXXMethodDecl>(x);
+  return md != nullptr && md->getParent() != nullptr && md->getParent()->isLambda();
+}
+
 std::string declKind(const clang::Decl& d) {
   using namespace clang;
   if (isa<ParmVarDecl>(d)) return "a parameter";
   if (isa<FieldDecl>(d)) return "a field";
   if (isa<VarDecl>(d)) return "a variable";
+  if (lambdaOperator(d)) return "a lambda";
   if (isa<FunctionDecl>(d)) return "a function";
   if (const auto* r = dyn_cast<RecordDecl>(&d)) return r->isUnion() ? "a union" : "a class";
   if (isa<EnumDecl>(d)) return "an enumeration";
@@ -190,7 +200,7 @@ std::optional<std::string> markWithoutEffect(const clang::Decl& d, const clang::
   if (!mark) return "'" + text.str() + "' is no pork mark";
   if (contractMarker(*mark)) return std::nullopt;  // STN-256
   // The kinds of declaration a rule reads the mark on.
-  bool function = isa<FunctionDecl>(d);
+  bool function = isa<FunctionDecl>(d) && !lambdaOperator(d);
   bool here = false;
   const char* where = "a function";
   switch (*mark) {

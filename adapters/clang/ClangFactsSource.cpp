@@ -2037,6 +2037,13 @@ class Consumer : public SemaConsumer {
             if (auto why = markWithoutEffect(*d, *a)) diag.Report(a->getLocation(), id) << *why;
         return true;
       }
+      // A lambda's class is implicit, and the walk does not visit its call
+      // operator as a declaration.
+      bool VisitLambdaExpr(LambdaExpr* l) override {
+        if (const FunctionTemplateDecl* t = l->getDependentCallOperator()) VisitDecl(t->getTemplatedDecl());
+        else if (CXXMethodDecl* op = l->getCallOperator()) VisitDecl(op);
+        return true;
+      }
       bool VisitAttributedStmt(AttributedStmt* st) override {
         for (const Attr* a : st->getAttrs())
           if (mine(a->getLocation()) && porkMark(*a))
