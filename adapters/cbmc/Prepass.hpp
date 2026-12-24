@@ -14,7 +14,7 @@ class Prepass : public IProver {
       : mode_(std::move(mode)), probe_(probe), rest_(rest) {}
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override {
-    return "prepass-v2 " + mode_ + "\n" + (probe_ ? probe_->configuration() : "") + "\n" + rest_.configuration();
+    return "prepass-v3 " + mode_ + "\n" + (probe_ ? probe_->configuration() : "") + "\n" + rest_.configuration();
   }
   unsigned timeoutSeconds() const override { return rest_.timeoutSeconds(); }
   unsigned conflictLimit() const override { return rest_.conflictLimit(); }

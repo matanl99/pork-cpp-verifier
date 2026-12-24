@@ -155,6 +155,24 @@ TEST(Prepass, SkipWitnessesAndOtherDomains) {
 }
 }
 
+namespace {
+TEST(Prepass, SizeLiteralOnEitherSideAndNoTypeDigits) {
+  for (std::string guard : {"(((unsigned long)11) == (s).size)", "((s).size == ((unsigned long)11))",
+                            "(((unsigned long)11) >= (*s).size)", "((*s).size <= 11ul)"}) {
+    Fake probe(kProved), rest(kProved);
+    pork::Prepass p("samples", &probe, rest);
+    auto input = "int f__entry(void) { return (" + guard + " && basic_string_view_char__5742f0a7); }\n"
+        "void pork_harness(void)\n{\n"
+        "  struct v_std__basic_string_char__id pork_a0 = __VERIFIER_nondet_s();\n"
+        "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n  f__entry(pork_a0);\n}\n";
+    p.prove(input);
+    for (int n : {10, 11, 12})
+      EXPECT_TRUE(probe.last.contains("pork_a0.size == " + std::to_string(n) + "ul")) << guard;
+    EXPECT_FALSE(probe.last.contains("pork_a0.size == 5742ul"));
+  }
+}
+}
+
 TEST(Prepass, SamplesKeepPrecisionAndTheOriginalBody) {
   Fake probe(kProved), rest(kProved);
   pork::Prepass p("samples", &probe, rest);

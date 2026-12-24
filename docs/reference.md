@@ -1093,3 +1093,10 @@ subnormals. Both signed zeros block division. Non-finite results, extra
 checks (including postconditions), uncertain dependencies or unfamiliar
 translations go to the usual chain. Domain witnesses and reachability
 remain mandatory. Quick skips interval after a candidate failure.
+
+For direct string and string_view harness inputs, samples tries lengths
+0, 1, 2, 4 and 8 and neighbours of literal size comparisons within the
+existing model. The first eight bytes and the last byte independently
+range over whitespace, digits, delimiters, NUL and high bytes. A view
+keeps its original backing storage. No terminator is added. Only the
+ordinary model's findings are reported, even on a probe timeout.

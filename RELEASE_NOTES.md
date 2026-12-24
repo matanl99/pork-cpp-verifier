@@ -165,6 +165,10 @@ Changes since 0.15.0.
   rounding in the source type. Anything else, including a possible
   division by zero or overflow, goes on to the ordinary chain.
   `quick` tries samples and then intervals.
+- **Short strings in `--silver-prepass=samples`.** Direct
+  `std::string` and `std::string_view` inputs are sampled within the
+  size limits of the original model, over the first positions and the
+  last byte, with embedded NUL and high bytes among the values.
 
 ### Receipts for libraries
 

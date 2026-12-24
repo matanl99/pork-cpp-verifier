@@ -52,17 +52,104 @@ std::string choices(const std::string& name, std::string_view body) {
   return "\n  __CPROVER_assume(" + out + ");";
 }
 
+using Bytes = std::set<unsigned>;
+
+Bytes alphabet(std::string_view) {
+  return {0, 9, 10, 13, 32, '0', '9', ',', '/', ':', '<', '>', '&', 'a', 128, 195, 255};
+}
+
+std::set<unsigned> lengths(std::string_view entry) {
+  using View = std::string_view;
+  constexpr View digits = "0123456789";
+  constexpr View id = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+  std::set<unsigned> sizes{0, 1, 2, 4, 8};
+  auto add = [&](View number) {
+    unsigned k{};
+    if (number.empty()) return;
+    auto r = std::from_chars(number.data(), number.data() + number.size(), k);
+    if (r.ec != std::errc{} || r.ptr != number.data() + number.size() || k >= 65536) return;
+    if (k) sizes.insert(k - 1);
+    sizes.insert(k);
+    sizes.insert(k + 1);
+  };
+  auto strip = [](View& s, View suffix) {
+    if (!s.ends_with(suffix)) return false;
+    s.remove_suffix(suffix.size());
+    return true;
+  };
+  for (auto at = entry.find(".size"); at != entry.npos && sizes.size() < 32; at = entry.find(".size", at + 5)) {
+    View left = entry.substr(0, at), right = entry.substr(at + 5);
+    // The translator emits (s).size, (*s).size or s.size. Consume the
+    // receiver before inspecting a literal on the left of the comparison.
+    bool paren = strip(left, ")");
+    left = left.substr(0, left.find_last_not_of(id) + 1);
+    if (paren && !strip(left, "(*") && !strip(left, "(")) left = {};
+    while (right.starts_with(')')) right.remove_prefix(1);
+    for (View op : {" == ", " != ", " < ", " > ", " <= ", " >= "}) {
+      if (right.starts_with(op)) {
+        auto n = right.substr(op.size());
+        while (n.starts_with('(')) {
+          if (n.starts_with("(unsigned long)")) n.remove_prefix(View("(unsigned long)").size());
+          else n.remove_prefix(1);
+        }
+        add(n.substr(0, n.find_first_not_of(digits)));
+      }
+      if (!strip(left, op)) continue;
+      while (strip(left, ")")) {}
+      while (strip(left, "l") || strip(left, "u")) {}
+      auto first = left.find_last_not_of(digits) + 1;
+      if (!first || !id.contains(left[first - 1])) add(left.substr(first));
+      break;
+    }
+  }
+  return sizes;
+}
+
+// Restrict only storage initialized by the harness. In particular never
+// dereference a view at size() or add a synthetic terminator.
+std::string strings(std::string_view harness, std::string_view entry) {
+  std::string out;
+  for (auto prefix : {"\n  struct v_std__basic_string_char__", "\n  struct p_std__basic_string_view_char__"}) {
+    for (auto at = harness.find(prefix); at != harness.npos; at = harness.find(prefix, at + 1)) {
+      auto decl = harness.substr(at + 1);
+      decl = decl.substr(0, decl.find('\n'));
+      auto begin = decl.find(" pork_a");
+      if (begin == decl.npos) continue;
+      auto end = decl.find_first_not_of("0123456789", begin + 7);
+      if (end == decl.npos || end == begin + 7 || !decl.substr(end).starts_with(" = __VERIFIER_nondet_")) continue;
+      std::string name(decl.substr(begin + 1, end - begin - 1));
+      if (!harness.contains("__CPROVER_assume(" + name + ".size <= PORK_BOUND);")) continue;
+      if (decl.contains("string_view") && !harness.contains(name + ".data = " + name + "__data.v;")) continue;
+      out += "\n  __CPROVER_assume(0";
+      for (auto n : lengths(entry)) out += " || " + name + ".size == " + std::to_string(n) + "ul";
+      out += ");";
+      auto bytes = alphabet(entry);
+      // Independent symbolic choices at both ends, including the final
+      // byte of longer inputs. Middle bytes beyond the prefix remain free.
+      for (std::string index : {"0ul", "1ul", "2ul", "3ul", "4ul", "5ul", "6ul", "7ul", "last"}) {
+        auto guard = index == "last" ? "8ul" : index;
+        if (index == "last") index = name + ".size - 1ul";
+        out += "\n  __CPROVER_assume(" + name + ".size <= " + guard;
+        for (auto b : bytes)
+          out += " || (unsigned char)" + name + ".data[" + index + "] == " + std::to_string(b);
+        out += ");";
+      }
+    }
+  }
+  return out;
+}
+
 std::string sampled(const std::string& p) {
   auto start = p.rfind("\nvoid pork_harness(void)\n{\n");
   auto call = p.rfind("__entry(");
   if (start == p.npos || call == p.npos || call <= start) return {};
   auto insert = p.rfind('\n', call);
   auto harness = p.substr(start, insert - start);
-  std::string assumptions;
+  auto entry = p.rfind("__entry(", start);
+  auto body = std::string_view(p).substr(entry == p.npos ? 0 : entry, start - entry);
+  std::string assumptions = strings(harness, body);
   for (auto type : {"float", "double"}) {
     std::string decl = std::string("\n  ") + type + " pork_a";
-    auto entry = p.rfind("__entry(", start);
-    auto body = std::string_view(p).substr(entry == p.npos ? 0 : entry, start - entry);
     for (auto pos = harness.find(decl); pos != p.npos; pos = harness.find(decl, pos + 1)) {
       auto first = pos + decl.size();
       auto end = harness.find_first_not_of("0123456789", first);
