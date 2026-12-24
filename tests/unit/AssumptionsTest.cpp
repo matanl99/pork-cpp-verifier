@@ -104,6 +104,7 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   EXPECT_EQ(assumptionKind("operator new"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("std::chrono::day::operator unsigned int"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("dispatch Sink::put"), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind("trusted field Channel::handle_"), AssumptionKind::trusted);  // STN-257
   EXPECT_EQ(assumptionKind("std::format result unknown"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("std::exchange; requires non-empty 'o.r_'"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("input std::cin"), AssumptionKind::io);

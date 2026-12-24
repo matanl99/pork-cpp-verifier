@@ -136,10 +136,11 @@ AssumptionKind assumptionKind(std::string_view a) {
   }
   // What a trust line, a std contract or the platform gives, or a callee's
   // requirement that the caller keeps.
-  constexpr std::array<std::string_view, 16> kTrusted{
+  constexpr std::array<std::string_view, 17> kTrusted{
       "type ",           "throws ",      "dispatch ",          "queue ",    "view ",     "arguments ",
       "every ",          "precondition ", "postcondition ",    "fields ",   "strict weak order ",
-      "initialized global ", "iec559 ",  "C string ",          "receipt ", "shared state "};
+      "initialized global ", "iec559 ",  "C string ",          "receipt ", "shared state ",
+      "trusted field "};
   if (std::ranges::any_of(kTrusted, [&](std::string_view p) { return a.starts_with(p); }) ||
       a.ends_with(" unknown") || a.find("; requires ") != std::string_view::npos ||
       a.find("::operator ") != std::string_view::npos || isName(a))

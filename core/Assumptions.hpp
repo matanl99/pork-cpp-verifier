@@ -69,7 +69,8 @@ std::vector<std::string> shortAssumptions(const Assumptions& assumptions);
 
 // What an assumption limits (--verdicts-out, docs/verdicts.md):
 // - trusted: a trusted function or type the proof rests on (`std::vector::at`,
-//   `type std::allocator`, `throws std::domain_error`, `std::format result unknown`);
+//   `type std::allocator`, `throws std::domain_error`, `std::format result unknown`,
+//   `trusted field Channel::handle_`);
 // - io: input or output outside the program (`input std::cin`, `output std::cout`);
 // - bound: a bound of the model, inputs above it are not proved
 //   (`std::vector size <= 16`, `std::span size <= 16 for 'src'`);
