@@ -5,6 +5,8 @@
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 
+#include <limits>
+
 using namespace clang;
 
 namespace pork::localcheck {
@@ -1666,6 +1668,23 @@ Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
     // STN-191: a step from the end that Stone permits (`std::end(a) - 1`).
     if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && positions_.steps.contains(b))
       return std::nullopt;
+    // STN-191: the same step back as a call, std::prev(std::end(a), k) or
+    // std::next(std::end(a), -k), with a constant 1 <= k <= N (k 1 without
+    // a count): an element of the array ([iterator.operations]).
+    if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c) &&
+                                                c->getNumArgs() >= 1 && c->getNumArgs() <= 2 && c->getArg(0) == at)
+      if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
+                                                       f->getIdentifier() != nullptr &&
+                                                       (f->getName() == "prev" || f->getName() == "next")) {
+        ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+        std::optional<std::int64_t> k = 1;
+        if (c->getNumArgs() == 2) k = array_positions::constant(c->getArg(1), ctx);
+        if (k && f->getName() == "next") k = *k == std::numeric_limits<std::int64_t>::min() ? std::nullopt
+                                                                                          : std::optional(-*k);
+        auto p = array_positions::position(e, ctx);
+        if (k && p && p->length && p->atEnd() && *k >= 1 && static_cast<std::uint64_t>(*k) <= *p->length)
+          return std::nullopt;
+      }
     if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c)) {
       const FunctionDecl* fd = c->getDirectCallee();
       for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)
