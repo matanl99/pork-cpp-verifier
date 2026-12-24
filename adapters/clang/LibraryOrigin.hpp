@@ -120,4 +120,16 @@ inline const clang::Expr* asConstOperand(const clang::Expr* e) {
   return call->getArg(0)->IgnoreParens();
 }
 
+// `c.end()` or `c.cend()` of a std class whose iterator is a pointer (a
+// std::string_view, an initializer_list, a std::array): one past the last
+// element, never one to read through ([iterator.requirements.general]).
+inline bool pointerEndCall(const clang::Expr* e) {
+  using namespace clang;
+  const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+  const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  return m != nullptr && mc->getNumArgs() == 0 && m->getIdentifier() != nullptr &&
+         (m->getName() == "end" || m->getName() == "cend") && mc->getType()->isPointerType() &&
+         inStdNamespace(*m->getParent()) && systemDeclaration(*m);
+}
+
 }  // namespace pork::library

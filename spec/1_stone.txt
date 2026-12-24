@@ -872,9 +872,15 @@ from an initializer list with elements (`std::vector<int> v{a};`, also `=
 ([iterator.range], [range.prim.data]), so a test of c's emptiness makes
 them non-null as it makes `c.data()`, and
 `u.get()` is null when u may be empty, so a copy of it requires u non-empty
-like `u.get()->m` (STN-89). Another std member function returning a pointer
-gives an iterator (`xs.begin()` on a std::initializer_list), whose validity
-is a range question for Silver, as for std iterators. A check makes a pointer non-null on its branch, and a
+like `u.get()->m` (STN-89). Where a std class's iterator is a pointer,
+begin() and cbegin() of a std::string_view and begin() of a
+std::initializer_list are data(): null when the object may be empty
+([string.view.iterators], [support.initlist.access]), and end() and cend()
+of any std class are one past the end, the null of the model, as for a
+std::array: `*s.begin()` is rejected, and `p != s.end()` makes p
+non-null on its branch. Another std member function returning a pointer
+gives an iterator, whose validity is a range question for Silver, as for
+std iterators. A check makes a pointer non-null on its branch, and a
 dereference (`*e`, `e->m`) of any pointer expression that may be null is
 rejected: a variable, `?:`, a cast, or a call (`f()->m`). An assignment to
 `(c ? p : q)` may make either of them null. At entry

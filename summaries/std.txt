@@ -59,6 +59,12 @@ owner front back data at find lower_bound upper_bound equal_range value : access
 # std::string always has its NUL, so its data() is never null (no line).
 owner std::vector::data std::inplace_vector::data : access resultNullIfEmpty
 pointer std::span::data std::basic_string_view::data : access resultNullIfEmpty
+# [string.view.iterators]: begin() of a view is data(), null for a
+# default-constructed (empty) view; [support.initlist.access]: begin() of an
+# empty initializer_list is unspecified (null in libstdc++). Only where the
+# iterator is a pointer does the row matter (a class iterator is no pointer).
+pointer std::basic_string_view::begin std::basic_string_view::cbegin : access resultNullIfEmpty
+pointer std::initializer_list::begin : access resultNullIfEmpty
 owner operator[] operator* operator-> : access
 # [map.access], [unord.map.elem]: operator[] inserts when the key is missing.
 # In a map no node moves ([associative.reqmts.general]); unordered_map may

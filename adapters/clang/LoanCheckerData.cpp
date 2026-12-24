@@ -502,9 +502,11 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
   if (l == nullptr) return std::nullopt;
   if (r->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull)) return NullTest{l, ne};
   if (l->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull)) return NullTest{r, ne};
-  // `it != a.end()` on a std::array<T, 0>: the end is the null of the model.
-  if (emptyArrayPosition(r)) return NullTest{l, ne};
-  if (emptyArrayPosition(l)) return NullTest{r, ne};
+  // `it != a.end()` on a std::array<T, 0>: the end is the null of the model;
+  // so is the end of any std class whose iterator is a pointer
+  // (`p != s.end()` on a std::string_view or an initializer_list).
+  if (emptyArrayPosition(r) || library::pointerEndCall(r)) return NullTest{l, ne};
+  if (emptyArrayPosition(l) || library::pointerEndCall(l)) return NullTest{r, ne};
   return std::nullopt;
 }
 
