@@ -5614,7 +5614,13 @@ not-stone, with the reason), the verdict's assumptions, and the virtual
 methods it may call through a dispatching call, directly or through what
 it calls (STN-52), except those with internal linkage (of a class in an
 unnamed namespace): no class of a program that links the library overrides
-them, and their names hold the path of their file. The receipt names the library file by its SHA-256 and
+them, and their names hold the path of their file. Only a function the
+library file defines is in it: LIB shall be an archive, an object file or a
+shared library (else the run fails), and a function none of whose linker
+names it defines with external linkage (a definition the analysis read but
+the library does not link in, such as a reference for Diamond) is left out
+with a note, so that a program calling it does not take its verdict from
+the receipt. The receipt names the library file by its SHA-256 and
 the version of pork that wrote it. With Silver, comments record the file
 name and SHA-256 of std.c and each --contracts file in order. Reading a
 receipt neither requires nor checks these comments.

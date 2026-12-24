@@ -40,6 +40,11 @@
 #include <clang/Basic/Version.h>
 #include <fstream>
 #include <clang/Tooling/CommonOptionsParser.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/Object/Archive.h>
+#include <llvm/Object/Binary.h>
+#include <llvm/Object/ELFObjectFile.h>
+#include <llvm/Object/SymbolicFile.h>
 #include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/CommandLine.h>
@@ -337,6 +342,69 @@ llvm::cl::opt<std::string> receiptLibrary(
     llvm::cl::desc("The library file (libx.a, libx.so) the receipt of --receipt-out is for, by its SHA-256"),
     llvm::cl::cat(category));
 
+// STN-228: the symbols an archive, object file or shared library defines
+// with external linkage (a shared library's dynamic symbols too); an error
+// for a file that is none of them.
+std::expected<std::set<std::string>, std::string> definedSymbols(const std::string& path) {
+  auto buffer = llvm::MemoryBuffer::getFile(path, /*IsText=*/false, /*RequiresNullTerminator=*/false);
+  if (!buffer) return std::unexpected(buffer.getError().message());
+  std::set<std::string> out;
+  std::string problem;
+  auto take = [&](const llvm::object::SymbolicFile& file) {
+    for (const llvm::object::BasicSymbolRef& sym : file.symbols()) {
+      llvm::Expected<uint32_t> flags = sym.getFlags();
+      if (!flags) {
+        problem = llvm::toString(flags.takeError());
+        return;
+      }
+      if ((*flags & llvm::object::BasicSymbolRef::SF_Undefined) != 0 ||
+          (*flags & llvm::object::BasicSymbolRef::SF_Global) == 0)
+        continue;
+      std::string name;
+      llvm::raw_string_ostream os(name);
+      if (llvm::Error e = sym.printName(os)) {
+        problem = llvm::toString(std::move(e));
+        return;
+      }
+      out.insert(name);
+    }
+    if (const auto* elf = llvm::dyn_cast<llvm::object::ELFObjectFileBase>(&file))
+      for (const llvm::object::ELFSymbolRef& sym : elf->getDynamicSymbolIterators()) {
+        llvm::Expected<uint32_t> flags = sym.getFlags();
+        llvm::Expected<llvm::StringRef> name = sym.getName();
+        if (!flags || !name) {
+          if (!flags) llvm::consumeError(flags.takeError());
+          if (!name) llvm::consumeError(name.takeError());
+          continue;
+        }
+        if ((*flags & llvm::object::BasicSymbolRef::SF_Undefined) == 0 &&
+            (*flags & llvm::object::BasicSymbolRef::SF_Global) != 0)
+          out.insert(name->str());
+      }
+  };
+  llvm::LLVMContext context;
+  llvm::Expected<std::unique_ptr<llvm::object::Binary>> binary =
+      llvm::object::createBinary((*buffer)->getMemBufferRef(), &context);
+  if (!binary) return std::unexpected(llvm::toString(binary.takeError()));
+  if (auto* archive = llvm::dyn_cast<llvm::object::Archive>(binary->get())) {
+    llvm::Error err = llvm::Error::success();
+    for (const llvm::object::Archive::Child& child : archive->children(err)) {
+      llvm::Expected<std::unique_ptr<llvm::object::Binary>> member = child.getAsBinary(&context);
+      if (!member) return std::unexpected(llvm::toString(member.takeError()));
+      if (const auto* file = llvm::dyn_cast<llvm::object::SymbolicFile>(member->get())) take(*file);
+      if (!problem.empty()) return std::unexpected(problem);
+    }
+    if (err) return std::unexpected(llvm::toString(std::move(err)));
+    return out;
+  }
+  if (const auto* file = llvm::dyn_cast<llvm::object::SymbolicFile>(binary->get())) {
+    take(*file);
+    if (!problem.empty()) return std::unexpected(problem);
+    return out;
+  }
+  return std::unexpected(std::string("not an archive, object file or shared library"));
+}
+
 // STN-228: the SHA-256 of a file, in lower case hex.
 std::optional<std::string> sha256Of(const std::string& path) {
   auto buffer = llvm::MemoryBuffer::getFile(path, /*IsText=*/false, /*RequiresNullTerminator=*/false);
@@ -427,6 +495,9 @@ std::string receiptHeaderName(const std::string& header) {
 // --receipt-out: written after the analysis, as --reasons-out.
 int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef contractHashes = {}) {
   if (receipt == nullptr || rc == pork::analysisFailed) return rc;
+  for (const std::string& name : receipt->leftOut)
+    llvm::errs() << "pork: note: '" << name << "' is not defined in --receipt-library=" << receiptLibrary
+                 << ": left out of the receipt (STN-228)\n";
   std::error_code ec;
   llvm::raw_fd_ostream file(receiptOut, ec);
   if (!ec) {
@@ -1076,6 +1147,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       return pork::analysisFailed;
     }
     receiptOutData = pork::ReceiptOut{PORK_VERSION, std::string(llvm::sys::path::filename(receiptLibrary)), *sha, {}, ""};
+    std::expected<std::set<std::string>, std::string> symbols = definedSymbols(receiptLibrary);
+    if (!symbols) {
+      llvm::errs() << fatal << "--receipt-library=" << receiptLibrary << ": " << symbols.error() << "\n";
+      return pork::analysisFailed;
+    }
+    receiptOutData->symbols = std::move(*symbols);
     for (const std::string& header : receiptHeaders) {
       std::optional<std::string> h = sha256Of(header);
       if (!h) {

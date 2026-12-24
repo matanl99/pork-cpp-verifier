@@ -52,7 +52,9 @@ with tempfile.TemporaryDirectory() as tmp:
     src = d / "domain.cpp"
     src.write_text(source)
     lib = d / "lib.a"
-    lib.write_bytes(b"!<arch>\n")
+    subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I"+str(root/"include"), "-c", str(src),
+                    "-o", str(d / "domain.o")], check=True, timeout=60)
+    subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", str(lib), str(d / "domain.o")], check=True, timeout=60)
     receipt = d / "out.receipt"
     report = d / "out.jsonl"
     # Delay both safety attempts of slow and selected unrestricted queries.

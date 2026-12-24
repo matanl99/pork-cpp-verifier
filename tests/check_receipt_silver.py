@@ -66,7 +66,10 @@ def main():
         for f in ["divide.hpp", "divide.cpp", "app.cpp"]:
             shutil.copy(src / f, d / f)
         lib = d / "libdivide.a"
-        lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
+        cxx = shutil.which("clang++") or "c++"
+        subprocess.run([cxx, "-std=c++23", "-I", str(d), "-I", include, "-c", "divide.cpp", "-o", "divide.o"],
+                       cwd=d, check=True, timeout=60)
+        subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", str(lib), "divide.o"], cwd=d, check=True, timeout=60)
         receipt = d / "libdivide.receipt"
 
         extra = [d / "first file.c", d / "second.c"]

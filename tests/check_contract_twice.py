@@ -117,7 +117,9 @@ def main():
         (work / "lib.hpp").write_text("namespace lib { int half(int x); }\n")
         (work / "lib.cpp").write_text('#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n')
         (work / "app.cpp").write_text('#include "lib.hpp"\nint quarter(int x) { return lib::half(lib::half(x)); }\n')
-        (work / "liblib.a").write_bytes(b"!<arch>\nstand-in for the library file\n")
+        subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(work), "-c", "lib.cpp", "-o", "lib.o"],
+                       cwd=work, check=True, timeout=60)
+        subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "liblib.a", "lib.o"], cwd=work, check=True, timeout=60)
         base = [pork, "--silver", "--no-silver-cache", "--silver-eva=false", "--color=never"]
         tail = ["--", "-std=c++23", "-I", str(work)]
         made = subprocess.run([*base, f"--receipt-out={work / 'lib.receipt'}", f"--receipt-library={work / 'liblib.a'}",

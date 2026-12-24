@@ -1616,7 +1616,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
       pp.SuppressScope = false;
       pp.PrintAsCanonical = true;
       f.signature = fd->getType().getAsString(pp);
-      if (trust_.writingReceipt) f.receiptTypes = ReceiptTypes(ctx_).collect(*fd);
+      if (trust_.writingReceipt) {
+        f.receiptTypes = ReceiptTypes(ctx_).collect(*fd);
+        ASTNameGenerator names(ctx_);
+        f.symbols = isa<CXXConstructorDecl, CXXDestructorDecl>(fd) ? names.getAllManglings(fd)
+                                                                   : std::vector<std::string>{names.getName(fd)};
+      }
     }
     f.required = hasAnnotation(*fd, Annotation::stone);
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);

@@ -210,6 +210,12 @@ struct ReceiptOut {
   std::string text;
   std::set<std::string> inputHeaders{};
   std::map<std::string, unsigned> headerBodies{};
+  // The symbols the library defines: a function none of whose linker
+  // names is among them is not in the library (a definition the analysis
+  // read but the library does not link in), and is left out, named in
+  // leftOut. Unset: no comparison (the unit tests).
+  std::optional<std::set<std::string>> symbols{};
+  std::vector<std::string> leftOut{};
 };
 
 // The text above; an error names the line.

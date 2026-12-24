@@ -212,9 +212,18 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   // STN-228: the receipt, with the final verdicts (after Bronze and Silver).
   if (receipt != nullptr) {
     static const Receipts none;
+    receipt->leftOut.clear();
+    auto inLibrary = [&](const FunctionFacts& f) {
+      if (!inScope(f)) return false;
+      if (!receipt->symbols || !f.exported) return true;
+      if (std::ranges::any_of(f.symbols, [&](const std::string& s) { return receipt->symbols->contains(s); }))
+        return true;
+      receipt->leftOut.push_back(f.name);
+      return false;
+    };
     receipt->text = writeReceipt(*facts, verdict, flows, trust.receipts != nullptr ? *trust.receipts : none,
                                  receipt->porkVersion, receipt->library, receipt->sha256, receipt->headers,
-                                 inScope, receipt->headerBodies);
+                                 inLibrary, receipt->headerBodies);
   }
 
   std::vector<const FunctionFacts*> order;

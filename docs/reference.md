@@ -600,6 +600,13 @@ assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
 namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
+Pork reads the library file's symbols: a function the analysis saw but the
+library does not define (a file of references or specifications analysed
+beside the library's sources) is left out of the receipt, with a note
+(`'f' is not defined in --receipt-library=...: left out of the receipt`).
+A program that calls it then gets no verdict for it from the receipt. The
+library file must be an archive, an object file or a shared library.
+
 With `--silver`, the receipt lists `std.c` followed by each `--contracts`
 file in command-line order. Each comment gives the file name without its
 directory and the SHA-256 of its contents (`# contract std.c sha256 …`).

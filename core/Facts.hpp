@@ -455,6 +455,10 @@ struct FunctionFacts {
   // function goes into the receipt (--receipt-out) with its type.
   bool exported = false;
   std::string signature;  // the function's type as clang prints it: "int (std::vector<int> &, const int &)"
+  // STN-228: the linker names of an exported function (a constructor or a
+  // destructor has several); the receipt keeps it only where the library
+  // defines one of them.
+  std::vector<std::string> symbols;
   std::map<std::string, std::string> receiptTypes;
   std::string file;  // visningsläget, som clang skriver det (kan vara relativt)
   // The class the function is a member of, qualified, a class template

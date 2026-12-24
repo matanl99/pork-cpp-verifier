@@ -3,8 +3,9 @@
 
     check_receipt.py <pork> <dir with tally.hpp, tally.cpp, app.cpp, app_global.cpp>
 
-The library tally.cpp is analysed with --receipt-out for a library file (a
-stand-in: any bytes; the receipt names it by its SHA-256), and the programs
+The library tally.cpp is analysed with --receipt-out for the archive built
+from it (the receipt names it by its SHA-256 and keeps the functions it
+defines; a function only the analysis read is left out), and the programs
 app.cpp and app_global.cpp are analysed with --receipt, seeing only the
 header. It checks
   - the receipt's levels, assumptions and dispatch lines,
@@ -33,7 +34,10 @@ header. It checks
     the library, with the same levels as with the library's sources,
   - that a changed header (--receipt-header) is an error (exit 2),
   - that a changed library file, a missing one and a receipt of another
-    version of pork are errors (exit 2).
+    version of pork are errors (exit 2),
+  - that a function the library does not define stays out of the receipt
+    (with a note), and that a --receipt-library that is no archive, object
+    file or shared library is an error (exit 2).
 """
 import re
 import shutil
@@ -74,8 +78,14 @@ def main():
         d = Path(tmp)
         for f in ["tally.hpp", "tally.cpp", "app.cpp", "app_global.cpp"]:
             shutil.copy(src / f, d / f)
+        compiler, archiver = sys.argv[3:5] or ("c++", "ar")
+
+        def build(*args):
+            subprocess.run(args, cwd=d, check=True, timeout=60)
+
         lib = d / "libtally.a"
-        lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
+        build(compiler, "-std=c++23", "-c", "tally.cpp", "-o", "tally.o")
+        build(archiver, "rcs", lib, "tally.o")
         receipt = d / "libtally.receipt"
 
         p, _ = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}", f"--receipt-header={d / 'tally.hpp'}"],
@@ -210,6 +220,21 @@ def main():
         check(p.returncode == 2 and "has changed since the receipt was written" in p.stderr and not v,
               f"changed header in a copy of the tree: exit {p.returncode}: {p.stderr}")
 
+        # A definition the analysis reads but the library does not link in
+        # (a specification): left out, so that a program that calls it does
+        # not take its verdict from the receipt.
+        (d / "spec_only.cpp").write_text('namespace tally { int only_in_spec(int a) { return a; } }\n')
+        extra = d / "extra.receipt"
+        p, _ = run(pork, [f"--receipt-out={extra}", f"--receipt-library={lib}"], ["tally.cpp", "spec_only.cpp"], d)
+        extra_text = extra.read_text() if extra.exists() else ""
+        check(p.returncode == 0 and "'tally::only_in_spec' is not defined in --receipt-library" in p.stderr and
+              "only_in_spec" not in extra_text and "  name tally::add\n" in extra_text,
+              f"a definition outside the library: exit {p.returncode}: {p.stderr}")
+        (d / "stand-in.a").write_bytes(b"stand-in for the library file\n")
+        p, _ = run(pork, [f"--receipt-out={extra}", f"--receipt-library={d / 'stand-in.a'}"], ["tally.cpp"], d)
+        check(p.returncode == 2 and "--receipt-library=" in p.stderr,
+              f"a library file that is none: exit {p.returncode}: {p.stderr}")
+
         lib.write_bytes(b"!<arch>\nanother build\n")
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
         check(p.returncode == 2 and "its SHA-256 differs" in p.stderr and not v,
@@ -230,11 +255,6 @@ def main():
         geo = d / "libgeo.a"
         proof = d / "geo.receipt"
         big = ("-DGEO_BIG",)
-        compiler, archiver = sys.argv[3:5] or ("c++", "ar")
-
-        def build(*args):
-            subprocess.run(args, cwd=d, check=True, timeout=30)
-
         build(compiler, "-std=c++23", *big, "-c", "geo.cpp", "-o", "geo.o")
         build(archiver, "rcs", geo, "geo.o")
         (d / "main.cpp").write_text("int write_it(); int main() { return write_it() == 7 ? 0 : 1; }")
