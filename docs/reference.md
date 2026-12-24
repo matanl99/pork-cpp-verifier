@@ -211,6 +211,25 @@ void record(std::vector<int>& path, int x) {
   destructors, and `PORK_OLD` is not available in interface contracts yet.
 - After a call, the caller knows that `e` has the same value as before.
 
+### `PORK_LOOP_INVARIANT`
+
+```cpp
+int floor = 1;
+for (int cmd : commands) {
+  PORK_LOOP_INVARIANT(floor >= 1 && floor <= 8);  // at the start of every round
+  if (cmd == 1 && floor < 8) ++floor;
+  if (cmd == -1 && floor > 1) --floor;
+}
+```
+
+- Only as the first statement of a loop body; elsewhere Silver does not
+  translate the function. The condition has no side effect; in a range-for
+  it does not read the loop variable.
+- Silver checks it at the start of every round, and in a loop proved by
+  induction (SLV-125) also assumes it where a later round starts: the loop
+  is then proved for any length. It is never assumed without that check.
+- Nothing at run time: like the other macros it compiles to nothing.
+
 ### `PORK_INVARIANT`: type invariants
 
 ```cpp

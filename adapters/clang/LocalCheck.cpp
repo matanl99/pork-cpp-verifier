@@ -126,7 +126,8 @@ bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
 
 bool isContractHelper(const FunctionDecl& fd) {
   const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
-  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result"})
+  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
+                        "pork::loop_invariant"})
     if (hasAnnotation(*p, a) || hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -310,6 +311,19 @@ const LambdaExpr* postCondition(const Stmt* s) {
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return dyn_cast<LambdaExpr>(arg);
+}
+
+// PORK_LOOP_INVARIANT(c) when pork analyses: pork::loop_invariant(c).
+const Expr* loopInvariant(const Stmt* s) {
+  const auto* e = dyn_cast_or_null<Expr>(s);
+  if (e == nullptr) return nullptr;
+  e = e->IgnoreParens();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
+  const auto* c = dyn_cast<CallExpr>(e);
+  if (c == nullptr || c->getNumArgs() != 1) return nullptr;
+  const FunctionDecl* callee = c->getDirectCallee();
+  if (callee == nullptr || !hasAnnotation(*callee, "pork::loop_invariant")) return nullptr;
+  return c->getArg(0);
 }
 
 // PORK_UNCHANGED(e) när pork analyserar: pork::unchanged(e).

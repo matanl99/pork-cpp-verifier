@@ -142,6 +142,7 @@ template <typename... T>
 [[clang::annotate("pork::depends")]] constexpr void depends(const T&...) noexcept {}
 template <typename... T>
 [[clang::annotate("pork::depends_result")]] constexpr void depends_result(const T&...) noexcept {}
+[[clang::annotate("pork::loop_invariant")]] constexpr void loop_invariant(bool) noexcept {}
 }  // namespace pork
 #define PORK_PRE(...) ::pork::pre(__VA_ARGS__)
 // Bronze (spec/3_bronze.txt): the output may depend only on the allowed places.
@@ -150,6 +151,9 @@ template <typename... T>
 #define PORK_POST(result, ...) ::pork::post(PORK_DETAIL_POST_LAMBDA(result, __VA_ARGS__))
 #define PORK_UNCHANGED(...) ::pork::unchanged(__VA_ARGS__)
 #define PORK_OLD(...) ::pork::old(__VA_ARGS__)
+// Silver (SLV-125): the first statement of a loop body; holds at the start of
+// every round. Checked, never assumed without proof.
+#define PORK_LOOP_INVARIANT(...) ::pork::loop_invariant(__VA_ARGS__)
 #define PORK_INVARIANT(...)                                                              \
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
@@ -183,6 +187,7 @@ int names(const T&...);  // only inside sizeof: the compiler checks the names, n
 #define PORK_POST(result, ...) static_cast<void>(PORK_DETAIL_POST_LAMBDA(result, __VA_ARGS__))
 #define PORK_UNCHANGED(...) static_cast<void>(sizeof(__VA_ARGS__))
 #define PORK_OLD(...) (__VA_ARGS__)
+#define PORK_LOOP_INVARIANT(...) static_cast<void>(sizeof(::pork::detail::pre(__VA_ARGS__)))
 #define PORK_INVARIANT(...)                                     \
   bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)

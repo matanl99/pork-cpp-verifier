@@ -7,6 +7,11 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
+namespace {
+// SLV-125: what a failed PORK_LOOP_INVARIANT says.
+constexpr const char* loopInvariantKept = "loop invariant: PORK_LOOP_INVARIANT holds at the start of every round";
+}  // namespace
+
 // The part `data.subspan(k).first<M>()` or `data.subspan(k, M)`: data in it.
 const DeclRefExpr* Translator::inductionPart(const Expr* e, const VarDecl& k, uint64_t m) const {
   auto args = [](const CXXMemberCallExpr& c) {
@@ -1309,6 +1314,43 @@ bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
 // by continue, through the step of k) ends the path, a round that leaves
 // (the condition fails, break, return, throw) goes on after the loop with
 // the state it leaves.
+const Expr* Translator::bodyInvariant(const Stmt* body) {
+  const auto* cs = dyn_cast_or_null<CompoundStmt>(body);
+  return cs != nullptr && cs->size() > 0 ? loopInvariant(cs->body_front()) : nullptr;
+}
+
+bool Translator::firstInLoopBody(const CallExpr& c) const {
+  bool found = false;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    if (s == nullptr || found) return;
+    const Stmt* body = nullptr;
+    if (const auto* f = dyn_cast<ForStmt>(s)) body = f->getBody();
+    else if (const auto* w = dyn_cast<WhileStmt>(s)) body = w->getBody();
+    else if (const auto* d = dyn_cast<DoStmt>(s)) body = d->getBody();
+    else if (const auto* r = dyn_cast<CXXForRangeStmt>(s)) body = r->getBody();
+    if (const auto* cs = dyn_cast_or_null<CompoundStmt>(body); cs != nullptr && cs->size() > 0) {
+      const Stmt* first = cs->body_front();
+      if (const auto* e = dyn_cast<Expr>(first)) first = e->IgnoreParens();
+      if (const auto* w = dyn_cast<ExprWithCleanups>(first)) first = w->getSubExpr()->IgnoreParens();
+      if (first == &c) found = true;
+    }
+    for (const Stmt* k : s->children()) walk(k);
+  };
+  walk(fd_.getBody());
+  return found;
+}
+
+Text Translator::roundLoopInvariant(const Stmt* body) {
+  const Expr* c = bodyInvariant(body);
+  if (c == nullptr) return std::string();
+  if (c->HasSideEffects(ctx_)) return fail("PORK_LOOP_INVARIANT with a side effect");
+  inContract_ = true;
+  auto t = expr(c);
+  inContract_ = false;
+  if (!t) return t;
+  return "(" + *t + ")";
+}
+
 Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   TRY(init, stmt(ind.init));
   TRY(c, expr(ind.cond));
@@ -1325,6 +1367,7 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
     TRY(x, roundInvariant(ind.roundSteps, &what));
     inv = x;
   }
+  TRY(given, roundLoopInvariant(ind.round));
   TRY(b, branch(ind.round));
   std::string k = varName(*ind.counter);
   llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
@@ -1339,11 +1382,13 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
     out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
   out += "  __CPROVER_assume(" + c + ");\n";
   if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
+  if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
   out += "}\n";
   out += at + "for (; " + c + "; " + inc + ") {\n";
   // a round went on: the invariant holds for the next one, which is a jump
   out += "  if (!" + first + ") {\n";
   if (!ind.roundSteps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
+  if (!given.empty()) out += at + "__CPROVER_assert(" + given + ", " + quoted(loopInvariantKept) + ");\n";
   out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
   if (!ind.fits)
     out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
@@ -1395,6 +1440,18 @@ Text Translator::genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange&
     TRY(x, roundInvariant(g.steps, &what));
     inv = x;
   }
+  // the loop variable is declared in the round, after the jump
+  if (const Expr* c = bodyInvariant(rf.getBody())) {
+    bool element = false;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+      if (s == nullptr) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == rf.getLoopVariable()) element = true;
+      for (const Stmt* k : s->children()) walk(k);
+    };
+    walk(c);
+    if (element) return fail("PORK_LOOP_INVARIANT that reads the range-for variable");
+  }
+  TRY(given, roundLoopInvariant(rf.getBody()));
   TRY(b, branch(rf.getBody()));
   std::string first = i + "__first";
   std::string out = "{\n" + at + "unsigned long " + i + " = 0;\n_Bool " + first + " = 1;\n";
@@ -1402,10 +1459,12 @@ Text Translator::genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange&
   out += "  " + i + " = " + nondet("unsigned long") + ";\n" + havoc;
   out += "  __CPROVER_assume(" + i + " < " + size + ");\n";
   if (!g.steps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
+  if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
   out += "}\n";
   out += at + "for (; " + i + " < " + size + "; " + i + "++) {\n";
   out += "  if (!" + first + ") {\n";
   if (!g.steps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
+  if (!given.empty()) out += at + "__CPROVER_assert(" + given + ", " + quoted(loopInvariantKept) + ");\n";
   out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
   out += decl + b + "}\n}\n";
   return out;

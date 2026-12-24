@@ -1117,6 +1117,13 @@ class Translator {
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);
   void keptSizeNote(const ForStmt& f);
+  // SLV-125: the condition of PORK_LOOP_INVARIANT when it is the first
+  // statement of the loop body body; nullptr otherwise.
+  static const Expr* bodyInvariant(const Stmt* body);
+  // Its C condition for a generic round, with what a failed check says.
+  Text roundLoopInvariant(const Stmt* body);
+  // Whether call c is the first statement of the body of a loop of fd_.
+  bool firstInLoopBody(const CallExpr& c) const;
   Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
                       const std::string& decl, const std::string& n);
 

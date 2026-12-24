@@ -719,6 +719,8 @@ Reason Checker::expr(const Expr* e) {
   if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
   if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";
   if (unchangedValue(e) != nullptr) return "PORK_UNCHANGED must come before all other statements";
+  // SLV-125: a loop invariant reads its condition; Silver checks where it stands.
+  if (const Expr* c = loopInvariant(e)) return expr(c);
   // BRZ-4, BRZ-6: a misplaced requirement is not run and does not change
   // the Stone verdict; it does not hold, which Bronze reports.
   if (flowRequirement(e) != nullptr) return {};

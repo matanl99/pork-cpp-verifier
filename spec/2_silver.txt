@@ -2018,7 +2018,16 @@ on to the next. A range-for over a sequence (not an owned array) whose
 round is statements is proved the same way, with a later round at any
 element below the size, when the loop variable is a value or a const
 reference (a reference that may write would write the sequence) and the
-round writes no variable the range starts from. A path that leaves runs
+round writes no variable the range starts from. PORK_LOOP_INVARIANT(c) as
+the first statement of a loop body states that c holds at the start of
+every round; c shall have no side effect, and a range-for's invariant
+shall not read the loop variable. Silver checks c at the start of every
+round it runs (`loop invariant: PORK_LOOP_INVARIANT holds at the start of
+every round`), so an unrolled loop checks it too; in such a round of
+statements c is in addition assumed where a round starts by a jump and
+checked when a round goes on, with the steps' preconditions. Elsewhere
+PORK_LOOP_INVARIANT is not translated. Stone reads c as an expression and
+places no other rule on it. A path that leaves runs
 only in the last round, so what only it writes has its value from before
 the loop. `loop counter wraps around` is checked as above. When the round
 cannot be translated so, the loop is unrolled. A loop of another form is

@@ -387,6 +387,22 @@ SLV-125 in `spec/2_silver.txt`):
   `std::span` or `std::string_view` goes the same way, with the element by
   value or `const&`; `for (int& x : v)` and a body that writes `v` stay
   unrolled.
+  When what the body keeps is not a step's precondition, say it with
+  `PORK_LOOP_INVARIANT(c)` as the first statement of the body. pork checks
+  `c` when the first round starts and whenever a round goes on, and assumes
+  it where a round starts by a jump; after the loop, what follows from it
+  is known for any length:
+  ```cpp
+  int floor = 1;
+  for (int cmd : commands) {
+    PORK_LOOP_INVARIANT(floor >= 1 && floor <= 8);
+    if (cmd == 1 && floor < 8) ++floor;
+    if (cmd == -1 && floor > 1) --floor;
+  }
+  ```
+  A wrong start value, a branch that breaks it, or an invariant that never
+  holds is a finding at the macro. In a loop of another form it is checked
+  at the start of each unrolled round.
 - **The step:** a free function with a `PORK_POST`, in the same file or
   another one (pork reads its contract there), or a
   method of the class called on `*this` (`halve_at(k)` in `halve()`). It

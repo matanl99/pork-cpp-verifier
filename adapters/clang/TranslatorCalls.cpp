@@ -603,6 +603,15 @@ Text Translator::call(const CallExpr& c) {
     return it->second;
   }
   if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
+  if (const Expr* inv = loopInvariant(&c)) {  // SLV-125: checked at the start of each round
+    if (!firstInLoopBody(c)) return fail("PORK_LOOP_INVARIANT other than as the first statement of a loop body");
+    if (inv->HasSideEffects(ctx_)) return fail("PORK_LOOP_INVARIANT with a side effect");
+    inContract_ = true;
+    auto t = expr(inv);
+    inContract_ = false;
+    if (!t) return t;
+    return "__CPROVER_assert(" + *t + ", " + quoted("loop invariant: PORK_LOOP_INVARIANT holds at the start of every round") + ")";
+  }
   if (auto r = stdFunctionCallExpr(c)) return *r;  // SLV-174
   if (const CXXMemberCallExpr* q = taskQuery(&c)) return taskMemberCall(*q);  // SLV-159
   if (auto r = byteCall(c)) return *r;  // STN-17, STN-39
