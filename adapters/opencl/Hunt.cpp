@@ -13,6 +13,7 @@
 #include <list>
 #include <llvm/Support/MemoryBuffer.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 

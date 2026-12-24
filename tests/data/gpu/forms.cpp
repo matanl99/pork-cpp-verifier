@@ -1,5 +1,8 @@
 #include <cstddef>
+#include <iostream>
+#include <stdexcept>
 #include <string_view>
+#include <vector>
 
 struct Pair {
   int a;
@@ -25,5 +28,20 @@ int through_pointer(const int* p, int x) {
 
 // A long double input runs as a double.
 int wide(long double d, int x) { return d < 1 ? 10 / (x - 9) : 0; }
+
+// The way into a handler is a jump forward.
+int caught(const std::vector<int>& v, std::size_t i, int x) {
+  try {
+    return v.at(i);
+  } catch (const std::out_of_range&) {
+    return 10 / (x - 4);
+  }
+}
+
+// The stream is a variable with static storage that the program writes.
+int printed(int x) {
+  std::cout << x << '\n';
+  return 10 / (x - 6);
+}
 
 int safe_forms(int x) { return static_cast<int>(length("abc")) + pick(Pair{x, 2}).b; }

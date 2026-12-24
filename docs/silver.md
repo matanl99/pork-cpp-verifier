@@ -425,7 +425,10 @@ from finite operands is one, and so is a NaN from operands that are not
 NaN. A string literal used as a value is an array of its bytes with a zero
 after them, a temporary lives to the end of the run, and `long double` runs
 as `double`. A call through an interface that gives nothing back does
-nothing. A free value of the harness that is not the initializer of an
+nothing. A `goto` jumps forward to a label of its function, which is how
+the model enters a `catch` handler. A variable with static storage that the
+program may write (the model's stream, a static local) is one object for
+the whole run and starts as its constant initializer, or as zero. A free value of the harness that is not the initializer of an
 input, such as the choice of a null pointer for a pointer parameter, is
 sampled like a value left open inside a function and is not part of the
 replay. The replay replaces the initializer of each input with the sampled

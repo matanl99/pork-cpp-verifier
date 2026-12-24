@@ -25,8 +25,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 - The OpenCL search (`--silver-gpu=hunt`) runs programs with a string
   literal used as a value, a temporary in a full expression, a `long
-  double`, a pointer parameter that may be null and a call through an
-  interface that gives nothing back. With `PORK_GPU_WHY=1` every reason for
+  double`, a pointer parameter that may be null, a call through an
+  interface that gives nothing back, a `try` block with its handlers and an
+  output statement (`std::cout << x`). With `PORK_GPU_WHY=1` every reason for
   a program outside the search says what the program has; many said only
   where in the helper it was refused.
 

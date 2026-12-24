@@ -154,6 +154,12 @@ struct Builder {
   // The bytes of the string literals: cells with a value from the start.
   std::map<const clang::StringLiteral*,unsigned> strings;
   std::vector<std::pair<unsigned,uint64_t>> fixed;
+  // Variables with static storage that the program may write: one object
+  // each for the whole run, with its initializer in place from the start.
+  std::map<const VarDecl*,unsigned> statics;
+  // goto: the jumps that wait for their label, and the labels passed.
+  std::map<const LabelDecl*,std::vector<unsigned>> gotos;
+  std::set<const LabelDecl*> placed;
   string alphabet="0x1-+9aAfF.eE \t\r\"'\\";
   std::vector<unsigned> returns,breaks,continues;
   std::map<const SwitchCase*,unsigned> cases;
@@ -275,6 +281,55 @@ struct Builder {
     }
     write(literal(base),expr(e),t);
   }
+  // The initializer of a variable with static storage, which C wants
+  // constant: numbers, null pointers, string constants in arrays, and
+  // lists of them. The cells get their values without an instruction.
+  void preset(unsigned base,QualType t,const Expr* e){
+    if(!e||isa<ImplicitValueInitExpr>(e))return;
+    e=e->IgnoreParens();
+    if(auto* text=dyn_cast<clang::StringLiteral>(e);text&&t->isArrayType()){
+      auto* a=ctx.getAsConstantArrayType(t);
+      require(a&&text->getCharByteWidth()==1&&text->getLength()<=a->getSize().getLimitedValue(),"a string literal that does not fit the array it initializes");
+      for(unsigned j=0;j<text->getLength();++j)fixed.push_back({base+j,uint64_t(int64_t(int8_t(text->getBytes()[j])))});
+      return;
+    }
+    if(auto* list=dyn_cast<InitListExpr>(e)){
+      if(auto* a=ctx.getAsConstantArrayType(t)){
+        unsigned w=width(a->getElementType()),offset=0;
+        for(auto* item:list->inits()){
+          require(offset+w<=width(t),"more initializers than the array has elements");preset(base+offset,a->getElementType(),item);offset+=w;
+        }
+      }else if(auto* r=t->getAsRecordDecl();r&&r->isUnion()){
+        auto* active=list->getInitializedFieldInUnion();
+        if(active&&list->getNumInits())
+          for(auto* f:r->fields()){
+            if(f==active){preset(base,f->getType(),list->getInit(0));break;}
+            base+=width(f->getType());
+          }
+      }else if(auto* r=t->getAsRecordDecl()){
+        unsigned i=0;
+        for(auto* f:r->fields()){
+          if(i==list->getNumInits())break;
+          auto* item=list->getInit(i++);
+          require(!f->isBitField()||!item||isa<ImplicitValueInitExpr>(item),"a bit-field with an initializer in a variable with static storage");
+          preset(base,f->getType(),item);base+=width(f->getType());
+        }
+      }else if(list->getNumInits())preset(base,t,list->getInit(0));
+      return;
+    }
+    Expr::EvalResult value;
+    require(!aggregate(t)&&e->EvaluateAsRValue(value,ctx),"an initializer of a variable with static storage that is no constant");
+    uint64_t bits=0;unsigned k=kind(t);
+    if(value.Val.isInt()&&k<256){
+      auto n=value.Val.getInt();
+      bits=k==1?uint64_t(!n.isZero()):n.isSigned()?uint64_t(n.getSExtValue()):n.getZExtValue();
+    }else if(value.Val.isFloat()&&k>=256){
+      auto f=value.Val.getFloat();bool inexact=false;
+      f.convert(llvm::APFloat::IEEEdouble(),llvm::APFloat::rmNearestTiesToEven,&inexact);
+      bits=std::bit_cast<uint64_t>(f.convertToDouble());
+    }else require(value.Val.isNullPointer(),"an initializer of a variable with static storage that is an address or of another type");
+    if(bits)fixed.push_back({base,bits});
+  }
   void remember(const string& text){
     if(text.empty()||text.size()>64||texts.size()>=32)return;
     if(std::find(texts.begin(),texts.end(),text)==texts.end())texts.push_back(text);
@@ -338,8 +393,17 @@ struct Builder {
   }
   unsigned variable(const VarDecl* v){
     auto it=vars.find(v);if(it!=vars.end())return it->second;
-    if(!v->hasGlobalStorage()||!v->hasInit()||!v->getType().isConstQualified()){
-      why="variable '"+v->getNameAsString()+"', which is neither a local nor a constant with an initializer";throw Unsupported{};
+    if(auto known=statics.find(v->getCanonicalDecl());known!=statics.end())return known->second;
+    if(!v->hasGlobalStorage()){why="variable '"+v->getNameAsString()+"', which is no local of the function that uses it";throw Unsupported{};}
+    if(!v->hasInit()||!v->getType().isConstQualified()){
+      // A variable the program may write (a global, a static local) starts
+      // every lane as its initializer, or as zero without one, which is
+      // what CBMC gives it. No instruction writes that start value.
+      auto* def=v->getDefinition();
+      if(!def)def=v->getActingDefinition();
+      if(!def){why="variable '"+v->getNameAsString()+"', which is only declared";throw Unsupported{};}
+      auto base=alloc(width(v->getType()));statics[v->getCanonicalDecl()]=base;
+      preset(base,v->getType(),def->getInit());return base;
     }
     auto base=alloc(width(v->getType()));vars[v]=base;
     initialize(base,v->getType(),v->getInit());return base;
@@ -501,6 +565,7 @@ struct Builder {
     for(auto* a:c->arguments())args.push_back(expr(a));
     auto oldRet=ret;auto oldJumps=std::move(returns);returns.clear();
     auto oldVars=vars;
+    auto oldGotos=std::move(gotos);gotos.clear();auto oldPlaced=std::move(placed);placed.clear();
     bool was=harness;harness=false;++depth;
     for(unsigned i=0;i<args.size();++i){
       auto* param=f->getParamDecl(i);auto t=param->getType();unsigned v=alloc(width(t));
@@ -510,6 +575,8 @@ struct Builder {
     ret=t->isVoidType()?0:alloc(width(t));
     if(ret)emit(Zero,ret,width(t));
     stmt(f->getBody());patchAll(returns);
+    require(gotos.empty(),"a goto without its label in the function");
+    gotos=std::move(oldGotos);placed=std::move(oldPlaced);
     auto result=ret?read(literal(ret),t):0;
     --depth;harness=was;vars=std::move(oldVars);returns=std::move(oldJumps);ret=oldRet;
     return result;
@@ -656,7 +723,8 @@ struct Builder {
     if(auto* d=dyn_cast<DeclStmt>(s)){
       for(auto* decl:d->decls()){
         auto* v=dyn_cast<VarDecl>(decl);require(v,"a declaration in a function that is no variable");
-        if(v->isStaticLocal()){why="local variable '"+v->getNameAsString()+"' with static storage";throw Unsupported{};}
+        // A static local is one object for the whole run (variable()).
+        if(v->isStaticLocal()){variable(v);continue;}
         auto t=v->getType();auto base=alloc(width(t));vars[v]=base;
         if(harness&&v->hasInit()){
           auto* c=dyn_cast<CallExpr>(v->getInit()->IgnoreParenImpCasts());
@@ -720,6 +788,16 @@ struct Builder {
         auto x=expr(v);if(ret)write(literal(ret),x,v->getType());
       }
       returns.push_back(emit(Jump));return;
+    }
+    // A jump forward to a label of the same function, as the model's way
+    // into a catch handler and past it. A jump back would be a loop.
+    if(auto* l=dyn_cast<LabelStmt>(s)){
+      if(auto waiting=gotos.find(l->getDecl());waiting!=gotos.end()){patchAll(waiting->second);gotos.erase(waiting);}
+      placed.insert(l->getDecl());stmt(l->getSubStmt());return;
+    }
+    if(auto* g=dyn_cast<GotoStmt>(s)){
+      require(!placed.contains(g->getLabel()),"a goto to a label before it");
+      gotos[g->getLabel()].push_back(emit(Jump));return;
     }
     if(auto* e=dyn_cast<Expr>(s)){expr(e);return;}
     reject(ctx,s);
