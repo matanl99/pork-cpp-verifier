@@ -12,3 +12,6 @@ std::operator-
 std::operator+
 std::_V2::rotate
 std::next
+type std::span
+std::span::*
+std::copy_n

@@ -783,11 +783,15 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
           for (const PlaceRef& a : refs[i].places)
             for (const PlaceRef& b : refs[j].places)
-              if (mayOverlap(a.place, b.place, false))
+              if (mayOverlap(a.place, b.place, false)) {
+                std::string places = "'" + text(a.place) + "'";
+                if (a.place != b.place) places += " and '" + text(b.place) + "'";
                 return fail(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
                                       std::to_string(refs[j].operand + 1) + " of '" + calleeName(fd) +
-                                      "' may point into the same object ('" + text(a.place) +
-                                      "') and are not a range (first, last)");
+                                      "' may point into the same object (" + places +
+                                      "). The algorithm may write through one of them. "
+                                      "Use iterators into separate objects");
+              }
         continue;
       }
       // Sammanfattningen säger att argumentet får peka in i objektet (en position).

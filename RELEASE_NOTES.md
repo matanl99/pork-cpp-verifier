@@ -74,6 +74,13 @@ Changes since 0.15.0.
   still checked, and `data() + n` stays pointer arithmetic (STN-39,
   STN-78).
 
+- **The reason for iterator arguments that may overlap.** When two
+  iterator arguments of an algorithm may point into the same object, the
+  reason names both places and says what to do: `may point into the same
+  object ('src[*]' and 'what *this holds[*]'). The algorithm may write through
+  one of them. Use iterators into separate objects`. The verdicts are the
+  same (STN-77).
+
 ### Silver
 
 - **A slice of a span as the range of a range member.** `append_range`,

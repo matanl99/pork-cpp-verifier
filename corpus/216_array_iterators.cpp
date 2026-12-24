@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <span>
 #include <vector>
 
 using A = std::array<int, 3>;
@@ -104,3 +105,35 @@ PORK_RUN_CASES(
     {"transform_binary_same", [] { A v{1, 2, 3}; const A w{1, 1, 1}; return transform_binary_same(v, w) == 2 ? 0 : 1; }},
     {"find_vector_data", [] { const std::vector<int> v; return find_vector_data(v) == 12345 ? 1 : 0; }})
 #endif
+
+// A span held by *this may point into the caller's array. A value
+// parameter owns a separate array, and a loop needs no iterator pair.
+struct Writer {
+  std::span<char> out;
+
+  // rules: STN-77, STN-239
+  // expect: not-stone: 'src[*]' and 'what *this holds
+  void by_ref(const std::array<char, 8>& src) { std::copy_n(src.begin(), 4, out.begin()); }
+
+  // rules: STN-77, STN-239
+  // expect: stone: assuming std::array::begin, std::copy_n
+  void by_value(const std::array<char, 8> src) { std::copy_n(src.begin(), 4, out.begin()); }
+
+  // rules: STN-77
+  // expect: stone: assuming std::array::operator[]
+  void loop(const std::array<char, 8>& src) {
+    for (std::size_t i = 0; i < 4; ++i) out[i] = src[i];
+  }
+};
+
+// rules: STN-77
+// expect: stone: assuming std::array::begin, std::copy_n
+void free_ref(std::span<char> out, const std::array<char, 8>& src) {
+  std::copy_n(src.begin(), 4, out.begin());
+}
+
+// rules: STN-77
+// expect: not-stone: ('src[*]'). The algorithm may write through one of them. Use iterators into separate objects
+void copy_onto_self(std::array<char, 8>& src) {
+  std::copy_n(src.begin(), 4, src.begin());
+}

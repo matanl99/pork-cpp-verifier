@@ -2198,8 +2198,14 @@ through an earlier binding (the previous iteration) is not. A pointer is an iter
 the overload is chosen (`std::move(first, last, d)` on std::array). Two other iterator or
 pointer arguments that may point into the same object, where the function
 may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
-violates [alg.copy] ("result is not in the range [first, last)"). A std
-free function with two or more iterator or pointer arguments and no line in
+violates [alg.copy] ("result is not in the range [first, last)").
+For example, in `std::copy_n(src.begin(), n, out.begin())`, a span field
+`out` of `*this` may point into an array passed by reference as `src`
+(STN-239). Passing the array by value gives the algorithm a separate
+source. An indexed loop has no iterator arguments to check under this
+rule.
+
+A std free function with two or more iterator or pointer arguments and no line in
 summaries/std.txt is rejected (its roles are unknown), so a missing line
 makes the analysis stricter, never unsound. An overload with an execution
 policy first has its iterators one position later: only a line whose
