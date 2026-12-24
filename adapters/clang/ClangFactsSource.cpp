@@ -920,8 +920,8 @@ std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const Sour
 
 class Visitor : public DynamicRecursiveASTVisitor {
  public:
-  Visitor(ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
-      : ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
+  Visitor(UnitNotes& notes, ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
+      : notes_(notes), ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
         compiler_(compiler) {
     ShouldVisitTemplateInstantiations = true;
     loanContext_.setImports(loans.imports);
@@ -1152,6 +1152,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.reasons.empty()) f.local = f.reasons.front();
       f.declHashes = dep.declHashes();
     }
+    // Keep only stable identifiers past the lifetime of this AST.
+    if (notes_.multipleUnits && fd->isExternallyVisible() && !f.trusted && !f.local &&
+        !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) && mayReturnNormally(*fd))
+      notes_.normalExits.insert(usr);
     // Closed regions have no externally visible pointer parameters,
     // aliases or results. The region proof checks every operation and
     // hands the ordinary dependency pass all direct calls.
@@ -1290,6 +1294,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
   }
 
  private:
+  UnitNotes& notes_;
   ASTContext& ctx_;
   const TrustList& trust_;
   std::optional<TranslateOptions> translate_;
@@ -1448,6 +1453,9 @@ class Consumer : public SemaConsumer {
           return true;
         }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
+          if (names.multipleUnits && fd->isExternallyVisible() && fd->isNoReturn()) {
+            if (auto key = usrOf(*fd); !key.empty()) names.noReturnPromises.insert(key);
+          }
           if (fd->getDefinition() != nullptr) return true;
           // A function template marked where its body is not: the mark
           // holds for every specialization (by the template's usr), also
@@ -1475,7 +1483,7 @@ class Consumer : public SemaConsumer {
       if (ctx.getDiagnostics().hasErrorOccurred()) return;
     }
     ArrayOwnerCache arrays(ctx);
-    Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
+    Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
   }
@@ -1888,6 +1896,8 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // STN-4: en `type X` som ingen TU visar som bibliotekstyp gör ingenting.
   UnitNotes names;
   for (const UnitNotes& n : namesPerFile) {
+    names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
+    names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
     names.system.insert(n.system.begin(), n.system.end());
     names.project.insert(n.project.begin(), n.project.end());
     names.crtpBreaks.insert(n.crtpBreaks.begin(), n.crtpBreaks.end());
@@ -1904,6 +1914,12 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       if (names.requiredByDeclaration.contains(f.patternUsr)) f.required = true;
       if (names.trustedByDeclaration.contains(f.patternUsr)) f.trusted = true;
     }
+  // STN-113 must hold before the call graph propagates local failures.
+  for (const auto& key : names.noReturnPromises) {
+    auto it = facts.find(key);
+    if (it != facts.end() && !it->second.trusted && !it->second.local && names.normalExits.contains(key))
+      it->second.local = "[[noreturn]] function may return";
+  }
   // STN-7: a cast of *this to D in a CRTP base B holds only if every B in
   // the program is the base of a D; a unit that may make another B rejects
   // the function, wherever it is defined.
@@ -1935,6 +1951,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
                               std::vector<std::string>& hidden, UnitNotes& names,
                               const std::map<std::string, StepContract>* steps,
                               const std::map<std::string, std::string>* loanImports, bool quiet) const {
+  names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;
   if (translate) translate->steps = steps;
   std::optional<LoanOptions> withImports;

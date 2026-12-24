@@ -3,6 +3,7 @@
 #include <clang/AST/Decl.h>
 
 namespace pork {
+bool mayReturnNormally(const clang::FunctionDecl& fd);
 inline bool declaredNoReturn(const clang::FunctionDecl& fd) {
   for (const auto* d : fd.redecls())
     if (d->isNoReturn()) return true;

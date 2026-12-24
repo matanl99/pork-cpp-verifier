@@ -1221,6 +1221,10 @@ static EndReach endReach(const FunctionDecl& fd) {
   return out;
 }
 
+bool mayReturnNormally(const FunctionDecl& fd) {
+  return !fd.getBody() || endReach(fd).exit;
+}
+
 // STN-115: under C:s konstruktor och destruktor är objektets dynamiska typ C
 // ([class.cdtor]/4); ett virtuellt anrop på objektet når den slutliga
 // överskuggningen i C, och är den ren virtuell är anropet odefinierat
