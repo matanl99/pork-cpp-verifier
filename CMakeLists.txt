@@ -29,6 +29,7 @@ add_library(pork_core STATIC
   core/Silver.cpp
   core/ProofBatch.cpp
   core/Gold.cpp
+  core/Shield.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
   core/Assumptions.cpp
@@ -232,6 +233,7 @@ add_executable(pork_unit_tests
   tests/unit/BronzeTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/GoldTest.cpp
+  tests/unit/ShieldTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp
