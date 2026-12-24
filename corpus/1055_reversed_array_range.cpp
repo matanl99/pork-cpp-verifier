@@ -58,6 +58,22 @@ bool reversed_next(const int (&a)[4]) { return std::find(std::next(std::begin(a)
 bool reversed_prev(const int (&a)[4]) {
   return std::find(std::prev(std::end(a), 2), std::prev(std::end(a), 3), 1) != std::end(a);
 }
+// std::ranges::next/prev, function objects: the same steps as std::next/prev.
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 0
+bool reversed_ranges_next(const int (&a)[4]) {
+  return std::find(std::ranges::next(std::begin(a), 3), std::begin(a), 1) != std::end(a);
+}
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 1 to element 0
+bool reversed_ranges_next_one(const int (&a)[4]) {
+  return std::find(std::ranges::next(std::begin(a)), std::begin(a), 1) != std::end(a);
+}
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 1
+bool reversed_ranges_prev(const int (&a)[4]) {
+  return std::find(std::ranges::prev(std::end(a), 1), std::ranges::prev(std::end(a), 3), 1) != std::end(a);
+}
 // The address of a[k] in every spelling: std::addressof, the builtin, and
 // &*(a + k).
 // rules: STN-191
@@ -93,6 +109,11 @@ bool forward_addresses(const int (&a)[4]) { return std::find(&a[0], &a[3], 1) !=
 // expect: stone: assuming
 bool forward_addressof(const int (&a)[4]) {
   return std::find(std::addressof(a[0]), std::addressof(a[3]), 1) != std::end(a);
+}
+// rules: STN-191
+// expect: stone: assuming
+bool forward_ranges_next(const int (&a)[4]) {
+  return std::find(std::begin(a), std::ranges::next(std::begin(a), 3), 1) != std::end(a);
 }
 // rules: STN-191
 // expect: stone: assuming

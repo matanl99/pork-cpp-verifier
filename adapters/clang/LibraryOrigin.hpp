@@ -1,7 +1,10 @@
 #pragma once
 
+#include <optional>
+
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
+#include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
 namespace pork::library {
@@ -50,6 +53,58 @@ inline bool usesThrowTables(const clang::FunctionDecl& f) {
 inline const clang::FunctionDecl* programDefinition(const clang::FunctionDecl& f) {
   const auto* def = f.getDefinition();
   return def && !systemDeclaration(*def) ? def : nullptr;
+}
+
+// A step of an iterator ([iterator.operations], [range.iter.op.next]):
+// std::next/std::prev, and the function objects std::ranges::next/prev,
+// whose call is an operator() call on the object. One rule, every
+// spelling. `count` is null when it is left out (a step of 1). A bound
+// (std::ranges::next(i, s), (i, n, s)) is no step here.
+struct IteratorStep {
+  bool next;
+  const clang::Expr* base;
+  const clang::Expr* count;
+};
+
+inline bool rangesNamespace(const clang::DeclContext* dc) {
+  using namespace clang;
+  const auto* ns = dyn_cast<NamespaceDecl>(dc);
+  while (ns != nullptr && ns->isInline()) ns = dyn_cast<NamespaceDecl>(ns->getParent());
+  if (ns == nullptr || ns->getName() != "ranges") return false;
+  const DeclContext* parent = ns->getParent();
+  while (const auto* inl = dyn_cast<NamespaceDecl>(parent)) {
+    if (!inl->isInline()) break;
+    parent = inl->getParent();
+  }
+  return parent->isStdNamespace();
+}
+
+inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {
+  using namespace clang;
+  const auto* call = dyn_cast_or_null<CallExpr>(e);
+  if (call == nullptr) return std::nullopt;
+  llvm::ArrayRef<const Expr*> args(call->getArgs(), call->getNumArgs());
+  llvm::StringRef name;
+  if (const auto* op = dyn_cast<CXXOperatorCallExpr>(call)) {
+    if (op->getOperator() != OO_Call || args.empty()) return std::nullopt;
+    const auto* ref = dyn_cast<DeclRefExpr>(args.front()->IgnoreParenImpCasts());
+    const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+    if (var == nullptr || var->getIdentifier() == nullptr || !rangesNamespace(var->getDeclContext()))
+      return std::nullopt;
+    name = var->getName();
+    args = args.drop_front();
+  } else {
+    const FunctionDecl* f = call->getDirectCallee();
+    if (f == nullptr || !inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
+    name = f->getName();
+  }
+  if ((name != "next" && name != "prev") || args.empty() || args.size() > 2) return std::nullopt;
+  const Expr* count = nullptr;
+  if (args.size() == 2 && !isa<CXXDefaultArgExpr>(args[1])) {
+    if (!args[1]->IgnoreParenImpCasts()->getType()->isIntegralOrEnumerationType()) return std::nullopt;
+    count = args[1];
+  }
+  return IteratorStep{name == "next", args.front(), count};
 }
 
 }  // namespace pork::library

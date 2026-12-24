@@ -12,3 +12,5 @@ std::allocator::allocator
 std::next
 std::prev
 std::addressof
+std::ranges::next
+std::ranges::prev

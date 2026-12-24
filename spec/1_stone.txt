@@ -991,7 +991,8 @@ within [0, N]:
     summaries/std.txt) of a std function, member or constructor are
     rejected however they are written, also `std::end(a), std::begin(a)`,
     `&a[3], &a[0]` (or std::addressof(a[3]), __builtin_addressof, `&*(a + 3)`)
-    and std::next or std::prev of a position with a constant count, and a
+    and std::next or std::prev (also the function objects std::ranges::next
+    and std::ranges::prev) of a position with a constant count, and a
     local pointer initialised with one of these that the function only
     reads (`const int* e = std::end(a); ... std::find(e, b, x)`; one that is
     assigned, stepped, bound to a reference or has its address taken is not

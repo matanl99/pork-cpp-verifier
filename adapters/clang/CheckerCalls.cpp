@@ -1179,14 +1179,12 @@ std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext
     if (const auto* d = dyn_cast<UnaryOperator>(operand); d != nullptr && d->getOpcode() == UO_Deref)
       if (auto p = rangePosition(d->getSubExpr(), ctx, depth)) return p;
   }
-  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1 && call->getNumArgs() <= 2)
-    if (const FunctionDecl* f = call->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
-                                                         (f->getName() == "next" || f->getName() == "prev")) {
-      std::optional<std::int64_t> k = 1;
-      if (call->getNumArgs() == 2) k = array_positions::constant(call->getArg(1), ctx);
-      if (!k) return std::nullopt;
-      return moved(rangePosition(call->getArg(0), ctx, depth), f->getName() == "next" ? *k : -*k);
-    }
+  if (auto step = library::iteratorStep(e)) {  // std::next/prev, std::ranges::next/prev
+    std::optional<std::int64_t> k = 1;
+    if (step->count != nullptr) k = array_positions::constant(step->count, ctx);
+    if (!k) return std::nullopt;
+    return moved(rangePosition(step->base, ctx, depth), step->next ? *k : -*k);
+  }
   return array_positions::position(e, ctx);
 }
 }  // namespace
