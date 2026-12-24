@@ -694,6 +694,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   const std::string name = fd->getQualifiedNameAsString();
+  if (name == "std::partition" || name == "std::stable_partition") return partitionRange(c, name);
   if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference")
     return setOperation(c, name, indexOnly);
   if (name == "std::unique_copy" || name == "std::remove_copy_if") return filteredCopy(c, name, indexOnly);

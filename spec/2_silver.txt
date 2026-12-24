@@ -1596,6 +1596,13 @@ input ranges are valid and sorted. For multiplicities m and n, emit
 min(m,n), max(m,n) and max(m-n,0) copies respectively, in sorted order.
 Apply the output checks and result rules above.
 
+For std::partition and std::stable_partition on an integer vector as
+above, the predicate is a captureless lambda with a single side-effect-free
+return expression. Return the position after the matching group. Preserve
+each element and the positions outside the range. stable_partition keeps
+the relative order in each group. For partition any permutation within
+each group is possible, independently of the order in the other group.
+
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
 std::span<const T> variable shall be translated as on a span parameter, with

@@ -118,4 +118,38 @@ std::expected<Translator::Iter, std::string> Translator::setOperation(
   return Iter{out->container, code + out->cursor + "; })"};
 }
 
+// First form the stable partition. Move a matching element to the end of
+// the matching prefix, shifting only the intervening non-matches.
+std::expected<Translator::Iter, std::string> Translator::partitionRange(const CallExpr& c, const std::string& n) {
+  if (c.getNumArgs() != 3 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
+  auto input = algoRange(n, c.getArg(0), c.getArg(1), true);
+  if (!input) return std::unexpected(input.error());
+  const auto& r = *input;
+  QualType type = elementOf(r).getCanonicalType();
+  if (!vectorSpec(r.spec) || !type->isIntegerType() || type->isBooleanType())
+    return fail(n + " needs an integer vector (not translated yet)");
+  const auto* le = dyn_cast<LambdaExpr>(c.getArg(2)->IgnoreImplicit()->IgnoreParens());
+  const auto* body = le ? dyn_cast<CompoundStmt>(le->getBody()) : nullptr;
+  const auto* ret = body && body->size() == 1 ? dyn_cast<ReturnStmt>(*body->body_begin()) : nullptr;
+  if (!ret || !ret->getRetValue() || ret->getRetValue()->HasSideEffects(ctx_))
+    return fail(n + " needs a single side-effect-free return expression");
+  std::string i = r.f + "_i", j = r.f + "_j", mid = r.f + "_mid", tmp = r.f + "_tmp";
+  auto at = [&](const std::string& pos) { return r.o + r.data + "[" + pos + "]"; };
+  TRY(match, integerPredicate(c.getArg(2), type, at(i)));
+  std::string loop = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") ";
+  std::string code = "({ " + rangeHead(r, n) + "unsigned long " + mid + " = " + r.f + "; " +
+                     loop + "{ if (" + match + ") { " + r.et + " " + tmp + " = " + at(i) +
+                     "; for (unsigned long " + j + " = " + i + "; " + j + " > " + mid + "; --" + j +
+                     ") " + at(j) + " = " + at(j + " - 1") + "; " + at(mid) + " = " + tmp + "; ++" + mid + "; } } ";
+  if (n == "std::partition") {
+    // At each position any remaining element of the same group may
+    // be selected. Skipping a swap is also possible. Thus every pair
+    // of permutations is represented, with no change to the boundary.
+    code += loop + "{ unsigned long " + j + " = " + nondet("unsigned long") + "; if (" + j + " > " +
+            i + " && " + inRange(r, j) + " && ((" + i + " < " + mid + ") == (" + j + " < " + mid + "))) { " +
+            r.et + " " + tmp + " = " + at(i) + "; " + at(i) + " = " + at(j) + "; " + at(j) + " = " + tmp + "; } } ";
+  }
+  return Iter{r.first.container, code + mid + "; })"};
+}
+
 }  // namespace pork::ctranslate
