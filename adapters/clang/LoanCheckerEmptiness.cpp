@@ -1086,7 +1086,7 @@ void LoanChecker::unknownRequirements(const Expr* call, const FunctionDecl* fd, 
 
 LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed) {
   e = e->IgnoreParenImpCasts();
-  if (isa<CXXNewExpr>(e) && ownership_.checked(e)) return Null::no;
+  if (ownership_.acquire(e)) return Null::no;
   if (e->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return Null::maybe;
   // dynamic_cast<T*> is null when the dynamic type does not fit.
   if (isa<CXXDynamicCastExpr>(e)) return Null::maybe;

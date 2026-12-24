@@ -35,6 +35,19 @@ void propagateCStringParams(FactsMap& facts) {
 std::map<std::string, Verdict> stone(FactsMap& facts, const TrustList& trust,
                                      const std::vector<std::string>& hiddenCode,
                                      std::string* reasonsOut) {
+  // Check obligations after merging units, including callers that
+  // could not inspect the definition.
+  for (auto& [usr, f] : facts) {
+    if (f.local || f.trusted) continue;
+    for (const auto& [target, call] : f.callees) {
+      auto callee = facts.find(target);
+      if (callee == facts.end() || callee->second.ownershipContract.empty()) continue;
+      if (!f.ownershipCalls.contains(target)) {
+        f.local = "local ownership: call to '" + call.name + "' " + callee->second.ownershipContract;
+        break;
+      }
+    }
+  }
   propagateCStringParams(facts);
   auto verdicts = classify(facts, trust, hiddenCode);
   if (reasonsOut) *reasonsOut = reasonsJson(facts, verdicts, trust, hiddenCode);

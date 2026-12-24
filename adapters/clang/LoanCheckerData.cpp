@@ -574,7 +574,7 @@ void LoanChecker::ownershipStep(const Stmt* st, State& s) {
     return std::to_string(sm_.getExpansionLineNumber(at->getBeginLoc()));
   };
   if (ownership_.checked(st)) {
-    if (isa<CXXNewExpr>(st)) {
+    if (ownership_.acquire(st)) {
       // A repeated site is fresh only after all paths discharged the
       // previous obligation. The grammar confines all loans to this block.
       if (checking_ && s.ownerLive)

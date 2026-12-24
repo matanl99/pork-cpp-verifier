@@ -170,15 +170,30 @@ struct Check {
     return false;
   }
 
-  std::optional<std::string> body(const CompoundStmt* block, const CXXNewExpr* n) {
+  bool allocation(const CXXNewExpr* n, QualType target) const {
+    if (!n || !target->isPointerType()) return false;
     const QualType t = n->getAllocatedType();
-    if (!owner->getType()->isPointerType() ||
-        !fd.getASTContext().hasSameUnqualifiedType(owner->getType()->getPointeeType(), t) ||
-        n->isArray() || n->getNumPlacementArgs() ||
-        !(scalar(t) ? value(n->getInitializer()) : object(t, n->getInitializer())) ||
-        !n->getOperatorNew() || !n->getOperatorNew()->isReplaceableGlobalAllocationFunction())
-      return "requires initialized scalar or simple value object and ordinary global new";
-    nodes.insert(n);
+    return fd.getASTContext().hasSameUnqualifiedType(target->getPointeeType(), t) &&
+           !n->isArray() && !n->getNumPlacementArgs() &&
+           (scalar(t) ? value(n->getInitializer()) : object(t, n->getInitializer())) &&
+           n->getOperatorNew() && n->getOperatorNew()->isReplaceableGlobalAllocationFunction();
+  }
+
+  const Expr* factory(const FunctionDecl& f) const {
+    if (isa<CXXMethodDecl>(f) || f.isTemplated() || f.isVariadic() || !f.getReturnType()->isPointerType())
+      return nullptr;
+    for (const auto* p : f.parameters())
+      if (!scalar(p->getType())) return nullptr;
+    const auto* block = dyn_cast_or_null<CompoundStmt>(f.getBody());
+    if (!block || block->size() != 1) return nullptr;
+    const auto* ret = dyn_cast<ReturnStmt>(block->body_front());
+    if (!ret || !ret->getRetValue()) return nullptr;
+    const auto* result = ret->getRetValue()->IgnoreParenImpCasts();
+    return allocation(dyn_cast<CXXNewExpr>(result), f.getReturnType()) ? result : nullptr;
+  }
+
+  std::optional<std::string> body(const CompoundStmt* block, const Expr* init) {
+    nodes.insert(init);
     bool fallsThrough = true;
     for (auto it = block->body_begin() + 1; it != block->body_end(); ++it)
       if (auto why = statement(*it, fallsThrough)) return why;
@@ -189,6 +204,15 @@ struct Check {
 
 OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (isa<CXXMethodDecl>(fd) || fd.isTemplated()) return;
+  if (fd.getReturnType()->isPointerType()) {
+    Check shape{fd, nullptr, nodes_};
+    if (const auto* result = shape.factory(fd)) {
+      produces_ = true;
+      acquisition_ = result;
+      nodes_.insert(result);
+    }
+    return;
+  }
   if (!fd.getReturnType()->isVoidType() && !scalar(fd.getReturnType())) return;
   const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!block || block->body_empty()) return;
@@ -202,14 +226,30 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   }
   const auto* owner = declaration(block->body_front());
   if (!owner) return;
-  const auto* n = dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts());
-  if (!n) return;
+  const auto* init = owner->getInit()->IgnoreParenImpCasts();
   Check check{fd, owner, nodes_, loop};
   if (loop && !check.loopHeader(first)) return;
-  if (auto why = check.body(block, n)) {
+  if (const auto* n = dyn_cast<CXXNewExpr>(init)) {
+    if (!check.allocation(n, owner->getType())) {
+      failure = "local ownership: requires initialized scalar or simple value object and ordinary global new";
+      return;
+    }
+  } else if (const auto* call = dyn_cast<CallExpr>(init);
+             call && call->getDirectCallee() && owner->getType()->isPointerType() &&
+             check.factory(*call->getDirectCallee()) &&
+             fd.getASTContext().hasSameUnqualifiedType(call->getType()->getPointeeType(),
+                                                       owner->getType()->getPointeeType())) {
+    for (const auto* arg : call->arguments())
+      if (!check.value(arg)) return;
+    callees_.insert(call->getDirectCallee());
+  } else {
+    return;
+  }
+  if (auto why = check.body(block, init)) {
     nodes_.clear();
     failure = "local ownership: " + *why;
   } else {
+    acquisition_ = init;
     owner_ = owner;
     for (const Stmt* node : nodes_)
       if (const auto* d = dyn_cast<CXXDeleteExpr>(node))

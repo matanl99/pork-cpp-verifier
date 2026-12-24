@@ -1157,6 +1157,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
                 : !loanContext_.lendsSelf(*fd) ? SelfUse::writesOnly
                                                : SelfUse::unknown;
     const auto& owners = loanContext_.ownership(*fd);
+    if (!f.trusted && owners.transfers()) {
+      if (owners.produces()) f.ownershipContract = "requires an owner for the returned allocation";
+      for (const auto* target : owners.callees()) f.ownershipCalls.insert(usrOf(*target));
+    }
     if (!f.trusted && !f.local && owners.failure) f.local = owners.failure;
     if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras
       std::vector<std::string> rules;
@@ -1241,7 +1245,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (translate_ && !f.trusted && !f.local && !f.isConsteval) {
       // The proof planner checks this model limit for the function itself
       // and for every translation that depends on its body.
-      if (owners.owner())
+      if (owners.transfers())
         f.c = std::unexpected(std::string(kModelLimit) + "local scalar ownership does not fit the model");
       else
         f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));

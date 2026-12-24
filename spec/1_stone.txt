@@ -5529,3 +5529,9 @@ fields only and a non-throwing destructor. Apply the usual constructor and
 destructor checks. Member loans have the lifetime of the whole object.
 Successful construction begins that lifetime. Failure of ordinary new
 during construction leaves storage cleanup to the allocation expression.
+
+Owned return [test: local_owners]
+A direct free function returning a single ordinary new-expression with
+scalar arguments may produce a fresh owner. The caller must take ownership
+on successful return. A borrowed return never gives release permission.
+Check the recorded call obligations after merging translation units.

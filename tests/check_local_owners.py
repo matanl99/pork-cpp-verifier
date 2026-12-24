@@ -77,3 +77,5 @@ check("unwind.cpp", {"released_throw": "stone", "handler_missing": reject,
 check("objects.cpp", {"object_read": "stone", "object_expired": reject + "released",
                       "unsafe_destructor": reject, "constructor_failure": "stone"}, "--local-owners")
 check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"}, "--local-owners")
+check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory": "not-stone",
+                      "borrowed_delete": "not-stone", "mixed": "not-stone"}, "--local-owners")

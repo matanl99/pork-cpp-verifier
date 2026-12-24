@@ -444,6 +444,11 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
     for (PlaceRef& r : out) r.place = opened(r.place), r.loan = -1;
     return out;
   }
+  // Give the scalar a place inside its unique owner. Pointer copies and
+  // reference bindings then use the ordinary loan IDs and origins.
+  if (ownership_.acquire(e) && ownership_.produces()) return {};
+  if (ownership_.acquire(e))
+    return {{{rootOf(ownership_.owner(), Root::object), {nullptr}}, false}};
   if (const auto* c = dyn_cast<CallExpr>(e)) return callResult(c, s);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return constructResult(c, s);
   if (const auto* l = dyn_cast<InitListExpr>(e)) {
@@ -502,10 +507,6 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
         offset->getType()->isIntegerType())
       return values(pointer, s);
   }
-  // Give the scalar a place inside its unique owner. Pointer copies and
-  // reference bindings then use the ordinary loan IDs and origins.
-  if (isa<CXXNewExpr>(e) && ownership_.checked(e))
-    return {{{rootOf(ownership_.owner(), Root::object), {nullptr}}, false}};
   if (isa<CXXNullPtrLiteralExpr, IntegerLiteral, GNUNullExpr>(e)) return {};
   // T() / {} för en pekare: en nollpekare (`reset(pointer p = pointer())`).
   // Ett värdeinitierat aggregat eller en array (`int* v[2]` i `{}`) har

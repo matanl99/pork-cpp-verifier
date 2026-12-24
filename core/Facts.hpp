@@ -412,6 +412,9 @@ struct FunctionFacts {
   std::optional<Reason> loans;
   // STN-89/STN-112: vad funktionen förutsätter vid ingången ("non-null 'p'"),
   // visas i domen för en Stone-funktion.
+  // Transfer is allowed only at calls verified by the closed owner grammar.
+  std::string ownershipContract{};
+  std::set<std::string> ownershipCalls{};
   std::vector<std::string> requirements;
   bool rulesRejected = false;
   std::map<std::string, Callee> callees;  // usr -> anropad funktion, direkta anrop
