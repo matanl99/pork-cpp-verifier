@@ -122,6 +122,21 @@ Text Translator::constant(const APValue& v, QualType t) {
     if (at == nullptr || v.getStructNumFields() != 1) return fail("constant of type " + t.getAsString() + " is not supported");
     return constant(v.getStructField(0), QualType(at, 0));
   }
+  // SLV-45: a constexpr table can contain views of string literals.
+  // Match the pointer and count by kind, independent of their order.
+  // A slice must never silently turn into the entire literal.
+  if (v.isStruct() && viewSpec(t) && v.getStructNumBases() == 0 && v.getStructNumFields() == 2) {
+    unsigned ptr = v.getStructField(0).isLValue() ? 0 : 1;
+    const auto& data = v.getStructField(ptr);
+    const auto& size = v.getStructField(1 - ptr);
+    if (data.isLValue() && size.isInt() && data.getLValueOffset().isZero()) {
+      const auto* base = data.getLValueBase().dyn_cast<const Expr*>();
+      const auto* lit = dyn_cast_or_null<StringLiteral>(base);
+      if (lit && lit->isOrdinary() && lit->getBytes().size() == size.getInt().getLimitedValue() &&
+          !lit->getBytes().contains('\0'))
+        return viewLiteral(t, *lit);
+    }
+  }
   if (v.isStruct()) {
     const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition() || v.getStructNumBases() != 0 || sm_.isInSystemHeader(rd->getLocation()))
@@ -1168,39 +1183,82 @@ std::optional<std::pair<const VarDecl*, std::uint64_t>> Translator::charArrayDat
   return std::pair{vd, args[1].getAsIntegral().getZExtValue()};
 }
 
-// The most characters std::to_chars writes for a value of the type in its
-// shortest form, base 10 ([charconv.to.chars]): the digits of the largest
-// magnitude and a sign; for float and double (IEEE binary32 and binary64)
-// a sign, 9 or 17 significant digits, a point and an exponent of at most 2
-// or 3 digits with its sign ("-1.17549435e-38", 15; 24). Nothing for
-// another floating type.
-std::optional<std::uint64_t> Translator::toCharsLength(QualType value) {
-  value = value.getCanonicalType().getUnqualifiedType();
-  if (value->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(value) == 32) return 15;
-  if (value->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(value) == 64) return 24;
-  if (!value->isIntegerType()) return std::nullopt;
+// Evaluate an explicit base or format exactly once, even though the
+// conversion model leaves the digits unknown. Read the implementation's
+// chars_format enumerators rather than assuming a particular encoding.
+Text Translator::charsOptions(const CallExpr& call, bool writing) {
+  if (call.getNumArgs() == 3 || isa<CXXDefaultArgExpr>(call.getArg(3))) return std::string();
+  const Expr* option = call.getArg(3);
+  TRY(x, expr(option));
+  std::string name = writing ? "std::to_chars" : "std::from_chars";
+  std::string v = "pork_option" + std::to_string(++loops_);
+  std::string setup = "__typeof__(" + x + ") " + v + " = " + x + "; ";
+  std::string condition, requirement;
+  if (call.getArg(2)->getType()->isIntegerType()) {
+    condition = v + " >= 2 && " + v + " <= 36";
+    requirement = "base is between 2 and 36";
+  } else {
+    const auto* format = option->getType()->getAsEnumDecl();
+    if (!format || !hasName(format, "chars_format")) return fail("expected std::chars_format");
+    for (const auto* e : format->enumerators()) {
+      if (!hasName(e, "general") && !hasName(e, "fixed") && !hasName(e, "scientific") && !hasName(e, "hex")) continue;
+      if (!condition.empty()) condition += " || ";
+      condition += v + " == " + std::to_string(e->getInitVal().getSExtValue());
+    }
+    if (condition.empty()) return fail("unknown std::chars_format");
+    requirement = "format is a named std::chars_format value";
+  }
+  return setup + "__CPROVER_assert(" + condition + ", \"precondition of '" + name + "': " + requirement + "\"); ";
+}
+
+// Both the write and the later string copy must use the same upper bound.
+std::optional<std::uint64_t> Translator::toCharsLength(const CallExpr& call) {
+  QualType value = call.getArg(2)->getType().getCanonicalType().getUnqualifiedType();
+  if (value->isRealFloatingType()) {
+    bool single = value->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(value) == 32;
+    bool dbl = value->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(value) == 64;
+    if (!single && !dbl) return std::nullopt;
+    if (call.getNumArgs() == 3) return single ? 15 : 24;
+    // General format uses at most precision significant digits plus
+    // a sign, decimal point and e+NNN (or leading fractional zeros).
+    if (call.getNumArgs() != 5) return std::nullopt;
+    const auto* format = dyn_cast<DeclRefExpr>(call.getArg(3)->IgnoreParenImpCasts());
+    auto precision = call.getArg(4)->getIntegerConstantExpr(ctx_);
+    if (!format || !isa<EnumConstantDecl>(format->getDecl()) || !hasName(format->getDecl(), "general") ||
+        !precision || precision->isNegative() || precision->getLimitedValue() > 17)
+      return std::nullopt;
+    return std::max<std::uint64_t>(1, precision->getZExtValue()) + 7;
+  }
+  if (!value->isIntegerType() || call.getNumArgs() > 4) return std::nullopt;
+  unsigned base = 10;
+  if (call.getNumArgs() == 4 && !isa<CXXDefaultArgExpr>(call.getArg(3))) {
+    // A runtime base needs room for the longest possible form (binary).
+    auto b = call.getArg(3)->getIntegerConstantExpr(ctx_);
+    base = b && b->getLimitedValue() >= 2 && b->getLimitedValue() <= 36 ? b->getZExtValue() : 2;
+  }
   unsigned bits = static_cast<unsigned>(ctx_.getTypeSize(value));
-  llvm::SmallString<48> digits;
-  if (value->isSignedIntegerType())
-    llvm::APInt::getSignedMinValue(bits).toString(digits, 10, true);
-  else
-    llvm::APInt::getMaxValue(bits).toString(digits, 10, false);
-  return digits.size();
+  bool sign = value->isSignedIntegerType();
+  auto magnitude = sign ? llvm::APInt::getSignedMinValue(bits) : llvm::APInt::getMaxValue(bits);
+  std::uint64_t length = sign ? 1 : 0;
+  do {
+    ++length;
+    magnitude = magnitude.udiv(base);
+  } while (!magnitude.isZero());
+  return length;
 }
 
 // SLV-135: `std::to_chars(b.data(), b.data() + b.size(), value)` (or `+ N`),
-// b a local std::array<char, N>, value an integer (base 10) or a float or
-// double (the shortest form): the characters are not modelled. On success
+// b a local std::array<char, N>, value an integer or a float or
+// double: the characters are not modelled. On success
 // ptr is b.data() + pos with pos in [1, min(N, length)] (toCharsLength);
 // otherwise, possible only when length > N, ec is value_too_large and ptr
 // is b.data() + N. b's characters are unknown after the call.
 std::optional<Text> Translator::toCharsCall(const CallExpr& c, const FunctionDecl& callee) {
   if (!isToChars(callee)) return std::nullopt;
   const char* form = "std::to_chars other than `std::to_chars(b.data(), b.data() + b.size(), value)` into a local "
-                     "std::array<char, N>, for an integer in base 10 or a float or double in the shortest form";
+                     "std::array<char, N>, for an integer or a float or double in shortest or supported general form";
   if (c.getNumArgs() < 3) return Text(fail(form));
-  for (unsigned i = 3; i < c.getNumArgs(); ++i)
-    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return Text(fail(form));
+  TRY(options, charsOptions(c, true));
   auto b = charArrayData(c.getArg(0));
   if (!b) return Text(fail(form));
   const auto* add = dyn_cast<BinaryOperator>(peel(c.getArg(1)));
@@ -1218,7 +1276,7 @@ std::optional<Text> Translator::toCharsCall(const CallExpr& c, const FunctionDec
   if (!whole) return Text(fail(form));
   QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
   if (vt->isBooleanType() || vt->isAnyCharacterType() || vt->isEnumeralType()) return Text(fail(form));
-  std::optional<std::uint64_t> length = toCharsLength(vt);
+  std::optional<std::uint64_t> length = toCharsLength(c);
   if (!length) return Text(fail(form));
   auto tooLarge = errcValue(c, "value_too_large");
   if (!tooLarge) return Text(fail("std::errc without value_too_large"));
@@ -1233,7 +1291,7 @@ std::optional<Text> Translator::toCharsCall(const CallExpr& c, const FunctionDec
   out_.assumptions.insert("std::to_chars text unknown");
   // value_too_large only when the longest text does not fit
   std::string failed = *length > b->second ? " || (" + ec + " == " + *tooLarge + " && " + pos + " == " + n + ")" : "";
-  return Text("({ __typeof__(" + value + ") " + v + " = " + value + "; (void)" + v + "; unsigned long " + pos +
+  return Text("({ " + options + "__typeof__(" + value + ") " + v + " = " + value + "; (void)" + v + "; unsigned long " + pos +
               " = " + nondet("unsigned long") + "; int " + ec + " = " + nondet("int") + "; __CPROVER_assume((" + ec +
               " == 0 && " + pos + " >= 1ul && " + pos + " <= " + most + ")" + failed + "); " + array + " = " +
               nondet(at) + "; (" + rt + "){" + pos + ", " + ec + "}; })");
@@ -1267,8 +1325,7 @@ std::optional<Text> Translator::toCharsString(const CXXConstructExpr& c) {
   if (callee == nullptr || !isToChars(*callee) || call->getNumArgs() < 3) return Text(fail(form));
   auto written = charArrayData(call->getArg(0));
   if (!written || written->first != b->first) return Text(fail(form));
-  QualType vt = call->getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
-  std::optional<std::uint64_t> length = toCharsLength(vt);
+  std::optional<std::uint64_t> length = toCharsLength(*call);
   if (!length) return Text(fail(form));
   std::uint64_t most = std::min<std::uint64_t>(*length, b->second);
   if (most > capacity())
@@ -1364,8 +1421,7 @@ bool Translator::textUnchanged(const VarDecl& v) {
 const VarDecl* Translator::fromCharsText(const CallExpr& c) {
   const FunctionDecl* f = c.getDirectCallee();
   if (f == nullptr || !isFromChars(*f) || c.getNumArgs() < 3) return nullptr;
-  for (unsigned i = 3; i < c.getNumArgs(); ++i)
-    if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return nullptr;  // base 10, or chars_format::general
+  if (c.getNumArgs() > 4) return nullptr;
   QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType();
   bool integer = vt->isIntegerType() && !vt->isBooleanType() && !vt->isAnyCharacterType() && !vt->isEnumeralType();
   if (!integer && !vt->isRealFloatingType()) return nullptr;
@@ -1468,6 +1524,7 @@ std::optional<Text> Translator::fromCharsCall(const CallExpr& c, const FunctionD
   if (s == nullptr)
     return Text(fail("std::from_chars other than `std::from_chars(s.data(), s.data() + s.size(), value)` for an "
                      "integer or a floating-point value, with s a string or view that the function does not change"));
+  TRY(options, charsOptions(c, false));
   auto inval = errcValue(c, "invalid_argument");
   auto range = errcValue(c, "result_out_of_range");
   if (!inval || !range) return Text(fail("std::errc without invalid_argument or result_out_of_range"));
@@ -1478,7 +1535,7 @@ std::optional<Text> Translator::fromCharsCall(const CallExpr& c, const FunctionD
   TRY(value, expr(c.getArg(2)));
   std::string k = std::to_string(++loops_);
   std::string n = "pork_fn" + k, pos = "pork_fp" + k, ec = "pork_fe" + k;
-  return Text("({ unsigned long " + n + " = (" + text + ").size; unsigned long " + pos + " = " + nondet("unsigned long") +
+  return Text("({ " + options + "unsigned long " + n + " = (" + text + ").size; unsigned long " + pos + " = " + nondet("unsigned long") +
               "; int " + ec + " = " + nondet("int") + "; __CPROVER_assume(" + pos + " <= " + n + " && (" + ec +
               " == 0 || " + ec + " == " + *inval + " || " + ec + " == " + *range + ") && ((" + ec + " == " + *inval +
               ") == (" + pos + " == 0))); if (" + ec + " == 0) " + value + " = " + nondet(ct) + "; (" + rt + "){" +

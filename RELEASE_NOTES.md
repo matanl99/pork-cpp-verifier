@@ -301,6 +301,14 @@ Changes since 0.15.0.
   and recursion also names a called function whose body the proof runs
   through, with the file when it is another one.
   [HLP-TIMEOUT-3](docs/help/HLP-TIMEOUT-3.md) (SLV-192)
+- **Character classification and number conversions with a base or a
+  format.** `std::isspace`, `std::isalpha`, `std::isdigit` and
+  `std::isxdigit` have contracts: the argument must be EOF or
+  representable as `unsigned char`. `std::from_chars` and `std::to_chars`
+  are translated with an explicit base from 2 to 36, and with
+  `std::chars_format` where supported. A default-constructed string view
+  field is empty, and a constant table may hold views of whole string
+  literals.
 
 ### Fixes
 

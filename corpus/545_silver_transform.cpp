@@ -589,3 +589,13 @@ void clears_input(std::vector<int>& marks, std::vector<int>& other) {
   });
 }
 
+
+// rules: SLV-112
+// expect: silver: assuming std::isalpha, std::isdigit, std::isspace, std::isxdigit
+bool classify_byte(unsigned char c) {
+  return std::isspace(c) != 0 || std::isalpha(c) != 0 || std::isdigit(c) != 0 || std::isxdigit(c) != 0;
+}
+
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::isspace': the argument is EOF or an unsigned char
+int classify_int(int c) { return std::isspace(c); }

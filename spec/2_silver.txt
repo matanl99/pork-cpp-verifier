@@ -374,7 +374,10 @@ SLV-45  std::string_view model
 std::string_view (std::basic_string_view<char>, a trusted type) shall be
 `{size, const char* data}` pointing at the source, as a std::span<const char>
 (SLV-26), with the assumption `std::string_view size <= N` for a view from
-the harness. A view shall be created only where the source has the same
+the harness. A default-constructed view field is empty. A constant table
+may contain a view of an entire ordinary string literal without embedded
+NULs, with the same capacity check as a direct literal.
+A view shall be created only where the source has the same
 storage in C as in C++: a string literal (a static array of its characters
 up to the first NUL; longer than N + G is a finding, raise --vector-growth),
 a string literal with a count (`std::string_view(lit, n)`: the first n
@@ -1734,12 +1737,15 @@ verdict assumes a strict weak order as Silver's, as for an index.
 
 SLV-111  std::from_chars for an integer or a floating-point value
 `std::from_chars(s.data(), s.data() + s.size(), value)`, with value of an
-integer type (not bool, a character type or an enumeration) and the default
-base 10, or of a floating-point type and the default chars_format::general,
+integer type (not bool, a character type or an enumeration) and an optional
+base (default 10), or of a floating-point type and an optional chars_format
+(default general),
 s a local or parameter of type std::string or std::string_view
 that the function does not change (its type is const, or every use of it
 only reads), shall be translated without modelling the digits
-([charconv.from.chars]): the result's ptr is s.data() + pos with an unknown
+([charconv.from.chars]). An explicit base must be in [2, 36] and an
+explicit format must be general, scientific, fixed or hex. The result's
+ptr is s.data() + pos with an unknown
 pos in [0, s.size()]; ec is std::errc{}, invalid_argument or
 result_out_of_range, and invalid_argument exactly when pos is 0; value is
 unchanged unless ec is std::errc{}, and then unknown (for a floating-point
@@ -1755,19 +1761,23 @@ SLV-135  std::to_chars into a std::array of char
 `std::to_chars(b.data(), b.data() + b.size(), value)` (or `b.data() + N`),
 with b a local std::array<char, N> (not a reference or a parameter), and
 value of an integer type (not bool, a character type or an enumeration) in
-the default base 10, or a float or double in the shortest form (no format
-argument), shall be translated without modelling the characters
+a base from 2 through 36 (default 10), or a float or double in the shortest
+form or with chars_format::general and constant precision 0 through 17,
+shall be translated without modelling the characters
 ([charconv.to.chars]): on success ec is std::errc{} and ptr is b.data() +
-pos with pos in [1, min(N, L)], where L is the most characters the shortest
-form of the type has (the digits of its largest magnitude and a sign for an
-integer, 15 for float and 24 for double); otherwise, which is possible
-only when L > N, ec is value_too_large and ptr is b.data() + N. Every character of b is unknown after the call.
+pos with pos in [1, min(N, L)], where L bounds the length
+of the result (the digits of its largest magnitude and a sign for an
+integer in the specified base, using binary for a runtime base, 15 for
+float and 24 for double in the shortest form, or max(precision, 1) + 7
+for the supported general form). Failure is possible only when L > N.
+On failure ec is value_too_large and ptr is b.data() + N. Every character
+of b is unknown after the call.
 The verdict shows `std::to_chars text unknown`. ec may be read; ptr only in
 `std::string(b.data(), ptr)` for the same b, when the result is held in a
 const variable or a structured binding of one, which is the string of the
 pos characters (not translated when min(N, L) is above --vector-bound +
---vector-growth). Other forms, other types, a format or precision
-argument, and other uses of ptr are not translated (a reason that names
+--vector-growth). Other forms, other types,
+and other uses of ptr are not translated (a reason that names
 std::to_chars or std::to_chars_result::ptr). A proof says nothing about
 the text itself.
 
@@ -1812,6 +1822,9 @@ taken once, as the copy std::transform makes. In the same container
 d_first is first (or first2)
 itself (allowed by the Remarks: "result may be equal to first1 or
 first2") or the ranges do not overlap; other forms are not translated.
+std::isspace(int), std::isalpha(int), std::isdigit(int) and std::isxdigit(int)
+require EOF or a value representable as unsigned char. They return zero
+for EOF and an unknown int otherwise. A true result need not equal one.
 std::tolower(int) and std::toupper(int) ([cctype.syn], C 7.4/1) have the
 precondition that the argument is EOF or representable as unsigned char
 (a negative char breaks it), and give EOF for EOF and otherwise an unknown

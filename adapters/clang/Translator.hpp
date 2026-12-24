@@ -840,7 +840,8 @@ class Translator {
   static bool toCharsResult(QualType t);
   static bool isToChars(const FunctionDecl& f);
   std::optional<std::pair<const VarDecl*, std::uint64_t>> charArrayData(const Expr* e);
-  std::optional<std::uint64_t> toCharsLength(QualType value);
+  Text charsOptions(const CallExpr& call, bool writing);
+  std::optional<std::uint64_t> toCharsLength(const CallExpr& call);
   std::optional<Text> toCharsCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> toCharsString(const CXXConstructExpr& c);
   static const Expr* stripInit(const Expr* e);

@@ -358,3 +358,26 @@ int std__toupper__int(int c) {
   __CPROVER_assume(r >= 0 && r <= 255);
   return r;
 }
+
+// C 7.4. Classification depends on the locale. A match may
+// return any nonzero int, including a bit mask.
+int std__isspace__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::isspace': the argument is EOF or an unsigned char");
+  return c == -1 ? 0 : nondet_int();
+}
+int std__isalpha__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::isalpha': the argument is EOF or an unsigned char");
+  return c == -1 ? 0 : nondet_int();
+}
+int std__isdigit__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::isdigit': the argument is EOF or an unsigned char");
+  return c == -1 ? 0 : nondet_int();
+}
+int std__isxdigit__int(int c) {
+  __CPROVER_assert(c == -1 || (c >= 0 && c <= 255),
+                   "precondition of 'std::isxdigit': the argument is EOF or an unsigned char");
+  return c == -1 ? 0 : nondet_int();
+}

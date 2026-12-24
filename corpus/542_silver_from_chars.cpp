@@ -82,9 +82,9 @@ int named_result(const std::string& text) {
   return value;
 }
 
-// Only base 10 is translated (yet).
+// Explicit integer bases use the same unknown-value model.
 // rules: SLV-111
-// expect: stone: not silver: cannot translate to C: std::from_chars other than
+// expect: silver: assuming
 int other_base(std::string_view text) {
   int value = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
@@ -129,11 +129,39 @@ int float_to_int(std::string_view word) {
   if (ec != std::errc{}) return 0;
   return static_cast<int>(value);
 }
-// Another format than the default is not translated.
+// Explicit floating formats use the same unknown-value model.
 // rules: SLV-111
-// expect: stone: not silver: cannot translate to C: std::from_chars other than
+// expect: silver: assuming
 int fixed_format(std::string_view word) {
   double value = 0;
   const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value, std::chars_format::fixed);
   return ec == std::errc{} ? 1 : 0;
+}
+
+// rules: SLV-111
+// expect: silver: assuming
+int read_base(std::string_view text, int base) {
+  if (base < 2 || base > 36) return -1;
+  int value = 0;
+  const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
+  return r.ptr == text.data() ? -1 : value;
+}
+
+// rules: SLV-111
+// expect: stone: not silver: precondition of 'std::from_chars': base is between 2 and 36
+int unchecked_base(std::string_view text, int base) {
+  int value = 0;
+  const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
+  return r.ec == std::errc{} ? value : 0;
+}
+
+// rules: SLV-111
+// expect: silver: assuming
+bool read_suffix(std::string_view text, bool hex) {
+  if (text.empty()) return false;
+  const std::string_view rest = text.substr(1);
+  double value = 0;
+  const auto format = hex ? std::chars_format::hex : std::chars_format::general;
+  const auto r = std::from_chars(rest.data(), rest.data() + rest.size(), value, format);
+  return r.ec == std::errc{};
 }

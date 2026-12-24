@@ -1470,7 +1470,7 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
     if (f->hasInClassInitializer()) {
       TRY(x, fieldInit(*f, f->getInClassInitializer()));
       v = x;
-    } else if (optionalSpec(f->getType()) || sequenceSpec(f->getType())) {
+    } else if (optionalSpec(f->getType()) || sequenceSpec(f->getType()) || viewSpec(f->getType())) {
       TRY(z, zero(f->getType()));
       v = z;
     } else if (const auto* spec = variantSpec(f->getType())) {
