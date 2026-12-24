@@ -1034,11 +1034,11 @@ within [0, N]:
     is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
     std::begin(a), std::cend/std::cbegin, a constant step of them
     (`a.begin() + 3, a.begin() + 1`), a.data() and std::data(a), and
-    `&a[k]` through operator[] with a constant k < N (or std::addressof(a[k])),
-    all of one array in every spelling (`&a[3], a.begin()`; with N = 0 begin() ==
+    `&a[k]` through operator[], `&a.at(k)` and `&std::get<k>(a)` with a
+    constant k < N (or std::addressof of them), all of one array in every spelling (`&a[3], a.begin()`; with N = 0 begin() ==
     end(), and rbegin()/rend() go backwards as they should), also of an
     object of a class derived from std::array whose begin(), end(),
-    data() and operator[] are the std::array's own (`struct D :
+    data(), operator[] and at() are the std::array's own (`struct D :
     std::array<int, 4> {};`, `d.end(), d.begin()`, `d.end(), d.data()`,
     `&d[3], d.begin()`; a class between them that declares its own is not followed),
     and a range from one std::array base of an object to another

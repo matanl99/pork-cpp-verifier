@@ -1,0 +1,5 @@
+type std::array
+std::array::*
+std::get
+std::addressof
+std::find

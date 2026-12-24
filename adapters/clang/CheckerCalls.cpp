@@ -1431,8 +1431,8 @@ const Expr* baseConversions(const Expr* e, std::vector<std::string>& path) {
 
 // A bound of a std::array<T, N> (N in the type): `a.begin()`, `a.cbegin()`
 // (0), `a.end()`, `a.cend()` (N), and std::begin/std::end/std::cbegin/
-// std::cend of it, a.data() and std::data(a) (0), `&a[k]` with a constant
-// k < N (k), all with one key. Also of an object of a class
+// std::cend of it, a.data() and std::data(a) (0), `&a[k]`, `&a.at(k)` and
+// `&std::get<k>(a)` with a constant k < N (k), all with one key. Also of an object of a class
 // derived from std::array that runs the std::array's own member (`struct
 // D : std::array<int, 4> {}`, `d.end()`): the base is the same storage.
 // Only for the range check: whether such an iterator may be stepped or read
@@ -1456,6 +1456,34 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
           name = "[]";
           index = static_cast<std::uint64_t>(*k);
         }
+  // `&a.at(k)` ([sequence.reqmts]: *(a.begin() + k), or a throw when k >=
+  // N) and `&std::get<k>(a)` ([array.tuple]): element k, as `&a[k]`.
+  if (const Expr* operand = addressOperand(e); operand != nullptr && name.empty()) {
+    operand = operand->IgnoreParens();
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(operand); mc != nullptr && mc->getNumArgs() == 1)
+      if (const CXXMethodDecl* md = mc->getMethodDecl(); md != nullptr && md->getIdentifier() != nullptr &&
+                                                          md->getName() == "at")
+        if (auto k = array_positions::constant(mc->getArg(0), ctx); k && *k >= 0) {
+          object = baseConversions(mc->getImplicitObjectArgument(), path);
+          spec = stdArrayClass(md->getParent());
+          name = "[]";
+          index = static_cast<std::uint64_t>(*k);
+        }
+    if (const auto* c = dyn_cast<CallExpr>(operand);
+        name.empty() && c != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(c) && c->getNumArgs() == 1)
+      if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
+                                                         f->getIdentifier() != nullptr && f->getName() == "get")
+        if (const TemplateArgumentList* targs = f->getTemplateSpecializationArgs();
+            targs != nullptr && targs->size() >= 1 && targs->get(0).getKind() == TemplateArgument::Integral &&
+            f->getNumParams() == 1)
+          if (const auto* spec_ = stdArrayClass(
+                  f->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl())) {
+            object = baseConversions(c->getArg(0), path);
+            spec = spec_;
+            name = "[]";
+            index = targs->get(0).getAsIntegral().getZExtValue();
+          }
+  }
   if (name == "[]") {
     // checked below with the others
   } else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
