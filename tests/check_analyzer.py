@@ -95,7 +95,9 @@ def csa_warnings(f, flags):
     own = [a.split("=", 1)[1] for a in extra_args([f]) if a.startswith("--extra-arg=")]
     with tempfile.TemporaryDirectory() as d:
         plist = Path(d) / "out.plist"
-        for extra in ([own, []] if own else [[]]):
+        # last, as pork reads it: a case that names the contract functions
+        # themselves compiles only with PORK_ANALYSIS
+        for extra in ([own, []] if own else [[]]) + [["-DPORK_ANALYSIS"]]:
             subprocess.run(["clang++", "--analyze", "-Xanalyzer", "-analyzer-output=plist", cxx_std(f),
                             f"-I{INCLUDE}", *extra, *flags, str(f), "-o", str(plist)], capture_output=True, text=True)
             if plist.exists():

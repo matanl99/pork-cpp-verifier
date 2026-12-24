@@ -3,3 +3,5 @@ std::vector::*
 type std::allocator
 type std::optional
 std::optional::*
+type std::basic_string_view
+std::basic_string_view::*
