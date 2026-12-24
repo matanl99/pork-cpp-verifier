@@ -1254,6 +1254,9 @@ class Builder {
         else if (m && m->from) {  // STN-253: the span's bytes and where they are taken
           v = eval(m->from->spanRef);
           if (m->from->offset != nullptr) append(v, eval(m->from->offset));
+        } else if (m && m->fromVla) {  // STN-254: the array's bytes and where they are taken
+          v = eval(m->fromVla->array);
+          if (m->fromVla->offset != nullptr) append(v, eval(m->fromVla->offset));
         }
         if (innerWrites_.insert(c).second) assign(w->second, std::move(v), false, mayBeSkipped(c));
         return {};

@@ -10,6 +10,7 @@
 
 #include "Lookup.hpp"
 #include "Span.hpp"
+#include "VlaPointer.hpp"
 
 namespace pork {
 
@@ -119,6 +120,34 @@ inline std::optional<BufferPlace> bufferPlace(const Expr* e) {
 // parameter eller (för en char-array x) en strängliteral, och n är `sizeof`
 // av x, y eller deras typer. Bara formen; typerna och storleken granskar
 // Checker::memcpyStmt.
+// STN-254: a position in the array of variable length of bytes a points
+// to, a parameter `const unsigned char (*a)[n]`: `*a`, `*a + k` or
+// `&(*a)[k]`.
+struct VlaPlace {
+  const clang::DeclRefExpr* array = nullptr;
+  const clang::Expr* offset = nullptr;  // nullptr: *a itself
+};
+inline std::optional<VlaPlace> vlaPlace(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  const Expr* offset = nullptr;
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_Add) {
+    if (!b->getRHS()->getType()->isIntegerType()) return std::nullopt;
+    offset = b->getRHS();
+    e = b->getLHS()->IgnoreParenImpCasts();
+  } else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) {
+    const auto* s = dyn_cast<ArraySubscriptExpr>(u->getSubExpr()->IgnoreParens());
+    if (s == nullptr) return std::nullopt;
+    offset = s->getIdx();
+    e = s->getBase()->IgnoreParenImpCasts();
+  }
+  const auto* d = dyn_cast<UnaryOperator>(e);
+  if (d == nullptr || d->getOpcode() != UO_Deref) return std::nullopt;
+  const auto* dr = dyn_cast<DeclRefExpr>(d->getSubExpr()->IgnoreParenImpCasts());
+  const auto* pv = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+  if (pv == nullptr || !vlaParam(*pv) || !byteType(vlaPointee(pv->getType()))) return std::nullopt;
+  return VlaPlace{dr, offset};
+}
+
 struct ByteCopy {
   const clang::VarDecl* x = nullptr;
   const clang::DeclRefExpr* xRef = nullptr;
@@ -127,6 +156,7 @@ struct ByteCopy {
   const clang::StringLiteral* literal = nullptr;
   bool move = false;  // memmove: x och y får överlappa
   std::optional<BufferPlace> from;  // STN-253: the source is a position in a span of bytes
+  std::optional<VlaPlace> fromVla;  // STN-254: the source is a position in an array of variable length
 };
 inline const clang::FunctionDecl* memcpyFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
@@ -149,6 +179,8 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
     b.yRef = src->second;
   } else if (auto place = bufferPlace(c.getArg(1))) {
     b.from = place;
+  } else if (auto vla = vlaPlace(c.getArg(1))) {
+    b.fromVla = vla;
   } else {
     return std::nullopt;
   }
@@ -156,7 +188,7 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
   if (n == nullptr || n->getKind() != UETT_SizeOf) return std::nullopt;
   ASTContext& ctx = b.x->getASTContext();
   QualType tx = b.x->getType().getNonReferenceType();
-  if (b.from) {  // the size is x's: sizeof x or sizeof(T)
+  if (b.from || b.fromVla) {  // the size is x's: sizeof x or sizeof(T)
     if (n->isArgumentType()) return ctx.hasSameUnqualifiedType(n->getArgumentType(), tx) ? std::optional(b) : std::nullopt;
     const auto* nr = dyn_cast<DeclRefExpr>(n->getArgumentExpr()->IgnoreParens());
     return nr != nullptr && nr->getDecl() == b.x ? std::optional(b) : std::nullopt;

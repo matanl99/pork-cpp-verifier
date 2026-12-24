@@ -274,6 +274,26 @@ std::expected<CFunction, std::string> Translator::run() {
       harnessArgs.push_back(h);
       continue;
     }
+    // STN-254: `const T (*a)[n]` is {size, data}: data points to the first of
+    // size elements of an object of its own (any valid values), or is null
+    // if the function does not require otherwise. Its precondition (below)
+    // says size == n and n > 0.
+    if (auto vla = vlaParam(*p)) {
+      TRY(vt, vlaStruct(vla->element));
+      TRY(et, cType(vla->element.getUnqualifiedType()));
+      add(vt + " " + name);
+      std::string h = "pork_a" + std::to_string(i);
+      std::string wrap = "struct pork_arr_" + ident(et) + "_" + bound();
+      out_.decls.emplace_back(wrap, wrap + " {\n  " + et + " v[" + arrayCap() + "];\n};\n");
+      harness += "  " + wrap + " " + h + "__obj = " + nondet(wrap) + ";\n  " + vt + " " + h + ";\n  " + h +
+                 ".size = " + nondet("unsigned long") + ";\n  __CPROVER_assume(" + h + ".size <= " + inputBound() +
+                 " && " + h + ".size <= " + arrayCap() + ");\n  " + h + ".data = " + h + "__obj.v;\n";
+      if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + ".data = 0;\n";
+      out_.assumptions.insert("array of variable length of size <= " + std::to_string(options_.vectorBound));
+      out_.bounded = true;
+      harnessArgs.push_back(h);
+      continue;
+    }
     // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt
     // giltigt innehåll, eller är null om funktionen inte kräver annat.
     if (t->isPointerType()) {
@@ -544,6 +564,32 @@ std::expected<CFunction, std::string> Translator::run() {
   const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
   if (body == nullptr && fnTry == nullptr) return fail("function body is not a block");
+  // STN-254: a pointer to an array of variable length is translated where
+  // it is `(*a)[k]`, or given to a call (memcpy's source: Memset.hpp).
+  {
+    std::set<const DeclRefExpr*> allowed;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+      if (st == nullptr) return;
+      auto vlaRef = [](const Expr* e) -> const DeclRefExpr* {
+        const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+        return d != nullptr && !vlaPointee(d->getType()).isNull() ? d : nullptr;
+      };
+      if (const auto* a = dyn_cast<ArraySubscriptExpr>(st))
+        if (const auto* u = dyn_cast<UnaryOperator>(a->getBase()->IgnoreParenImpCasts()); u && u->getOpcode() == UO_Deref)
+          if (const auto* d = vlaRef(u->getSubExpr())) allowed.insert(d);
+      if (const auto* c = dyn_cast<CallExpr>(st)) {
+        for (const Expr* arg : c->arguments())
+          if (const auto* d = vlaRef(arg)) allowed.insert(d);
+        if (auto m = memcpyWhole(*c); m && m->fromVla) allowed.insert(m->fromVla->array);
+      }
+      if (const auto* d = dyn_cast<DeclRefExpr>(st); d && !vlaPointee(d->getType()).isNull() && !allowed.contains(d))
+        return void(allowed.insert(nullptr));
+      for (const Stmt* k : st->children()) walk(k);
+    };
+    walk(fd_.getBody());
+    if (allowed.contains(nullptr))
+      return fail("a pointer to an array of variable length used other than as (*a)[k] or an argument (not translated yet)");
+  }
   std::vector<const Stmt*> stmts;
   if (body != nullptr) stmts.assign(body->body_begin(), body->body_end());
   else stmts.push_back(fnTry);
@@ -639,6 +685,20 @@ std::expected<CFunction, std::string> Translator::run() {
               self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_), "*this");
   for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
     const ParmVarDecl* p = fd_.getParamDecl(i);
+    // STN-254: n > 0 (C11 6.7.6.2p5, evaluated on entry, 6.9.1p10) and the
+    // array a points to has n elements (6.7.6.2p6: the types the call
+    // converts between are compatible only then).
+    if (auto vla = vlaParam(*p)) {
+      unsigned j = 0;
+      while (j < fd_.getNumParams() && fd_.getParamDecl(j) != vla->length) ++j;
+      std::string n = varName(*vla->length, j), a = varName(*p, i);
+      std::string cond = "(" + n + " > 0 && (" + a + ".data == 0 || " + a + ".size == (unsigned long)" + n + "))";
+      pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
+                 {lineOf(fd_.getLocation()), cond,
+                  "length of the array '" + p->getNameAsString() + "' points to is '" +
+                      vla->length->getNameAsString() + "', above 0, on entry to '" + displayName(fd_) + "'"});
+      continue;
+    }
     bool pointer = pointers_.contains(p);
     // SLV-19, SLV-50: the object behind a pointer to non-const, when it is not
     // null: on entry and on exit, as for a T& parameter.
@@ -1930,6 +1990,17 @@ std::optional<Text> Translator::arrayRelational(const CXXRewrittenBinaryOperator
 // SLV-44: en ägd array T[N] (STN-75) blir `struct pork_arr_<T>_<N> { T v[N]; }`,
 // ett värde i C som i C++ (kopieras, fält, indata från en nondet-funktion).
 // Samma struct som span-datan i testramen.
+// STN-254: a pointer to an array of variable length of T is {size, data}:
+// the length on entry and the address of the first element, or null.
+Text Translator::vlaStruct(QualType element) {
+  TRY(et, cType(element.getUnqualifiedType()));
+  bool c = element.isConstQualified();
+  std::string name = std::string("struct pork_vla_") + (c ? "c_" : "") + ident(et);
+  if (types_.insert(name).second)
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + (c ? "const " : "") + et + " *data;\n};\n");
+  return name;
+}
+
 Text Translator::arrayStruct(const ConstantArrayType& at) {
   TRY(et, cType(at.getElementType()));
   std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
@@ -1962,6 +2033,20 @@ Text Translator::subscript(const ArraySubscriptExpr& s) {
   const auto* decay = dyn_cast<ImplicitCastExpr>(base);
   if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay)
     return fail("subscript of a pointer");
+  // STN-254: (*a)[k] for `const T (*a)[n]`: k below the length on entry.
+  if (const auto* u = dyn_cast<UnaryOperator>(decay->getSubExpr()->IgnoreParens());
+      u != nullptr && u->getOpcode() == UO_Deref && !vlaPointee(u->getSubExpr()->getType()).isNull()) {
+    TRY(a, expr(u->getSubExpr()));
+    TRY(index, expr(s.getIdx()));
+    std::string k = "pork_vk" + std::to_string(++loops_), v = "pork_vv" + std::to_string(loops_);
+    TRY(vt, vlaStruct(vlaPointee(u->getSubExpr()->getType())));
+    std::string kt = s.getIdx()->getType()->isSignedIntegerType() ? "long long" : "unsigned long long";
+    return "(*({ " + vt + " " + v + " = " + a + "; " + kt + " " + k + " = " + index + "; " +
+           check(v + ".data != 0", "null pointer to an array of variable length") + "; " +
+           check(std::string(kt == "long long" ? k + " >= 0 && " : "") + "(unsigned long long)" + k + " < " + v + ".size",
+                 "array index out of bounds") +
+           "; &" + v + ".data[" + k + "]; }))";
+  }
   const ConstantArrayType* at = ctx_.getAsConstantArrayType(decay->getSubExpr()->getType());
   if (at == nullptr) return fail("subscript of an array without a known size");
   TRY(a, expr(decay->getSubExpr()));

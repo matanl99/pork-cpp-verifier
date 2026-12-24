@@ -41,7 +41,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
       // memcpy: källan är en typ utan pekare (memcpyStmt), läsningen bär inga lån.
       // STN-253: a span read as the source is a use of the span; the loan
       // model sees it.
-      if (auto m = memcpyWhole(*c); m && !m->from) part(c->getArg(1));
+      if (auto m = memcpyWhole(*c); m && !m->from && !m->fromVla) part(c->getArg(1));
     }
     for (const Stmt* k : st->children()) memsets(k);
   };

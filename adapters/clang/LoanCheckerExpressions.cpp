@@ -4,6 +4,7 @@
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
+#include "VlaPointer.hpp"
 #include "Lookup.hpp"
 #include "Crtp.hpp"
 
@@ -23,6 +24,10 @@ const Expr* LoanChecker::strip(const Expr* e) {
       switch (c->getCastKind()) {
         case CK_NoOp: case CK_DerivedToBase: case CK_UncheckedDerivedToBase:
         case CK_ConstructorConversion: case CK_UserDefinedConversion:
+          e = c->getSubExpr();
+          continue;
+        case CK_BitCast:  // STN-254: &a for a pointer to an array of variable length
+          if (!vlaPointerCast(*c)) return e;
           e = c->getSubExpr();
           continue;
         default:

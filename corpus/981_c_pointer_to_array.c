@@ -32,6 +32,7 @@ int round_trip(void) {
 // Silver checks the index.
 // rules: STN-252, SLV-3
 // expect: stone: not silver (error): array index out of bounds
+// expect[esbmc]: stone: not silver (error): dereference failure: Access to object out of bounds
 int unchecked(const int (*a)[8], int pos) { return (*a)[pos]; }
 
 // rules: STN-252
@@ -86,10 +87,10 @@ int via_address(int (*a)[4]) {
   return *p;
 }
 
-// The length shall be a constant in the type.
+// The length shall be in the type: a constant, or a parameter (STN-254).
 // rules: STN-252
 // expect: not-stone: parameter 'a' has type const int (*)[]
 int unknown_length(const int (*a)[]) { return (*a)[0]; }
-// rules: STN-252
-// expect: not-stone: parameter 'a' has type const int (*)[n]
+// rules: STN-252, STN-254
+// expect: silver: assuming array of variable length of size <= 16; requires non-null 'a'
 int variable_length(int n, const int (*a)[n]) { return (*a)[0]; }

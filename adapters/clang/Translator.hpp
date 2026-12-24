@@ -6,6 +6,7 @@
 #include "LibraryOrigin.hpp"
 #include "CTranslate.hpp"
 #include "Lookup.hpp"
+#include "VlaPointer.hpp"
 #include "CStdTypes.hpp"
 #include "Memset.hpp"
 #include "ArrayPositions.hpp"
@@ -303,6 +304,7 @@ class Translator {
   Text positionElement(const array_positions::Position& p, const std::string& index);
   std::optional<array_positions::Position> readPosition(const Expr* e);
   Text subscript(const ArraySubscriptExpr& s);
+  Text vlaStruct(QualType element);  // STN-254: {size, data} for a pointer to an array of variable length
   QualType assocValue(const ClassTemplateSpecializationDecl& spec);
   QualType assocKey(const ClassTemplateSpecializationDecl& spec) { return spec.getTemplateArgs()[0].getAsType(); }
   std::string assocName(const ClassTemplateSpecializationDecl& spec) { return "std::" + spec.getName().str(); }

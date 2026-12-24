@@ -1197,18 +1197,20 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
   std::string name = "'" + m->x->getNameAsString() + "'";
   QualType tx = m->x->getType().getNonReferenceType();
   if (tx.isConstQualified()) return fn + " into " + name + ", which is const" + rule;
-  if (m->from) {
-    // STN-253: sizeof x bytes of a span of bytes into all of x, a
+  if (m->from || m->fromVla) {
+    // STN-253, STN-254: sizeof x bytes of a span of bytes into all of x, a
     // reinterpretation of those bytes as x (punTypes); Silver proves the
     // bytes are inside the span. The span is read as s[k] would be.
     QualType bytes = ctx.getConstantArrayType(ctx.UnsignedCharTy, llvm::APInt(64, ctx.getTypeSizeInChars(tx).getQuantity()),
                                               nullptr, ArraySizeModifier::Normal, 0);
     if (auto r = punTypes(tx, bytes, fn + " into " + name)) return *r;
-    markRead(m->from->spanRef);
-    if (auto r = expr(m->from->spanRef)) return r;
-    if (m->from->offset != nullptr) {
-      markRead(m->from->offset);
-      if (auto r = expr(m->from->offset)) return r;
+    const Expr* source = m->from ? static_cast<const Expr*>(m->from->spanRef) : m->fromVla->array;
+    const Expr* offset = m->from ? m->from->offset : m->fromVla->offset;
+    markRead(source);
+    if (auto r = expr(source)) return r;
+    if (offset != nullptr) {
+      markRead(offset);
+      if (auto r = expr(offset)) return r;
     }
     if (auto r = written(m->xRef)) return r;
     noteWrites(m->xRef);

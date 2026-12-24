@@ -780,9 +780,31 @@ Text Translator::castExpr(const CastExpr& c) {
       }
       TRY(x, expr(sub));
       if (owningField(sub) != nullptr) return "(" + x + ").has";
+      if (!vlaPointee(sub->getType()).isNull()) return "((" + x + ").data != 0)";  // STN-254
       return "(" + x + " != 0)";
     }
+    case CK_BitCast: {
+      // STN-254: `&b` for `const T (*a)[n]`: {N, the elements of b}, or
+      // another such pointer as it is (with const added).
+      if (!vlaPointerCast(c)) break;
+      TRY(to, vlaStruct(vlaPointee(c.getType())));
+      TRY(x, expr(sub));
+      std::string v = "pork_vc" + std::to_string(++loops_);
+      if (QualType from = vlaPointee(sub->getType()); !from.isNull()) {
+        TRY(ft, vlaStruct(from));
+        return "({ " + ft + " " + v + " = " + x + "; (" + to + "){" + v + ".size, " + v + ".data}; })";
+      }
+      const ConstantArrayType* at = ctx_.getAsConstantArrayType(sub->getType()->getPointeeType());
+      if (at == nullptr) break;
+      TRY(pt, pointerCType(sub->getType()));
+      std::string n = llvm::toString(at->getSize(), 10, false) + "ul";
+      return "({ " + pt + v + " = " + x + "; (" + to + "){" + v + " ? " + n + " : 0ul, " + v + " ? &" + v + "->v[0] : 0}; })";
+    }
     case CK_NullToPointer: {
+      if (QualType e = vlaPointee(c.getType()); !e.isNull()) {  // STN-254
+        TRY(to, vlaStruct(e));
+        return "((" + to + "){0ul, 0})";
+      }
       // SLV-25: a std::nullptr_t value from an expression (`std::get<
       // std::nullptr_t>(v) == nullptr`) is evaluated for its checks; the
       // value is the null pointer.

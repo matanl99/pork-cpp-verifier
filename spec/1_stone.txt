@@ -6245,7 +6245,8 @@ element of it next to it, is rejected (`operands 'a' and 'a[*]' of the
 call ... may be the same object and one is changed`), and so is a pointer
 to an array that goes out of scope. Stepping the pointer to the next array
 (`a[1]`, `a + 1`) stays rejected (STN-39). A pointer to an array of
-unknown or variable length (`int (*a)[]`, `int (*a)[n]`) is not allowed.
+unknown length (`int (*a)[]`) is not allowed; one of variable length is
+STN-254.
 
 STN-253  Bytes from a span of bytes  [allows]
 `std::memcpy(&x, s.data() + k, sizeof x)` (also memmove, `s.data()` for
@@ -6260,3 +6261,23 @@ and k. Silver proves k >= 0 and k + sizeof x <= s.size() (SLV-3), and for
 a bool or an enumeration that the bytes are a value of it (SLV-11).
 Writing into a span, memset over part of it and memmove inside it are not
 covered by this rule.
+
+STN-254  Pointers to arrays of variable length  [allows]
+In C, a parameter that points to an array whose length is an earlier
+parameter of integer type, `size_t n, const T (*a)[n]` with T a value
+type (C's form of a span), shall be allowed as STN-252 allows a pointer to
+an array of constant length: `(*a)[k]` with a named directly is an element
+of it (read, written or given as `&(*a)[k]`), a call gives `&b` for an
+array b, or such a pointer of its own, and the loan model follows it as a
+reference to the array. `memcpy(&x, *a + k, sizeof x)` (also memmove,
+`*a`, `&(*a)[k]`) for an array of a byte type reads sizeof x bytes into a
+whole local or T& parameter x as STN-253 does from a span. The length is
+the value of n on entry (C11 6.9.1p10): a later change of n does not
+change it. Silver proves on entry to the function, and so at every call,
+that n > 0 (C11 6.7.6.2p5: a length of 0 is undefined) and that the array
+a points to has n elements (6.7.6.2p6: the call converts between array
+types that are compatible only then); in the body, that k is below the
+length and that the bytes a memcpy reads are inside the array.
+Stepping the pointer (`a + 1`) and `sizeof *a` are not allowed; Silver
+translates the pointer only as `(*a)[k]`, the source of such a memcpy and
+an argument.

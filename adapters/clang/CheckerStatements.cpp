@@ -1403,6 +1403,13 @@ const Expr* Checker::constTableBase(const ArraySubscriptExpr& subscript) const {
 
 bool Checker::isOwnedArrayName(const Expr* e) const {
   e = stripNoOp(e);
+  // STN-254: `*a` for a parameter a that points to an array of variable
+  // length (`size_t n, const T (*a)[n]`), named directly.
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+      if (isa<ParmVarDecl>(dr->getDecl()) && dr->getType()->isPointerType() &&
+          dr->getType()->getPointeeType()->isVariableArrayType())
+        return types_.isLoanValue(dr->getType());
   if (!e->isGLValue() || !types_.isOwnedArray(e->getType())) return false;
   if (const auto* m = dyn_cast<MemberExpr>(e)) return isa<FieldDecl>(m->getMemberDecl());
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return isa<VarDecl>(dr->getDecl());

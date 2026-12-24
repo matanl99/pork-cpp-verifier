@@ -36,6 +36,7 @@
 #include "Initialization.hpp"
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
+#include "VlaPointer.hpp"
 #include "Crtp.hpp"
 
 #include <clang/AST/Attr.h>
@@ -671,6 +672,13 @@ class Checker {
         if (types_.context().getAsConstantArrayType(c->getSubExpr()->getType()))
           return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;
         return std::string("unsupported cast: ") + c->getCastKindName();
+      case CK_BitCast:
+        // STN-254: a pointer to an array given where a pointer to an array
+        // of variable length is expected (`&a` for `const T (*)[n]`). The
+        // lengths shall be equal (C11 6.7.6.2p6), which Silver checks at
+        // the call.
+        if (vlaPointerCast(*c)) return pass(c->getSubExpr());
+        return std::string("unsupported cast: ") + c->getCastKindName();
       case CK_BaseToDerived:
         // STN-7: `static_cast<const D&>(*this)` in a CRTP base B = Base<D>:
         // assumed, with every B the base of a D, which the whole program
@@ -694,6 +702,7 @@ class Checker {
         return std::string("unsupported cast: ") + c->getCastKindName();
     }
   }
+  bool vlaPointerCast(const CastExpr& c) const { return pork::vlaPointerCast(c); }
   static bool holdsNoAddress(QualType t);
   static bool staticStringInit(const Expr* e, QualType field);
   bool dynamicConstGlobal(const VarDecl& vd) const;

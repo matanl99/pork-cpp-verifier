@@ -517,6 +517,16 @@ class TypeRules {
   // argument till en betrodd std-mall godtas observerande pekare ändå
   // (STN-160, templateArgReason), och lånemodellen följer lån som lagras
   // genom anrop (push_back(&x), insertsArguments i summaries/std.txt).
+  // STN-254: the length of an array type of variable length is a
+  // parameter of integer type named directly, or `[*]` (no expression).
+  static bool vlaLength(const VariableArrayType& a) {
+    if (a.getSizeModifier() == ArraySizeModifier::Star && a.getSizeExpr() == nullptr) return true;
+    const Expr* e = a.getSizeExpr();
+    if (e == nullptr) return false;
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* pv = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+    return pv != nullptr && pv->getType()->isIntegerType() && !pv->getType()->isBooleanType();
+  }
   bool isLoanValue(QualType t) {
     if (t.isNull()) return false;
     QualType c = t.getCanonicalType();
@@ -533,6 +543,12 @@ class TypeRules {
       // (`const int (*a)[8]`): C's form of `const int (&a)[8]`.
       if (const auto* arr = dyn_cast_or_null<ConstantArrayType>(ctx_.getAsArrayType(p));
           arr != nullptr && !p.isVolatileQualified() && isValueType(arr->getElementType()))
+        return true;
+      // STN-254: the same with the length a parameter of integer type
+      // (`size_t n, const int (*a)[n]`), C's form of a span; `[*]` is that
+      // type in a prototype and at a call.
+      if (const auto* arr = dyn_cast_or_null<VariableArrayType>(ctx_.getAsArrayType(p));
+          arr != nullptr && !p.isVolatileQualified() && isValueType(arr->getElementType()) && vlaLength(*arr))
         return true;
       return !p->isFunctionType() && !p->isVoidType() && !whyNotObject(p);
     }

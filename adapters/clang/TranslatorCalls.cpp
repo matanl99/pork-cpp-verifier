@@ -303,6 +303,31 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
     TRY(v, expr(c.getArg(1)));
     return "memset(&(" + x + "), " + v + ", sizeof(" + x + "))";
   }
+  if (auto m = memcpyWhole(c); m && m->fromVla) {
+    // STN-254: sizeof x bytes from position k of the array a points to.
+    TRY(x, expr(m->xRef));
+    TRY(a, expr(m->fromVla->array));
+    std::string k = "0ul";
+    if (m->fromVla->offset != nullptr) {
+      TRY(o, expr(m->fromVla->offset));
+      k = "(unsigned long)(" + o + ")";
+      if (m->fromVla->offset->getType()->isSignedIntegerType())
+        k = "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, \"" +
+            "array position not negative\"); (unsigned long)pork_k; })";
+    }
+    byteDecls();
+    TRY(vt, vlaStruct(vlaPointee(m->fromVla->array->getType())));
+    std::string n = std::to_string(++loops_);
+    std::string at = "pork_bk" + n, v = "pork_bv" + n;
+    std::string read = vt + " " + v + " = " + a + "; unsigned long " + at + " = " + k + "; __CPROVER_assert(" + v +
+                       ".data != 0, \"null pointer to an array of variable length\"); __CPROVER_assert(" + at +
+                       " <= " + v + ".size && " + v + ".size - " + at + " >= sizeof(" + x +
+                       "), \"read inside the array\"); memcpy(&(" + x + "), " + v + ".data + " + at + ", sizeof(" + x +
+                       ")); ";
+    // A bool is checked on the source's bytes (validBits).
+    TRY(check, validBits(m->x->getType().getNonReferenceType(), x, v + ".data[" + at + "]"));
+    return "({ " + read + check + "(void)0; })";
+  }
   if (auto m = memcpyWhole(c); m && m->from) {
     // STN-253: sizeof x bytes from position k of the span into x. The
     // bytes shall be inside the span's size (not its capacity in the model).
@@ -323,7 +348,7 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
     std::string read = "unsigned long " + at + " = " + k + "; __CPROVER_assert(" + at + " <= (" + s + ").size && (" + s +
                        ").size - " + at + " >= sizeof(" + x + "), \"buffer read inside the span\"); memcpy(&(" + x +
                        "), (" + s + ").data + " + at + ", sizeof(" + x + ")); ";
-    TRY(check, validBits(tx, x, x));
+    TRY(check, validBits(tx, x, "(" + s + ").data[" + at + "]"));
     return "({ " + read + check + "(void)0; })";
   }
   if (auto m = memcpyWhole(c)) {
