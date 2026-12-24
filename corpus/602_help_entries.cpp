@@ -190,6 +190,12 @@ int ratio(int x, int log_level) {
 // help: HLP-MEMCPY-1
 // rules: STN-17
 // expect: not-stone: memcpy other than between whole objects
+void store_part(std::span<std::uint8_t> out, std::size_t i, std::uint64_t w) {
+  std::memcpy(out.data() + i, &w, 4);
+}
+
+// rules: STN-255
+// expect: stone: assuming std::memcpy, type std::span
 void store_at(std::span<std::uint8_t> out, std::size_t i, std::uint64_t w) {
   std::memcpy(out.data() + i, &w, sizeof w);
 }
@@ -205,6 +211,13 @@ std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
 // help: HLP-MEMCPY-1
 // rules: STN-17
 // expect: not-stone: memmove other than between whole objects
+void move_ints(std::span<const int> src, std::size_t a,
+               std::span<int> dst, std::size_t b, std::size_t n) {
+  std::memmove(dst.data() + b, src.data() + a, n * sizeof(int));
+}
+
+// rules: STN-255
+// expect: stone: assuming std::memmove, type std::span
 void move_chars(std::span<const char> src, std::size_t a,
                 std::span<char> dst, std::size_t b, std::size_t n) {
   std::memmove(dst.data() + b, src.data() + a, n);

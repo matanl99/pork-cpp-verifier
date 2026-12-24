@@ -210,6 +210,78 @@ inline std::optional<std::pair<const clang::VarDecl*, const clang::DeclRefExpr*>
   if (auto m = memcpyWhole(c)) return std::pair{m->x, m->xRef};
   return std::nullopt;
 }
+// STN-255: a position in a buffer of bytes, a std::span of a byte type
+// (`s.data() + k`, STN-253) or an array of variable length of bytes a
+// parameter points to (`*a + k`, STN-254).
+struct BytePlace {
+  const clang::DeclRefExpr* ref = nullptr;  // s or a
+  const clang::Expr* offset = nullptr;      // nullptr: the first byte
+  bool vla = false;
+  bool writable = false;  // the elements are not const
+};
+inline std::optional<BytePlace> bytePlace(const Expr* e) {
+  if (auto s = bufferPlace(e)) {
+    const auto* spec = silverSpanSpec(s->span->getType());
+    return BytePlace{s->spanRef, s->offset, false, spec != nullptr && writableSpan(*spec)};
+  }
+  if (auto v = vlaPlace(e))
+    return BytePlace{v->array, v->offset, true, !vlaPointee(v->array->getType()).isConstQualified()};
+  return std::nullopt;
+}
+
+// STN-255: the forms that write into a buffer of bytes. `memcpy(p, &x,
+// sizeof x)` (also memmove) writes the bytes of a whole object x at p;
+// `memset(p, c, n)` sets n bytes at p; `memmove(p, q, n)` moves n bytes
+// from q to p, both in buffers of bytes (memcpy too, when they do not
+// overlap). p is writable; Silver proves the bytes are inside.
+struct BufferWrite {
+  enum class Kind { store, set, move } kind = Kind::store;
+  BytePlace to;
+  std::optional<BytePlace> from;                 // move
+  const clang::VarDecl* x = nullptr;              // store: the object
+  const clang::DeclRefExpr* xRef = nullptr;
+  const clang::Expr* value = nullptr;            // set: the byte value
+  const clang::Expr* count = nullptr;            // set, move: the number of bytes
+  bool overlap = false;                          // memmove: the two may overlap
+};
+inline std::optional<BufferWrite> bufferWrite(const CallExpr& c) {
+  const FunctionDecl* fd = memsetFunction(c);
+  bool set = fd != nullptr;
+  if (!set) fd = memcpyFunction(c);
+  if (fd == nullptr) return std::nullopt;
+  auto to = bytePlace(c.getArg(0));
+  if (!to) return std::nullopt;
+  BufferWrite w;
+  w.to = *to;
+  if (set) {
+    w.kind = BufferWrite::Kind::set;
+    w.value = c.getArg(1);
+    w.count = c.getArg(2);
+    return w;
+  }
+  w.overlap = hasName(fd, "memmove");
+  if (auto from = bytePlace(c.getArg(1))) {
+    w.kind = BufferWrite::Kind::move;
+    w.from = from;
+    w.count = c.getArg(2);
+    return w;
+  }
+  auto src = byteObject(c.getArg(1), true);
+  if (!src) return std::nullopt;
+  const auto* n = dyn_cast<UnaryExprOrTypeTraitExpr>(c.getArg(2)->IgnoreParenImpCasts());
+  if (n == nullptr || n->getKind() != UETT_SizeOf) return std::nullopt;
+  QualType tx = src->first->getType().getNonReferenceType();
+  if (n->isArgumentType()) {
+    if (!src->first->getASTContext().hasSameUnqualifiedType(n->getArgumentType(), tx)) return std::nullopt;
+  } else {
+    const auto* nr = dyn_cast<DeclRefExpr>(n->getArgumentExpr()->IgnoreParens());
+    if (nr == nullptr || nr->getDecl() != src->first) return std::nullopt;
+  }
+  w.x = src->first;
+  w.xRef = src->second;
+  return w;
+}
+
 inline bool byteFunction(const CallExpr& c) { return memsetFunction(c) != nullptr || memcpyFunction(c) != nullptr; }
 
 }  // namespace pork

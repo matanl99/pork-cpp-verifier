@@ -781,6 +781,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);
       return;
     }
+  // STN-255: a write into a buffer of bytes changes values of elements, as
+  // `s[k] = v` does, and no loans; the buffers inside it are used as they
+  // are (their own nodes).
+  if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && bufferWrite(*c)) return;
   // STN-39: slutpekaren jämförs bara med en pekare in i
   // samma objekt (r.ptr == text.data() + text.size()).
   if (const auto* b = dyn_cast<BinaryOperator>(st);

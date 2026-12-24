@@ -565,7 +565,8 @@ std::expected<CFunction, std::string> Translator::run() {
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
   if (body == nullptr && fnTry == nullptr) return fail("function body is not a block");
   // STN-254: a pointer to an array of variable length is translated where
-  // it is `(*a)[k]`, or given to a call (memcpy's source: Memset.hpp).
+  // it is `(*a)[k]`, or given to a call (memcpy, memmove and memset on a
+  // position in it: Memset.hpp).
   {
     std::set<const DeclRefExpr*> allowed;
     std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
@@ -581,6 +582,10 @@ std::expected<CFunction, std::string> Translator::run() {
         for (const Expr* arg : c->arguments())
           if (const auto* d = vlaRef(arg)) allowed.insert(d);
         if (auto m = memcpyWhole(*c); m && m->fromVla) allowed.insert(m->fromVla->array);
+        if (auto w = bufferWrite(*c)) {  // STN-255
+          if (w->to.vla) allowed.insert(w->to.ref);
+          if (w->from && w->from->vla) allowed.insert(w->from->ref);
+        }
       }
       if (const auto* d = dyn_cast<DeclRefExpr>(st); d && !vlaPointee(d->getType()).isNull() && !allowed.contains(d))
         return void(allowed.insert(nullptr));

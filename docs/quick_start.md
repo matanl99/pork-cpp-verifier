@@ -699,8 +699,12 @@ overlap: `std::copy(v.begin(), v.end(), v.begin() + 1)`. Moving elements
 towards the front (`std::copy(v.begin() + 1, v.end(), v.begin())`) is
 allowed (STN-157).
 
-`std::memcpy`, `std::memmove` and `std::memset` are allowed only on whole
-objects (STN-17): the target is `&x` for a local or a reference parameter
+`std::memcpy`, `std::memmove` and `std::memset` are allowed on whole
+objects (STN-17), and on a buffer of bytes (STN-253, STN-255): at
+`s.data() + k` for a `std::span` of `char`, `unsigned char`, `signed char`
+or `std::byte`, with any count, which Silver checks against `s.size()`
+(memcpy between two buffers also against overlap). For a whole object the
+target is `&x` for a local or a reference parameter
 `x`, the size is `sizeof x`, and the type holds only numbers, characters,
 bools, enumerations and arrays of them (no pointers). Between two objects of
 the same type, memcpy is the assignment `x = y`; write that instead. Between
@@ -712,7 +716,8 @@ value, pointer or bit-field), so that every bit pattern is a value.
 ```cpp
 std::memset(&h, 0, sizeof h);                        // fine: h is a local struct of numbers
 std::memcpy(&u, &f, sizeof u);                       // fine: float to std::uint32_t
-std::memcpy(dst.data(), src.data(), src.size());     // rejected: not a whole object
+std::memcpy(dst.data(), src.data(), src.size());     // fine: spans of bytes (Silver: sizes, overlap)
+std::memcpy(dst.data(), &p, sizeof p);               // rejected: p is a pointer
 std::memcpy(&hdr, raw, sizeof hdr);                  // fine: hdr holds only integers, no padding
 ```
 

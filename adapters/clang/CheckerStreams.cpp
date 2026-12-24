@@ -1048,6 +1048,8 @@ Reason Checker::memsetStmt(const CallExpr& c) {
   const ASTContext& ctx = types_.context();
   auto m = memsetWhole(c);
   if (!m)
+    if (auto w = bufferWrite(c)) return bufferWriteStmt(c, *w);
+  if (!m)
     return std::string("memset over something other than a whole local or reference parameter: the first argument "
                        "shall be &x (or an array x), the size sizeof x or sizeof(T) (STN-17, memset of a whole object)");
   const VarDecl* x = m->first;
@@ -1191,6 +1193,8 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
   std::string rule = " (STN-17, " + fn + " of a whole object)";
   auto m = memcpyWhole(c);
   if (!m)
+    if (auto w = bufferWrite(c)) return bufferWriteStmt(c, *w);
+  if (!m)
     return fn + " other than between whole objects: the first argument shall be &x (or an array x) for a local or "
                 "reference parameter x, the second &y (or an array y, or a string literal), the size sizeof of "
                 "one of them or of their type" + rule;
@@ -1243,6 +1247,40 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
   noteWrites(m->xRef);
   unassigned_.erase(m->x);
   return recordCallee(*memcpyFunction(c));  // betrodd via std.trust
+}
+
+// STN-255: a write into a buffer of bytes, as its own statement. The
+// target is writable; what is stored is bytes (a whole object without
+// padding or pointers, a byte value, bytes of another buffer). The buffers
+// and the expressions are read as s[k] would be; Silver proves the bytes are
+// inside and, for memcpy between buffers, that they do not overlap.
+Reason Checker::bufferWriteStmt(const CallExpr& c, const BufferWrite& w) {
+  const ASTContext& ctx = types_.context();
+  std::string fn = c.getDirectCallee()->getName().str();
+  const std::string rule = " (STN-255, " + fn + " into a buffer of bytes)";
+  std::string target = "'" + w.to.ref->getDecl()->getNameAsString() + "'";
+  if (!w.to.writable) return fn + " into " + target + ", whose elements are const" + rule;
+  if (w.kind == BufferWrite::Kind::store) {
+    QualType tx = w.x->getType().getNonReferenceType();
+    QualType bytes = ctx.getConstantArrayType(ctx.UnsignedCharTy, llvm::APInt(64, ctx.getTypeSizeInChars(tx).getQuantity()),
+                                              nullptr, ArraySizeModifier::Normal, 0);
+    if (auto r = punTypes(bytes, tx, fn + " from '" + w.x->getNameAsString() + "'")) return *r;
+    markRead(w.xRef);
+    if (auto r = expr(w.xRef)) return r;
+  }
+  std::vector<const Expr*> reads{w.to.ref, w.to.offset, w.value, w.count};
+  if (w.from) {
+    reads.push_back(w.from->ref);
+    reads.push_back(w.from->offset);
+  }
+  for (const Expr* e : reads) {
+    if (e == nullptr) continue;
+    markRead(e);
+    if (auto r = expr(e)) return r;
+  }
+  if (w.value != nullptr && !w.value->getType()->isIntegerType()) return fn + " with a value that is not an integer" + rule;
+  if (w.count != nullptr && !w.count->getType()->isIntegerType()) return fn + " with a size that is not an integer" + rule;
+  return recordCallee(*c.getDirectCallee());  // betrodd via std.trust
 }
 
 }  // namespace pork::localcheck

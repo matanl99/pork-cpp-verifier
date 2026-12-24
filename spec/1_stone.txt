@@ -6259,8 +6259,8 @@ not). s is read as `s[k]` is, so the loan model checks that what s borrows
 is still alive and unchanged, and the flow (BRZ) takes x's value from s
 and k. Silver proves k >= 0 and k + sizeof x <= s.size() (SLV-3), and for
 a bool or an enumeration that the bytes are a value of it (SLV-11).
-Writing into a span, memset over part of it and memmove inside it are not
-covered by this rule.
+Writing into a span, memset over part of it and memmove inside it are
+STN-255.
 
 STN-254  Pointers to arrays of variable length  [allows]
 In C, a parameter that points to an array whose length is an earlier
@@ -6281,3 +6281,21 @@ length and that the bytes a memcpy reads are inside the array.
 Stepping the pointer (`a + 1`) and `sizeof *a` are not allowed; Silver
 translates the pointer only as `(*a)[k]`, the source of such a memcpy and
 an argument.
+
+STN-255  Bytes into a buffer of bytes  [allows] [rejects]
+A position p in a buffer of bytes is `s.data() + k` (or `s.data()`) for a
+std::span s of a byte type named directly (STN-253), or `*a + k`, `*a` or
+`&(*a)[k]` for a parameter a that points to an array of variable length of
+a byte type (STN-254). With the elements of the buffer not const, these
+calls of memcpy, memmove and memset shall be allowed: `memcpy(p, &x,
+sizeof x)` (also memmove, `sizeof(T)`) writes the bytes of a whole object
+x, whose type every bit of which is a value (STN-39: no pointer, no
+padding); `memset(p, c, n)` sets n bytes; `memmove(p, q, n)` and
+`memcpy(p, q, n)` copy n bytes from another such position q. The call
+changes values of elements, as `s[k] = v` does, and no loans; the buffers,
+positions and sizes in it are read as they are. A buffer whose elements
+are const is rejected. The flow (BRZ) is not computed for a function that
+writes through a span or a pointer, as before. Silver proves that the
+position is not negative, that the bytes written and read are inside their
+buffers (the span's size, the array's length on entry), and for memcpy
+between two positions that the bytes do not overlap (memmove allows it).

@@ -43,6 +43,30 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
       // model sees it.
       if (auto m = memcpyWhole(*c); m && !m->from && !m->fromVla) part(c->getArg(1));
     }
+    // STN-255: a write into a buffer of bytes. The pointer arguments and
+    // their conversions to void* are no loans of their own; the buffers,
+    // positions and sizes inside them are read as they are.
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && !wholeWrite(*c))
+      if (auto w = bufferWrite(*c)) {
+        std::set<const Stmt*> keep;
+        std::function<void(const Stmt*)> keepAll = [&](const Stmt* x) {
+          if (x == nullptr) return;
+          keep.insert(x);
+          for (const Stmt* k : x->children()) keepAll(k);
+        };
+        // The position itself (`s.data() + k`, `*a + k`) is read as it is,
+        // so that `*a` still requires a non-null a; only the conversions to
+        // void* above it are skipped.
+        keepAll(c->getArg(0)->IgnoreParenImpCasts());
+        if (w->from) keepAll(c->getArg(1)->IgnoreParenImpCasts());
+        std::function<void(const Stmt*)> part = [&](const Stmt* x) {
+          if (x == nullptr || keep.contains(x)) return;
+          memsetParts_.insert(x);
+          for (const Stmt* k : x->children()) part(k);
+        };
+        part(c->getArg(0));
+        part(c->getArg(1));  // &x: a whole object without pointers (bufferWriteStmt), or a buffer
+      }
     for (const Stmt* k : st->children()) memsets(k);
   };
   memsets(fd_.getBody());

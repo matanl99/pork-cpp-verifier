@@ -395,14 +395,20 @@ std::uint32_t float_bits(float f) {
   return u;
 }
 
-// rules: STN-17
-// expect: not-stone: memcpy other than between whole objects
+// rules: STN-255
+// expect: stone: assuming std::memcpy, type std::span
 void copy_bytes(std::span<const std::uint8_t> src, std::span<std::uint8_t> dst) {
   std::memcpy(dst.data(), src.data(), src.size());
 }
 
 // rules: STN-17
-// expect: not-stone: memset over something other than a whole local or reference parameter
+// expect: not-stone: memcpy other than between whole objects
+void copy_pointer(std::span<std::uint8_t> dst, int* p) {
+  std::memcpy(dst.data(), &p, sizeof p);
+}
+
+// rules: STN-255
+// expect: stone: assuming std::memset, type std::span
 void zero_with_memset(std::span<std::uint8_t> xs) { std::memset(xs.data(), 0, xs.size()); }
 
 // rules: STN-17, STN-39

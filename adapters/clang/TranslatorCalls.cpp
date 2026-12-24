@@ -297,6 +297,62 @@ Text Translator::validBits(QualType t, const std::string& lv, const std::string&
 }
 
 std::optional<Text> Translator::byteCall(const CallExpr& c) {
+  // STN-255: a write into a buffer of bytes (a span or an array of variable
+  // length, both {size, data} in C). The bytes are inside the buffer; for
+  // memcpy between buffers, the two ranges do not overlap.
+  if (!memsetWhole(c) && !memcpyWhole(c))
+    if (auto w = bufferWrite(c)) {
+      byteDecls();
+      out_.decls.emplace_back("proto:pork_memmove", "void *memmove(void *, const void *, unsigned long);\n");
+      const std::string n = std::to_string(++loops_);
+      std::string code;
+      auto position = [&](const BytePlace& p, const std::string& name) -> Text {
+        TRY(b, expr(p.ref));
+        std::string k = "0ul";
+        if (p.offset != nullptr) {
+          TRY(o, expr(p.offset));
+          k = p.offset->getType()->isSignedIntegerType()
+                  ? "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, \"buffer position not negative\"); (unsigned long)pork_k; })"
+                  : "(unsigned long)(" + o + ")";
+        }
+        code += "unsigned long " + name + " = " + k + "; ";
+        if (p.vla) code += "__CPROVER_assert((" + b + ").data != 0, \"null pointer to an array of variable length\"); ";
+        return b;
+      };
+      auto inside = [&](const std::string& b, const std::string& k, const std::string& count) {
+        code += "__CPROVER_assert(" + k + " <= (" + b + ").size && (" + b + ").size - " + k + " >= " + count +
+                ", \"bytes inside the buffer\"); ";
+      };
+      std::string k = "pork_wk" + n;
+      TRY(to, position(w->to, k));
+      std::string count = "pork_wn" + n;
+      if (w->kind == BufferWrite::Kind::store) {
+        TRY(x, expr(w->xRef));
+        code += "unsigned long " + count + " = sizeof(" + x + "); ";
+        inside(to, k, count);
+        code += "memcpy((" + to + ").data + " + k + ", &(" + x + "), " + count + "); ";
+        return "({ " + code + "(void)0; })";
+      }
+      TRY(nx, expr(w->count));
+      if (w->count->getType()->isSignedIntegerType())
+        code += "__CPROVER_assert((long long)(" + nx + ") >= 0, \"byte count not negative\"); ";
+      code += "unsigned long " + count + " = (unsigned long)(" + nx + "); ";
+      inside(to, k, count);
+      if (w->kind == BufferWrite::Kind::set) {
+        TRY(v, expr(w->value));
+        code += "memset((" + to + ").data + " + k + ", (int)(" + v + "), " + count + "); ";
+        return "({ " + code + "(void)0; })";
+      }
+      std::string j = "pork_wj" + n;
+      TRY(from, position(*w->from, j));
+      inside(from, j, count);
+      std::string d = "(" + to + ").data + " + k, src = "(" + from + ").data + " + j;
+      if (!w->overlap)
+        code += "__CPROVER_assert((unsigned long)(" + d + ") + " + count + " <= (unsigned long)(" + src +
+                ") || (unsigned long)(" + src + ") + " + count + " <= (unsigned long)(" + d + "), \"memcpy between overlapping bytes (memmove allows it)\"); ";
+      code += std::string(w->overlap ? "memmove(" : "memcpy(") + d + ", " + src + ", " + count + "); ";
+      return "({ " + code + "(void)0; })";
+    }
   if (auto m = memsetWhole(c)) {
     byteDecls();
     TRY(x, expr(m->second));
