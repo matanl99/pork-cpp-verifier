@@ -373,16 +373,20 @@ class Analysis {
         case FlowStmt::Kind::call:
           if (mayThrow(st.call)) {
             Deps decides = ctl;
-            const FlowSummary& callee = callees_.at(st.call.usr);
-            if (callee.throwDeps && callee.params.size() == st.call.args.size()) {
+            auto known = st.call.usr.empty() ? callees_.end() : callees_.find(st.call.usr);
+            const FlowSummary* callee = known != callees_.end() && known->second.known ? &known->second : nullptr;
+            if (callee != nullptr && callee->mayThrow && callee->throwDeps &&
+                callee->params.size() == st.call.args.size()) {
               // what decides that the callee throws, in the caller's terms
-              for (const std::string& q : *callee.throwDeps) {
+              for (const std::string& q : *callee->throwDeps) {
                 std::string root = rootOf(q);
-                auto pos = std::find(callee.params.begin(), callee.params.end(), root);
-                if (pos == callee.params.end()) continue;
-                decides.insert(argRead(s, st.call, static_cast<std::size_t>(pos - callee.params.begin()), q.substr(root.size())));
+                auto pos = std::find(callee->params.begin(), callee->params.end(), root);
+                if (pos == callee->params.end()) continue;
+                decides.insert(argRead(s, st.call, static_cast<std::size_t>(pos - callee->params.begin()), q.substr(root.size())));
               }
             } else {
+              // A std function (FlowCall::throws), or a callee without what
+              // decides its throws: all it reads.
               for (const FlowValues& a : st.call.args) decides.insert(resolve(s, a));
               for (const std::string& r : st.call.refs)
                 if (!r.empty()) decides.insert(read(s, r));
@@ -403,8 +407,10 @@ class Analysis {
     }
   }
 
-  // A call of a function of the program that may throw (its summary).
+  // A call of a function of the program that may throw (its summary), or a
+  // std function whose exception its arguments decide (FlowCall::throws).
   bool mayThrow(const FlowCall& c) const {
+    if (c.throws) return true;
     auto it = c.usr.empty() ? callees_.end() : callees_.find(c.usr);
     return it != callees_.end() && it->second.known && it->second.mayThrow;
   }

@@ -60,8 +60,16 @@ in terms of the caller's arguments: a call that throws for `s.a` out of
 range makes a later write depend on s.a, not on all of s. For a method, that is
 the fields of the object it reads for that, not the whole object (`m.f()`
 with f throwing for `this->x < 0` depends on m.x). An output not
-yet written there may keep its entry value. A call of a std function that
-may throw (std::vector::at) is not such a call. Nor is a call of a noexcept
+yet written there may keep its entry value. A call of a std function whose
+exception its arguments and object decide is such a call too, with all it reads as what decides the throw: a checked
+access (`at`), `std::optional::value` and `std::expected::value`, `std::get`
+of a variant and `std::visit`, `std::any_cast` of a reference or value,
+`std::function::operator()`, a position of std::bitset (`test`, `set`,
+`reset`, `flip`, and `to_ulong`, `to_ullong`) and of std::basic_string or
+std::basic_string_view (`copy`, and `substr`, `insert`, `erase`, `replace`,
+`compare` with a position first that is not left to its default). Other std
+calls are not: std::length_error from a size and std::bad_alloc are taken as
+ending the program. Nor is a call of a noexcept
 function: an exception that would leave it ends the program instead
 (std::terminate, [except.spec]), as a broken PORK_PRE does; for the same
 reason a throw in a noexcept function, or a call in it that may throw, is

@@ -50,6 +50,10 @@ struct FlowCall {
   // Standardbiblioteket (BRZ-7, F4): okänd kod, men ingen verkan utanför
   // programmets egna objekt som gör en oanvänd initiering meningsfull.
   bool library = false;
+  // BRZ-2: a std function whose exception its arguments and object decide
+  // (`v.at(i)`, `o.value()`): a caller that catches it sees the outputs as
+  // they are there, as for a call of the program's own that may throw.
+  bool throws = false;
   bool operator==(const FlowCall&) const = default;
 };
 
