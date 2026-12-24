@@ -87,6 +87,59 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
   return inputs;
 }
 
+// cbmc reads the file name of a line marker up to the first quote, also
+// an escaped one, and stops with an invariant violation on a name such as
+// `a "b".cpp`. A name with a quote or a backslash is therefore given to
+// cbmc under an alias, and the answer gets the name back.
+struct Aliased {
+  std::string text;
+  std::vector<std::pair<std::string, std::string>> names;  // alias, the file's name
+};
+
+Aliased sourceAliases(const std::string& program) {
+  Aliased out;
+  if (!program.contains('\\')) {
+    out.text = program;
+    return out;
+  }
+  unsigned serial = 0;
+  std::size_t at = 0;
+  while (at < program.size()) {
+    std::size_t end = program.find('\n', at);
+    if (end == std::string::npos) end = program.size();
+    std::string_view line(program.data() + at, end - at);
+    std::size_t open = line.starts_with("#line ") ? line.find('"') : std::string_view::npos;
+    std::size_t close = open;
+    std::string name;
+    bool escaped = false;
+    if (open != std::string_view::npos) {
+      for (close = open + 1; close < line.size() && line[close] != '"'; ++close) {
+        if (line[close] == '\\' && close + 1 < line.size()) {
+          escaped = true;
+          ++close;
+        }
+        name += line[close];
+      }
+    }
+    if (escaped && close < line.size()) {
+      auto known = std::ranges::find(out.names, name, &std::pair<std::string, std::string>::second);
+      if (known == out.names.end()) {
+        // a name no line of the program has, so that it stands for one file only
+        std::string alias;
+        do alias = "pork-source-" + std::to_string(++serial) + ".cpp";
+        while (program.contains(alias));
+        known = out.names.insert(out.names.end(), {alias, name});
+      }
+      out.text.append(line.substr(0, open + 1)).append(known->first).append(line.substr(close));
+    } else {
+      out.text.append(line);
+    }
+    if (end < program.size()) out.text += '\n';
+    at = end + 1;
+  }
+  return out;
+}
+
 }  // namespace
 
 std::vector<std::string> CbmcProver::solverFlags(const std::string& solver) {
@@ -303,10 +356,20 @@ ProofResult CbmcProver::finish(const std::string& program, const std::string& pa
 }
 
 ProofResult CbmcProver::prove(const std::string& program) {
+  const Aliased written = sourceAliases(program);
+  ProofResult result = proveWritten(program, written.text);
+  if (result)
+    for (ProofFailure& f : *result)
+      for (const auto& [alias, name] : written.names)
+        if (f.file == alias) f.file = name;
+  return result;
+}
+
+ProofResult CbmcProver::proveWritten(const std::string& program, const std::string& text) {
   if (!llvm::sys::findProgramByName(options_.cbmc))
     return std::unexpected(ProverError{"cbmc not found (" + options_.cbmc + ")"});
   TempFile source;
-  if (auto r = process::writeProgram(source, program, options_.keepDir, count_); !r) return std::unexpected(r.error());
+  if (auto r = process::writeProgram(source, text, options_.keepDir, count_); !r) return std::unexpected(r.error());
   {
     std::lock_guard lock(notesMutex_);
     notes_.erase(program);
@@ -409,7 +472,7 @@ std::optional<std::vector<ProgramCheck>> CbmcProver::checks(const std::string& p
   auto cbmc = llvm::sys::findProgramByName(options_.cbmc);
   if (!cbmc) return std::nullopt;
   TempFile source, output;
-  if (!process::writeProgram(source, program, "", count_)) return std::nullopt;
+  if (!process::writeProgram(source, sourceAliases(program).text, "", count_)) return std::nullopt;
   if (!process::makeTemp(output, "json")) return std::nullopt;
   std::string sourcePath = source.path.str().str();
   std::vector<llvm::StringRef> args{*cbmc, sourcePath};

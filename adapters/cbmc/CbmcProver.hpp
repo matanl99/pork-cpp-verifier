@@ -121,6 +121,10 @@ class CbmcProver : public IProver {
   unsigned shortRounds(const std::string& program) const;
   bool externalSolver() const;
 
+  // prove, with the text that is written for cbmc (sourceAliases).
+
+  ProofResult proveWritten(const std::string& program, const std::string& text);
+
   ProofResult finish(const std::string& program, const std::string& path, ProofResult result);
   std::atomic<unsigned> arithmeticQueries_{0}, retries_{0}, retryAnswers_{0};
   Options options_;

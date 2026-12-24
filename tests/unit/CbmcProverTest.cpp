@@ -688,6 +688,30 @@ TEST(CbmcProver, CounterexampleShowsASizeAsANumberAndKeepsTheOmittedLine) {
   EXPECT_EQ(r->front().modelInputs, "    a.size() = 16\n    d = 0\n    (inputs not shown: this)\n");
 }
 
+// A file name with a quote or a backslash, which cbmc cannot read in a
+// line marker: the finding has the name of the file, and the checks are
+// listed.
+TEST(CbmcProver, AFileNameWithAQuoteOrABackslashGetsAnAnswer) {
+  if (!haveCbmc()) GTEST_SKIP();
+  const std::string program = "int __VERIFIER_nondet_int(void);\nvoid pork_harness(void) {\n"
+                              "  int a = __VERIFIER_nondet_int();\n"
+                              "#line 5 \"/src/a \\\"b\\\".cpp\"\n  (void)(a + 1);\n"
+                              "#line 7 \"/src/c\\\\d.cpp\"\n  (void)(a - 1);\n"
+                              "#line 9 \"/src/plain.cpp\"\n  (void)(a * 2);\n}\n";
+  CbmcProver p{CbmcProver::Options{}};
+  auto r = p.prove(program);
+  ASSERT_TRUE(r) << r.error().message;
+  ASSERT_EQ(r->size(), 3u);
+  EXPECT_EQ((*r)[0].file, "/src/a \"b\".cpp");
+  EXPECT_EQ((*r)[0].line, 5u);
+  EXPECT_EQ((*r)[1].file, "/src/c\\d.cpp");
+  EXPECT_EQ((*r)[1].line, 7u);
+  EXPECT_EQ((*r)[2].file, "/src/plain.cpp");
+  auto checks = p.checks(program);
+  ASSERT_TRUE(checks);
+  EXPECT_EQ(checks->size(), 3u);
+}
+
 TEST(CbmcPortfolio, MalformedOutputIsNotATimeout) {
   Script tool("echo invalid\n");
   CbmcProver::Options o;
