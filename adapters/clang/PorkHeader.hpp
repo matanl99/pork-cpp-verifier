@@ -5,6 +5,7 @@
 #include <clang/AST/Decl.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 #include <llvm/ADT/StringRef.h>
@@ -73,6 +74,20 @@ bool isAnnotation(const clang::AnnotateAttr& a, Annotation annotation);
 // pork's header. The one way the adapter knows pork's annotations on
 // functions.
 bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation);
+
+// Some declaration of d has the annotation, for a declaration that is no
+// function (a field, a class): the way the adapter knows pork's marks on
+// them.
+bool hasAnnotation(const clang::Decl& d, Annotation annotation);
+
+// STN-259: why the attribute on d is a pork mark without effect there, or
+// nothing: an unknown pork annotation, or a mark on a kind of declaration
+// no rule reads it on. Contract markers are STN-256's.
+std::optional<std::string> markWithoutEffect(const clang::Decl& d, const clang::AnnotateAttr& a);
+
+// STN-259: the attribute (an annotate attribute on a declaration, a
+// statement or a type) is a pork annotation ("pork::..."), known or not.
+bool porkMark(const clang::Attr& a);
 
 // STN-258: the words of PORK_EFFECT on the function's declarations, with
 // where each is written (several when it is written more than once).

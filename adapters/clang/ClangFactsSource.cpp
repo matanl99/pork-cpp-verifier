@@ -2020,6 +2020,40 @@ class Consumer : public SemaConsumer {
     }
   }
 
+  // STN-259: a pork mark stands where a rule reads it. An unknown pork
+  // annotation, or a mark on a declaration, statement or type no rule
+  // reads it on, is an error at the mark: it would otherwise be accepted
+  // without effect. Not in system headers.
+  void checkMarkPlacement(ASTContext& ctx) {
+    struct Marks : DynamicRecursiveASTVisitor {
+      const SourceManager& sm;
+      DiagnosticsEngine& diag;
+      unsigned id;
+      Marks(const SourceManager& s, DiagnosticsEngine& d, unsigned i) : sm(s), diag(d), id(i) {}
+      bool mine(SourceLocation at) const { return at.isValid() && !sm.isInSystemHeader(at); }
+      bool VisitDecl(Decl* d) override {
+        for (const auto* a : d->specific_attrs<AnnotateAttr>())
+          if (mine(a->getLocation()))
+            if (auto why = markWithoutEffect(*d, *a)) diag.Report(a->getLocation(), id) << *why;
+        return true;
+      }
+      bool VisitAttributedStmt(AttributedStmt* st) override {
+        for (const Attr* a : st->getAttrs())
+          if (mine(a->getLocation()) && porkMark(*a))
+            diag.Report(a->getLocation(), id) << "a pork mark on a statement has no effect";
+        return true;
+      }
+      bool VisitAttributedTypeLoc(AttributedTypeLoc tl) override {
+        if (const Attr* a = tl.getAttr(); a != nullptr && mine(a->getLocation()) && porkMark(*a))
+          diag.Report(a->getLocation(), id) << "a pork mark on a type has no effect";
+        return true;
+      }
+    };
+    DiagnosticsEngine& diag = ctx.getDiagnostics();
+    Marks marks(ctx.getSourceManager(), diag, diag.getCustomDiagID(DiagnosticsEngine::Error, "pork: %0 (STN-259)"));
+    marks.TraverseDecl(ctx.getTranslationUnitDecl());
+  }
+
   // STN-258: a PORK_EFFECT that does not hold (on a function pork
   // analyses, an unknown word, a form it cannot say) is an error at the mark.
   void checkEffectMarks(ASTContext& ctx) {
@@ -2066,6 +2100,7 @@ class Consumer : public SemaConsumer {
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     checkViewLines(ctx);
     checkEffectMarks(ctx);
+    checkMarkPlacement(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     collectTypeNames(ctx);
     names_.crtpBreaks = crtpBreaks(ctx);

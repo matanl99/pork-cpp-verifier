@@ -247,6 +247,15 @@ buffer until it has sent it, so the caller may not change or free the
 buffer meanwhile. Such a wrapper must not be `PORK_EFFECT(self)` or
 `reads`; leave the mark out, so the worst case applies.
 
+### Where a mark may stand
+
+Each mark stands where a rule reads it (STN-259): `PORK_TRUSTED` on a
+function or a field, `PORK_QUEUE` on a class, the other marks on a
+function. Anywhere else, or with a misspelled `pork::...` annotation, the
+analysis stops with an error at the mark, for example
+`error: pork: PORK_TRUSTED on a variable has no effect: it marks a function
+or a field (STN-259)`, so a mark is never accepted without effect.
+
 ### `PORK_PRE`: preconditions
 
 ```cpp

@@ -36,11 +36,7 @@
 
 namespace pork {
 // STN-257: the field is marked PORK_TRUSTED.
-inline bool trustedField(const clang::FieldDecl& f) {
-  for (const auto* a : f.specific_attrs<clang::AnnotateAttr>())
-    if (isAnnotation(*a, Annotation::trusted)) return true;
-  return false;
-}
+inline bool trustedField(const clang::FieldDecl& f) { return hasAnnotation(f, Annotation::trusted); }
 
 // STN-257: why the class cannot vouch for the trusted field f, or nothing:
 // f is private and named (by a member access or a pointer to the member)

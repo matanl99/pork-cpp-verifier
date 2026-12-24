@@ -6503,3 +6503,16 @@ with a word that is not one of the summaries'; with a word other than
 function whose result is not void or a number (what the result borrows is
 not said); on a function with a pointer parameter; and written twice with
 different words.
+
+STN-259  A pork mark stands where a rule reads it  [rejects]
+Each of pork's marks shall stand on a declaration that a rule reads it on:
+PORK_TRUSTED on a function or a field (STN-257), PORK_QUEUE on a class
+(STN-207), PORK_STONE, PORK_EQUIVALENT, PORK_INTERFACE_CONTRACT, PORK_EFFECT
+(STN-258) and PORK_INVARIANT on a function. A mark anywhere else (a
+variable, a parameter, a class for a function's mark, an enumeration, a
+type alias, a namespace, a statement or a type), and an annotation
+`pork::...` that is none of pork's marks (a misspelling), is an analysis
+error at the mark, and the run ends with 2: otherwise it would be accepted
+without effect. Marks in system headers are not checked; pork's contract
+markers are STN-256's. Where a mark stands right, the rule it names says
+what it requires (STN-257 for a field, STN-258 for an effect).

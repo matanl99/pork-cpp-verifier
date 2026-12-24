@@ -12,9 +12,7 @@ namespace pork {
 
 inline bool queuePort(const clang::CXXRecordDecl& rd, const TrustList& trust) {
   const clang::CXXRecordDecl* def = rd.getDefinition() != nullptr ? rd.getDefinition() : &rd;
-  for (const clang::Decl* d : def->redecls())
-    for (const auto* a : d->specific_attrs<clang::AnnotateAttr>())
-      if (isAnnotation(*a, Annotation::queue)) return true;
+  if (hasAnnotation(static_cast<const clang::Decl&>(*def), Annotation::queue)) return true;
   return trust.queues.contains(def->getQualifiedNameAsString());
 }
 

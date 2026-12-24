@@ -7,6 +7,7 @@
 #include <clang/AST/Stmt.h>
 
 #include <functional>
+#include <iterator>
 
 namespace pork {
 namespace {
@@ -119,6 +120,97 @@ bool contractMarker(Annotation annotation) {
 
 bool isAnnotation(const clang::AnnotateAttr& a, Annotation annotation) {
   return std::string_view(a.getAnnotation()) == text(annotation);
+}
+
+bool hasAnnotation(const clang::Decl& d, Annotation annotation) {
+  if (const auto* fd = llvm::dyn_cast<clang::FunctionDecl>(&d)) return hasAnnotation(*fd, annotation);
+  for (const clang::Decl* r : d.redecls())
+    for (const auto* a : r->specific_attrs<clang::AnnotateAttr>())
+      if (isAnnotation(*a, annotation)) return true;
+  return false;
+}
+
+namespace {
+bool porkAnnotationText(llvm::StringRef text) { return text.starts_with("pork::"); }
+}  // namespace
+
+bool porkMark(const clang::Attr& a) {
+  if (const auto* d = llvm::dyn_cast<clang::AnnotateAttr>(&a)) return porkAnnotationText(d->getAnnotation());
+  if (const auto* t = llvm::dyn_cast<clang::AnnotateTypeAttr>(&a)) return porkAnnotationText(t->getAnnotation());
+  return false;
+}
+
+namespace {
+
+constexpr Annotation kAnnotations[] = {
+    Annotation::pre,           Annotation::provedFor, Annotation::proofValue,        Annotation::post,
+    Annotation::unchanged,     Annotation::old,       Annotation::depends,           Annotation::dependsResult,
+    Annotation::loopInvariant, Annotation::trusted,   Annotation::stone,             Annotation::invariant,
+    Annotation::interfaceContract, Annotation::equivalent, Annotation::queue,        Annotation::effect};
+static_assert(std::size(kAnnotations) == static_cast<std::size_t>(Annotation::effect) + 1,
+              "every Annotation in kAnnotations");
+
+// The macro a mark is written with.
+const char* macroName(Annotation a) {
+  switch (a) {
+    case Annotation::trusted: return "PORK_TRUSTED";
+    case Annotation::stone: return "PORK_STONE";
+    case Annotation::invariant: return "PORK_INVARIANT";
+    case Annotation::interfaceContract: return "PORK_INTERFACE_CONTRACT";
+    case Annotation::equivalent: return "PORK_EQUIVALENT";
+    case Annotation::queue: return "PORK_QUEUE";
+    case Annotation::effect: return "PORK_EFFECT";
+    default: return "a contract marker";
+  }
+}
+
+std::string declKind(const clang::Decl& d) {
+  using namespace clang;
+  if (isa<ParmVarDecl>(d)) return "a parameter";
+  if (isa<FieldDecl>(d)) return "a field";
+  if (isa<VarDecl>(d)) return "a variable";
+  if (isa<FunctionDecl>(d)) return "a function";
+  if (const auto* r = dyn_cast<RecordDecl>(&d)) return r->isUnion() ? "a union" : "a class";
+  if (isa<EnumDecl>(d)) return "an enumeration";
+  if (isa<EnumConstantDecl>(d)) return "an enumerator";
+  if (isa<TypedefNameDecl>(d)) return "a type alias";
+  if (isa<NamespaceDecl>(d)) return "a namespace";
+  return std::string("a declaration (") + d.getDeclKindName() + ")";
+}
+
+}  // namespace
+
+std::optional<std::string> markWithoutEffect(const clang::Decl& d, const clang::AnnotateAttr& a) {
+  using namespace clang;
+  llvm::StringRef text = a.getAnnotation();
+  if (!porkAnnotationText(text)) return std::nullopt;
+  std::optional<Annotation> mark;
+  for (Annotation k : kAnnotations)
+    if (isAnnotation(a, k)) mark = k;
+  if (!mark) return "'" + text.str() + "' is no pork mark";
+  if (contractMarker(*mark)) return std::nullopt;  // STN-256
+  // The kinds of declaration a rule reads the mark on.
+  bool function = isa<FunctionDecl>(d);
+  bool here = false;
+  const char* where = "a function";
+  switch (*mark) {
+    case Annotation::trusted:
+      here = function || isa<FieldDecl>(d);  // STN-257: a field too
+      where = "a function or a field";
+      break;
+    case Annotation::stone:
+    case Annotation::invariant:
+    case Annotation::interfaceContract:
+    case Annotation::equivalent:
+    case Annotation::effect: here = function; break;
+    case Annotation::queue:
+      here = isa<CXXRecordDecl>(d) && !cast<CXXRecordDecl>(d).isUnion();
+      where = "a class";
+      break;
+    default: break;
+  }
+  if (here) return std::nullopt;
+  return std::string(macroName(*mark)) + " on " + declKind(d) + " has no effect: it marks " + where;
 }
 
 bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation) {
