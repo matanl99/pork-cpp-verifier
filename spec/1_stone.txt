@@ -5630,3 +5630,10 @@ a fresh tree or transferring the sibling followed by immediate source
 reset. A guarded call through a child operates on a strict subtree.
 Destroy both disjoint subtrees in field order. The proof assumes enough
 stack space for the recursive destructor.
+
+Borrowed predecessor links [test: local_owners]
+The second pointer in a three-field chain node may borrow its predecessor.
+The first node has a null predecessor. Prepending repairs the old first
+node before publishing the new root. Remove the first or second node by
+saving it, splicing its successor into the owning edge and repairing that
+successor's predecessor when present. Delete only the detached node.

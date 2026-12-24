@@ -75,6 +75,7 @@ bool selfCall(const Stmt* s, const CXXMethodDecl* target, Calls& calls) {
 struct Chain {
   const FieldDecl* head = nullptr;
   const FieldDecl* next = nullptr;
+  const FieldDecl* prev = nullptr;
   const CXXRecordDecl* node = nullptr;
   const CXXMethodDecl* pop = nullptr;
   const CXXMethodDecl* clear = nullptr;
@@ -94,16 +95,77 @@ struct Chain {
     }
     if (!head || !node || !pointerTo(head->getType(), node) || !node->isAggregate() ||
         node->isUnion() || node->getNumBases() || !node->isTrivial() || !node->friends().empty() ||
-        std::distance(node->field_begin(), node->field_end()) != 2) return false;
+        (std::distance(node->field_begin(), node->field_end()) != 2 &&
+         std::distance(node->field_begin(), node->field_end()) != 3)) return false;
     for (const Decl* d : node->decls()) {
       if (isa<FieldDecl>(d) || d->isImplicit()) continue;
       return false;
     }
     auto it = node->field_begin();
     next = *it++;
+    if (std::distance(it, node->field_end()) == 2) {
+      prev = *it++;
+      if (!pointerTo(prev->getType(), node) || prev->isMutable()) return false;
+    }
     const auto* value = *it;
     return pointerTo(next->getType(), node) && !next->isMutable() && !value->isBitField() &&
            !value->isMutable() && node->getASTContext().hasSameType(value->getType(), node->getASTContext().IntTy);
+  }
+
+  bool link(const Expr* e, bool second) const {
+    if (!second) return field(e, head);
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    return m && m->getMemberDecl() == next && field(m->getBase(), head);
+  }
+
+  bool simple(const IfStmt* test) const {
+    return test && !test->isConsteval() && !test->isConstexpr() &&
+           !test->getInit() && !test->getConditionVariable() && !test->getElse();
+  }
+
+  // Repair the surviving successor before the old head can be destroyed.
+  bool repair(const Stmt* s, bool second, const VarDecl* fresh = nullptr) const {
+    const auto* test = dyn_cast<IfStmt>(s);
+    if (!simple(test) || !link(test->getCond(), second)) return false;
+    const auto* b = dyn_cast<BinaryOperator>(test->getThen());
+    if (!b || b->getOpcode() != BO_Assign) return false;
+    const auto* lhs = dyn_cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts());
+    if (!lhs || lhs->getMemberDecl() != prev || !link(lhs->getBase(), second)) return false;
+    if (fresh) return name(b->getRHS()) == fresh;
+    return second ? field(b->getRHS(), head) : null(b->getRHS());
+  }
+
+  bool prepend(const CompoundStmt* block, const ParmVarDecl* arg, Calls& calls) const {
+    if (block->size() != 3 || !arg->getASTContext().hasSameType(arg->getType(), arg->getASTContext().IntTy))
+      return false;
+    const auto* fresh = local(block->body_front());
+    if (!fresh || !pointerTo(fresh->getType(), node)) return false;
+    const auto* n = dyn_cast<CXXNewExpr>(fresh->getInit());
+    if (!allocation(n, calls) || !pointerTo(n->getType(), node)) return false;
+    const auto* list = dyn_cast_or_null<InitListExpr>(n->getInitializer());
+    const auto* publish = store(block->body_back(), head);
+    return list && list->getNumInits() == 3 && field(list->getInit(0), head) &&
+           null(list->getInit(1)) && name(list->getInit(2)) == arg &&
+           repair(block->body_begin()[1], false, fresh) && publish && name(publish) == fresh;
+  }
+
+  bool erase(const Stmt* s, bool second, Calls& calls) const {
+    const auto* test = dyn_cast<IfStmt>(s);
+    if (!simple(test)) return false;
+    if (second) {
+      const auto* both = dyn_cast<BinaryOperator>(test->getCond()->IgnoreParenImpCasts());
+      if (!both || both->getOpcode() != BO_LAnd || !field(both->getLHS(), head) || !link(both->getRHS(), true))
+        return false;
+    } else if (!field(test->getCond(), head)) return false;
+    const auto* block = dyn_cast<CompoundStmt>(test->getThen());
+    if (!block || block->size() != 4) return false;
+    const auto* old = local(block->body_front());
+    const auto* replace = dyn_cast<BinaryOperator>(block->body_begin()[1]);
+    const auto* d = dyn_cast<CXXDeleteExpr>(block->body_back());
+    return old && pointerTo(old->getType(), node) && link(old->getInit(), second) &&
+           replace && replace->getOpcode() == BO_Assign && link(replace->getLHS(), second) &&
+           field(replace->getRHS(), next, old) && repair(block->body_begin()[2], second) &&
+           release(d, calls) && name(d->getArgument()) == old;
   }
 
   // Publication is the final store. If new throws the old region is unchanged.
@@ -125,6 +187,7 @@ struct Chain {
   }
 
   bool method(const CXXMethodDecl* m, const CompoundStmt* body, Calls& calls) const {
+    if (prev && m->getNumParams() == 1) return prepend(body, m->getParamDecl(0), calls);
     if (body->size() != 1) return false;
     const auto* s = body->body_front();
     if (isa<CXXDestructorDecl>(m) && selfCall(s, clear, calls)) return true;
@@ -136,8 +199,9 @@ struct Chain {
       if (selfCall(w->getBody(), pop, calls)) return true;
       const auto* block = dyn_cast<CompoundStmt>(w->getBody());
       return block && ((block->size() == 1 && selfCall(block->body_front(), pop, calls)) ||
-                       detach(block, calls));
+                       (!prev && detach(block, calls)));
     }
+    if (prev) return !m->getNumParams() && erase(s, m != pop, calls);
     if (m == pop) return detach(guarded(s, head), calls);
     return m->getNumParams() == 1 && m->getASTContext().hasSameType(m->getParamDecl(0)->getType(),
         m->getASTContext().IntTy) && push(s, m->getParamDecl(0), calls);
@@ -221,7 +285,7 @@ bool region(const CXXRecordDecl& rd, const CXXMethodDecl* current, Calls& calls)
       const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
       if (!body || body->size() != 1) return false;
       if (isa<WhileStmt>(body->body_front())) shape.clear = m;
-      else shape.pop = m;
+      else if (!binary && guarded(body->body_front(), shape.head)) shape.pop = m;
     }
   bool init = false, finish = false, copy = false, assign = false;
   for (const auto* m : rd.methods()) {
