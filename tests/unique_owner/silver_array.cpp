@@ -12,6 +12,8 @@ public:
   Array(const Array&) = delete;
   Array& operator=(const Array&) = delete;
   ~Array() { if (p) delete[] p; }
+  void clear() { delete[] p; p = nullptr; len = 0; }
+  size_t size() const { return len; }
   int& at(size_t i) { PORK_PRE(i < len); return p[i]; }
 };
 
@@ -31,3 +33,17 @@ public:
 };
 int lateLast() { Late a(2); return a.read(1); }
 int lateEnd() { Late a(2); return a.read(2); }
+
+size_t cleared() {
+  PORK_POST(size_t r, r == 0);
+  Array a(2);
+  a.clear();
+  a.clear();
+  return a.size();
+}
+size_t wrongClear() {
+  PORK_POST(size_t r, r == 2);
+  Array a(2);
+  a.clear();
+  return a.size();
+}

@@ -36,5 +36,6 @@ expect(out, 'afterClear swapSource swapEmpty stillEmpty throughAlias indirectCle
 expect(out, 'staleClear staleResize staleSwap stalePeer', 'not-stone: loans', 'borrows')
 if shutil.which('cbmc'):
     silver = run('--silver', '--no-silver-cache', '--silver-jobs=1', '--silver-eva=false')
-    expect(silver, 'Buffer::resize Buffer::clear Buffer::swap', 'stone: not silver', 'array method proof')
+    expect(silver, 'Buffer::clear', 'silver')
+    expect(silver, 'Buffer::resize Buffer::swap', 'stone: not silver', 'array method proof')
     expect(silver, 'afterResize afterSwap swapTarget', 'stone: not silver')
