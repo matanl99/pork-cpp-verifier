@@ -165,7 +165,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: CBMC (Silver), extern process ---
-add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/GpuHuntProver.cpp adapters/cbmc/Prepass.cpp adapters/cbmc/FloatInterval.cpp)
+add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/GpuHuntProver.cpp adapters/cbmc/Prepass.cpp adapters/cbmc/FloatInterval.cpp adapters/cbmc/ContractSymbols.cpp)
 target_include_directories(pork_cbmc PUBLIC adapters/cbmc)
 target_include_directories(pork_cbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cbmc PUBLIC pork_core PRIVATE pork_process LLVM)

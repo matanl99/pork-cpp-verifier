@@ -28,6 +28,7 @@
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
 #include "ContractFiles.hpp"
+#include "ContractSymbols.hpp"
 #include "PositionMode.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
@@ -1250,14 +1251,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::vector<std::string> contracts{contractsDir + "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
-  // SLV-21: a function has one contract. A prover that is given two
-  // definitions uses one of them and does not say which.
-  if (!contractFiles.empty())
-    if (auto clash = pork::contractDefinedTwice(contracts, {contractsDir})) {
-      llvm::errs() << fatal << "--contracts: '" << clash->function << "' has a contract in both " << clash->first
-                   << " and " << clash->second << ": a function has one contract, remove one of them\n";
-      return pork::analysisFailed;
-    }
+  const std::size_t ownContracts = contracts.size();
   // Record the inputs before adding temporary files from imported receipts.
   // Comments keep the hashes informational even for older readers.
   std::string contractHashes;
@@ -1289,6 +1283,28 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     }
     receiptContracts.push_back(std::make_unique<llvm::FileRemover>(path));
     contracts.push_back(std::string(path));
+  }
+  // SLV-21: a function has one contract. A prover that is given two
+  // definitions uses one of them and does not say which. A definition
+  // counts when clang sees it, in either reading of the file, or CBMC
+  // does: the proof reads the files with a preprocessor and name rules of
+  // its own. Two receipts with the same function are not compared.
+  if (!contractFiles.empty()) {
+    std::map<std::string, std::size_t> definedIn;
+    for (std::size_t k = 0; k < contracts.size(); ++k) {
+      std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
+      names.merge(pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}));
+      for (const std::string& name : names) {
+        auto [known, fresh] = definedIn.try_emplace(name, k);
+        if (fresh || (known->second >= ownContracts && k >= ownContracts)) continue;
+        auto shown = [&](std::size_t i) {
+          return i < ownContracts ? contracts[i] : std::string("the contracts of a receipt");
+        };
+        llvm::errs() << fatal << "--contracts: '" << name << "' has a contract in both " << shown(known->second)
+                     << " and " << shown(k) << ": a function has one contract, remove one of them\n";
+        return pork::analysisFailed;
+      }
+    }
   }
   std::unique_ptr<pork::IProver> proverPtr;
   pork::CbmcProver* portfolio = nullptr;

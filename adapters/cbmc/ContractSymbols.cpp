@@ -1,0 +1,57 @@
+#include "ContractSymbols.hpp"
+
+#include "ProverProcess.hpp"
+
+#include <llvm/Support/JSON.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Program.h>
+
+namespace pork {
+
+std::set<std::string> cbmcContractDefinitions(const std::string& cbmc, const std::string& file,
+                                              const std::vector<std::string>& includeDirs) {
+  std::set<std::string> names;
+  auto program = llvm::sys::findProgramByName(cbmc);
+  if (!program) return names;
+  process::TempFile output;
+  if (!process::makeTemp(output, "json")) return names;
+  std::vector<llvm::StringRef> args{*program, file};
+  for (const auto& d : includeDirs) {
+    args.push_back("-I");
+    args.push_back(d);
+  }
+  args.push_back("--show-symbol-table");
+  args.push_back("--json-ui");
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
+  auto run = process::run("cbmc", *program, args, redirects, {60, 4096, ""});
+  if (!run || *run != 0) return names;
+  auto buf = llvm::MemoryBuffer::getFile(output.path);
+  if (!buf) return names;
+  auto parsed = llvm::json::parse((*buf)->getBuffer());
+  if (!parsed) {
+    llvm::consumeError(parsed.takeError());
+    return names;
+  }
+  const auto* messages = parsed->getAsArray();
+  if (messages == nullptr) return names;
+  for (const auto& message : *messages) {
+    const auto* object = message.getAsObject();
+    const auto* table = object ? object->getObject("symbolTable") : nullptr;
+    if (table == nullptr) continue;
+    for (const auto& [name, value] : *table) {
+      const auto* symbol = value.getAsObject();
+      if (symbol == nullptr || symbol->getBoolean("isFileLocal").value_or(false)) continue;
+      const auto* type = symbol->getObject("type");
+      const auto* body = symbol->getObject("value");
+      if (type == nullptr || type->getString("id") != "code" || body == nullptr) continue;
+      const auto id = body->getString("id");
+      if (!id || *id == "nil" || id->empty()) continue;
+      const std::string text = llvm::StringRef(name).str();
+      if (text.starts_with("__CPROVER") || text.contains("::")) continue;
+      names.insert(text);
+    }
+  }
+  return names;
+}
+
+}  // namespace pork

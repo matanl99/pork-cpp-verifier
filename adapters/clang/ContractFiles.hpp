@@ -1,22 +1,19 @@
 // The C contract files of a Silver run (contracts/std.c and --contracts).
 #pragma once
-#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace pork {
 
-struct ContractClash {
-  std::string function;  // the C name
-  std::string first, second;  // the two files that define it
-};
-
-// SLV-21: the first function that two of the files both define with
-// external linkage. Each file is read as a translation unit of its own,
-// with its directory and includeDirs searched for what it includes, so a
-// static helper of the same name in two files is no clash. A file that
-// cannot be read is skipped: the prover reports it.
-std::optional<ContractClash> contractDefinedTwice(const std::vector<std::string>& files,
-                                                  const std::vector<std::string>& includeDirs);
+// SLV-21: the names under which a contract file defines functions that
+// other files can see, as clang reads the file: once as it stands and once
+// with __CPROVER__ defined and __clang__ not, since a prover reads it with
+// a preprocessor of its own. An inline definition counts (a prover uses
+// it), a name given by an asm label counts as well as the name in the
+// text, and a static function does not. The file is a translation unit of
+// its own, with its directory and includeDirs searched for what it
+// includes. Empty for a file that cannot be read: the prover reports it.
+std::set<std::string> contractDefinitions(const std::string& file, const std::vector<std::string>& includeDirs);
 
 }  // namespace pork

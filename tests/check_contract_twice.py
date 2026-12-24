@@ -7,9 +7,16 @@
     --silver with one error that names the function and both files, and no
     verdict,
   - so do two --contracts files that define the same function,
+  - and so does a definition that only the prover's reading of the file
+    has, or that it knows under another name: an inline one, one inside
+    #ifdef __CPROVER__ or #ifndef __clang__, one named by an asm label,
+  - and so does a --contracts file that defines a function whose contract
+    a receipt carries,
   - a static helper of the same name in two files is no clash, and neither
     is a contract for a function that no other file defines.
 """
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,6 +52,14 @@ double std__round__double(double x) {
   return r;
 }
 """
+# Spellings of a second definition of std__round__double.
+SPELLINGS = {
+    "inline": "inline double std__round__double(double x) { return 5.0; }\n",
+    "gnu_inline": "__attribute__((gnu_inline)) inline double std__round__double(double x) { return 5.0; }\n",
+    "ifdef __CPROVER__": "#ifdef __CPROVER__\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
+    "ifndef __clang__": "#ifndef __clang__\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
+    "asm label": 'double mine(double) __asm__("std__round__double");\ndouble mine(double x) { return 5.0; }\n',
+}
 
 
 def run(pork, work, *contracts):
@@ -80,6 +95,47 @@ def main():
         check(two.returncode != 0 and "--contracts: 'external__double' has a contract in both " in two.stderr and
               "own.c and " in two.stderr and "again.c" in two.stderr,
               f"the same contract in two files: {two.stdout}{two.stderr}")
+
+        (work / "inline.c").write_text(OWN.replace("double external__double", "inline double external__double"))
+        for order in (("own.c", "inline.c"), ("inline.c", "own.c")):
+            mixed = run(pork, work, *order)
+            check(mixed.returncode != 0 and "'external__double' has a contract in both " in mixed.stderr,
+                  f"an inline definition beside a plain one, {order}: {mixed.stdout}{mixed.stderr}")
+
+        spellings = dict(SPELLINGS)
+        if shutil.which("cbmc"):
+            # Only CBMC's own reading of the file has this one.
+            spellings["ifndef __llvm__"] = ("#ifndef __llvm__\ndouble std__round__double(double x) "
+                                            "{ return 5.0; }\n#endif\n")
+        for what, text in spellings.items():
+            (work / "spelled.c").write_text(text)
+            out = run(pork, work, "own.c", "spelled.c")
+            check(out.returncode != 0 and "'std__round__double' has a contract in both " in out.stderr and
+                  "rounded:" not in out.stdout, f"{what}: {out.stdout}{out.stderr}")
+
+        # A receipt's contract for lib::half, and a file that defines it too.
+        (work / "lib.hpp").write_text("namespace lib { int half(int x); }\n")
+        (work / "lib.cpp").write_text('#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n')
+        (work / "app.cpp").write_text('#include "lib.hpp"\nint quarter(int x) { return lib::half(lib::half(x)); }\n')
+        (work / "liblib.a").write_bytes(b"!<arch>\nstand-in for the library file\n")
+        base = [pork, "--silver", "--no-silver-cache", "--silver-eva=false", "--color=never"]
+        tail = ["--", "-std=c++23", "-I", str(work)]
+        made = subprocess.run([*base, f"--receipt-out={work / 'lib.receipt'}", f"--receipt-library={work / 'liblib.a'}",
+                               str(work / "lib.cpp"), *tail], capture_output=True, text=True, timeout=300)
+        name = re.search(r"^  c #define f_\S+ (\S+)$", (work / "lib.receipt").read_text(), re.M) \
+            if (work / "lib.receipt").exists() else None
+        check(name is not None, f"a receipt with a contract: {made.stdout}{made.stderr}")
+        if name:
+            (work / "half.c").write_text(f"int {name.group(1)}(int x) {{ return 7; }}\n")
+            plain = subprocess.run([*base, f"--receipt={work / 'lib.receipt'}", str(work / "app.cpp"), *tail],
+                                   capture_output=True, text=True, timeout=300)
+            check(plain.returncode == 0 and "quarter: silver" in plain.stdout,
+                  f"the receipt alone: {plain.stdout}{plain.stderr}")
+            both = subprocess.run([*base, f"--receipt={work / 'lib.receipt'}", f"--contracts={work / 'half.c'}",
+                                   str(work / "app.cpp"), *tail], capture_output=True, text=True, timeout=300)
+            check(both.returncode != 0 and f"'{name.group(1)}' has a contract in both " in both.stderr and
+                  "the contracts of a receipt" in both.stderr and "quarter:" not in both.stdout,
+                  f"a contract file against a receipt: {both.stdout}{both.stderr}")
 
 
 main()
