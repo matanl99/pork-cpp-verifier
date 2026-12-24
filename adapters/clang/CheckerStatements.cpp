@@ -1407,6 +1407,12 @@ bool Checker::isOwnedArrayName(const Expr* e) const {
   if (const auto* m = dyn_cast<MemberExpr>(e)) return isa<FieldDecl>(m->getMemberDecl());
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return isa<VarDecl>(dr->getDecl());
   if (const auto* inner = dyn_cast<ArraySubscriptExpr>(e)) return ownedArrayBase(*inner) != nullptr;
+  // STN-252: `*a` for a pointer a to an array whose length is in its type
+  // (`const int (*a)[8]`, C's form of `const int (&a)[8]`), named directly.
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)
+    if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+      return isa<VarDecl>(dr->getDecl()) && dr->getType()->isPointerType() &&
+             dr->getType()->getPointeeType()->isConstantArrayType();
   return false;
 }
 

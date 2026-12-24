@@ -813,7 +813,8 @@ non-const member function called through it (`p->m()`, `(*p).m()`) writes
 the object as an assignment `p->f = v` does: the loan model follows what p
 borrows (aliasing at the call, the loan's lifetime). Not allowed:
 `void*`, a pointer to a pointer, to a function, to a member, to an owned
-array or to a type that is neither a value type nor an object type.
+array (except as STN-252 allows) or to a type that is neither a value type
+nor an object type.
 Arithmetic, indexing and ordering stay rejected (STN-39), and so does
 `delete p` (STN-62); for a polymorphic T that is [expr.add]/6 (a Base* into
 an array of Derived).
@@ -6163,3 +6164,20 @@ STN-238 is the one form of a type that may be shared while it is written,
 through a std::shared_ptr; it is not a value type and has neither property
 here. No trust entry promises either property yet: a queue port (STN-207)
 keeps its own promise, which covers calls from one thread.
+
+STN-252  Pointers to arrays whose length is in the type  [allows]
+A pointer to an array whose length is a constant in its type and whose
+elements are value types (`const int (*a)[8]`, `int (*a)[4]`), C's form of
+`const int (&a)[8]`, shall be allowed as an observing pointer (STN-112): a
+parameter or a local that may be null, followed by STN-89 (a caller passes
+`&b` for an array b, which is not null; `0` may be null, and the function
+then requires non-null). `(*a)[k]`, with a named directly, is an element of
+an array of known length, as `b[k]` is for the array b itself (STN-75):
+read, written, or given as `&(*a)[k]`. Silver checks that k is inside it.
+The loan model follows what a borrows as for a reference to the array:
+the same array given twice to a function that changes one of them, or an
+element of it next to it, is rejected (`operands 'a' and 'a[*]' of the
+call ... may be the same object and one is changed`), and so is a pointer
+to an array that goes out of scope. Stepping the pointer to the next array
+(`a[1]`, `a + 1`) stays rejected (STN-39). A pointer to an array of
+unknown or variable length (`int (*a)[]`, `int (*a)[n]`) is not allowed.

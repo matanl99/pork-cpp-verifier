@@ -529,6 +529,11 @@ class TypeRules {
     if (c->isPointerType()) {
       QualType p = c->getPointeeType();
       if (opaqueClass(p) && p.isConstQualified() && !p.isVolatileQualified()) return true;  // STN-181
+      // A pointer to an array whose length is in its type, of value types
+      // (`const int (*a)[8]`): C's form of `const int (&a)[8]`.
+      if (const auto* arr = dyn_cast_or_null<ConstantArrayType>(ctx_.getAsArrayType(p));
+          arr != nullptr && !p.isVolatileQualified() && isValueType(arr->getElementType()))
+        return true;
       return !p->isFunctionType() && !p->isVoidType() && !whyNotObject(p);
     }
     const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
