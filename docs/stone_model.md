@@ -52,6 +52,21 @@ A single-field owner can move an empty value with
 previous state. Check for presence before reading a possibly empty
 destination or a moved-from object.
 
+### Instantiating an owner template
+
+Stone checks each concrete specialization separately. Using
+`Box<int>` may instantiate just its constructor and destructor, leaving
+other methods unavailable for inspection. Place an explicit instantiation
+definition such as `template class Box<int>;` after the class definition
+to make those bodies available. A declaration with `extern template`
+does not supply the bodies. A proof for `Box<int>` says nothing about
+`Box<long>`.
+
+The usual owner rules still apply. Stone also excludes static data
+members and default arguments in owner specializations because their
+initializers and expressions can be instantiated later. Silver retains
+its existing restriction on template owners.
+
 ### Replacing a value
 
 Suppose `p` is an owning `int*` field. The following method allocates

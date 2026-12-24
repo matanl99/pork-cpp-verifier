@@ -79,3 +79,16 @@ expect(presence, "sum sum_of_empty guarded_local move_empty_if assign_empty_if",
 moves = [line for line in presence.splitlines()
          if (": Owner::Owner: " in line or ": Owner::operator=: " in line) and "std::exchange" in line]
 assert len(moves) == 2 and all(": stone:" in line and "requires non-empty" not in line for line in moves), moves
+
+specializations = run(source="template_owner.cpp")
+expect(specializations, "guarded emptyMove assigned", "stone")
+expect(specializations, "moved", "not-stone: loans", "may be empty")
+expect(specializations, "partial", "not-stone", "missing method body")
+expect(specializations, "escaping", "not-stone", "untracked return")
+expect(specializations, "defaults", "not-stone", "default argument")
+expect(specializations, "statics", "not-stone", "static data member")
+if shutil.which("cbmc"):
+    silver = run("--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1",
+                 source="template_owner.cpp")
+    expect(silver, "Box<int>::read", "stone: not silver", "method-based ownership proof")
+    expect(silver, "guarded emptyMove assigned", "stone: not silver")

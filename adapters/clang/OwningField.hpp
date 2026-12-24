@@ -424,8 +424,21 @@ inline std::optional<std::string> ownerStructureProblem(const clang::FieldDecl& 
   if (f.isMutable()) return n + " is mutable";
   if (rd->isUnion()) return "its class is a union";
   if (f.getType().isVolatileQualified()) return n + " is volatile";
-  if (isa<ClassTemplateSpecializationDecl>(rd) || rd->isDependentContext() || rd->isLocalClass())
-    return "its class is a template specialization or a local class";
+  if (rd->isDependentContext() || rd->isLocalClass())
+    return "its class is dependent or local";
+  // A concrete specialization must expose the whole ownership protocol.
+  // Static initializers and default arguments can be instantiated later,
+  // outside the method bodies checked by the owner proof.
+  if (isa<ClassTemplateSpecializationDecl>(rd)) {
+    for (const Decl* d : rd->decls())
+      if (isa<VarDecl>(d)) return "owner specialization has a static data member";
+    for (const auto* field : rd->fields())
+      if (field->hasInClassInitializer() && !field->getInClassInitializer())
+        return "missing specialized member initializer";
+    for (const auto* method : rd->methods())
+      for (const auto* param : method->parameters())
+        if (param->hasDefaultArg()) return "owner specialization has a default argument";
+  }
   if (!rd->friends().empty()) return "its class has friends";
   if (const Expr* init = f.getInClassInitializer(); init != nullptr && !nullConstant(init, ctx))
     return n + " has a default member initializer other than nullptr";

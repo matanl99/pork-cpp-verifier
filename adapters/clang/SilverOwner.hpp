@@ -7,6 +7,8 @@ namespace pork {
 inline std::optional<std::string> silverOwnerProblem(const clang::FieldDecl& f) {
   using namespace clang;
   using namespace owning_detail;
+  if (isa<ClassTemplateSpecializationDecl>(f.getParent()))
+    return "its class is a template specialization";
   if (auto problem = ownerStructureProblem(f)) return problem;
   ASTContext& ctx = f.getASTContext();
   QualType pointee = f.getType().getCanonicalType()->getPointeeType();

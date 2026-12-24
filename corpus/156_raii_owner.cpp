@@ -311,26 +311,26 @@ class OutOfLine {
 // expect: not-stone: missing method body
 int OutOfLine::read() const { return p_->value; }
 
-// b: en mall.
+// All required method bodies are available for this specialization.
 template <typename T>
 class Template {
  public:
   // rules: STN-106
-  // expect: not-stone: its class is a template specialization or a local class
+  // expect: stone: assuming operator delete, operator new
   Template() : p_(new T{1}) {}
   // rules: STN-106
-  // expect: not-stone: its class is a template specialization or a local class
+  // expect: stone: assuming operator delete
   ~Template() { delete p_; }
   Template(Template&&) = delete;
   // rules: STN-106
-  // expect: not-stone: its class is a template specialization or a local class
+  // expect: stone: requires non-empty 'this->p_'
   int read() const { return p_->value; }
 
  private:
   T* p_;
 };
 // rules: STN-106
-// expect: not-stone: template specialization
+// expect: stone: assuming operator delete, operator new
 int use_template() {
   Template<Resource> t;
   return t.read();

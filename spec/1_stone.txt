@@ -460,10 +460,14 @@ succeeds. The remaining value type rules apply to C (STN-4).
      of objects borrowed by its initializer;
   b. f is private and non-mutable. Its default member initializer, if
      present, is null. C has no bases, virtual dispatch, friends, member
-     templates or nested classes. It is neither local nor a template
-     specialization. Non-deleted methods are user-provided and defined in
-     the class, except that an explicitly defaulted default constructor
-     may use a null member initializer.
+     templates or nested classes. It is neither local nor dependent.
+     Non-deleted methods are user-provided and defined in the class,
+     except that an explicitly defaulted default constructor may use a
+     null member initializer. For a class template specialization the
+     proof applies separately to the concrete class. All required method
+     bodies and in-class field initializers must be available in the
+     translation unit. Static data members and default arguments are
+     excluded for these specializations.
   c. Construction initializes f to null, a fresh scalar allocation or a
      transfer from the corresponding field of a move source. A transfer
      may use `std::exchange(o.f, nullptr)` or initialize f from `o.f` and
