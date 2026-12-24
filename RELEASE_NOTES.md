@@ -274,6 +274,10 @@ Changes since 0.15.0.
   `std::unique_ptr` argument, the reason gives the lambda's location and
   suggests checking the pointer there, besides the call in the generic
   function (STN-89).
+- **The reason for an owner of unknown origin says how far it reaches.**
+  One place that gives a container a raw pointer affects every function
+  using that owner type in the program; the reason now says so and keeps
+  the function and location where it happened (STN-186).
 
 ### Silver
 

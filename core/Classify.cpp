@@ -373,7 +373,8 @@ Reason rawOwnerProblem(const FactsMap& facts, const std::map<std::string, RawOri
     if (auto it = origins.find(t); it != origins.end()) {
       const FunctionFacts& o = facts.at(it->second.usr);
       return "a std::unique_ptr<" + t + "> or std::shared_ptr<" + t + "> it receives may own an object from '" + o.name + "' (" + o.file + ":" +
-             std::to_string(o.line) + "), not stone, which " + it->second.how + " (STN-186)";
+             std::to_string(o.line) + "), not stone, which " + it->second.how +
+             " (STN-186). Owner origins are tracked across the whole program by element type, including owners in fields";
     }
   return std::nullopt;
 }

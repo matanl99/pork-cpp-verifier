@@ -17,6 +17,9 @@ static int global = 3;
 // expect: not-stone: takes ownership of a raw pointer
 std::unique_ptr<int> make() { return std::unique_ptr<int>(&global); }
 // rules: STN-186
+// expect: not-stone: Owner origins are tracked across the whole program by element type, including owners in fields
+bool present(const std::unique_ptr<int>& p) { return p != nullptr; }
+// rules: STN-186
 // expect: not-stone: may own an object from 'raw::make'
 int read(const std::unique_ptr<int>& p) { return p ? *p : 0; }
 }  // namespace raw
