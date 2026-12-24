@@ -59,9 +59,9 @@ _start:
 """
 
 
-def produce(plan_path, work):
+def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
-    require(set(plan) <= {"sources", "defines", "specification"}, "unsupported build option")
+    require(set(plan) <= {"sources", "defines", "specification", "archives"}, "unsupported build option")
     root = plan_path.parent
     defines = plan.get("defines", [])
     require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
@@ -95,12 +95,34 @@ def produce(plan_path, work):
 
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
     objects = [compile_unit(s) for s in plan["sources"]]
+    archives = {}
+    for i, sources in enumerate(plan.get("archives", [])):
+        require(isinstance(sources, list) and sources, "empty archive")
+        members = [compile_unit(s) for s in sources]
+        name = f"lib{i}.a"
+        run(work, "llvm-ar", "rcsD", name, *members)
+        record(name)
+        receipt = name + ".receipt"
+        # Reproduce the export receipt, then analyze selected source bodies
+        # together with the application. An export list omits private code.
+        run(work, pork, "--jobs=1", "--color=never", "--no-warnings",
+            "--receipt-library=" + name, "--receipt-out=" + receipt,
+            *[units[m]["source"] for m in members], "--", *flags)
+        record(receipt)
+        archives[name] = members
     run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-c", "-",
         "-o", "start.o", data=START)
     record("start.o")
-    link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", "start.o", *objects]
+    link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", "start.o", *objects, *archives]
     trace = run(work, *link).decode().splitlines()
-    require(trace == ["start.o", *objects], "unexpected linker contribution")
+    require(trace[:1 + len(objects)] == ["start.o", *objects], "unexpected linker contribution")
+    possible = {f"{a}({m})": m for a, members in archives.items() for m in members}
+    selected = trace[1 + len(objects):]
+    require(all(line in possible for line in selected) and len(set(selected)) == len(selected),
+            "unknown archive contribution")
+    objects.extend(possible[line] for line in selected)
+    unused = sorted(set(units) - set(objects))
+    units = {obj: units[obj] for obj in objects}
     record("product")
     expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]]
     actual = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
@@ -109,13 +131,13 @@ def produce(plan_path, work):
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
     return dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
-                files=files, specification=specs, external=["start.o (_start, Linux exit)"])
+                files=files, archives=archives, unused=unused, specification=specs, external=["start.o (_start, Linux exit)"])
 
 
-def verify(directory):
+def verify(directory, pork):
     saved = json.loads((directory / "inventory.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
-        current = produce(Path(saved["plan"]), Path(tmp))
+        current = produce(Path(saved["plan"]), Path(tmp), pork)
     require(current == saved, "build inputs, commands or inventory changed")
     for name, value in current["files"].items():
         require(digest((directory / name).read_bytes()) == value, f"changed delivery file {name}")
@@ -126,14 +148,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--build", type=Path, help="build a new directory from this plan")
+    parser.add_argument("--pork", type=Path, default=Path("build/pork"),
+                        help="Pork binary for reproducing archive receipts")
     args = parser.parse_args()
+    pork = args.pork.resolve()
     directory = args.directory.resolve()
     if args.build:
         directory.mkdir()
-        result = produce(args.build.resolve(), directory)
+        result = produce(args.build.resolve(), directory, pork)
         (directory / "inventory.json").write_bytes(encode(result))
     else:
-        print(encode(verify(directory)).decode())
+        print(encode(verify(directory, pork)).decode())
 
 
 if __name__ == "__main__":

@@ -65,3 +65,17 @@ supplies the correspondence between symbols and USRs in each unit.
 The profile disables optimization passes, inlining and LTO. Unsupported
 flags, unaccounted sections or missing symbol mappings prevent a level.
 The profile does not import arbitrary prebuilt executables.
+
+## Static archives
+
+Add `"archives":[["get.cpp","unused.cpp"]]` to the build plan. Supply
+`--pork /path/to/pork` to the builder and verifier for archive receipts.
+Each nested list builds one deterministic archive in link order. Use the
+same build settings across the delivery. Keep all member sources available.
+
+Replay checks the archive bytes and regenerates the export receipt with
+the same tool. The linker trace selects the participating members.
+Unselected members are listed separately. Every selected member is
+analyzed again alongside the client, including internal functions.
+This preserves dependencies and proof details that an export receipt
+alone cannot supply. A receipt without reproducible sources is insufficient.

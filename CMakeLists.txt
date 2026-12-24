@@ -266,6 +266,7 @@ add_test(NAME corpus_silver
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
+add_test(NAME shield_archive COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_archive.py $<TARGET_FILE:pork>)
 add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_build.py)
 add_test(NAME language_promises
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_language_promises.py $<TARGET_FILE:pork>)
