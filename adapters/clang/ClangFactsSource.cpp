@@ -1076,7 +1076,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     FunctionFacts f;
     f.usr = usr;
     if (compareLocks && !hasAnnotation(*fd, "pork::trusted"))
-      inspectLocks(*fd, trust_, notes_.lockRegions);
+      inspectLocks(*fd, trust_, loans_, notes_.lockRegions);
     f.definitionHash = bodyHash;
     if (trust_.writingReceipt && fd->isExternallyVisible())
       if (auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(fd->getLocation()))))

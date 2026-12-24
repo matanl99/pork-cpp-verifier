@@ -82,6 +82,9 @@ struct LoanContext::Impl {
   std::optional<std::map<std::string, const FieldDecl*>> fieldsByUsr{};
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
+  // Only a separate comparison run supplies guard lifetimes. Keep its
+  // loan summaries isolated from production verdicts and receipts.
+  const std::map<const VarDecl*, const Stmt*>* regionGuards = nullptr;
   bool localOwners = false;
   bool threadFlow = false;
   std::map<const FunctionDecl*, OwnershipFacts> owners{};

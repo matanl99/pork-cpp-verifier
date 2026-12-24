@@ -48,3 +48,20 @@ for name in ('Waiter::direct', 'Waiter::indirect'):
 rows = compare('corpus/824_self_locking_cross_tu/account.cpp', 'corpus/824_self_locking_cross_tu/ledger.cpp')
 for name in ('Account::settle', 'Ledger::audit'):
     assert 'nested acquisition' in rows[name], (name, rows)
+
+rows = compare('tests/lock_regions/review.cpp')
+for name in 'read safe get finalCall span view outside lateGuard via after callback'.split():
+    assert rows['Counter::' + name].startswith('yes '), (name, rows['Counter::' + name])
+for name, reason in {
+    'unlocked': 'private helper',
+    'foreign': 'private helper',
+    'cleanup': 'thread operation',
+    'temporary': 'thread operation',
+    'twoSteps': 'thread operation',
+    'indirect': 'thread operation',
+    'call': 'indirect call',
+    'leak': 'potential output loan',
+    'leak2': 'potential output loan',
+}.items():
+    row = rows['Counter::' + name]
+    assert row.startswith('no ') and reason in row, (name, row)

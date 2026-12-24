@@ -1657,8 +1657,13 @@ void LoanChecker::owningInit(const FieldDecl& f, const Expr* init, State& s) {
 bool LoanChecker::selfLockPart(const Stmt* st) {
   if (selfLock_.empty()) {
     selfLock_.insert(nullptr);  // computed
-    if (const VarDecl* g = localcheck::selfLockGuardOf(fd_)) {
-      std::vector<const Stmt*> todo{cast<CompoundStmt>(fd_.getBody())->body_front()};
+    std::vector<const Stmt*> todo;
+    if (ctx_.regionGuards)
+      for (const auto& [guard, stmt] : *ctx_.regionGuards)
+        if (guard->getDeclContext() == &fd_) todo.push_back(stmt);
+    if (todo.empty() && localcheck::selfLockGuardOf(fd_))
+      todo.push_back(cast<CompoundStmt>(fd_.getBody())->body_front());
+    if (!todo.empty()) {
       while (!todo.empty()) {
         const Stmt* t = todo.back();
         todo.pop_back();
@@ -1669,7 +1674,6 @@ bool LoanChecker::selfLockPart(const Stmt* st) {
             if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && vd->getInit() != nullptr)
               todo.push_back(vd->getInit());
       }
-      (void)g;
     }
   }
   return st != nullptr && selfLock_.contains(st);
@@ -1711,6 +1715,18 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
 // `last`: satsen före (för fält som inte används efter den), eller nullptr.
 void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                   const State& s) {
+  // The protected state stops being available at guard destruction.
+  // leaveTry calls this same check for loans live in a handler.
+  if (ctx_.regionGuards && ctx_.regionGuards->contains(&vd)) {
+    auto fromReceiver = [&](int id) { return loans_[id].place.root.kind == Root::self; };
+    for (const auto& [id, target] : s.heldOutside)
+      if (fromReceiver(id)) fail(nullptr, "receiver loan stored outside the lock");
+    for (const auto* v : live)
+      if (const auto it = s.find(v); it != s.end())
+        for (int id : it->second)
+          if (fromReceiver(id) && !deadSlot(v, id, last, s, live))
+            fail(nullptr, name(v) + " borrows from the receiver after unlocking");
+  }
   Place dead{rootOf(&vd, Root::object), {}};
   // Temporärer som vd förlänger livstiden för dör med vd (en referens
   // bunden till en temporär, range-for:s __range).
