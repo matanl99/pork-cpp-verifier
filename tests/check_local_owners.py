@@ -132,3 +132,5 @@ check("chains.cpp", {"many": bad_region})
 check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",
                      "lost_tail": bad_region, "duplicate": bad_region, "alias": bad_region, "late": bad_region},
       "--local-owners")
+check("drain.cpp", {"repeated_clear": "stone", "interrupted": bad_region, "expired_link": bad_region},
+      "--local-owners")

@@ -77,6 +77,7 @@ struct Chain {
   const FieldDecl* next = nullptr;
   const CXXRecordDecl* node = nullptr;
   const CXXMethodDecl* pop = nullptr;
+  const CXXMethodDecl* clear = nullptr;
 
   bool layout(const CXXRecordDecl& rd) {
     for (const auto* f : rd.fields()) {
@@ -126,10 +127,16 @@ struct Chain {
   bool method(const CXXMethodDecl* m, const CompoundStmt* body, Calls& calls) const {
     if (body->size() != 1) return false;
     const auto* s = body->body_front();
-    if (isa<CXXDestructorDecl>(m)) {
+    if (isa<CXXDestructorDecl>(m) && selfCall(s, clear, calls)) return true;
+    if (isa<CXXDestructorDecl>(m) || m == clear) {
+      // Each iteration reestablishes the closed region with one fewer
+      // node. The false edge leaves exactly the empty region.
       const auto* w = dyn_cast<WhileStmt>(s);
-      return w && !w->getConditionVariable() && field(w->getCond(), head) &&
-             selfCall(w->getBody(), pop, calls);
+      if (!w || w->getConditionVariable() || !field(w->getCond(), head)) return false;
+      if (selfCall(w->getBody(), pop, calls)) return true;
+      const auto* block = dyn_cast<CompoundStmt>(w->getBody());
+      return block && ((block->size() == 1 && selfCall(block->body_front(), pop, calls)) ||
+                       detach(block, calls));
     }
     if (m == pop) return detach(guarded(s, head), calls);
     return m->getNumParams() == 1 && m->getASTContext().hasSameType(m->getParamDecl(0)->getType(),
@@ -144,8 +151,12 @@ bool region(const CXXRecordDecl& rd, const CXXMethodDecl* current, Calls& calls)
   Chain shape;
   if (!shape.layout(rd)) return false;
   for (const auto* m : rd.methods())
-    if (!m->isDeleted() && !isa<CXXConstructorDecl, CXXDestructorDecl>(m) && !m->getNumParams())
-      shape.pop = m;
+    if (!m->isDeleted() && !isa<CXXConstructorDecl, CXXDestructorDecl>(m) && !m->getNumParams()) {
+      const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
+      if (!body || body->size() != 1) return false;
+      if (isa<WhileStmt>(body->body_front())) shape.clear = m;
+      else shape.pop = m;
+    }
   bool init = false, finish = false, copy = false, assign = false;
   for (const auto* m : rd.methods()) {
     const auto* ctor = dyn_cast<CXXConstructorDecl>(m);

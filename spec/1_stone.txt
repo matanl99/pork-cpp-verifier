@@ -5617,3 +5617,9 @@ detached head. The destructor repeats removal while the root is present.
 A client has one automatic object and only direct calls with literal
 arguments. Every member must satisfy the grammar. No node pointer or
 loan crosses a boundary. Allocation and call dependencies still apply.
+
+Iterative cleanup [test: local_owners]
+The destructor or a cleanup method called by it may loop while the
+root is present. The entire body must remove one head, either inline or
+through the verified pop operation. No early exit is admitted. Cleanup
+of an empty chain is the identity.
