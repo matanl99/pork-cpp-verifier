@@ -41,7 +41,10 @@ exec "$REAL_CBMC" "$@"
 """)
     shim.chmod(0o755)
     env = dict(os.environ, PATH=str(d)+os.pathsep+os.environ["PATH"], REAL_CBMC=cbmc)
-    cmd = [sys.argv[1], "--silver", "--silver-eva=false", "--silver-hunt=0", "--silver-jobs=3",
+    # Exercise the hint for one timed-out proof. Auto retries and bound
+    # searches would repeat the artificial delay for every function.
+    cmd = [sys.argv[1], "--silver", "--silver-auto=false", "--silver-eva=false", "--silver-hunt=0",
+           "--silver-jobs=3",
            "--silver-timeout=1", "--silver-cache="+str(d/"cache"), src, "--", "-std=c++23"]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=True)
     print(p.stdout, p.stderr, flush=True)
