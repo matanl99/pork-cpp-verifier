@@ -1086,6 +1086,10 @@ const reference) whose type runs one, and memberwise assignment of a class
 with such a std member.
 
 SLV-75  Owning pointer fields
+For an STN-106 array field the model uses bounded storage with presence
+and size, as for an array held by unique_ptr. The length field agrees
+with the allocation count. The check requires presence and an index
+strictly below the length. The scalar form follows.
 An owning field `T* f` (STN-106) shall be translated like a
 `std::unique_ptr<T>`, as `{_Bool has; T v;}`: `new T(...)` and `new T{...}`
 as a non-empty value constructed from the initializer (the allocation is

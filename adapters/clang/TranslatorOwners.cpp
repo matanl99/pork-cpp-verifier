@@ -339,6 +339,18 @@ const FieldDecl* Translator::owningField(const Expr* e) {
 
 Text Translator::ownedStruct(const FieldDecl& f) {
   QualType t = f.getType()->getPointeeType().getUnqualifiedType();
+  if (arrayLength(f)) {
+    TRY(elem, cType(t));
+    std::string name = "struct oa_" + hash8(usrOf(f));
+    if (types_.insert(name).second) {
+      out_.bounded = true;
+      otherBound_ = true;
+      out_.assumptions.insert("owning array size <= " + std::to_string(options_.vectorBound));
+      out_.decls.emplace_back(name, name + " { _Bool has; unsigned long size; " + elem +
+                                    " data[" + arrayCap() + "]; };\n");
+    }
+    return name;
+  }
   if (t->isArrayType()) return fail("owning field '" + f.getNameAsString() + "' to an array");
   if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
       rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic())
@@ -385,6 +397,11 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
   }
   const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
   if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
+  if (n->isArray() && arrayLength(f)) {
+    TRY(count, expr(*n->getArraySize()));
+    return "({ unsigned long pork_len = " + count + "; PORK_LIMIT(pork_len <= " + bound() +
+           ", " + quoted(vectorGrowMessage("owning array")) + "); (" + ct + "){1, pork_len, {0}}; })";
+  }
   if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
   const Expr* init = n->getInitializer();
   if (init == nullptr) return fail("new-expression without an initializer (not translated yet)");

@@ -125,3 +125,5 @@ check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone
 check("metadata.cpp", {"moved": "stone", "assigned": "stone",
                        "forgotten": "not-stone: 'a' is used after std::move(a) (move does not transfer field 'size_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
+check("array_move.cpp", {"array_move": "stone", "after_move": "not-stone: loans: passes 'a.data_'"},
+      "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))

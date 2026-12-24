@@ -836,6 +836,7 @@ Reason Checker::expr(const Expr* e) {
     if (const FunctionDecl* d = n->getOperatorDelete())
       if (auto r = recordCallee(*d)) return r;
     // Empty braces on a scalar array have no user expressions to visit.
+    if (n->isArray() && types_.owning().sanctioned(n)) return {};
     if (n->isArray() && ownership_ && ownership_->checked(n)) {
       if (n->getAllocatedType()->isArithmeticType()) return {};
       // Check both dependencies at acquisition. A failed constructor

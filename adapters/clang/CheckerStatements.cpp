@@ -1362,6 +1362,8 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
 // ett element i en ägd array (m[i][j]). Konverteringen till pekare godtas
 // bara här, som en del av indexeringen.
 const Expr* Checker::ownedArrayBase(const ArraySubscriptExpr& subscript) const {
+  if (const auto* m = dyn_cast<MemberExpr>(subscript.getBase()->IgnoreParenImpCasts()))
+    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f && arrayLength(*f)) return m;
   const auto* cast = dyn_cast<ImplicitCastExpr>(stripNoOp(subscript.getBase()));
   if (cast == nullptr || cast->getCastKind() != CK_ArrayToPointerDecay) return nullptr;
   const Expr* array = stripNoOp(cast->getSubExpr());

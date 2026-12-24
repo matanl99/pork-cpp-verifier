@@ -359,7 +359,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {  // SLV-75: delete f (T utan egen destruktor)
     const FieldDecl* f = owningField(d->getArgument());
-    if (f == nullptr || d->isArrayForm()) return fail("delete-expression");
+    if (f == nullptr || d->isArrayForm() != (arrayLength(*f) != nullptr)) return fail("delete-expression");
     TRY(x, expr(d->getArgument()));
     TRY(destroy, ownedDestruction(f->getType()->getPointeeType().getUnqualifiedType(), x));  // SLV-77
     return "(" + (destroy.empty() ? "" : destroy + ", ") + x + ".has = 0, (void)0)";
@@ -404,7 +404,19 @@ Text Translator::unmarkedExpr(const Expr* e) {
   if (const auto* c = dyn_cast<CharacterLiteral>(e)) return std::to_string(c->getValue());
   if (const auto* d = dyn_cast<DeclRefExpr>(e)) return declRef(*d);
   if (const auto* m = dyn_cast<MemberExpr>(e)) return member(*m);
-  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) return subscript(*a);
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+    if (const auto* f = owningField(a->getBase()); f && arrayLength(*f)) {
+      TRY(o, expr(a->getBase()->IgnoreParenImpCasts()));
+      TRY(index, expr(a->getIdx()));
+      const std::string ix = "pork_index" + std::to_string(++loops_);
+      const std::string storage = "(" + o + ")";
+      return "(*({ unsigned long " + ix + " = " + index + "; " +
+             check(storage + ".has && " + ix + " < " + storage + ".size && " + ix + " < " + arrayCap(),
+                   "owning array index must be below its length") +
+             "; &" + storage + ".data[" + ix + " < " + arrayCap() + " ? " + ix + " : 0]; }))";
+    }
+    return subscript(*a);
+  }
   if (const auto* u = dyn_cast<UnaryOperator>(e)) return unary(*u);
   if (const auto* b = dyn_cast<BinaryOperator>(e)) {
     if (auto t = arrayIterBinary(*b)) return *t;  // SLV-134

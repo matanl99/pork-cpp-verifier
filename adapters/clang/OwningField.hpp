@@ -506,6 +506,8 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
 }
 
 // Minne per instans (LocalCheck/LoanCheck skapas per funktion).
+// A successful proof ties the allocation site to its length field.
+const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses* = nullptr);
 bool resetField(const clang::FieldDecl&, OwningUses&);
 bool resetFunction(const clang::FunctionDecl&, std::optional<std::string>&);
 
@@ -514,6 +516,7 @@ class OwningFields {
   bool allowReset = false;
   std::optional<std::string> problem(const clang::FieldDecl& f) {
     if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
+    if (arrayLength(f, &uses_)) return memo_[&f] = std::nullopt;
     if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
     return memo_[&f] = ownedFieldProblem(f, uses_);
   }

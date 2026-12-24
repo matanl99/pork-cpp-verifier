@@ -440,6 +440,15 @@ argument is not a value type). Emptiness is as for any std::unique_ptr
 (STN-89).
 
 STN-106  RAII: an owning pointer field
+A second form is a closed class with one private arithmetic array owner
+and one private size_t length. The constructor initializes both from the
+same parameter, using ordinary new T[n]{}. Copying is deleted. A move
+constructor exchanges the pointer with nullptr and the length with zero.
+Move assignment guards against self assignment and deletes the old array
+before making those same exchanges.
+The destructor performs delete[] on the original field. An accessor
+returns data[i] through this, optionally preceded by PORK_PRE(i < n).
+Index bounds are a Silver obligation (SLV-75). The scalar form follows.
 A field `T* f` (or `const T* f`) of a class C shall be an owning field, and
 C a value type with it (STN-4), when C acquires the object in its
 constructors, releases it in its destructor and does everything else with it

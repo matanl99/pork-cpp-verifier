@@ -2832,6 +2832,12 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
         continue;
       }
       if (owning_.owning(f)) {
+        if (const auto* length = arrayLength(*f)) {
+          std::string n = path + "." + length->getNameAsString();
+          out += "  __CPROVER_assume(" + n + " <= " + inputBound() + " && " + field +
+                 ".size == " + n + " && (" + field + ".has || !" + n + "));\n";
+          continue;
+        }
         std::string inner = assumeValid(f->getType()->getPointeeType(), field + ".v");
         if (!inner.empty()) out += "  if (" + field + ".has) {\n" + inner + "  }\n";
         continue;

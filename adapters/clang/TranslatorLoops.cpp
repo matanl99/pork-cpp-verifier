@@ -1441,6 +1441,10 @@ bool stdArrayRecord(const CXXRecordDecl* rd) {
 // bit-fields), elements of arrays and std::arrays, a call of such a method
 // on *this.
 bool placeOf(const Expr* e, int depth) {
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e))
+    if (const auto* m = dyn_cast<MemberExpr>(a->getBase()->IgnoreParenImpCasts()))
+      if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f && arrayLength(*f))
+        return isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
   for (;;) {
     if (const auto* p = dyn_cast<ParenExpr>(e)) e = p->getSubExpr();
     else if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_NoOp)

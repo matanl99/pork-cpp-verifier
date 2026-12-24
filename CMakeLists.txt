@@ -94,6 +94,7 @@ add_library(pork_clang STATIC
   adapters/clang/CheckerExpressions.cpp
   adapters/clang/LocalOwner.cpp
   adapters/clang/ResetOwner.cpp
+  adapters/clang/ArrayOwner.cpp
   adapters/clang/CheckerCalls.cpp
   adapters/clang/CheckerSharing.cpp
   adapters/clang/CheckerIterators.cpp
@@ -261,6 +262,8 @@ add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
 # STN-244: check local ownership with and without the option.
+add_test(NAME local_owner_array_field
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_field.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_prefix
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_prefix.py ${CMAKE_CXX_COMPILER})
 add_test(NAME local_owner_paths

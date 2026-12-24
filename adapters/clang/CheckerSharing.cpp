@@ -466,7 +466,8 @@ Reason Checker::constPointerField(const MemberExpr& m) {
   if (f == nullptr || f->getType().isConstQualified() || !t.isConstQualified() || !t->isPointerType()) return std::nullopt;
   QualType pointee = t->getPointeeType();
   if (pointee.isConstQualified() || pointee->isVoidType() || pointee->isFunctionType()) return std::nullopt;
-  if (readOnlyPointerUse(&m)) return std::nullopt;
+  // A const array accessor has already been restricted to a value read.
+  if (arrayLength(*f) || readOnlyPointerUse(&m)) return std::nullopt;
   return "write access through pointer field '" + f->getNameAsString() + "' of a const object (its const is " +
          "shallow; only reads are allowed)";
 }
