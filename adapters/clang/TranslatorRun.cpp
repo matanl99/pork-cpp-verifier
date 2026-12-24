@@ -771,6 +771,9 @@ std::expected<CFunction, std::string> Translator::run() {
     TRY(inits, ctorInits(*ctor));
     rest += inits;
   }
+  // SLV-150: the statements the translation adds before the body (a
+  // followed capacity, the initializers) are on the function's line.
+  rest = linesAt(rest, lineOf(fd_.getLocation()));
   scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
   // SLV-74: the function destroys its parameters by value (calleeDestroys),
   // after its locals.
@@ -788,11 +791,12 @@ std::expected<CFunction, std::string> Translator::run() {
   rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
   scopes_.pop_back();
   if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
-    rest += lineOf(bodyEnd) + postCheck_ + "\n";  // slutet av en void-funktion
+    rest += linesAt(postCheck_, lineOf(bodyEnd)) + "\n";  // slutet av en void-funktion
   // SLV-158: whether each std::stop_token parameter has shown a stop.
   for (const ParmVarDecl* p : fd_.parameters())
     if (stopState(*p)) old = "_Bool " + varName(*p) + "__stopped = 0;\n" + old;
-  rest = old + rest;
+  // The saved values (PORK_OLD, PORK_UNCHANGED) too.
+  rest = linesAt(old, lineOf(fd_.getLocation())) + rest;
   postCheck_.clear();
   for (const std::string& m : issuedMarks_) {
     std::size_t n = 0;
@@ -823,7 +827,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (assume) text += gated;
     // SLV-133: a precondition that Silver tries for a tip.
     if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
-    for (const auto& [name, decl] : shadows_) text += decl;
+    for (const auto& [name, decl] : shadows_) text += linesAt(decl, where);
     return text + rest + "}\n";
   };
   out_.prototype = ret + " " + out_.name + "(" + params + ");\n";

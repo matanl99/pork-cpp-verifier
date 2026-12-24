@@ -919,10 +919,10 @@ Text Translator::stmt(const Stmt* s) {
         return fail("return of a local whose destruction runs a user-provided destructor (not translated yet)");
     }
     std::string d = destroyFrom(0);
-    if (r->getRetValue() == nullptr) return "{\n" + d + at + postCheck_ + "\nreturn;\n}\n";
+    if (r->getRetValue() == nullptr) return "{\n" + d + linesAt(postCheck_, at) + "\nreturn;\n}\n";
     TRY(rt, returnCType());
     TRY(x, returnValue(r->getRetValue()));
-    return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + at + postCheck_ + "\nreturn pork_result;\n}\n";
+    return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
   }
   if (const auto* r = dyn_cast<ReturnStmt>(s)) {
     if (postCheck_.empty()) {
@@ -930,10 +930,10 @@ Text Translator::stmt(const Stmt* s) {
       TRY(x, returnValue(r->getRetValue()));
       return at + "return " + x + ";\n";
     }
-    if (r->getRetValue() == nullptr) return "{\n" + at + postCheck_ + "\nreturn;\n}\n";
+    if (r->getRetValue() == nullptr) return "{\n" + linesAt(postCheck_, at) + "\nreturn;\n}\n";
     TRY(rt, returnCType());
     TRY(x, returnValue(r->getRetValue()));
-    return "{\n" + at + rt + " pork_result = " + x + ";\n" + at + postCheck_ + "\nreturn pork_result;\n}\n";
+    return "{\n" + at + rt + " pork_result = " + x + ";\n" + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
   }
   if (const auto* d = dyn_cast<DeclStmt>(s)) {
     std::string out;

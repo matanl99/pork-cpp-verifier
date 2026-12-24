@@ -12,6 +12,8 @@ EXPECTED = {
                 "overflow (lines 25, 26)",
     "same": "  unchecked: unknown",
     "divide": None,
+    "nine": "  unchecked beyond the model: pointer (line 44), index (line 44)",
+    "kept": "  unchecked beyond the model: pointer (line 48), index (line 48), assertion (line 48)",
 }
 
 

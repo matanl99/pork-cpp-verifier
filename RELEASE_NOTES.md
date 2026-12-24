@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- The `unchecked:` line no longer names lines past the end of the file. A
+  function with a `std::vector&` parameter that grows had checks of the
+  translation's own first statements on lines of the C program
+  (`pointer (lines 20, 23, 26)` in a file of 22 lines); they are on the
+  function's line.
+
 - `std::min`, `std::max` and `std::clamp` have Silver contracts for every
   standard integer type. Before, a call with `unsigned`, `short`, a
   character type or `long long` arguments gave `no contract for 'std::min'`

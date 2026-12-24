@@ -36,3 +36,13 @@ Pair* same(Pair& p) { return &p; }
 
 // A finding is an answer: nothing is left unchecked.
 int divide(int a, int b) { return a / b; }
+
+// A vector whose capacity is followed has statements of the translation at
+// the start of the function: their checks are on the function's line, not
+// on a line past the end of the file.
+#include <vector>
+void nine(std::vector<int>& v) { v.push_back(1); v.push_back(2); v.push_back(3); v.push_back(4); v.push_back(5); v.push_back(6); v.push_back(7); v.push_back(8); v.push_back(9); }
+
+// Saved values and several checks at the end are statements of the
+// translation too: each is on a line of the source.
+void kept(std::vector<int>& v, int& q, int& r) { PORK_UNCHANGED(q); PORK_UNCHANGED(r); PORK_POST(void, v.size() > PORK_OLD(v.size())); v.push_back(1); v.push_back(2); v.push_back(3); v.push_back(4); v.push_back(5); v.push_back(6); v.push_back(7); v.push_back(8); v.push_back(9); }

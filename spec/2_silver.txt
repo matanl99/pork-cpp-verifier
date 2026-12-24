@@ -2562,7 +2562,12 @@ checks, the line is `unchecked: unknown`. A function with a finding
 (`error`, `contradiction`) or one that relies on a callee (`callee`) has
 no line, nor one not proved in this run by choice (SLV-100). The line is
 indented, so a script that reads the verdict lines does not take it for a
-verdict.
+verdict. A line of the list is a line of the source, never a line of the
+C program: a check of a statement the translation adds at the start of
+the function (the capacity of a vector parameter, SLV-179; a value saved
+for PORK_OLD or PORK_UNCHANGED; an initializer) is on the function's
+line, and each of several checks at a return is on the line of that
+return.
 
 SLV-144  Room for more objects in the proof
 cbmc splits a pointer into an object number and an offset, and by default

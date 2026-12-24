@@ -76,6 +76,10 @@ std::unexpected<std::string> fail(std::string why);
 std::string hash8(const std::string& s);
 std::string ident(const std::string& s);
 std::string quoted(const std::string& s);
+// `text` with the line marker `at` before each statement line that has none:
+// a check the prover makes of a statement the translation adds is then on
+// a line of the source, not on the running line of the C program.
+std::string linesAt(const std::string& text, const std::string& at);
 const CXXMethodDecl* invariantOf(QualType t);
 bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd);
 std::string interfaceContractName(const CXXMethodDecl& md);

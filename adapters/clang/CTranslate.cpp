@@ -88,6 +88,23 @@ std::string quoted(const std::string& s) {
   return out + "\"";
 }
 
+std::string linesAt(const std::string& text, const std::string& at) {
+  if (at.empty()) return text;
+  std::string out;
+  bool marked = false;  // the line before is a marker
+  for (std::size_t from = 0; from < text.size();) {
+    std::size_t end = text.find('\n', from);
+    const bool last = end == std::string::npos;
+    std::string_view line(text.data() + from, (last ? text.size() : end) - from);
+    if (!line.empty() && !line.starts_with("#") && !marked) out += at;
+    out.append(line);
+    if (!last) out += '\n';
+    marked = line.starts_with("#line ");
+    from = last ? text.size() : end + 1;
+  }
+  return out;
+}
+
 // PORK_INVARIANT för en typ (värde eller referens), om den har en.
 const CXXMethodDecl* invariantOf(QualType t) {
   const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
