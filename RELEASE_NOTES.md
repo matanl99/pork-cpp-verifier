@@ -154,6 +154,11 @@ Changes since 0.15.0.
   the same file, line and diagnostic, so the verdicts are those of the
   ordinary chain. Off by default and not part of `--silver-auto`. See
   [Experimental Silver prepass](docs/reference.md#experimental-silver-prepass).
+- **More sample values in `--silver-prepass=samples`.** `float` and
+  `double` inputs are tried with small integers, both zeros, tenths, the
+  finite extremes, subnormal numbers, and the numeric literals of the
+  program with their nearest neighbours. The selection is limited and
+  can miss a case, which the ordinary chain then decides.
 
 ### Receipts for libraries
 

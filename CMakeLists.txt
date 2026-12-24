@@ -709,3 +709,7 @@ add_test(NAME late_annotations
 add_test(NAME pork_diamond
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_diamond.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_diamond PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+
+add_test(NAME silver_prepass
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepass.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_prepass PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)

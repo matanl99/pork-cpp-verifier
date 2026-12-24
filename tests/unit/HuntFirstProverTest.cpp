@@ -20,7 +20,9 @@ class Fake : public pork::IProver {
   ProofResult answer;
   std::string config, note;
   std::atomic<int> calls = 0;
-  ProofResult prove(const std::string&) override {
+  std::string last;
+  ProofResult prove(const std::string& program) override {
+    last = program;
     ++calls;
     return answer;
   }
@@ -151,4 +153,17 @@ TEST(Prepass, SkipWitnessesAndOtherDomains) {
   EXPECT_EQ(p.forwarded.load(), 1u);
   EXPECT_EQ(rest.calls, 2);
 }
+}
+
+TEST(Prepass, SamplesKeepPrecisionAndTheOriginalBody) {
+  Fake probe(kProved), rest(kProved);
+  pork::Prepass p("samples", &probe, rest);
+  auto program = "double f__entry(double x) { return x - 0.25; }\n" + floating;
+  p.prove(program);
+  EXPECT_EQ(rest.last, program);
+  EXPECT_TRUE(probe.last.contains("return x - 0.25;"));
+  EXPECT_TRUE(probe.last.contains("pork_a0 == 0x1p-2"));
+  EXPECT_TRUE(probe.last.contains("pork_a0 == 0x1.0000000000001p-2"));
+  EXPECT_TRUE(probe.last.contains("pork_a0 == 0x1.999999999999ap-4"));
+  EXPECT_TRUE(probe.last.contains("pork_a0 == 0x0p+0"));
 }

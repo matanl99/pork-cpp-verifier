@@ -1077,3 +1077,9 @@ Counts are for proof program executions, including retries, not functions.
 Confirmed, proved and forwarded are disjoint. Probes counts extra queries.
 Reachability, small witnesses and cache hits are separate. Each enabled
 mode has a separate cache identity. A successful sample cannot prove safety.
+
+Samples uses equalities in the original type, including both zeros,
+small integers, tenths, the smallest subnormals, finite extremes and
+neighbours of numeric literals in the entry. The solver chooses among
+them subject to the original preconditions. A bounded list can miss a
+value. There is no arithmetic rounding pass.
