@@ -6461,8 +6461,10 @@ without effect):
 - the field is private and not mutable, and the class (and every class
   nested in it) has no friends;
 - only the bodies of member functions marked PORK_TRUSTED name it (by a
-  member access or a pointer to the member, `&C::f`): not a default
-  argument (the caller evaluates it), not the initializer of a static
+  member access or a pointer to the member, `&C::f`): nothing else in
+  their declarations (a default argument, which the caller evaluates, a
+  template parameter's default, a type such as `decltype(&C::f)`), not
+  the initializer of a static
   member or another field, and not from a lambda
   or a local class inside them (a nested class's member counts as a
   member);

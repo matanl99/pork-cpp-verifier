@@ -61,7 +61,11 @@ inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, 
   // local class inside a trusted one.
   struct Uses : DynamicRecursiveASTVisitor {
     const FieldDecl* field = nullptr;
+    const Stmt* skip = nullptr;  // a body searched on its own
     unsigned nested = 0;
+    bool TraverseStmt(Stmt* st) override {
+      return st != nullptr && st == skip ? true : DynamicRecursiveASTVisitor::TraverseStmt(st);
+    }
     bool found = false, inNested = false;
     bool TraverseLambdaExpr(LambdaExpr* l) override {
       ++nested;
@@ -139,6 +143,20 @@ inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, 
             if (p->hasDefaultArg() && !p->hasUnparsedDefaultArg() && !p->hasUninstantiatedDefaultArg() &&
                 namesIn(p->getDefaultArg()))
               return "a default argument of " + name(*fd) + " names it";
+      // The rest of the declaration outside the body: the template's
+      // parameters and their defaults, the types (`decltype(&C::f)`), a
+      // trailing requires clause, also on an out-of-line definition.
+      for (const FunctionDecl* x : {fd, def}) {
+        if (x == nullptr) continue;
+        Uses u;
+        u.field = &f;
+        u.skip = def != nullptr ? def->getBody() : nullptr;
+        const Decl* whole = x->getDescribedFunctionTemplate() != nullptr
+                                ? static_cast<const Decl*>(x->getDescribedFunctionTemplate())
+                                : x;
+        u.TraverseDecl(const_cast<Decl*>(whole));
+        if (u.found) return "the declaration of " + name(*fd) + " names it outside its body";
+      }
       if (def == nullptr) continue;
       Uses u = names(def);
       if (!u.found) continue;

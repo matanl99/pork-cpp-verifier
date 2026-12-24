@@ -123,6 +123,43 @@ class Defaulted {
 // expect: not-stone: parameter 'd' has type Defaulted & (field 'handle_' of Defaulted is marked PORK_TRUSTED, but a default argument of 'Defaulted::visit' names it (STN-257))
 int use_defaulted(Defaulted& d) { return d.send(1); }
 
+// Outside the body of a function: a template argument's default and a
+// type, also for a trusted function.
+class Templated {
+  PORK_TRUSTED void* handle_ = nullptr;
+
+ public:
+  PORK_TRUSTED Templated();
+  PORK_TRUSTED ~Templated();
+  Templated(const Templated&) = delete;
+  Templated& operator=(const Templated&) = delete;
+  PORK_TRUSTED int send(int v);
+  template <auto P = &Templated::handle_>
+  PORK_TRUSTED static constexpr auto get() {
+    return P;
+  }
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 't' has type Templated & (field 'handle_' of Templated is marked PORK_TRUSTED, but the declaration of 'Templated::get' names it outside its body (STN-257))
+int use_templated(Templated& t) { return t.send(1); }
+
+class Typed {
+  PORK_TRUSTED void* handle_ = nullptr;
+
+ public:
+  PORK_TRUSTED Typed();
+  PORK_TRUSTED ~Typed();
+  Typed(const Typed&) = delete;
+  Typed& operator=(const Typed&) = delete;
+  PORK_TRUSTED int send(int v);
+  PORK_TRUSTED static decltype(&Typed::handle_) get();
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 't' has type Typed & (field 'handle_' of Typed is marked PORK_TRUSTED, but the declaration of 'Typed::get' names it outside its body (STN-257))
+int use_typed(Typed& t) { return t.send(1); }
+
 class Lambda {
  public:
   PORK_TRUSTED Lambda();
