@@ -2650,6 +2650,11 @@ std::string_view name; }`);
 for other arguments (given to an element's constructor, as in `emplace_back`)
 it is built only of std types. Otherwise such a call may write through them.
 
+A call of std::basic_string::append_range or assign_range with a std::span
+of characters copies the characters. It stores no loan of the string in
+the source span, even when the span is passed by non-const reference.
+The checks for overlap and for loans into the changed string still apply.
+
 STN-193  Changing an object that only holds views  [allows]
 A loan of what a reference parameter or `*this` holds in its loan fields
 (a view taken from a std::span or std::string_view member, also through a

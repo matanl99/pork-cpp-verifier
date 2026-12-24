@@ -114,3 +114,48 @@ void fixed_prefix() {
   dst.append_range(std::span(src).first<2>());
   assert(dst.size() == 2 && dst.front() == 4 && dst.back() == 5);
 }
+
+// rules: STN-93, SLV-183
+// expect: silver: type std::span
+// loans: ok
+void repeat_append() {
+  std::array<char, 2> a{'x', 'y'};
+  std::span<const char> part(a);
+  std::string t;
+  t.append_range(part);
+  t.append_range(part);
+  assert(t == "xyxy");
+}
+
+// rules: STN-93, SLV-183
+// expect: silver: type std::span
+// loans: ok
+void append_after_assign() {
+  std::array<char, 2> a{'x', 'y'};
+  std::span<char> part(a);
+  std::string t = "abc";
+  t.assign_range(part);
+  t.append_range(part);
+  assert(t == "xyxy");
+}
+
+// rules: STN-93, STN-137
+// expect: not-stone: may be the same object and one is changed
+// loans: rejected: may be the same object and one is changed
+void overlapping_string() {
+  std::string t = "abc";
+  std::span<const char> part(t);
+  t.append_range(part);
+}
+
+// rules: STN-93
+// expect: not-stone: changes 't' while 'old' borrows 't[*]' and is used later
+// loans: rejected: changes
+char invalidated_span() {
+  std::string t = "abc";
+  std::span<const char> old(t);
+  std::array<char, 2> a{'x', 'y'};
+  std::span<const char> part(a);
+  t.assign_range(part);
+  return old[0];
+}

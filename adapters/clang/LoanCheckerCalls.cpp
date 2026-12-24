@@ -1103,6 +1103,18 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       continue;
     }
     if (!types_.loanBearing(target)) continue;
+    // STN-93: a string copies characters from a span. The forwarding
+    // reference does not let the string rebind the source span. The call
+    // still checks overlap and invalidates loans into the string.
+    if (!o.object && md != nullptr && md->getIdentifier() != nullptr &&
+        (md->getName() == "append_range" || md->getName() == "assign_range") &&
+        md->getParent()->getNameAsString() == "basic_string" && inStd(*md) &&
+        sm_.isInSystemHeader(md->getLocation())) {
+      const auto* span = dyn_cast_or_null<ClassTemplateSpecializationDecl>(target->getAsCXXRecordDecl());
+      if (span != nullptr && span->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" &&
+          span->getTemplateArgs()[0].getAsType()->isAnyCharacterType())
+        continue;
+    }
     // STN-117: en algoritm som bara kopierar element av målets typ (fill,
     // copy, move, swap_ranges; inga anropsbara argument): målet får det
     // källan håller, inte ett lån av källan själv.

@@ -81,6 +81,13 @@ Changes since 0.15.0.
   one of them. Use iterators into separate objects`. The verdicts are the
   same (STN-77).
 
+- **A span copied into a string more than once.** `s.append_range(part)`
+  with a named span of characters left a loan of the string in the span,
+  so a second `append_range` or `assign_range` from the same span was
+  rejected as overlapping the string. The call copies the characters and
+  stores nothing in the span. Overlap with the string, and a span whose
+  storage the call has changed, are still rejected (STN-93).
+
 ### Silver
 
 - **A slice of a span as the range of a range member.** `append_range`,
