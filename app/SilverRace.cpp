@@ -5,6 +5,13 @@
 #include "Reasons.hpp"
 #include "Silver.hpp"
 
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Path.h>
+#include <llvm/Support/SHA256.h>
+#include <llvm/Support/raw_ostream.h>
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -23,14 +30,24 @@ struct Checks {
   ProofBudget* budget;
   const std::atomic<bool>& stop;
   std::mutex mutex;
-  std::map<std::string, ProofResult> answers;
+  struct Entry {
+    std::once_flag once;
+    ProofResult answer;
+  };
+  std::map<std::string, Entry> answers;
 
   ProofResult run(const std::string& p) {
-    std::lock_guard lock(mutex);
-    if (stop) return std::unexpected(ProverError{"portfolio cancelled"});
-    auto [it, first] = answers.try_emplace(p);
-    if (first) it->second = prover.prove(p);
-    return it->second;
+    // A cached winner can need a different model than its competitors.
+    // Wait only on the same program. Map nodes live until all workers join.
+    Entry& entry = [&]() -> Entry& {
+      std::lock_guard lock(mutex);
+      return answers[p];
+    }();
+    std::call_once(entry.once, [&] {
+      if (stop) entry.answer = std::unexpected(ProverError{"portfolio cancelled"});
+      else entry.answer = prover.prove(p);
+    });
+    return entry.answer;
   }
 };
 
@@ -94,6 +111,60 @@ struct Answer {
   }
 };
 
+// A preference never supplies a proof. Only a configured participant
+// and one of the two current model sizes can be selected by this file.
+struct Preference {
+  std::string solver;
+  unsigned growth;
+};
+
+class WinnerFile {
+ public:
+  WinnerFile(const RaceOptions& options, const FunctionFacts& f) : options_(options), path_(options.cache.dir) {
+    llvm::SHA256 sha;
+    sha.update(f.path.empty() ? f.file : f.path);
+    sha.update(llvm::StringRef("\0", 1));
+    sha.update(f.usr);
+    auto digest = sha.final();
+    llvm::sys::path::append(path_, "winners", llvm::toHex(digest, true) + ".txt");
+  }
+
+  std::optional<Preference> read() const {
+    if (options_.cache.proveAgain) return {};
+    auto file = llvm::MemoryBuffer::getFile(path_, false, false);
+    if (!file) return {};
+    for (const auto& solver : options_.solvers)
+      for (unsigned growth : {options_.growth, options_.retryGrowth})
+        if ((*file)->getBuffer() == encode(solver, growth)) return Preference{solver, growth};
+    return {};
+  }
+
+  bool save(const Answer& a) const {
+    if (llvm::sys::fs::create_directories(llvm::sys::path::parent_path(path_))) return false;
+    llvm::SmallString<256> tmp;
+    int fd = -1;
+    if (llvm::sys::fs::createUniqueFile(path_ + ".tmp-%%%%%%%%", fd, tmp)) return false;
+    bool ok;
+    {
+      llvm::raw_fd_ostream os(fd, true);
+      os << encode(a.solver, a.growth);
+      os.close();
+      ok = !os.has_error();
+      os.clear_error();
+    }
+    if (ok && !llvm::sys::fs::rename(tmp, path_)) return true;
+    (void)llvm::sys::fs::remove(tmp);
+    return false;
+  }
+
+ private:
+  static std::string encode(const std::string& solver, unsigned growth) {
+    return "v1 cbmc:" + solver + " growth=" + std::to_string(growth) + "\n";
+  }
+  const RaceOptions& options_;
+  llvm::SmallString<256> path_;
+};
+
 struct Race {
   const RaceOptions& options;
   IProver& prechecks;
@@ -117,12 +188,13 @@ struct Race {
   }
 
   Answer round(const FunctionFacts& f, unsigned stage, const std::vector<std::string>& solvers,
-               ProofBudget* budget) {
+               ProofBudget* budget, const std::optional<Preference>& hint) {
     const unsigned seconds = stage == 1 ? options.firstSeconds : options.retrySeconds;
     std::vector<Answer> answers;
     std::vector<Engine*> participants;
     for (const auto& solver : solvers) {
-      unsigned growth = stage == 1 ? options.growth : options.retryGrowth;
+      const bool reversed = hint && hint->solver == solver && hint->growth == options.retryGrowth;
+      unsigned growth = (stage == 1) != reversed ? options.growth : options.retryGrowth;
       answers.push_back({base.at(f.usr), solver, growth});
       participants.push_back(&engine(solver, growth));
       std::cerr << "pork: silver: " << f.name << " stage=" << stage << " cbmc:" << solver
@@ -212,7 +284,16 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks) {
       }
       ProofBudget clock(opts.budget);
       auto* budget = opts.budget ? &clock : nullptr;
-      auto a = race.round(f, 1, opts.solvers, budget);
+      WinnerFile winner(opts, f);
+      auto hint = winner.read();
+      auto solvers = opts.solvers;
+      if (hint) {
+        auto preferred = std::ranges::find(solvers, hint->solver);
+        std::rotate(solvers.begin(), preferred, preferred + 1);
+        std::cerr << "pork: silver: " << f.name << " preferred=cbmc:" << hint->solver
+                  << " growth=" << hint->growth << "\n";
+      }
+      auto a = race.round(f, 1, solvers, budget, hint);
       if (a.verdict.kind != Verdict::Kind::silver && !finding(a.verdict)) {
         bool exhausted;
         {
@@ -223,11 +304,13 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks) {
             a.verdict.limitHit = true;
           }
         }
-        if (!exhausted) a = race.round(f, 2, opts.solvers, budget);
+        if (!exhausted) a = race.round(f, 2, solvers, budget, hint);
       }
       if (a.verdict.kind == Verdict::Kind::silver || finding(a.verdict))
         std::cerr << "pork: silver: " << f.name << " winner=" << a.source()
                   << " growth=" << a.growth << "\n";
+      if (a.verdict.kind == Verdict::Kind::silver && a.usedSolver && !a.fallback && !winner.save(a))
+        std::cerr << "pork: silver: could not save solver preference for " << f.name << "\n";
       verdicts.at(id) = std::move(a.verdict);
     }
     for (const auto& [key, e] : race.engines) {

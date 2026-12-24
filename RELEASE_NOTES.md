@@ -250,6 +250,10 @@ Changes since 0.15.0.
   more working space (`--silver-retry-growth`) and a longer deadline.
   Off unless the option is given. See
   [Parallel Silver portfolio](docs/reference.md#parallel-silver-portfolio-experimental).
+- **The race remembers which solver and working space answered.** A
+  later run of the same function starts with that choice. The
+  preference only orders the attempts and never replaces a proof: the
+  proof cache validates programs, versions and options as before.
 
 ### Receipts for libraries
 

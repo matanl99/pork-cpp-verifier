@@ -32,7 +32,7 @@ if [ "$1" != --version ]; then
         exec sleep 45
     fi
     case "$DELAY:$*" in
-        all:*|raw:*--no-sat-preprocessor*)
+        all:*|raw:*--no-sat-preprocessor*|wide:*--unwind\\ 97*)
             echo $$ >> "$PIDS"
             exec sleep 45
             ;;
@@ -108,3 +108,26 @@ exec "$REAL_CBMC" "$@"
     r, log = run("grows", "minisat")
     assert "stage=2 cbmc:minisat growth=80" in log and r["level"] == "silver", r
     assert "up to 16" in r["verdict"], r
+    winners = cache / "winners"
+    entry, = [p for p in winners.iterdir() if p.read_text() == "v1 cbmc:minisat growth=80\n"]
+    r, log = run("grows", "minisat-raw,minisat", delay="raw")
+    assert "preferred=cbmc:minisat growth=80" in log and "stage=2" not in log
+    assert "stage=1 cbmc:minisat growth=80" in log and "stage=1 cbmc:minisat-raw growth=8" in log
+    assert r["level"] == "silver"
+    old = entry.read_bytes()
+    src.write_text("#include <vector>\nint grows(std::vector<int> v) { return 1 / int(v.size()); }\n")
+    r, log = run("grows", "minisat")
+    assert "(error)" in r["verdict"] and "stage=2" not in log and entry.read_bytes() == old
+    _, log = run("grows", "minisat-raw")
+    assert "preferred=" not in log and entry.read_bytes() == old
+    _, log = run("grows", "minisat", "--no-silver-cache")
+    assert "preferred=" not in log and "stage=1 cbmc:minisat growth=8" in log
+    entry.write_text("v1 cbmc:minisat growth=999999\n")
+    _, log = run("grows", "minisat")
+    assert "preferred=" not in log and "stage=1 cbmc:minisat growth=8" in log
+    # A preference can fail. The other model remains available once.
+    entry.write_bytes(old)
+    src.write_text("#include <vector>\nint grows(std::vector<int> v) { return int(v.size()); }\n")
+    r, log = run("grows", "minisat", "--silver-first-timeout=1", delay="wide")
+    assert "stage=1 cbmc:minisat growth=80" in log and "stage=2 cbmc:minisat growth=8" in log
+    assert r["level"] == "silver" and entry.read_text() == "v1 cbmc:minisat growth=8\n"

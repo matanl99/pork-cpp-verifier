@@ -811,6 +811,15 @@ Identical prechecks including Hunt, Eva and random reachability are
 shared within each round. Each participant must complete all necessary
 queries using its own solver or validated cache entries.
 
+After Silver, Pork records the winning CBMC solver and growth under
+`winners/` in the Silver cache. The preference is keyed by source path
+and function identity. If the solver and growth are still configured,
+that participant tries its winning growth first and the other growth
+on retry. Other participants keep their order of model sizes. The usual
+proof keys still validate every answer. A finding, timeout or solver
+fallback leaves the preference unchanged. `--no-silver-cache` bypasses
+both preference and proof reads and still allows writes.
+
 This mode currently targets ordinary Silver with Eva first or disabled.
 Gold, Diamond, `PORK_EQUIVALENT`, conflict limits, receipt output, the flow oracle and
 `--keep-c` require the regular mode. Unselected functions are skipped,
