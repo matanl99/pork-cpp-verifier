@@ -41,6 +41,23 @@ void reversed_insert(std::vector<int>& v, const int (&a)[4]) { v.insert(v.end(),
 // expect: not-stone: calls std::vector::vector with a range of 'a' from element 4 to element 0
 std::vector<int> reversed_construct(const int (&a)[4]) { return std::vector<int>(std::end(a), std::begin(a)); }
 
+// The same range spelled with &a[k] and with std::next or std::prev and a
+// constant count.
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 0
+bool reversed_addresses(const int (&a)[4]) { return std::find(&a[3], &a[0], 1) != &a[0]; }
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'g.cells[1]' from element 2 to element 0
+bool reversed_row_addresses(const Grid& g) { return std::find(&g.cells[1][2], &g.cells[1][0], 1) != &g.cells[1][0]; }
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 3 to element 0
+bool reversed_next(const int (&a)[4]) { return std::find(std::next(std::begin(a), 3), std::begin(a), 1) != std::end(a); }
+// rules: STN-191
+// expect: not-stone: calls std::find with a range of 'a' from element 2 to element 1
+bool reversed_prev(const int (&a)[4]) {
+  return std::find(std::prev(std::end(a), 2), std::prev(std::end(a), 3), 1) != std::end(a);
+}
+
 // rules: STN-191
 // expect: stone: assuming
 bool whole(const int (&a)[4]) { return std::find(std::begin(a), std::end(a), 1) != std::end(a); }
@@ -53,3 +70,9 @@ bool empty_at_end(const int (&a)[4]) { return std::find(std::end(a), std::end(a)
 // rules: STN-191
 // expect: stone: assuming
 void forward_insert(std::vector<int>& v, const int (&a)[4]) { v.insert(v.end(), std::begin(a), std::end(a)); }
+// rules: STN-191
+// expect: stone: assuming
+bool forward_addresses(const int (&a)[4]) { return std::find(&a[0], &a[3], 1) != &a[3]; }
+// rules: STN-191
+// expect: stone: assuming
+bool empty_next(const int (&a)[4]) { return std::find(&a[2], std::next(std::begin(a), 2), 1) != std::end(a); }

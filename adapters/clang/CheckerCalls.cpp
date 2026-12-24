@@ -1111,6 +1111,36 @@ bool Checker::taskArgument(const Expr* e) const {
 // std::begin(a), x)`). With a run-time length (`c.data() + c.size()`,
 // `c.data()`) the call is undefined only for a non-empty container: a
 // question of values, Silver's.
+namespace {
+// A position for the range check below: array_positions::position, and the
+// spellings that need no permission there: `&a[k]` (also `&m[1][k]`) and
+// std::next/std::prev of a position with a constant count (1 without one).
+// Outside [0, N] it is none.
+std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext& ctx) {
+  e = e->IgnoreParenImpCasts();
+  auto moved = [](std::optional<array_positions::Position> p, std::int64_t k) -> std::optional<array_positions::Position> {
+    if (!p || !p->length) return std::nullopt;
+    std::int64_t at = static_cast<std::int64_t>(p->at) + k;
+    if (at < 0 || static_cast<std::uint64_t>(at) > *p->length) return std::nullopt;
+    p->at = static_cast<std::uint64_t>(at);
+    return p;
+  };
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+    if (const auto* s = dyn_cast<ArraySubscriptExpr>(u->getSubExpr()->IgnoreParens()))
+      if (auto k = array_positions::constant(s->getIdx(), ctx))
+        return moved(array_positions::position(s->getBase(), ctx), *k);
+  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1 && call->getNumArgs() <= 2)
+    if (const FunctionDecl* f = call->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
+                                                         (f->getName() == "next" || f->getName() == "prev")) {
+      std::optional<std::int64_t> k = 1;
+      if (call->getNumArgs() == 2) k = array_positions::constant(call->getArg(1), ctx);
+      if (!k) return std::nullopt;
+      return moved(rangePosition(call->getArg(0), ctx), f->getName() == "next" ? *k : -*k);
+    }
+  return array_positions::position(e, ctx);
+}
+}  // namespace
+
 Reason Checker::reversedRange(const CallParts& c) const {
   const FunctionDecl& callee = *c.callee;
   if (!inSystemHeader(callee) || !library::loanNamespace(callee) || isa_and_nonnull<CXXOperatorCallExpr>(c.call))
@@ -1121,8 +1151,8 @@ Reason Checker::reversedRange(const CallParts& c) const {
       if (!c.args[i]->getType()->isPointerType() || !c.args[j]->getType()->isPointerType() ||
           !types_.libraryInterval(callee, i, j))
         continue;
-      auto first = array_positions::position(c.args[i], ctx);
-      auto last = array_positions::position(c.args[j], ctx);
+      auto first = rangePosition(c.args[i], ctx);
+      auto last = rangePosition(c.args[j], ctx);
       if (!first || !last || first->key != last->key || !first->length || !last->length || first->at <= last->at)
         continue;
       std::string array = "a";
