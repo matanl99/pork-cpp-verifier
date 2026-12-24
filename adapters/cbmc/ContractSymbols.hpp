@@ -19,4 +19,11 @@ std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const 
                                                                           const std::vector<std::string>& includeDirs,
                                                                           bool unsignedChar = false);
 
+// The file as CBMC's preprocessor makes it, with the same include
+// directories and plain char: what its reading parses, for a key of
+// that reading (ContractReadings). An error when cbmc cannot run.
+std::expected<std::string, std::string> cbmcPreprocessed(const std::string& cbmc, const std::string& file,
+                                                         const std::vector<std::string>& includeDirs,
+                                                         bool unsignedChar);
+
 }  // namespace pork

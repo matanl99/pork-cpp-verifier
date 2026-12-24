@@ -29,6 +29,7 @@
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
 #include "ContractFiles.hpp"
+#include "ContractReadings.hpp"
 #include "ContractSymbols.hpp"
 #include "PositionMode.hpp"
 #include "Help.hpp"
@@ -1507,6 +1508,27 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     // preprocessor): it takes the first of two definitions with a warning.
     // What it adds to every file (the header's declarations) is not the file's.
     const std::string evaHeader = contractsDir + "/pork_eva.h";
+    // CBMC's readings are saved (ContractReadings), by cbmc, pork and the
+    // text cbmc's own preprocessor makes of the file (cbmc --preprocess,
+    // about a sixth of a reading). Frama-C's are made every run: its
+    // preprocessing is not one to repeat outside it.
+    pork::ContractReadings saved(cacheDirectory(), noSilverCache);
+    static int self = 0;
+    const std::string porkBinary = llvm::sys::fs::getMainExecutable(argv[0], &self);
+    using Names = std::expected<std::set<std::string>, std::string>;
+    auto cbmcReading = [&](const std::string& file, bool unsignedChar) -> Names {
+      auto read = [&] { return pork::cbmcContractDefinitions("cbmc", file, {contractsDir}, unsignedChar); };
+      if (!llvm::sys::findProgramByName("cbmc")) return read();  // no reading, nothing to save
+      auto text = pork::cbmcPreprocessed("cbmc", file, {contractsDir}, unsignedChar);
+      if (!text) return read();  // the reading says why
+      auto key = pork::ContractReadings::key(unsignedChar ? "cbmc --unsigned-char" : "cbmc", {"cbmc", porkBinary},
+                                             *text);
+      if (key)
+        if (auto names = saved.saved(*key)) return *names;
+      Names names = read();
+      if (names && key) saved.save(*key, *names);
+      return names;
+    };
     auto evaDefinitions = [&](const std::string& file) {
       std::set<std::string> names;
       llvm::SmallString<128> printed;
@@ -1532,7 +1554,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       // the unit does, and the units are not known here yet.
       std::expected<std::set<std::string>, std::string> cbmcNames;
       for (const bool unsignedChar : {false, true}) {
-        cbmcNames = pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}, unsignedChar);
+        cbmcNames = cbmcReading(contracts[k], unsignedChar);
         if (!cbmcNames) break;
         names.merge(*cbmcNames);
       }

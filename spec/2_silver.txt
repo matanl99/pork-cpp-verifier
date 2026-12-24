@@ -268,7 +268,12 @@ name an asm label gives; pork reads each file itself in both ways, each
 with plain char signed and unsigned, and asks CBMC, when installed, for
 the functions it finds in the file, also both ways (a file CBMC does not read stops --silver when CBMC
 proves, and is named in a warning otherwise), and with Eva, Frama-C (its own preprocessor, __FRAMAC__),
-which uses the first of two definitions with only a warning. The programs
+which uses the first of two definitions with only a warning. The names
+CBMC gives are saved in the Silver cache (--silver-cache) by all its
+reading depends on: cbmc, pork, and the text CBMC's own preprocessor
+makes of the file (every file it includes, under any condition it sees;
+line markers aside); --no-silver-cache reads none of them. Frama-C reads
+each file every run. The programs
 the random runs build link the files, and two definitions stop the link. A static helper of the same name in two files is no such
 definition.
 

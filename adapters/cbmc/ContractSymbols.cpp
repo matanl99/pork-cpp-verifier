@@ -58,4 +58,27 @@ std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const 
   return names;
 }
 
+std::expected<std::string, std::string> cbmcPreprocessed(const std::string& cbmc, const std::string& file,
+                                                         const std::vector<std::string>& includeDirs,
+                                                         bool unsignedChar) {
+  auto program = llvm::sys::findProgramByName(cbmc);
+  if (!program) return std::unexpected(std::string("cbmc not found"));
+  process::TempFile output;
+  if (!process::makeTemp(output, "i")) return std::unexpected(std::string("cannot make a temporary file"));
+  std::vector<llvm::StringRef> args{*program, file};
+  for (const auto& d : includeDirs) {
+    args.push_back("-I");
+    args.push_back(d);
+  }
+  args.push_back("--preprocess");
+  if (unsignedChar) args.push_back("--unsigned-char");
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
+  auto run = process::run("cbmc", *program, args, redirects, {60, 4096, ""});
+  if (!run) return std::unexpected(run.error().message);
+  if (*run != 0) return std::unexpected("cbmc --preprocess ended with exit " + std::to_string(*run));
+  auto buf = llvm::MemoryBuffer::getFile(output.path);
+  if (!buf) return std::unexpected(std::string("cannot read cbmc's output"));
+  return (*buf)->getBuffer().str();
+}
+
 }  // namespace pork

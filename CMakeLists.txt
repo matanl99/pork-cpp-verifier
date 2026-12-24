@@ -242,7 +242,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Adapter runt en bevisare: svaren sparas på disk ---
-add_library(pork_cache STATIC adapters/cache/CachingProver.cpp)
+add_library(pork_cache STATIC adapters/cache/CachingProver.cpp adapters/cache/ContractReadings.cpp)
 target_include_directories(pork_cache PUBLIC adapters/cache)
 target_include_directories(pork_cache SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cache PUBLIC pork_core PRIVATE LLVM)
@@ -290,6 +290,7 @@ add_executable(pork_unit_tests
   tests/unit/StoneTest.cpp
   tests/unit/OwnerSlotTest.cpp
   tests/unit/ReceiptTest.cpp
+  tests/unit/ContractReadingsTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp
   tests/unit/AnalyseTest.cpp

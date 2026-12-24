@@ -19,6 +19,8 @@
     in them (two versions of a library), or when the contracts of two
     functions have one C name (`a::b__c(int)` and `a__b::c(int)` are both
     a__b__c__int); the same receipt twice does not,
+  - a saved reading is not used once a header only cbmc or Frama-C
+    includes (#if __STDC_VERSION__, #ifdef __FRAMAC__) changes,
   - a library run whose receipt would carry a contract under a name
     std.c defines stops before it writes the receipt,
   - with Eva, a definition that only Frama-C's reading has (#ifdef
@@ -182,6 +184,31 @@ def main():
             check(both.returncode != 0 and f"'{name.group(1)}' has a contract in both " in both.stderr and
                   "the contracts of a receipt" in both.stderr and "quarter:" not in both.stdout,
                   f"a contract file against a receipt: {both.stdout}{both.stderr}")
+
+        # Saved readings: a header only the provers include changes between
+        # two runs with one cache.
+        probe = work / "probe"
+        probe.mkdir()
+        (probe / "c.c").write_text('#ifdef __FRAMAC__\n#include "fx.h"\n#endif\n#if __STDC_VERSION__ < 201710L\n'
+                                   '#include "sx.h"\n#endif\nint other_fn__int(int x) { return x; }\n')
+        (probe / "g.cpp").write_text("#include <cstdlib>\n"
+                                     "int g(int x) { return x < -9 || x > 9 ? 0 : 100 / (std::abs(x) - 6); }\n")
+        clash = "int std__abs__int(int a) { (void)a; return 7; }\n"
+        tools = [("sx.h", "false")] + ([("fx.h", "true")] if shutil.which("frama-c") else [])
+        for header, eva in tools:
+            (probe / "fx.h").write_text("")
+            (probe / "sx.h").write_text("")
+
+            def probe_run():
+                return subprocess.run([pork, "--silver", f"--silver-cache={probe / 'cache'}", f"--silver-eva={eva}",
+                                       "--color=never", "--contracts", str(probe / "c.c"), str(probe / "g.cpp"), "--",
+                                       "-std=c++23"], capture_output=True, text=True, timeout=300)
+            warm = probe_run()
+            check("g: stone: not silver (error)" in warm.stdout, f"{header} before: {warm.stdout}{warm.stderr}")
+            (probe / header).write_text(clash)
+            after = probe_run()
+            check(after.returncode != 0 and "'std__abs__int' has a contract in both " in after.stderr,
+                  f"{header} changed, one cache: {after.stdout}{after.stderr}")
 
         # A library whose contract takes the name of std::abs(int): its own
         # run stops before it writes the receipt.
