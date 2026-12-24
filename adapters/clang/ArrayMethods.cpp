@@ -1,4 +1,4 @@
-// Independent array protocol proof for the comparison run.
+// Prove the array invariant and collect transitions for callers.
 #include "ArrayMethods.hpp"
 #include "OwnerSlot.hpp"
 #include "PureExchange.hpp"

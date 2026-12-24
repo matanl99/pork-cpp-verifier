@@ -43,3 +43,8 @@ void repeat_assignment() {
   Storage c(4);
   c = std::move(a);
 }
+double self_assignment() {
+  Storage a(2);
+  a = std::move(a);
+  return a.at(0);
+}

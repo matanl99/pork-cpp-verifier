@@ -487,7 +487,7 @@ checked separately for each input occupancy and for distinct and
 identical objects. An unsupported operation or failed proof disqualifies
 the field as an array owner.
 
-For additional array methods the caller uses the receiver and peer
+For array methods the caller uses the receiver and peer
 occupancies at entry to select the applicable normal exits. It may rely
 on a non-empty field only when all possible exits on that path agree.
 An accessor still requires a live allocation. A change to array storage
@@ -2492,9 +2492,12 @@ to the destination. Other bodies retain their inferred requirements.
 This exception requires exactly one field, the owning pointer. For
 example, after Y is move-constructed from X, a second construction or
 assignment from X transfers emptiness. Reading through the new target
-requires a separate check. An array owner with a pointer and a length
-retains the non-empty pointer requirement for both move operations.
-A second move from that source is rejected until ownership is restored.
+requires a separate check. An array move constructor and a direct
+transfer assignment require a live source. For assignment, the source
+may also be empty if a non-move constructor can publish an empty owner
+or an ordinary method can take a full receiver to empty. The caller
+then applies the proven transition, including an empty destination.
+Swapping uses both entry states.
 
 STN-91  Borrows through owning elements
 A loan of what a `std::unique_ptr` element owns (`R& b = *v[0];`) shall stay

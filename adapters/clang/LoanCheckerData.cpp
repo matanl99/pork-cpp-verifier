@@ -1,4 +1,5 @@
 // The loan model's checker: data() on a vector, span or view.
+#include "ArrayOwnerCache.hpp"
 #include "OwnerConsumption.hpp"
 #include "TaskThread.hpp"
 #include "StdFunction.hpp"
@@ -1045,7 +1046,10 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
     }
     if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-    if (!transfer && !transitions) {
+    // Array transitions describe exits. Keep the independent entry
+    // requirements inferred for direct exchange from a live source.
+    if (!transfer && (!transitions || (own && amd->isMoveAssignmentOperator() &&
+        transitions->size() == 1 && arrayLength(*transitions->front().field)))) {
       if (own) ownRequirements(c, fd, ops, *own, s);
       else unknownRequirements(c, fd, lrule, ops, s);
     }
@@ -1597,7 +1601,7 @@ void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
     const auto* m = dyn_cast<CXXMethodDecl>(&fd_);
     auto& owners = types_.owningFields();
     const auto* effects = m && m->isMoveAssignmentOperator() ? owners.transitions(m) : nullptr;
-    const bool arrayTransfer = effects && effects->size() == 1 && arrayLength(*effects->front().field);
+    const bool arrayTransfer = effects && effects->size() == 1 && arrayAllowsEmptyTransfer(*effects->front().field);
     if ((arrayTransfer || slotTransfer(m, owners)) && owning_detail::literalExchange(c) &&
         owners.sanctioned(c->getArg(0)->IgnoreParenImpCasts()))
       return setEmpty(t, s);

@@ -4,6 +4,8 @@
 #include <unordered_map>
 
 namespace pork {
+bool arrayAllowsEmptyTransfer(const clang::FieldDecl&);
+
 class ArrayOwnerCache {
  public:
   explicit ArrayOwnerCache(const clang::ASTContext& ctx) : context_(ctx), previous_(current_) {
@@ -14,9 +16,11 @@ class ArrayOwnerCache {
   ArrayOwnerCache& operator=(const ArrayOwnerCache&) = delete;
 
  private:
+  friend bool arrayAllowsEmptyTransfer(const clang::FieldDecl&);
   friend const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses*, std::optional<OwnerProof>*);
   struct Result {
     const clang::FieldDecl* length = nullptr;
+    bool allowsEmptyTransfer = false;
     OwningUses uses;
     std::optional<OwnerProof> proof;
   };
