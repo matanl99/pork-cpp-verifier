@@ -57,6 +57,7 @@ int moved_if_read(int x, bool take) {
     int y = Owner::consume(std::move(a));
     (void)y;
   }
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return a.value_or(0);
 }
 
@@ -70,6 +71,7 @@ int moved_if_moved_again(int x, bool take) {
     int y = Owner::consume(std::move(a));
     (void)y;
   }
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return Owner::consume(std::move(a));
 }
 
@@ -82,6 +84,7 @@ int moved_if_declared(int x, bool take) {
     int y = Owner::consume(std::move(a));
     (void)y;
   }
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return a.value_or(0);
 }
 
@@ -107,6 +110,7 @@ int moved_in_branch(int x, bool take) {
   Owner a(x);
   int y = take ? Owner::consume(std::move(a)) : 0;
   (void)y;
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return a.value_or(0);
 }
 
@@ -118,6 +122,7 @@ int moved_after_and(int x, bool take) {
   Owner a(x);
   bool y = take && Owner::consume(std::move(a)) != 0;
   (void)y;
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return a.value_or(0);
 }
 
@@ -129,5 +134,6 @@ int moved_after_or(int x, bool take) {
   Owner a(x);
   bool y = take || Owner::consume(std::move(a)) != 0;
   (void)y;
+  // analyzer: cplusplus.Move: the move constructor clears p_, and value_or and consume only test it for null
   return a.value_or(0);
 }

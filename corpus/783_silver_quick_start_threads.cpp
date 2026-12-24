@@ -18,7 +18,7 @@
 using Row = std::array<int, 8>;
 
 // rules: SLV-159
-// expect: silver: assuming std::span size <= 16, type std::span
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size, type std::span
 void fill_part(std::span<int> part, int value) {
   for (int& c : part) c = value;
 }
