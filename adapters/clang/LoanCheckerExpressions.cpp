@@ -1370,6 +1370,18 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
     return out;
   }
   if (effect == Effect::identity) return ops.empty() ? std::vector<PlaceRef>{} : places(ops.front().e, s);
+  // STN-170, STN-171: a standard `<<` or `>>` on a stream returns the
+  // stream, its left operand, and holds nothing of what it writes or reads
+  // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+      oc != nullptr && fd != nullptr && sm_.isInSystemHeader(fd->getLocation()) && oc->getNumArgs() == 2 &&
+      (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater)) {
+    QualType st = c->getCallReturnType(fd_.getASTContext());
+    if (isOutputStreamRef(st) || isInputStreamRef(st)) {
+      if (ops.empty() || ops.front().e != streamOperand(c)) return {};  // std::cout: no place
+      return places(ops.front().e, s);
+    }
+  }
   // STN-141: exchange(obj, v) ger obj:s gamla värde, det obj höll. Efter
   // anropet håller obj också v:s lån (storeIn lägger till), så också när
   // resultatet räknas efter effekterna är det en övermängd.
