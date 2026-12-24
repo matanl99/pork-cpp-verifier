@@ -134,3 +134,5 @@ check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: ass
       "--local-owners")
 check("drain.cpp", {"repeated_clear": "stone", "interrupted": bad_region, "expired_link": bad_region},
       "--local-owners")
+check("trees.cpp", {"leaves": "stone", "transfer_tree": "stone", "shared_child": bad_region,
+                    "cycle": bad_region, "lost_child": bad_region}, "--local-owners")

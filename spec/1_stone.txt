@@ -5623,3 +5623,10 @@ The destructor or a cleanup method called by it may loop while the
 root is present. The entire body must remove one head, either inline or
 through the verified pop operation. No early exit is admitted. Cleanup
 of an empty chain is the identity.
+
+Exclusive binary trees [test: local_owners]
+Two private child slots start empty. Fill an empty child by constructing
+a fresh tree or transferring the sibling followed by immediate source
+reset. A guarded call through a child operates on a strict subtree.
+Destroy both disjoint subtrees in field order. The proof assumes enough
+stack space for the recursive destructor.

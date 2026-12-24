@@ -144,12 +144,78 @@ struct Chain {
   }
 };
 
+struct Tree {
+  const FieldDecl* child[2]{};
+  const CXXRecordDecl* type = nullptr;
+
+  bool layout(const CXXRecordDecl& rd) {
+    type = &rd;
+    unsigned n = 0;
+    for (const Decl* d : rd.decls()) {
+      if (isa<AccessSpecDecl, CXXMethodDecl>(d)) continue;
+      if (const auto* c = dyn_cast<CXXRecordDecl>(d); c && c->isInjectedClassName()) continue;
+      const auto* f = dyn_cast<FieldDecl>(d);
+      if (!f || n == 2 || !pointerTo(f->getType(), type) || f->getAccess() != AS_private ||
+          f->isMutable() || !null(f->getInClassInitializer())) return false;
+      child[n++] = f;
+    }
+    return n == 2;
+  }
+
+  bool method(const CXXMethodDecl* m, const CompoundStmt* body, Calls& calls) const {
+    if (m->getNumParams()) return false;
+    if (isa<CXXDestructorDecl>(m)) {
+      // Structural induction: each non-null child is a strictly smaller,
+      // disjoint tree. The same destructor proof applies to both.
+      if (body->size() != 2) return false;
+      for (unsigned i = 0; i < 2; ++i) {
+        const auto* d = dyn_cast<CXXDeleteExpr>(body->body_begin()[i]);
+        if (!release(d, calls) || !field(d->getArgument(), child[i])) return false;
+      }
+      return true;
+    }
+    if (body->size() != 1) return false;
+    const auto* test = dyn_cast<IfStmt>(body->body_front());
+    if (!test || test->isConsteval() || test->isConstexpr() || test->getInit() ||
+        test->getConditionVariable() || test->getElse()) return false;
+    // Calls through an occupied child operate on a strict subregion.
+    for (const auto* f : child) {
+      if (!field(test->getCond(), f)) continue;
+      const auto* c = dyn_cast<CXXMemberCallExpr>(test->getThen());
+      if (!c || !c->getMethodDecl() || c->getMethodDecl()->getParent() != type ||
+          c->getNumArgs() || isa<CXXDestructorDecl>(c->getMethodDecl()) ||
+          !field(c->getImplicitObjectArgument(), f)) return false;
+      calls.push_back(c->getMethodDecl());
+      return true;
+    }
+    const auto* guard = dyn_cast<UnaryOperator>(test->getCond()->IgnoreParenImpCasts());
+    const auto* block = dyn_cast<CompoundStmt>(test->getThen());
+    if (!guard || guard->getOpcode() != UO_LNot || !block || block->body_empty()) return false;
+    unsigned dst = field(guard->getSubExpr(), child[0]) ? 0 : 1;
+    if (!field(guard->getSubExpr(), child[dst])) return false;
+    const auto* value = store(block->body_front(), child[dst]);
+    if (!value) return false;
+    if (block->size() == 1) {
+      const auto* n = dyn_cast<CXXNewExpr>(value);
+      if (!allocation(n, calls) || !pointerTo(n->getType(), type)) return false;
+      const auto* ctor = dyn_cast_or_null<CXXConstructExpr>(n->getInitializer());
+      if (!ctor || ctor->getNumArgs() || !ctor->getConstructor()->isDefaultConstructor()) return false;
+      calls.push_back(ctor->getConstructor());
+      return true;
+    }
+    return block->size() == 2 && field(value, child[1 - dst]) &&
+           null(store(block->body_back(), child[1 - dst]));
+  }
+};
+
 bool region(const CXXRecordDecl& rd, const CXXMethodDecl* current, Calls& calls) {
   if (!rd.isCompleteDefinition() || rd.isUnion() || rd.isPolymorphic() || rd.getNumBases() ||
       rd.isDependentContext() || rd.isLocalClass() || !rd.friends().empty() ||
       isa<ClassTemplateSpecializationDecl>(rd)) return false;
   Chain shape;
-  if (!shape.layout(rd)) return false;
+  Tree tree;
+  const bool binary = tree.layout(rd);
+  if (!binary && !shape.layout(rd)) return false;
   for (const auto* m : rd.methods())
     if (!m->isDeleted() && !isa<CXXConstructorDecl, CXXDestructorDecl>(m) && !m->getNumParams()) {
       const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
@@ -177,7 +243,7 @@ bool region(const CXXRecordDecl& rd, const CXXMethodDecl* current, Calls& calls)
       init = true;
     } else {
       Calls direct;
-      if (!m->getReturnType()->isVoidType() || !shape.method(m, body, direct)) return false;
+      if (!m->getReturnType()->isVoidType() || !(binary ? tree.method(m, body, direct) : shape.method(m, body, direct))) return false;
       if (m == current) calls = std::move(direct);
       finish |= isa<CXXDestructorDecl>(m);
     }
