@@ -1054,18 +1054,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   if (own != nullptr) {
     for (std::size_t k = 0; k < ownChanges.size(); ++k)
       for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
-        if ((ownKeeps[k][i] & kKeepsPositions) != 0)
-          written(ownChanges[k][i].place, ownKeeps[k][i]);
-        else
-          change(ownChanges[k][i].place, call, s, (ownKeeps[k][i] & kKeepsPointees) != 0,
-                 (ownKeeps[k][i] & kKeepsAddresses) != 0);
+        changeKeeping(ownChanges[k][i].place, call, s, ownKeeps[k][i]);
     for (const Place& aw : own->absoluteWrites) {
       auto kp = own->absoluteKeeps.find(aw);
       const unsigned char bits = kp == own->absoluteKeeps.end() ? 0 : kp->second;
-      for (const Place& p : atCaller(aw, fd, ops, call, s)) {
-        if ((bits & kKeepsPositions) != 0) written(p, bits);
-        else change(p, call, s, (bits & kKeepsPointees) != 0, (bits & kKeepsAddresses) != 0);
-      }
+      for (const Place& p : atCaller(aw, fd, ops, call, s)) changeKeeping(p, call, s, bits);
     }
     for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
     // STN-93: lånen den anropade lagrar i sina operander.
@@ -1100,7 +1093,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
         else
           // An insertion that ends no loan (std::set::insert) still writes.
-          for (const PlaceRef& r : w.places) written(r.place, kKeepsPointees | kKeepsAddresses | kKeepsPositions);
+          for (const PlaceRef& r : w.places)
+            changeKeeping(r.place, call, s, kKeepsPointees | kKeepsAddresses | kKeepsPositions);
         continue;
       }
       const Operand& o = ops[w.operand];

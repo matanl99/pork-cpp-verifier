@@ -2,9 +2,14 @@
 // it ([associative.reqmts.general]): no element moves and every iterator
 // stays valid. It still writes the container: a task that inserts writes
 // what it borrows (STN-206), and a function that inserts writes its
-// parameter, as its callers see.
+// parameter, as its callers see. Since no loan ends, only the check of
+// loans that end is skipped: an insertion while a task may read the set
+// races (STN-192), and a lambda does not insert through shared ownership
+// (STN-236).
 // std-trust: builtin
+#include <future>
 #include <map>
+#include <memory>
 #include <set>
 #include <thread>
 
@@ -69,4 +74,52 @@ int reference_lost_lambda(std::set<int>& v) {
   auto drop = [&v] { v.insert(1); v.erase(2); };
   drop();
   return r;
+}
+
+// A task reads the set while it is inserted into: a data race, directly,
+// through a function that inserts, and through a lambda that does.
+// rules: STN-95
+// expect: stone: assuming
+int count(const std::set<int>& s) { return static_cast<int>(s.size()); }
+
+// rules: STN-192
+// expect: not-stone: loans: changes 'v' while the task of 'f' may read 'v' (STN-192)
+int insert_while_read(std::set<int>& v) {
+  auto f = std::async(std::launch::async, [&v] { return count(v); });
+  v.insert(1);
+  return f.get();
+}
+
+// rules: STN-192
+// expect: not-stone: loans: changes 'v' while the task of 'f' may read 'v' (STN-192)
+int insert_call_while_read(std::set<int>& v) {
+  auto f = std::async(std::launch::async, [&v] { return count(v); });
+  add_one_set(v);
+  return f.get();
+}
+
+// rules: STN-192
+// expect: not-stone: loans: changes 'v' while the task of 'f' may read 'v' (STN-192)
+int insert_lambda_while_read(std::set<int>& v) {
+  auto f = std::async(std::launch::async, [&v] { return count(v); });
+  auto add = [&v] { v.insert(1); };
+  add();
+  return f.get();
+}
+
+// The task is done before the insertion.
+// rules: STN-192
+// expect: stone: assuming
+int insert_after_get(std::set<int>& v) {
+  auto f = std::async(std::launch::async, [&v] { return count(v); });
+  int n = f.get();
+  v.insert(1);
+  return n;
+}
+
+// rules: STN-236
+// expect: not-stone: loans: lambda at line 123: changes '(the object behind a std::shared_ptr<std::set<int>>)' in a lambda
+void insert_shared_in_lambda(std::shared_ptr<std::set<int>>& p) {
+  auto add = [&p] { p->insert(1); };
+  add();
 }

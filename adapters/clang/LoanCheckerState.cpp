@@ -1550,22 +1550,27 @@ bool LoanChecker::holdsAddress(const VarDecl* v) {
   return !types_.loanBearing(t->getPointeeType());
 }
 
-// The place is written, but no loan into it ends (kKeepsPositions): the
-// summary records the write, and what knew it empty forgets it.
-void LoanChecker::written(const Place& p, unsigned char keeps) {
-  changed_.push_back(p);
-  if (checking_) recordWrite(p, keeps);
-}
-
-// G2: platsen ändras. `keepsPointees`: elementen (unique_ptr) behåller sina
-// värden och kan bara flyttas till ny lagring (STN-91), så det de äger lever.
-// `keepsAddresses` (STN-95): elementen flyttas inte alls, så lån som en lokal
-// referens eller pekare håller lever; lån som hålls utanför funktionen, eller
-// av iteratorer och objekt, dör.
 void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool keepsPointees,
             bool keepsAddresses) {
+  changeKeeping(p, at, s, (keepsPointees ? kKeepsPointees : 0) | (keepsAddresses ? kKeepsAddresses : 0));
+}
+
+// G2: platsen ändras, the one way in for every write. `keeps` (bits):
+// kKeepsPointees: elementen (unique_ptr) behåller sina värden och kan bara
+// flyttas till ny lagring (STN-91), så det de äger lever. kKeepsAddresses
+// (STN-95): elementen flyttas inte alls, så lån som en lokal referens eller
+// pekare håller lever; lån som hålls utanför funktionen, eller av iteratorer
+// och objekt, dör. kKeepsPositions: no loan into the place ends
+// (std::set::insert). Whatever the bits, the place is written: the summary
+// records it, what knew it empty forgets it, and a task that may read it
+// (STN-192) or a lambda writing through shared ownership (STN-236) is
+// rejected; only the check of loans that end depends on them.
+void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, unsigned char keeps) {
+  const bool keepsPointees = (keeps & kKeepsPointees) != 0;
+  const bool keepsAddresses = (keeps & kKeepsAddresses) != 0;
+  const bool endsLoans = (keeps & kKeepsPositions) == 0;
   changed_.push_back(p);  // en ändring glömmer att platsen inte är tom
-  if (checking_) recordWrite(p, (keepsPointees ? kKeepsPointees : 0) | (keepsAddresses ? kKeepsAddresses : 0));
+  if (checking_) recordWrite(p, keeps);
   if (!checking_ || error_) return;
   // STN-236: a lambda's body does not write the object behind a
   // std::shared_ptr: a lambda may run where its caller holds loans into it
@@ -1574,7 +1579,7 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
     if (std::optional<Place> sf = sharedForm(p))
       return fail(at, "changes '" + text(*sf) + "' in a lambda: only a function writes through shared ownership (STN-236)");
   for (const auto& [id, holder] : s.heldOutside)
-    if (mayInvalidate(p, loans_[id].place) &&
+    if (endsLoans && mayInvalidate(p, loans_[id].place) &&
         !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)) &&
         // scalars an object holds are not its own fields.
         !(heldScalars(loans_[id].place.root, p.root) && !p.root.held))
@@ -1595,7 +1600,7 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
                               text(loans_[id].place) + "' (" +
                               (loans_[id].place.root.kind == Root::shared ? "STN-237" : "STN-192") + ")");
     for (int id : st->second)
-      if (mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
+      if (endsLoans && mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
           !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
         return failChange(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
                                   text(loans_[id].place) + "' and is used later", v);

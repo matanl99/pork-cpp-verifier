@@ -245,7 +245,7 @@ class LoanChecker {
   bool holdsAddress(const VarDecl* v);
   void change(const Place& p, const Stmt* at, const State& s, bool keepsPointees = false,
               bool keepsAddresses = false);
-  void written(const Place& p, unsigned char keeps);
+  void changeKeeping(const Place& p, const Stmt* at, const State& s, unsigned char keeps);
   void change(const std::vector<PlaceRef>& refs, const Stmt* at, const State& s);
   static bool fixedArray(QualType t);
   static bool splitsByFields(const CXXRecordDecl* rd);
