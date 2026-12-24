@@ -119,6 +119,28 @@ TEST(Receipt, ADeclaredClaimIsCheckedByTheName) {
   EXPECT_TRUE(ok.assumptions.contains(pork::Assumption("Channel::send", "", "reads its arguments, keeps no loan")));
 }
 
+// STN-228, STN-257: a trusted field the library's function relies on is
+// trusted here too, by a line naming it, or the call is rejected.
+TEST(Receipt, ATrustedFieldIsTrustedHereToo) {
+  auto r = pork::parseReceipt(
+      "pork-receipt 1\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
+      "function usr:lib_send\n  name x::send\n  signature int ()\n  level stone\n"
+      "  assuming trusted field chan::Channel::h_\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  Receipts receipts{{*r}};
+  Verdict v = run({caller("a", "lib_send")}, receipts).at("usr:a");
+  EXPECT_EQ(v, Verdict::notStone("calls 'lib_send', whose receipt from libx.a assumes 'trusted field "
+                                 "chan::Channel::h_', which is not trusted here (STN-228)"));
+  for (const char* line : {"chan::Channel::h_", "chan::*"}) {
+    TrustList trust;
+    trust.names.insert(line);
+    EXPECT_EQ(run({caller("a", "lib_send")}, receipts, trust).at("usr:a").kind, Verdict::Kind::stone) << line;
+  }
+  TrustList other;
+  other.names.insert("chan::Channel::send");
+  EXPECT_EQ(run({caller("a", "lib_send")}, receipts, other).at("usr:a").kind, Verdict::Kind::notStone);
+}
+
 TEST(Receipt, NotStoneFunctionIsAReasonEvenWhenTrusted) {
   Receipts receipts{{parsed()}};
   TrustList trust;

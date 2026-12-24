@@ -764,6 +764,9 @@ struct TrustList {
     return false;
   }
   bool trustsFunction(const std::string& qualifiedName) const { return matches(names, qualifiedName); }
+  // STN-228, STN-257: a line `C::f` (or `ns::*`) trusts the field C::f that
+  // a receipt's function relies on (`trusted field C::f`).
+  bool trustsField(const std::string& qualifiedName) const { return matches(names, qualifiedName); }
   bool writesOnlyArguments(const std::string& qualifiedName) const { return matches(argumentsOnly, qualifiedName); }
 };
 

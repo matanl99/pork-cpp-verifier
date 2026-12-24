@@ -7,7 +7,8 @@ A library function calls a trusted function marked PORK_EFFECT(self). Its
 receipt names the trusted function with the claim as a field of its own. A
 client that uses the library through the receipt is Stone only when it
 trusts that function itself: the claim does not hide the name from the
-receipt check. The same holds for a trusted function without the mark.
+receipt check. The same holds for a trusted function without the mark,
+and for the trusted field the class keeps (a line `chan::Channel::h_`).
 A receipt whose claim is appended to the name (the form of an older pork)
 has an assumption of no known kind: the client rejects the call.
 """
@@ -107,12 +108,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check(v.get("tally", "").startswith("not-stone") and
           "assumes 'chan::Channel::count', which is not trusted here" in v.get("tally", ""),
           f"tally without trust: {v.get('tally')!r}")
+    # The trusted field the functions rely on needs the client's trust too
+    # (STN-257): without it, trusting the function is not enough.
+    field = "chan::Channel::h_"
     v = client("chan::Channel::count")
+    check(v.get("tally", "").startswith("not-stone") and
+          "assumes 'trusted field chan::Channel::h_', which is not trusted here" in v.get("tally", ""),
+          f"tally trusting count, not the field: {v.get('tally')!r}")
+    v = client("chan::Channel::count", field)
     check(v.get("run", "").startswith("not-stone"), f"run trusting another function: {v.get('run')!r}")
     check(v.get("tally", "").startswith("stone"), f"tally trusting count: {v.get('tally')!r}")
-    v = client("chan::Channel::send")
+    v = client("chan::Channel::send", field)
     check(v.get("run", "").startswith("stone") and "receipt libchan.a" in v.get("run", ""),
           f"run trusting send: {v.get('run')!r}")
+    v = client("chan::*")
+    check(v.get("run", "").startswith("stone"), f"run trusting chan::*: {v.get('run')!r}")
 
     # A receipt in the form an older pork wrote, with the claim appended to
     # the name: an assumption of no known kind, rejected even when the
@@ -120,13 +130,13 @@ with tempfile.TemporaryDirectory() as tmp:
     old_form = re.sub(r"^(  assuming chan::Channel::send)\t\t(.*)$", r"\1 (\2)", text, flags=re.M)
     check(old_form != text, "receipt: no claim line to rewrite")
     receipt.write_text(old_form)
-    for trusted in [(), ("chan::Channel::send",)]:
+    for trusted in [(), ("chan::Channel::send", field)]:
         v = client(*trusted)
         check(v.get("run", "").startswith("not-stone") and
               "assumes 'chan::Channel::send (changes only the object" in v.get("run", "") and
               "which is of no kind this run knows" in v.get("run", ""),
               f"run with an old-form receipt, trusting {trusted}: {v.get('run')!r}")
-        check(v.get("tally", "").startswith("stone" if trusted == ("chan::Channel::count",) else "not-stone"),
+        check(v.get("tally", "").startswith("not-stone"),
               f"tally with an old-form receipt: {v.get('tally')!r}")
 
 for f in failures:

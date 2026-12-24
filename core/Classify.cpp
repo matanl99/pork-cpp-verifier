@@ -26,6 +26,7 @@ bool trustedHere(std::string_view a, const TrustList& trust) {
     if (a == builtin) return true;
   if (a.starts_with("type ")) return TrustList::matches(trust.types, std::string(a.substr(5)));
   if (a.starts_with("fields ")) return trust.assumesFields(std::string(a.substr(7)));
+  if (a.starts_with("trusted field ")) return trust.trustsField(std::string(a.substr(14)));
   if (assumptionKind(a) == AssumptionKind::trusted && isFunctionName(a))
     return trust.trustsFunction(std::string(a)) || TrustList::matches(trust.types, std::string(a));
   return true;

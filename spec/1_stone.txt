@@ -5693,7 +5693,9 @@ analysed sources that the receipt names shall then:
   variable 'geo::kept' with static storage) (STN-228)`);
 - be a reason if the receipt's entry assumes what this run does not trust:
   a trusted function or class (operator forms included: `C::operator int`,
-  `operator delete[]`), `type X` or `fields C` that neither the
+  `operator delete[]`), a trusted field (`trusted field C::f`, STN-257,
+  trusted here by a line `C::f` or `ns::*`), `type X` or `fields C` that
+  neither the
   built-in std trust (unless --no-std-trust) nor a trust file here covers
   (`calls 'tally::sum_to', whose receipt from libtally.a assumes
   'std::array::operator[]', which is not trusted here (STN-228)`); a
@@ -6485,7 +6487,10 @@ file descriptor) says that the class keeps the field to itself: its
 value is not part of what Stone checks, and the class shall be a value or
 object type as if the field were not there. The verdict of every function
 that relies on it carries the assumption `trusted field C::f`, and the
-summary line counts the trusted fields with the trusted functions. It
+summary line counts the trusted fields with the trusted functions. Through
+a receipt (STN-228) the client trusts the field itself, with a trust line
+`C::f` (or a pattern such as `ns::*`), as it does a trusted function: the
+mark in the header it compiles is the library's word, not its own. It
 holds only when the class keeps the field to itself, and a type with a
 marked field that does not is rejected with the reason (a mark never goes
 without effect):
