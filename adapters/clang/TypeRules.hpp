@@ -44,9 +44,10 @@ inline bool trustedField(const clang::FieldDecl& f) {
 
 // STN-257: why the class cannot vouch for the trusted field f, or nothing:
 // f is private and named (by a member access or a pointer to the member)
-// only in the bodies of PORK_TRUSTED member functions (not in a default
-// argument, a static member's or another field's initializer) (not in a lambda or a local class in them, not by a friend or
-// by a member of a nested class that is not trusted); every constructor
+// only in the bodies of PORK_TRUSTED member functions: not elsewhere in
+// their declarations, not in a static member's or another field's
+// initializer, not in a lambda or a local class in them, not by a friend or
+// by a member of a nested class that is not trusted; every constructor
 // that is not deleted is trusted, or f has an initializer; the copy and
 // move constructors and assignments are deleted or trusted, none of them
 // implicit and usable (it would copy the handle); a destructor written in
@@ -212,6 +213,22 @@ inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, 
     return name(*d) + " is not PORK_TRUSTED";
   return std::nullopt;
 }
+
+// What a field is to the type rules, by its declaration and type alone
+// (TypeRules::fieldKind). Each rule that walks the fields of a class
+// switches on it, so a new kind shows every place that must decide on it.
+// Whether a reference is a context reference (STN-53: to a value type) is
+// not part of it: that asks whyNotValue, which records assumptions, and
+// is asked where the rule needs it.
+enum class FieldKind {
+  trusted,        // marked PORK_TRUSTED (STN-257)
+  portReference,  // I& or const I& of an interface (STN-51)
+  portArray,      // std::array<std::reference_wrapper<I>, N> (STN-51)
+  pointer,        // owning (STN-106), observing (STN-172) or neither
+  reference,      // any other lvalue reference: a context reference (STN-53) or a loan field (STN-158)
+  iterator,       // a std::vector iterator in a class of the program
+  other,          // judged by its type (whyNotFieldType); an rvalue reference too
+};
 
 }  // namespace pork
 
@@ -660,16 +677,41 @@ class TypeRules {
   // model follows, not its pointer field. nullopt: not such an iterator;
   // "": one whose element is a value type and whose container Stone
   // accepts; otherwise why not.
-  std::optional<std::string> iteratorField(QualType t, const CXXRecordDecl& owner) {
-    if (inSystemHeader(owner)) return std::nullopt;
+  // The kind of field f of rd (FieldKind). No side effects. With
+  // `marks` false, the kind the field would have without PORK_TRUSTED.
+  FieldKind fieldKind(const FieldDecl& f, const CXXRecordDecl& rd, bool marks = true) const {
+    QualType t = f.getType();
+    if (marks && trustedField(f)) return FieldKind::trusted;
+    if (isPortReference(t)) return FieldKind::portReference;
+    if (isPortArray(t)) return FieldKind::portArray;
+    if (t->isPointerType()) return FieldKind::pointer;
+    if (t->isLValueReferenceType()) return FieldKind::reference;
+    if (iteratorShape(t, rd) != nullptr) return FieldKind::iterator;
+    return FieldKind::other;
+  }
+
+  // A field of type std::vector<T>::iterator (libstdc++'s
+  // __gnu_cxx::__normal_iterator<T*, V>) in a class of the program: the
+  // specialization, or null.
+  static const ClassTemplateSpecializationDecl* iteratorShape(QualType t, const CXXRecordDecl& owner) {
+    if (inSystemHeader(owner)) return nullptr;
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
     if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
         !inSystemHeader(*spec))
-      return std::nullopt;
+      return nullptr;
     const TemplateArgumentList& args = spec->getTemplateArgs();
     if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type ||
         args[1].getKind() != TemplateArgument::Type || !args[0].getAsType()->isPointerType())
-      return std::nullopt;
+      return nullptr;
+    return spec;
+  }
+
+  // An iterator field (iteratorShape): "" when it is allowed, else why
+  // not; nullopt for any other field.
+  std::optional<std::string> iteratorField(QualType t, const CXXRecordDecl& owner) {
+    const ClassTemplateSpecializationDecl* spec = iteratorShape(t, owner);
+    if (spec == nullptr) return std::nullopt;
+    const TemplateArgumentList& args = spec->getTemplateArgs();
     QualType element = args[0].getAsType()->getPointeeType();
     if (auto w = whyNotValue(element.getUnqualifiedType()))
       return " (it points to " + typeName(element) + ", which is not a value type" + *w + ")";
@@ -1058,17 +1100,25 @@ class TypeRules {
       if (f == lockField) continue;  // STN-238
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isMutable()) return field + " is mutable";
-      if (trustedField(*f)) {  // STN-257, as for a value type
-        if (auto w = whyNotTrustedField(*f, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
-        assumed_.insert("trusted field " + f->getQualifiedNameAsString());
-        continue;
+      const FieldKind kind = fieldKind(*f, *rd);
+      switch (kind) {
+        case FieldKind::trusted:  // STN-257, as for a value type
+          if (auto w = whyNotTrustedField(*f, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
+          assumed_.insert("trusted field " + f->getQualifiedNameAsString());
+          continue;
+        case FieldKind::portReference:
+        case FieldKind::portArray: continue;
+        case FieldKind::reference:
+          if (isContextReference(f->getType())) continue;
+          break;
+        case FieldKind::pointer: break;
+        case FieldKind::iterator:
+        case FieldKind::other: break;
       }
-      if (isPortReference(f->getType())) continue;
-      if (isPortArray(f->getType())) continue;
-      if (isContextReference(f->getType())) continue;
-      // STN-106: ett ägande fält bara i en värdetyp (då godtogs klassen ovan),
-      // inte i en objekttyp som inte är en värdetyp (en polymorf klass).
-      if (f->getType()->isPointerType()) {
+      // STN-106: an owning field only in a value type (the class was then
+      // accepted above), not in an object type that is no value type (a
+      // polymorphic class).
+      if (kind == FieldKind::pointer) {
         if (auto w = whyNotOwningField(*f, *rd)) {
           // what stops the field as observing (STN-172: the target is
           // no object type, a graph, ...) comes first. STN-106 (why it does
@@ -1082,7 +1132,7 @@ class TypeRules {
           if (owning_.problem(*f) == std::nullopt)
             return field + " has type " + typeName(f->getType()) + *w;
         }
-        return valueReason;  // klassen är ingen värdetyp av ett annat skäl
+        return valueReason;  // the class is no value type for another reason
       }
       if (auto it = iteratorField(f->getType(), *rd)) {
         if (!it->empty()) return field + " has type " + typeName(f->getType()) + *it;
@@ -1134,7 +1184,8 @@ class TypeRules {
     // bad fields too.
     bool valueShape = !rd->isPolymorphic();
     for (const FieldDecl* f : rd->fields())
-      if (isPortReference(f->getType()) || isPortArray(f->getType()) || isContextReference(f->getType()))
+      if (FieldKind k = fieldKind(*f, *rd); k == FieldKind::portReference || k == FieldKind::portArray ||
+                                            (k == FieldKind::reference && isContextReference(f->getType())))
         valueShape = false;
     for (const Subobject& o : subobjects(*rd)) {
       if (o.base != nullptr) {
@@ -1158,15 +1209,25 @@ class TypeRules {
   bool fieldFits(const FieldDecl& f, const CXXRecordDecl& rd, bool valueShape) {
     if (f.isMutable()) return false;
     QualType t = f.getType();
-    if (isPortReference(t) || isPortArray(t) || isContextReference(t)) return true;
-    if (t->isPointerType()) {
-      if (!valueShape) return false;
-      if (!whyNotOwningField(f, rd)) return true;
-      if (owning_.problem(f) == std::nullopt) return false;
-      return !whyNotObservingField(f, rd);
+    // A trusted field is a bad field for STN-179 as before STN-257, judged
+    // as the field it would be unmarked: the methods that read around bad
+    // fields are not trusted, so STN-257 keeps them away from it anyway.
+    switch (fieldKind(f, rd, /*marks=*/false)) {
+      case FieldKind::portReference:
+      case FieldKind::portArray: return true;
+      case FieldKind::reference:
+        if (isContextReference(t)) return true;
+        return valueShape && !whyNotReferenceField(t, rd);
+      case FieldKind::pointer:
+        if (!valueShape) return false;
+        if (!whyNotOwningField(f, rd)) return true;
+        if (owning_.problem(f) == std::nullopt) return false;
+        return !whyNotObservingField(f, rd);
+      case FieldKind::trusted:  // not with marks=false
+      case FieldKind::iterator:  // by its type, unlike the two rules above
+      case FieldKind::other: return !t->isReferenceType() && !whyNotFieldType(t);
     }
-    if (t->isReferenceType()) return t->isLValueReferenceType() && valueShape && !whyNotReferenceField(t, rd);
-    return !whyNotFieldType(t);
+    return false;
   }
 
   bool reachesConcurrency(QualType t, std::set<const Type*>& seen) {
@@ -1541,38 +1602,43 @@ class TypeRules {
       }
       std::string field = "field '" + o.field->getNameAsString() + "' of " + name;
       if (o.field->isMutable()) return field + " is mutable";
-      // STN-257: a field marked PORK_TRUSTED (a library's handle) is opaque:
-      // the class is a value for its users when only trusted code can touch
-      // or copy the field. Visible as an assumption.
-      if (trustedField(*o.field)) {
-        if (auto w = whyNotTrustedField(*o.field, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
-        assumed_.insert("trusted field " + o.field->getQualifiedNameAsString());
-        continue;
+      switch (fieldKind(*o.field, *rd)) {
+        case FieldKind::trusted:
+          // STN-257: a field marked PORK_TRUSTED (a library's handle) is
+          // opaque: the class is a value for its users when only trusted
+          // code can touch or copy the field. Visible as an assumption.
+          if (auto w = whyNotTrustedField(*o.field, *rd))
+            return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
+          assumed_.insert("trusted field " + o.field->getQualifiedNameAsString());
+          continue;
+        case FieldKind::pointer:
+          // STN-106: an owning pointer field (RAII) is part of the value.
+          // STN-172: an observing `const T*` is a loan that may be null.
+          if (auto w = whyNotOwningField(*o.field, *rd)) {
+            if (owning_.problem(*o.field) == std::nullopt)
+              return field + " has type " + typeName(o.type()) + *w;
+            if (auto ow = whyNotObservingField(*o.field, *rd))  // as above
+              return field + " has type " + typeName(o.type()) +
+                     (ow->empty() || ownershipAttempt(*o.field, *rd) ? *w : *ow);
+          }
+          continue;
+        case FieldKind::portReference:
+        case FieldKind::reference:
+          // A reference field in an aggregate is a loan field that is never
+          // null and never rebound (`struct R { const std::string& s; }`),
+          // like a pointer the loan model follows (STN-158). A port
+          // reference is none in a value type.
+          if (auto w = whyNotReferenceField(o.type(), *rd)) return field + " has type " + typeName(o.type()) + *w;
+          continue;
+        case FieldKind::iterator:
+          if (auto it = iteratorField(o.type(), *rd); it && !it->empty())
+            return field + " has type " + typeName(o.type()) + *it;
+          continue;
+        case FieldKind::portArray:  // no port in a value type: judged by its type
+        case FieldKind::other:
+          if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
+          continue;
       }
-      // STN-106: ett ägande pekarfält (RAII) är en del av värdet.
-      // STN-172: ett observerande `const T*` är ett lån som kan vara null.
-      if (o.type()->isPointerType()) {
-        if (auto w = whyNotOwningField(*o.field, *rd)) {
-          if (owning_.problem(*o.field) == std::nullopt)
-            return field + " has type " + typeName(o.type()) + *w;
-          if (auto ow = whyNotObservingField(*o.field, *rd))  // as above
-            return field + " has type " + typeName(o.type()) +
-                   (ow->empty() || ownershipAttempt(*o.field, *rd) ? *w : *ow);
-        }
-        continue;
-      }
-      // ett referensfält i ett aggregat är ett lånefält som aldrig är
-      // null och aldrig byts (`struct R { const std::string& s; }`), som en
-      // pekare som lånemodellen följer (STN-158).
-      if (o.type()->isLValueReferenceType()) {
-        if (auto w = whyNotReferenceField(o.type(), *rd)) return field + " has type " + typeName(o.type()) + *w;
-        continue;
-      }
-      if (auto it = iteratorField(o.type(), *rd)) {
-        if (!it->empty()) return field + " has type " + typeName(o.type()) + *it;
-        continue;
-      }
-      if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
     }
     // STN-53, STN-158: two reference fields that may refer to the same
     // object, as for an object type. Writes through one change the other,
