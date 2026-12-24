@@ -204,6 +204,9 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
           if (answers[k] && answers[k]->empty()) v.provedFor = q.domain;
         }
       }
+      // A failed stage keeps whether the prover stopped at a limit, so the
+      // report names the limit and not a tool error.
+      if (!answers[k] && !answers[k].error().notRun) v.limitHit = hitLimit(answers[k].error());
       if (!accept(stage, answers[k], d)) continue;
       if (stage != Stage::equality) next.push_back(std::move(q));
       else {

@@ -1,4 +1,5 @@
 #include "Diamond.hpp"
+#include "Reasons.hpp"
 
 #include <gtest/gtest.h>
 
@@ -8,10 +9,12 @@ using namespace pork;
 class Script : public IProver {
  public:
   std::string configuration() const override { return "test"; }
-  unsigned calls = 0, timeout = 0;
+  unsigned calls = 0, timeout = 0, crash = 0;
   bool empty = false, retryTimeout = false;
   ProofResult prove(const std::string& program) override {
-    if (++calls == timeout || (retryTimeout && calls == 5)) return std::unexpected(ProverError{"timeout", true});
+    ++calls;
+    if (calls == crash) return std::unexpected(ProverError{"cbmc exited with status 6", false});
+    if (calls == timeout || (retryTimeout && calls == 5)) return std::unexpected(ProverError{"timeout", true});
     if (program.contains(kGoldMarker) && !empty)
       return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
     return std::vector<ProofFailure>{};
@@ -61,6 +64,29 @@ TEST(Diamond, TimeoutStopsEachStage) {
     ASSERT_TRUE(v.diamond);
     EXPECT_EQ(v.diamond->status, "timeout");
     EXPECT_EQ(f.prover.calls, stage);
+    EXPECT_TRUE(v.limitHit) << stage;
+  }
+}
+
+// The limit line follows the verdict: a timeout in any stage is a time
+// limit, and only a prover that failed otherwise is a tool error.
+TEST(Diamond, LimitLineNamesTimeoutNotToolError) {
+  for (unsigned stage : {1, 2, 3}) {
+    Fixture f;
+    f.prover.timeout = stage;
+    auto& v = f.run();
+    auto limit = limitOf(v.reason, "i", "cbmc", v.sizeBound, v.limitHit);
+    ASSERT_TRUE(limit) << v.reason;
+    EXPECT_EQ(limit->kind, "time") << stage << ": " << limitText(*limit);
+  }
+  for (unsigned stage : {1, 2, 3}) {
+    Fixture f;
+    f.prover.crash = stage;
+    auto& v = f.run();
+    EXPECT_FALSE(v.limitHit) << stage;
+    auto limit = limitOf(v.reason, "i", "cbmc", v.sizeBound, v.limitHit);
+    ASSERT_TRUE(limit) << v.reason;
+    EXPECT_EQ(limit->kind, "tool error") << stage;
   }
 }
 
