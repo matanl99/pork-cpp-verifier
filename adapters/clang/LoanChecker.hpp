@@ -52,23 +52,22 @@ namespace pork {
 using namespace clang;
 using namespace loancheck;
 
-// Över enheter: ett körläge där ett `std::unique_ptr<T>&`-argument till
-// en egen funktion utan definition i TU:n antas behållet (inte tömt). Varje
-// sådant antagande blir ett villkor som kärnan prövar mot den anropades
-// sammanfattning (keptOwnerParams).
+// Across units: a run mode where a `std::unique_ptr<T>&` argument to an own function without a
+// definition in the TU is assumed kept (not emptied). Each such assumption becomes a condition
+// that the core checks against the callee's summary (keptOwnerParams).
 struct KeptMode {
-  bool all = false;                                         // alla antaganden tillåtna
-  std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;       // annars bara dessa
-  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall, SrcLess> used;  // de som gjordes
+  bool all = false;                                         // all assumptions allowed
+  std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;       // otherwise only these
+  std::map<std::pair<const Expr*, unsigned>, KeptOwnerCall, SrcLess> used;  // the ones that were made
 };
 
 struct LoanContext::Impl {
   const LoanSummaries& lib;
-  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> summaries;  // nullopt: pågår
+  std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> summaries;  // nullopt: in progress
   std::map<const FunctionDecl*, Reason, SrcLess> verdicts;
-  // openedIn: har klassen fält eller baser. field_empty() går igenom alla
-  // klassens deklarationer fram till första fältet (nlohmann::basic_json har
-  // hundratals medlemmar före fälten), och frågan ställs för varje anrop.
+  // openedIn: whether the class has fields or bases. field_empty() goes through all the
+  // class's declarations up to the first field (nlohmann::basic_json has hundreds of members
+  // before the fields), and the question is asked for every call.
   std::map<const CXXRecordDecl*, bool, SrcLess> hasParts{};
   // A function that calls itself: its summary is found as a fixpoint, and
   // while it is, only its own body sees the candidate (`iterating`); the
@@ -111,15 +110,15 @@ namespace loancheck {
 // STN-236: includes shared owners nested in fields and container elements.
 bool mayHoldShared(QualType t);
 
-// --- Kontrollen --------------------------------------------------------------
+// --- The check --------------------------------------------------------------
 
-// Lånen per lokal variabel, och tomhet (STN-89): platser (std::unique_ptr, en
-// lokal pekare från get()) som kan vara tomma, där en plats också täcker allt
-// under sig, och platser som säkert inte är tomma (kontrollerade eller
-// tilldelade). `outsideEmpty`: det som nås genom referensfält kan vara tomt.
+// The loans per local variable, and emptiness (STN-89): places (std::unique_ptr, a local pointer
+// from get()) that may be empty, where a place also covers everything under it, and places that
+// are surely not empty (checked or assigned). `outsideEmpty`: what is reached through reference
+// fields may be empty.
 struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
-  // Lån som lagrats utanför funktionen (i en parameter, *this): de lever
-  // efter funktionen, så de räknas som använda till slutet. Lån -> målet.
+  // Loans stored outside the function (in a parameter, *this): they live after the function,
+  // so they count as used until the end. Loan -> target.
   std::map<int, Place> heldOutside;
   // STN-244 has one allocation site. Its iteration-local identity is the
   // place owner[*]. Keep both alternatives at a control-flow join.
@@ -131,18 +130,17 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   }
   std::set<Place> empty;
   std::set<Place> full;
-  // Platser som funktionen själv kan ha tömt (en flytt, reset, en
-  // tilldelning, ett anrop, konstruktorns okonstruerade fält), till skillnad
-  // från en kontroll (`if (p)`) som bara säger att platsen redan var tom.
-  // Växer bara. Sammanfattningens exitEmpty tar bara med dessa.
+  // Places that the function itself may have emptied (a move, reset, an assignment, a call,
+  // the constructor's unconstructed fields), as opposed to a check (`if (p)`) that only says
+  // the place was already empty. Only grows. The summary's exitEmpty includes only these.
   std::set<Place> emptied;
   bool outsideEmpty = false;
-  // STN-54: ett anrop som når en port kan tömma allt utanför funktionen
-  // (parametrarnas mål, *this) tills det kontrolleras igen.
+  // STN-54: a call that reaches a port may empty everything outside the function (the
+  // parameters' targets, *this) until it is checked again.
   bool externalEmpty = false;
-  // STN-112: vektorer, spans och vyer som säkert inte är tomma (efter
-  // en kontroll, eller en span ur ett icke-tomt objekt). Bara för data(): en
-  // ändring av platsen glömmer det (LoanChecker::forgetChanged).
+  // STN-112: vectors, spans and views that are surely not empty (after a check, or a span from
+  // a non-empty object). Only for data(): a change of the place forgets it
+  // (LoanChecker::forgetChanged).
   std::set<Place> nonEmpty;
   // vector, deque and list whose last element is known non-empty (a
   // push_back or emplace_back of a non-empty owner, nothing changed since):
@@ -294,10 +292,10 @@ class LoanChecker {
   std::vector<PlaceRef> slottedList(const InitListExpr* l, const State& s);
   void collectInit(const Expr* i, std::vector<PlaceRef>& out, const State& s);
 
-  // --- Anrop -----------------------------------------------------------------
+  // --- Calls -----------------------------------------------------------------
   struct Operand {
     const Expr* e;
-    QualType param;  // null: objektet, eller variadiskt
+    QualType param;  // null: the object, or variadic
     bool object = false;
   };
   bool selfSwapDefined(const FunctionDecl* fd, const Stmt* call, const Expr* a, const Expr* b) const;
@@ -363,7 +361,7 @@ class LoanChecker {
   // In LoanCheckerCalls.cpp: known objects and positions, the effects of calls, what calls and lambdas store.
   static std::optional<std::vector<const FieldDecl*>> knownContainer(const Place& p);
 
-  // Den kända vägen till ett objekt (en behållare som anropet görs på).
+  // The known path to an object (a container that the call is made on).
   static std::optional<std::vector<const FieldDecl*>> knownObject(const Place& p) { return known(p, false); }
   static std::optional<std::vector<const FieldDecl*>> known(const Place& p, bool elements);
   static bool sameBinding(const Place& a, const Place& b);
@@ -438,9 +436,9 @@ class LoanChecker {
   Place selfPlace() const { return {rootOf(&fd_, Root::self), {}}; }
   const FieldDecl* captureField(const VarDecl& vd) const;
 
-  // Det ett lånebärande värde (pekare, iterator, vy, lambda) når kan innehålla
-  // en unique_ptr: pekarens mål, operator* i en iterator, elementtypen i en vy,
-  // det en lambda fångar.
+  // What a loan-carrying value (pointer, iterator, view, lambda) reaches may contain a
+  // unique_ptr: the pointer's target, operator* of an iterator, the element type of a view,
+  // what a lambda captures.
   std::set<const CXXRecordDecl*, SrcLess> reachSeen_;
   static const FieldDecl* singleTextView(const CXXRecordDecl* rd);
   bool reachesUnique(QualType t);
@@ -450,7 +448,7 @@ class LoanChecker {
   static Place norm(Place p);
   std::vector<Place> trackedPlaces(const Expr* e, const State& s);
 
-  // e täcker p: allt under e (och e själv).
+  // e covers p: everything under e (and e itself).
   static bool covers(const Place& e, const Place& p) { return overlap(e, p) && e.path.size() <= p.path.size(); }
   static bool strong(const Place& p);
   static bool outsideRoot(const Place& p);
@@ -498,13 +496,12 @@ class LoanChecker {
   void unknownRequirements(const Expr* call, const FunctionDecl* fd, const LoanRule& rule,
                            const std::vector<Operand>& ops, const State& s);
 
-  // Ett pekarvärde (STN-89, STN-112): inte null, en pekarparameter som
-  // antas inte vara null vid ingången (ett krav om funktionen förlitar sig
-  // på det), eller kanske null. Okända pekarvärden (std::get_if, ett anrop som
-  // returnerar en pekare) kan vara null.
+  // A pointer value (STN-89, STN-112): not null, a pointer parameter assumed not null at entry
+  // (a requirement if the function relies on it), or maybe null. Unknown pointer values
+  // (std::get_if, a call that returns a pointer) may be null.
   enum class Null { no, assumed, maybe };
 
-  // STN-141: p:s null-tillstånd före exchange(p, v), per anrop.
+  // STN-141: p's null state before exchange(p, v), per call.
   struct OldNull {
     Null null = Null::maybe;
     std::vector<Place> assumed;
@@ -547,20 +544,19 @@ class LoanChecker {
   bool knownNonEmpty(const Expr* obj, const State& s);
   static bool nonEmptyList(const Expr* e);
 
-  // `c.empty()`, `c.size() == 0`, `c.size() != 0`, `c.size() > 0` (och
-  // omvänt, `0 < c.size()`) för ett c av en typ med data() ovan.
+  // `c.empty()`, `c.size() == 0`, `c.size() != 0`, `c.size() > 0` (and conversely, `0 <
+  // c.size()`) for a c of a type with data() above.
   struct EmptinessTest {
     const Expr* e;
-    bool positive;  // sant villkor = inte tom
+    bool positive;  // true condition = not empty
   };
   std::optional<EmptinessTest> emptinessTest(const Expr* c) const;
 
-  // Efter en sats: det som ändrades kan vara tomt (change() ser varje
-  // skrivning som lånemodellen ser). Försiktigt därtill: ett anrop som får
-  // ändra ett objekt (ett icke-const argument eller objekt, utom där std.txt
-  // säger att det bara läser) glömmer det också. En span eller vy som byggs
-  // ur ett icke-tomt objekt är icke-tom (lånet håller objektet oförändrat
-  // medan den används, G2).
+  // After a statement: what changed may be empty (change() sees every write that the loan
+  // model sees). Conservatively also: a call that may change an object (a non-const argument
+  // or object, except where std.txt says it only reads) forgets it too. A span or view built
+  // from a non-empty object is non-empty (the loan keeps the object unchanged while it is
+  // used, G2).
   std::vector<Place> changed_;
   std::vector<Place> pushedBack_;
   static bool backContainer(const CXXRecordDecl* rd);
@@ -571,7 +567,7 @@ class LoanChecker {
   // Villkor: `p`, `!p`, `p != nullptr`, `p.get() == nullptr`, `b` (pekare).
   struct NullTest {
     const Expr* e;
-    bool positive;  // sant villkor = inte tom
+    bool positive;  // true condition = not empty
   };
   std::optional<NullTest> nullTest(const Expr* c) const;
   std::vector<Place> testedPlaces(const Expr* e, const State& s);
@@ -625,7 +621,7 @@ class LoanChecker {
   bool isArgvCopy(const VarDecl* vd) const;
   std::set<const Stmt*, SrcLess> memsetParts_;
 
-  // STN-17: &x i memset över hela x (memsetWhole)
+  // STN-17: &x in memset over all of x (memsetWhole)
   const OwnershipFacts& ownership_;
   const FunctionDecl& fd_;
   const SourceManager& sm_;
@@ -635,7 +631,7 @@ class LoanChecker {
                               // STN-175
   std::map<const CFGBlock*, State, SrcLess> thrown_;
 
-     // STN-175: tillståndet in i try-blocket d
+     // STN-175: the state into the try block d
   bool thrownChanged_ = false;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
   AnalysisDeclContext* ac_ = nullptr;
@@ -649,17 +645,17 @@ class LoanChecker {
   Summary& record_;
   KeptMode* kept_ = nullptr;
 
-  // över enheter, bara i en omkörning
+  // across units, only in a rerun
   // a move from a place of unknown state into a local makes the local
   // "may be empty" instead of requiring the place non-empty at entry;
   // counts how often that was done (nullptr: off, the requirement is made).
   int* lenient_ = nullptr;
   const VarDecl* consumed_ = nullptr;
 
-  // under ett `consumes`-anrop
+  // during a `consumes` call
   mutable Types types_;
 
-  // minne (mutable: används i const-metoder)
+  // memory (mutable: used in const methods)
   std::vector<Loan> loans_;
   unsigned callDepth_ = 0;
 
@@ -679,9 +675,9 @@ class LoanChecker {
   // polymorphic object: changeKeeping words a loan that ends as the call's.
   std::string portCall_;
 
-  // En lambda som fångar med referens eller fångar this kan ändra ett
-  // objekt när den anropas, utan att anropet nämner objektet. Då följs inte
-  // tomheten för data() i funktionen alls.
+  // A lambda that captures by reference or captures this may change an object when it is
+  // called, without the call naming the object. Then emptiness for data() is not followed in
+  // the function at all.
   bool trackViews_ = true;
   std::set<const Expr*> loopConditions_;
 
