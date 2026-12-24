@@ -532,6 +532,9 @@ set_tests_properties(unique_owner PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME pork_gold
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gold.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_gold PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+add_test(NAME contract_mutations
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contract_mutations.py $<TARGET_FILE:pork>)
+set_tests_properties(contract_mutations PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME post_unused
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_post_unused.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/post_unused)
