@@ -9,11 +9,11 @@ using namespace clang;
 
 namespace pork::loancheck {
 
-// Den kända vägen till behållaren som en iterator pekar in i: utan den
-// sista nivån ägd lagring (elementen). nullopt om en nivå före den är okänd
-// (ett element i en annan behållare, en union): m[0] och m[1] är båda
-// m[*], och [*] säger inte vilket element. Nått genom en referens (via):
-// vägen fram till bindningen är känd, den gäller ett objekt.
+// The known path to the container that an iterator points into: without the last
+// level of owned storage (the elements). nullopt if a level before it is unknown
+// (an element in another container, a union): m[0] and m[1] are both m[*], and
+// [*] does not say which element. Reached through a reference (via): the path up
+// to the binding is known, and it applies to one object.
 std::optional<std::vector<const FieldDecl*>> LoanChecker::knownContainer(const Place& p) {
   return known(p, true);
 }
@@ -45,26 +45,26 @@ bool LoanChecker::sameBinding(const Place& a, const Place& b) {
   return a.via == b.via && (a.via == nullptr || (a.viaDepth == b.viaDepth && a.viaExtra == b.viaExtra));
 }
 
-// Måste a och b peka in i samma objekt? (Två iteratorer i ett intervall
-// eller en jämförelse.) Samma rot och samma kända väg. overlap() svarar
-// på "kan"; här krävs "måste". Två rötter som kan alias:a (en
-// kontextreferens och en parameter) kan också vara olika.
+// Must a and b point into the same object? (Two iterators in a range or a
+// comparison.) The same root and the same known path. overlap() answers "can";
+// here "must" is required. Two roots that can alias (a context reference and a
+// parameter) can also be different.
 bool LoanChecker::mustBeSameObject(const Place& a, const Place& b) {
   if (a.root != b.root || !sameBinding(a, b)) return false;
   auto x = knownContainer(a), y = knownContainer(b);
   return x && y && *x == *y;
 }
 
-// Måste lånet `loan` peka in i objektet `object`? (STN-74.)
+// Must the loan `loan` point into the object `object`? (STN-74.)
 bool LoanChecker::mustPointInto(const Place& loan, const Place& object) {
   if (loan.root != object.root || !sameBinding(loan, object)) return false;
   auto x = knownContainer(loan), y = knownObject(object);
   return x && y && *x == *y;
 }
 
-// Villkoret i en range-for (`__begin != __end`): kompilatorns egna
-// variabler, satta från samma __range och aldrig ändrade av användarkod,
-// pekar in i samma objekt också när __range kan vara ett av flera.
+// The condition in a range-for (`__begin != __end`): the compiler's own
+// variables, set from the same __range and never changed by user code, point into
+// the same object also when __range can be one of several.
 bool LoanChecker::rangeForBounds(const Expr* a, const Expr* b) {
   auto implicitVar = [](const Expr* e, llvm::StringRef prefix) {
     const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
@@ -75,7 +75,7 @@ bool LoanChecker::rangeForBounds(const Expr* a, const Expr* b) {
          (implicitVar(a, "__end") && implicitVar(b, "__begin"));
 }
 
-// x.data() + n (LocalCheck godtar bara x.data() + x.size()).
+// x.data() + n (LocalCheck accepts only x.data() + x.size()).
 bool LoanChecker::endPointer(const BinaryOperator* b) {
   if (b == nullptr || b->getOpcode() != BO_Add || !b->getType()->isPointerType()) return false;
   const auto* d = dyn_cast<CXXMemberCallExpr>(b->getLHS()->IgnoreParenImpCasts());
@@ -87,7 +87,7 @@ bool LoanChecker::endPointerExpr(const Expr* e) {
   return endPointer(dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts()));
 }
 
-// nullopt = alla samma; annars ett par som kan vara olika objekt.
+// nullopt = all the same; otherwise a pair that can be different objects.
 std::optional<std::pair<std::string, std::string>> LoanChecker::differentObjects(const std::vector<PlaceRef>& a,
                                                                      const std::vector<PlaceRef>& b) {
   for (const PlaceRef& x : a)
@@ -129,20 +129,20 @@ bool LoanChecker::stringCopy(const FunctionDecl& fd) {
          md->getName() == "copy" && (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
 }
 
-// En fri funktion (eller statisk) i en systemheader, eller en niebloid i
-// std::ranges: std::sort, std::copy, std::ranges::sort.
+// A free function (or static) in a system header, or a niebloid in std::ranges:
+// std::sort, std::copy, std::ranges::sort.
 bool LoanChecker::freeStdFunction(const FunctionDecl* fd) const {
   if (fd == nullptr || !library::systemDeclaration(*fd) || !inStd(*fd)) return false;
   if (!niebloid(*fd).empty()) return true;
   const auto* md = dyn_cast<CXXMethodDecl>(fd);
-  // LC2 (granskning 2026-12-04): en statisk std `operator()` (std::ranges::
-  // equal_to, less, compare_three_way) anropas som en fri funktion.
+  // LC2 (review 2026-12-04): a static std `operator()` (std::ranges::equal_to,
+  // less, compare_three_way) is called as a free function.
   if (md != nullptr && md->isStatic() && fd->getOverloadedOperator() == OO_Call) return true;
   return (md == nullptr || md->isStatic()) && fd->getOverloadedOperator() == OO_None;
 }
 
-// Operanderna a och b (argumentnummer + firstArg) är ett intervall enligt
-// sammanfattningen (interval(i,j)).
+// The operands a and b (argument number + firstArg) are a range according to the
+// summary (interval(i,j)).
 bool LoanChecker::inInterval(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg) {
   if (a < firstArg || b < firstArg) return false;
   std::size_t i = std::min(a, b) - firstArg, j = std::max(a, b) - firstArg;
@@ -161,13 +161,13 @@ bool LoanChecker::bothInput(const LoanRule& rule, std::size_t a, std::size_t b, 
   return false;
 }
 
-// sameAs(i,j) och argumenten är samma uttryck: samma värde, eftersom inget
-// i dem har sidoeffekt (STN-20) och anropen i dem är std-anrop.
+// sameAs(i,j) and the arguments are the same expression: the same value, since
+// nothing in them has a side effect (STN-20) and the calls in them are std calls.
 bool LoanChecker::samePosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
                   const std::vector<Operand>& ops) const {
   if (a < firstArg || b < firstArg) return false;
-  // Parametern y är då samma iterator som x: också i par med det x bildar
-  // ett intervall med (result och last1).
+  // Parameter y is then the same iterator as x: also in pairs with what x forms a
+  // range with (result and last1).
   for (const auto& [x, y] : rule.sameAs) {
     std::size_t ax = x + firstArg, ay = y + firstArg;
     if (ay >= ops.size() || !sameExpression(ops[ax].e, ops[ay].e)) continue;
@@ -237,10 +237,10 @@ const Expr* LoanChecker::beginOperand(const Expr* e) {
   return nullptr;
 }
 
-// STN-157: before(x,y)/after(x,y) och argumentet x är argumentet y plus
-// (minus) en konstant k > 0, i samma uttryck (`v.begin() + 1` och
-// `v.begin()`): y ligger före (efter) x i samma objekt. Då får y överlappa
-// x och det x bildar ett intervall med.
+// STN-157: before(x,y)/after(x,y) and argument x is argument y plus (minus) a
+// constant k > 0, in the same expression (`v.begin() + 1` and `v.begin()`): y
+// lies before (after) x in the same object. Then y may overlap x and what x forms
+// a range with.
 bool LoanChecker::offsetPosition(const LoanRule& rule, std::size_t a, std::size_t b, std::size_t firstArg,
                     const std::vector<Operand>& ops) const {
   if (a < firstArg || b < firstArg) return false;
@@ -257,7 +257,7 @@ bool LoanChecker::offsetPosition(const LoanRule& rule, std::size_t a, std::size_
   return check(rule.before, true) || check(rule.after, false);
 }
 
-// e är base + k (plus) eller base - k (!plus) med k en heltalskonstant > 0.
+// e is base + k (plus) or base - k (!plus) with k an integer constant > 0.
 bool LoanChecker::offsetOf(const Expr* e, const Expr* base, bool plus) const {
   e = iteratorValue(e);
   const Expr* lhs = nullptr;
@@ -299,7 +299,7 @@ bool LoanChecker::sameExpression(const Expr* a, const Expr* b) const {
   return fx == fy;
 }
 
-// Genom kopior och konverteringar av iteratorn (std-konstruktorer).
+// Through copies and conversions of the iterator (std constructors).
 const Expr* LoanChecker::iteratorValue(const Expr* e) const {
   for (;;) {
     e = e->IgnoreParenImpCasts();
@@ -328,12 +328,13 @@ bool LoanChecker::onlyStdCalls(const Stmt* s) const {
   return true;
 }
 
-// En metod i en std-behållare ([[gsl::Owner]]).
+// A method of a std container ([[gsl::Owner]]).
 bool LoanChecker::isOwnerMethod(const CXXMethodDecl& md) const {
   return sm_.isInSystemHeader(md.getLocation()) && isGslOwner(md.getParent());
 }
 
-// Behållarens egen iteratortyp (iterator, const_iterator, local_iterator ...).
+// The container's own iterator type (iterator, const_iterator, local_iterator
+// ...).
 bool LoanChecker::ownIterator(const CXXRecordDecl& owner, QualType param) {
   QualType p = param.getNonReferenceType().getCanonicalType().getUnqualifiedType();
   const ASTContext& ast = owner.getASTContext();
@@ -410,7 +411,7 @@ static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl&
   return pairs;
 }
 
-// Effekter av ett anrop: vad skrivs, och överlappar referensoperanderna (G3)?
+// Effects of a call: what is written, and do the reference operands overlap (G3)?
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   const Effect effect = rule.effect;
@@ -441,23 +442,23 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     return;
   }
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
-  // `it = c.erase(it)`: iteratorn i arg0 dör men skrivs över direkt.
+  // `it = c.erase(it)`: the iterator in arg0 dies but is overwritten directly.
   const VarDecl* consumed = rule.consumes ? consumedVariable(call, ops) : nullptr;
   struct Reset {
     const VarDecl*& v;
     ~Reset() { v = nullptr; }
   } reset{consumed_};
   consumed_ = consumed;
-  // En flytt av ett objekt som lånar ur sig självt (`n.view = n.name;
-  // Named m{std::move(n)};`): kopian får källans lån, men flytten ändrar det
-  // lånet pekar in i (en std::string flyttar sina tecken; en std::vector ger
-  // bort sin buffert till målet, som modellen inte vet att lånet nu gäller).
-  // Detsamma när en std-funktion eller en funktion utan sammanfattning får
-  // objektet genom en icke-const referens (`v.push_back(std::move(n))`,
-  // `std::swap(n, m)`, `std::optional<Named>{std::move(n)}`): den kan flytta
-  // det och ge lånet till något anroparen behåller. En egen funktion med
-  // sammanfattning ändrar bara det sammanfattningen säger, och den ändringen
-  // kontrolleras mot lånen som vanligt.
+  // A move of an object that borrows from itself
+  // (`n.view = n.name; Named m{std::move(n)};`): the copy gets the source's loan,
+  // but the move changes what the loan points into (a std::string moves its
+  // characters; a std::vector gives its buffer to the target, which the model
+  // does not know the loan now applies to). The same when a std function or a
+  // function without a summary gets the object through a non-const reference
+  // (`v.push_back(std::move(n))`, `std::swap(n, m)`,
+  // `std::optional<Named>{std::move(n)}`): it can move it and give the loan to
+  // something the caller keeps. An own function with a summary changes only what
+  // the summary says, and that change is checked against the loans as usual.
   if (checking_ && !error_ && fd != nullptr) {
     const auto* mm = dyn_cast<CXXMethodDecl>(fd);
     const auto* mc = dyn_cast_or_null<CXXConstructorDecl>(mm);
@@ -472,8 +473,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       if (!moved && !(opaque && byRef && src.e->getType()->isRecordType())) continue;
       for (const PlaceRef& from : places(src.e, s))
         for (const PlaceRef& r : heldBy(src.e, s))
-          // Bara ett lån in i samma lokala objekt: det en referensparameter
-          // håller (`std::ostream& os`) är okänt, inte ett lån av den själv.
+          // Only a loan into the same local object: what a reference parameter
+          // holds (`std::ostream& os`) is unknown, not a loan of itself.
           if (from.place.root.kind == Root::object && r.place.root == from.place.root &&
               mayInvalidate(from.place, r.place)) {
             if (moved)
@@ -484,11 +485,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           }
     }
   }
-  // Egen funktion med sammanfattning: exakt vad den ändrar, per operand.
+  // Own function with a summary: exactly what it changes, per operand.
   const CalleeKnowledge known = isa<CallExpr>(call) ? calleeKnowledge(fd, call) : CalleeKnowledge{};
   const Summary* own = known.summary;
   std::vector<std::vector<PlaceRef>> ownChanges(ops.size());
-  std::vector<std::vector<unsigned char>> ownKeeps(ops.size());  // parallellt med ownChanges
+  std::vector<std::vector<unsigned char>> ownKeeps(ops.size());  // parallel to ownChanges
   std::vector<char> ownDirect(ops.size(), 0), ownThrough(ops.size(), 0);
   if (own != nullptr) {
     for (const auto& [slot, path] : own->writes)
@@ -514,19 +515,20 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         ownKeeps[k].insert(ownKeeps[k].end(), m.size(), 0);
       }
   }
-  // Operanderna som kan nå samma objekt: referensoperander (det de betecknar)
-  // och lånebärande operander (det de pekar på).
+  // The operands that can reach the same object: reference operands (what they
+  // denote) and loan-carrying operands (what they point to).
   struct Reach {
     std::vector<PlaceRef> places;
     bool written;
-    bool loanSet;  // ett lånebärande värde (iterator, span, lambda)
+    bool loanSet;  // a loan-carrying value (iterator, span, lambda)
     std::size_t operand;
-    bool invalidates = true;  // skrivningen ogiltigförklarar ägd lagring (inte `insert`)
-    bool direct = false;      // det operanden betecknar (inte det den håller)
+    bool invalidates = true;  // the write invalidates owned storage (not `insert`)
+    bool direct = false;      // what the operand denotes (not what it holds)
   };
-  // Argumentets nummer (utan objektet), för `position`/`range`.
+  // The argument's number (without the object), for `position`/`range`.
   const std::size_t firstArg = !ops.empty() && ops.front().object ? 1 : 0;
-  // copies: en const T&-parameter vars värde läses innan objektet ändras.
+  // copies: a const T& parameter whose value is read before the object is
+  // changed.
   auto copiedIn = [&](std::size_t k) {
     return rule.copies && k >= firstArg && !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
            ops[k].param->getPointeeType().isConstQualified() && !operandLoanBearing(ops[k]);
@@ -561,16 +563,17 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   auto mayPointIntoObject = [&](std::size_t k) {
     if (k < firstArg) return false;
     if (copiedIn(k) || nodeArgument(k)) return true;
-    // STN-150: med `position` och interval(0,j) är j slutet på samma intervall,
-    // alltså också en position i objektet (samma objekt kontrolleras för intervallet).
+    // STN-150: with `position` and interval(0,j), j is the end of the same range,
+    // so also a position in the object (the same object is checked for the
+    // range).
     bool intervalEnd = rule.position && std::ranges::any_of(rule.intervals, [&](const auto& iv) {
                          return iv.first == 0 && k == firstArg + iv.second;
                        });
     return (rule.position && k == firstArg) || intervalEnd || (rule.range && operandLoanBearing(ops[k]));
   };
   std::vector<Reach> refs;
-  std::vector<PlaceRef> through;  // skrivs genom lån som operanderna håller
-  std::vector<std::vector<PlaceRef>> compared;  // operander till en jämförelse
+  std::vector<PlaceRef> through;  // written through loans that the operands hold
+  std::vector<std::vector<PlaceRef>> compared;  // operands of a comparison
   bool port = false;
   for (std::size_t k = 0; k < ops.size(); ++k) {
     const Operand& o = ops[k];
@@ -583,11 +586,10 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       held = objectPointer ? heldIn(values(o.e, s), type, o.e, s)
              : o.e->isGLValue() ? heldBy(o.e, s)
                                 : values(o.e, s);
-    // Ett polymorft objekt, eller ett som håller en referens till ett. Inte
-    // en lokal utström (STN-170 del 1): dess dynamiska typ är std:s egen,
-    // och den håller inget ur programmet (ovan). STN-216: an object of a
-    // final class is of that class: its own methods run, with their
-    // summaries.
+    // A polymorphic object, or one that holds a reference to one. Not a local
+    // output stream (STN-170 part 1): its dynamic type is std's own, and it holds
+    // nothing from the program (above). STN-216: an object of a final class is of
+    // that class: its own methods run, with their summaries.
     // STN-258: a declared effect is all that the function does, also what
     // it reaches through the object (a call that runs that function, not
     // an override: CalleeSource::dispatched has no declared effect).
@@ -610,12 +612,12 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       bool refParam = !o.param.isNull() && o.param->isReferenceType();
       bool constRef = refParam && o.param->getPointeeType().isConstQualified();
       written = refParam && !constRef;
-      if (o.param.isNull() && o.e->isGLValue()) written = true;  // variadiskt/okänt: försiktigt
+      if (o.param.isNull() && o.e->isGLValue()) written = true;  // variadic/unknown: cautious
     }
-    // En flytt in i anropet förbrukar platsen, vad sammanfattningen än säger
-    // om resten (P-d): en icke-const T&&-parameter, eller objektet i en
-    // &&-kvalificerad metod, får ta innehållet (`o.value_or(std::move(v))`,
-    // `std::move(o).value_or(d)`). Lån in i den ägda lagringen dör.
+    // A move into the call consumes the place, whatever the summary says about
+    // the rest (P-d): a non-const T&& parameter, or the object in an &&-qualified
+    // method, may take the contents (`o.value_or(std::move(v))`,
+    // `std::move(o).value_or(d)`). Loans into the owned storage die.
     if (own == nullptr && !written && !rule.forwards) {
       if (o.object)
         written = md != nullptr && md->getRefQualifier() == RQ_RValue && !md->isConst();
@@ -627,14 +629,14 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       refs.push_back({operandPlaces(o, s), written, false, k,
                       !(o.object && (effect == Effect::insert || appendsWithinCapacity(call, s))), true});
     if (loanBearing) {
-      // En lambda (operator() const), proxy eller ett okänt anrop kan skriva
-      // genom de exklusiva lånen; sammanfattningar säger när det inte händer.
+      // A lambda (operator() const), proxy or an unknown call can write through
+      // the exclusive loans; summaries say when it does not happen.
       bool writesThrough = own != nullptr ? ownThrough[k] != 0
                           : effect == Effect::standard || effect == Effect::insert;
-      // En std-behållares egen metod kopierar, flyttar och förstör element men
-      // skriver inte genom det de lånar, om elementen inte kör användarkod.
-      // Ett argument byggs in i ett element (kopieras, eller ges till dess
-      // konstruktor): utan användarkod skrivs inget genom dess lån.
+      // A std container's own method copies, moves and destroys elements but does
+      // not write through what they borrow, if the elements run no user code. An
+      // argument is built into an element (copied, or given to its constructor):
+      // without user code, nothing is written through its loans.
       if (own == nullptr && md != nullptr && inStd(*md) && !ops.empty() && ownerOperand(ops.front())) {
         QualType container = operandType(ops.front());
         QualType element = valueType(container);
@@ -642,17 +644,17 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                      : stdOnly(element) || (elementsRunNoUserCode(element) && copiesElement(container, o.e->getType())))
           writesThrough = false;
       }
-      // En implicit eller defaulted operator= kopierar eller flyttar fält för
-      // fält: lånebärande fält (vyer, pekare) får nya värden, men inget skrivs
-      // genom det de pekar på, om ingen användarkod körs.
+      // An implicit or defaulted operator= copies or moves field by field:
+      // loan-carrying fields (views, pointers) get new values, but nothing is
+      // written through what they point to, if no user code runs.
       if (md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
           !md->isUserProvided()) {
         std::set<const CXXRecordDecl*, SrcLess> seen;
         if (memberwiseRunsNoUserCode(fd_.getASTContext().getCanonicalTagType(md->getParent()), seen)) writesThrough = false;
       }
-      // STN-154: en lambda som skriver det den fångar med referens skriver
-      // genom sina lån också i en std-funktion som själv bara läser
-      // (`find_if` är `access`): anropet kör lambdan.
+      // STN-154: a lambda that writes what it captures by reference writes
+      // through its loans also in a std function that itself only reads
+      // (`find_if` is `access`): the call runs the lambda.
       if (own == nullptr && !writesThrough)
         if (const CXXRecordDecl* lrd = type->getAsCXXRecordDecl(); lrd != nullptr && lrd->isLambda())
           writesThrough = lambdaWritesCaptures(*lrd);
@@ -668,25 +670,25 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       bool heldWritable = false;
       if (type->isPointerType() && !type->getPointeeType().isConstQualified())
         for (const PlaceRef& r : held) heldWritable = heldWritable || r.place.root.held;
-      // Iteratorer, vyer och pekare får överlappa varandra (ett intervall);
-      // dolda referenser (lambdafångst, referensmedlem) får inte.
+      // Iterators, views and pointers may overlap each other (a range); hidden
+      // references (lambda capture, reference member) may not.
       const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
       bool positions = type->isPointerType() || (rd != nullptr && isGslPointer(rd));
       refs.push_back({held, writesThrough && (!excl.empty() || heldWritable), positions, k});
-      // En jämförelse kräver samma objekt bara för positioner (iteratorer,
-      // pekare). En vy (string_view, span) är själv ett intervall, med
-      // begin(): `==` jämför innehållet (pork_examples_2/10).
+      // A comparison requires the same object only for positions (iterators,
+      // pointers). A view (string_view, span) is itself a range, with begin():
+      // `==` compares the contents (pork_examples_2/10).
       bool range = rd != nullptr && rd->hasDefinition() &&
                    !lookupName(*rd->getDefinition(), "begin").empty();
       compared.push_back(range ? std::vector<PlaceRef>{} : held);
     }
   }
-  // Kontrollerna nedan (STN-74, STN-77, G3) ändrar inte tillståndet och görs
-  // bara i kontrollpasset. I fixpunkten gör fail ingenting, men `return
-  // fail(...)` avbröt ändå överföringen och hoppade över anropets effekter:
-  // fler lån in kunde ge färre ut, och fixpunkten svänga
-  // (`object.emplace(k, std::move(value)); value = Node(std::move(object));`
-  // när value lånar sig självt, korpus 168).
+  // The checks below (STN-74, STN-77, G3) do not change the state and are made
+  // only in the check pass. In the fixpoint fail does nothing, but
+  // `return fail(...)` still aborted the transfer and skipped the call's effects:
+  // more loans in could give fewer out, and the fixpoint could oscillate
+  // (`object.emplace(k, std::move(value)); value = Node(std::move(object));` when
+  // value borrows from itself, corpus 168).
   if (checking_) {
   // A stored loan can change what an external object holds. From that
   // point the entry condition no longer proves separation, also at joins.
@@ -733,12 +735,12 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                                   " of '" + calleeName(fd) + "' may point into the buffer '" + text(source.place) + "'");
     }
   }
-  // STN-74: ett argument av behållarens egen iteratortyp (insert, erase,
-  // emplace_hint ...) ska peka in i objektet: allt det lånar ska kunna vara
-  // objektet ([sequence.reqmts]: p är en iterator i a). Oberoende av
-  // summaries/std.txt: en saknad rad får inte göra modellen osund.
-  // splice/splice_after tar avsiktligt iteratorer in i den andra listan:
-  // bara positionen (första argumentet) gäller där.
+  // STN-74: an argument of the container's own iterator type (insert, erase,
+  // emplace_hint ...) must point into the object: everything it borrows must be
+  // able to be the object ([sequence.reqmts]: p is an iterator in a). Independent
+  // of summaries/std.txt: a missing row must not make the model unsound.
+  // splice/splice_after deliberately take iterators into the other list: only the
+  // position (first argument) applies there.
   if (md != nullptr && !ops.empty() && ops.front().object && isOwnerMethod(*md)) {
     std::vector<PlaceRef> object = operandPlaces(ops.front(), s);
     std::string fname = md->getNameAsString();
@@ -748,15 +750,15 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       unsigned param = static_cast<unsigned>(k - firstArg);
       if (param >= md->getNumParams() || !ownIterator(*md->getParent(), md->getParamDecl(param)->getType()))
         continue;
-      // STN-142: ett intervall som inte börjar i första parametern är
-      // indata (s.replace(i1, i2, j1, j2): [j1, j2) var som helst,
-      // [string.replace]); att det är ett intervall kontrolleras för sig.
+      // STN-142: a range that does not start in the first parameter is input data
+      // (s.replace(i1, i2, j1, j2): [j1, j2) anywhere, [string.replace]); that it
+      // is a range is checked separately.
       if (std::ranges::any_of(rule.intervals, [&](const auto& iv) {
             return iv.first >= 1 && (param == iv.first || param == iv.second);
           }))
         continue;
-      // En mallparameter (insert(p, InputIt i, InputIt j)) som deducerats
-      // till behållarens iteratortyp är ett intervall någon annanstans ifrån.
+      // A template parameter (insert(p, InputIt i, InputIt j)) deduced to the
+      // container's iterator type is a range from somewhere else.
       if (md->getPrimaryTemplate() != nullptr)
         if (const FunctionDecl* pattern = md->getTemplateInstantiationPattern();
             pattern != nullptr && param < pattern->getNumParams() &&
@@ -776,7 +778,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       }
     }
   }
-  // Jämförelse av två iteratorer: de måste peka in i samma objekt (annars UB).
+  // Comparison of two iterators: they must point into the same object (otherwise
+  // UB).
   // [type.info]: == and != between two std::type_info compare the types,
   // not positions: the objects need not be the same (STN-212).
   const auto* typeInfo = fd != nullptr && ops.size() == 2
@@ -786,19 +789,20 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                            sm_.isInSystemHeader(typeInfo->getLocation());
   if (fd != nullptr && comparison(fd->getOverloadedOperator()) && compared.size() == 2 && ops.size() == 2 &&
       !typeCompare && !rangeForBounds(ops[0].e, ops[1].e)) {
-    // Varje möjligt ursprung ska vara samma objekt (it = c ? v.begin() : w.begin()).
+    // Every possible origin must be the same object (it = c ? v.begin() :
+    // w.begin()).
     if (!compared[0].empty() && !compared[1].empty())
       if (auto d = differentObjects(compared[0], compared[1]))
         return fail(call, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
   }
-  // STN-136: j - i för två iteratorer kräver samma sekvens
-  // ([iterator.requirements.general]); it - n har bara en lånebärande operand.
+  // STN-136: j - i for two iterators requires the same sequence
+  // ([iterator.requirements.general]); it - n has only one loan-carrying operand.
   if (fd != nullptr && fd->getOverloadedOperator() == OO_Minus && compared.size() == 2 && ops.size() == 2 &&
       !compared[0].empty() && !compared[1].empty())
     if (auto d = differentObjects(compared[0], compared[1]))
       return fail(call, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
-  // STN-77: argumentrollerna står i summaries/std.txt (interval(i,j)). Utan
-  // rad och med två eller fler iteratorer är rollerna okända: avvisas.
+  // STN-77: the argument roles are in summaries/std.txt (interval(i,j)). Without
+  // a row and with two or more iterators the roles are unknown: rejected.
   if (freeStdFunction(fd)) {
     std::size_t iterators = 0;
     for (const Reach& r : refs) iterators += r.loanSet ? 1 : 0;
@@ -806,11 +810,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       return fail(call, "the iterator arguments of '" + calleeName(fd) +
                             "' have no roles in summaries/std.txt (interval(i,j))");
   }
-  // Ett intervall (first, last) pekar in i samma objekt; std::sort(v.begin(),
-  // w.end()) är inget intervall. STN-135: också en std-konstruktor med
-  // interval(i,j) i sin rad (subrange{first, last}, span(first, last),
-  // vector(first, last)). STN-137: också en std-medlemsfunktion med en sådan
-  // rad (x.assign(first, last), x.insert(p, first, last)).
+  // A range (first, last) points into the same object; std::sort(v.begin(),
+  // w.end()) is not a range. STN-135: also a std constructor with interval(i,j)
+  // in its row (subrange{first, last}, span(first, last), vector(first, last)).
+  // STN-137: also a std member function with such a row (x.assign(first, last),
+  // x.insert(p, first, last)).
   if (freeStdFunction(fd) ||
       (fd != nullptr && sm_.isInSystemHeader(fd->getLocation()) && !rule.intervals.empty()))
     for (std::size_t i = 0; i < refs.size(); ++i)
@@ -822,18 +826,18 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           return fail(call, "the range (first, last) of '" + calleeName(fd) + "' is '" + d->first +
                                 "' to '" + d->second + "', which are not known to be the same object");
       }
-  // G3 genom referensfält: anropet skriver det ett referensfält når
-  // (absoluta platser, Spawner::game_). En referensoperand in i samma plats
-  // ändras under anropet (`use(s, s.first())` där use gör s.clear()).
+  // G3 through reference fields: the call writes what a reference field reaches
+  // (absolute places, Spawner::game_). A reference operand into the same place is
+  // changed during the call (`use(s, s.first())` where use does s.clear()).
   if (own != nullptr)
     for (const Reach& r : refs) {
       if (!r.direct) continue;
       for (const Place& aw : own->absoluteWrites)
         for (const Place& w : atCaller(aw, fd, ops, call, s))
           for (const PlaceRef& a : r.places) {
-            // Ett objekt utanför funktionen (en parameter) kan självt ligga i
-            // det referensfältet når (`other(s, q)` med q ett element i
-            // s.game_.players): inte bara lån i ägd lagring.
+            // An object outside the function (a parameter) can itself lie in what
+            // that reference field reaches (`other(s, q)` with q an element in
+            // s.game_.players): not only loans in owned storage.
             if (mayInvalidate(w, a.place) || overlap(w, a.place) ||
                 (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root, false)))
               return fail(call, "operand '" + text(a.place) + "' of the call to '" +
@@ -868,8 +872,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
               if (mayOverlap(x.place, y.place, false))
                 return fail(call, "the destination of the call to '" + calleeName(fd) +
                                       "' may point into the characters it copies ('" + text(y.place) + "')");
-  // G3: två operander som kan nå samma objekt, där en skrivs. Två
-  // lånebärande värden får överlappa (ett iteratorpar är ett intervall).
+  // G3: two operands that can reach the same object, where one is written. Two
+  // loan-carrying values may overlap (an iterator pair is a range).
   for (std::size_t i = 0; i < refs.size(); ++i)
     for (std::size_t j = i + 1; j < refs.size(); ++j) {
       // two iterator parameters of one type of the program's own
@@ -894,20 +898,20 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         }
       }
       if (!refs[i].written && !refs[j].written) continue;
-      if (refs[i].operand == refs[j].operand) continue;  // samma operand
+      if (refs[i].operand == refs[j].operand) continue;  // the same operand
       // a position in a range argument (positionIn), or its begin
       // (beginOf), of a range form of a std::ranges algorithm.
       if (own == nullptr && rangePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops)) continue;
-      // STN-112: två pekare till en egen funktion är som två referenser
-      // (copy(&a, &a)); bara std-iteratorer och -vyer bildar intervall.
-      // LC11 (granskning 2026-12-04): likaså två vyer eller iteratorer
-      // (two_spans(m, m)): den egna funktionen räknar två parametrars
-      // referenter som olika objekt (mayAlias).
+      // STN-112: two pointers to an own function are like two references
+      // (copy(&a, &a)); only std iterators and views form ranges. LC11 (review
+      // 2026-12-04): likewise two views or iterators (two_spans(m, m)): the own
+      // function counts the referents of two parameters as different objects
+      // (mayAlias).
       bool pointerPair = fd != nullptr && !library::usesLibraryLoanRules(*fd);
       if (refs[i].loanSet && refs[j].loanSet && !pointerPair) {
-        // STN-77: en std-funktion utan sammanfattning som kan skriva genom
-        // iteratorerna: överlappande iteratorer måste vara ett intervall
-        // (first, last). std::copy(b, e, d) med d i [b, e) är UB.
+        // STN-77: a std function without a summary that can write through the
+        // iterators: overlapping iterators must be a range (first, last).
+        // std::copy(b, e, d) with d in [b, e) is UB.
         if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) &&
             !inInterval(rule, refs[i].operand, refs[j].operand, firstArg) &&
             !bothInput(rule, refs[i].operand, refs[j].operand, firstArg) &&
@@ -926,12 +930,12 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
               }
         continue;
       }
-      // Sammanfattningen säger att argumentet får peka in i objektet (en position).
+      // The summary says the argument may point into the object (a position).
       const Operand& oi = ops[refs[i].operand];
       const Operand& oj = ops[refs[j].operand];
       if ((oi.object && mayPointIntoObject(refs[j].operand)) || (oj.object && mayPointIntoObject(refs[i].operand)))
         continue;
-      // Positionen och värdet som kopieras in får båda peka in i objektet
+      // The position and the value copied in may both point into the object
       // (v.insert(v.begin(), v[0])).
       if ((copiedIn(refs[i].operand) && mayPointIntoObject(refs[j].operand)) ||
           (copiedIn(refs[j].operand) && mayPointIntoObject(refs[i].operand)))
@@ -958,8 +962,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                                   "' may be the same object and one is changed");
     }
   }
-  // STN-89: det ett anrop utan egen sammanfattning kan ändra kan vara tomt
-  // efteråt; nya element i en behållare kommer ur argumenten.
+  // STN-89: what a call without its own summary can change may be empty
+  // afterwards; new elements in a container come from the arguments.
   if (own == nullptr && effect != Effect::identity) {
     bool stdCallee = fd != nullptr && library::usesLibraryLoanRules(*fd);
     bool anyWritten = false;
@@ -970,15 +974,16 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       const Operand& o = ops[w.operand];
       QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
                                                                 : o.e->getType().getNonReferenceType();
-      // STN-112: en pekare som anropet skriver kan vara null efteråt
-      // (std::ranges::swap(p, z) med z == nullptr). swap och exchange
-      // sätter sedan det exakta tillståndet (swaps, exchanges).
+      // STN-112: a pointer the call writes can be null afterwards
+      // (std::ranges::swap(p, z) with z == nullptr). swap and exchange then set
+      // the exact state (swaps, exchanges).
       if (!w.loanSet && t->isPointerType()) {
         for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
         continue;
       }
       if (w.loanSet) continue;
-      // Ett observerande pekarfält i det anropet skriver kan vara null efteråt.
+      // An observing pointer field in what the call writes can be null
+      // afterwards.
       {
         std::vector<const FieldDecl*> path;
         std::vector<std::vector<const FieldDecl*>> obs;
@@ -992,7 +997,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       }
       if (!containsUnique(t)) continue;
       if (o.object && (rule.keepsElements || rule.insertsArguments)) {
-        // value_type (std::map: pair<const K, V>), inte första mallargumentet (K).
+        // value_type (std::map: pair<const K, V>), not the first template
+        // argument (K).
         QualType el = valueType(t);
         if (el.isNull()) el = elementType(t);
         if (!rule.insertsArguments || el.isNull() || !containsUnique(el)) continue;
@@ -1014,8 +1020,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                      !fd_.getASTContext().hasSameUnqualifiedType(args[0]->e->getType().getNonReferenceType(), el) ||
                      valueMaybeEmpty(args[0]->e, s);
         }
-        // ett element som std bygger med en egen konstruktor ur argument
-        // utan unique_ptr: bara de delar som någon konstruktor kan lämna tomma.
+        // an element that std builds with its own constructor from arguments
+        // without unique_ptr: only the parts that some constructor can leave
+        // empty.
         std::optional<std::vector<Path>> parts;
         if (newEmpty && !args.empty() && !isUniquePtr(el) &&
             std::ranges::none_of(args, [&](const Operand* a) { return containsUnique(a->e->getType()); }))
@@ -1038,9 +1045,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           }
         continue;
       }
-      // Över enheter: ett `std::unique_ptr<T>&`-argument till en egen
-      // funktion utan definition här antas behållet, som ett villkor på den
-      // anropades sammanfattning (kärnan prövar det).
+      // Over units: a `std::unique_ptr<T>&` argument to an own function without a
+      // definition here is assumed kept, as a condition on the callee's summary
+      // (the core tests it).
       if (keptAssumption(call, fd, o, w.operand - firstArg, w.places)) continue;
       for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
     }
@@ -1064,7 +1071,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       for (const Place& p : atCaller(aw, fd, ops, call, s)) changeKeeping(p, call, s, bits);
     }
     for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
-    // STN-93: lånen den anropade lagrar i sina operander.
+    // STN-93: the loans the callee stores in its operands.
     for (const Summary::Store& st : own->stores) {
       if (error_) return;
       std::vector<PlaceRef> where = mapSlot(ops, st.slot, st.path, s);
@@ -1091,7 +1098,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     for (const Reach& w : refs) {
       if (!w.written || w.loanSet) continue;
       if (!w.invalidates) {
-        // STN-95: insättningen behåller elementen men inte iteratorerna.
+        // STN-95: the insertion keeps the elements but not the iterators.
         if ((rule.invalidatesIterators || appendsWithinCapacity(call, s)) && ops[w.operand].object)
           for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
         else
@@ -1113,10 +1120,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       }
       portCall_.clear();
     }
-    // Också insättning (std::deque, std::list, std::map): de nya elementen
-    // kan hålla lån ur argumenten.
-    // STN-170, STN-171: std:s `<<`, `>>` och getline på en lokal ström
-    // kopierar tecken och lagrar inget lån i strömmen
+    // Also insertion (std::deque, std::list, std::map): the new elements can hold
+    // loans from the arguments. STN-170, STN-171: std's `<<`, `>>` and getline on
+    // a local stream copy characters and store no loan in the stream
     // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
     // insert_or_assign is a writeAccess that also inserts its arguments.
     if ((effect == Effect::standard || effect == Effect::insert ||
@@ -1136,15 +1142,15 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   }
   if (port && effect == Effect::standard) {
     changeOutside(call, s, calleeName(fd));
-    // Implementationen kan också tömma det (`u_.reset()` genom en
-    // kontextreferens); en vakt före anropet gäller inte efter det.
+    // The implementation can also empty it (`u_.reset()` through a context
+    // reference); a guard before the call does not hold after it.
     std::erase_if(s.full, [](const Place& f) { return external(f.root); });
     std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
     std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
     std::erase_if(s.elementsFull, [](const Place& f) { return external(f.root); });
     s.externalEmpty = true;
   }
-  // insert(p, x): skrivningen genom positionen flyttar också bara elementen.
+  // insert(p, x): the write through the position also moves only the elements.
   bool keepsThrough = own == nullptr && fd != nullptr && library::usesLibraryLoanRules(*fd) &&
                       rule.keepsValues && !ops.empty() && ops.front().object &&
                       isUniquePtr(elementType(ops.front().e->getType()->isPointerType()
@@ -1153,16 +1159,16 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   for (const PlaceRef& r : through) change(r.place, call, s, keepsThrough);
 }
 
-// Ett anrop utan sammanfattning kan lagra lån i ett lånebärande objekt som det
-// får ändra (`void point_at(Cursor& out, const std::string& s) { out.text = s; }`):
-// efter anropet lånar objektet också det som de andra operanderna når. En
-// lokal variabel får lånen; en parameter eller *this får inga lån av något som
-// inte överlever funktionen, och sammanfattningen blir okänd (anroparna ser då
-// samma effekt); annat kan modellen inte följa.
-// STN-168: emplace(k, v) i en map (`pairArguments` i std.txt) med exakt två
-// argument efter en eventuell position, och inte piecewise_construct:
-// elementet är pair(k, v) ([pairs.pair]). Svaret: argumentet -> den del av
-// value_type det initierar. Tomt = okänt, hela elementet (som förut).
+// A call without a summary can store loans in a loan-carrying object that it may
+// change (`void point_at(Cursor& out, const std::string& s) { out.text = s; }`):
+// after the call the object also borrows what the other operands reach. A local
+// variable gets the loans; a parameter or *this gets no loans of anything that
+// does not outlive the function, and the summary becomes unknown (the callers
+// then see the same effect); the model cannot follow anything else.
+// STN-168: emplace(k, v) in a map (`pairArguments` in std.txt) with exactly two
+// arguments after an optional position, and not piecewise_construct: the element
+// is pair(k, v) ([pairs.pair]). The answer: argument -> the part of value_type it
+// initializes. Empty = unknown, the whole element (as before).
 std::map<const Expr*, QualType, SrcLess> LoanChecker::pairParts(const std::vector<Operand>& ops, const LoanRule& rule,
                                                                 const CXXMethodDecl* md) const {
   if (!rule.pairArguments || ops.empty() || !ops.front().object) return {};
@@ -1235,12 +1241,12 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       if (o.param->getPointeeType().isConstQualified()) continue;
       target = o.param->getPointeeType();
       where = values(o.e, s);
-    } else if (o.param.isNull() && o.e->isGLValue()) {  // variadiskt/okänt
+    } else if (o.param.isNull() && o.e->isGLValue()) {  // variadic/unknown
       target = o.e->getType();
       where = places(o.e, s);
     } else if (QualType r = writableReferent(o.e->getType()); !r.isNull()) {
-      // STN-117: en iterator eller pekare som värde (std::fill(first, last, w),
-      // utdata till std::copy): det den pekar på kan få lånen.
+      // STN-117: an iterator or pointer as a value (std::fill(first, last, w),
+      // output to std::copy): what it points to can get the loans.
       target = r;
       where = values(o.e, s);
     } else {
@@ -1259,9 +1265,9 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
           span->getTemplateArgs()[0].getAsType()->isAnyCharacterType())
         continue;
     }
-    // STN-117: en algoritm som bara kopierar element av målets typ (fill,
-    // copy, move, swap_ranges; inga anropsbara argument): målet får det
-    // källan håller, inte ett lån av källan själv.
+    // STN-117: an algorithm that only copies elements of the target's type (fill,
+    // copy, move, swap_ranges; no callable arguments): the target gets what the
+    // source holds, not a loan of the source itself.
     bool elementCopy = false;
     if (!o.object && !writableReferent(o.e->getType()).isNull() && md == nullptr) {
       auto sameType = [&](QualType t) {
@@ -1308,13 +1314,13 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       // STN-199, [func.wrap.func.con]: `f = callable` keeps a copy of a
       // callable that holds no loans (LocalCheck allows no other).
       if (o.object && md != nullptr && stdFunctionConversion(*md) != nullptr) continue;
-      // STN-168: en del av elementet vars typ inte bär lån kan inte referera
-      // till något (`m.emplace(std::string_view(s), v)` i map<std::string, V>).
+      // STN-168: a part of the element whose type carries no loans cannot refer
+      // to anything (`m.emplace(std::string_view(s), v)` in map<std::string, V>).
       if (o.object)
         if (auto part = parts.find(other.e); part != parts.end() && !types_.loanBearing(part->second)) continue;
       bool copied = elementCopy && iteratorType(other.e->getType());
       if (elementCopy && !copied) {
-        // Ett värde av målets typ (fill): det det håller, inte det självt.
+        // A value of the target's type (fill): what it holds, not itself.
         if (operandLoanBearing(other)) {
           auto held = other.e->isGLValue() ? heldBy(other.e, s) : values(other.e, s);
           incoming.insert(incoming.end(), held.begin(), held.end());
@@ -1334,42 +1340,44 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
                     : other.e->isGLValue() ? heldBy(other.e, s)
                                            : values(other.e, s);
         incoming.insert(incoming.end(), held.begin(), held.end());
-        // En lambda kan ge en vy in i det den fångar med referens
-        // (`[&v] { return View{v}; }`): också det under fångsten.
+        // A lambda can give a view into what it captures by reference
+        // (`[&v] { return View{v}; }`): also what is under the capture.
         if (const CXXRecordDecl* lrd = other.e->getType().getNonReferenceType()->getAsCXXRecordDecl();
             lrd != nullptr && lrd->isLambda())
           for (PlaceRef r : held) {
             r.place = opened(r.place);
             incoming.push_back(r);
           }
-        // STN-117: det elementen en iterator pekar på håller (källan till std::copy).
+        // STN-117: what the elements an iterator points to hold (the source of
+        // std::copy).
         if (QualType r = iteratorReferent(other.e->getType()); !r.isNull() && types_.loanBearing(r)) {
           auto inner = heldIn(values(other.e, s), r, other.e, s);
           incoming.insert(incoming.end(), inner.begin(), inner.end());
         }
       }
-      // Ett argument av behållarens elementtyp kopieras in (push_back(x),
-      // insert({k, v})): elementet håller det argumentet håller, inte ett
-      // lån av argumentet självt (som kan vara en temporär).
+      // An argument of the container's element type is copied in (push_back(x),
+      // insert({k, v})): the element holds what the argument holds, not a loan of
+      // the argument itself (which can be a temporary).
       if (o.object && operandLoanBearing(other) && copiesElement(target, other.e->getType())) continue;
-      // STN-168: ett argument av samma typ som delen det initierar kopieras in.
+      // STN-168: an argument of the same type as the part it initializes is
+      // copied in.
       if (auto part = parts.find(other.e);
           part != parts.end() && operandLoanBearing(other) &&
           fd_.getASTContext().hasSameUnqualifiedType(part->second.getCanonicalType(),
                                                      other.e->getType().getNonReferenceType().getCanonicalType()))
         continue;
-      // En implicit eller std-tilldelning av ett lånebärande objekt
-      // (`cs[0] = Cursor{t, 0}`): en medlemsvis kopia av det argumentet håller.
+      // An implicit or std assignment of a loan-carrying object
+      // (`cs[0] = Cursor{t, 0}`): a memberwise copy of what that argument holds.
       if (o.object && md != nullptr && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
           (!md->isUserProvided() || inStd(*md)) && operandLoanBearing(other) &&
           fd_.getASTContext().hasSameUnqualifiedType(target.getCanonicalType(),
                                                      other.e->getType().getNonReferenceType().getCanonicalType()))
         continue;
-      // Ett tal eller en enum som kopieras in i element av bara inbyggda och
-      // std-typer (`m.emplace(1, s)`): inget i elementet kan referera till det.
+      // A number or an enum copied into an element of only built-in and std types
+      // (`m.emplace(1, s)`): nothing in the element can refer to it.
       if (o.object && scalarCopiedInto(other.e->getType(), valueType(target))) continue;
-      // STN-141/142: exchange(obj, v) och *bi = v kopierar eller flyttar v
-      // in: målet håller det v håller (ovan), inte v självt.
+      // STN-141/142: exchange(obj, v) and *bi = v copy or move v in: the target
+      // holds what v holds (above), not v itself.
       if (exchanges) continue;
       if (byReference(other))
         for (PlaceRef r : operandPlaces(other, s)) {
@@ -1385,8 +1393,9 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
   }
 }
 
-// Lånen `incoming` kan ha lagrats i `where`: en lokal variabel får dem, en
-// parameter eller *this får inga lån av något som inte överlever funktionen.
+// The loans `incoming` may have been stored in `where`: a local variable gets
+// them; a parameter or *this gets no loans of anything that does not outlive the
+// function.
 void LoanChecker::storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
              State& s, const std::vector<bool>& own) {
   for (const PlaceRef& w : where) {
@@ -1418,10 +1427,9 @@ void LoanChecker::storeIn(const std::vector<PlaceRef>& where, const std::vector<
   }
 }
 
-// STN-125: en absolut plats i en lambdas sammanfattning kan vara rotad i
-// målet för ett av dess fångstfält. Vid anropet är det det fångstens
-// initierare betecknar hos anroparen (`[&p]` -> p). Andra absoluta platser
-// gäller som de är.
+// STN-125: an absolute place in a lambda's summary can be rooted in the target of
+// one of its capture fields. At the call that is what the capture's initializer
+// denotes at the caller (`[&p]` -> p). Other absolute places apply as they are.
 std::vector<PlaceRef> LoanChecker::atCaller(const Place& m, bool exclusive, const FunctionDecl* fd,
                                const std::vector<Operand>& ops, const Expr* call, const State& s) {
   const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl);
@@ -1537,10 +1545,10 @@ const LambdaExpr* LoanChecker::lambdaOf(const Expr* e) {
   return nullptr;
 }
 
-// STN-116: en lambda som anropas kan lagra lån i det den fångar med
-// referens (`[&w, &v] { w.s = v; }`): efter anropet kan varje sådan
-// lånebärande fångst låna det lambdan når (de andra fångsterna, och det de
-// håller). Lambdans egen sammanfattning ser bara sina referensfält.
+// STN-116: a lambda that is called can store loans in what it captures by
+// reference (`[&w, &v] { w.s = v; }`): after the call each such loan-carrying
+// capture can borrow what the lambda reaches (the other captures, and what they
+// hold). The lambda's own summary sees only its reference fields.
 void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Operand>& ops, const Expr* call, State& s) {
   const Operand& closure = ops.front();
   const CXXRecordDecl* cls = op.getParent();
@@ -1574,16 +1582,16 @@ void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Oper
     fail(call, "cannot follow the loans the lambda may store in what it captures by reference");
     return;
   }
-  // Källor: det referensfångsterna och argumenten pekar på (öppnat) och det
-  // de, och värdefångsterna, håller. Mål: lånebärande icke-const
-  // referensfångster och T&-argument.
+  // Sources: what the reference captures and the arguments point to (opened) and
+  // what they, and the value captures, hold. Targets: loan-carrying non-const
+  // reference captures and T& arguments.
   std::vector<PlaceRef> sources = heldBy(closure.e, s);
   std::vector<std::vector<PlaceRef>> targets;
-  // STN-139: en känd sammanfattning utan skrivningar genom referensfält
-  // (absoluta platser), genom det något håller eller i closure-objektet
-  // betyder att kroppen inte skriver det den fångar: en skrivning till en
-  // fångad variabel gör sammanfattningen okänd (rot i en annan funktion).
-  // Då lagras inget i fångsterna; argumenten är mål som förut.
+  // STN-139: a known summary without writes through reference fields (absolute
+  // places), through what something holds, or in the closure object means the
+  // body does not write what it captures: a write to a captured variable makes
+  // the summary unknown (root in another function). Then nothing is stored in the
+  // captures; the arguments are targets as before.
   bool capturesWritten = true;
   if (const Summary* own = ownSummary(&op)) {
     bool selfWritten = false;
@@ -1608,8 +1616,8 @@ void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Oper
     const Expr* e = init != le->capture_init_end() ? *init : nullptr;
     ++init;
     if (e == nullptr || c.getCaptureKind() != LCK_ByRef) continue;
-    // STN-116: lambdan kan också tömma det den fångar med referens
-    // (`[&p] { p.reset(); }`), som ett anrop med T&-argument.
+    // STN-116: the lambda can also empty what it captures by reference
+    // (`[&p] { p.reset(); }`), like a call with a T& argument.
     if (!e->getType().isConstQualified() && containsUnique(e->getType()))
       for (const PlaceRef& r : places(e, s)) setEmpty(norm(r.place), s);
     addSource(e, true);
