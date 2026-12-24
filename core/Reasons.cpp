@@ -69,6 +69,8 @@ const HelpRule kHelp[] = {
     {"HLP-EFFECT-1", "^side effect inside expression: "},
     {"HLP-CRTP-1", "^unsupported cast: BaseToDerived of \\*this|^casts \\*this to its derived class \\(every "},
     {"HLP-ALIAS-1", "^loans: operands .* may be the same object and one is changed"},
+    {"HLP-PORT-1", "^loans: calls '[^']*'( on '[^']*')?, which reaches a polymorphic object and may change '[^']*' "
+                   "while '[^']*' borrows it and is used later"},
     {"HLP-CTOR-1", "^passes the object under construction or destruction to "},
     {"HLP-REFFIELD-1", "\\(field '[^']*' of [^()]* has type [^()]*&( \\(.*\\))?\\)+$"},
     {"HLP-OWN-1", "^new-expression outside the initializer of an owning field"},

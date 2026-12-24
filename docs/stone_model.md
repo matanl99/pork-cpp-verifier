@@ -290,7 +290,8 @@ A loan that is never used dies at once.
   (the caller has checked G3). The target of a reference member is an
   unknown outer object that may be the same as any other outer object of a
   type that reaches it. A call that reaches a polymorphic object (a port) may
-  change everything outside the function.
+  change everything outside the function. [What Stone sees](what_stone_sees.md) shows
+  this with a small program.
 - **A writer with a span field** (STN-239). A writer can take its output
   span in the constructor and copy from an array passed by reference.
   For `Writer w(out); w.put(src);` the caller checks that the span cannot

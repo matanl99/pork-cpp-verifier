@@ -19,6 +19,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-EFFECT-1](HLP-EFFECT-1.md) | a side effect inside an expression | separate statements |
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |
 | [HLP-CRTP-1](HLP-CRTP-1.md) | `static_cast<const D&>(*this)` in a base class where the CRTP closed world does not hold | remove what breaks it, or an explicit object parameter, `this const auto& self` |
+| [HLP-PORT-1](HLP-PORT-1.md) | a view (`std::string_view`, `std::span`, a reference into a container) read after a call on a port | read before the call, or a copy of one's own |
 | [HLP-REFFIELD-1](HLP-REFFIELD-1.md) | a reference to a port or stream as a field | the port as a parameter of each call |
 | [HLP-CTOR-1](HLP-CTOR-1.md) | the object under construction or destruction handed to a dispatching call | a `start()` member called after construction |
 | [HLP-OWN-1](HLP-OWN-1.md) | `new` outside an owning field | `std::make_unique`, a container |

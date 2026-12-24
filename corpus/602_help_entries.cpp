@@ -20,6 +20,7 @@
 #include <span>
 #include <pork/annotations.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // help: HLP-VLA-1
@@ -162,6 +163,45 @@ void log_one(Sink& sink) {
   Logger l{sink};
   l.log("x");
 }
+
+class Log {
+ public:
+  virtual ~Log() = default;
+  virtual void write(std::string_view line) = 0;
+};
+
+// help: HLP-PORT-1
+// rules: STN-54, STN-52
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 177, used at line 178) [HLP-PORT-1]
+bool starts_ok(std::string_view text, Log& log) {
+  log.write("checking");
+  return text.starts_with("ok");
+}
+
+// rules: STN-54
+// expect: stone: assuming
+bool starts_ok_before(std::string_view text, Log& log) {
+  const bool good = text.starts_with("ok");
+  log.write("checked");
+  return good;
+}
+
+class Checker {
+ public:
+  // rules: STN-53
+  // expect: stone
+  explicit Checker(Log& log) : log_(log) {}
+  // help: HLP-PORT-1
+  // rules: STN-54, STN-52
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 198, used at line 199) [HLP-PORT-1]
+  bool starts_ok(std::string_view text) {
+    log_.write("checking");
+    return text.starts_with("ok");
+  }
+
+ private:
+  Log& log_;
+};
 
 struct Node {
   int v;

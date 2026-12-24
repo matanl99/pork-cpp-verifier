@@ -746,6 +746,15 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("loans: operands 's' and 's.items[*]' of the call to 'update' may be the same object "
                           "and one is changed"),
             "HLP-ALIAS-1");
+  EXPECT_EQ(pork::helpFor("loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' "
+                          "while 'text' borrows it and is used later (changed at line 14, used at line 15)"),
+            "HLP-PORT-1");
+  EXPECT_EQ(pork::helpFor("loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change "
+                          "'text[*]' while 'text' borrows it and is used later (changed at line 20, used at line 21)"),
+            "HLP-PORT-1");
+  EXPECT_EQ(pork::helpFor("loans: calls 'Log::write', which reaches a polymorphic object and may change 'v[*]' "
+                          "while the task of 'f' may read it (STN-192)"),
+            "");
   EXPECT_EQ(pork::helpFor("local variable 'l' has type Logger (field 'out' of Logger has type "
                           "std::vector<std::string> &)"),
             "HLP-REFFIELD-1");

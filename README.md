@@ -681,6 +681,8 @@ Use a fresh output directory to retain files from multiple runs.
   data you do not trust, also as rules for a code generator.
 - [Reference](docs/reference.md): annotations, trust files, output and
   options.
+- [What Stone sees](docs/what_stone_sees.md): why a view read after a call on a port is rejected,
+  with a program where it goes wrong, and what to write instead.
 - [Stone's loan model](docs/stone_model.md): the guarantee, the model, the
   summaries and the principles for trust.
 - [Bronze data flow](docs/bronze.md): what the levels mean together, the

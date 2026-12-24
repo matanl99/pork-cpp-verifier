@@ -5,6 +5,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A view read after a call on a port: the loan error for a port held as a
+  field now says the same as for a port passed as a parameter, and names the
+  field (`calls 'Log::write' on 'log_', which reaches a polymorphic object
+  and may change 'text[*]' while 'text' borrows it and is used later`). Both
+  name the new help entry HLP-PORT-1. The new page
+  [What Stone sees](docs/what_stone_sees.md) explains the verdict with a
+  program where the read goes wrong, and says what to write instead. No
+  verdict changes.
+
 - `--silver-racers` accepts `esbmc-cpp-native` beside its CBMC solvers
   (experimental). For a function in the standalone integer domain, the
   standalone ESBMC C++ proof then competes for Silver in both rounds. Only
