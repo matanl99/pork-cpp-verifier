@@ -1,0 +1,5 @@
+std::begin
+std::end
+std::find
+std::fill
+std::next

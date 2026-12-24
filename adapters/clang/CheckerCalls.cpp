@@ -1126,12 +1126,45 @@ const Expr* addressOperand(const Expr* e) {
   return nullptr;
 }
 
+// A local pointer variable whose every use in its function reads its value
+// (no assignment, step, address, reference or capture that writes): its
+// value is its initialiser's wherever it is read.
+const Expr* readOnlyInit(const Expr* e, ASTContext& ctx) {
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || !vd->getType()->isPointerType() ||
+      vd->getInit() == nullptr)
+    return nullptr;
+  const auto* fn = dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
+  if (fn == nullptr || !fn->hasBody()) return nullptr;
+  struct Uses : DynamicRecursiveASTVisitor {
+    const VarDecl* v;
+    std::vector<const DeclRefExpr*> found;
+    explicit Uses(const VarDecl* v) : v(v) { ShouldVisitLambdaBody = true; }
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      if (d->getDecl() == v) found.push_back(d);
+      return true;
+    }
+  } uses(vd);
+  uses.TraverseStmt(const_cast<Stmt*>(fn->getBody()));
+  for (const DeclRefExpr* d : uses.found) {
+    DynTypedNodeList up = ctx.getParentMapContext().getParents(*d);
+    const auto* read = up.empty() ? nullptr : up[0].get<ImplicitCastExpr>();
+    if (read == nullptr || read->getCastKind() != CK_LValueToRValue) return nullptr;
+  }
+  return vd->getInit();
+}
+
 // A position for the range check below: array_positions::position, and the
 // spellings that need no permission there: the address of `a[k]` (also
 // `m[1][k]`) or of `*p` (`&*(a + 3)`), and std::next/std::prev of a position
-// with a constant count (1 without one). Outside [0, N] it is none.
-std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext& ctx) {
+// with a constant count (1 without one), and a local pointer that is only
+// read (readOnlyInit). Outside [0, N] it is none.
+std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext& ctx, int depth = 0) {
   e = e->IgnoreParenImpCasts();
+  // `const int* e = std::end(a); ... std::find(e, b, x)` (STN-191).
+  if (depth < 4)
+    if (const Expr* init = readOnlyInit(e, ctx)) return rangePosition(init, ctx, depth + 1);
   auto moved = [](std::optional<array_positions::Position> p, std::int64_t k) -> std::optional<array_positions::Position> {
     if (!p || !p->length) return std::nullopt;
     std::int64_t at = static_cast<std::int64_t>(p->at) + k;
@@ -1144,7 +1177,7 @@ std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext
       if (auto k = array_positions::constant(s->getIdx(), ctx))
         return moved(array_positions::position(s->getBase(), ctx), *k);
     if (const auto* d = dyn_cast<UnaryOperator>(operand); d != nullptr && d->getOpcode() == UO_Deref)
-      if (auto p = rangePosition(d->getSubExpr(), ctx)) return p;
+      if (auto p = rangePosition(d->getSubExpr(), ctx, depth)) return p;
   }
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1 && call->getNumArgs() <= 2)
     if (const FunctionDecl* f = call->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
@@ -1152,7 +1185,7 @@ std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext
       std::optional<std::int64_t> k = 1;
       if (call->getNumArgs() == 2) k = array_positions::constant(call->getArg(1), ctx);
       if (!k) return std::nullopt;
-      return moved(rangePosition(call->getArg(0), ctx), f->getName() == "next" ? *k : -*k);
+      return moved(rangePosition(call->getArg(0), ctx, depth), f->getName() == "next" ? *k : -*k);
     }
   return array_positions::position(e, ctx);
 }
