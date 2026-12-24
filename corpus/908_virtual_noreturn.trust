@@ -1,0 +1,4 @@
+std::abort
+type std::runtime_error
+std::runtime_error::runtime_error
+std::runtime_error::~runtime_error

@@ -1155,7 +1155,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
     }
     if (!f.trusted && !f.local) f.local = alignmentProblem(*fd);
     // Keep only stable identifiers past the lifetime of this AST.
-    if (notes_.multipleUnits && fd->isExternallyVisible() && !f.trusted && !f.local &&
+    if (((notes_.multipleUnits && fd->isExternallyVisible()) || !f.overrides.empty()) &&
+        !f.trusted && !f.local &&
         !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) && mayReturnNormally(*fd))
       notes_.normalExits.insert(usr);
     // Closed regions have no externally visible pointer parameters,
@@ -1455,7 +1456,9 @@ class Consumer : public SemaConsumer {
           return true;
         }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
-          if (names.multipleUnits && fd->isExternallyVisible() && fd->isNoReturn()) {
+          const auto* md = dyn_cast<CXXMethodDecl>(fd);
+          if (fd->isNoReturn() && ((names.multipleUnits && fd->isExternallyVisible()) ||
+                                   (md && md->isVirtual()))) {
             if (auto key = usrOf(*fd); !key.empty()) names.noReturnPromises.insert(key);
           }
           if (fd->getDefinition() != nullptr) return true;
@@ -1921,6 +1924,17 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     auto it = facts.find(key);
     if (it != facts.end() && !it->second.trusted && !it->second.local && names.normalExits.contains(key))
       it->second.local = "[[noreturn]] function may return";
+  }
+  // A virtual call uses the promise of the statically selected method.
+  // The override set already includes every transitive base method.
+  for (const auto& key : names.normalExits) {
+    auto it = facts.find(key);
+    if (it == facts.end() || it->second.trusted || it->second.local) continue;
+    for (const auto& base : it->second.overrides)
+      if (names.noReturnPromises.contains(base)) {
+        it->second.local = "overrides a [[noreturn]] function but may return";
+        break;
+      }
   }
   // STN-7: a cast of *this to D in a CRTP base B holds only if every B in
   // the program is the base of a D; a unit that may make another B rejects

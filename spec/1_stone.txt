@@ -2810,6 +2810,8 @@ summary. Never in force: the attribute is the author's claim, the summary
 a guess, and it would trust the whole class at once.
 
 STN-113  Functions declared noreturn that may return  [rejects]
+A virtual override must also satisfy the noreturn promise of each direct
+or indirect base method, including a pure virtual method.
 A promise on any declaration with external linkage applies to the matching
 definition across all analyzed translation units. Internal linkage remains
 local to its translation unit.
