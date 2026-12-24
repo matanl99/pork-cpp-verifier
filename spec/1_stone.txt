@@ -5637,6 +5637,8 @@ member functions lock. In a member function of a self-locking class C:
     self-locking class Manual other than to lock it in its first
     statement`), and the fields only of *this (`reaches field 'n_' of
     another Other, whose lock it does not hold`); no lambda captures this;
+    a private instance helper may be called only on this. A static method
+    has no such receiver and must use the public locking interface;
 (d) while it holds the lock it calls no code it does not see (a call through
     a pointer, a std::function, a virtual function), and starts or waits
     for no other thread (std::async, std::jthread, a future's get() or

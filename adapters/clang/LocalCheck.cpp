@@ -1871,8 +1871,19 @@ class SelfLockWalk : public DynamicRecursiveASTVisitor {
     return true;
   }
   bool VisitCallExpr(CallExpr* c) override {
-    if (!locked_) return true;
     const FunctionDecl* f = c->getDirectCallee();
+    // A private instance helper relies on the receiver's lock. A static
+    // caller has no receiver, and locking this never protects a peer.
+    if (const auto* target = dyn_cast_or_null<CXXMethodDecl>(f);
+        target && !target->isStatic() && target->getAccess() == AS_private &&
+        target->getParent()->getCanonicalDecl() == cls_.getCanonicalDecl()) {
+      const auto* call = dyn_cast<CXXMemberCallExpr>(c);
+      const auto* object = call ? call->getImplicitObjectArgument() : nullptr;
+      if (!object || !isa<CXXThisExpr>(object->IgnoreParenImpCasts()))
+        return fail("calls private helper '" + target->getNameAsString() +
+                    "' without the receiver's lock (STN-238)");
+    }
+    if (!locked_) return true;
     if (f == nullptr) return fail(unknown());
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c))
       if (const auto* md = mc->getMethodDecl(); md != nullptr && md->isVirtual() && !md->hasAttr<FinalAttr>() &&
