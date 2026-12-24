@@ -563,6 +563,11 @@ std::ranges::inplace_merge
 std::ranges::transform
 # read the ranges, or permute the one range in place.
 std::ranges::contains
+# [alg.find.last]: the subrange from the last match to the end of r (std.txt
+# `free find_last(range,...)`; the predicates only read, `reads`).
+std::ranges::find_last
+std::ranges::find_last_if
+std::ranges::find_last_if_not
 std::ranges::mismatch
 std::ranges::minmax_element
 std::minmax_element
