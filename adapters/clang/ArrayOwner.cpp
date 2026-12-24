@@ -164,13 +164,46 @@ static const FieldDecl* fixedArray(const FieldDecl& f, const FieldDecl* size, Ow
   return size;
 }
 
-// Comparison is observational only. Neither Stone nor the translator may
-// consume experimental summaries before the caller checks have been reviewed.
-static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
+// The caller uses the same slot transitions as scalar owners. Keep the
+// ordinary STN-89 preconditions for accessors and the constructor model.
+static OwnerProof callerProof(const FieldDecl& f, const FieldDecl& length, const ArrayProof& proof) {
+  OwnerProof result;
+  auto slots = [](ArrayOccupancy state) {
+    auto slot = [](bool full) {
+      auto s = OwnerSlot::entry();
+      (void)s.refine(full);
+      return s;
+    };
+    return OwnerTransition::Slots{slot(state.receiver), slot(state.peer)};
+  };
+  for (const auto& row : proof.transitions) {
+    const auto* m = row.method;
+    if (isa<CXXConstructorDecl, CXXDestructorDecl>(m) || arrayAccessor(*m, f, length)) continue;
+    auto& effect = result.effects[m->getCanonicalDecl()];
+    effect.field = &f;
+    effect.hasPeer = m->getNumParams() == 1 && m->getParamDecl(0)->getType()->isReferenceType();
+    auto& exit = row.same ? effect.same[row.input.receiver] : effect.distinct[row.input.receiver][row.input.peer];
+    // An unreachable continuation must never grant a non-empty guarantee.
+    exit.normal = slots(row.normal.value_or(ArrayOccupancy{}));
+    if (row.exceptional) exit.exceptional = slots(*row.exceptional);
+  }
+  return result;
+}
+
+static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted, std::optional<OwnerProof>* proofOut) {
   const auto* size = arrayShape(f);
   if (!size) return nullptr;
-  const auto* fixed = fixedArray(f, size, accepted);
   const char* mode = std::getenv("PORK_TEST_ARRAY_FLOW");
+  if (mode && std::string_view(mode) == "primary") {
+    const auto proof = proveArrayMethods(f, *size);
+    if (!proof.failure.empty()) return nullptr;
+    // Keep the existing translation and caller model for the proven subset.
+    if (fixedArray(f, size, accepted)) return size;
+    if (accepted) accepted->sanctioned.insert(proof.operations.begin(), proof.operations.end());
+    if (proofOut) *proofOut = callerProof(f, *size, proof);
+    return size;
+  }
+  const auto* fixed = fixedArray(f, size, accepted);
   if (mode && std::string_view(mode) == "compare") {
     const auto proof = proveArrayMethods(f, *size);
     std::osyncstream(std::cerr) << "array-flow " << f.getQualifiedNameAsString()
@@ -180,14 +213,15 @@ static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
   return fixed;
 }
 
-const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
+const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted, std::optional<OwnerProof>* proofOut) {
   if (!f.getType()->isPointerType()) return nullptr;
   auto* cache = ArrayOwnerCache::current_;
   if (!cache || &cache->context_ != &f.getASTContext() || !f.getParent()->isCompleteDefinition())
-    return checkArray(f, accepted);
+    return checkArray(f, accepted, proofOut);
   auto [it, fresh] = cache->fields_.try_emplace(&f);
   auto& result = it->second;
-  if (fresh) result.length = checkArray(f, &result.uses);
+  if (fresh) result.length = checkArray(f, &result.uses, &result.proof);
+  if (proofOut) *proofOut = result.proof;
   // A length-only lookup can precede a request for the sanctioned expressions.
   if (accepted && result.length)
     accepted->sanctioned.insert(result.uses.sanctioned.begin(), result.uses.sanctioned.end());

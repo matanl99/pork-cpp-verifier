@@ -40,6 +40,7 @@ struct Execution {
   const CXXMethodDecl& method;
   const ParmVarDecl* peer;
   ArrayTransition& row;
+  std::set<const Expr*>& operations;
   Buffer self{}, other{};
   Allocation temporary{};
   const VarDecl* local = nullptr;
@@ -101,6 +102,7 @@ struct Execution {
         self.length = std::exchange(other.length, Extent{});
         return self.length.has_value() || fail("unknown source length");
       }
+      operations.insert(call->getArg(0)->IgnoreParenImpCasts());
       if (!self.data.slot.takeFrom(other.data.slot)) return fail("invalid array transfer");
       self.data.extent = std::exchange(other.data.extent, nullptr);
       return true;
@@ -130,6 +132,7 @@ struct Execution {
     const auto count = value(*n->getArraySize());
     if (!list || list->getNumInits() || !count) return fail("unknown array extent or initializer");
     if (!publish(true)) return false;
+    operations.insert(n);
     dest.extent = *count;
     return dest.slot.acquire() || fail("overwrite of live array");
   }
@@ -140,8 +143,10 @@ struct Execution {
     const auto* c = test.getCond()->IgnoreParenImpCasts();
     bool yes = false;
     if (peer && selfGuard(c, *peer)) {
+      operations.insert(c);
       yes = !row.same;
     } else if (peer && selfComparison(c, *peer, BO_EQ)) {
+      operations.insert(c);
       yes = row.same;
     } else {
       bool positive = true;
@@ -205,11 +210,15 @@ struct Execution {
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
       if (!d->isArrayForm() || !globalAllocation(d->getOperatorDelete()) ||
           !isThisField(d->getArgument()->IgnoreParenImpCasts(), pointer)) return fail("invalid delete form");
+      operations.insert(d);
       return self.data.slot.erase() || fail("invalid array deletion");
     }
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign) {
-      for (const auto* f : {&pointer, &size})
-        if (isThisField(b->getLHS(), *f)) return write(f, b->getRHS());
+      if (isThisField(b->getLHS(), pointer)) {
+        operations.insert(b);
+        return write(&pointer, b->getRHS());
+      }
+      if (isThisField(b->getLHS(), size)) return write(&size, b->getRHS());
     }
     if (const auto* call = dyn_cast<CallExpr>(s); call && call->getNumArgs() == 2 &&
         call->getDirectCallee() && call->getDirectCallee()->getQualifiedNameAsString() == "std::swap" &&
@@ -285,7 +294,7 @@ ArrayProof proveArrayMethods(const FieldDecl& pointer, const FieldDecl& length) 
         for (bool other : {false, true}) {
           if ((!peer && other) || (same && full != other)) continue;
           ArrayTransition row{m, same, {full, other}, {}, {}};
-          Execution execution{pointer, length, *m, peer, row};
+          Execution execution{pointer, length, *m, peer, row, proof.operations};
           if (!execution.run()) return reject(execution.error);
           proof.transitions.push_back(row);
         }

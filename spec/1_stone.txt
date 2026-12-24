@@ -462,8 +462,12 @@ The destructor performs delete[] on the original field. An accessor
 returns data[i] through this, optionally preceded by PORK_PRE(i < n).
 Index bounds are a Silver obligation (SLV-75).
 
-Array method proof under review (comparison only). The comparison
-does not grant Stone, authorize a Silver translation or alter receipts.
+Array method proof under review. The comparison mode leaves all
+verdicts unchanged. In the experimental primary mode the method proof
+must succeed before an array owner qualifies. The existing array forms
+retain their translation. Other proved forms receive no Silver translation.
+Primary mode cannot consume or publish receipts or certify a Shield
+delivery.
 At every ordinary method boundary either the pointer is null and the
 length is zero, or it exclusively owns one live array of exactly that
 length. A zero-length allocation may have a non-null pointer. Only a
@@ -492,6 +496,14 @@ under the current caller rules. Normal and exceptional exits are
 checked separately for each input occupancy and for distinct and
 identical objects. An unsupported operation or failed proof has no
 successful comparison result, even if the fixed rule accepts.
+
+For additional array methods the caller uses the receiver and peer
+occupancies at entry to select the applicable normal exits. It may rely
+on a non-empty field only when all possible exits on that path agree.
+An accessor still requires a live allocation. A change to array storage
+invalidates loans into that storage, including loans into either operand
+of a swap. STN-175 applies to intermediate changes before a throw in
+a calling function.
 
 The scalar form follows.
 A scalar field `T* f` or `const T* f` of a class C qualifies as an owning

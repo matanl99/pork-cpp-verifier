@@ -146,6 +146,8 @@ std::expected<CFunction, std::string> Translator::run() {
     // This check limits Silver and cannot grant Stone.
     for (const auto* f : m->getParent()->fields()) {
       if (!f->getType()->isPointerType()) continue;
+      if (arrayLength(*f))
+        return fail("array method proof (STN-106) has no Silver translation");
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
     }

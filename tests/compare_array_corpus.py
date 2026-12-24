@@ -21,7 +21,7 @@ def compare(case):
                               env=dict(os.environ, PORK_TEST_ARRAY_FLOW=mode))
 
     base = run(sys.argv[1], '')
-    trial = run(sys.argv[2], 'compare')
+    trial = run(sys.argv[2], 'primary' if '--primary' in sys.argv[3:] else 'compare')
     if trial.returncode < 0 or (trial.returncode, trial.stdout) != (base.returncode, base.stdout):
         raise AssertionError(f'{case.name} changed or failed\n{trial.stderr}')
     rows = {line for line in trial.stderr.splitlines() if line.startswith('array-flow ')}

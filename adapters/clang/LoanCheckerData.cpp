@@ -569,7 +569,12 @@ bool LoanChecker::selfMoveEdge(const CFGBlock& pred, const CFGBlock& b) {
   if (pred.succ_size() != 2) return false;
   const auto* cond = dyn_cast_or_null<Expr>(pred.getTerminatorCondition(false));
   if (cond == nullptr || !types_.owningFields().sanctioned(cond->IgnoreParens())) return false;
-  return (pred.succ_begin() + 1)->getReachableBlock() == &b && pred.succ_begin()->getReachableBlock() != &b;
+  const auto* test = dyn_cast<BinaryOperator>(cond->IgnoreParens());
+  if (!test || !test->isEqualityOp()) return false;
+  // Early return on equality has the opposite self edge.
+  const unsigned self = test->getOpcode() == BO_EQ ? 0 : 1;
+  return (pred.succ_begin() + self)->getReachableBlock() == &b &&
+         (pred.succ_begin() + (1 - self))->getReachableBlock() != &b;
 }
 
 // STN-130: ett assert(c) ger ingen kunskap efter sig. assert kontrolleras
@@ -1590,8 +1595,11 @@ void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
     // The caller of a pure owner move transfers the actual slot state.
     // The exchange itself never dereferences a possibly empty source.
     const auto* m = dyn_cast<CXXMethodDecl>(&fd_);
-    if (slotTransfer(m, types_.owningFields()) && owning_detail::literalExchange(c) &&
-        types_.owningFields().sanctioned(c->getArg(0)->IgnoreParenImpCasts()))
+    auto& owners = types_.owningFields();
+    const auto* effects = m && m->isMoveAssignmentOperator() ? owners.transitions(m) : nullptr;
+    const bool arrayTransfer = effects && effects->size() == 1 && arrayLength(*effects->front().field);
+    if ((arrayTransfer || slotTransfer(m, owners)) && owning_detail::literalExchange(c) &&
+        owners.sanctioned(c->getArg(0)->IgnoreParenImpCasts()))
       return setEmpty(t, s);
     recordRequire(from.front(), false);
   }

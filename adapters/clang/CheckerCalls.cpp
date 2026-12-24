@@ -1798,6 +1798,11 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& problem) {
     const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
     if (!body || m->getNumParams() != 1) return false;
     moves = true;
+    // The pair proof covers both metadata and storage on every assignment
+    // path. Keep the existing constructor and scalar metadata checks.
+    if (!ctor && owners.transitions(m) &&
+        std::ranges::any_of(rd->fields(), [](const FieldDecl* f) { return arrayLength(*f); }))
+      continue;
     const CompoundStmt* block = nullptr;
     if (ctor) {
       if (!body->body_empty()) return false;

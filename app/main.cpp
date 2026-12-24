@@ -418,8 +418,21 @@ int main(int argc, const char** argv) {
   // SIG_IGN: a caught signal is default again in the provers pork starts,
   // an ignored one would stay ignored there.
   std::signal(SIGPIPE, [](int) {});
-  int rc = argc > 1 && std::string_view(argv[1]).starts_with("--shield=")
-               ? pork::shield::runShield(argc, argv, run) : run(argc, argv, nullptr);
+  const bool shield = argc > 1 && std::string_view(argv[1]).starts_with("--shield=");
+  if (const char* value = std::getenv("PORK_TEST_ARRAY_FLOW")) {
+    const std::string_view mode(value);
+    if (mode == "primary") {
+      llvm::errs() << "pork: experimental array method proofs enabled (PORK_TEST_ARRAY_FLOW=primary)\n";
+      if (shield) {
+        llvm::errs() << "pork: experimental array proofs cannot be used with Shield\n";
+        return pork::analysisFailed;
+      }
+    } else if (!mode.empty() && mode != "compare") {
+      llvm::errs() << "pork: PORK_TEST_ARRAY_FLOW must be compare or primary\n";
+      return pork::analysisFailed;
+    }
+  }
+  int rc = shield ? pork::shield::runShield(argc, argv, run) : run(argc, argv, nullptr);
   std::cout.flush();
   if (!std::cout) {
     llvm::errs() << "pork: error: cannot write the report to standard output\n";
@@ -556,6 +569,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
   if (!parser) {
     llvm::errs() << parser.takeError();
+    return pork::analysisFailed;
+  }
+  if (const char* mode = std::getenv("PORK_TEST_ARRAY_FLOW");
+      mode && std::string_view(mode) == "primary" &&
+      (!receiptOut.empty() || !receiptFiles.empty() || !verdictsOut.empty())) {
+    llvm::errs() << "pork: experimental array proofs cannot be used with receipts or verdict export\n";
     return pork::analysisFailed;
   }
   if (diamondOpt) goldOpt = true;

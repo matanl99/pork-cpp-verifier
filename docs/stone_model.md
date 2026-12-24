@@ -33,6 +33,22 @@ Stone checks each method body against this invariant under
 [STN-106](../spec/1_stone.txt). The same check applies when producing
 library receipts or analyzing a Shield delivery.
 
+### Testing array owners
+
+The default array rule still checks the fixed protocol in STN-106.
+Set `PORK_TEST_ARRAY_FLOW=compare` to see the independent method proof
+on stderr while keeping the default verdicts. For a caller analysis
+with the new proof, use `PORK_TEST_ARRAY_FLOW=primary`. The latter
+disables receipts, verdict export and Shield. Silver declines methods
+outside its existing array translation.
+
+An array owner pairs a pointer with an element count. A successful
+`resize` that installs a fresh allocation lets callers use the new
+storage. A reference into the old storage cannot be used after that
+call. Swapping the two fields with another owner exchanges the occupancy
+of the two objects and invalidates outstanding loans into either array.
+A non-null pointer alone gives no guarantee that an index is in range.
+
 ### Reading and moving a value
 
 Design a custom owner as a value container. Return a copy from a reader

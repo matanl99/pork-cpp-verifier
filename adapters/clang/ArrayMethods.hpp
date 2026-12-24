@@ -2,10 +2,12 @@
 
 #include <optional>
 #include <string>
+#include <set>
 #include <vector>
 
 namespace clang {
 class CXXMethodDecl;
+class Expr;
 class FieldDecl;
 }
 
@@ -24,6 +26,7 @@ struct ArrayTransition {
 struct ArrayProof {
   std::vector<ArrayTransition> transitions;
   std::string failure;
+  std::set<const clang::Expr*> operations{};
 };
 ArrayProof proveArrayMethods(const clang::FieldDecl& pointer, const clang::FieldDecl& length);
 bool arrayAccessor(const clang::CXXMethodDecl& method, const clang::FieldDecl& pointer,

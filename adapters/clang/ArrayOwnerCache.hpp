@@ -14,10 +14,11 @@ class ArrayOwnerCache {
   ArrayOwnerCache& operator=(const ArrayOwnerCache&) = delete;
 
  private:
-  friend const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses*);
+  friend const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses*, std::optional<OwnerProof>*);
   struct Result {
     const clang::FieldDecl* length = nullptr;
     OwningUses uses;
+    std::optional<OwnerProof> proof;
   };
   const clang::ASTContext& context_;
   ArrayOwnerCache* previous_;

@@ -109,4 +109,17 @@ if __name__ == '__main__':
                 assert 'exceptional exit changes occupancy' in line, line
             if name == 'LiveTemporary':
                 assert 'temporary still owns array' in line, line
+        primary = subprocess.run(cmd, text=True, capture_output=True, timeout=30,
+                                 env=dict(os.environ, PORK_TEST_ARRAY_FLOW='primary'))
+        assert primary.returncode == 0, primary.stderr
+        for name in variants | invalid:
+            lines = [line for line in primary.stdout.splitlines() if f': {name}::' in line]
+            assert lines, name
+            for line in lines:
+                if 'ThrowWithTemporary::update:' in line:
+                    # The ownership proof allows an exceptional leak. The
+                    # separate Stone rule on thrown types rejects throw 1.
+                    assert 'throws something other' in line, line
+                else:
+                    assert (': stone' in line) == (name in variants), line
         print(f'{len(fixed)} fixed, {len(variants)} proved, {len(invalid)} rejected')
