@@ -3,6 +3,7 @@
 #include "Classify.hpp"
 #include "Ports.hpp"
 
+#include <limits>
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -171,6 +172,16 @@ std::uint64_t numberBefore(std::string_view r, std::string_view unit) {
   return 0;
 }
 
+// The number that follows `before`, or 0.
+std::uint64_t numberAfter(std::string_view r, std::string_view before) {
+  std::size_t at = r.find(before);
+  if (at == std::string_view::npos) return 0;
+  std::uint64_t n = 0;
+  for (std::size_t i = at + before.size(); i < r.size() && std::isdigit(static_cast<unsigned char>(r[i])); ++i)
+    n = n * 10 + static_cast<std::uint64_t>(r[i] - '0');
+  return n;
+}
+
 std::string quotedName(const std::string& function) {
   bool plain = std::ranges::all_of(function, [](char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == ':';
@@ -273,8 +284,21 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
   if (r.contains("above --vector-bound + --vector-growth")) {
     l.phase = "translation";
     l.tool = "pork";
-    return withValue("elements", "elements", "--vector-bound",
-                     "--vector-bound=" + std::to_string(numberBefore(r, "elements")));
+    // The size is named as "N elements", "N characters," or, for a span
+    // with the size in its type, "with extent N".
+    std::string_view unit = r.contains(" characters, above ") ? "characters" : "elements";
+    std::uint64_t n = numberBefore(r, unit == "characters" ? "characters," : unit);
+    if (n == 0) n = numberAfter(r, " with extent ");
+    l.kind = std::string(unit);
+    l.value = n;
+    l.unit = n != 0 ? std::string(unit) : std::string();
+    // The option is an unsigned, and the model adds --vector-growth to it:
+    // a size that half its range does not hold gets no advice.
+    if (n != 0 && n <= std::numeric_limits<unsigned>::max() / 2) {
+      l.option = "--vector-bound";
+      l.rerun = chosen + " --vector-bound=" + std::to_string(n);
+    }
+    return l;
   }
   auto bounds = [&](std::string phase) {
     l.phase = std::move(phase);

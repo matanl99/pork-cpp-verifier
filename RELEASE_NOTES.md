@@ -10,6 +10,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   character type or `long long` arguments gave `no contract for 'std::min'`
   (SLV-21).
 
+- The `limit:` line under a `std::span` whose fixed extent is above the
+  model's sizes, and under a string built from more characters than the
+  model holds, now names the size and the option that fits it
+  (`rerun with ... --vector-bound=48`). Before, it said `--vector-bound=0`
+  (SLV-188).
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a

@@ -928,6 +928,40 @@ TEST(TextReport, LimitOfTheModel) {
   EXPECT_EQ(limitLine("cannot translate to C: std::span from an array of 64 elements above --vector-bound + "
                       "--vector-growth"),
             "translation (pork): 64 elements; rerun with --silver-function=ns::f --vector-bound=64");
+  // The size of a span is in its type, the length of a string in characters.
+  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 48> with extent 48 above --vector-bound + "
+                      "--vector-growth"),
+            "translation (pork): 48 elements; rerun with --silver-function=ns::f --vector-bound=48");
+  EXPECT_EQ(limitLine("cannot translate to C: std::string(b.data(), r.ptr) of up to 40 characters, above "
+                      "--vector-bound + --vector-growth"),
+            "translation (pork): 40 characters; rerun with --silver-function=ns::f --vector-bound=40");
+  // --vector-bound is an unsigned, with --vector-growth added to it: the
+  // largest size that gets the advice is half its range.
+  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 2147483647> with extent 2147483647 above "
+                      "--vector-bound + --vector-growth"),
+            "translation (pork): 2147483647 elements; rerun with --silver-function=ns::f --vector-bound=2147483647");
+  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 2147483648> with extent 2147483648 above "
+                      "--vector-bound + --vector-growth"),
+            "translation (pork): 2147483648 elements");
+  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 4294967296> with extent 4294967296 above "
+                      "--vector-bound + --vector-growth"),
+            "translation (pork): 4294967296 elements");
+}
+
+// A size no option holds: the line and --verdicts-out name no option.
+TEST(TextReport, LimitOfASizeNoOptionHolds) {
+  auto v = pork::Verdict::stone();
+  v.reason = "cannot translate to C: std::span<const unsigned char, 4294967296> with extent 4294967296 above "
+             "--vector-bound + --vector-growth";
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.setVerdictsOut(&json);
+  report.function(fact(), v);
+  EXPECT_NE(json.str().find("\"kind\": \"elements\", \"value\": 4294967296, \"unit\": \"elements\", "
+                            "\"option\": \"\", \"rerun\": \"\"}"),
+            std::string::npos)
+      << json.str();
+  EXPECT_NE(out.str().find("  limit: translation (pork): 4294967296 elements\n"), std::string::npos) << out.str();
 }
 
 TEST(TextReport, LimitOfAFormNotTranslatedAndOfAFunctionNotChosen) {
