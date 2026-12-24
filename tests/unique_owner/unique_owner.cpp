@@ -131,8 +131,7 @@ int made(int x) {
   return a.value_or(0);
 }
 
-// Bronze does not yet follow an owner moved into a parameter by value.
-// expect: stone: not bronze: flow not computed: call of 'UniqueInt::consume'
+// expect: gold
 int consumed(int x) {
   PORK_DEPENDS_RESULT(x);
   PORK_POST(int r, r == x);

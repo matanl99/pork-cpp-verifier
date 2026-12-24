@@ -1514,6 +1514,7 @@ class Builder {
   }
 
   std::set<const Expr*> innerWrites_;  // STN-20: inre sidoeffekter som redan skrivits
+  std::map<const Expr*, std::string> movedOwners_;  // BRZ-3: an owner's value moved into a parameter by value
 
   // Står e efter && eller ||, eller i en gren av ?:, i sitt uttryck? Då körs
   // en sidoeffekt i e kanske inte: skrivningen är svag ("maybe written").
@@ -2381,6 +2382,7 @@ class Builder {
     }
   arguments:
     std::vector<std::string> streamArgs;  // STN-170 del 1
+    std::vector<std::string> emptiedOwners;  // BRZ-3: owners moved into parameters by value
     for (unsigned i = 0; i < args.size(); ++i) {
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats, inte
       // heller std::cout eller en std::ostream&-parameter, som för `<<`.
@@ -2412,6 +2414,33 @@ class Builder {
       }
       const ParmVarDecl* param = i < callee->getNumParams() ? callee->getParamDecl(i) : nullptr;
       QualType t = param != nullptr ? param->getType() : QualType();
+      // BRZ-3: an owner moved into a parameter by value (`take(std::move(a))`)
+      // passes a's value; a is empty after the call, a write recorded there
+      // (emptiedOwners), so a later read of a depends on whether the call
+      // ran. An initializer is evaluated twice (as a root of its own in the
+      // CFG and in the declaration): the first evaluation keeps a's value in
+      // a place of its own (movedOwners_) and empties a, a later one reads
+      // that place.
+      if (!t.isNull() && !t->isReferenceType() && scalarOwner(t))
+        if (const auto* mc = dyn_cast<CXXConstructExpr>(args[i]->IgnoreImplicit());
+            mc != nullptr && mc->getNumArgs() == 1 && scalarMoveConstructor(*mc->getConstructor(), owners_))
+          if (auto source = movedLocal(mc->getArg(0))) {
+            // Under && or || or in a branch of ?: the move may not run: a is
+            // empty or not depending on a condition, which the write here
+            // would not carry.
+            if (mayBeSkipped(args[i])) {
+              fail("owner moved into a parameter by value inside &&, || or ?:");
+              return {};
+            }
+            auto [it, first] = movedOwners_.try_emplace(mc, "~moved" + std::to_string(movedOwners_.size() + 1));
+            if (first) {
+              block_->stmts.push_back({FlowStmt::Kind::assign, it->second, {FlowValue::read(*source)}, {}, {}});
+              emptiedOwners.push_back(*source);
+            }
+            fc.args.push_back({FlowValue::read(it->second)});
+            fc.refs.push_back("");
+            continue;
+          }
       bool writable = !t.isNull() && t->isReferenceType() && !t->getPointeeType().isConstQualified();
       // A std::string_view parameter of the callee only reads (as for the
       // function's own parameters): the argument is read, nothing is written.
@@ -2486,6 +2515,10 @@ class Builder {
     all.push_back(FlowValue::result(id));
     FlowNote note = isExpressionStatement(c) ? noteAt("the call of '" + fc.name + "'", c) : FlowNote{};
     block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
+    // BRZ-3: each owner moved into a parameter by value is empty after the
+    // call, as after a direct local move (declare()).
+    for (const std::string& owner : emptiedOwners)
+      block_->stmts.push_back({FlowStmt::Kind::assign, owner, {}, {}, {}, false, true});
     for (const std::string& st : streamArgs) {
       FlowStmt set{FlowStmt::Kind::assign, st, all, {}, {}};
       set.part = true;

@@ -122,7 +122,13 @@ For a single STN-106 field owning an arithmetic value, a direct read of
 `*p` observes `this.p[*]`. The field includes presence and payload. A
 move constructor consisting only of a literal null exchange transfers
 the entire field and clears the source. Direct local initialization from
-std::move snapshots the source before that write. A destructor whose only
+std::move snapshots the source before that write. An argument
+`std::move(a)` for a parameter by value of such an owner passes a's
+value, read before the call, and a is written empty after the call, so
+that a later read of a depends on whether the call ran (a move under a
+condition: on the condition). Such a move inside `&&`, `||` or a branch
+of `?:` is a reason (`flow not computed: owner moved into a parameter by
+value inside &&, || or ?:`). A destructor whose only
 statement deletes that field has no surviving output.
 
 These are not reasons, since pork knows enough to compute the flow:
