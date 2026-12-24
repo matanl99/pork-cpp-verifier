@@ -5516,3 +5516,9 @@ A single counted for or simple while may enclose the entire owner block.
 All loans must be local to that block. Reject a live obligation on reentry,
 return or exit. A fresh acquisition clears the previous release witness.
 Break and continue have their ordinary control-flow edges.
+
+Exceptional exits [test: local_owners]
+The owner grammar additionally admits an integer literal throw and a try
+containing a guarded literal throw with a single catch-all consisting of
+delete followed by rethrow. The same discharge requirement holds on every
+escaping edge. Failure before completion of new creates no obligation.

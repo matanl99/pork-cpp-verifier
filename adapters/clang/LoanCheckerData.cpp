@@ -1039,7 +1039,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   if (const auto* te = dyn_cast<CXXThrowExpr>(st)) {
     const Expr* op = te->getSubExpr();
     if (op == nullptr) {
-      fail(st, "rethrow");
+      if (!ownership_.owner()) fail(st, "rethrow");
       return;
     }
     for (;;) {  // T("...") är en konstruktion: följ den

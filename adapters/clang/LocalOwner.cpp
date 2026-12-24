@@ -94,6 +94,29 @@ struct Check {
       fallsThrough = yes || no;
       return {};
     }
+    // Keep exception edges explicit. Only a catch-all immediately
+    // discharging the owner can propagate the original exception.
+    if (const auto* ts = dyn_cast<CXXTryStmt>(s)) {
+      if (ts->getNumHandlers() != 1 || ts->getHandler(0)->getExceptionDecl())
+        return "requires a single catch-all cleanup";
+      const auto* handler = dyn_cast<CompoundStmt>(ts->getHandler(0)->getHandlerBlock());
+      const auto* body = ts->getTryBlock();
+      if (!handler || handler->size() != 2 || body->size() != 1)
+        return "requires delete followed by rethrow";
+      const auto* rethrow = dyn_cast<CXXThrowExpr>(handler->body_back());
+      const auto* test = dyn_cast<IfStmt>(body->body_front());
+      if (!rethrow || rethrow->getSubExpr() || !isa<CXXDeleteExpr>(handler->body_front()) ||
+          !test || test->getElse() || !isa<CXXThrowExpr>(test->getThen()))
+        return "requires a guarded throw and unconditional cleanup";
+      if (auto why = statement(test, fallsThrough)) return why;
+      return statement(handler->body_front(), fallsThrough);
+    }
+    if (const auto* te = dyn_cast<CXXThrowExpr>(s)) {
+      if (!te->getSubExpr() || !isa<IntegerLiteral>(te->getSubExpr()->IgnoreParens()))
+        return "unsupported thrown value";
+      fallsThrough = false;
+      return {};
+    }
     if (loop && isa<BreakStmt, ContinueStmt>(s)) {
       fallsThrough = false;
       return {};
