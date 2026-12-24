@@ -1,4 +1,4 @@
-// pork-args: --silver
+// pork-args: --silver --silver-timeout=30
 //
 // SLV-125: a step may get the container of the loop's condition by
 // reference when its contract keeps the size (PORK_UNCHANGED(d.size())).
