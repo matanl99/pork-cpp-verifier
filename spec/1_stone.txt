@@ -1322,6 +1322,12 @@ Silver each such side effect is evaluated once (SLV-2); a translation that
 would write it twice is not made.
 
 STN-21  Calls that modify their arguments
+A direct standard-library instantiation of std::next, std::prev or
+std::distance with pointer iterators by value does not write through
+those pointers ([iterator.operations]). This applies to the call itself.
+The result is still subject to the loan and range checks. std::advance
+changes the iterator passed by reference.
+
 A std accessor whose result is only read is no such call: a non-virtual
 member or free function of std that summaries/std.txt says only reads or
 gives access (`reads`, `access`: begin, end, front, back, operator[] of a

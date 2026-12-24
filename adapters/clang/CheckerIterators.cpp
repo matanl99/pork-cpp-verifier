@@ -374,8 +374,20 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
   }
   // A pointer argument to a non-const object may be written through, as
   // a reference argument (withPointerArguments).
+  // [iterator.operations]: next/prev move a copy and distance compares
+  // positions. Only exempt raw pointer values, never a writable reference
+  // (advance changes its iterator) or a call through a function pointer.
   bool modifies = false;
-  for (const Use& u : withPointerArguments(uses)) modifies = modifies || (u.mode == Mode::mutRef && !temporary(u));
+  for (const Use& u : withPointerArguments(uses)) {
+    if (u.mode != Mode::mutRef || temporary(u)) continue;
+    if (u.pointer && direct && inSystemHeader(*direct) &&
+        direct->getTemplateSpecializationKind() == TSK_ImplicitInstantiation && types_.libraryReads(*direct)) {
+      const auto name = direct->getQualifiedNameAsString();
+      if (name == "std::next" || name == "std::prev" || name == "std::distance") continue;
+    }
+    modifies = true;
+    break;
+  }
   if (modifies && !effectHere)
     return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
   // STN-109: a call on a temporary of the program's own class
