@@ -55,8 +55,10 @@ expect(fields, "bothEmpty", "not-stone")
 if shutil.which("cbmc"):
     silver = run("--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
     expect(silver, "Box::take", "stone: not silver", "method-based ownership proof")
-    expect(silver, "Temp::reset", "stone: not silver", "user-provided move assignment")
-    expect(silver, "consumed swapGood moveGood resetGood", "stone: not silver")
+    expect(silver, "consumed", "stone: not silver", "delete-expression")
+    # Swaps, a move through a local and replacement are translated.
+    expect(silver, "Temp::reset Box::flip swapGood moveGood resetGood sameFlip sameAssign sameMove", "silver")
+    expect(silver, "Box::read Temp::read", "stone: not silver (error)", "is not null")
 
 # These previously rejected forms become provable for record pointees.
 legacy = data.parents[1] / "corpus/156_raii_owner.cpp"

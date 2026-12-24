@@ -3,6 +3,7 @@
 #include "PlainChar.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
+#include "PureExchange.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -1008,6 +1009,18 @@ Text Translator::local(const VarDecl& vd) {
       }
     }
   }
+  // STN-106: `T* t = std::exchange(o.f, nullptr);` takes over what o.f
+  // owns; the field proof checked that t is consumed.
+  if (const auto* method = dyn_cast<CXXMethodDecl>(&fd_); method && init)
+    if (const auto* call = dyn_cast<CallExpr>(init->IgnoreParenImpCasts());
+        call && call->getNumArgs() == 2 && owning_detail::literalExchange(call) &&
+        owning_.sanctioned(call->getArg(0)->IgnoreParenImpCasts()))
+      if (const FieldDecl* f = owningField(call->getArg(0));
+          f && !arrayLength(*f) && ctx_.hasSameType(vd.getType(), f->getType())) {
+        TRY(type, ownedStruct(*f));
+        TRY(value, ownedValue(*f, call));
+        return type + " " + name + " = " + value + ";\n";
+      }
   if (auto it = tasks_.find(&vd); it != tasks_.end()) return taskLocal(vd, it->second);  // SLV-159
   // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
   if (vd.isStaticLocal()) {

@@ -158,3 +158,120 @@ int tested_moved(int x) {
   Tested b(std::move(a));
   return b.value();
 }
+
+// A move assignment and a swap written with std::swap, and a move
+// assignment through a local that takes over the source (no self test):
+// translated as written, also for a self move.
+class Swapped {
+ public:
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Swapped(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Swapped() { delete p_; }
+  Swapped(const Swapped&) = delete;
+  Swapped& operator=(const Swapped&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming std::exchange
+  Swapped(Swapped&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  // rules: SLV-75
+  // expect: silver: assuming std::swap
+  Swapped& operator=(Swapped&& o) noexcept {
+    std::swap(p_, o.p_);
+    return *this;
+  }
+  // rules: SLV-75
+  // expect: silver: assuming std::swap
+  void swap(Swapped& o) noexcept { std::swap(p_, o.p_); }
+  // rules: SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  int value() const {
+    PORK_PRE(p_ != nullptr);
+    return *p_;
+  }
+
+ private:
+  int* p_;
+};
+
+class Taken {
+ public:
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Taken(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Taken() { delete p_; }
+  Taken(const Taken&) = delete;
+  Taken& operator=(const Taken&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming std::exchange
+  Taken(Taken&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, std::exchange; requires non-empty 'o.p_'
+  Taken& operator=(Taken&& o) noexcept {
+    int* t = std::exchange(o.p_, nullptr);
+    delete p_;
+    p_ = t;
+    return *this;
+  }
+  // rules: SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  int value() const {
+    PORK_PRE(p_ != nullptr);
+    return *p_;
+  }
+
+ private:
+  int* p_;
+};
+
+// rules: SLV-75
+// expect: silver: assuming operator delete, operator new, std::swap
+int swapped(int x, int y) {
+  PORK_POST(int r, r == y);
+  Swapped a(x);
+  Swapped b(y);
+  a.swap(b);
+  return a.value();
+}
+
+// rules: SLV-75
+// expect: stone: not silver: postcondition of 'swapped_wrong'
+int swapped_wrong(int x, int y) {
+  PORK_POST(int r, r == x);
+  Swapped a(x);
+  Swapped b(y);
+  a = std::move(b);
+  return a.value();
+}
+
+// rules: SLV-75
+// expect: silver: assuming operator delete, operator new, std::exchange
+int taken(int x, int y) {
+  PORK_POST(int r, r == y);
+  Taken a(x);
+  Taken b(y);
+  a = std::move(b);
+  return a.value();
+}
+
+// rules: SLV-75
+// expect: silver: assuming operator delete, operator new, std::exchange
+int taken_self(int x) {
+  PORK_POST(int r, r == x);
+  Taken a(x);
+  a = std::move(a);
+  return a.value();
+}
+
+// rules: SLV-75
+// expect: stone: not silver: postcondition of 'taken_wrong'
+int taken_wrong(int x, int y) {
+  PORK_POST(int r, r == x);
+  Taken a(x);
+  Taken b(y);
+  a = std::move(b);
+  return a.value();
+}

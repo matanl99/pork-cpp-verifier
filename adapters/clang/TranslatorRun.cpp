@@ -1468,7 +1468,9 @@ Text Translator::swapPaths(const Expr* a, const Expr* b, const std::string& what
   // length field is swapped separately by the next source statement.
   const auto* field = owningField(a);
   const auto* other = owningField(b);
-  if ((field || other) && (!field || field != other || !arrayLength(*field)))
+  // The same owning field of two objects (array or single value): the
+  // field proof (STN-106) checked the swap.
+  if ((field || other) && (!field || field != other || !owning_.owning(field)))
     return fail(what + " on incompatible owner fields");
   TRY(ct, field ? ownedStruct(*field) : cType(t));
   TRY(x, expr(a));

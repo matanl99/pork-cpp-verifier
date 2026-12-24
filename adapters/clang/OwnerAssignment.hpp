@@ -53,6 +53,9 @@ inline bool translatedAssignment(const clang::CXXMethodDecl& m, OwningFields& ow
     return m.isUserProvided() && m.getNumParams() == 1 &&
            !owning_detail::moveAssignProblem(m, *f, uses);
   }
+  // A single owned value whose field proof (STN-106) holds: the body is
+  // translated as written, each statement as for any method.
+  if (scalarOwnerField(m.getParent(), owners) && m.isUserProvided() && m.getNumParams() == 1) return true;
   return scalarAssignment(m, owners);
 }
 

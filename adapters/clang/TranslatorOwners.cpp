@@ -412,6 +412,12 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
     if (isa_and_nonnull<CXXNewExpr>(init) && owning_.sanctioned(init) &&
         ctx_.hasSameType(f.getType(), local->getType()))
       return declRef(*ref);
+    // ...or from a local that took over another owner (std::exchange).
+    if (const auto* call = dyn_cast_or_null<CallExpr>(init);
+        call && call->getNumArgs() == 2 && owning_detail::literalExchange(call) &&
+        owning_.sanctioned(call->getArg(0)->IgnoreParenImpCasts()) && owningField(call->getArg(0)) == &f &&
+        !arrayLength(f) && ctx_.hasSameType(f.getType(), local->getType()))
+      return declRef(*ref);
   }
   const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
   if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");

@@ -1124,7 +1124,11 @@ and trivially copyable aggregate payloads that carry no loans. These
 owners can replace their payload through a proved fresh temporary.
 A reader that copies the payload returns a value independent of later
 writes to the owner. An unrestricted pointer release has no translation.
-Other scalar owners still require the original constructor, destructor
+For a single owned value the move assignment is translated as written,
+like every other method: std::swap of the field of two objects
+exchanges their values, and a local initialized by
+std::exchange(o.f, nullptr) takes over the value and leaves o.f empty.
+A self move follows the same statements. Other scalar owners still require the original constructor, destructor
 and move protocols.
 
 A supported field `T* f` is translated like a
