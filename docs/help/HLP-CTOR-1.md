@@ -37,6 +37,10 @@ class Machine : public IMachine {
 `start()` is an ordinary member function: the call is a dispatch on a finished object
 (`assuming dispatch IState::enter`), and the constructor is Stone again.
 
+The caller in the last line is a composition root (STN-188): `idle` is a local declared on its
+own before `m`. With the state as a reference parameter of the caller, `Machine m{s};` is
+rejected by that rule instead; make the machine where its states are made.
+
 **Not a fix:** a trust entry for the constructor or for the interface.
 
 **See also:** STN-51, STN-115, C++ Core Guidelines C.50 (a factory function when work after
