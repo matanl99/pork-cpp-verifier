@@ -1076,14 +1076,21 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
   // other arguments is not fixed: they shall not reach anything the inner
   // call names (literals, constants, default arguments, and local numbers
   // that the inner call does not name and nothing borrows).
+  // STN-145: likewise a call whose result is given as a value (a by-value
+  // or const T& parameter of a free function or constructor):
+  // `std::mt19937 gen(rd());`, `f(next(g))`. It runs to its end before the
+  // outer call starts; the outer call reads only its result.
   if (effectHere)
     for (unsigned i = 0; i < c.args.size() && i < callee.getNumParams(); ++i) {
       QualType pt = callee.getParamDecl(i)->getType();
-      if (!pt->isLValueReferenceType() || pt.getNonReferenceType().isConstQualified()) continue;
-      const auto* inner = dyn_cast<CallExpr>(stripNoOp(c.args[i]));
+      const bool byValue = !pt->isReferenceType() ||
+                           (pt->isLValueReferenceType() && pt.getNonReferenceType().isConstQualified());
+      if (!byValue && (!pt->isLValueReferenceType() || pt.getNonReferenceType().isConstQualified())) continue;
+      const auto* inner = dyn_cast<CallExpr>(byValue ? valueCall(c.args[i]) : stripNoOp(c.args[i]));
       const FunctionDecl* f = inner != nullptr ? inner->getDirectCallee() : nullptr;
-      if (f == nullptr || !(!returnsParamsRefChecked(*f).empty() || returnsMemberRefChecked(*f) ||
-                            (isa<CXXMemberCallExpr>(inner) && returnsThisChecked(*f))))
+      if (f == nullptr) continue;
+      if (!byValue && !(!returnsParamsRefChecked(*f).empty() || returnsMemberRefChecked(*f) ||
+                        (isa<CXXMemberCallExpr>(inner) && returnsThisChecked(*f))))
         continue;
       std::set<const VarDecl*> named;
       std::function<void(const Stmt*)> names = [&](const Stmt* s) {
@@ -1119,6 +1126,25 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
 // literal, a constant, a default argument of such, a std temporary built
 // from them, or a local number that `named` does not hold and nothing in
 // the function borrows (unreachedBy).
+// The call an argument given as a value is, through conversions between
+// numbers, temporaries and their copies: `gen(rd())` with rd() an unsigned
+// int for an unsigned long, `f(make())` for a by-value T.
+const Expr* Checker::valueCall(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParens();
+    if (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+        ic != nullptr && (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_LValueToRValue ||
+                          ic->getCastKind() == CK_IntegralCast || ic->getCastKind() == CK_IntegralToFloating ||
+                          ic->getCastKind() == CK_FloatingCast)) e = ic->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* k = dyn_cast<CXXConstructExpr>(e); k != nullptr && k->getNumArgs() == 1 &&
+                                                            k->getConstructor()->isCopyOrMoveConstructor())
+      e = k->getArg(0);
+    else return e;
+  }
+}
+
 bool Checker::inertArgument(const Expr* e, const std::set<const VarDecl*>& named) const {
   for (;;) {
     e = e->IgnoreParenImpCasts();

@@ -215,8 +215,10 @@ void grow_from_borrowed(std::vector<int>& v) {
   grow(v, r);
 }
 
-// rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'first' modifies its arguments
+// The call runs before grow, but its result refers into v, which grow
+// changes.
+// rules: STN-21, STN-62
+// expect: not-stone: loans: operands 'v' and 'v[*]' of the call to 'grow' may be the same object and one is changed
 void grow_from_call(std::vector<int>& v) { grow(v, first(v)); }
 
 // Two writable reference parameters: the call is a path to both.

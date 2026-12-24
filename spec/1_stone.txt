@@ -3873,6 +3873,13 @@ bound to a reference parameter, which is not read when the argument is
 evaluated (`ltrim(rtrim(s), chars)`; aliasing is G3's). Anything else
 (`set(first(v), v[1])`, a second such call) is rejected as before. Not on
 the object of a method call (`b.add(1)` as object is the rule above).
+The same holds for an argument that is a call given as a value: bound to a
+by-value or `const T&` parameter of a free function or a constructor,
+through conversions between numbers and copies of its result. The outer
+call reads only the result, after the inner call has run to its end:
+`std::mt19937 gen(rd());`, `set(next(g), 1)`. Not when the outer call has
+an object (`v.push_back(rd())` stays rejected). The other arguments as
+above (`set(next(g), g.count)` is rejected).
 
 STN-146  Copy capture of a local reference
 A lambda shall be allowed to capture a local reference by copy (`[r]`): the

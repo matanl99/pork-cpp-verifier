@@ -55,11 +55,19 @@ std::string whole_init(Box b) {
   return r;
 }
 
-// Inte hela: anropet är en del av `+`.
-// rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'Box::get' modifies its arguments
+// Inte hela, men anropet är ett värdeargument till operator+ och det andra
+// argumentet en literal: get() körs klart före operator+ (STN-145).
+// rules: STN-21, STN-145
+// expect: stone: assuming
 std::string part_of_plus(Box b) {
   return b.get() + "!";
+}
+
+// Två anrop som ändrar b i samma `+`.
+// rules: STN-21
+// expect: not-stone: side effect inside expression: call to 'Box::get' modifies its arguments
+std::string twice_in_plus(Box b) {
+  return b.get() + b.get();
 }
 
 // Referensen in i r lever kvar när r skrivs över.
