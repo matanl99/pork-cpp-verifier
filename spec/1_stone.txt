@@ -6047,7 +6047,8 @@ bound to no thread, and has no mutable member, so a const access changes
 nothing another thread reads. Every other type has neither: a polymorphic
 type, whose implementation may reach anything or be bound to its thread; a
 type that borrows (a pointer, a reference or a view, also in a field or a
-template argument), which would let the other thread reach what it
+template argument; an owning field, STN-106, borrows what its pointee
+borrows), which would let the other thread reach what it
 borrows; and so a type with a field of such a type, or of a type bound to
 a thread (std::jthread). The reason names the missing property and why
 (`which lends the task a Port, which may not change thread: it is not a

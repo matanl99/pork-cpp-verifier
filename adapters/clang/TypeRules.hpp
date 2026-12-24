@@ -267,7 +267,12 @@ class TypeRules {
       for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
         out = out || borrows(a, depth + 1, open);
     if (!out && !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
-      for (const FieldDecl* f : rd->fields()) out = out || borrows(f->getType(), depth + 1, open);
+      for (const FieldDecl* f : rd->fields()) {
+        // STN-106 a: an owning field carries the loans of what it owns.
+        QualType ft = f->getType();
+        if (ft->isPointerType() && owning_.owning(f)) ft = ft->getPointeeType();
+        out = out || borrows(ft, depth + 1, open);
+      }
       for (const CXXBaseSpecifier& b : rd->bases()) out = out || borrows(b.getType(), depth + 1, open);
     }
     open.erase(rd);
