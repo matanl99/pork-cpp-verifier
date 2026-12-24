@@ -270,17 +270,14 @@ bool LoanChecker::offsetOf(const Expr* e, const Expr* base, bool plus) const {
   } else if (const auto* bo = dyn_cast<BinaryOperator>(e);
              bo != nullptr && bo->getOpcode() == (plus ? BO_Add : BO_Sub) && bo->getType()->isPointerType()) {
     lhs = bo->getLHS(), rhs = bo->getRHS();
-  } else if (const auto* call = dyn_cast<CallExpr>(e);
-             call != nullptr && !isa<CXXOperatorCallExpr>(call) && (call->getNumArgs() == 1 || call->getNumArgs() == 2)) {
-    // std::next(base) or std::next(base, k) (std::prev for minus): base
-    // advanced by k, 1 when it is left out ([iterator.operations]).
-    const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr ||
-        f->getName() != (plus ? "next" : "prev"))
-      return false;
-    lhs = call->getArg(0);
-    if (call->getNumArgs() == 1 || isa<CXXDefaultArgExpr>(call->getArg(1))) return sameExpression(lhs, base);
-    rhs = call->getArg(1);
+  } else if (auto step = library::iteratorStep(e)) {
+    // std::next(base) or std::next(base, k) (std::prev for minus), also
+    // std::ranges::next/prev: base advanced by k, 1 when it is left out
+    // ([iterator.operations], [range.iter.op.next]).
+    if (step->next != plus) return false;
+    lhs = step->base;
+    if (step->count == nullptr) return sameExpression(lhs, base);
+    rhs = step->count;
   } else {
     return false;
   }

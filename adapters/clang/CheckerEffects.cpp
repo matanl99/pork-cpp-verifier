@@ -1670,21 +1670,17 @@ Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
       return std::nullopt;
     // STN-191: the same step back as a call, std::prev(std::end(a), k) or
     // std::next(std::end(a), -k), with a constant 1 <= k <= N (k 1 without
-    // a count): an element of the array ([iterator.operations]).
-    if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c) &&
-                                                c->getNumArgs() >= 1 && c->getNumArgs() <= 2 && c->getArg(0) == at)
-      if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
-                                                       f->getIdentifier() != nullptr &&
-                                                       (f->getName() == "prev" || f->getName() == "next")) {
-        ASTContext& ctx = const_cast<ASTContext&>(types_.context());
-        std::optional<std::int64_t> k = 1;
-        if (c->getNumArgs() == 2) k = array_positions::constant(c->getArg(1), ctx);
-        if (k && f->getName() == "next") k = *k == std::numeric_limits<std::int64_t>::min() ? std::nullopt
-                                                                                          : std::optional(-*k);
-        auto p = array_positions::position(e, ctx);
-        if (k && p && p->length && p->atEnd() && *k >= 1 && static_cast<std::uint64_t>(*k) <= *p->length)
-          return std::nullopt;
-      }
+    // a count): an element of the array ([iterator.operations]); also
+    // std::ranges::prev/next ([range.iter.op.prev]).
+    if (auto step = library::iteratorStep(up); step && step->base == at) {
+      ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+      std::optional<std::int64_t> k = 1;
+      if (step->count != nullptr) k = array_positions::constant(step->count, ctx);
+      if (k && step->next) k = *k == std::numeric_limits<std::int64_t>::min() ? std::nullopt : std::optional(-*k);
+      auto p = array_positions::position(e, ctx);
+      if (k && p && p->length && p->atEnd() && *k >= 1 && static_cast<std::uint64_t>(*k) <= *p->length)
+        return std::nullopt;
+    }
     if (const auto* c = dyn_cast<CallExpr>(up); c != nullptr && !isa<CXXOperatorCallExpr>(c)) {
       const FunctionDecl* fd = c->getDirectCallee();
       for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)

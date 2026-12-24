@@ -1041,7 +1041,8 @@ kept in a variable, counting down. A string literal is unchanged (STN-29).
 `std::end(a)` and `std::cend(a)` are one past the end, as the end pointer
 of STN-39: only a bound of a range or loop above, an operand of ==, != or
 -, or the start of a step back into the array (`*(std::end(a) - 1)`,
-also as std::prev(std::end(a), k) or std::next(std::end(a), -k) with a
+also as std::prev(std::end(a), k) or std::next(std::end(a), -k) (or
+std::ranges::prev, std::ranges::next) with a
 constant 1 <= k <= N, k 1 without a count: an element, [iterator.operations]);
 passed to a function or kept in a variable they are rejected (`the end
 position 'std::end(a)' may be one past the end`).

@@ -4,3 +4,5 @@ std::find
 std::count
 std::next
 std::prev
+std::ranges::next
+std::ranges::prev
