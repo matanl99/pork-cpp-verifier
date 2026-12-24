@@ -12,6 +12,7 @@ cases = {
     "Early": "~X() { if (!p) return; delete p; }",
     "Reset": "void reset() { delete p; p = nullptr; }",
     "Replace": "void reset(int v) { int* n = new int(v); delete p; p = n; }",
+    "Renew": "void renew() { delete p; p = nullptr; p = new int(0); }",
     "Release": "int* release() { return std::exchange(p, nullptr); }",
     "Swap": "void swap(X& o) { std::swap(p, o.p); }",
     "MoveSwap": "X& operator=(X&& o) { std::swap(p, o.p); return *this; }",
@@ -99,6 +100,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "flow=reject line " in lines[0] and errors[name] in lines[0], lines
         else:
             assert "flow=accept" in lines[0], lines
-    assert "Original::p old=accept flow=accept" in after.stderr
+    assert "Original::p old=accept flow=accept caller=accept" in after.stderr
+    assert "Pair::first old=accept flow=accept caller=reject multiple fields" in after.stderr
+    renew = next(s for s in after.stderr.splitlines() if s.startswith("owner comparison Renew::p "))
+    assert "flow=accept caller=reject" in renew and "exceptional exit changes owner occupancy" in renew, renew
     assert "Pair::first old=accept flow=accept" in after.stderr, after.stderr
     assert "Pair::second old=accept flow=accept" in after.stderr, after.stderr

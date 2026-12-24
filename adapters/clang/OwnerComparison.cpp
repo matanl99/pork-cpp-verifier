@@ -402,12 +402,17 @@ bool testOwnerFlow() {
 
 std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f, std::optional<std::string>& issue) {
   const auto* rd = clang::dyn_cast<clang::CXXRecordDecl>(f.getParent());
-  if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic() ||
-      std::distance(rd->field_begin(), rd->field_end()) != 1 ||
-      !f.getType()->getPointeeType()->isArithmeticType()) return std::nullopt;
+  auto unsupported = [&](const char* reason) -> std::optional<OwnerProof> {
+    // Keep an existing legacy diagnostic outside the integration subset.
+    if (!issue) issue = reason;
+    return std::nullopt;
+  };
+  if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic()) return unsupported("unsupported class");
+  if (std::distance(rd->field_begin(), rd->field_end()) != 1) return unsupported("multiple fields");
+  if (!f.getType()->getPointeeType()->isArithmeticType()) return unsupported("non-arithmetic pointee");
   OwnerProof proof;
   if (auto why = analyze(*rd, f, &proof)) {
-    if (why->starts_with("line ")) issue = *why;
+    if (!issue || why->starts_with("line ")) issue = *why;
     return std::nullopt;
   }
   return proof;
@@ -428,9 +433,14 @@ void compareOwners(const clang::CXXRecordDecl& rd) {
     const auto old = ownedFieldProblem(*f, isolated);
     const auto flow = analyze(rd, *f);
     if (old && flow && !rd.hasUserDeclaredDestructor()) continue;
+    // Field validity alone does not establish a usable transition for callers.
+    // Probe the actual integration path even when the legacy check succeeds.
+    std::optional<std::string> issue;
+    const bool usable = !flow && proveOwnerMethods(*f, issue).has_value();
     std::osyncstream(std::cerr) << "owner comparison " << f->getQualifiedNameAsString()
         << " old=" << (old ? "reject" : "accept") << " flow=" << (flow ? "reject" : "accept")
-        << (flow ? " " + *flow : "") << '\n';
+        << (flow ? " " + *flow : "") << " caller=" << (usable ? "accept" : "reject")
+        << (issue ? " " + *issue : "") << '\n';
   }
 }
 }  // namespace pork
