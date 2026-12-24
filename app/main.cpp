@@ -408,6 +408,35 @@ namespace {
 int run(int argc, const char** argv, pork::shield::Run* delivery);
 }
 
+namespace {
+// Where Pork's own contract files are (std.c, pork_fuzz.h and the others).
+// First the directory at the place the build gave it relative to the binary:
+// a source tree that has been moved or copied then uses its own files, not
+// those of the tree it was configured in. Otherwise the directory the binary
+// was built from, for a binary that has been copied out of its build
+// directory. Empty when neither holds std.c.
+struct ContractsDir {
+  std::string beside;  // relative to the binary
+  std::string found;   // beside, the built-in directory, or empty
+};
+
+ContractsDir findContractsDir(const char* argv0) {
+  static int anchor = 0;
+  const std::string exe = llvm::sys::fs::getMainExecutable(argv0, &anchor);
+  llvm::SmallString<256> beside(llvm::sys::path::parent_path(exe));
+  llvm::sys::path::append(beside, PORK_CONTRACTS_REL);
+  llvm::sys::path::remove_dots(beside, /*remove_dot_dot=*/true);
+  ContractsDir dirs{std::string(beside), {}};
+  for (const std::string& dir : {dirs.beside, std::string(PORK_CONTRACTS_DIR)}) {
+    if (llvm::sys::fs::exists(dir + "/std.c")) {
+      dirs.found = dir;
+      break;
+    }
+  }
+  return dirs;
+}
+}  // namespace
+
 // The report goes to standard output: if it cannot be written (a full disk,
 // a closed pipe), also when that shows only at the flush, the analysis is
 // not reported, which is an error (exit 2), whatever its verdicts.
@@ -453,8 +482,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   const std::string brand = pig.empty() ? "pork" : pig + " pork";
   const std::string overview = brand + ": proves C++ functions safe at Stone, Bronze and Silver\n"
       "       pork --shield=DIR [--shield-json] [--silver or --gold] checks a Shield delivery\n";
-  llvm::cl::SetVersionPrinter([brand](llvm::raw_ostream& out) {
-    out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
+  const ContractsDir contractsDirs = findContractsDir(argc > 0 ? argv[0] : "pork");
+  const std::string& contractsDir = contractsDirs.found;
+  llvm::cl::SetVersionPrinter([brand, contractsDir](llvm::raw_ostream& out) {
+    out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n'
+        << "contracts " << (contractsDir.empty() ? "not found" : contractsDir) << '\n';
   });
   // --print-std-trust behöver inga källfiler: före parsern, som kräver dem.
   for (int i = 1; i < argc; ++i)
@@ -817,7 +849,14 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
   }
 
-  std::vector<std::string> contracts{PORK_CONTRACTS_DIR "/std.c"};
+  // Without its contract files no proof program can be built: say so once,
+  // not as a failed proof of every function.
+  if (contractsDir.empty()) {
+    llvm::errs() << fatal << "--silver: the contract files (std.c) are not in " << contractsDirs.beside << " or "
+                 << PORK_CONTRACTS_DIR << ": build pork again if its source tree was moved\n";
+    return pork::analysisFailed;
+  }
+  std::vector<std::string> contracts{contractsDir + "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
   // STN-228: the receipts' contracts, a C file each, for the calls of their
   // silver functions; removed when pork ends.
@@ -841,7 +880,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   if (silverProver == "cbmc") {
     pork::CbmcProver::Options options;
     options.contracts = contracts;
-    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.includeDirs = {contractsDir};
     options.unwind = unwind;
     options.rounds = std::max<unsigned>(unwind, vectorBound + vectorGrowth) + 1;  // SLV-86
     options.timeoutSeconds = proverTimeout;
@@ -887,7 +926,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     }
     pork::EsbmcProver::Options options;
     options.contracts = contracts;
-    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.includeDirs = {contractsDir};
     options.unwind = unwind;
     options.rounds = std::max<unsigned>(unwind, vectorBound + vectorGrowth) + 1;  // SLV-86
     options.timeoutSeconds = proverTimeout;
@@ -909,8 +948,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   if (silverEva) {
     pork::EvaProver::Options options;
     options.contracts = contracts;
-    options.includeDirs = {PORK_CONTRACTS_DIR};
-    options.header = PORK_CONTRACTS_DIR "/pork_eva.h";
+    options.includeDirs = {contractsDir};
+    options.header = contractsDir + "/pork_eva.h";
     options.precision = silverEvaPrecision;
     options.strict = silverStrict;
     options.timeoutSeconds = silverEvaTimeout;
@@ -943,9 +982,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   std::unique_ptr<pork::FuzzReachProver> fuzzPtr;
   if (silverFuzzReach) {
     pork::FuzzReachProver::Options options;
-    options.runtimeDir = PORK_CONTRACTS_DIR;
+    options.runtimeDir = contractsDir;
     options.contracts = contracts;
-    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.includeDirs = {contractsDir};
     options.memoryLimitMB = silverMemory;
     if (!keepC.empty()) options.keepDir = keepC + "/fuzz";
     if (!llvm::sys::findProgramByName(options.cc)) {
@@ -958,8 +997,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   std::unique_ptr<pork::CompileCheckProver> checkPtr;
   if (silverCheckC) {  // SLV-170
     pork::CompileCheckProver::Options options;
-    options.header = PORK_CONTRACTS_DIR "/pork_fuzz.h";
-    options.includeDirs = {PORK_CONTRACTS_DIR};
+    options.header = contractsDir + "/pork_fuzz.h";
+    options.includeDirs = {contractsDir};
     options.memoryLimitMB = silverMemory;
     if (!llvm::sys::findProgramByName(options.cc)) {
       llvm::errs() << fatal << "--silver-check-c: cc not found\n";

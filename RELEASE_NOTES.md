@@ -42,6 +42,16 @@ Changes since 0.15.0.
   a function that differs from its reference at one input. A test runs
   every showcase file.
 
+### Fixes
+
+- **The contract files are found from where the binary is.** A source
+  tree that was moved kept a binary that looked in the old place, and
+  every Silver proof failed as an error in the translation. Pork now looks
+  first at the place the build gave the contracts directory relative to
+  the binary, then in the directory it was built from. `--version` names
+  the directory in use, and `--silver` with no contract files in either
+  place stops with one error before any verdict.
+
 ## 0.15.0
 
 Changes since 0.14.0.

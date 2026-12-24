@@ -212,12 +212,16 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Kompositionsrot ---
+# contracts/ as seen from the directory of the binary: a source tree that is
+# moved or copied together with its build directory keeps finding its own.
+file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 add_executable(pork app/main.cpp app/ShieldRun.cpp)
 target_link_libraries(pork PRIVATE pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
   PORK_SHIELD_BUILDER="${CMAKE_CURRENT_SOURCE_DIR}/app/shield_build.py"
   PORK_VERSION="${PROJECT_VERSION}"
-  PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
+  PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts"
+  PORK_CONTRACTS_REL="${PORK_CONTRACTS_REL}")
 target_compile_options(pork PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- Tester ---
@@ -355,6 +359,8 @@ set_tests_properties(char_mix PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 # cmake/Pork.cmake: receipts of library targets through FetchContent.
 add_test(NAME static_same_file_name
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_static_same_file_name.py $<TARGET_FILE:pork>)
+add_test(NAME contracts_dir
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contracts_dir.py $<TARGET_FILE:pork>)
 add_test(NAME io_errors
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_io_errors.py $<TARGET_FILE:pork>)
 add_test(NAME cmake_receipt
