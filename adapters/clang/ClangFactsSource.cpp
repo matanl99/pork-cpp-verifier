@@ -1153,7 +1153,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Closed regions have no externally visible pointer parameters,
     // aliases or results. The region proof checks every operation and
     // hands the ordinary dependency pass all direct calls.
-    if (loans_.localOwners && !f.trusted && !f.local) {
+    if (loans_.localOwners && !f.trusted && !f.local && !fd->isNoReturn()) {
       std::vector<const FunctionDecl*> direct;
       std::string reason;
       if (cStorage(*fd, direct, reason) || closedRegion(*fd, direct)) {
