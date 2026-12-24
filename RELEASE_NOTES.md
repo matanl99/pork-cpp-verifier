@@ -88,6 +88,13 @@ Changes since 0.15.0.
   stores nothing in the span. Overlap with the string, and a span whose
   storage the call has changed, are still rejected (STN-93).
 
+- **Help for a `memmove` between parts of buffers.** The reason for a
+  `std::memmove` that is not between whole objects now points to
+  HLP-MEMCPY-1, as `std::memcpy` does. The entry shows the copy between
+  two spans with `std::copy_n`, the form with named subspans and
+  `std::ranges::copy` that Silver proves, and what to write for a move
+  inside one buffer. The verdicts are the same (STN-17).
+
 ### Silver
 
 - **A slice of a span as the range of a range member.** `append_range`,

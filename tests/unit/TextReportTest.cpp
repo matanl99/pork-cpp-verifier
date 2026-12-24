@@ -713,6 +713,9 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("memcpy other than between whole objects: the first argument shall be &x (or an array x) "
                           "for a local or reference parameter x (STN-17, memcpy of a whole object)"),
             "HLP-MEMCPY-1");
+  EXPECT_EQ(pork::helpFor("memmove other than between whole objects: the first argument shall be &x (or an array x) "
+                          "for a local or reference parameter x (STN-17, memmove of a whole object)"),
+            "HLP-MEMCPY-1");
   EXPECT_EQ(pork::helpFor("uses variable 'counter' with static storage"), "HLP-GLOBAL-1");
   EXPECT_EQ(pork::helpFor("side effect inside expression: ++ (only a local variable or value parameter of "
                           "arithmetic type may change inside an expression; 'counter' is not a local variable)"),

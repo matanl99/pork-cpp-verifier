@@ -7,6 +7,7 @@
 // No namespace: the quotes name the functions as they are written here.
 
 // std-trust: builtin
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -193,6 +194,32 @@ std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
   std::uint64_t w = 0;
   std::memcpy(&w, in.data() + i, sizeof w);
   return w;
+}
+
+// help: HLP-MEMCPY-1
+// rules: STN-17
+// expect: not-stone: memmove other than between whole objects
+void move_chars(std::span<const char> src, std::size_t a,
+                std::span<char> dst, std::size_t b, std::size_t n) {
+  std::memmove(dst.data() + b, src.data() + a, n);
+}
+
+// rules: STN-77, STN-78
+// expect: stone: assuming std::copy_n
+void copy_chars(std::span<const char> src, std::size_t a,
+                std::span<char> dst, std::size_t b, std::size_t n) {
+  std::copy_n(src.begin() + a, n, dst.begin() + b);
+}
+
+// rules: STN-77, STN-78
+// expect: stone: assuming std::ranges::copy
+void copy_checked(std::span<const char> src, std::size_t a,
+                  std::span<char> dst, std::size_t b, std::size_t n) {
+  if (a > src.size() || n > src.size() - a ||
+      b > dst.size() || n > dst.size() - b) return;
+  std::span<const char> from = src.subspan(a, n);
+  std::span<char> to = dst.subspan(b, n);
+  std::ranges::copy(from, to.begin());
 }
 
 // A callee's reason passed on names no entry: the callee's line has it.

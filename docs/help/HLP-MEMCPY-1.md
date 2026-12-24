@@ -1,16 +1,62 @@
-# HLP-MEMCPY-1: memcpy into or out of part of a buffer
+# HLP-MEMCPY-1: memcpy or memmove on part of a buffer
 
 **When you see it:**
 
 - `not-stone: memcpy other than between whole objects: …`
+- `not-stone: memmove other than between whole objects: …`
 
-**Why:** Stone accepts `std::memcpy` only between whole objects: `&x` and `&y` (or arrays
-`x` and `y`), with the size `sizeof` of one of them. Then the size cannot be wrong and no
-pointer is left after the call. A copy at `in.data() + i` goes into or out of part of a
-buffer, and Stone cannot see that the bytes from `i` on are inside it.
+**Why:** Stone accepts whole-object copies such as
+`std::memmove(&x, &y, sizeof x)` for two objects of the same trivially
+copyable, pointer-free type. For arrays, use the array names directly.
+The count matches the object size and no pointer escapes the call.
+A pointer into a buffer and a byte count give no such guarantee.
 
-**Instead:** take the part as a `std::span` of fixed size, and copy it through a local
-array. To read or write a word of eight bytes at a time:
+**Copying between separate buffers:** Use `<algorithm>`. If you already
+know both ranges fit, Stone accepts `std::copy_n`. It counts elements,
+so for `char` the count is also the number of bytes.
+
+```cpp
+// before
+void move_chars(std::span<const char> src, std::size_t a,
+                std::span<char> dst, std::size_t b, std::size_t n) {
+  std::memmove(dst.data() + b, src.data() + a, n);
+}
+
+// after, for Stone
+void copy_chars(std::span<const char> src, std::size_t a,
+                std::span<char> dst, std::size_t b, std::size_t n) {
+  std::copy_n(src.begin() + a, n, dst.begin() + b);
+}
+```
+
+Silver cannot yet translate the span iterator offsets in this
+`std::copy_n` call. For Silver, check the bounds before subtracting,
+name both subspans and use `std::ranges::copy`. This version leaves
+the destination unchanged if either range is out of bounds.
+
+```cpp
+void copy_checked(std::span<const char> src, std::size_t a,
+                  std::span<char> dst, std::size_t b, std::size_t n) {
+  if (a > src.size() || n > src.size() - a ||
+      b > dst.size() || n > dst.size() - b) return;
+  std::span<const char> from = src.subspan(a, n);
+  std::span<char> to = dst.subspan(b, n);
+  std::ranges::copy(from, to.begin());
+}
+```
+
+Silver proves `copy_checked` for spans of up to 16 elements. With GCC
+and Clang at `-O2` on x86-64 Linux, both algorithms compiled to a
+`memmove` call for the copy.
+
+**Moving within one buffer:** Stone rejects `std::copy_n` when the
+iterators may point into the same object. For overlapping ranges,
+use an indexed loop. Copy backwards if the destination starts after
+the source, forwards if it starts before it. If the starts coincide,
+there is nothing to move.
+
+**Reading or writing a word:** Take the part as a fixed-size `std::span`
+and copy it through a local array. For an eight-byte word:
 
 ```cpp
 // before
