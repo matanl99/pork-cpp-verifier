@@ -141,3 +141,36 @@ enum class Fixed : unsigned { a, b };
 // rules: SLV-11, SLV-101
 // expect: silver: assuming std::bit_cast
 Fixed bit_cast_fixed(unsigned u) { return std::bit_cast<Fixed>(u); }
+
+#include <cmath>
+#include <cstdint>
+#include <pork/annotations.hpp>
+
+// A NaN is compared as integer bits, including its sign and payload.
+// rules: SLV-101
+// expect: silver: assuming iec559 double, std::bit_cast
+std::uint64_t nan_bits() {
+  PORK_POST(std::uint64_t r, r == 0xfff8000000000123ULL);
+  return std::bit_cast<std::uint64_t>(std::bit_cast<double>(0xfff8000000000123ULL));
+}
+
+// rules: SLV-101
+// expect: stone: not silver: postcondition of 'nan_bits_wrong'
+std::uint64_t nan_bits_wrong() {
+  PORK_POST(std::uint64_t r, r != 0xfff8000000000123ULL);
+  return std::bit_cast<std::uint64_t>(std::bit_cast<double>(0xfff8000000000123ULL));
+}
+
+// rules: SLV-101
+// expect: silver: assuming iec559 double, std::bit_cast, std::copysign
+std::uint64_t nan_payload() {
+  PORK_POST(std::uint64_t r, r == 0xfff8000000000123ULL);
+  return std::bit_cast<std::uint64_t>(std::copysign(std::bit_cast<double>(0x7ff8000000000123ULL), -0.0));
+}
+
+// rules: SLV-101
+// expect: silver: assuming iec559 float, std::bit_cast, std::signbit
+bool negative_nan() {
+  PORK_POST(bool r, r);
+  return std::signbit(std::bit_cast<float>(0xffc00123U));
+}

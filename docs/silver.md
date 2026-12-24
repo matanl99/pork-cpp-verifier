@@ -113,9 +113,12 @@ For `float` and `double`, `std::signbit` reads the sign bit and
 `std::copysign(x, s)` replaces just that bit of `x` with the sign of `s`.
 For example, `PORK_POST(double r, r == 0.0 && std::signbit(r) == sign)`
 distinguishes the two zeros. To specify the entire representation of a
-binary64 result, use `std::bit_cast<std::uint64_t>(r)`. ESBMC's default
-floating-point encoding can lose NaN sign and payload information even
-in a round trip through `std::bit_cast`.
+binary64 result, use `std::bit_cast<std::uint64_t>(r)`. Pork passes
+`--fp2bv` to ESBMC when the generated C program contains a floating-point
+type and `memcpy` (including `std::bit_cast`), or uses the `std::signbit`
+or `std::copysign` contracts. This preserves the sign and payload of a
+NaN during a bitwise copy. It makes no promise about the payload chosen
+by floating-point arithmetic.
 
 ## Which std types are translated
 

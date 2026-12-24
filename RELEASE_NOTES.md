@@ -443,6 +443,12 @@ Changes since 0.15.0.
   moved value is live; a loan of a sibling field stays valid (STN-57).
   The exemption for an object that reads a vector through a reference
   field applies only to that reference field (STN-158).
+- **NaN sign and payload in byte copies with ESBMC.** A program that
+  copies the bytes of a `float` or `double`, or asks for the sign of
+  one, is now proved with ESBMC's bit-precise floating-point encoding,
+  so the sign bit and the payload of a NaN survive the copy. Earlier
+  such a proof could fail on a correct program. Other programs keep the
+  default encoding, and proofs with CBMC are unchanged (SLV-101).
 
 ## 0.15.0
 

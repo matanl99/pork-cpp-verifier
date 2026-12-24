@@ -172,7 +172,7 @@ TEST(EsbmcProver, UndecidedMarkerBesideAFailureIsAnError) {
 
 // SLV-81: a proof program with a loop from the source (a pork_ln counter)
 // is first proved with PORK_CAP + 1 rounds, as with cbmc. The script stands
-// in for esbmc and writes each --unwind it is given to a log.
+// in for esbmc and records unwind bounds or floating-point encodings.
 namespace {
 
 std::string loopProgram(unsigned most, const char* body) {
@@ -185,24 +185,29 @@ std::string loopProgram(unsigned most, const char* body) {
          body + "\n  }\n}\n";
 }
 
-struct UnwindLog {
+struct ProverLog {
   llvm::SmallString<128> log, script;
-  UnwindLog() {
+  explicit ProverLog(bool logEncoding = false) {
     int fd = -1;
     if (llvm::sys::fs::createTemporaryFile("pork-unwind", "log", fd, log)) return;
     llvm::raw_fd_ostream(fd, true).close();
     if (llvm::sys::fs::createTemporaryFile("pork-fake-esbmc", "sh", fd, script)) return;
     llvm::raw_fd_ostream os(fd, true);
-    os << "#!/bin/sh\nprev=\nfor a in \"$@\"; do [ \"$prev\" = --unwind ] && echo \"$a\" >> '" << log.str()
-       << "'; prev=$a; done\nexec esbmc \"$@\"\n";
+    os << "#!/bin/sh\nif [ \"$1\" = --version ]; then exec esbmc --version; fi\n";
+    if (logEncoding)
+      os << "case \" $* \" in *' --fp2bv '*) echo bits;; *) echo native;; esac >> '" << log.str() << "'\n";
+    else
+      os << "prev=\nfor a in \"$@\"; do [ \"$prev\" = --unwind ] && echo \"$a\" >> '" << log.str()
+         << "'; prev=$a; done\n";
+    os << "exec esbmc \"$@\"\n";
     os.close();
     llvm::sys::fs::setPermissions(script, llvm::sys::fs::owner_all);
   }
-  ~UnwindLog() {
+  ~ProverLog() {
     llvm::sys::fs::remove(log);
     llvm::sys::fs::remove(script);
   }
-  std::string rounds() const {
+  std::string contents() const {
     auto b = llvm::MemoryBuffer::getFile(log);
     return b ? (*b)->getBuffer().str() : std::string();
   }
@@ -210,7 +215,7 @@ struct UnwindLog {
 
 bool haveEsbmc() { return static_cast<bool>(llvm::sys::findProgramByName("esbmc")); }
 
-EsbmcProver::Options options(const UnwindLog& u) {
+EsbmcProver::Options options(const ProverLog& u) {
   EsbmcProver::Options o;
   o.esbmc = u.script.str().str();
   return o;
@@ -220,27 +225,42 @@ EsbmcProver::Options options(const UnwindLog& u) {
 
 TEST(EsbmcProverShortPass, LoopWithinTheModelIsProvedInTheShortPass) {
   if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
-  UnwindLog u;
+  ProverLog u;
   auto r = EsbmcProver(options(u)).prove(loopProgram(4, "(void)x;"));
   ASSERT_TRUE(r.has_value()) << r.error().message;
   EXPECT_TRUE(r->empty());
-  EXPECT_EQ(u.rounds(), "5\n");
+  EXPECT_EQ(u.contents(), "5\n");
 }
 
 TEST(EsbmcProverShortPass, LoopThatNeedsMoreRoundsGetsTheFullRun) {
   if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
-  UnwindLog u;
+  ProverLog u;
   auto r = EsbmcProver(options(u)).prove(loopProgram(10, "(void)x;"));
   ASSERT_TRUE(r.has_value()) << r.error().message;
   EXPECT_TRUE(r->empty()) << (*r)[0].description;
-  EXPECT_EQ(u.rounds(), "5\n64\n");
+  EXPECT_EQ(u.contents(), "5\n64\n");
 }
 
 TEST(EsbmcProverShortPass, FindingIsReportedByTheFullRun) {
   if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
-  UnwindLog u;
+  ProverLog u;
   auto r = EsbmcProver(options(u)).prove(loopProgram(4, "(void)(x + 1);"));
   ASSERT_TRUE(r.has_value()) << r.error().message;
   EXPECT_EQ(r->size(), 1u);
-  EXPECT_EQ(u.rounds(), "5\n64\n64\n");
+  EXPECT_EQ(u.contents(), "5\n64\n64\n");
+}
+
+TEST(EsbmcProver, FloatRepresentationUsesBitVectors) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  ProverLog log(true);
+  EsbmcProver prover(options(log));
+  EXPECT_NE(prover.configuration().find("--fp2bv"), std::string::npos);
+  for (const char* decl : {"double x;", "void *memcpy(void *, const void *, unsigned long);",
+                           "double x; void *memcpy(void *, const void *, unsigned long);",
+                           "_Bool std__signbit__float(float);", "double std__copysign__double__double(double, double);"}) {
+    auto result = prover.prove(std::string(decl) + "\nvoid pork_harness(void) { __CPROVER_assert(1, \"ok\"); }\n");
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_TRUE(result->empty());
+  }
+  EXPECT_EQ(log.contents(), "native\nnative\nbits\nbits\nbits\n");
 }

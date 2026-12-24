@@ -47,6 +47,14 @@ constexpr const char* kCompat = R"(/* pork: CBMC builtins mapped to ESBMC */
 // does not prove the program.
 constexpr const char* kFlags[] = {"--function",     "pork_harness",     "--overflow-check", "--nan-check",
                                   "--ub-shift-check", "--multi-property", "--quiet",          "--unwind"};
+// SLV-101: native SMT floating point can collapse distinct NaN bit
+// patterns. The C translation uses memcpy for bit_cast and byte copies.
+// The sign contracts do their copies in std.c, outside the harness.
+bool observesFloatBits(llvm::StringRef program) {
+  return program.contains("std__signbit__") || program.contains("std__copysign__") ||
+         (program.contains("memcpy(") && (program.contains("float") || program.contains("double")));
+}
+
 constexpr const char* kMultiProperty = "--multi-property";
 
 constexpr const char* kSolvers[] = {"bitwuzla", "z3", "boolector", "cvc5", "yices", "mathsat"};
@@ -197,6 +205,7 @@ std::string EsbmcProver::configuration() const {
     std::string out = "esbmc " + process::versionOf(options_.esbmc);
     for (const char* f : kFlags) out += std::string(" ") + f;
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
+    out += " (--fp2bv for floating byte copies and sign contracts)";
     out += " (first without --multi-property)";
     out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
@@ -239,6 +248,7 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   for (const char* a : kFlags) args.push_back(a);
   args.push_back(unwind);
   args.push_back(solver);
+  if (observesFloatBits(program)) args.push_back("--fp2bv");
   // SLV-2: the flag as the C frontend takes it, so that the parsed program has an unsigned char
   if (charUnsigned(program)) args.push_back("-funsigned-char");
   if (options_.strict) args.push_back("--unsigned-overflow-check");
