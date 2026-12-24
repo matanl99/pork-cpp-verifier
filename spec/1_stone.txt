@@ -1028,6 +1028,9 @@ within [0, N]:
     object of a class derived from std::array whose begin() and end() are
     the std::array's own (`struct D : std::array<int, 4> {};`, `d.end(),
     d.begin()`; a class between them that declares its own is not followed),
+    and a range from one std::array base of an object to another
+    (`struct M : std::array<int, 4>, std::array<int, 3> {};`, `m.A3::begin(),
+    m.A4::end()`: two arrays, in either order),
     where nothing else needs a permission:
     last is not reachable from first
     ([iterator.requirements.general]), so the call is undefined whatever

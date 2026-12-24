@@ -1290,8 +1290,10 @@ const ClassTemplateSpecializationDecl* stdArrayClass(const CXXRecordDecl* rd) {
 // The std::array whose member `member` a call on an object of class rd
 // runs: rd itself, or its one std::array base, reached through single
 // non-virtual bases none of which declares a member of that name (one that
-// does hides the std::array's). Else null.
-const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, llvm::StringRef member) {
+// does hides the std::array's). Else null. `path` gets the bases passed,
+// from rd towards the std::array.
+const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, llvm::StringRef member,
+                                                     std::vector<std::string>& path) {
   for (int depth = 0; rd != nullptr && rd->hasDefinition() && depth < 16; ++depth) {
     rd = rd->getDefinition();
     if (const auto* spec = stdArrayClass(rd)) return spec;
@@ -1300,9 +1302,30 @@ const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, l
       return nullptr;
     }
     if (rd->getNumBases() != 1 || rd->getNumVBases() != 0) return nullptr;
-    rd = rd->bases_begin()->getType()->getAsCXXRecordDecl();
+    QualType base = rd->bases_begin()->getType();
+    path.push_back(base.getCanonicalType().getAsString());
+    rd = base->getAsCXXRecordDecl();
   }
   return nullptr;
+}
+
+// The object under the conversions to a base class around it (`m` in the
+// object `(const A3&)m` of `m.A3::begin()`), and the bases converted to,
+// from the object's class towards the last base. NoOp casts are passed.
+const Expr* baseConversions(const Expr* e, std::vector<std::string>& path) {
+  for (;;) {
+    e = e->IgnoreParens();
+    const auto* c = dyn_cast<ImplicitCastExpr>(e);
+    if (c == nullptr) return e;
+    if (c->getCastKind() == CK_DerivedToBase || c->getCastKind() == CK_UncheckedDerivedToBase) {
+      std::vector<std::string> here;
+      for (const CXXBaseSpecifier* b : c->path()) here.push_back(b->getType().getCanonicalType().getAsString());
+      path.insert(path.begin(), here.begin(), here.end());  // an outer cast converts after the inner ones
+    } else if (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_LValueToRValue) {
+      return e;
+    }
+    e = c->getSubExpr();
+  }
 }
 
 // A bound of a std::array<T, N> (N in the type): `a.begin()`, `a.cbegin()`
@@ -1316,10 +1339,11 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
   const Expr* object = nullptr;
   std::string name;
   const ClassTemplateSpecializationDecl* spec = nullptr;
+  std::vector<std::string> path;  // the std::array base: the bases to it
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     if (md == nullptr || md->getIdentifier() == nullptr) return std::nullopt;
-    object = mc->getImplicitObjectArgument();
+    object = baseConversions(mc->getImplicitObjectArgument(), path);
     name = md->getName().str();
     spec = stdArrayClass(md->getParent());  // the class whose member runs
   } else if (const auto* c = dyn_cast<CallExpr>(e);
@@ -1331,7 +1355,8 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
     // [iterator.range]: std::begin(c) runs c.begin(), std::cbegin(c) runs
     // std::begin(c); end and cend likewise.
     llvm::StringRef member = name == "end" || name == "cend" ? "end" : "begin";
-    spec = stdArrayOwning(object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(), member);
+    spec = stdArrayOwning(object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(), member,
+                          path);
   }
   if (object == nullptr || (name != "begin" && name != "cbegin" && name != "end" && name != "cend")) return std::nullopt;
   if (!e->getType()->isPointerType() || spec == nullptr) return std::nullopt;
@@ -1339,7 +1364,12 @@ std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext
   auto key = array_positions::pathKey(object, ctx);
   if (!key) return std::nullopt;
   array_positions::Position p;
-  p.key = *key + ".data";
+  // A std::array base subobject: an array of its own, keyed by the bases
+  // to it (two std::array bases of one object are two arrays).
+  std::string bases;
+  for (const std::string& b : path) bases += "." + b;
+  p.key = path.empty() ? *key + ".data" : *key + ".base(" + bases + ").data";
+  if (!path.empty()) p.whole = *key;
   p.array = object;
   p.element = e->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
   p.length = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
@@ -1475,6 +1505,22 @@ Reason Checker::reversedRange(const CallParts& c) const {
             first = &f;
             last = &l;
           }
+      // Two std::array bases of one object (`m.A3::begin(), m.A4::end()`):
+      // two arrays, so last is not reachable from first whatever the order.
+      if (first == nullptr)
+        for (const auto& f : firsts.positions)
+          for (const auto& l : lasts.positions)
+            if (!f.whole.empty() && f.whole == l.whole && f.key != l.key) {
+              std::string object = "the object";
+              if (f.array != nullptr) {
+                llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getTokenRange(f.array->getSourceRange()),
+                                                            ctx.getSourceManager(), ctx.getLangOpts());
+                if (!text.empty() && !f.array->getBeginLoc().isMacroID()) object = "'" + text.str() + "'";
+              }
+              return "calls " + trustName(callee) + " with a range from one std::array base of " + object +
+                     " to another: they are two arrays, so the end is not reached from the start (STN-191, "
+                     "[iterator.requirements.general])";
+            }
       if (first == nullptr) continue;
       const bool chosen = firsts.chosen || lasts.chosen;
       std::string array = "a";

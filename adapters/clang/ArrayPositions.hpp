@@ -116,6 +116,11 @@ struct Position {
   // With a run-time length: the end `c.data() + c.size()`, not the start.
   bool runTimeEnd = false;
   const Expr* array = nullptr;  // the array, or the object of data()
+  // For an array that is a std::array base subobject of an object (`m` of
+  // `struct M : std::array<int, 4>, std::array<int, 3>`): that object's key.
+  // Two positions with this key and different keys are in two different
+  // arrays of the same object. Empty otherwise.
+  std::string whole;
   QualType element;
   // The element index with a known length: in [0, *length], the end at
   // *length. 0 when the length is not known.
