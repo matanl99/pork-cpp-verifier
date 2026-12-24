@@ -3,8 +3,9 @@
 // SLV-125, SLV-129: the container of the loop's condition may be a
 // std::span<T> passed whole, by value, to the step: the round writes its
 // elements, the caller's span and its size stay. The loop is proved by
-// induction (with --unwind=3 an unrolled loop would stop at the bound); the
-// span has at most --vector-bound elements, as any span passed whole. Another
+// induction (with --unwind=3 an unrolled loop would stop at the bound). A
+// span of integers used in place has any size (SLV-130), the step's and the
+// loop's alike. Another
 // writable span passed whole is not this form: the loop is unrolled, with a
 // note on stderr that says why (HLP-WHOLE-SPAN-1).
 
@@ -19,7 +20,7 @@ namespace wholespan {
 using Byte = std::uint8_t;
 
 // rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool put_low(std::size_t k, std::span<Byte> out) {
     PORK_PRE(k < out.size());
     PORK_POST(bool, true);
@@ -28,7 +29,7 @@ bool put_low(std::size_t k, std::span<Byte> out) {
 }
 
 // rules: SLV-125
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool fill_low(std::span<Byte> out) {
     for (std::size_t k = 0; k < out.size(); ++k)
         if (!put_low(k, out)) return false;
@@ -37,7 +38,7 @@ bool fill_low(std::span<Byte> out) {
 
 // A void step, the round a plain call.
 // rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void halve(std::size_t k, std::span<Byte> levels) {
     PORK_PRE(k < levels.size());
     PORK_POST(void, true);
@@ -45,14 +46,14 @@ void halve(std::size_t k, std::span<Byte> levels) {
 }
 
 // rules: SLV-125
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void halve_all(std::span<Byte> levels) {
     for (std::size_t k = 0; k < levels.size(); ++k) halve(k, levels);
 }
 
 // The step reads another span and writes the span of the condition.
 // rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool copy_at(std::size_t k, std::span<const Byte> from, std::span<Byte> to) {
     PORK_PRE(k < to.size());
     PORK_POST(bool, true);
@@ -62,7 +63,7 @@ bool copy_at(std::size_t k, std::span<const Byte> from, std::span<Byte> to) {
 }
 
 // rules: SLV-125
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool copy_all(std::span<const Byte> from, std::span<Byte> to) {
     for (std::size_t k = 0; k < to.size(); ++k)
         if (!copy_at(k, from, to)) return false;
@@ -70,7 +71,7 @@ bool copy_all(std::span<const Byte> from, std::span<Byte> to) {
 }
 
 // rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool copy_if_room(std::size_t k, std::span<const Byte> from, std::span<Byte> to) {
     PORK_PRE(true);
     PORK_POST(bool, true);

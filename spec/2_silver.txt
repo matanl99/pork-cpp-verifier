@@ -2232,9 +2232,10 @@ the function is proved there as such a statement, without the
 reachability program when it has none; not satisfiable there either, they
 contradict each other (`preconditions can never hold`). The fuzzer runs
 model A.
-A std::span<const T> parameter of dynamic extent with integer elements (not
-bool, not an enum) has model B too, when the function uses it only in
-place: size, empty, [], at, front, back, subspan, first and last on it,
+A std::span<T> or std::span<const T> parameter of dynamic extent with
+integer elements (not bool, not an enum) has model B too, when the function
+uses it only in place, also when it writes the elements (every bit pattern
+of an integer is a value, as for a std::vector of model B): size, empty, [], at, front, back, subspan, first and last on it,
 passed on as a span of the same type to a function of the program, or
 captured by reference. Its data is a pointer in both models; in model B it
 points at an object of its own of exactly size elements, and such a span is

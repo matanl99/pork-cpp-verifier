@@ -249,8 +249,9 @@ std::size_t table_depth(const Table& t, std::size_t i) {
 }
 
 // HLP-WHOLE-SPAN-1: the loop runs over src, the step writes out whole.
-// rules: SLV-17
-// expect: silver: assuming std::span size <= 16
+// The step itself uses both spans in place: any size (SLV-130).
+// rules: SLV-17, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 bool put_copy(std::size_t k, std::span<const std::uint8_t> src, std::span<std::uint8_t> out) {
   PORK_PRE(true);
   PORK_POST(bool, true);

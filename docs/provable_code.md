@@ -584,7 +584,7 @@ that the input can reach is not Silver. The cursor may move on while
   | `std::span<const T>`, the step gets `subspan(k, M)` or `.first<M>()` | for every size |
   | `std::span<T>` written, the step gets `subspan(k, M)` or `.first<M>()` | for every size |
   | `std::array` read in an induction loop | for every size, also 64 KiB |
-  | a `std::span<const T>` of integers or a `const std::vector<T>&`, read in place (SLV-130) | for every size |
+  | a `std::span<T>` or `std::span<const T>` of integers, or a `const std::vector<T>&`, used in place (SLV-130) | for every size |
   | another span or vector passed whole to the step | up to `--vector-bound` |
   | a `std::vector` written in place, its size kept | up to `--vector-bound` |
   | a `std::array` written in an induction loop | for every size |

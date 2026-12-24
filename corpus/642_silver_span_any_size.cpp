@@ -1,12 +1,12 @@
 // pork-args: --silver
 //
-// SLV-130 for std::span: a std::span<const T> parameter of integers that the
-// function uses in place (size, empty, [], at, front, back, subspan, first,
-// last, passed on as a span to a function of the program) is proved in model
-// B too, where its data is an object of exactly size elements: the proof
-// holds for every size. A span of other elements, a writable span, or a
-// span copied into a container keeps the bound. An error found only in
-// model B is an error.
+// SLV-130 for std::span: a std::span<T> or std::span<const T> parameter of
+// integers that the function uses in place (size, empty, [], at, front,
+// back, subspan, first, last, passed on as a span to a function of the
+// program) is proved in model B too, where its data is an object of exactly
+// size elements: the proof holds for every size, also when the function
+// writes the elements. A span of other elements, or a span copied into a
+// container, keeps the bound. An error found only in model B is an error.
 
 // std-trust: builtin
 #include <cstddef>
@@ -71,6 +71,37 @@ std::size_t copied(Bytes s) {
 // expect: silver: assuming std::span size <= 16
 bool first_flag(std::span<const bool> s) {
     return !s.empty() && s[0];
+}
+
+// A writable span written in place, also through a part passed on.
+// rules: SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+void mark_ends(std::span<int> s) {
+    if (s.empty()) return;
+    s.front() = 1;
+    s.back() = 2;
+}
+
+// rules: SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+void mark_tail(std::span<int> s, std::size_t k) {
+    if (k >= s.size()) return;
+    s[k] = 3;
+    mark_ends(s.subspan(k + 1));
+}
+
+// A write that only a span above the model's bound reaches.
+// rules: SLV-130
+// expect: stone: not silver: precondition of 'std::span::operator[]': index < size() at 642_silver_span_any_size.cpp:97 (+1 more) (with a std::span of any size)
+void write_past_end_when_long(std::span<int> s) {
+    if (s.size() > 40) s[s.size()] = 0;
+}
+
+// bool elements need a valid value: a writable span of them keeps the bound.
+// rules: SLV-128
+// expect: silver: assuming std::span size <= 16
+void set_first_flag(std::span<bool> s) {
+    if (!s.empty()) s[0] = true;
 }
 
 }  // namespace spanb

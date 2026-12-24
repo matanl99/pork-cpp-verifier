@@ -284,16 +284,16 @@ bool Translator::modelBFits() const {
   return fits;
 }
 
-// SLV-130: a std::span<const T> parameter of dynamic extent, with integer
-// elements (not bool or enum), that the body uses only in place: size,
-// empty, [], at, front, back, subspan, first and last on it, or passed on as
-// a span to a function of the program. Its data is the caller's object, a
-// pointer in C in both models, so in model B it can be an object of exactly
-// size elements.
+// SLV-130: a std::span<T> or std::span<const T> parameter of dynamic
+// extent, with integer elements (not bool or enum), that the body uses only
+// in place: size, empty, [], at, front, back, subspan, first and last on it,
+// or passed on as a span to a function of the program. Its data is the
+// caller's object, a pointer in C in both models, so in model B it can be an
+// object of exactly size elements, which the body may write as it writes a
+// std::vector of model B: every bit pattern of the element is a value.
 bool Translator::modelBSpan(const ParmVarDecl& p) const {
   const auto* spec = silverSpanSpec(p.getType().getNonReferenceType());
   if (spec == nullptr || spanExtent(*spec)) return false;
-  if (!spec->getTemplateArgs()[0].getAsType().isConstQualified()) return false;
   QualType et = spanElement(*spec).getCanonicalType();
   if (!et->isIntegerType() || et->isBooleanType() || et->isEnumeralType()) return false;
   const Stmt* body = fd_.getBody();
