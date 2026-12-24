@@ -345,6 +345,45 @@ std::optional<Text> Translator::streamMemberCall(const Expr* e) {
 
 // SLV-25: std::nullptr_t and std::monostate have one value; in C a struct
 // with a byte that is never read.
+// SLV-198: std::source_location ([support.srcloc]) holds what the
+// compiler fills in where current() is called. The model keeps line() and
+// column() as unknown numbers, and gives at each call of file_name() and
+// function_name() a terminated text of at most the bound's characters in
+// an object of its own, as a C string parameter (SLV-45): the proof can
+// rely on nothing in it but its end.
+bool Translator::isSourceLocation(const CXXRecordDecl& rd) const {
+  return rd.getQualifiedNameAsString() == "std::source_location" && sm_.isInSystemHeader(rd.getLocation());
+}
+
+bool Translator::isSourceLocation(QualType t) const {
+  const CXXRecordDecl* rd = t.isNull() ? nullptr : t.getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && isSourceLocation(*rd);
+}
+
+Text Translator::sourceLocationStruct() {
+  std::string name = "struct pork_srcloc";
+  if (types_.insert(name).second)
+    out_.decls.emplace_back(name, name + " {\n  unsigned int line;\n  unsigned int column;\n};\n");
+  return name;
+}
+
+Text Translator::sourceLocationValue() {
+  TRY(t, sourceLocationStruct());
+  return "((" + t + "){" + nondet("unsigned int") + ", " + nondet("unsigned int") + "})";
+}
+
+Text Translator::sourceLocationText() {
+  std::string wrap = "struct pork_arr_char_" + bound();
+  out_.decls.emplace_back(wrap, wrap + " {\n  char v[" + arrayCap() + "];\n};\n");
+  out_.assumptions.insert("std::source_location text of size <= " +
+                          std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
+  out_.bounded = true;
+  otherBound_ = true;
+  std::string k = "pork_slt" + std::to_string(++loops_);
+  return "({ static " + wrap + " " + k + "; " + k + " = " + nondet(wrap) + "; " + k + ".v[" + inputBound() + " < " +
+         arrayCap() + " ? " + inputBound() + " : " + arrayCap() + " - 1] = 0; (const char *)" + k + ".v; })";
+}
+
 Text Translator::unitStruct() {
   std::string name = "struct pork_unit";
   if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  char pork_empty;\n};\n");

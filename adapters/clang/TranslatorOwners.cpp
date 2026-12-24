@@ -1570,6 +1570,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   // whether a stop was requested is an unknown value at every query.
   if (rd->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(rd->getLocation()))
     return unitStruct();
+  if (isSourceLocation(*rd)) return sourceLocationStruct();  // SLV-198
   if (sm_.isInSystemHeader(rd->getLocation()))
     return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
   // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion

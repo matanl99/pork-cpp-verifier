@@ -3563,3 +3563,13 @@ An infinity gives a NaN (C F.10.1), so the precondition is that the
 argument is none (`precondition of 'std::sin': x is not an infinity`); a
 NaN argument is its own result. The unit test checks the contracts against
 libm (SLV-69), with the arguments nearest the zeros and the poles.
+
+SLV-198  std::source_location
+A std::source_location (STN-215) shall be translated as a value of its
+line and column, which the model does not know: current(), a constant from
+it and an input are unknown numbers. Each call of file_name() and
+function_name() shall give a terminated text of at most the bound's
+characters in an object of its own, as a C string parameter (SLV-45), so
+a proof can rely on nothing in the text but its end; the verdict shows
+`std::source_location text of size <= N`. Other members are not
+translated yet.

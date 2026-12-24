@@ -963,6 +963,13 @@ class Translator {
   std::optional<Text> streamStateQuery(const Expr* e);
   std::optional<Text> streamMemberCall(const Expr* e);
   Text unitStruct();
+  // std::source_location: its line and column; its texts are new at each
+  // call (sourceLocationText).
+  bool isSourceLocation(const clang::CXXRecordDecl& rd) const;
+  bool isSourceLocation(clang::QualType t) const;
+  Text sourceLocationStruct();
+  Text sourceLocationValue();
+  Text sourceLocationText();
   Text streamPointer(const Expr* e);
   Text insertedValue(const Expr* v);
   Text stmt(const Stmt* s);

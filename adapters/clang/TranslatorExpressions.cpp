@@ -119,6 +119,8 @@ Text Translator::constant(const APValue& v, QualType t) {
     }
     return "(" + ct + "){{" + parts + "}}";
   }
+  // SLV-198: what current() gave; its numbers are unknown in the model.
+  if (v.isStruct() && isSourceLocation(t)) return sourceLocationValue();
   if (v.isStruct() && isOrdering(t)) {  // std::strong_ordering::less m.fl. (SLV-60)
     if (v.getStructNumFields() != 1 || !v.getStructField(0).isInt())
       return fail("constant of type " + t.getAsString() + " is not supported");

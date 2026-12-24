@@ -1753,6 +1753,14 @@ Text Translator::getIf(const VarDecl& vd) {
     observing_.insert(&vd);
     return pt + varName(vd) + " = " + x + ";\n";
   }
+  // SLV-198: `const char* f = loc.file_name();` points at the text.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
+      mc != nullptr && mc->getMethodDecl() != nullptr && isSourceLocation(*mc->getMethodDecl()->getParent())) {
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(mc));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
   const auto* uget = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
   if (uget != nullptr && uget->getMethodDecl() != nullptr &&
       uniqueSpec(ctx_.getCanonicalTagType(uget->getMethodDecl()->getParent())) != nullptr) {

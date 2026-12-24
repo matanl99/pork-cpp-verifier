@@ -859,6 +859,22 @@ Text Translator::call(const CallExpr& c) {
     return owned.empty() ? call : "(" + owned + call + ")";
   }
 
+  // SLV-198: std::source_location::current() and its members.
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isSourceLocation(*md->getParent())) {
+    const std::string m = memberName(*md);
+    const unsigned nargs = c.getNumArgs() - first;
+    if (m == "current" && md->isStatic()) return sourceLocationValue();
+    if ((m == "line" || m == "column") && nargs == 0 && object != nullptr) {
+      TRY(o, objectExpr(object));
+      return "(" + o + ")." + m;
+    }
+    if ((m == "file_name" || m == "function_name") && nargs == 0 && object != nullptr) {
+      TRY(o, expr(object));
+      TRY(text, sourceLocationText());
+      return "((void)(" + o + "), " + text + ")";
+    }
+    return fail("std::source_location::" + m + " (not translated yet)");
+  }
   // SLV-147: capacity(), max_size(), reserve(n) and shrink_to_fit() of a
   // std::inplace_vector are static members ([inplace.vector.overview]).
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->isStatic())
