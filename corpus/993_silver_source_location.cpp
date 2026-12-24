@@ -53,3 +53,20 @@ int short_file(int x, std::source_location at = std::source_location::current())
   assert(std::string_view(at.file_name()).size() < 5);
   return y;
 }
+
+// Each call gives text of its own: one returned before stays as it was
+// when the same expression runs again.
+// rules: SLV-198, SLV-3
+// expect: stone: not silver (error): assertion 'std::string_view(first).size() == std::string_view(second).size()'
+void same_length(std::source_location a, std::source_location b) {
+  const char* first = "x";
+  const char* second = "x";
+  for (int i = 0; i < 2; ++i) {
+    const char* text = (i == 0 ? a : b).file_name();
+    if (i == 0)
+      first = text;
+    else
+      second = text;
+  }
+  assert(std::string_view(first).size() == std::string_view(second).size());
+}

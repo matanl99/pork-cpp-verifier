@@ -379,9 +379,13 @@ Text Translator::sourceLocationText() {
                           std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
   out_.bounded = true;
   otherBound_ = true;
+  out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+  // Storage of its own at each call: a text returned before stays as it
+  // was when the same expression runs again (in a loop).
   std::string k = "pork_slt" + std::to_string(++loops_);
-  return "({ static " + wrap + " " + k + "; " + k + " = " + nondet(wrap) + "; " + k + ".v[" + inputBound() + " < " +
-         arrayCap() + " ? " + inputBound() + " : " + arrayCap() + " - 1] = 0; (const char *)" + k + ".v; })";
+  return "({ " + wrap + " *" + k + " = (" + wrap + " *)malloc(sizeof(" + wrap + ")); __CPROVER_assume(" + k +
+         " != 0); *" + k + " = " + nondet(wrap) + "; " + k + "->v[" + inputBound() + " < " + arrayCap() + " ? " +
+         inputBound() + " : " + arrayCap() + " - 1] = 0; (const char *)" + k + "->v; })";
 }
 
 Text Translator::unitStruct() {
