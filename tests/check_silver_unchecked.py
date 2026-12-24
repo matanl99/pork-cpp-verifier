@@ -8,8 +8,8 @@ from pathlib import Path
 
 EXPECTED = {
     "half_sum": "  unchecked beyond the model: overflow (line 12)",
-    "scramble": "  unchecked: precondition of 'std::span::operator[]' (lines 21, 22), pointer (line 21), "
-                "overflow (lines 24, 25)",
+    "scramble": "  unchecked: precondition of 'std::span::operator[]' (lines 22, 23), pointer (line 22), "
+                "overflow (lines 25, 26)",
     "same": "  unchecked: unknown",
     "divide": None,
 }

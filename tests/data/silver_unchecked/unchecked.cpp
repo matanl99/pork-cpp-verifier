@@ -14,10 +14,11 @@ int half_sum(int n) {
 }
 
 // Too hard for the prover within a second at 128 elements: no answer, and
-// none of the checks is done.
+// none of the checks is done. The step depends on the data, so the loop is
+// unrolled, not proved by induction.
 int scramble(std::span<const std::uint32_t> a, int seed) {
   std::uint32_t h = static_cast<std::uint32_t>(seed);
-  for (std::size_t i = 0; i < a.size(); ++i) {
+  for (std::size_t i = 0; i < a.size(); i += 1 + (h & 1u)) {
     h = (h ^ a[i]) * 16777619u;
     h = h * h + (h >> 3) * (a[i] | 1u);
   }
