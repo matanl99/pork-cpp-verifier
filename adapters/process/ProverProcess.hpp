@@ -86,6 +86,27 @@ struct Limits {
 // __sat), or empty.
 std::string proofLabel(std::string_view program);
 
+// How a run ended, as a type. A caller that must tell an interruption
+// from a tool failure reads this, not the wording of an error message.
+enum class Ending {
+  exited,           // the program ended by itself; exitCode is its exit code
+  crashed,          // ended by a signal, or could not be waited for
+  timedOut,         // killed at Limits::timeoutSeconds
+  budgetExhausted,  // killed, or not started, at the end of the ProofBudget
+  cancelled,        // killed, or not started, by a CancelScope
+  notStarted,       // could not be executed
+};
+
+struct Outcome {
+  Ending ending = Ending::notStarted;
+  int exitCode = 0;     // meaningful for exited only
+  std::string message;  // for a person; empty for exited
+};
+
+// As run() below, with the ending as a type.
+Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef<llvm::StringRef> args,
+                   llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits);
+
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits);

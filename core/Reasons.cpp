@@ -226,6 +226,21 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
   }
   if (kind == "no answer") {
     l.phase = "proof";
+    constexpr std::string_view native = "prover failed: ESBMC C++ native: ";
+    if (r.starts_with(native)) {
+      r.remove_prefix(native.size());
+      l.tool = "esbmc-cpp-native";
+      l.kind = std::string(r.substr(0, r.find(':')));
+      return l;
+    }
+    if (r.starts_with("prover failed: ESBMC C++: ")) {
+      l.tool = "esbmc-cpp";
+      if (r.contains("no observed return")) {
+        l.kind = "missing return witness";
+        return l;
+      }
+      if (r.contains("timed out after ") || r.contains("budget exhausted after ")) limitHit = true;
+    }
     for (std::string_view t : {"esbmc", "cbmc", "eva"})
       if (r.contains(std::string(t) + " ")) {
         l.tool = std::string(t);

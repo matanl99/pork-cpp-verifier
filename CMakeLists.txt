@@ -137,6 +137,7 @@ add_library(pork_clang STATIC
   adapters/clang/CStdTypes.cpp
   adapters/clang/FlowBuild.cpp
   adapters/clang/Crtp.cpp
+  adapters/clang/NativeInteger.cpp
   adapters/clang/ClangFactsSource.cpp)
 target_include_directories(pork_clang PUBLIC adapters/clang)
 # contracts/pork_string.h ordagrant i pork (CTranslate, kPorkStringC): texten
@@ -173,10 +174,12 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: ESBMC (Silver), extern process ---
-add_library(pork_esbmc STATIC adapters/esbmc/EsbmcProver.cpp)
+add_library(pork_esbmc STATIC adapters/esbmc/EsbmcProver.cpp adapters/esbmc/CppProbeRunner.cpp
+            adapters/esbmc/CppQuery.cpp
+            adapters/esbmc/CppProofCache.cpp)
 target_include_directories(pork_esbmc PUBLIC adapters/esbmc)
 target_include_directories(pork_esbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
-target_link_libraries(pork_esbmc PUBLIC pork_core PRIVATE pork_process LLVM)
+target_link_libraries(pork_esbmc PUBLIC pork_core pork_process PRIVATE LLVM)
 target_compile_options(pork_esbmc PRIVATE -Wall -Wextra -Wpedantic)
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_esbmc PRIVATE -fno-rtti)
@@ -237,6 +240,11 @@ target_compile_options(pork PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- Tester ---
 enable_testing()
+add_executable(native_integer_plans tests/native_integer_plans.cpp)
+target_link_libraries(native_integer_plans PRIVATE pork_clang)
+target_compile_definitions(native_integer_plans PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}")
+add_test(NAME native_integer_domain COMMAND Python3::Interpreter -I
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_integer.py $<TARGET_FILE:native_integer_plans>)
 
 find_package(GTest REQUIRED)
 add_executable(pork_unit_tests
@@ -250,6 +258,8 @@ add_executable(pork_unit_tests
   tests/unit/CachingProverTest.cpp
   tests/unit/CbmcProverTest.cpp
   tests/unit/EsbmcProverTest.cpp
+  tests/unit/EsbmcCppQueryTest.cpp
+  tests/unit/EsbmcCppProofCacheTest.cpp
   tests/unit/EvaProverTest.cpp
   tests/unit/FuzzReachProverTest.cpp
   tests/unit/CompileCheckProverTest.cpp
@@ -565,8 +575,44 @@ set_tests_properties(small_witness PROPERTIES LABELS silver SKIP_RETURN_CODE 77 
 add_test(NAME silver_coordination
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_coordination.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_coordination PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 150)
+add_test(NAME native_integer_inputs COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_inputs.py $<TARGET_FILE:native_integer_plans>)
+set_tests_properties(native_integer_inputs PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 150)
+add_test(NAME native_silver COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_silver.py $<TARGET_FILE:pork>)
+set_tests_properties(native_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
+add_test(NAME esbmc_cpp_proof COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cpp_proof.py $<TARGET_FILE:pork>)
+set_tests_properties(esbmc_cpp_proof PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 90)
+add_test(NAME esbmc_cpp COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_esbmc_cpp.py $<TARGET_FILE:pork>)
+set_tests_properties(esbmc_cpp PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 90)
+# Independent suite for standalone Silver (tests/standalone_silver/README.md).
+# The native tests report "skipped" only while Pork says that the mode is unknown.
+set(STANDALONE_SILVER ${CMAKE_CURRENT_SOURCE_DIR}/tests/standalone_silver)
+add_test(NAME standalone_silver_oracle COMMAND Python3::Interpreter -I ${STANDALONE_SILVER}/check_oracle.py)
+add_test(NAME standalone_silver_selftest COMMAND Python3::Interpreter -I ${STANDALONE_SILVER}/check_selftest.py)
+set_tests_properties(standalone_silver_oracle standalone_silver_selftest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+add_test(NAME standalone_silver_esbmc_direct COMMAND Python3::Interpreter -I ${STANDALONE_SILVER}/check_esbmc_direct.py)
+foreach(profile native cpp-prove)
+  add_test(NAME standalone_silver_faults_simulated_${profile} COMMAND Python3::Interpreter -I
+    ${STANDALONE_SILVER}/check_faults.py $<TARGET_FILE:pork> --group simulated --profile ${profile})
+  add_test(NAME standalone_silver_faults_esbmc_${profile} COMMAND Python3::Interpreter -I
+    ${STANDALONE_SILVER}/check_faults.py $<TARGET_FILE:pork> --group esbmc --profile ${profile})
+  # A generous time limit: no case is expected to run out of time here.
+  add_test(NAME standalone_silver_verdicts_${profile} COMMAND Python3::Interpreter -I
+    ${STANDALONE_SILVER}/check_verdicts.py $<TARGET_FILE:pork> --profile ${profile} --pork-flag=--silver-timeout=30)
+  set_tests_properties(standalone_silver_faults_simulated_${profile} standalone_silver_faults_esbmc_${profile}
+    standalone_silver_verdicts_${profile} PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 600)
+endforeach()
+add_test(NAME standalone_silver_verdicts_ordinary COMMAND Python3::Interpreter -I
+  ${STANDALONE_SILVER}/check_verdicts.py $<TARGET_FILE:pork> --profile ordinary)
+# The same expectations when the standalone proof competes in the race.
+add_test(NAME standalone_silver_verdicts_race COMMAND Python3::Interpreter -I
+  ${STANDALONE_SILVER}/check_verdicts.py $<TARGET_FILE:pork> --profile ordinary
+  --pork-flag=--silver-racers=minisat,esbmc-cpp-native)
+set_tests_properties(standalone_silver_esbmc_direct standalone_silver_verdicts_ordinary
+  standalone_silver_verdicts_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_test(NAME silver_race COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
+add_test(NAME silver_race_native COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race_native.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_race_native PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME silver_budget
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_budget.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_budget PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)

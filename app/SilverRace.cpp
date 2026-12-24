@@ -128,6 +128,8 @@ struct Answer {
   std::string solver;
   unsigned growth;
   bool usedSolver = false, fallback = false;
+  // Set only by a complete standalone proof: the name of that participant.
+  std::string standalone{};
 
   Verdicts dependencies{};
 
@@ -138,6 +140,7 @@ struct Answer {
   }
 
   std::string source() const {
+    if (!standalone.empty()) return standalone;
     if (fallback) return "fallback";
     return usedSolver ? "cbmc:" + solver : "prechecks";
   }
@@ -255,11 +258,23 @@ struct Race {
     }
   }
 
+  // `standalone`: the standalone participant takes part in this round. It
+  // is cleared when its answer rules out a later attempt.
   Answer round(const FunctionFacts& f, unsigned stage, const std::vector<std::string>& solvers,
-               ProofBudget* budget, const std::optional<Preference>& hint) {
+               ProofBudget* budget, const std::optional<Preference>& hint, bool& standalone,
+               bool standaloneFirst = false) {
     const unsigned seconds = stage == 1 ? options.firstSeconds : options.retrySeconds;
     std::vector<Answer> answers;
     std::vector<Engine*> participants;
+    // Kept apart from `answers`: without a proof it is never the result.
+    Answer independent{base.at(f.usr), {}, 0};
+    StandaloneAttempt attempted;
+    auto announce = [&] {
+      std::cerr << "pork: silver: " << f.name << " stage=" << stage << " " << options.standalone->name
+                << " budget=" << seconds << "s\n";
+    };
+    // The lines and the workers follow the starting order.
+    if (standalone && standaloneFirst) announce();
     for (const auto& solver : solvers) {
       const bool reversed = hint && hint->solver == solver && hint->growth == options.retryGrowth;
       unsigned growth = (stage == 1) != reversed ? options.growth : options.retryGrowth;
@@ -271,11 +286,14 @@ struct Race {
                 << " growth=" << growth << " budget=" << seconds << "s\n";
     }
 
+
+    if (standalone && !standaloneFirst) announce();
+
     std::atomic<bool> stop = false;
     Checks common{prechecks, budget, stop, {}, {}};
     std::mutex mutex;
     std::condition_variable done;
-    std::size_t remaining = answers.size();
+    std::size_t remaining = answers.size() + (standalone ? 1 : 0);
     Answer* first = nullptr;
     std::exception_ptr error;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -309,11 +327,47 @@ struct Race {
       --remaining;
       done.notify_one();
     };
+    auto prove = [&] {
+      try {
+        ProofBudget::Scope scope(budget);
+        process::CancelScope cancel(stop);
+        if (stop || ProofBudget::expired()) attempted = {StandaloneAttempt::Outcome::stopped, "not started"};
+        else attempted = options.standalone->attempt(f, seconds);
+      } catch (...) {
+        attempted = {StandaloneAttempt::Outcome::inconclusive, "the participant failed"};
+      }
+      std::lock_guard lock(mutex);
+      if (attempted.outcome == StandaloneAttempt::Outcome::proved) {
+        independent.verdict.kind = Verdict::Kind::silver;
+        independent.verdict.reason.clear();
+        independent.verdict.proverNote = attempted.detail;
+        independent.standalone = options.standalone->name;
+        if (!first) {
+          first = &independent;
+          stop = true;
+        }
+      }
+      --remaining;
+      done.notify_one();
+    };
+    std::string observation;
     bool expired = false;
     {
       std::vector<std::jthread> workers;
       try {
+        // The observer never competes for first or participates in adjudication.
+        if (options.observe) workers.emplace_back([&] {
+          ProofBudget::Scope scope(budget);
+          process::CancelScope cancel(stop);
+          try {
+            observation = options.observe(f, stage, seconds);
+          } catch (...) {
+            observation = "pork: esbmc-cpp observer failed";
+          }
+        });
+        if (standalone && standaloneFirst) workers.emplace_back(prove);
         for (std::size_t i = 0; i < answers.size(); ++i) workers.emplace_back(attempt, i);
+        if (standalone && !standaloneFirst) workers.emplace_back(prove);
       } catch (...) {
         stop = true;
         throw;
@@ -321,8 +375,15 @@ struct Race {
       std::unique_lock lock(mutex);
       if (!done.wait_until(lock, deadline, [&] { return !remaining || stop.load(); })) {
         expired = true;
-        stop = true;
       }
+      // Do not let a diagnostic delay a retry after all provers finish.
+      stop = true;
+    }
+    if (!observation.empty()) std::cerr << observation << "\n";
+    if (standalone && attempted.outcome != StandaloneAttempt::Outcome::proved) {
+      std::cerr << "pork: silver: " << f.name << " stage=" << stage << " " << options.standalone->name
+                << " no proof: " << attempted.detail << "\n";
+      standalone = attempted.outcome == StandaloneAttempt::Outcome::stopped;
     }
     if (error) std::rethrow_exception(error);
     // Never hide a concrete finding already reported by another participant.
@@ -368,7 +429,10 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
         std::cerr << "pork: silver: " << f.name << " preferred=cbmc:" << hint->solver
                   << " growth=" << hint->growth << "\n";
       }
-      auto a = race.round(f, 1, solvers, budget, hint);
+      bool standalone = opts.standalone && closedForStandaloneProof(base.at(id), f) && opts.standalone->admits(f);
+      const bool first = standalone && !opts.cache.proveAgain && opts.standalone->preferred(f);
+      if (first) std::cerr << "pork: silver: " << f.name << " preferred=" << opts.standalone->name << "\n";
+      auto a = race.round(f, 1, solvers, budget, hint, standalone, first);
       if (a.verdict.kind != Verdict::Kind::silver && !a.hasFinding()) {
         bool exhausted;
         {
@@ -379,13 +443,17 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
             a.verdict.limitHit = true;
           }
         }
-        if (!exhausted) a = race.round(f, 2, solvers, budget, hint);
+        if (!exhausted) a = race.round(f, 2, solvers, budget, hint, standalone, first);
       }
       if (a.verdict.kind == Verdict::Kind::silver || a.hasFinding())
         std::cerr << "pork: silver: " << f.name << " winner=" << a.source()
-                  << " growth=" << a.growth << "\n";
+                  << (a.standalone.empty() ? " growth=" + std::to_string(a.growth) : std::string()) << "\n";
       if (a.verdict.kind == Verdict::Kind::silver && a.usedSolver && !a.fallback && !winner.save(a))
         std::cerr << "pork: silver: could not save solver preference for " << f.name << "\n";
+      // With a standalone participant, also who decided: it or a solver.
+      if (opts.standalone && a.verdict.kind == Verdict::Kind::silver && !a.fallback &&
+          (a.usedSolver || !a.standalone.empty()) && !opts.standalone->record(f, a.source()))
+        std::cerr << "pork: silver: could not save the winner for " << f.name << "\n";
       // Collect separately so source order and cache policy cannot erase
       // an actual contract result when the callee was not selected itself.
       if (selected) {

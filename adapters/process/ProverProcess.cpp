@@ -395,11 +395,10 @@ std::string proofLabel(std::string_view program) {
   return {};
 }
 
-std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
-                                    llvm::ArrayRef<llvm::StringRef> args,
-                                    llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
-  if (cancelled()) return std::unexpected(ProverError{name.str() + " cancelled"});
-  if (ProofBudget::expired()) return std::unexpected(ProofBudget::exhausted());
+Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef<llvm::StringRef> args,
+                   llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
+  if (cancelled()) return {Ending::cancelled, 0, name.str() + " cancelled"};
+  if (ProofBudget::expired()) return {Ending::budgetExhausted, 0, ProofBudget::exhausted().message};
   // Fynd 6: en ärvd ignorerad SIGCHLD låter kärnan skörda barnen, och varje
   // körning ser ut som en krasch (ECHILD). Standardhanteringen, en gång.
   static std::once_flag sigchld;
@@ -418,7 +417,7 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
   llvm::sys::path::system_temp_directory(true, model);
   llvm::sys::path::append(model, "pork-" + name);
   if (auto ec = llvm::sys::fs::createUniqueDirectory(model, tmp.path))
-    return std::unexpected(ProverError{"cannot create a temporary directory for " + name.str() + ": " + ec.message()});
+    return {Ending::notStarted, 0, "cannot create a temporary directory for " + name.str() + ": " + ec.message()};
   std::vector<std::string> envStore;
   for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
     llvm::StringRef kv(*e);
@@ -460,7 +459,7 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
       llvm::sys::ExecuteNoWait(exe, argv, llvm::ArrayRef<llvm::StringRef>(env), redirects, limits.memoryLimitMB, &err,
                                &failed);
   if (failed || pi.Pid == llvm::sys::ProcessInfo::InvalidPid)
-    return std::unexpected(ProverError{"cannot run " + name.str() + ": " + err});
+    return {Ending::notStarted, 0, "cannot run " + name.str() + ": " + err};
   // setsid execar bevisaren i samma process (den är inte gruppledare), så pid = grupp.
   Registered registered(setsid ? pi.Pid : 0, tmp.path);
   // Bevisaren är redan skördad när den här körs (Wait nedan).
@@ -497,14 +496,14 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
     if (done.Pid != 0) {
       logTime(stats, std::to_string(done.ReturnCode));
       killGroup();
-      if (done.ReturnCode < 0) return std::unexpected(ProverError{name.str() + " crashed: " + err});
-      return done.ReturnCode;
+      if (done.ReturnCode < 0) return {Ending::crashed, done.ReturnCode, name.str() + " crashed: " + err};
+      return {Ending::exited, done.ReturnCode, {}};
     }
     if (cancelled()) {
       ::kill(pi.Pid, SIGKILL);
       llvm::sys::Wait(pi, std::nullopt, &err);
       killGroup();
-      return std::unexpected(ProverError{name.str() + " cancelled"});
+      return {Ending::cancelled, 0, name.str() + " cancelled"};
     }
     const bool exhausted = ProofBudget::expired();
     if (exhausted || (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline)) {
@@ -512,13 +511,21 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
       llvm::sys::Wait(pi, std::nullopt, &err, &stats);
       logTime(stats, exhausted ? "budget" : "timeout");
       killGroup();
-      if (exhausted) return std::unexpected(ProofBudget::exhausted());
-      return std::unexpected(ProverError{name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) +
-                                             " s (raise --silver-timeout)",
-                                         true});
+      if (exhausted) return {Ending::budgetExhausted, 0, ProofBudget::exhausted().message};
+      return {Ending::timedOut, 0,
+              name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) + " s (raise --silver-timeout)"};
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
+}
+
+std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
+                                    llvm::ArrayRef<llvm::StringRef> args,
+                                    llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
+  Outcome outcome = runProcess(name, program, args, redirects, std::move(limits));
+  if (outcome.ending == Ending::exited) return outcome.exitCode;
+  const bool limit = outcome.ending == Ending::timedOut || outcome.ending == Ending::budgetExhausted;
+  return std::unexpected(ProverError{std::move(outcome.message), limit});
 }
 
 }  // namespace pork::process

@@ -16,6 +16,9 @@
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
+#include "CppProbeRunner.hpp"
+#include "CppProofCache.hpp"
+#include "CppQuery.hpp"
 #include "CompileCheckProver.hpp"
 #include "FuzzReachProver.hpp"
 #include "HuntFirstProver.hpp"
@@ -128,7 +131,8 @@ llvm::cl::opt<bool> silverSmallWitness(
                                           "and reachability witnesses before the ordinary query"),
     llvm::cl::cat(category));
 llvm::cl::list<std::string> racers(
-    "silver-racers", llvm::cl::CommaSeparated, llvm::cl::desc("Experimental parallel Silver portfolio, e.g. minisat,cadical"),
+    "silver-racers", llvm::cl::CommaSeparated, llvm::cl::desc("Experimental parallel Silver portfolio, e.g. minisat,cadical with optional esbmc-cpp observer "
+                                             "or esbmc-cpp-native participant"),
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> firstSeconds("silver-first-timeout", llvm::cl::init(3),
     llvm::cl::desc("First portfolio round in seconds (default 3)"), llvm::cl::cat(category));
@@ -153,8 +157,17 @@ llvm::cl::opt<unsigned> silverConflicts(
 llvm::cl::opt<bool> silverSlow(
     "silver-slow", llvm::cl::desc("Retry functions whose saved result is a timeout"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> cppProve(
+    "silver-cpp-prove", llvm::cl::desc("Require both ordinary Silver and an ESBMC C++ integer proof"), llvm::cl::cat(category));
+llvm::cl::opt<bool> cppObserver(
+    "silver-cpp-observer", llvm::cl::desc("Run native ESBMC diagnostics separately after Silver"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> cppModel(
+    "silver-cpp-model", llvm::cl::desc("Preinclude a local model header only in experimental C++ diagnostics"),
+    llvm::cl::value_desc("file"), llvm::cl::cat(category));
+llvm::cl::opt<bool> cppSlice(
+    "silver-cpp-slice", llvm::cl::desc("Omit unreferenced sibling methods for selected C++ probes"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverProver(
-    "silver-prover", llvm::cl::desc("Prover for Silver: cbmc or esbmc (default cbmc)"),
+    "silver-prover", llvm::cl::desc("Prover for Silver: cbmc or esbmc (default cbmc), esbmc-cpp for experimental diagnostics, esbmc-cpp-native for standalone int proofs"),
     llvm::cl::value_desc("name"), llvm::cl::init("cbmc"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverSolver(
     "silver-solver",
@@ -703,6 +716,77 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // --silver-effort: bara tidsgränser och bevisarkedja, samma kedja i alla
   // nivåer så att cachen delas (en högre nivå kör bara om timeouts).
   // SLV-89: utan nivå är den quick; en uttrycklig option vinner som förut.
+  const bool nativeOnly = silverProver == "esbmc-cpp";
+  const bool nativeProof = silverProver == "esbmc-cpp-native";
+  const bool standalone = nativeOnly || nativeProof;
+  if (standalone) {
+    // Check explicit occurrences before Silver effort supplies defaults.
+    // Probe-specific flags have their own validation.
+    for (const auto& entry : llvm::cl::getRegisteredOptions()) {
+      llvm::StringRef name = entry.first;
+      if (!entry.second->getNumOccurrences()) continue;
+      if (name == "silver-prover" || name == "silver-effort" || name == "silver-timeout" ||
+          name == "silver-budget" || name == "silver-memory" || name == "silver-function" ||
+          (nativeOnly && name.starts_with("silver-cpp-")) ||
+          (nativeProof && name == "silver-jobs" && silverJobs == 1) ||
+          (nativeProof && (name == "no-silver-cache" || name == "silver-cache"))) continue;
+      if ((nativeProof && (name == "unwind" || name.starts_with("receipt"))) ||
+          name.starts_with("silver-") || name == "no-silver-cache" || name == "vector-bound" ||
+          name == "vector-growth" || name == "max-array-unwind" || name == "keep-c") {
+        llvm::errs() << fatal << "--" << name << " is not used by standalone --silver-prover=" << silverProver << "\n";
+        return pork::analysisFailed;
+      }
+    }
+  }
+  std::vector<std::string> cbmcRacers;
+  bool nativeRace = false, nativeRacer = false;
+  for (const auto& s : racers) {
+    if (s == "esbmc-cpp") nativeRace = true;
+    else if (s == "esbmc-cpp-native") nativeRacer = true;
+    else cbmcRacers.push_back(s);
+  }
+  // The standalone participant is an addition to the CBMC solvers. Without
+  // the tool the race runs as configured otherwise.
+  if (nativeRacer && !cbmcRacers.empty() && !llvm::sys::findProgramByName("esbmc")) {
+    llvm::errs() << "pork: silver: esbmc not found, racing without esbmc-cpp-native\n";
+    nativeRacer = false;
+    racers.erase(std::ranges::find(racers, "esbmc-cpp-native"));
+  }
+  if (cppObserver && (nativeOnly || !racers.empty() || goldOpt || !keepC.empty())) {
+    llvm::errs() << fatal << "--silver-cpp-observer requires standalone CBMC or ESBMC Silver without --keep-c\n";
+    return pork::analysisFailed;
+  }
+  if (cppProve && (silverProver != "cbmc" || cppObserver || !racers.empty() || cppSlice ||
+                   cppModel.getNumOccurrences() || goldOpt || !receiptOut.empty() || !keepC.empty() ||
+                   oracleMode() != pork::OracleMode::off)) {
+    llvm::errs() << fatal << "--silver-cpp-prove requires plain CBMC Silver without observers, custom models or receipts\n";
+    return pork::analysisFailed;
+  }
+  const bool cppEnabled = nativeOnly || nativeRace || cppObserver || cppProve;
+  std::string cppModelPath;
+  if (cppModel.getNumOccurrences()) {
+    llvm::SmallString<256> path;
+    if (!cppEnabled || cppModel.empty() || llvm::sys::fs::real_path(cppModel.getValue(), path) ||
+        !llvm::sys::fs::is_regular_file(path)) {
+      llvm::errs() << fatal << "--silver-cpp-model requires a C++ probe and an existing model file\n";
+      return pork::analysisFailed;
+    }
+    cppModelPath = path.str().str();
+  }
+  if (cppSlice && (!cppEnabled || silverFunctions.empty())) {
+    llvm::errs() << fatal << "--silver-cpp-slice requires a C++ probe and --silver-function\n";
+    return pork::analysisFailed;
+  }
+  if ((cppEnabled || nativeProof) && (!silverOpt || !llvm::sys::findProgramByName("esbmc") ||
+      (unwind.getNumOccurrences() && !unwind))) {
+    llvm::errs() << fatal << "esbmc-cpp requires --silver, esbmc on PATH and positive unwind\n";
+    return pork::analysisFailed;
+  }
+  if (((nativeRace || nativeRacer) && cbmcRacers.empty()) || (standalone && (goldOpt || silverSolver.getNumOccurrences() ||
+      silverConflicts || !keepC.empty() || !receiptOut.empty() || oracleMode() != pork::OracleMode::off))) {
+    llvm::errs() << fatal << "esbmc-cpp requires plain --silver-prover=esbmc-cpp or at least one CBMC racer\n";
+    return pork::analysisFailed;
+  }
   if (silverOpt && silverEffort.empty()) silverEffort = std::string("quick");
   if (!silverEffort.empty()) {
     struct Effort {
@@ -722,16 +806,16 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     if (silverEvaOrder.getNumOccurrences() == 0) silverEvaOrder = std::string("first");
     // Från nivån, inte uttryckligen begärda: saknas verktyget körs Silver
     // utan det (en rad om det), i stället för att hela körningen stoppas.
-    if (silverEva.getNumOccurrences() == 0) {
+    if (!standalone && silverEva.getNumOccurrences() == 0) {
       silverEva = static_cast<bool>(llvm::sys::findProgramByName("frama-c"));
       if (!silverEva && silverOpt) llvm::errs() << "pork: silver: frama-c not found, running without Eva\n";
     }
     if (silverCheckC.getNumOccurrences() == 0) silverCheckC = static_cast<bool>(llvm::sys::findProgramByName("cc"));
-    if (silverFuzzReach.getNumOccurrences() == 0) {
+    if (!standalone && silverFuzzReach.getNumOccurrences() == 0) {
       silverFuzzReach = static_cast<bool>(llvm::sys::findProgramByName("cc"));
       if (!silverFuzzReach && silverOpt) llvm::errs() << "pork: silver: cc not found, running without random reachability runs\n";
     }
-    if (silverOpt)
+    if (silverOpt && !standalone)
       llvm::errs() << "pork: silver: effort " << e->name << " (" << silverProver << " " << proverTimeout << " s"
                    << (silverEva ? ", eva " + std::string(silverEvaOrder) + " " + std::to_string(silverEvaTimeout) + " s"
                                  : std::string())
@@ -770,7 +854,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     }
     std::set<std::string> seen;
     for (const auto& s : racers) {
-      if (!seen.insert(s).second || (s != "minisat" && s != "minisat-raw" &&
+      if (!seen.insert(s).second || (s != "esbmc-cpp" && s != "esbmc-cpp-native" && s != "minisat" && s != "minisat-raw" &&
           ((s != "cadical" && s != "z3" && s != "bitwuzla" && s != "cvc5") || !llvm::sys::findProgramByName(s)))) {
         llvm::errs() << fatal << "--silver-racers: duplicate, unsupported or unavailable solver '" << s << "'\n";
         return pork::analysisFailed;
@@ -914,7 +998,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
+                                silverOpt && !standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -929,6 +1013,24 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     only.emplace_back(abs);
   }
   source.receiptOut = receiptPtr;
+  source.collectNative = nativeProof || nativeRacer;
+  source.collectCpp = cppEnabled;
+  source.cppProve = cppProve;
+  if (cppSlice) source.cppSlice.insert(silverFunctions.begin(), silverFunctions.end());
+  auto observeCpp = [&](const pork::FunctionFacts& f, unsigned stage, unsigned seconds) {
+    const unsigned depth = unwind.getNumOccurrences() ? unwind.getValue() : (stage == 1 ? 20 : 80);
+    std::string prefix = "pork: esbmc-cpp (experimental): " + f.file + ":" + std::to_string(f.line) + " " + f.name + " stage=" + std::to_string(stage) +
+                         " unwind=" + std::to_string(depth) + " ";
+    const auto& probes = source.cppProbes;
+    auto it = probes.find(f.usr);
+    if (it == probes.end()) return prefix + "skipped (unsupported C++ signature, object or source location)";
+    auto flags = it->second.flags;
+    if (!cppModelPath.empty()) {
+      flags.insert(flags.end(), {"--include-file", cppModelPath});
+      prefix += "[experimental model=" + cppModelPath + "] ";
+    }
+    return prefix + pork::runCppProbe(it->second.program, flags, depth, seconds, silverMemory) + it->second.domain;
+  };
   source.forDelivery = delivery != nullptr;
   std::ostringstream quiet;
   pork::shield::Report report(delivery ? quiet : std::cout, std::cerr, colorFor(1), colorFor(2), style);
@@ -936,7 +1038,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   report.source = &source;
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
-  report.setSilver(silverOpt);
+  report.setSilver(silverOpt && !nativeOnly);
   report.setInductionStats(silverInductionStats.getNumOccurrences() ? silverInductionStats.getValue()
                            : silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off" || silverPrepass == "interval" || silverPrepass == "quick");
   report.setProver(silverProver);
@@ -988,10 +1090,152 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       report.setPaths(std::string(cwd), std::move(given));
     }
   }
-  if (!silverOpt) {
+  std::function<void(const pork::FunctionFacts&)> observer;
+  if (nativeOnly || cppObserver) observer = [&](const pork::FunctionFacts& f) {
+    unsigned seconds = proverTimeout;
+    if (silverBudget && (!seconds || silverBudget < seconds)) seconds = silverBudget;
+    llvm::outs().flush();
+    std::cout.flush();
+    llvm::errs() << observeCpp(f, 1, seconds) << "\n";
+  };
+  pork::AdditionalProof additional;
+  if (cppProve) additional = [&](const pork::FunctionFacts& f) -> std::expected<std::string, std::string> {
+    auto it = source.cppProbes.find(f.usr);
+    if (it == source.cppProbes.end() || it->second.integerProgram.empty())
+      return std::unexpected("cannot translate to the ESBMC C++ integer fragment");
+    unsigned seconds = proverTimeout;
+    if (silverBudget && (!seconds || silverBudget < seconds)) seconds = silverBudget;
+    bool witnessed = false;
+    std::vector<std::string> flags;
+    if (silverStrict) flags.emplace_back("--unsigned-overflow-check");
+    auto result = pork::runCppProbe(it->second.integerProgram, flags, 1, seconds, silverMemory,
+                                    &witnessed, it->second.paths, vectorBound);
+    if (!witnessed) return std::unexpected("prover failed: ESBMC C++: " + result);
+    if (it->second.vectorSizes) return "ESBMC C++ also checked integers and vector sizes only";
+    return "also proved by ESBMC C++ (integers)";
+  };
+  // Saved answers, for every kind of proof (default ~/.cache/pork/silver).
+  auto cacheDirectory = [&] {
+    std::string dir = silverCache;
+    if (dir.empty()) {
+      llvm::SmallString<128> home;
+      if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0')
+        home = xdg;
+      else if (llvm::sys::path::home_directory(home))
+        llvm::sys::path::append(home, ".cache");
+      llvm::sys::path::append(home, "pork", "silver");
+      dir = std::string(home);
+    }
+    return dir;
+  };
+  // Standalone proofs have a cache of their own below that directory. No
+  // other saved answer is read as one. --no-silver-cache reads nothing and
+  // still saves a complete proof.
+  pork::esbmc_cpp::ProofCache standaloneProofs({nativeProof || nativeRacer ? cacheDirectory() : std::string(), noSilverCache});
+  // The question for a function inside the native integer domain: no
+  // preconditions and one unconditional return. The adapter witnesses
+  // completion of the exact safety program, hence also an admitted input.
+  auto askNative = [&](const pork::NativeIntegerPlan& plan, unsigned seconds) {
+    namespace cpp = pork::esbmc_cpp;
+    cpp::Query query;
+    query.program = plan.safety.program;
+    for (const auto& marker : plan.safety.markers) query.expectedAssertions.push_back(marker.label);
+    cpp::Options options;
+    options.timeoutSeconds = seconds;
+    options.memoryLimitMB = silverMemory;
+    cpp::ProofContext context{plan.domain, plan.generator, plan.target, plan.buildChoices};
+    return cpp::ask(query, options, context, standaloneProofs);
+  };
+  auto nativeFinding = [](const pork::NativeIntegerPlan& plan, const pork::esbmc_cpp::Result& result) {
+    std::string detail = "unconfirmed arithmetic violation in the generated program";
+    for (const auto& property : result.findings)
+      for (const auto& marker : plan.safety.markers)
+        if (property.description == marker.label && property.line == marker.line)
+          detail = "unconfirmed violation of " + marker.condition;
+    return detail;
+  };
+  // The preference orders a later run with several participants. It is
+  // never read as a proof.
+  const std::string nativeWinner = "esbmc-cpp-native:" + pork::esbmc_cpp::Options{}.solver;
+  auto winnerPreference = [&](const pork::FunctionFacts& f) {
+    return pork::esbmc_cpp::WinnerPreference({standaloneProofs.dir(), noSilverCache}, f.path.empty() ? f.file : f.path, f.usr);
+  };
+  const char* nativeNote = "ESBMC C++ native (Bitwuzla), safety proved and return witnessed";
+  pork::StandaloneProof independent;
+  if (nativeProof) independent = [&](const pork::FunctionFacts& f) -> std::expected<pork::StandaloneEvidence, std::string> {
+    namespace cpp = pork::esbmc_cpp;
+    auto it = source.nativeDecisions.find(f.usr);
+    if (it == source.nativeDecisions.end()) return std::unexpected("cannot translate: no native integer plan");
+    if (!it->second) return std::unexpected("cannot translate: native integer domain: " + it->second.error());
+    unsigned seconds = proverTimeout;
+    if (silverBudget && (!seconds || silverBudget < seconds)) seconds = silverBudget;
+    auto [result, fromCache] = askNative(*it->second, seconds);
+    // This mode has one participant and does not read the preference.
+    if (result.proved() && !fromCache) (void)winnerPreference(f).save(nativeWinner);
+    if (!result.proved()) {
+      std::string kind = result.status == cpp::Status::interrupted ? cpp::name(result.interruption)
+                                                                  : cpp::name(result.status);
+      std::string detail = result.detail;
+      if (result.interruption == cpp::Interruption::budget || result.interruption == cpp::Interruption::timeout) {
+        const bool budget = silverBudget && silverBudget == seconds;
+        const bool timeout = proverTimeout && proverTimeout == seconds;
+        kind = budget ? "budget" : "timeout";
+        const char* flags = budget && timeout ? "--silver-budget and --silver-timeout"
+                                             : budget ? "--silver-budget" : "--silver-timeout";
+        detail = "shared proof limit reached after " + std::to_string(seconds) +
+                 " s (raise " + flags + ")";
+      }
+      if (result.status == cpp::Status::suspectedFinding) detail = nativeFinding(*it->second, result);
+      return std::unexpected("prover failed: ESBMC C++ native: " + kind + ": " + detail);
+    }
+    return pork::StandaloneEvidence{nativeNote};
+  };
+  std::optional<pork::StandaloneRacer> nativeParticipant;
+  if (nativeRacer) {
+    nativeParticipant = pork::StandaloneRacer{
+        "esbmc-cpp-native",
+        [&](const pork::FunctionFacts& f) {
+          auto it = source.nativeDecisions.find(f.usr);
+          return it != source.nativeDecisions.end() && it->second.has_value();
+        },
+        [&](const pork::FunctionFacts& f, unsigned seconds) -> pork::StandaloneAttempt {
+          namespace cpp = pork::esbmc_cpp;
+          using Outcome = pork::StandaloneAttempt::Outcome;
+          const auto& plan = *source.nativeDecisions.at(f.usr);
+          // A saved complete proof of exactly this question answers at once.
+          auto result = askNative(plan, seconds).result;
+          if (result.proved()) return {Outcome::proved, nativeNote};
+          if (result.status == cpp::Status::suspectedFinding) return {Outcome::inconclusive, nativeFinding(plan, result)};
+          if (result.status != cpp::Status::interrupted)
+            return {Outcome::inconclusive, std::string(cpp::name(result.status)) + ": " + result.detail};
+          // More memory is not available in a later round.
+          return {result.interruption == cpp::Interruption::memory ? Outcome::inconclusive : Outcome::stopped,
+                  cpp::name(result.interruption)};
+        },
+        [&, names = [&] {
+          std::vector<std::string> all{nativeWinner};
+          for (const auto& solver : cbmcRacers) all.push_back("cbmc:" + solver);
+          return all;
+        }()](const pork::FunctionFacts& f) { return winnerPreference(f).read(names) == nativeWinner; },
+        [&](const pork::FunctionFacts& f, const std::string& winner) {
+          return winnerPreference(f).save(winner == "esbmc-cpp-native" ? nativeWinner : winner);
+        }};
+  }
+  auto standaloneSummary = [&] {
+    if (noSilverCache) {
+      if (standaloneProofs.stored() > 0)
+        llvm::errs() << "pork: silver: saved " << standaloneProofs.stored() << " of " << standaloneProofs.misses()
+                     << " standalone proofs (" << standaloneProofs.dir() << ")\n";
+    } else if (standaloneProofs.hits() + standaloneProofs.misses() > 0)
+      llvm::errs() << "pork: silver: " << standaloneProofs.hits() << " of "
+                   << standaloneProofs.hits() + standaloneProofs.misses() << " standalone proofs from cache ("
+                   << standaloneProofs.dir() << ")\n";
+  };
+  if (!silverOpt || standalone) {
     std::string json;
-    int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, {},
-                           reasonsOut.empty() ? nullptr : &json, receiptPtr);
+    int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, silverFunctions,
+                           reasonsOut.empty() ? nullptr : &json, receiptPtr, 0, {}, observer, {}, independent);
+    standaloneSummary();
     report.finish();
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
   }
@@ -1053,7 +1297,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     options.memoryLimitMB = silverMemory;
     // cadical when installed: on programs heavy in floating point, minisat's
     // time varies widely with the form of the formula.
-    std::string solver = racing ? racers.front() : silverSolver.getValue();
+    std::string solver = racing ? cbmcRacers.front() : silverSolver.getValue();
     if (solver.empty() || solver == "auto") {
       solver = llvm::sys::findProgramByName("cadical") ? "cadical" : "minisat";
       if (solver == "minisat") llvm::errs() << "pork: silver: cadical not found, using minisat\n";
@@ -1271,27 +1515,21 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
   }
 
-  std::string dir = silverCache;
-  if (dir.empty()) {
-    llvm::SmallString<128> home;
-    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0')
-      home = xdg;
-    else if (llvm::sys::path::home_directory(home))
-      llvm::sys::path::append(home, ".cache");
-    llvm::sys::path::append(home, "pork", "silver");
-    dir = std::string(home);
-  }
+  std::string dir = cacheDirectory();
   // --no-silver-cache reads nothing but saves proofs and findings (SLV-191).
   pork::CachingProver cached(prover, {dir, silverSlow, noSilverCache});
   pork::SilverPortfolio race;
   if (racing) {
     const unsigned second = retrySeconds.getNumOccurrences() ? retrySeconds.getValue() : proverTimeout.getValue();
-    race = pork::silverRace({{racers.begin(), racers.end()}, firstSeconds, second, vectorBound,
-                             vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}}, cached, *gate);
+    pork::RaceOptions opts{cbmcRacers, firstSeconds, second, vectorBound,
+                             vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}};
+    if (nativeRace) opts.observe = observeCpp;
+    opts.standalone = nativeParticipant;
+    race = pork::silverRace(std::move(opts), cached, *gate);
   }
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race, observer, additional);
   evaSummary();
   if (gate && gate->racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
   if (noSilverCache) {
@@ -1301,6 +1539,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   } else if (cached.hits() + cached.misses() > 0)
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
+  standaloneSummary();
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
   return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
 }

@@ -784,6 +784,240 @@ without `const` or `&` appended: `std::hypot(float, float)` becomes
 the name of a libc function the prover models itself. Without a contract:
 `not silver (not supported): no contract for 'f'`.
 
+### Additional C++ proof for integer expressions (experimental)
+
+```sh
+pork --silver --silver-cpp-prove example.cpp -- -std=c++23
+```
+
+This opt-in mode requires two successful checks for each selected Silver
+function. The ordinary CBMC pipeline runs first and retains its findings.
+For each candidate, Pork emits a standalone C++23 function from the typed
+Clang expression. ESBMC with Bitwuzla must establish safety and separately
+witness every modeled path to a return. These queries share an additional time budget equal
+to the prover timeout, capped by the function budget when specified.
+Ordinary proof results may come from cache. C++ checks run fresh.
+
+The supported fragment includes free functions, static methods and public
+methods in the main file. Nested `if` statements, early returns and ordinary
+assignments to integer fields are supported. Each conditional path needs
+a witness, including branches that rejoin before the return. The limit is
+eight paths, 32 statements per block and 128 expanded control-flow nodes.
+
+```cpp
+struct Ratio {
+  int numerator, denominator;
+  int value() const {
+    if (denominator <= 0) return 0;
+    return numerator / denominator;
+  }
+};
+```
+
+Each argument and directly read field becomes a separate unconstrained
+input. Repeated reads reuse the same input. This covers values beyond
+those produced by constructors. A C++ return witness alone need not
+represent a reachable object. The ordinary proof retains its own
+invariants, size limits and reachability requirements.
+
+- Use one to sixteen inputs including at most eight parameters. Types
+  include `bool`, explicitly signed or unsigned characters, and signed or
+  unsigned `short`, `int`, `long` and `long long` on LP64 targets.
+- Supported expressions use integer and Boolean literals, implicit integer
+  conversions, parentheses, comparisons, arithmetic (`+ - * / %`), bitwise
+  operators (`& | ^ ~`), logical negation and right shifts by an in-range
+  literal. Strict mode adds unsigned overflow checks.
+- A direct call to a free helper with a single return expression can use
+  the same integer operations. The helper cannot call another function.
+- A mutating method can use a simple annotated class invariant. The C++
+  check assumes it on entry and verifies it again on each exit.
+- For direct `std::vector` fields, the additional check models lengths only.
+  It supports `size()`, `clear()` and assigning a Boolean literal to
+  `std::vector<bool>` with the count taken from a vector's `size()`.
+  The last operation requires both zero and nonzero count witnesses.
+  Initial witness lengths respect `--vector-bound`. The additional proof
+  omits storage, element contents and allocation. The ordinary Silver
+  model retains its own checks and limits.
+- Unsupported cases include loops, compound assignment, explicit casts,
+  templates, reading mutable fields, bit-fields, inheritance and polymorphism.
+  A failed or missing second proof leaves the function without Silver.
+
+Custom C++ headers, observers, racing, replacement proofs, receipt output
+and higher grades are incompatible with this option.
+
+### Standalone Silver with ESBMC C++ (experimental)
+
+Install ESBMC with Bitwuzla on PATH. With `int half(int x) { return x / 2; }`
+in `example.cpp`, run
+
+```sh
+pork --silver --silver-prover=esbmc-cpp-native --silver-function=half example.cpp -- -std=c++23
+```
+
+Pork checks Stone first. The Clang adapter accepts a free function defined
+in the main file on x86-64 Linux, compiled as C++23 with standard signed
+overflow semantics. It must take one to eight 32-bit `int` arguments,
+return `int` and contain a single return statement. The supported expression
+uses parameters, int literals, parentheses, unary minus and binary
+`+ - * / % & | ^` with int operands. Calls, contracts, macros inside the
+definition, preprocessing directives within the function, templates, type aliases, attributes and mixed arithmetic are outside this subset.
+
+Pork generates C++ from the typed expression with checks for each
+intermediate result. ESBMC must prove safety over unrestricted inputs
+and produce a separate witness reaching the only return. A suspected
+finding is unconfirmed and leaves the function without Silver. See
+`limit.kind` in `--verdicts-out` for the reason.
+
+The runs share the smaller positive limit from `--silver-timeout`
+(default 10 seconds at quick effort) and `--silver-budget`. Set
+`--silver-memory` to limit each process. This mode works serially,
+without CBMC, Eva, fuzzing, racing or fallback.
+Use plain `--silver` for the default portfolio.
+
+A complete proof is saved below `standalone-cpp/proofs/` in the Silver
+cache directory, and the next run with the same question and the same
+tool reuses it without starting ESBMC. Nothing else in the cache
+directory is read as a standalone proof: answers saved by the ordinary
+prover, by a C++ observer or by an additional proof are stored
+elsewhere and in another format. Only the proof is saved. A suspected
+finding, a limit, a tool error and an interrupted run are asked again
+every time.
+
+The key covers the generated program, the accepted subset and its
+version, the target, the language mode, the obligations, the solver,
+every check and argument ESBMC is given, and the tool: its own version
+line and the size and modification time of the executable on PATH. The
+time and memory limits are left out, since a proof holds whatever they
+were. ESBMC must therefore be installed for a saved proof to be used,
+and a wrapper script is identified as the wrapper. A file that is cut
+off or belongs to another question is ignored and replaced by the next
+proof. The summary line counts reused and asked questions:
+
+```text
+pork: silver: 1 of 1 standalone proofs from cache (/home/me/.cache/pork/silver)
+```
+
+`--no-silver-cache` reads no saved proof, proves again and saves the
+proof. `--silver-cache <dir>` selects the directory as for ordinary
+proofs.
+
+Each new proof also leaves a preference below `standalone-cpp/winners/`,
+keyed by source path and function, naming the participant that gave it.
+It is kept apart from the preferences of the ordinary race and is never
+a proof. This mode has a single participant and does not read it.
+
+### Native ESBMC C++ diagnostics (experimental)
+
+Install ESBMC with Bitwuzla on PATH. Select a function to avoid launching
+one process per eligible function.
+
+```sh
+pork --silver --silver-prover=esbmc-cpp --silver-function=foo example.cpp -- -std=c++23
+pork --silver --silver-racers=minisat,esbmc-cpp example.cpp -- -std=c++23
+```
+
+Pork generates a typed call from the Clang AST and includes the original
+source in a temporary C++23 file. The call uses unconstrained scalar inputs.
+The observer targets definitions in the main file with a built-in integer,
+floating-point or void result. It supports free functions and public static,
+mutable and const methods. For example, try
+`--silver-function=Counter::read` with `--silver-prover=esbmc-cpp`.
+
+For the receiver and object parameters the diagnostic describes the input domain.
+
+- `aggregate` supplies independent values for all named scalar fields,
+  overriding any default field initializers.
+- `default state only` constructs one object with `{}`. This covers no prior
+  calls or other constructor arguments.
+- `distinct reference objects` means each lvalue reference binds to its own
+  local variable. Aliasing between arguments or with the receiver is untested.
+
+Unsupported cases include virtual and ref-qualified methods, inheritance,
+templates, anonymous namespaces, raw pointer and rvalue reference parameters,
+and aggregates with nested objects or bit-fields. ESBMC may reject otherwise
+valid C++ source, including unavailable constructors or destructors.
+Only ordinary `-I` and `-D` options are forwarded, excluding Pork's analysis
+macro. Other build options, linked translation units and Pork preconditions
+are not reproduced. A counterexample may be outside the intended domain.
+
+A bounded pass requires a separate run witnessing at least one return
+from the call under the same time budget. This detects some empty paths,
+but cannot establish that all inputs or branches are modeled.
+Read the experimental lines on stderr separately from Pork's verdicts.
+A bounded pass, unconfirmed counterexample, unwind limit or tool failure
+does not change grades, exit status, proof cache or winner preferences.
+Standalone mode runs the ordinary Stone analysis plus these diagnostics.
+Use `--silver-prover=esbmc` for the established ESBMC path on Pork's C model.
+
+To get an independent Silver verdict and a native diagnostic together, run
+
+```sh
+pork --silver --silver-prover=esbmc --silver-cpp-observer --silver-cpp-slice \
+  --silver-function=Counter::read example.cpp -- -std=c++23
+```
+
+The ordinary prover checks Pork's full model first. Its verdict and cache
+remain independent of the additional diagnostic, which has its own time
+budget. The optional `--silver-cpp-slice` requires explicit function selection.
+For selected out-of-class methods it can omit unreferenced sibling definitions
+from the native input. Headers and referenced helpers remain. Check the
+reported omission count. Include lookup, macros and implicit calls may differ
+in the temporary file. The result is experimental even with a return witness.
+
+To test a local ESBMC model, pass `--silver-cpp-model=header.hpp`.
+Pork preincludes this file in both native queries and labels the diagnostic
+with the resolved path. The file may change the meaning of the entire
+translation unit. Use only a trusted model. The ordinary Silver prover
+and its cache receive no additional header.
+
+#### How an ESBMC C++ answer is read
+
+One question about a function is a series of runs of ESBMC on the same
+program: a safety run, then one witness run for each return path the
+question requires, and before those an input witness run when the program
+marks where its inputs are admitted. All runs share one time budget, and a
+cancellation stops whichever is running.
+
+Each run has its own entry function and its own assertion, the marker. Both
+names hold an identity computed from the program, the flags, the unwinding
+bound, the return paths and the expected properties. Pork reads the list of
+properties that ESBMC prints, never the exit code or the words
+`VERIFICATION SUCCESSFUL` alone. A run is one of:
+
+| Answer | Required |
+|---|---|
+| safety proof | Exit code 0, exactly one final status, the submitted file as the parsed program, one list of properties whose summary matches its rows, every row passed, the marker of this question passed in its entry, and every property the question expects in the list. |
+| verified witness | Exit code 1, exactly one final status, and one violated property: the marker of this run, at the entry of the question, with the counterexample naming the same marker. |
+| suspected finding | The safety run reports a violated property of the program. It is not confirmed against the source. |
+| model limit | An unwinding bound was reached, or a called function has no body. |
+| missing witness | A witness run found no execution that reaches its marker, or never reached it. |
+| tool error | Anything else: no, several or unknown final statuses, a status that contradicts the exit code or the list, a property that is not checked or has an unknown status, a missing or foreign marker, an error line, an unrecognised warning, an answer about another file, a crash, or a missing tool. |
+| interrupted | The time limit, the function budget, the memory limit or a cancellation ended the run. |
+
+The question is proved only when the safety run is a safety proof and
+every witness run is a verified witness, and each run states the same tool
+version. The first run that is anything else decides the answer, and the
+remaining runs are not made. Only `-I`, `-D`, `--include-file` and
+`--unsigned-overflow-check` are passed on to ESBMC for such a question. Any
+other flag is refused before a run.
+
+The experimental lines and the additional C++ proof use these answers. Their
+text is `bounded pass` for a proved question, `unconfirmed counterexample`
+for a suspected finding, `unwind limit` or `model limit (...)`, and
+`inconclusive (...)` for a missing witness or a tool error.
+
+In a race include at least one CBMC solver. The observer counts as a job,
+uses the round timeout and stops when the portfolio reaches a decision.
+It cannot stop another solver. The unwind depth is 20 standalone or in
+round one and 80 on retry. An explicit `--unwind` overrides both depths.
+`--silver-timeout` controls standalone time and `--silver-memory` applies
+per process.
+
+Standalone mode issues no Silver verdicts. Use `--silver-function`, `--unwind`,
+`--silver-effort`, `--silver-timeout`, `--silver-budget` and `--silver-memory`
+to configure it. Options for ordinary proofs, including the Silver cache,
+jobs, vector bounds, strict arithmetic, Eva and Hunt, are rejected.
+
 ### Parallel Silver portfolio (experimental)
 
 Run two CBMC solvers on each selected function with
@@ -793,7 +1027,8 @@ pork --silver --silver-racers=minisat,cadical example.cpp -- -std=c++23
 ```
 
 Choose distinct names from `minisat`, `minisat-raw`, `cadical`, `z3`,
-`bitwuzla` and `cvc5`. External solvers must be installed. The list
+`bitwuzla` and `cvc5`. External solvers must be installed. The standalone
+participant `esbmc-cpp-native` is described below. The list
 replaces solver selection. Leave out `--silver-solver`. Functions run
 one at a time. Each solver can start a prover process with its own
 `--silver-memory` limit. Set `--silver-jobs` to at least the number of
@@ -831,6 +1066,72 @@ on retry. Other participants keep their order of model sizes. The usual
 proof keys still validate every answer. A finding, timeout or solver
 fallback leaves the preference unchanged. `--no-silver-cache` bypasses
 both preference and proof reads and still allows writes.
+
+#### Standalone ESBMC C++ participant
+
+Add `esbmc-cpp-native` to the list to let the standalone integer proof
+compete for Silver beside the CBMC solvers:
+
+```sh
+pork --silver --silver-racers=minisat,cadical,esbmc-cpp-native example.cpp -- -std=c++23
+```
+
+It takes part only when named here. The default Silver run and its solver
+selection do not use it. Include at least one CBMC solver. It counts as a
+participant for `--silver-jobs` and gets its own `--silver-memory` limit.
+
+The participant starts only for a function inside the standalone domain: a
+function without contracts, callees or trusted parts whose body is in the
+first integer domain (see the standalone mode above). For any other function
+the race runs as without it, and no line names it. The domain has no loops,
+so the participant does not use `--unwind`, vector bounds or growth.
+
+| Step | What happens |
+|---|---|
+| Start | Each round starts every CBMC solver and the participant together, after printing one `stage=` line each. Hunt, Eva and random reachability stay shared prechecks of the CBMC solvers, as configured. |
+| Round one | The shared deadline is `--silver-first-timeout` (3 s). |
+| Round two | Runs when round one decided nothing, with `--silver-retry-timeout` (30 s). The participant joins it only after a time limit or a cancellation in round one. |
+| Budget | `--silver-budget` spans both rounds and all participants of a function. |
+
+The first complete Silver verdict or confirmed finding stops the other
+process groups. A standalone proof is complete when the safety run is a
+safety proof and the return witness is verified (the table of answers
+above). Then the function is Silver with the note
+`ESBMC C++ native (Bitwuzla), safety proved and return witnessed`, and the
+log says `winner=esbmc-cpp-native`. A confirmed finding from CBMC that is
+present when the round ends is the verdict even if a proof arrived first,
+and it rules out round two.
+
+The participant never decides in any other way. A suspected finding, a
+model limit, a missing witness, a tool error and a memory limit print
+`no proof: ...` and end its part for that function. A time limit or a
+cancellation prints the same line and allows round two. None of them
+changes the verdict that the CBMC solvers reach.
+
+```text
+pork: silver: half stage=1 cbmc:minisat growth=8 budget=3s
+pork: silver: half stage=1 esbmc-cpp-native budget=3s
+pork: silver: half winner=esbmc-cpp-native
+example.cpp:1:5: half: silver (ESBMC C++ native (Bitwuzla), safety proved and return witnessed)
+```
+
+A complete standalone proof is saved in the cache of standalone proofs
+(`standalone-cpp/` below the Silver cache directory, see the standalone mode
+above), never among the answers of the CBMC solvers. In the next run it
+answers without a run of the tool, and the summary counts it:
+`1 of 1 standalone proofs from cache`. A saved CBMC answer is never taken
+for a standalone proof, and a solver cannot use a standalone proof.
+
+Pork also records who decided Silver, as `esbmc-cpp-native:bitwuzla` or
+`cbmc:<solver>`, beside those proofs. When the record names the standalone
+participant, the next run prints `preferred=esbmc-cpp-native` and starts
+it before the solvers. Otherwise the solvers start first, in their own
+order. The record decides the starting order only. It is separate from the
+solver and growth preference under `winners/`, which a standalone win leaves
+unchanged. `--no-silver-cache` reads neither proofs nor records and still
+saves both. When `esbmc` is not installed, Pork says
+`esbmc not found, racing without esbmc-cpp-native` and races the CBMC
+solvers alone.
 
 This mode currently targets ordinary Silver with Eva first or disabled.
 Gold, Diamond, conflict limits, receipt output, the flow oracle and
@@ -907,7 +1208,7 @@ The loop may be only one of several costs in the query.
 
 | Option | Default | |
 |---|---|---|
-| `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
+| `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. `esbmc-cpp` runs experimental diagnostics on C++. |
 | `--silver-induction-stats` | automatic | [Report loop matches and unrolled retries](#induction-statistics). Can be enabled without changing the proof strategy. |
 | `--silver-auto` | on with CBMC | [Combined Silver preset](#combined-silver-preset) for CBMC. Explicit options take precedence. |
 | `--silver-small-witness` | off | Experimental CBMC option, separate from `--silver-auto`. Try one element per eligible input vector of records before ordinary precondition and reachability queries. Each probe gets up to two seconds of solver time or the shorter configured timeout. Missing witnesses or incomplete reachability trigger the full query and can increase total time. Safety and `PORK_PROVED_FOR` validation always keep the full input bounds. |

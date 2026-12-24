@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `--silver-racers` accepts `esbmc-cpp-native` beside its CBMC solvers
+  (experimental). For a function in the standalone integer domain, the
+  standalone ESBMC C++ proof then competes for Silver in both rounds. Only
+  a complete proof can win. It is saved with the standalone proofs, apart
+  from the answers of the CBMC solvers. The default Silver run does not use it.
+
 - The `unchecked:` line no longer names lines past the end of the file. A
   function with a `std::vector&` parameter that grows had checks of the
   translation's own first statements on lines of the C program

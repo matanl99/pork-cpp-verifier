@@ -96,6 +96,19 @@ function share 30 seconds of active time. Parallel attempts share one
 clock. Use `--silver-budget=0` to remove the shared limit or
 `--silver-find-bound=false` to skip the search for input ranges.
 
+For [standalone Silver with ESBMC C++](docs/reference.md#standalone-silver-with-esbmc-c-experimental),
+use `--silver --silver-prover=esbmc-cpp-native`. This experiment covers a
+single return expression over signed 32-bit integers. It runs without CBMC
+and saves its proofs apart from other Silver results.
+
+To require an [additional ESBMC C++ proof for integer expressions, branches and simple methods](docs/reference.md#additional-c-proof-for-integer-expressions-experimental),
+use `--silver --silver-cpp-prove`. Both checks must pass for Silver.
+
+To run [experimental native C++ diagnostics](docs/reference.md#native-esbmc-c-diagnostics-experimental)
+for free functions and public methods, use `--silver --silver-prover=esbmc-cpp` or add an observer with
+`--silver --silver-racers=minisat,esbmc-cpp`. For a Silver verdict alongside the native diagnostic use
+`--silver --silver-prover=esbmc --silver-cpp-observer`. The observer cannot award Silver or save a winner.
+
 For vectors of records, try `--silver --silver-small-witness` with CBMC.
 This separate experiment looks for precondition and reachability witnesses
 with one element first. Safety checks still cover the full model.

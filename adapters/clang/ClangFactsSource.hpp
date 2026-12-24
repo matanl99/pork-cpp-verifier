@@ -7,6 +7,7 @@
 #include "CTranslate.hpp"
 #include "LoanCheck.hpp"
 #include "Ports.hpp"
+#include "NativeInteger.hpp"
 
 #include <clang/Tooling/CompilationDatabase.h>
 
@@ -22,7 +23,24 @@ namespace pork {
 // eller i projektet.
 // What a unit tells the whole program beyond its functions' facts.
 struct ReceiptOut;
+struct CppProbe {
+  std::string program;
+  std::vector<std::string> flags;
+  std::string domain;
+  std::string integerProgram;
+  unsigned paths = 1;
+  bool vectorSizes = false;
+};
+
 struct UnitNotes {
+  std::set<unsigned> nativeMacroOffsets;
+  bool collectNative = false;
+  std::map<std::string, NativeDecision> nativeDecisions;
+  bool collectCpp = false;
+  bool cppProve = false;
+  std::set<std::string> cppSlice;
+  std::vector<std::string> cppFlags;
+  std::map<std::string, CppProbe> cppProbes;
   std::vector<std::pair<std::string, Replacement>> replacements{};
   std::map<std::string, std::string> definitionFiles;
   std::vector<AnalysisBlock> analysisBlocks;
@@ -63,6 +81,12 @@ class ClangFactsSource : public IFactsSource {
 
   std::expected<FactsMap, std::string> collect() override;
   ReceiptOut* receiptOut = nullptr;
+  bool collectNative = false;
+  std::map<std::string, NativeDecision> nativeDecisions;
+  bool collectCpp = false;
+  bool cppProve = false;
+  std::set<std::string> cppSlice;
+  std::map<std::string, CppProbe> cppProbes;
   bool forDelivery = false;
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;

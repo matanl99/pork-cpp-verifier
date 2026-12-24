@@ -30,10 +30,18 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
   return underAny(path.empty() ? file : path, dirs);
 }
 
+bool closedForStandaloneProof(const Verdict& v, const FunctionFacts& f) {
+  return v.assumptions.empty() && !f.trusted && !f.isConsteval && !f.replacement && !f.declContract &&
+         f.contractFor.empty() && !f.declaresPost && !f.declaresDepends && !f.misplacedDepends &&
+         f.requirements.empty() && f.callees.empty() && f.laterCallees.empty() && f.otherSites.empty() &&
+         f.assumedTypes.empty() && f.ownershipContract.empty() && !f.requiresLock;
+}
+
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
             const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget,
-            const SilverPortfolio& portfolio) {
+            const SilverPortfolio& portfolio, const std::function<void(const FunctionFacts&)>& observe,
+            const AdditionalProof& additional, const StandaloneProof& standalone) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -80,6 +88,33 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       if (verdict.at(usr).isStone())
         verdict.at(usr).flow = s.known ? flowLines(s) : std::vector<std::string>{"not computed: " + s.why};
 
+  if (standalone) {
+    if (prover || portfolio || additional || receipt || observe || oracle != OracleMode::off) {
+      report.error("standalone proof requires an isolated analysis");
+      return analysisFailed;
+    }
+    for (const auto& [id, f] : *facts) {
+      auto& v = verdict.at(id);
+      if (!inScope(f) || v.kind != Verdict::Kind::stone) continue;
+      if (!chosenNames.empty() && !chosen(f)) {
+        v.reason = "not proved in this run (not chosen by --silver-function)";
+        continue;
+      }
+      if (!closedForStandaloneProof(v, f)) {
+        v.reason = "cannot translate: native proof excludes dependencies and contracts";
+        continue;
+      }
+      auto proof = standalone(f);
+      if (!proof) {
+        v.reason = proof.error();
+        continue;
+      }
+      v.kind = Verdict::Kind::silver;
+      v.reason.clear();
+      v.proverNote = proof->proverNote;
+    }
+  }
+
   using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr) {
     std::set<std::string> required;
@@ -92,6 +127,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     const bool replacements = std::ranges::any_of(*facts, [](const auto& item) { return item.second.replacement.has_value(); });
     // Diamond must invalidate an unsuccessful replacement and its callers as
     // a unit. Independent per-root verdicts cannot perform that final step.
+    if (additional && (portfolio || replacements || receipt)) {
+      report.error("additional proof cannot be combined with portfolios, replacements or receipts");
+      return analysisFailed;
+    }
     if (portfolio && replacements)
       report.notice("PORK_EQUIVALENT requires a joint proof. Using the first configured solver for this analysis");
     if (replacements)
@@ -108,10 +147,32 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
                          [&](std::size_t done, std::size_t total) {
                            report.progress("Silver proofs done (a function can need several)", done, total);
                          }, chars, silverBudget);
-      if (!probes.empty())
+      if (additional) {
+        for (const auto& [id, f] : *facts) {
+          auto& v = verdict.at(id);
+          if (v.kind != Verdict::Kind::silver) continue;
+          if (targets && !targets(f)) {
+            v.kind = Verdict::Kind::stone;
+            v.reason = "not proved in this run (not chosen by --silver-function)";
+            v.proverNote.clear();
+            v.sizeBound = 0;
+            continue;
+          }
+          auto proof = additional(f);
+          if (proof) {
+            if (!v.proverNote.empty()) v.proverNote += ", ";
+            v.proverNote += *proof;
+          } else {
+            v.kind = Verdict::Kind::stone;
+            v.reason = proof.error();
+            v.proverNote.clear();
+            v.sizeBound = 0;
+          }
+        }
+      } else if (!probes.empty())
         gold(std::move(probes), verdict, *prover, jobs,
            [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
-      diamond(*facts, verdict, *prover, jobs);
+      if (!additional) diamond(*facts, verdict, *prover, jobs);
     }
     for (const auto& [id, f] : *facts) {
       auto& v = verdict.at(id);
@@ -165,7 +226,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   });
 
   int rc = ok;
-  for (const FunctionFacts* f : order) report.function(*f, verdict.at(f->usr));
+  for (const FunctionFacts* f : order) {
+    if (observe && (chosenNames.empty() || chosen(*f))) observe(*f);
+    report.function(*f, verdict.at(f->usr));
+  }
 
   // BRZ-7: satser utan verkan i varje Stone-funktion, också utan krav. En mall
   // ger samma plats en gång per instans: en gång räcker.

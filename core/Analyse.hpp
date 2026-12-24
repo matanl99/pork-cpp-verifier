@@ -12,6 +12,17 @@ using SilverSelection = std::function<bool(const FunctionFacts&)>;
 using SilverPortfolio = std::function<void(const FactsMap&, std::map<std::string, Verdict>&,
                                            const SilverSelection&, const SilverSelection&,
                                            const std::map<std::string, bool>&)>;
+// Optional second proof. It can only restrict an existing Silver verdict.
+using AdditionalProof = std::function<std::expected<std::string, std::string>(const FunctionFacts&)>;
+// Only a complete independent proof of a closed function may promote Stone.
+struct StandaloneEvidence {
+  std::string proverNote;
+};
+using StandaloneProof = std::function<std::expected<StandaloneEvidence, std::string>(const FunctionFacts&)>;
+// A function that neither depends on nor promises anything outside its own
+// body: no assumptions, contracts, callees or trusted parts. Only such a
+// function may get Silver from a standalone proof, in any mode.
+bool closedForStandaloneProof(const Verdict& verdict, const FunctionFacts& f);
 struct ReceiptOut;  // Receipt.hpp
 
 // Exit-koder, som grep/diff: 0 = inga fynd, 1 = fynd, 2 = verktyget kunde inte köra.
@@ -40,7 +51,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true,
             const std::vector<std::string>& silverFunctions = {}, std::string* reasonsJson = nullptr,
             ReceiptOut* receipt = nullptr, unsigned silverBudget = 0,
-            const SilverPortfolio& portfolio = {});
+            const SilverPortfolio& portfolio = {},
+            const std::function<void(const FunctionFacts&)>& observe = {},
+            const AdditionalProof& additional = {},
+            const StandaloneProof& standalone = {});
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.

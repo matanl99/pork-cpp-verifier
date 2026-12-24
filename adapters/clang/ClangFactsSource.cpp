@@ -45,6 +45,8 @@
 #include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/PreprocessorOptions.h>
+#include <clang/Lex/HeaderSearchOptions.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/SemaConsumer.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
@@ -930,6 +932,453 @@ std::vector<Warning> constructionCallWarnings(const FunctionDecl& fd, const Sour
   return calls.out;
 }
 
+// Re-emit a closed integer expression from Clang's typed AST. No project
+// includes, overload resolution, preprocessor choices or object constructors.
+std::string integerProof(const FunctionDecl& fd, unsigned& paths, bool& sizes) {
+  const auto& ctx = fd.getASTContext();
+  for (const auto* attr : fd.attrs())
+    if (!isa<WarnUnusedResultAttr>(attr)) return {};
+  if (fd.getNumParams() > 8 || ctx.getTypeSize(ctx.IntTy) != 32 ||
+      ctx.getTypeSize(ctx.LongTy) != 64 || ctx.getTypeSize(ctx.LongLongTy) != 64 ||
+      ctx.getTypeSize(ctx.ShortTy) != 16 || ctx.getTypeSize(ctx.CharTy) != 8) return {};
+  auto type = [](QualType t) -> std::string {
+    if (t.isVolatileQualified()) return {};
+    if (const auto* en = t->getAs<EnumType>()) {
+      if (!en->getDecl()->isScoped()) return {};
+      t = en->getDecl()->getIntegerType();
+    }
+    auto* b = t->getAs<BuiltinType>();
+    if (!b) return {};
+    switch (b->getKind()) {
+      case BuiltinType::Bool: return "bool";
+      case BuiltinType::SChar: return "signed char";
+      case BuiltinType::UChar: return "unsigned char";
+      case BuiltinType::Short: return "short";
+      case BuiltinType::UShort: return "unsigned short";
+      case BuiltinType::Int: return "int";
+      case BuiltinType::UInt: return "unsigned int";
+      case BuiltinType::Long: return "long";
+      case BuiltinType::ULong: return "unsigned long";
+      case BuiltinType::LongLong: return "long long";
+      case BuiltinType::ULongLong: return "unsigned long long";
+      default: return {};
+    }
+  };
+  const bool isVoid = fd.getReturnType()->isVoidType();
+  auto result = isVoid ? "void" : type(fd.getReturnType());
+  auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+  if (result.empty() || !body || body->body_empty()) return {};
+  std::string decls, types, args, sizeBounds;
+  std::map<const ValueDecl*, std::string> inputs;
+  auto input = [&](const ValueDecl* p, bool size = false) {
+    auto t = size ? "unsigned long" : type(p->getType());
+    if (t.empty() || p->hasAttrs() || inputs.size() >= 16) return false;
+    auto id = std::to_string(inputs.size());
+    auto name = "a" + id;
+    inputs.emplace(p, name);
+    if (size) sizeBounds += "__ESBMC_assume(" + name + " <= PORK_WITNESS_BOUND); ";
+    decls += "extern \"C\" " + t + " nondet_pork_int_" + id + "();\n";
+    if (!types.empty()) {
+      types += ", ";
+      args += ", ";
+    }
+    types += t + " " + name;
+    args += "nondet_pork_int_" + id + "()";
+    return true;
+  };
+  for (auto* p : fd.parameters())
+    if (!input(p)) return {};
+  const CXXRecordDecl* owner = nullptr;
+  if (auto* m = dyn_cast<CXXMethodDecl>(&fd); m && !m->isStatic()) {
+    owner = m->getParent();
+    if (owner->getNumBases() || owner->isUnion() || owner->isPolymorphic() ||
+        owner->hasAttrs()) return {};
+  }
+  // Only direct std::vector fields. Neither elements nor addresses can
+  // escape this model. Allocation and object contracts stay with Pork.
+  auto vectorSize = [&](const CXXMemberCallExpr* call, bool requireBool) -> std::string {
+    const auto* obj = call->getImplicitObjectArgument();
+    if (!owner || !obj || ctx.getTypeSize(ctx.getSizeType()) != 64) return {};
+    auto* m = dyn_cast<MemberExpr>(obj->IgnoreParenImpCasts());
+    if (!m || !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) return {};
+    auto* field = dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (!field || field->getParent() != owner || field->isMutable()) return {};
+    auto* rec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(field->getType()->getAsCXXRecordDecl());
+    if (!rec || rec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector" ||
+        rec->getTemplateArgs().size() != 2 || !call->getMethodDecl() ||
+        call->getMethodDecl()->getParent() != rec) return {};
+    auto element = rec->getTemplateArgs()[0].getAsType();
+    auto* alloc = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        rec->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl());
+    if (!alloc || alloc->getSpecializedTemplate()->getQualifiedNameAsString() != "std::allocator" ||
+        (requireBool && !element->isBooleanType())) return {};
+    if (!inputs.contains(field) && !input(field, true)) return {};
+    sizes = true;
+    return inputs.at(field);
+  };
+  std::map<const ParmVarDecl*, std::string> params;
+  unsigned helpers = 0;
+  bool inHelper = false, inInvariant = false;
+  auto emit = [&](this auto&& self, const Expr* e) -> std::string {
+    e = e->IgnoreParens();
+    auto t = type(e->getType());
+    if (t.empty()) return {};
+    if (auto* c = dyn_cast<ImplicitCastExpr>(e)) {
+      if (c->getCastKind() == CK_LValueToRValue ||
+          (c->getCastKind() == CK_NoOp && t == type(c->getSubExpr()->getType())))
+        return self(c->getSubExpr());
+      if (c->getCastKind() != CK_IntegralCast && c->getCastKind() != CK_IntegralToBoolean) return {};
+      auto inner = self(c->getSubExpr());
+      if (inner.empty()) return {};
+      return "static_cast<" + t + ">(" + inner + ")";
+    }
+    if (auto* d = dyn_cast<DeclRefExpr>(e)) {
+      if (auto* p = dyn_cast<ParmVarDecl>(d->getDecl()); p && params.contains(p)) return params.at(p);
+      if (auto* v = dyn_cast<VarDecl>(d->getDecl()); v && v->isConstexpr()) {
+        auto n = e->getIntegerConstantExpr(ctx);
+        if (!n || n->getBitWidth() > 64) return {};
+        return "static_cast<" + t + ">(" + std::to_string(n->getZExtValue()) + "ULL)";
+      }
+      if (auto* v = dyn_cast<EnumConstantDecl>(d->getDecl()))
+        return "static_cast<" + t + ">(" + std::to_string(v->getInitVal().getZExtValue()) + "ULL)";
+      return inputs.contains(d->getDecl()) ? inputs.at(d->getDecl()) : "";
+    }
+    if (auto* c = dyn_cast<CXXMemberCallExpr>(e)) {
+      auto* method = c->getMethodDecl();
+      if (!method || !method->getIdentifier() || method->getName() != "size" || c->getNumArgs()) return {};
+      return vectorSize(c, false);
+    }
+    if (auto* call = dyn_cast<CallExpr>(e)) {
+      // Preserve evaluation of every argument, including unused ones.
+      auto* callee = call->getDirectCallee();
+      if (!callee || inHelper || !isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts())) return {};
+      callee = callee->getDefinition();
+      if (!callee || isa<CXXMethodDecl>(callee) || callee->isVariadic() || callee->hasAttrs() ||
+          callee->getNumParams() != call->getNumArgs() || callee->getNumParams() > 8 ||
+          callee->getTemplatedKind() != FunctionDecl::TK_NonTemplate) return {};
+      auto* block = dyn_cast_or_null<CompoundStmt>(callee->getBody());
+      if (!block || block->size() != 1) return {};
+      auto* r = dyn_cast<ReturnStmt>(*block->body_begin());
+      if (!r || !r->getRetValue()) return {};
+      auto name = "helper" + std::to_string(helpers++);
+      std::string arguments, signature;
+      for (unsigned i = 0; i < call->getNumArgs(); ++i) {
+        auto* p = callee->getParamDecl(i);
+        auto pt = type(p->getType());
+        auto val = self(call->getArg(i));
+        if (pt.empty() || val.empty() || p->hasAttrs()) return {};
+        if (i) { arguments += ", "; signature += ", "; }
+        signature += pt + " x" + std::to_string(i);
+        arguments += val;
+      }
+      for (unsigned i = 0; i < callee->getNumParams(); ++i)
+        params.emplace(callee->getParamDecl(i), "x" + std::to_string(i));
+      inHelper = true;
+      auto value = self(r->getRetValue());
+      inHelper = false;
+      params.clear();
+      if (value.empty()) return {};
+      decls += t + " " + name + "(" + signature + ") { return " + value + "; }\n";
+      return name + "(" + arguments + ")";
+    }
+    if (auto* m = dyn_cast<MemberExpr>(e)) {
+      if (!isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) return {};
+      // Project onto directly read fields. All their values are possible
+      // here, even if a constructor would normally restrict them.
+      auto* field = dyn_cast<FieldDecl>(m->getMemberDecl());
+      if (!field || field->getParent() != owner || field->isBitField() || field->isMutable()) return {};
+      if (!inputs.contains(field) && !input(field)) return {};
+      return inputs.at(field);
+    }
+    if (auto* n = dyn_cast<IntegerLiteral>(e))
+      return "static_cast<" + t + ">(" + std::to_string(n->getValue().getZExtValue()) + "ULL)";
+    if (auto* b = dyn_cast<CXXBoolLiteralExpr>(e)) return b->getValue() ? "true" : "false";
+    if (auto* u = dyn_cast<UnaryOperator>(e)) {
+      if (u->getOpcode() != UO_Minus && u->getOpcode() != UO_LNot && u->getOpcode() != UO_Not) return {};
+      auto sub = self(u->getSubExpr());
+      if (sub.empty()) return {};
+      return "(" + UnaryOperator::getOpcodeStr(u->getOpcode()).str() + sub + ")";
+    }
+    auto* b = dyn_cast<BinaryOperator>(e);
+    if (!b) return {};
+    switch (b->getOpcode()) {
+      case BO_LAnd: case BO_LOr:
+        if (!inInvariant) return {};
+        break;
+      case BO_Add: case BO_Sub: case BO_Mul: case BO_Div: case BO_Rem:
+      case BO_And: case BO_Or: case BO_Xor: case BO_EQ: case BO_NE:
+      case BO_LT: case BO_LE: case BO_GT: case BO_GE: break;
+      case BO_Shr: {
+        auto* shift = dyn_cast<IntegerLiteral>(b->getRHS()->IgnoreParens());
+        if (!shift || shift->getValue().uge(ctx.getTypeSize(b->getLHS()->getType()))) return {};
+        break;
+      }
+      default: return {};
+    }
+    auto lhs = self(b->getLHS()), rhs = self(b->getRHS());
+    if (lhs.empty() || rhs.empty()) return {};
+    return "(" + lhs + " " + b->getOpcodeStr().str() + " " + rhs + ")";
+  };
+  std::string pre, post;
+  if (owner && !cast<CXXMethodDecl>(&fd)->isConst()) {
+    for (auto* method : owner->methods()) {
+      if (!hasAnnotation(*method, "pork::invariant")) continue;
+      auto* block = dyn_cast_or_null<CompoundStmt>(method->getBody());
+      if (!block || block->size() != 1 || !method->isConst() || !pre.empty()) return {};
+      auto* ret = dyn_cast<ReturnStmt>(*block->body_begin());
+      if (!ret || !ret->getRetValue()) return {};
+      inInvariant = true;
+      auto condition = emit(ret->getRetValue());
+      inInvariant = false;
+      if (condition.empty()) return {};
+      decls += "extern \"C\" void __ESBMC_assume(bool);\n"
+               "extern \"C\" void __ESBMC_assert(bool, const char*);\n";
+      pre = "__ESBMC_assume(" + condition + "); ";
+      post = "__ESBMC_assert(" + condition + ", \"receiver invariant\"); ";
+    }
+  }
+  // Each leaf gets a unique return witness. Clone the remaining statements
+  // after a branch so a common suffix cannot hide an unreachable arm.
+  paths = 0;
+  unsigned nodes = 0;
+  using Pending = std::vector<const Stmt*>;
+  auto statements = [&](this auto&& self, Pending rest) -> std::string {
+    if (++nodes > 128 || paths >= 8) return {};
+    if (rest.empty() && !isVoid) return {};
+    const Stmt* s = rest.empty() ? nullptr : rest.back();
+    if (s) rest.pop_back();
+    if (auto* block = dyn_cast_or_null<CompoundStmt>(s)) {
+      if (block->size() > 32) return {};
+      for (auto it = block->body_end(); it != block->body_begin();) rest.push_back(*--it);
+      return self(std::move(rest));
+    }
+    if (auto* branch = dyn_cast_or_null<IfStmt>(s)) {
+      if (branch->getInit() || branch->getConditionVariable() || branch->isConstexpr() ||
+          branch->isConsteval()) return {};
+      auto cond = emit(branch->getCond());
+      if (cond.empty()) return {};
+      auto taken = rest;
+      taken.push_back(branch->getThen());
+      if (branch->getElse()) rest.push_back(branch->getElse());
+      auto yes = self(std::move(taken));
+      auto no = self(std::move(rest));
+      if (yes.empty() || no.empty()) return {};
+      return "if (" + cond + ") { " + yes + " } else { " + no + " }";
+    }
+    auto assignment = [&](const Expr* e) -> std::string {
+      auto* b = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+      if (!b || b->getOpcode() != BO_Assign || !isa<MemberExpr>(b->getLHS()->IgnoreParens())) return {};
+      auto lhs = emit(b->getLHS()), rhs = emit(b->getRHS());
+      if (lhs.empty() || rhs.empty()) return {};
+      return "(" + lhs + " = " + rhs + ")";
+    };
+    if (!s || isa<ReturnStmt>(s)) {
+      // An early return skips the continuation of its enclosing branches.
+      auto* value = s ? cast<ReturnStmt>(s)->getRetValue() : nullptr;
+      if (isVoid != (value == nullptr)) return {};
+      std::string out;
+      if (value) {
+        out = emit(value);
+        if (out.empty()) out = assignment(value);
+        if (out.empty()) return {};
+      }
+      std::string finish;
+      if (!isVoid) finish = result + " answer = " + out + "; ";
+      return finish + post + "path = " + std::to_string(++paths) +
+             (isVoid ? "; return;" : "; return answer;");
+    }
+    auto* e = dyn_cast<Expr>(s);
+    if (!e) return {};
+    if (auto* clean = dyn_cast<ExprWithCleanups>(e)) e = clean->getSubExpr();
+    if (auto* call = dyn_cast<CXXMemberCallExpr>(e)) {
+      auto* method = call->getMethodDecl();
+      if (!method || !method->getIdentifier()) return {};
+      if (method->getName() == "clear" && !call->getNumArgs()) {
+        auto dst = vectorSize(call, false);
+        auto tail = self(std::move(rest));
+        if (dst.empty() || tail.empty()) return {};
+        return dst + " = 0; " + tail;
+      }
+      if (method->getName() != "assign" || call->getNumArgs() != 2) return {};
+      auto* src = dyn_cast<CXXMemberCallExpr>(call->getArg(0)->IgnoreParenImpCasts());
+      auto* temp = dyn_cast<MaterializeTemporaryExpr>(call->getArg(1));
+      if (!src || !temp || !isa<CXXBoolLiteralExpr>(temp->getSubExpr()->IgnoreParenImpCasts())) return {};
+      auto dst = vectorSize(call, true), count = emit(src);
+      if (dst.empty() || count.empty()) return {};
+      auto empty = self(rest);
+      auto nonempty = self(std::move(rest));
+      if (empty.empty() || nonempty.empty()) return {};
+      return dst + " = " + count + "; if (" + dst + " == 0) { " + empty + " } else { " + nonempty + " }";
+    }
+    auto effect = assignment(e);
+    if (effect.empty()) return {};
+    auto tail = self(std::move(rest));
+    if (tail.empty()) return {};
+    return effect + "; " + tail;
+  };
+  auto code = statements(Pending{body});
+  if (inputs.empty() || code.empty()) return {};
+  if (sizes) {
+    // All lengths for arithmetic safety, only bounded initial lengths for witnesses.
+    decls += "extern \"C\" void __ESBMC_assume(bool);\n";
+    pre = "\n#ifdef PORK_WITNESS_BOUND\n" + sizeBounds + "\n#endif\n" + pre;
+  }
+  std::string call = "checked(" + args + ");\n";
+  if (!isVoid) call = "volatile " + result + " result = " + call + "  (void)result;\n";
+  return decls + "static_assert(sizeof(short)==2 && sizeof(int)==4 && sizeof(long)==8 && "
+         "sizeof(long long)==8 && __CHAR_BIT__==8);\nstatic int path;\n" +
+         result + " checked(" + types + ") { " + pre + code + " }\n"
+         "extern \"C\" int pork_cpp_probe() {\n  " + call + "  return 0;\n}\n";
+}
+
+// Experimental ESBMC observer. Include the source unit so internal
+// linkage and overloads are resolved in their original context.
+bool probeScope(const DeclContext* dc) {
+  for (; !dc->isTranslationUnit(); dc = dc->getParent()) {
+    if (isa<LinkageSpecDecl>(dc)) continue;
+    auto* ns = dyn_cast<NamespaceDecl>(dc);
+    if (!ns || ns->isAnonymousNamespace()) return false;
+  }
+  return true;
+}
+
+// Diagnostic only. Omit unreferenced sibling definitions, never their
+// declarations. Keep every referenced method, including transitive calls.
+std::string probeSource(const FunctionDecl& fd, const SourceManager& sm, const std::string& path,
+                        std::vector<std::string>& flags, std::string& domain) {
+  const auto* method = dyn_cast<CXXMethodDecl>(&fd);
+  if (!method || path.contains('\\')) return {};
+  const auto main = sm.getMainFileID();
+  std::string text;
+  unsigned omitted = 0;
+  for (auto* other : method->getParent()->methods()) {
+    if (other->getCanonicalDecl() == method->getCanonicalDecl() || !other->getIdentifier() ||
+        other->isVirtual() || other->isReferenced() || other->isUsed() || other->hasAttrs() ||
+        other->getTemplatedKind() != FunctionDecl::TK_NonTemplate) continue;
+    const auto* def = other->getDefinition();
+    if (!def || !def->isOutOfLine() || def->isReferenced() || def->isUsed() || def->hasAttrs() ||
+        !isa_and_nonnull<CompoundStmt>(def->getBody())) continue;
+    auto first = def->getBeginLoc(), last = def->getEndLoc();
+    if (!first.isFileID() || !last.isFileID() || sm.getFileID(first) != main || sm.getFileID(last) != main)
+      continue;
+    if (text.empty()) text = sm.getBufferData(main).str();
+    auto begin = sm.getFileOffset(first), end = sm.getFileOffset(last);
+    if (end >= text.size() || begin >= end || text[end] != '}' ||
+        text.find('#', begin) <= end) continue;
+    for (auto i = begin; i <= end; ++i)
+      if (text[i] != '\n' && text[i] != '\r') text[i] = ' ';
+    ++omitted;
+  }
+  if (!omitted) return {};
+  domain += " [omitted siblings=" + std::to_string(omitted) + "]";
+  flags.insert(flags.begin(), {"-I", llvm::sys::path::parent_path(path).str()});
+  return "#line 1 \"" + path + "\"\n" + text + "\n";
+}
+
+bool cppTarget(const FunctionDecl& fd, const SourceManager& sm) {
+  if ((!fd.getIdentifier() && !fd.isOverloadedOperator()) || fd.isMain() || fd.isVariadic() ||
+      fd.isDeleted() || fd.isConsteval() || fd.getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
+      !sm.isWrittenInMainFile(sm.getExpansionLoc(fd.getLocation()))) return false;
+  auto* method = dyn_cast<CXXMethodDecl>(&fd);
+  if (method) {
+    if (method->getAccess() != AS_public || method->isVirtual() || method->isVolatile() ||
+        method->getRefQualifier() != RQ_None || method->isExplicitObjectMemberFunction() ||
+        !method->getParent()->getIdentifier() || !probeScope(method->getParent()->getDeclContext())) return false;
+  } else if (!probeScope(fd.getDeclContext())) return false;
+
+  return true;
+}
+
+std::string cppProbe(const FunctionDecl& fd, const SourceManager& sm, std::string& domain,
+                     std::vector<std::string>& flags, bool slice) {
+  auto* method = dyn_cast<CXXMethodDecl>(&fd);
+  auto scalar = [&fd](QualType t) -> std::string {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (!t->isBuiltinType() || (!t->isIntegerType() && !t->isRealFloatingType())) return {};
+    return t.getAsString(fd.getASTContext().getPrintingPolicy());
+  };
+  auto ret = fd.getReturnType()->isVoidType() ? "void" : scalar(fd.getReturnType());
+  if (ret.empty()) return {};
+  auto file = sm.getFileEntryRefForID(sm.getMainFileID());
+  if (!file) return {};
+  auto path = scopePath(sm, file->getName().str().c_str());
+  if (path.find_first_of("\"\r\n") != std::string::npos) return {};
+  std::string code;
+  if (slice) code = probeSource(fd, sm, path, flags, domain);
+  if (code.empty()) code = "#include \"" + path + "\"\n";
+  unsigned next = 0;
+  auto input = [&](const std::string& type) {
+    std::string arg = "nondet_pork_arg_" + std::to_string(next++) + "()";
+    code += "extern \"C\" " + type + " " + arg + ";\n";
+    return arg;
+  };
+  std::string locals;
+  auto object = [&](const CXXRecordDecl* record, const std::string& name) -> std::string {
+    auto* def = record->getDefinition();
+    if (!def || !def->getIdentifier() || !probeScope(def->getDeclContext()) || def->isUnion() ||
+        def->getNumBases() || def->isPolymorphic() || isa<ClassTemplateSpecializationDecl>(def)) return {};
+    auto type = "::" + def->getQualifiedNameAsString();
+    std::string fields;
+    if (def->isAggregate()) {
+      for (auto* field : def->fields()) {
+        auto t = scalar(field->getType());
+        if (t.empty() || !field->getIdentifier() || field->isBitField()) return {};
+        if (!fields.empty()) fields += ", ";
+        fields += input(t);
+      }
+      domain += " [" + name + "=aggregate]";
+    } else {
+      bool available = def->needsImplicitDefaultConstructor();
+      for (auto* ctor : def->ctors())
+        if (ctor->isDefaultConstructor() && !ctor->isDeleted() && ctor->getAccess() == AS_public) available = true;
+      if (!available) return {};
+      domain += " [" + name + "=default state only]";
+    }
+    locals += "  " + type + " " + name + "{" + fields + "};\n";
+    return type;
+  };
+  std::string pointer = "*", target = "target", qualifier;
+  if (method && !method->isStatic()) {
+    auto owner = object(method->getParent(), "receiver");
+    if (owner.empty()) return {};
+    pointer = owner + "::*";
+    target = "(receiver.*target)";
+    if (method->isConst()) qualifier = " const";
+  }
+  std::string types, args;
+  bool references = false;
+  for (unsigned i = 0; i < fd.getNumParams(); ++i) {
+    auto param = fd.getParamDecl(i)->getType();
+    auto value = param.getNonReferenceType();
+    if (param->isRValueReferenceType() || value.isVolatileQualified()) return {};
+    auto t = scalar(value);
+    std::string arg = "arg" + std::to_string(i);
+    if (t.empty()) {
+      auto* record = value->getAsCXXRecordDecl();
+      if (!record || (t = object(record, arg)).empty()) return {};
+    } else if (param->isReferenceType()) {
+      locals += "  " + t + " " + arg + " = " + input(t) + ";\n";
+    } else {
+      arg = input(t);
+    }
+    if (param->isReferenceType()) {
+      references = true;
+      t += value.isConstQualified() ? " const&" : "&";
+    }
+    if (i) {
+      types += ", ";
+      args += ", ";
+    }
+    types += t;
+    args += arg;
+  }
+  if (references) domain += " [distinct reference objects]";
+  return code + "extern \"C\" int pork_cpp_probe() {\n" + locals +
+         "  using Target = " + ret + " (" + pointer + ")(" + types + ")" + qualifier + ";\n"
+         "  auto target = static_cast<Target>(&::" + fd.getQualifiedNameAsString() + ");\n"
+         "  (void)" + target + "(" + args + ");\n  return 0;\n}\n";
+}
+
 class Visitor : public DynamicRecursiveASTVisitor {
  public:
   Visitor(UnitNotes& notes, ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
@@ -1059,6 +1508,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Include it explicitly for both cross-unit and receipt comparisons.
     if (fd->isTemplateInstantiation() && fd->getBody()) hash.AddStmt(fd->getBody());
     const unsigned bodyHash = hash.CalculateHash();
+    if (notes_.collectNative) {
+      auto [it, unique] = notes_.nativeDecisions.try_emplace(usr, nativeInteger(*fd, notes_.nativeMacroOffsets));
+      if (!unique) it->second = std::unexpected("duplicate_definition");
+    }
     if (auto seen = facts_.find(usr); seen != facts_.end()) {  // inline i header: redan sedd
       // CF7 (granskning 2026-12-04): samma fil med ett annat
       // kompileringskommando (-D) kan ge en annan definition (STN-94).
@@ -1090,6 +1543,17 @@ class Visitor : public DynamicRecursiveASTVisitor {
     }
     if (reservedDefinition(*fd)) notes_.reservedDefinitions.insert(usr);
     f.name = displayName(*fd);
+    if (notes_.collectCpp && cppTarget(*fd, sm)) {
+      CppProbe probe;
+      if (notes_.cppProve) {
+        probe.integerProgram = integerProof(*fd, probe.paths, probe.vectorSizes);
+      } else {
+        probe.flags = notes_.cppFlags;
+        probe.program = cppProbe(*fd, sm, probe.domain, probe.flags, notes_.cppSlice.contains(f.name));
+      }
+      if (!probe.program.empty() || !probe.integerProgram.empty())
+        notes_.cppProbes.emplace(usr, std::move(probe));
+    }
     f.file = p.getFilename();
     f.line = p.getLine();
     f.column = p.getColumn();
@@ -1669,7 +2133,10 @@ class HiddenCode : public PPCallbacks {
   void Ifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { enter(loc, mine(name)); }
   void Defined(const Token& name, const MacroDefinition&, SourceRange) override { pending_ |= mine(name); }
   void MacroExpands(const Token& name, const MacroDefinition&, SourceRange range, const MacroArgs*) override {
-    if (mine(name)) expansion_ = sm_.getExpansionLoc(range.getBegin());
+    auto at = sm_.getExpansionLoc(range.getBegin());
+    if (notes_.collectNative && at.isValid() && sm_.isWrittenInMainFile(at))
+      notes_.nativeMacroOffsets.insert(sm_.getFileOffset(at));
+    if (mine(name)) expansion_ = at;
   }
   bool depends(SourceRange cond) {
     auto loc = expansion_;
@@ -1794,6 +2261,14 @@ class Action : public ASTFrontendAction {
     return true;
   }
   bool BeginSourceFileAction(CompilerInstance& ci) override {
+    if (names_.collectCpp) {
+      for (const auto& entry : ci.getHeaderSearchOpts().UserEntries)
+        if (entry.Group == frontend::Angled)
+          names_.cppFlags.insert(names_.cppFlags.end(), {"-I", scopePath(ci.getSourceManager(), entry.Path.c_str())});
+      for (const auto& [macro, undef] : ci.getPreprocessorOpts().Macros)
+        if (!undef && macro != "PORK_ANALYSIS" && !macro.starts_with("PORK_ANALYSIS="))
+          names_.cppFlags.insert(names_.cppFlags.end(), {"-D", macro});
+    }
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_, names_));
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
     return true;
@@ -2210,6 +2685,16 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
     }
   }
+  nativeDecisions.clear();
+  if (collectNative)
+    for (auto& unit : namesPerFile)
+      for (auto& [id, decision] : unit.nativeDecisions) {
+        auto [it, unique] = nativeDecisions.try_emplace(id, std::move(decision));
+        if (!unique) it->second = std::unexpected("duplicate_definition");
+      }
+  cppProbes.clear();
+  if (collectCpp)
+    for (auto& unit : namesPerFile) cppProbes.merge(unit.cppProbes);
   return facts;
 }
 
@@ -2218,6 +2703,10 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
                               const std::map<std::string, StepContract>* steps,
                               const std::map<std::string, std::string>* loanImports, bool quiet,
                               const std::map<std::string, StepContract>* retrySteps) const {
+  names.collectNative = collectNative;
+  names.collectCpp = collectCpp;
+  names.cppProve = cppProve;
+  names.cppSlice = cppSlice;
   names.forDelivery = forDelivery;
   names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;

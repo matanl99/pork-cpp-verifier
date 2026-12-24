@@ -683,7 +683,9 @@ void TextReport::finish() {
   }
   // STN-198: without --silver, what Stone leaves to Silver, once. On err,
   // so --summary=no (which drops the line on out) leaves it.
-  if (!silver_ && counts_[0] + counts_[1] + counts_[2] > 0)
+  if (!silver_ && prover_ == "esbmc-cpp")
+    err_ << "pork: experimental ESBMC C++ diagnostics only. No Silver verdicts are issued.\n";
+  else if (!silver_ && counts_[0] + counts_[1] + counts_[2] > 0)
     err_ << "pork: stone checks lifetimes, loans and ownership, not values: index bounds, overflow, division by "
             "zero and other run-time errors are checked by --silver\n";
   // SLV-149: the functions that are not silver, per kind of answer:
