@@ -370,8 +370,24 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
   ind.cond = condition;
   ind.inc = increment;
   // k + C <= E or k < E: E data.size() with k of the type of size(), or
-  // a fixed bound with k a std::size_t.
-  const auto* cond = dyn_cast_or_null<BinaryOperator>(condition ? condition->IgnoreParenImpCasts() : nullptr);
+  // a fixed bound with k a std::size_t. Further conjuncts `&& k < F` (or
+  // k <= F) with F a fixed bound end the loop earlier: the condition is
+  // assumed and checked whole, so a round after a jump has them too.
+  const Expr* first = condition ? condition->IgnoreParenImpCasts() : nullptr;
+  std::vector<const Expr*> earlier;
+  while (const auto* a = dyn_cast_or_null<BinaryOperator>(first)) {
+    if (a->getOpcode() != BO_LAnd) break;
+    earlier.push_back(a->getRHS());
+    first = a->getLHS()->IgnoreParenImpCasts();
+  }
+  for (const Expr* e : earlier) {
+    const auto* b = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+    if (b == nullptr || (b->getOpcode() != BO_LT && b->getOpcode() != BO_LE) || refTo(b->getLHS(), k) == nullptr ||
+        !ctx_.hasSameUnqualifiedType(k->getType(), ctx_.getSizeType()) ||
+        !ctx_.hasSameUnqualifiedType(b->getRHS()->getType(), ctx_.getSizeType()) || !fixedBound(b->getRHS(), *k, ind))
+      return false;
+  }
+  const auto* cond = dyn_cast_or_null<BinaryOperator>(first);
   if (cond == nullptr) return false;
   if (cond->getOpcode() == BO_LE) {
     const auto* sum = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());

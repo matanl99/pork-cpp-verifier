@@ -1890,7 +1890,10 @@ variable the round writes (st, or an argument to a T& parameter; a field
 path also not one in a written field path, nor any of *this when step
 writes *this; x.size() of a std::array is its type's), or +, -, * or / of
 such bounds (not std::size(a), whose contract gives a new value at every
-call; `k < kN` for a C array). The same loop as a
+call; `k < kN` for a C array). The condition may have
+further conjuncts `&& k < F` or `&& k <= F`, k a std::size_t and F of the
+forms of a fixed bound: they end the loop earlier (`k < 10000 && k <
+stop`), and the condition is assumed and checked whole. The same loop as a
 while loop
   std::size_t k = K0; while (<condition>) { <round> <step of k>; }
 with the declaration of k right before the loop (k keeps its last value
