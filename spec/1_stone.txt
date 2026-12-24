@@ -2482,6 +2482,8 @@ A direct self move `x = std::move(x)` is an identity for a local with a
 single owned arithmetic value when the proven self transition preserves
 the slot for both empty and full inputs. This narrow exception to STN-57 requires the same
 local declaration on both sides. Overlap through aliases remains rejected.
+For an array owner the same direct spelling applies the proven same-object
+transition, without assuming that it preserves the contents or length.
 Standard library code that moves an object to itself does not use the
 distinct-object summary.
 A visible single-slot move consisting solely of the checked exchange

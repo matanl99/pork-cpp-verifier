@@ -130,3 +130,19 @@ int oldTarget() {
   return a.at(1);
 }
 int shortTarget() { SwapMove a(1); SwapMove b(2); b = std::move(a); return b.at(1); }
+
+int selfMove() {
+  PORK_POST(int r, r == 13);
+  Array a(2);
+  a.at(1) = 13;
+  a = std::move(a);
+  return a.at(1);
+}
+int selfMoveSwap() {
+  PORK_POST(int r, r == 17);
+  SwapMove a(1);
+  a.at(0) = 17;
+  a = std::move(a);
+  return a.at(0);
+}
+int selfMoveEnd() { Array a(1); a = std::move(a); return a.at(1); }

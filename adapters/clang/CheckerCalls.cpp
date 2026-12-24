@@ -1858,6 +1858,18 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& problem) {
   return moves;
 }
 
+static const Stmt* fullMoveExpression(const Expr* call, const ASTContext& context) {
+  auto& ctx = const_cast<ASTContext&>(context);
+  const Stmt* top = call;
+  for (;;) {
+    auto parents = ctx.getParents(*top);
+    const Expr* up = parents.size() == 1 ? parents[0].get<Expr>() : nullptr;
+    if (up == nullptr) break;
+    top = up;
+  }
+  return top;
+}
+
 Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   std::string metadataProblem;
   std::optional<Path> p = pathOf(arg);
@@ -1897,6 +1909,9 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // STN-100: för en väg (bara fält) räcker att inget överlappande förekommer.
   bool pathMove = !p->fields.empty() && !p->open;
   if (auto r = sameExpression(call, *p, moveSource || pathMove)) return r;
+  // A direct self assignment uses the same-object transition even if a
+  // separate move constructor does not match the metadata transfer form.
+  if (guardedSelfMove(fullMoveExpression(call, types_.context()), types_.owning())) return expr(arg);
   if (moveSource) {
     if (auto r = movedFromSource(call, arg, *p, *parm)) return r;
     return expr(arg);
@@ -2249,14 +2264,7 @@ const Expr* Checker::assignedFrom(const Expr* e) const {
 // förekomma alls, direkt eller genom en lokal referens; för en flyttkälla
 // (STN-72) ingen väg som överlappar den flyttade.
 Reason Checker::sameExpression(const Expr* call, const Path& moved, bool source) {
-  auto& ctx = const_cast<ASTContext&>(types_.context());
-  const Stmt* top = call;
-  for (;;) {
-    auto parents = ctx.getParents(*top);
-    const Expr* up = parents.size() == 1 ? parents[0].get<Expr>() : nullptr;
-    if (up == nullptr) break;
-    top = up;
-  }
+  const Stmt* top = fullMoveExpression(call, types_.context());
   std::optional<std::string> found;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || s == call || found) return;

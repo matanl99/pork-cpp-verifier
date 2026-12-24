@@ -68,6 +68,12 @@ inline bool guardedSelfMove(const clang::Stmt* s, OwningFields& owners) {
   const auto* v = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
   if (!m || !v || !rhs || rhs->getDecl() != v || !v->isLocalVarDecl() || !v->hasLocalStorage() ||
       v->getType()->isReferenceType()) return false;
+  // A verified array method has separate transitions for identical operands.
+  if (m->isMoveAssignmentOperator()) {
+    const auto* effects = owners.transitions(m);
+    if (effects && effects->size() == 1 && effects->front().hasPeer && arrayLength(*effects->front().field))
+      return true;
+  }
   return owners.permitsSelf(m) || scalarAssignment(*m, owners);
 }
 }  // namespace pork

@@ -53,6 +53,8 @@ check(array, "Array::swap swapped selfSwap")
 check(array, "swappedEnd", "stone: not silver (error)", "precondition")
 check(array, "Array::operator= constructed assigned")
 check(array, "assignedEnd", "stone: not silver (error)", "precondition")
+check(array, "selfMove selfMoveSwap")
+check(array, "selfMoveEnd", "stone: not silver (error)", "precondition")
 check(array, "SwapMove::operator= oldTarget")
 check(array, "shortTarget", "stone: not silver (error)", "precondition")
 # Each peer method must exercise both aliases, regardless of local names.
