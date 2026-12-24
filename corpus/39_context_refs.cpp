@@ -221,6 +221,19 @@ struct Flusher {
 // expect: not-stone: reaches a polymorphic object and may change
 void hole_holder(Board& b, Flusher& f) { Cell& c = b.cells[0]; f.run(); c.v = 1; }
 
+// The port is a field: the same call, and the same words as for a
+// parameter. `*this` may own what the view borrows.
+#include <string_view>
+struct Reporter {
+  ISink& sink_;
+  // rules: STN-54, STN-52
+  // expect: not-stone: loans: calls 'ISink::flush' on 'sink_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later
+  bool after(std::string_view text) { sink_.flush(); return text.starts_with("ok"); }
+  // rules: STN-54
+  // expect: stone: assuming
+  bool before(std::string_view text) { const bool good = text.starts_with("ok"); sink_.flush(); return good; }
+};
+
 // --- Vägar genom en kontextreferens ---
 // `h.ref_` ligger i ett okänt objekt: det kan vara en del av varje annat
 // argument som når samma typ.

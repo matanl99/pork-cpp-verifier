@@ -647,6 +647,9 @@ class LoanChecker {
   // heldIn
   std::map<std::tuple<Place, bool, std::vector<const FieldDecl*>>, int> loanIds_;
   bool checking_ = false;
+  // The callee while its object is written by a call that reaches a
+  // polymorphic object: changeKeeping words a loan that ends as the call's.
+  std::string portCall_;
 
   // En lambda som fångar med referens eller fångar this kan ändra ett
   // objekt när den anropas, utan att anropet nämner objektet. Då följs inte

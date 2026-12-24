@@ -1099,10 +1099,14 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
                                                                 : o.e->getType().getNonReferenceType();
       bool keeps = fd != nullptr && library::usesLibraryLoanRules(*fd) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
+      // The object of a call that reaches a polymorphic object: a loan
+      // that ends is reported as the call's, as changeOutside does.
+      if (o.object && port && effect == Effect::standard) portCall_ = calleeName(fd);
       for (const PlaceRef& r : w.places) {
         if (keeps) change(r.place, call, s, keeps);
         else changeParts(r.place, t, call, s);  // STN-129
       }
+      portCall_.clear();
     }
     // Också insättning (std::deque, std::list, std::map): de nya elementen
     // kan hålla lån ur argumenten.

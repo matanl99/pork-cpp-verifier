@@ -1587,9 +1587,15 @@ void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, 
                               (loans_[id].place.root.kind == Root::shared ? "STN-237" : "STN-192") + ")");
     for (int id : st->second)
       if (endsLoans && mayInvalidate(p, loans_[id].place) && !deadSlot(v, id, at, s, live) &&
-          !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)))
+          !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place))) {
+        // A loan into the object itself is a plain change of it.
+        if (!portCall_.empty() && !(loans_[id].place.root == p.root))
+          return failChange(at, "calls '" + portCall_ + "' on '" + text(p) +
+                                    "', which reaches a polymorphic object and may change '" +
+                                    text(loans_[id].place) + "' while " + name(v) + " borrows it and is used later", v);
         return failChange(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
                                   text(loans_[id].place) + "' and is used later", v);
+      }
   }
 }
 
