@@ -1289,7 +1289,11 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
     e = x;
   }
   // size() and empty() of a span read no element (the object reaches the
-  // const method through a cast to const).
+  // const method through a cast to const): only the variable itself is
+  // used, not what it borrows. A container the task changes is the
+  // variable itself (its size changes with it), and so is a span the task
+  // binds again.
+  bool shapeOnly = false;
   const Stmt* obj = &d;
   for (DynTypedNodeList ps = ctx.getParents(*obj); ps.size() == 1; ps = ctx.getParents(*obj)) {
     const auto* ic = ps[0].get<ImplicitCastExpr>();
@@ -1299,13 +1303,14 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
   if (DynTypedNodeList ps = ctx.getParents(*obj); ps.size() == 1)
     if (const auto* m = ps[0].get<MemberExpr>())
       if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
-          md != nullptr && viewType(m->getBase()->getType()) && (md->getName() == "size" || md->getName() == "empty"))
-        return;
+          md != nullptr && var != nullptr && viewType(m->getBase()->getType()) &&
+          (md->getName() == "size" || md->getName() == "empty"))
+        shapeOnly = true;
   // The variable itself, and what it borrows (a span, a lambda, an object
   // that holds a view of the array).
   // this is a pointer: what it points to, *this.
   std::vector<PlaceRef> used = var != nullptr ? places(&d, s) : values(&d, s);
-  if (auto held = var != nullptr ? s.find(var) : s.end(); held != s.end())
+  if (auto held = var != nullptr && !shapeOnly ? s.find(var) : s.end(); held != s.end())
     for (int id : held->second) used.push_back(PlaceRef{loans_[id].place});
   // STN-237: an owner of a T whose object a task may write is not used
   // until the task is waited for: what it reaches is that object, and a
