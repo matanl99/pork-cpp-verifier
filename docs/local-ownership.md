@@ -95,6 +95,10 @@ copyable buffer.
 
 ## Exclusive chains
 
+The local_owners test runs Pork on chains.cpp and checks accepted and
+rejected clients. The independent local_owner_chain_model test exercises
+the abstract transitions in Python.
+
 Write E for an empty root and N for an owned head and a disjoint
 chain. A complete chain is the least fixed point of E or N. The least
 fixed point excludes cycles. Each allocated node is in exactly one

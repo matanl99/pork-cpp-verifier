@@ -5614,7 +5614,7 @@ Successful completion publishes one array owner. The destructor must
 be nonthrowing and checked even if no element completes. Stored loans
 are excluded. Bronze declines unsupported local ownership effects.
 
-Exclusive chains [test: local_owner_chain_model]
+Exclusive chains [test: local_owners]
 With --local-owners a closed noncopyable class may own a private root
 and trivial nested nodes with a successor and an int. Prepending creates
 a fresh node containing the old root and the argument before publication.
