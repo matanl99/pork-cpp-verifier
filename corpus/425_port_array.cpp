@@ -100,8 +100,10 @@ class FromElements : public IPort {
 };
 
 // An interface with a field is no interface: no port array either, and the
-// reason names the argument instead of suggesting a trust line.
+// reason names the field that keeps it from being one.
 struct IWithName {
+  // rules: STN-51
+  // expect: stone
   virtual ~IWithName() = default;
   virtual void poke() = 0;
   int id = 0;
@@ -109,11 +111,33 @@ struct IWithName {
 class NotPorts {
  public:
   // rules: STN-51
-  // expect: not-stone: template argument IWithName of std::reference_wrapper<IWithName> is not a value type
+  // expect: not-stone: field 's_' of NotPorts has type std::array<std::reference_wrapper<IWithName>, 2> (no port array: IWithName is no interface: it has field 'id' (STN-51))
   explicit NotPorts(std::array<std::reference_wrapper<IWithName>, 2> s) : s_(s) {}
 
  private:
   std::array<std::reference_wrapper<IWithName>, 2> s_;
+};
+// The same for a single reference field, and for a field in a base.
+class NotPort {
+ public:
+  // rules: STN-51
+  // expect: not-stone: field 'p_' of NotPort has type IWithName & (no port reference: IWithName is no interface: it has field 'id' (STN-51))
+  explicit NotPort(IWithName& p) : p_(p) {}
+
+ private:
+  IWithName& p_;
+};
+struct IDerived : IWithName {
+  virtual void more() = 0;
+};
+class NotPortsByBase {
+ public:
+  // rules: STN-51
+  // expect: not-stone: (no port array: IDerived is no interface: its base IWithName is no interface: it has field 'id' (STN-51))
+  explicit NotPortsByBase(std::array<std::reference_wrapper<IDerived>, 2> s) : s_(s) {}
+
+ private:
+  std::array<std::reference_wrapper<IDerived>, 2> s_;
 };
 
 #ifdef PORK_RUN

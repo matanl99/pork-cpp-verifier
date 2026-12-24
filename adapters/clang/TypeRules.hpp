@@ -733,6 +733,41 @@ class TypeRules {
     return true;
   }
 
+  // STN-51: why a polymorphic class is no interface, for a field that would
+  // be a port reference or a port array with it ("" when it is one, or is
+  // not polymorphic: then the field is no port for another reason).
+  std::string whyNotInterface(const CXXRecordDecl& decl) const {
+    const CXXRecordDecl* rd = decl.getDefinition();
+    if (rd == nullptr || !rd->isPolymorphic() || rd->isUnion() || isInterface(*rd)) return {};
+    const std::string name = recordName(*rd);
+    if (!rd->fields().empty())
+      return name + " is no interface: it has field '" + rd->fields().begin()->getNameAsString() + "' (STN-51)";
+    if (rd->getNumVBases() != 0) return name + " is no interface: it has a virtual base (STN-51)";
+    for (const CXXBaseSpecifier& b : rd->bases())
+      if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl(); base != nullptr) {
+        if (auto why = whyNotInterface(*base); !why.empty()) return name + " is no interface: its base " + why;
+        if (!base->isPolymorphic()) return name + " is no interface: its base " + recordName(*base) + " is no interface (STN-51)";
+      }
+    return {};
+  }
+  // The reason of whyNotInterface for a field `I&`, `const I&` or
+  // `std::array<std::reference_wrapper<I>, N>`, as a parenthesis.
+  std::optional<std::string> whyNotPort(QualType t) const {
+    QualType target = portArrayTarget(t);
+    const char* what = "port array";
+    if (target.isNull()) {
+      const auto* ref = t->getAs<LValueReferenceType>();
+      if (ref == nullptr) return std::nullopt;
+      target = ref->getPointeeType();
+      what = "port reference";
+    }
+    const CXXRecordDecl* rd = target->getAsCXXRecordDecl();
+    if (rd == nullptr) return std::nullopt;
+    std::string why = whyNotInterface(*rd);
+    if (why.empty()) return std::nullopt;
+    return std::string(" (no ") + what + ": " + why + ")";
+  }
+
   // Portreferens: I& eller const I& där I är ett gränssnitt.
   bool isPortReference(QualType t) const {
     const auto* ref = t->getAs<LValueReferenceType>();
@@ -846,6 +881,7 @@ class TypeRules {
         if (!it->empty()) return field + " has type " + typeName(f->getType()) + *it;
         continue;
       }
+      if (auto w = whyNotPort(f->getType())) return field + " has type " + typeName(f->getType()) + *w;
       if (auto w = whyNotFieldType(f->getType())) return field + " has type " + typeName(f->getType()) + *w;
     }
     // Två referensfält som kan peka på samma sak: skrivningar genom det ena
