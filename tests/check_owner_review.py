@@ -34,3 +34,6 @@ for options in ((), ("--local-owners",)):
 positive = analyze("noreturn", "--local-owners", flags=("-DRETURNING",))
 for function in direct + clients:
     expect(positive, function, "stone")
+
+for fixture in ("meta", "extra"):
+    expect(analyze(fixture), "assigned", "not-stone: 'a' is used after std::move(a)")

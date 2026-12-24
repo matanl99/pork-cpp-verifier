@@ -2,6 +2,7 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "PureExchange.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include "QueuePorts.hpp"
@@ -1739,16 +1740,32 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
     const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
     if (!body || m->getNumParams() != 1) return false;
     moves = true;
+    const CompoundStmt* block = nullptr;
+    if (ctor) {
+      if (!body->body_empty()) return false;
+    } else {
+      const auto* test = body->size() == 2 ? dyn_cast<IfStmt>(body->body_front()) : nullptr;
+      if (!test || test->isConstexpr() || test->isConsteval() || test->getInit() ||
+          test->getConditionVariable() || test->getElse() ||
+          !owning_detail::selfGuard(test->getCond(), *m->getParamDecl(0))) return false;
+      block = dyn_cast<CompoundStmt>(test->getThen());
+      if (!block) return false;
+    }
+    // Account for every statement. Each owner needs its validated delete
+    // and exchange pair, each metadata field exactly one direct assignment.
+    unsigned expected = 0;
     for (const auto* f : rd->fields()) {
-      if (owners.owning(f)) continue;
+      const bool owner = owners.owning(f);
+      expected += owner ? 2 : 1;
       const Expr* rhs = nullptr;
       if (ctor) {
         for (const auto* i : ctor->inits())
           if (i->isWritten() && i->getMember() == f) rhs = i->getInit();
       } else {
-        const auto* test = body->size() == 2 ? dyn_cast<IfStmt>(body->body_front()) : nullptr;
-        const auto* block = test ? dyn_cast<CompoundStmt>(test->getThen()) : nullptr;
-        if (!block) return false;
+        if (owner && !arrayLength(*f)) {
+          OwningUses uses;
+          if (owning_detail::moveAssignProblem(*m, *f, uses)) return false;
+        }
         for (const auto* s : block->body()) {
           const auto* b = isa<Expr>(s) ? dyn_cast<BinaryOperator>(owning_detail::skipParens(cast<Expr>(s))) : nullptr;
           if (b && b->getOpcode() == BO_Assign && owning_detail::isThisField(b->getLHS(), *f)) {
@@ -1757,13 +1774,16 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
           }
         }
       }
+      if (owner) {
+        if (!rhs || !owning_detail::literalExchange(rhs) ||
+            !owning_detail::exchangeFrom(rhs, *f, m->getParamDecl(0), m->getASTContext())) return false;
+        continue;
+      }
       missing = f->getNameAsString();
       if (!rhs) return false;
       rhs = owning_detail::skipParens(rhs)->IgnoreParenImpCasts();
       if (const auto* call = dyn_cast<CallExpr>(rhs)) {
-        const auto* fn = call->getDirectCallee();
-        if (!fn || fn->getQualifiedNameAsString() != "std::exchange" || call->getNumArgs() != 2 ||
-            !owning_detail::nullConstant(call->getArg(1)->IgnoreUnlessSpelledInSource(), m->getASTContext())) return false;
+        if (!owning_detail::literalExchange(call, true)) return false;
         rhs = call->getArg(0)->IgnoreParenImpCasts();
       }
       const auto* field = dyn_cast<MemberExpr>(rhs);
@@ -1772,6 +1792,7 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
       if (!base || base->getDecl() != m->getParamDecl(0)) return false;
       missing.clear();
     }
+    if (block && block->size() != expected) return false;
   }
   return moves;
 }
