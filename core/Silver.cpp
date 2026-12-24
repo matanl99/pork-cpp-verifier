@@ -74,6 +74,9 @@ std::string contractedName(const FunctionFacts& contract) {
   return contract.name;
 }
 
+// SLV-190: the "method" of the destructors a polymorphic owner may run.
+constexpr std::string_view kDestroysUnknown = "~";
+
 // Kända implementationer av en virtuell metod: den själv (om definierad) och overrides.
 std::vector<const FunctionFacts*> implementations(const FactsMap& facts, const std::string& method) {
   std::vector<const FunctionFacts*> out;
@@ -452,6 +455,14 @@ std::vector<ContractProbe> silver(
         }
     }
     if (!v.reason.empty()) continue;
+    // SLV-190: a std::unique_ptr<T> that may own an object of any class
+    // derived from T destroys it with a destructor the proof does not see:
+    // the class's own, or an implicit one that runs those of its members.
+    // Every user-provided destructor of the program shall be Silver.
+    if (std::ranges::any_of(parts, [](const CFunction* c) { return c->destroysPolymorphic; }))
+      for (const auto& [usr, g] : facts)
+        if (g.contractFor.empty() && g.name.find("::~") != std::string::npos)
+          impls.emplace_back(&g, std::string(kDestroysUnknown));
     for (const CFunction* c : parts)
       if (charUnsigned(*c) != charUnsigned(*parts.front())) {
         v.reason = "cannot translate to one C program: " +
@@ -1446,7 +1457,11 @@ std::vector<ContractProbe> silver(
       for (const auto& [g, method] : job.implementations) {
         if (verdicts.at(g->usr).kind == Verdict::Kind::silver) continue;
         v.kind = Verdict::Kind::stone;
-        v.reason = "relies on the contract of '" + method + "', and the implementation '" + g->name + "' is not silver";
+        v.reason = method == kDestroysUnknown
+                       ? "destroys an object of a class derived from a polymorphic type, and the destructor '" +
+                             g->name + "' is not silver"
+                       : "relies on the contract of '" + method + "', and the implementation '" + g->name +
+                             "' is not silver";
         changed = true;
         break;
       }

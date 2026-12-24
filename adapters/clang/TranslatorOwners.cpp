@@ -198,6 +198,14 @@ std::string Translator::destructorCall(const CXXDestructorDecl& d, const std::st
 // äger: T:s destruktor om T har en egen (directDestructor), annars inget.
 // Fel om T kör egna destruktorer på annat sätt (fält, baser).
 Text Translator::ownedDestruction(QualType t, const std::string& o) {
+  // SLV-190: an object of a class derived from t: its destructor is one of
+  // the program's, each of which Silver requires to be Silver.
+  if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+      rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isPolymorphic() &&
+      !rd->getDefinition()->isEffectivelyFinal()) {
+    out_.destroysPolymorphic = true;
+    return std::string();
+  }
   if (!destroys(t)) return std::string();
   const CXXDestructorDecl* d = directDestructor(t);
   if (d == nullptr)
@@ -645,8 +653,22 @@ Text Translator::uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
   if (del == nullptr || del->getSpecializedTemplate()->getQualifiedNameAsString() != "std::default_delete")
     return fail("std::unique_ptr with a custom deleter (not translated yet)");
   if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
-                                                       rd->getDefinition()->isPolymorphic())
-    return fail("std::unique_ptr to a polymorphic type (not translated yet)");
+                                                       rd->getDefinition()->isPolymorphic() &&
+                                                       !rd->getDefinition()->isEffectivelyFinal()) {
+    // SLV-190: the object may be of any class derived from T. The model
+    // keeps only whether there is one; dispatching calls use the interface
+    // contract and never read it, and destroying it runs some destructor
+    // of the program (Silver requires every user-provided one to be Silver).
+    const CXXDestructorDecl* d = rd->getDefinition()->getDestructor();
+    if (d == nullptr || !d->isVirtual())
+      return fail("std::unique_ptr to a polymorphic type without a virtual destructor");
+    out_.destroysPolymorphic = true;
+    std::string name = "struct uo_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
+    if (types_.contains(name)) return name;
+    types_.insert(name);
+    out_.decls.emplace_back(name, name + " {\n  _Bool has;\n};\n");
+    return name;
+  }
   if (destroys(t) && directDestructor(t) == nullptr)  // SLV-77
     return fail("std::unique_ptr to " + t.getAsString() +
                 ", whose members or bases run user-provided destructors (not translated yet)");
@@ -656,6 +678,48 @@ Text Translator::uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
   types_.insert(name);
   out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  " + vt + " v;\n};\n");
   return name;
+}
+
+// SLV-190: the class T of a std::unique_ptr<T> (or a reference to one) that
+// may own an object of a class derived from T, or nullptr.
+const CXXRecordDecl* Translator::polymorphicPointee(QualType t) {
+  const auto* spec = uniqueSpec(t.getNonReferenceType());
+  if (spec == nullptr || spec->getTemplateArgs().size() != 2 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  const CXXRecordDecl* rd = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return nullptr;
+  rd = rd->getDefinition();
+  return rd->isPolymorphic() && !rd->isEffectivelyFinal() ? rd : nullptr;
+}
+
+// SLV-190: a std::unique_ptr<T> (C type ct) taking over the object of the
+// std::unique_ptr<D> x, D derived from T: only whether there is one is kept.
+Text Translator::polymorphicOwnerFrom(const Expr* x, const std::string& ct) {
+  const auto* from = uniqueSpec(x->getType());
+  if (from == nullptr) return fail("std::unique_ptr from " + x->getType().getAsString());
+  if (uniqueArrayElement(*from) != nullptr) return fail("std::unique_ptr from " + x->getType().getAsString());
+  TRY(v, uniqueFrom(x));
+  TRY(fct, cType(x->getType().getNonReferenceType().getUnqualifiedType()));
+  if (fct == ct) return v;
+  std::string tmp = "pork_po" + std::to_string(++loops_);
+  return "({ " + fct + " " + tmp + " = " + v + "; ((" + ct + "){" + tmp + ".has}); })";
+}
+
+// SLV-190: the receiver p->f() or (*p).f() of a dispatching call through a
+// std::unique_ptr<T> that may own a derived object: the check that p owns
+// one, as for operator-> and operator*; "" for any other receiver.
+Text Translator::polymorphicReceiver(const Expr* object) {
+  if (object == nullptr) return std::string();
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(object->IgnoreParenImpCasts());
+  if (oc == nullptr || oc->getNumArgs() != 1 || (oc->getOperator() != OO_Arrow && oc->getOperator() != OO_Star))
+    return std::string();
+  if (polymorphicPointee(oc->getArg(0)->getType()) == nullptr) return std::string();
+  if (!isPath(oc->getArg(0))) return fail("std::unique_ptr::operator-> on a temporary");
+  TRY(o, expr(oc->getArg(0)));
+  std::string member = oc->getOperator() == OO_Arrow ? "operator->" : "operator*";
+  return "__CPROVER_assert((" + o + ").has, " +
+         quoted("precondition of 'std::unique_ptr::" + member + "': get() != nullptr") + "), ";
 }
 
 // SLV-146: std::unique_ptr<T[]> owns an array whose number of elements the
@@ -833,6 +897,8 @@ Text Translator::uniqueConstruct(const CXXConstructExpr& c) {
   TRY(ct, cType(c.getType()));
   if (args.empty() || (args.size() == 1 && args[0]->getType()->isNullPtrType())) return "((" + ct + "){0})";
   if (args.size() == 1 && uniqueSpec(args[0]->getType()) == uniqueSpec(c.getType())) return uniqueFrom(args[0]);
+  if (args.size() == 1 && polymorphicPointee(c.getType()) != nullptr && uniqueSpec(args[0]->getType()) != nullptr)
+    return polymorphicOwnerFrom(args[0], ct);  // SLV-190
   return fail("constructor of " + recordName(*uniqueSpec(c.getType())) + " (not translated yet)");
 }
 
@@ -847,6 +913,12 @@ Text Translator::uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     if (member == "get" || member == "release" || member == "operator*" || member == "operator->")
       return fail(std::string(kUniqueArray) + "::" + member + " (not translated yet)");
   }
+  // SLV-190: the object, of an unknown class derived from T, is not in the
+  // model; only a dispatching call reaches it (polymorphicReceiver).
+  if (polymorphicPointee(object->getType()) != nullptr &&
+      (member == "operator*" || member == "operator->" || member == "get" || member == "release"))
+    return fail("std::unique_ptr::" + member + " of a std::unique_ptr to a polymorphic type, other than for a "
+                "dispatching call (not translated yet)");
   if (member == "operator*" && nargs == 0) return uniqueDeref(o, member);
   // p->f(): objektet för f är *p (ett lvalue i C, med kontrollen).
   if (member == "operator->" && nargs == 0) return uniqueDeref(o, member);
@@ -866,7 +938,8 @@ Text Translator::uniqueCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(destroy, ownedDestruction(pointee, o));  // SLV-77: det gamla objektet
     if (a->getType()->isNullPtrType())
       return "(" + (destroy.empty() ? "" : destroy + ", ") + o + ".has = 0, " + o + ")";
-    TRY(x, uniqueFrom(a));
+    TRY(oct, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
+    TRY(x, polymorphicPointee(object->getType()) != nullptr ? polymorphicOwnerFrom(a, oct) : uniqueFrom(a));
     if (destroy.empty()) return "(" + o + " = " + x + ")";
     // [unique.ptr.single.asgn]: reset(u.release()): det nya värdet tas först, sedan förstörs det gamla.
     TRY(ct, cType(object->getType().getNonReferenceType().getUnqualifiedType()));
@@ -885,6 +958,8 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
     QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
     if (const Type* et = uniqueArrayElement(*uniqueSpec(c.getType())))  // SLV-146
       return uniqueArrayMake(c, QualType(et, 0));
+    if (polymorphicPointee(c.getType()) != nullptr)  // SLV-190: make_unique<D> of a final D
+      return Text(fail("std::make_unique of a class that is not final (not translated yet)"));
     auto ct = cType(c.getType());
     if (!ct) return Text(std::unexpected(ct.error()));
     // SLV-77: en egen konstruktor av T med argumenten.

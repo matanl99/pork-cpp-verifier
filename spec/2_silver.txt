@@ -3255,3 +3255,22 @@ size assumption (`std::span size <= N`) is not shown, and without another
 bounded input the verdict is silver without a size. A bound above the
 model's size, a bound under ||, a size read in another form and the
 contract version of the function (SLV-18, SLV-129) keep the bound.
+
+SLV-190  An owner of a polymorphic type
+A std::unique_ptr<T> where T is polymorphic and not final may own an object
+of any class derived from T (STN-69). The model keeps only whether it owns
+one: the object is never read. A dispatching call through it (`p->f(x)`,
+`(*p).f(x)`) shall check that it owns one ([unique.ptr.single.observers])
+and then be translated as a dispatching call (SLV-34, SLV-37): with the
+interface contract, every known implementation Silver (SLV-38). Converting
+a std::unique_ptr<D> keeps whether it owns one. Testing, moving, `reset()`
+and assignment are as for any std::unique_ptr. Its destruction runs the
+destructor of an unknown class, or an implicit one that runs those of its
+members: a function in whose proof such an owner occurs shall be Silver
+only if every user-provided destructor of the program is Silver.
+Otherwise `destroys an object of a class derived from a polymorphic type,
+and the destructor 'X::~X' is not silver`. Not translated yet: any other
+access to the object (a member, a non-dispatching call, `get()`,
+`release()`, `*p` as a value), `std::make_unique<T>` of such a T, and T
+without a virtual destructor. A std::unique_ptr<T> with T final is an
+ordinary std::unique_ptr (SLV-77): it owns a T.

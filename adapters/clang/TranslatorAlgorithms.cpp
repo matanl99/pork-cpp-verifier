@@ -2767,6 +2767,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
     return "  if (" + path + ".has) {\n" + inner + "  }\n";
   }
   if (const auto* spec = uniqueSpec(t)) {
+    if (polymorphicPointee(t) != nullptr) return "";  // SLV-190: only has
     std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
     if (inner.empty()) return "";
     return "  if (" + path + ".has) {\n" + inner + "  }\n";

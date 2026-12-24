@@ -403,6 +403,9 @@ class Translator {
   Text unusedPointerUse(const FieldDecl& f);
   Text fieldInit(const FieldDecl& f, const Expr* e);
   Text uniqueStruct(const ClassTemplateSpecializationDecl& spec);
+  static const CXXRecordDecl* polymorphicPointee(QualType t);
+  Text polymorphicOwnerFrom(const Expr* x, const std::string& ct);
+  Text polymorphicReceiver(const Expr* object);
   static constexpr const char* kUniqueArray = "std::unique_ptr<T[]>";
   static const Type* uniqueArrayElement(const ClassTemplateSpecializationDecl& spec);
   Text uniqueArrayStruct(const ClassTemplateSpecializationDecl& spec);

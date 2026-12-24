@@ -274,6 +274,9 @@ struct CFunction {
   bool unrolledInCallers = false;
   // SLV-127: it has search loops (used only with PORK_ROOT_<name>).
   bool searchLoops = false;
+  // SLV-190: it has a std::unique_ptr<T> that may own an object of any
+  // class derived from T, whose destruction runs a destructor it cannot see.
+  bool destroysPolymorphic = false;
   // The assumptions only the unrolled loops make (`loop at line N: K
   // iterations`): they count only when the verdict comes from that proof.
   std::set<std::string> unrolledAssumptions;

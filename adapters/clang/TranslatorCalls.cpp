@@ -84,6 +84,8 @@ Text Translator::member(const MemberExpr& m) {
       return indirectDeref(o, "operator->") + "." + name;
     }
     if (oc != nullptr && oc->getOperator() == OO_Arrow && uniqueSpec(oc->getArg(0)->getType()) != nullptr) {
+      if (polymorphicPointee(oc->getArg(0)->getType()) != nullptr)  // SLV-190
+        return fail("member of an object owned by a std::unique_ptr to a polymorphic type (not translated yet)");
       if (!isPath(oc->getArg(0))) return fail("std::unique_ptr::operator-> on a temporary");
       TRY(o, expr(oc->getArg(0)));
       return uniqueDeref(o, "operator->") + "." + name;
@@ -725,8 +727,11 @@ Text Translator::call(const CallExpr& c) {
   if (auto r = stdHashCall(c, *callee, object, first)) return *r;  // SLV-139
   // Ett dispatchande anrop får aldrig bindas till en av implementationerna
   // (t.ex. basens kropp om den råkar finnas i programmet).
-  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isDispatch(c, *md, object))
-    return dispatchCall(c, *md, first);
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isDispatch(c, *md, object)) {
+    TRY(owned, polymorphicReceiver(object));  // SLV-190: p->f() checks that p owns an object
+    TRY(call, dispatchCall(c, *md, first));
+    return owned.empty() ? call : "(" + owned + call + ")";
+  }
 
   // SLV-147: capacity(), max_size(), reserve(n) and shrink_to_fit() of a
   // std::inplace_vector are static members ([inplace.vector.overview]).
