@@ -22,7 +22,8 @@ class ThrowTables(unittest.TestCase):
         data = (root / "summaries/std-throws.txt").read_text(encoding="utf-8")
         generated = generate(data)
         for table, name in [("ResourceOnlyClasses", "vector"), ("ResourceOnlyFunctions", "sort"),
-                            ("CheckedFormat", "format"), ("FormatClasses", "basic_format_string")]:
+                            ("CheckedFormat", "format"), ("FormatClasses", "basic_format_string"),
+                            ("SizeClasses", "vector"), ("SizeMembers", "resize")]:
             body = generated.split("k" + table + " = {")[1].split("};")[0]
             self.assertIn(f'"{name}",', body)
 

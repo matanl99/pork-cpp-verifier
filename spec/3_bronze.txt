@@ -63,8 +63,16 @@ with f throwing for `this->x < 0` depends on m.x). An output not
 yet written there may keep its entry value. A call of a std function is such
 a call too, with all it reads as what decides the throw, unless the function
 is noexcept or the standard lets it throw only for resources or through code
-of the program: std::length_error from a size and std::bad_alloc are taken
-as ending the program. Those functions are data: the members of the
+of the program: std::bad_alloc is taken as ending the program, and so is
+std::length_error from a size known to fit max_size(). A size (an argument
+for a size_t parameter of a constructor of std::vector, std::deque,
+std::list, std::forward_list, std::basic_string, the unordered containers
+and std::valarray, or of their `resize`, `reserve`, `assign`, `append`,
+`insert`, `replace` and `rehash`) is known to fit when it is a constant
+within max_size(), an unsigned value of at most 32 bits, a default argument,
+or `size()` or `length()` of a std object; any other (`v.resize(n)` with an
+int or a size_t n, `std::vector<int> v(n)`, `s.size() + 1`) makes the call
+an exit that n decides. Those functions are data: the members of the
 containers, views, std::optional, std::variant, std::expected, std::pair,
 std::tuple, the smart pointers and std::bitset, but for a checked access
 (`at`), `value` of std::optional and std::expected, a position of

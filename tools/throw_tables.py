@@ -8,6 +8,8 @@ TABLES = {
     "function": "kResourceOnlyFunctions",
     "checked-format": "kCheckedFormat",
     "format-argument": "kFormatClasses",
+    "size-class": "kSizeClasses",
+    "size-member": "kSizeMembers",
 }
 
 

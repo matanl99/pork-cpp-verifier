@@ -12,8 +12,8 @@
 //     ([container.reqmts], [string.require], [optional], [variant], ...);
 //   - kResourceOnlyFunctions: free functions of the same kind (algorithms,
 //     <cmath>, <utility>, ...).
-// std::bad_alloc and std::length_error from a size are taken as ending the
-// program (BRZ-2). An element operation or a callable of the program that
+// std::bad_alloc is taken as ending the program (BRZ-2), and so is
+// std::length_error from a size that is known to fit (sizeMayExceed). An element operation or a callable of the program that
 // may throw makes the call an exit again (programMayThrow).
 #include "LibraryOrigin.hpp"
 #include <clang/AST/Decl.h>
@@ -24,6 +24,8 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/AST/Type.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -216,6 +218,70 @@ class ProgramThrows {
   std::optional<std::vector<const clang::FunctionDecl*>> operators_;
 };
 
+// BRZ-2: a size argument (a count of elements or buckets) that may exceed
+// max_size(), so that the call may throw std::length_error (or
+// std::bad_array_new_length) for it: a constructor of a class of
+// kSizeClasses, or a member of kSizeMembers, with an argument for a
+// parameter of type size_t that is not known to fit. Known to fit: a
+// constant within max_size(), an unsigned value of at most 32 bits widened
+// (`std::uint32_t n`), a default argument of the library, and size() or
+// length() of a std object (an existing size is bounded by memory). A
+// signed number converted (`std::vector<int> v(n)` with int n, which may be
+// negative), a size_t from elsewhere and arithmetic are not.
+inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, llvm::ArrayRef<const clang::Expr*> args,
+                          clang::ASTContext& ctx) {
+  using namespace clang;
+  if (!kSizeClasses.contains(cls)) return false;
+  const bool constructor = isa<CXXConstructorDecl>(m);
+  if (!constructor && (m.getIdentifier() == nullptr || !kSizeMembers.contains(std::string_view(m.getName()))))
+    return false;
+  if (constructor && cast<CXXConstructorDecl>(m).isCopyOrMoveConstructor()) return false;
+  // max_size() is at most PTRDIFF_MAX / sizeof(element); a quarter of it
+  // leaves room for a string's own bookkeeping. A bucket is a pointer.
+  std::uint64_t element = 0;
+  for (const NamedDecl* d : m.getParent()->lookup(&ctx.Idents.get("value_type")))
+    if (const auto* td = dyn_cast<TypedefNameDecl>(d); td != nullptr && !td->getUnderlyingType()->isDependentType() &&
+                                                       !td->getUnderlyingType()->isIncompleteType())
+      element = ctx.getTypeSizeInChars(td->getUnderlyingType()).getQuantity();
+  if (cls.starts_with("unordered_")) element = std::max<std::uint64_t>(element, ctx.getTypeSizeInChars(ctx.VoidPtrTy).getQuantity());
+  const std::uint64_t limit =
+      element == 0 ? 0 : (llvm::APInt::getSignedMaxValue(ctx.getTypeSize(ctx.getSizeType())).getZExtValue() / element) / 4;
+  auto fits = [&](const Expr* a) {
+    if (isa<CXXDefaultArgExpr>(a->IgnoreImplicit())) return true;
+    if (Expr::EvalResult r; !a->isValueDependent() && a->EvaluateAsInt(r, ctx))
+      return r.Val.getInt().isNonNegative() && r.Val.getInt().getZExtValue() <= limit;
+    // Widenings that keep the value: an unsigned of fewer bits.
+    const Expr* e = a->IgnoreParens();
+    while (const auto* c = dyn_cast<CastExpr>(e)) {
+      const QualType from = c->getSubExpr()->getType();
+      if (c->getCastKind() == CK_LValueToRValue || c->getCastKind() == CK_NoOp) {
+        e = c->getSubExpr()->IgnoreParens();
+        continue;
+      }
+      if (c->getCastKind() != CK_IntegralCast || !from->isUnsignedIntegerType() ||
+          ctx.getTypeSize(from) > ctx.getTypeSize(c->getType()))
+        break;
+      e = c->getSubExpr()->IgnoreParens();
+    }
+    if (e->getType()->isUnsignedIntegerType() && !e->getType()->isEnumeralType() && ctx.getTypeSize(e->getType()) <= 32 &&
+        ctx.getTypeSize(e->getType()) < 64 && ((std::uint64_t{1} << ctx.getTypeSize(e->getType())) - 1) <= limit)
+      return true;
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(e))
+      if (const CXXMethodDecl* sm = call->getMethodDecl(); sm != nullptr && sm->getIdentifier() != nullptr &&
+                                                         (sm->getName() == "size" || sm->getName() == "length") &&
+                                                         sm->getNumParams() == 0 && sm->getParent()->isInStdNamespace())
+        return true;
+    return false;
+  };
+  const unsigned offset = constructor ? 0 : 1;
+  const QualType size = ctx.getCanonicalType(ctx.getSizeType());
+  for (unsigned i = 0; i < m.getNumParams() && i + offset < args.size(); ++i)
+    if (ctx.getCanonicalType(m.getParamDecl(i)->getType()) == size && args[i + offset] != nullptr &&
+        !fits(args[i + offset]))
+      return true;
+  return false;
+}
+
 // The record a std member or constructor belongs to, by its plain name.
 inline std::string_view stdClassOf(const clang::FunctionDecl& f) {
   const auto* md = llvm::dyn_cast<clang::CXXMethodDecl>(&f);
@@ -225,7 +291,7 @@ inline std::string_view stdClassOf(const clang::FunctionDecl& f) {
 
 // BRZ-2: may this call of a std function (callee f, arguments args, the
 // object first for a member) throw an exception that a caller may catch,
-// other than std::bad_alloc and std::length_error from a size?
+// other than std::bad_alloc and std::length_error from a size known to fit?
 inline bool stdCallMayThrow(const clang::FunctionDecl& f, llvm::ArrayRef<const clang::Expr*> args,
                             ProgramThrows& program) {
   using namespace clang;
@@ -244,6 +310,7 @@ inline bool stdCallMayThrow(const clang::FunctionDecl& f, llvm::ArrayRef<const c
     // std::variant's members that throw: none but through the alternatives;
     // std::optional's and std::expected's value(): argumentThrowingMember.
     if (argumentThrowingMember(*md, cls)) return true;
+    if (sizeMayExceed(*md, cls, args, ctx)) return true;
     const std::string_view name = f.getIdentifier() != nullptr ? std::string_view(f.getName()) : std::string_view{};
     // A position left to its default (`s.substr()`, `s.erase()`) is 0.
     const bool defaulted = args.size() > 1 && args[1] != nullptr && llvm::isa<CXXDefaultArgExpr>(args[1]->IgnoreImplicit()) &&

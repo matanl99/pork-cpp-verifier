@@ -7,6 +7,9 @@
 # function: same for free functions, including callbacks.
 # checked-format: check runtime format and user-defined arguments separately.
 # format-argument: additional recognized format argument classes.
+# size-class: classes whose constructors take a size (a count of elements or
+#   buckets) that may exceed max_size() and throw std::length_error or
+#   std::bad_array_new_length; size-member: their members that do.
 
 class vector [vector]
 class deque [deque]
@@ -329,3 +332,21 @@ checked-format println [print.syn]
 format-argument basic_format_string [format]
 format-argument _IO_FILE [implementation]
 format-argument basic_ostream [ostream.syn]
+
+size-class vector [vector.cons]
+size-class deque [deque.cons]
+size-class list [list.cons]
+size-class forward_list [forward.list.cons]
+size-class basic_string [string.cons]
+size-class unordered_map [unord.map.cnstr]
+size-class unordered_multimap [unord.multimap.cnstr]
+size-class unordered_set [unord.set.cnstr]
+size-class unordered_multiset [unord.multiset.cnstr]
+size-class valarray [valarray.cons]
+size-member resize [sequence.reqmts]
+size-member reserve [vector.capacity]
+size-member assign [sequence.reqmts]
+size-member append [string.append]
+size-member insert [sequence.reqmts]
+size-member replace [string.replace]
+size-member rehash [unord.req]

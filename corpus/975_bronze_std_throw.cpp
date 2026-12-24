@@ -8,6 +8,7 @@
 // std-trust: builtin
 #include <pork/annotations.hpp>
 #include <algorithm>
+#include <cstdint>
 #include <bitset>
 #include <map>
 #include <optional>
@@ -256,4 +257,44 @@ int caller(const std::vector<int>& v, std::size_t i) {
     return out;
   }
   return out;
+}
+
+// std::length_error from a size: an int that may be negative, or a size_t
+// that may pass max_size(), decides whether the call throws.
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on n, which PORK_DEPENDS does not allow (+2 more)
+// expect-violation
+void resize_by_int(int& out, int a, std::vector<int>& v, int n) {
+  PORK_DEPENDS(out, a);
+  v.resize(n);
+  out = a;
+}
+
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on n, which PORK_DEPENDS does not allow (+1 more)
+// expect-violation
+void vector_of_size(int& out, int a, std::size_t n) {
+  PORK_DEPENDS(out, a);
+  std::vector<int> v(n);
+  out = a + static_cast<int>(v.size());
+}
+
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on n, which PORK_DEPENDS does not allow (+2 more)
+// expect-violation
+void append_count(int& out, int a, std::string& s, std::size_t n) {
+  PORK_DEPENDS(out, a);
+  s.append(n, 'x');
+  out = a;
+}
+
+// A size known to fit: a constant, an unsigned of 32 bits, an existing size.
+// rules: BRZ-2
+// expect: bronze: assuming
+void resize_known(int& out, int a, std::vector<int>& v, std::uint32_t n, const std::string& s) {
+  PORK_DEPENDS(out, a);
+  v.resize(10);
+  v.reserve(n);
+  v.resize(s.size());
+  out = a;
 }

@@ -180,9 +180,14 @@ after `v.at(i)` depends on `v` and `i`, and an output not written yet may
 keep its entry value. A call on the list is an exit again when it runs code
 of the program that may throw: an element's copy, an `operator<` that
 `std::sort` or a `std::map` uses, a lambda passed to an algorithm. Calls in
-a `noexcept` function are no such exits. std::length_error from a size
-(`v.resize(n)`) and std::bad_alloc are taken as ending the program: the
-flow does not follow them.
+a `noexcept` function are no such exits. std::bad_alloc is taken as
+ending the program: the flow does not follow it. std::length_error from a
+size is followed unless the size is known to fit: `v.resize(n)`,
+`v.reserve(n)`, `std::vector<int> v(n)` and `s.append(n, c)` are exits that
+`n` decides when `n` is a parameter (an `int` may be negative, a
+`std::size_t` may be past `max_size()`) or arithmetic (`s.size() + 1`),
+and are not when `n` is a constant, a `std::uint32_t` or narrower, or
+`w.size()` of an existing container.
 
 ### When the flow is not computed
 
