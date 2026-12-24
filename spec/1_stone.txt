@@ -328,11 +328,17 @@ constructor of std::string, std::ifstream, std::ofstream or std::fstream
 or a range), or the text printed with std's `<<` to an output stream of
 char that STN-170 allows. Each of these copies or prints the text and
 keeps no pointer to it. The flow starts with argc >= 0; a comparison of
-argc with a nonnegative integer constant expression that is a branch (the
-condition of an if, a while or a for, an operand of `&&` or `||`, the
-condition of `?:`) refines that lower bound on each of its edges
-(`if (argc > 1)`, `if (argc < 2) return 2;`, `argc > 3 && ...`); at a
-join the smaller bound is kept. k is an integer constant below the bound,
+argc (also cast to an integer type at least as wide as int) with a
+nonnegative integer constant expression that is a branch (the condition
+of an if, a while or a for, an operand of `&&` or `||`, the condition of
+`?:`, under any number of `!`, which swap its edges) refines that lower
+bound on each of its edges (`if (argc > 1)`, `if (argc < 2) return 2;`,
+`argc > 3 && ...`; `argc != n` where the bound is n gives n + 1, so `if
+(argc == 0) return 1;` gives 1). A branch on the value of an `||` or `&&`
+takes, on each edge, the bounds of the paths on which the value can be
+what that edge needs (the left operand decides it on the path that skips
+the right one): `if (argc < 2 || std::string(argv[1]) == "x") return 1;
+std::cout << argv[1];`. At a join the smaller bound is kept. k is an integer constant below the bound,
 or a local int i of a for loop with a constant initializer, the condition
 `i < argc` (or `i != argc` when the initializer is at most the known bound)
 and the step `++i`: on the true edge i lies in [0, argc), and the step

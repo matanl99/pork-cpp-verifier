@@ -61,9 +61,9 @@ struct ArgumentUses : DynamicRecursiveASTVisitor {
   const ParmVarDecl* argv;
   ASTContext& ctx;
   std::set<const DeclRefExpr*>& allowed;
-  // A comparison of argc with a constant: the least argc on its true and
-  // its false edge, wherever it is a branch (if, while, &&, ||, ?:).
-  std::map<const Expr*, std::pair<Bound, Bound>> guards;
+  // A comparison of argc with a constant (argc first), wherever it is a
+  // branch (if, while, &&, ||, ?:); its edges refine the least argc.
+  std::map<const Expr*, std::pair<BinaryOperatorKind, Bound>> guards;
   std::map<const ForStmt*, const VarDecl*> loops;
   std::map<const ArraySubscriptExpr*, const DeclRefExpr*> reads;
   std::set<const DeclRefExpr*> indexUses;
@@ -85,21 +85,34 @@ struct ArgumentUses : DynamicRecursiveASTVisitor {
 
   bool VisitBinaryOperator(BinaryOperator* b) override {
     if (!b->isComparisonOp()) return true;
-    const auto* d = reference(b->getLHS(), argc);
+    const auto* d = count(b->getLHS());
     auto n = number(d ? b->getRHS() : b->getLHS(), ctx);
     auto op = b->getOpcode();
     if (!d) {
-      d = reference(b->getRHS(), argc);
+      d = count(b->getRHS());
       op = BinaryOperator::reverseComparisonOp(op);
     }
     if (!n || !d) return true;
-    auto& [yes, no] = guards[b];
-    if (op == BO_GE || op == BO_EQ) yes = *n;
-    if (op == BO_GT) yes = *n + 1;
-    if (op == BO_LT || op == BO_NE) no = *n;
-    if (op == BO_LE) no = *n + 1;
+    guards[b] = {op, *n};
     allowed.insert(d);
     return true;
+  }
+
+  // argc, also through a cast to an integer type at least as wide as int:
+  // argc >= 0, so the value is kept (`static_cast<unsigned>(argc) > 2u`).
+  const DeclRefExpr* count(const Expr* e) const {
+    for (;;) {
+      e = e->IgnoreParenImpCasts();
+      const auto* c = dyn_cast<ExplicitCastExpr>(e);
+      if (c == nullptr) break;
+      QualType to = c->getType();
+      if (!to->isIntegerType() || to->isBooleanType() || to->isEnumeralType() ||
+          ctx.getIntWidth(to) < ctx.getIntWidth(ctx.IntTy) ||
+          (c->getCastKind() != CK_IntegralCast && c->getCastKind() != CK_NoOp))
+        return nullptr;
+      e = c->getSubExpr();
+    }
+    return reference(e, argc);
   }
 
   bool VisitForStmt(ForStmt* f) override {
@@ -148,22 +161,77 @@ bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& o
   auto graph = CFG::buildCFG(&fd, const_cast<CompoundStmt*>(&body), &uses.ctx, options);
   if (!graph) return false;
   std::map<const CFGBlock*, Bounds> entry;
+  // The state on each edge, for a block that branches on the value of an
+  // || or && whose operands were evaluated in blocks before it.
+  std::map<std::pair<const CFGBlock*, const CFGBlock*>, Bounds> edges;
+  // The value of `c` (an || or &&) on the edge from `p`: known when p ends
+  // with the short-circuit test of c or of an operand on its left with the
+  // same operator (true for ||, false for &&), and the edge is the one that
+  // skips the rest.
+  auto shortCircuit = [](const CFGBlock& p, const CFGBlock& to, const BinaryOperator& c) -> std::optional<bool> {
+    const auto* t = dyn_cast_or_null<BinaryOperator>(p.getTerminatorStmt());
+    if (t == nullptr || t->getOpcode() != c.getOpcode() || p.succ_size() != 2) return std::nullopt;
+    for (const Expr* x = &c;;) {
+      if (x == t) break;
+      const auto* b = dyn_cast<BinaryOperator>(x->IgnoreParens());
+      if (b == nullptr || b->getOpcode() != c.getOpcode()) return std::nullopt;
+      x = b->getLHS()->IgnoreParens();
+    }
+    bool orOp = c.getOpcode() == BO_LOr;
+    const CFGBlock* skip = *(orOp ? p.succ_begin() : p.succ_begin() + 1);
+    if (skip != &to) return std::nullopt;
+    return orOp;
+  };
   std::vector<const CFGBlock*> todo{&graph->getEntry()};
   entry.emplace(todo.front(), Bounds{});
   while (!todo.empty()) {
     const auto* block = todo.back();
     todo.pop_back();
     const auto* test = block->getTerminatorStmt();
+    // A branch on an || or && computed before: each arm gets the states of
+    // the edges on which the value may be what the arm needs.
+    std::optional<Bounds> armState[2];
+    const auto* logical = block->succ_size() == 2 && block->getLastCondition() != nullptr
+                              ? dyn_cast<BinaryOperator>(block->getLastCondition()->IgnoreParenImpCasts())
+                              : nullptr;
+    if (logical != nullptr && !logical->isLogicalOp()) logical = nullptr;
+    if (logical != nullptr)
+      for (const auto& pred : block->preds()) {
+        const CFGBlock* p = pred.getReachableBlock();
+        auto e = p != nullptr ? edges.find({p, block}) : edges.end();
+        if (e == edges.end()) continue;
+        std::optional<bool> value = shortCircuit(*p, *block, *logical);
+        for (int k = 0; k < 2; ++k)
+          if (!value || *value == (k == 0)) {
+            if (!armState[k]) armState[k] = e->second;
+            else armState[k]->merge(e->second);
+          }
+      }
     unsigned arm = 0;
     for (const auto& successor : block->succs()) {
       bool yes = arm++ == 0;
       const auto* next = successor.getReachableBlock();
       if (!next) continue;
-      Bounds state = entry.at(block);
+      if (logical != nullptr && !armState[yes ? 0 : 1]) continue;  // no path gives that value
+      Bounds state = logical != nullptr ? *armState[yes ? 0 : 1] : entry.at(block);
       if (const Expr* c = block->succ_size() == 2 ? block->getLastCondition() : nullptr) {
-        c = c->IgnoreParenImpCasts();
-        if (auto g = uses.guards.find(c); g != uses.guards.end())
-          state.least = std::max(state.least, yes ? g->second.first : g->second.second);
+        // `!` swaps the edges.
+        bool holds = yes;
+        for (c = c->IgnoreParenImpCasts();;) {
+          const auto* u = dyn_cast<UnaryOperator>(c);
+          if (u == nullptr || u->getOpcode() != UO_LNot) break;
+          holds = !holds;
+          c = u->getSubExpr()->IgnoreParenImpCasts();
+        }
+        if (auto g = uses.guards.find(c); g != uses.guards.end()) {
+          auto [op, n] = g->second;
+          if (!holds) op = BinaryOperator::negateComparisonOp(op);
+          // argc op n holds on this edge.
+          if (op == BO_GE || op == BO_EQ) state.least = std::max(state.least, n);
+          if (op == BO_GT) state.least = std::max(state.least, n + 1);
+          // argc != n with argc >= n known: argc >= n + 1.
+          if (op == BO_NE && state.least == n) state.least = n + 1;
+        }
       }
       if (const auto* f = dyn_cast_or_null<ForStmt>(test); f && uses.loops.contains(f)) {
         auto* v = uses.loops.at(f);
@@ -173,8 +241,13 @@ bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& o
             *number(v->getInit(), uses.ctx) > state.least) return false;
         if (yes) state.indices.insert(v);
       }
+      // Queue next again when its entry or this edge changed: a branch on
+      // an || or && reads the edges one by one.
+      auto [e, freshEdge] = edges.try_emplace({block, next}, state);
+      bool edgeChanged = freshEdge || e->second.merge(state);
       auto [it, fresh] = entry.try_emplace(next, state);
-      if (fresh || it->second.merge(state)) todo.push_back(next);
+      bool entryChanged = fresh || it->second.merge(state);
+      if (entryChanged || edgeChanged) todo.push_back(next);
     }
   }
   for (const auto& [block, state] : entry)
