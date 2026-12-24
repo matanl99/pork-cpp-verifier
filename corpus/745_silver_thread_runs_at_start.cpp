@@ -53,6 +53,7 @@ void watch(std::stop_token stop, int& level) {
 // rules: SLV-159
 // expect: stone: not silver: assertion 'level == 0'
 int stored_stale() {
+  // expect-warning: the initialisation of 'level' has no effect
   int level = 0;
   std::jthread t(store, std::ref(level));
   t.join();
@@ -63,6 +64,7 @@ int stored_stale() {
 // rules: SLV-159
 // expect: silver: assuming std::jthread::join
 int stored_written() {
+  // expect-warning: the initialisation of 'level' has no effect
   int level = 0;
   std::jthread t(store, std::ref(level));
   t.join();
@@ -73,6 +75,7 @@ int stored_written() {
 // rules: SLV-159
 // expect: silver: assuming std::jthread::join, std::jthread::joinable
 int joined_when_joinable() {
+  // expect-warning: the initialisation of 'level' has no effect
   int level = 0;
   std::jthread t(store, std::ref(level));
   if (t.joinable()) t.join();
@@ -84,6 +87,7 @@ int joined_when_joinable() {
 // rules: SLV-159
 // expect: silver: assuming type std::jthread
 int joined_by_scope() {
+  // expect-warning: the initialisation of 'level' has no effect
   int level = 0;
   {
     std::jthread t(store, std::ref(level));
@@ -95,6 +99,7 @@ int joined_by_scope() {
 // rules: SLV-159
 // expect: stone: not silver: std::jthread::join throws std::system_error: the thread is not joinable
 int joined_twice() {
+  // expect-warning: the initialisation of 'level' has no effect
   int level = 0;
   std::jthread t(store, std::ref(level));
   t.join();

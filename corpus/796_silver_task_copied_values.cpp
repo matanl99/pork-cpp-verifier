@@ -67,6 +67,7 @@ long count_items(Holder h) { return static_cast<long>(h.items.size()); }
 int copied_at_start() {
   Step s{17, 2};
   auto task = std::async(std::launch::deferred, apply_step, s);
+  // expect-warning: the assignment to 's.delta' has no effect
   s.delta = 9;
   int r = task.get();
   assert(r == 34);
@@ -78,6 +79,7 @@ int copied_at_start() {
 int later_change_not_seen() {
   Step s{17, 2};
   auto task = std::async(std::launch::deferred, apply_step, s);
+  // expect-warning: the assignment to 's.delta' has no effect
   s.delta = 9;
   int r = task.get();
   assert(r == 18);
@@ -102,6 +104,7 @@ int two_indexes() {
   int row = 1;
   int col = 2;
   auto task = std::async(cell_at, b, row, col);
+  // expect-warning: the assignment to 'b.cells[*][*]' has no effect
   b.cells[1][2] = 0;
   row = 0;
   int r = task.get();
@@ -114,6 +117,7 @@ int two_indexes() {
 int step_too_long() {
   Step s{5, 2000};
   auto task = std::async(std::launch::deferred, apply_step, s);
+  // expect-warning: the assignment to 's.times' has no effect
   s.times = 1;
   return task.get();
 }
@@ -130,6 +134,7 @@ int index_out_of_board() {
 // expect: silver: assuming std::jthread
 int copy_and_output() {
   Step s{3, 4};
+  // expect-warning: the initialisation of 'out' has no effect
   int out = 0;
   {
     std::jthread worker(store_step, s, std::ref(out));

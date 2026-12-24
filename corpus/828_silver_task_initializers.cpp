@@ -28,6 +28,7 @@ int task_braces() {
 // rules: STN-206, SLV-159
 // expect: silver: assuming std::jthread::join
 int thread_init() {
+  // expect-warning: the initialisation of 'x' has no effect
   int x = 0;
   auto t = std::jthread(worker, std::ref(x));
   t.join();

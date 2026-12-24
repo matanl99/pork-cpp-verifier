@@ -95,6 +95,7 @@ int share_none() {
 // rules: SLV-159
 // expect: stone: not silver: precondition of 'share'
 int share_never_fetched() {
+  // expect-warning: the initialisation of 'task' has no effect
   auto task = std::async(std::launch::deferred, share, 0);
   return 1;
 }

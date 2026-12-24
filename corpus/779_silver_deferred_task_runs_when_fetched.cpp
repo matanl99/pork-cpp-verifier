@@ -159,7 +159,6 @@ int lambda_fetched_written() {
 int lambda_dropped_unchanged() {
   int flag = 0;
   {
-    // expect-warning: the initialisation of 'later' has no effect
     auto later = std::async(std::launch::deferred, [&flag] { flag = 3; });
   }
   assert(flag == 0);
@@ -171,7 +170,6 @@ int lambda_dropped_unchanged() {
 int lambda_dropped_written() {
   int flag = 0;
   {
-    // expect-warning: the initialisation of 'later' has no effect
     auto later = std::async(std::launch::deferred, [&flag] { flag = 3; });
   }
   assert(flag == 3);
