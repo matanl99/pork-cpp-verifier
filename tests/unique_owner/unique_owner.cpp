@@ -32,8 +32,7 @@ class UniqueInt {
   // expect: silver
   int value() const {
     PORK_PRE(has_value());
-    const int v = *p_;
-    return v;
+    return *p_;
   }
   // expect: silver
   void reset() {
@@ -53,8 +52,7 @@ class UniqueInt {
   int value_or(int fallback) const {
     PORK_POST(int r, has_value() ? r == value() : r == fallback);
     if (p_ == nullptr) return fallback;
-    const int v = *p_;
-    return v;
+    return *p_;
   }
 
  private:
