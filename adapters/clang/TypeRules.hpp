@@ -746,7 +746,10 @@ class TypeRules {
     for (const CXXBaseSpecifier& b : rd->bases())
       if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl(); base != nullptr) {
         if (auto why = whyNotInterface(*base); !why.empty()) return name + " is no interface: its base " + why;
-        if (!base->isPolymorphic()) return name + " is no interface: its base " + recordName(*base) + " is no interface (STN-51)";
+        if (!base->isPolymorphic())
+          return name + " is no interface: its base " + recordName(*base) +
+                 (base->fields().empty() ? " has no virtual function (STN-51)"
+                                         : " has field '" + base->fields().begin()->getNameAsString() + "' (STN-51)");
       }
     return {};
   }

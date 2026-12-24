@@ -140,6 +140,22 @@ class NotPortsByBase {
   std::array<std::reference_wrapper<IDerived>, 2> s_;
 };
 
+// A base that is not polymorphic is no interface, with or without fields.
+struct Marker {};
+struct IMarked : Marker {
+  virtual ~IMarked() = default;
+  virtual void poke() = 0;
+};
+class NotPortByMarker {
+ public:
+  // rules: STN-51
+  // expect: not-stone: (no port reference: IMarked is no interface: its base Marker has no virtual function (STN-51))
+  explicit NotPortByMarker(IMarked& p) : p_(p) {}
+
+ private:
+  IMarked& p_;
+};
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 struct Count : IPort {
