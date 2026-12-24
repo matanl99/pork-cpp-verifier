@@ -693,6 +693,8 @@ bool Translator::discarded(const Expr& e) {
 std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop(const CallExpr& c, bool indexOnly) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
+  const std::string name = fd->getQualifiedNameAsString();
+  if (name == "std::unique_copy" || name == "std::remove_copy_if") return filteredCopy(c, name, indexOnly);
   std::string n = "std::copy";
   const Expr* whole = nullptr;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {

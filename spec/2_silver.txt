@@ -1580,6 +1580,16 @@ prefixes. For includes, check that each range is sorted in nondecreasing
 order and match each occurrence in the second range to a distinct equal
 element in the first. A custom comparator is not translated.
 
+For std::unique_copy without predicate and std::remove_copy_if over
+std::vector with equal non-bool integer element types, check the input
+range and the destination position. Copy the first of each group of
+consecutive equal elements or each element for which the predicate is
+false, respectively. Supported predicates are inline captureless lambdas
+taking the element by value and returning bool. Check space at each write
+and return the position following the last write. For a direct
+std::back_inserter(v) with discarded result, append to v and apply its
+model limit as for push_back. Stone checks disjointness (STN-77).
+
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
 std::span<const T> variable shall be translated as on a span parameter, with
