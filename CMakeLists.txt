@@ -307,6 +307,8 @@ add_test(NAME corpus_silver
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
+add_test(NAME library_origin COMMAND Python3::Interpreter -I
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_library_origin.py)
 add_test(NAME shield_cli COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield.py $<TARGET_FILE:pork>)
 set_tests_properties(shield_cli PROPERTIES LABELS silver)
 if(PORK_OPENCL)
