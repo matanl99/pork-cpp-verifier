@@ -173,10 +173,10 @@ int cast_to_int(double x) { return static_cast<int>(x); }
 // expect: not-stone: implicit conversion
 int generic_lambda(int x) { return [](auto n) -> short { return n; }(x); }
 
-// The condition of if constexpr chooses the branch: a conversion in it that
-// changes a value chooses another one.
+// What is chosen at compile time is not part of the rule: the condition of
+// if constexpr is not run, only the branch it keeps.
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int folded_compare() {
   if constexpr (-1 < 3u)
     return 7;
@@ -185,7 +185,7 @@ int folded_compare() {
 }
 
 // rules: STN-19
-// expect: compare_with<-1>: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: compare_with<-1>: stone
 // expect: compare_with<2>: stone
 template <int N> int compare_with() {
   if constexpr (N < 3u)
@@ -194,7 +194,7 @@ template <int N> int compare_with() {
     return 9;
 }
 // rules: STN-19
-// expect: not-stone: calls non-stone 'compare_with<-1>'
+// expect: stone
 int negative_instance() { return compare_with<-1>(); }
 // rules: STN-19
 // expect: stone
@@ -290,6 +290,53 @@ int bitfield_cast(unsigned u) {
   return static_cast<int>(b.x) + b.s;
 }
 
+// A cast to the field's type says nothing about its width; a mask does.
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_same_type_cast(unsigned u) {
+  Bits b{};
+  b.x = static_cast<unsigned>(u);
+  return b.x;
+}
+// rules: STN-19
+// expect: stone
+int bitfield_masked(int i) {
+  Bits b{};
+  b.x = static_cast<unsigned>(i) & 7u;
+  return static_cast<int>(b.x) + b.s;
+}
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_through_conditional(bool c, unsigned u) {
+  Bits b{};
+  Bits d{};
+  (c ? b.x : d.x) = u;
+  return b.x + d.x;
+}
+struct Counted {
+  int k;
+};
+struct CountedBits : Counted {
+  unsigned x : 3;
+};
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_after_base(unsigned u) {
+  CountedBits d{{1}, u};
+  return d.x;
+}
+enum class Five { a, b, c, d, e };
+struct FiveBits {
+  Five f : 2;
+};
+// rules: STN-19
+// expect: not-stone: to the 2-bit field 'f'
+Five bitfield_scoped_enum(Five v) {
+  FiveBits b{Five::a};
+  b.f = v;
+  return b.f;
+}
+
 // A default member initializer runs in the constructor the compiler
 // writes, whichever way the object is made.
 struct Defaulted {
@@ -311,25 +358,25 @@ unsigned nested_constructor() {
   return w.inner.u;
 }
 
-// Compile-time values in types, template arguments and constants that the
-// function reads choose what it computes.
+// Compile-time values in types, template arguments, constraints and
+// constants outside the function are not part of the rule.
 // rules: STN-19
 // expect: pick<9>: stone
 template <int N> int pick() { return N; }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int template_argument() { return pick<(-1 < 3u) ? 7 : 9>(); }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int array_bound() {
   int a[(-1 < 3u) ? 2 : 3] = {};
   return static_cast<int>(sizeof(a));
 }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int sizeof_type() { return static_cast<int>(sizeof(char[(-1 < 3u) ? 2 : 3])); }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int local_enum() {
   enum { K = (-1 < 3u) ? 7 : 9 };
   return K;
@@ -345,13 +392,13 @@ int constrained() {
 template <int N> int constrained() { return 9; }
 // A constraint is written with the parameter, as a body is with a variable.
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int constraint_choice() { return constrained<-1>(); }
 
 constexpr Byte kWrapped = 300;
 constexpr Byte kFits = 200;
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'const Byte'
+// expect: stone
 int wrapped_constant() { return kWrapped; }
 // rules: STN-19
 // expect: stone
@@ -361,7 +408,7 @@ int fitting_constant() { return kFits; }
 // expect: not-stone: implicit conversion from 'int' to 'unsigned int'
 consteval unsigned lossy_at_compile_time(int n) { return n; }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 unsigned consteval_call() { return lossy_at_compile_time(-1); }
 
 // A bit-field stored with parentheses or by a constructor of its own.
@@ -381,17 +428,18 @@ struct Narrowed {
 // expect: not-stone: calls non-stone 'Narrowed::Narrowed'
 unsigned bitfield_by_constructor(unsigned u) { return Narrowed(u).x; }
 
-// A consteval member function runs at compile time for its caller.
+// A consteval function is checked as a function; its call is evaluated at
+// compile time and is not part of the caller's rule.
 struct Folded {
   // rules: STN-19
   // expect: not-stone: implicit conversion from 'int' to 'unsigned int'
   consteval unsigned value() const { return -1; }
 };
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 unsigned consteval_member() { return Folded{}.value(); }
 
-// A constraint that rules a template out chooses the plain overload.
+// A constraint that rules a template out is a choice at compile time.
 template <class T>
 int overloaded(T)
   requires(-1 < 3u)
@@ -402,5 +450,5 @@ int overloaded(T)
 // expect: stone
 int overloaded(long) { return 2; }
 // rules: STN-19
-// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: stone
 int plain_overload_chosen(int n) { return overloaded(n); }

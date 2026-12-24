@@ -1243,25 +1243,21 @@ assignment and conversion of a compound assignment result back to its
 destination type. Pointer and member pointer conversions to bool shall
 also require an explicit cast. Contextual tests in if, while, do, for,
 ?:, !, && and || remain allowed: only the test's own conversion to bool,
-not the conversions inside it. In `if constexpr` the condition is checked
-too, since a conversion that changes a value there chooses another branch
-(`-1 < 3u`); the discarded branch is not run and not checked. A value
-stored into a bit-field (assignment, compound assignment, increment,
-initialization with braces or parentheses, a member initializer of any
-constructor) shall fit the field's width, unless the stored value is an
-explicit cast. The rule also covers what runs or is chosen for the
-function at compile time: the default member initializers that a
-constructor the compiler writes (implicit or `= default`) runs, also of
-members; expressions in a type or template argument written in the
-function (an array bound, `sizeof(T[...])`, a local alias or enumeration);
-the initializer of a constant variable or enumerator outside the function
-that it reads (also a static member or variable template instance); the
-body of a consteval function or member function it calls; and the
-constraints and default template arguments of the function templates of a
-name it calls, also when a function that is no template is chosen. Those of
-a template are written with its parameters and checked as written, as a
-body is with a variable: `requires (N < 3u)` with `int N` is a conversion
-of an int. Declarations in system headers do not count
+not the conversions inside it. A value stored into a bit-field
+(assignment, compound assignment, increment, through `?:`, a comma or a
+structured binding, initialization with braces or parentheses, also after
+the bases of an aggregate, a member initializer of any constructor) shall
+fit the field's width: a constant that fits, a value masked to the width
+(`u & 7u`), or a value whose type fits. An explicit cast does not say that
+a value fits a field (`static_cast<unsigned>(u)` into 3 bits). The default
+member initializers that a constructor the compiler writes (implicit or
+`= default`) runs are part of the function that makes the object, also of
+members and bases. The rule covers what runs: choices made at compile time
+are not part of it (the condition of `if constexpr`, of which only the kept
+branch is checked; template arguments, array bounds and other expressions
+in types; constraints; initializers of variables and enumerators outside
+the function; the call of a consteval function, whose own body is checked
+as a function). Declarations in system headers do not count
 (`std::string::npos`). An explicit
 numeric cast expresses the
 conversion even when Clang represents it with an implicit inner cast.
