@@ -275,3 +275,48 @@ int taken_wrong(int x, int y) {
   a = std::move(b);
   return a.value();
 }
+
+// A factory: the returned prvalue `Made(v)` is the result object, not a
+// temporary (guaranteed copy elision).
+class Made {
+ public:
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Made(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Made() { delete p_; }
+  Made(const Made&) = delete;
+  Made& operator=(const Made&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming std::exchange
+  Made(Made&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  // rules: SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  int value() const {
+    PORK_PRE(p_ != nullptr);
+    return *p_;
+  }
+  // rules: SLV-77
+  // expect: silver: assuming operator delete, operator new
+  static Made make(int v) { return Made(v); }
+
+ private:
+  int* p_;
+};
+
+// rules: SLV-77
+// expect: silver: assuming operator delete, operator new
+int made(int x) {
+  PORK_POST(int r, r == x);
+  Made m = Made::make(x);
+  return m.value();
+}
+
+// rules: SLV-77
+// expect: stone: not silver: postcondition of 'made_wrong'
+int made_wrong(int x) {
+  PORK_POST(int r, r == 0);
+  Made m = Made::make(x);
+  return m.value();
+}

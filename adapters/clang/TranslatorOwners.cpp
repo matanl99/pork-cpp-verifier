@@ -110,6 +110,11 @@ const Expr* Translator::elidedTemporary(const Expr* init, QualType target) {
   if (init == nullptr || target->isReferenceType()) return nullptr;
   const Expr* e = init;
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+  // `T(v)` with one argument is a functional cast around the construction;
+  // as a prvalue that initializes the object it is the object too.
+  if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e);
+      f && f->getCastKind() == CK_ConstructorConversion && ctx_.hasSameUnqualifiedType(f->getType(), target))
+    e = f->getSubExpr();
   const auto* b = dyn_cast<CXXBindTemporaryExpr>(e);
   if (b == nullptr || !ctx_.hasSameUnqualifiedType(b->getType(), target)) return nullptr;
   return b->getSubExpr();
