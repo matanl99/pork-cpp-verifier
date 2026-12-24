@@ -26,10 +26,33 @@ inline bool scalarAssignment(const clang::CXXMethodDecl& m, OwningFields& owners
          !owning_detail::moveAssignProblem(m, *f, uses);
 }
 
+// A single record payload can travel by value when the field proof
+// established ownership and copying the payload runs no user code.
+inline const clang::FieldDecl* translatedRecordOwner(const clang::CXXRecordDecl* rd, OwningFields& owners) {
+  using namespace clang;
+  if (!rd || !rd->hasDefinition()) return nullptr;
+  rd = rd->getDefinition();
+  if (rd->getNumBases() || rd->isPolymorphic() ||
+      std::distance(rd->field_begin(), rd->field_end()) != 1) return nullptr;
+  const auto* f = *rd->field_begin();
+  if (!f->getType()->isPointerType()) return nullptr;
+  const auto t = f->getType()->getPointeeType();
+  const auto* value = t->getAsCXXRecordDecl();
+  if (!value || !value->hasDefinition() || t.isVolatileQualified() ||
+      !value->getDefinition()->isAggregate() || !t.isTriviallyCopyableType(rd->getASTContext()) ||
+      !owners.owning(f)) return nullptr;
+  return f;
+}
+
 inline bool translatedAssignment(const clang::CXXMethodDecl& m, OwningFields& owners) {
   if (!m.isMoveAssignmentOperator()) return false;
   for (const auto* f : m.getParent()->fields())
     if (arrayLength(*f)) return true;
+  if (const auto* f = translatedRecordOwner(m.getParent(), owners)) {
+    OwningUses uses;
+    return m.isUserProvided() && m.getNumParams() == 1 &&
+           !owning_detail::moveAssignProblem(m, *f, uses);
+  }
   return scalarAssignment(m, owners);
 }
 

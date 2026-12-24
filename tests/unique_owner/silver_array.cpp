@@ -104,3 +104,29 @@ int assigned() {
   return b.at(1);
 }
 int assignedEnd() { Array a(1); Array b(2); b = std::move(a); return b.at(1); }
+
+struct SwapMove {
+private:
+  int* p;
+  std::size_t n;
+public:
+  explicit SwapMove(std::size_t k) : p(new int[k]{}), n(k) {}
+  SwapMove(const SwapMove&) = delete;
+  SwapMove& operator=(const SwapMove&) = delete;
+  ~SwapMove() { delete[] p; }
+  SwapMove& operator=(SwapMove&& o) noexcept {
+    std::swap(n, o.n);
+    std::swap(p, o.p);
+    return *this;
+  }
+  int& at(std::size_t i) { PORK_PRE(i < n); return p[i]; }
+};
+int oldTarget() {
+  PORK_POST(int r, r == 11);
+  SwapMove a(1);
+  SwapMove b(2);
+  b.at(1) = 11;
+  b = std::move(a);
+  return a.at(1);
+}
+int shortTarget() { SwapMove a(1); SwapMove b(2); b = std::move(a); return b.at(1); }

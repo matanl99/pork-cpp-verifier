@@ -1102,22 +1102,34 @@ SLV-75  Owning pointer fields
 For an STN-106 array field the model uses bounded storage with presence
 and size, as for an array held by unique_ptr. The length field agrees
 with the allocation count. The check requires presence and an index
-strictly below the length. The scalar form follows.
-For scalar fields, translation requires the original constructor,
-destructor and move protocols. The destructor must delete the field
-once as an unconditional statement. The method proof in STN-106 can
-admit additional ownership changes, including conditional destruction,
-replacement, swap and release. Silver declines these methods and calls
-that require their translation. A supported field `T* f` is translated like a
+strictly below the length. Field initializers and body assignments run
+in source execution order. A successful new T[n]{} records the count
+and zero-initializes the elements. A temporary allocation is evaluated
+at its declaration and transferred as a complete value. Clearing the
+owner resets presence and size. Swapping the pointer fields exchanges
+the modeled storage, presence and allocation count. The explicit length
+fields are exchanged by their own statements. Conditional deletion and
+early returns follow the source control flow. SLV-128 applies to the
+array bounds.
+
+Each concrete owner specialization requires its own STN-106 proof.
+Silver supports a single owned arithmetic value with a direct destructor
+and trivially copyable aggregate payloads that carry no loans. These
+owners can replace their payload through a proved fresh temporary.
+A reader that copies the payload returns a value independent of later
+writes to the owner. An unrestricted pointer release has no translation.
+Other scalar owners still require the original constructor, destructor
+and move protocols.
+
+A supported field `T* f` is translated like a
 `std::unique_ptr<T>`, as `{_Bool has; T v;}`: `new T(...)` and `new T{...}`
 as a non-empty value constructed from the initializer (the allocation is
 assumed to succeed: operator new is trusted), a null pointer constant as an
 empty value, `delete f` as making it empty, a test of f or a comparison of f
 with a null pointer constant as a test of has, and `*f` and `f->m` with a
-check that it is not empty. An owning field to an array, to a polymorphic
-type or to a type whose destruction runs a user-provided destructor, and a
-class with user-provided copy or move functions (SLV-40), shall not be
-translated yet.
+check that it is not empty. Polymorphic payloads remain unsupported. SLV-77 governs
+destruction of non-trivial payloads. SLV-40 and SLV-76 govern implicit
+copies and user-provided moves.
 
 SLV-76  User-provided move constructors
 A class with a user-provided move constructor shall be translated; the move constructor shall be translated
@@ -1131,7 +1143,15 @@ assignment of one, std types over such a class), and at a return of a
 local of such a type (whether the move runs is up to the compiler), the
 translation shall be refused.
 
-For STN-106 move assignment of a single owned arithmetic value, compare
+For array moves, preserve the order of the pointer and length exchanges.
+A direct transfer clears the hidden size of the source as well as its
+presence. A swap-based move exchanges complete payloads. A self guard
+may use equality for an early return or inequality around the transfer.
+Where the array proof provides separate peer and self transitions,
+the entry harness checks both cases.
+
+For STN-106 move assignment of a single owned arithmetic or supported
+aggregate value, compare
 the actual source and destination addresses. On distinct objects release
 the old target once, replace it with the source and clear the source.
 Self-assignment preserves the object. This requires a direct delete,

@@ -63,3 +63,29 @@ int wrongValue() {
   a.reset(3);
   return a.read();
 }
+
+struct Point { int x, y; };
+template class Box<Point>;
+
+int copied() {
+  PORK_POST(int r, r == 1);
+  Box<Point> a(Point{1, 2});
+  const Point old = a.read();
+  a.set(Point{3, 4});
+  a.reset(Point{5, 6});
+  return old.x;
+}
+int newPoint() {
+  PORK_POST(int r, r == 6);
+  Box<Point> a(Point{1, 2});
+  a.reset(Point{5, 6});
+  Box<Point> b;
+  b = std::move(a);
+  return b.read().y;
+}
+int wrongPoint() {
+  PORK_POST(int r, r == 1);
+  Box<Point> a(Point{1, 2});
+  a.set(Point{3, 4});
+  return a.read().x;
+}

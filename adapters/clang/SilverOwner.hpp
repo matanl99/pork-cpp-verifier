@@ -2,8 +2,8 @@
 #include "OwningField.hpp"
 
 namespace pork {
-// Silver translates only the original allocation, destruction and move
-// protocols. This compatibility check has no bearing on the Stone verdict.
+// Compatibility check for the original scalar protocols. The translator
+// handles proved array and single-value specializations separately.
 inline std::optional<std::string> silverOwnerProblem(const clang::FieldDecl& f) {
   using namespace clang;
   using namespace owning_detail;

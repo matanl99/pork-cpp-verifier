@@ -36,11 +36,16 @@ library receipts or analyzing a Shield delivery.
 ### Array owners
 
 Stone checks the method bodies of an array owner under STN-106.
-Silver translates a narrower set of classes with direct construction,
-destruction, indexed access and optional moves. Adding a method such
-as `resize` can therefore leave the whole class and callers that depend
-on its methods at Stone. The report explains when the array method
-proof has no Silver translation.
+Silver follows the order of the field initializers and body statements.
+It can check conditional destruction, clearing, replacement through a
+temporary allocation, swaps and moves with early returns. The model
+stores the elements, allocation count and presence together. The public
+length of the array remains a separate field.
+
+A standalone `resize(n)` can reach the model limit when `n` is unrestricted.
+A caller that requests a specific size within the bound can still be
+proved. After shrinking from two elements to one, index zero remains in
+range and index one fails the check.
 
 An array owner pairs a pointer with an element count. A successful
 `resize` that installs a fresh allocation lets callers use the new
@@ -86,8 +91,12 @@ could retain a reference to the source.
 
 The usual owner rules still apply. Stone also excludes static data
 members and default arguments in owner specializations because their
-initializers and expressions can be instantiated later. Silver retains
-its existing restriction on template owners.
+initializers and expressions can be instantiated later. Silver can translate
+a proved single-field specialization over an arithmetic type or a
+trivially copyable value aggregate such as `Point`. A standalone reader
+can use `PORK_PRE(p != nullptr)` to specify its domain. Without that
+precondition Silver also checks the empty input, even if a particular
+caller always provides a value.
 
 ### Replacing a value
 

@@ -458,13 +458,6 @@ method bodies against the array invariant below. Allocation uses ordinary
 new T[n]{}. An accessor returns data[i] through this, optionally preceded
 by PORK_PRE(i < n). Index bounds are a Silver obligation (SLV-75).
 
-Silver translates only the subset with direct initialization of both fields
-from the same parameter, a destructor that performs delete[] on the
-original field and indexed accessors. Optional moves exchange the source
-pointer with nullptr and its length with zero. Move assignment guards
-against self assignment and deletes the old array before those exchanges.
-Other proved array classes have no Silver translation.
-
 At every ordinary method boundary either the pointer is null and the
 length is zero, or it exclusively owns one live array of exactly that
 length. A zero-length allocation may have a non-null pointer. Only a

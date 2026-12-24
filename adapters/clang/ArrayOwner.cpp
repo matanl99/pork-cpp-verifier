@@ -192,8 +192,8 @@ static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted, std
   if (!size) return nullptr;
   const auto proof = proveArrayMethods(f, *size);
   if (!proof.failure.empty()) return nullptr;
-  // Only after the proof succeeds, select the existing caller model
-  // for arrays whose methods Silver can translate.
+  // Preserve the established caller summaries for the original forms.
+  // Silver selects its translation independently after the field proof.
   if (fixedArray(f, size, accepted)) return size;
   if (accepted) accepted->sanctioned.insert(proof.operations.begin(), proof.operations.end());
   if (proofOut) *proofOut = callerProof(f, *size, proof);
