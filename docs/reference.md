@@ -5,7 +5,8 @@ order of work when writing new code, see the [quick start](quick_start.md).
 For the rules themselves, see the specifications:
 [Stone](../spec/1_stone.txt), [Silver](../spec/2_silver.txt) and
 [Bronze](../spec/3_bronze.txt); for the experimental levels,
-[Gold](../examples/gold/README.md) and [Shield](shield.md). `pork --help`
+[Gold](../examples/gold/README.md), [Diamond](diamond.md) and
+[Shield](shield.md). `pork --help`
 lists every option.
 
 ## Output
@@ -13,12 +14,14 @@ lists every option.
 Pork writes one line per function on stdout, sorted by file and line:
 
 ```
+file:line:col: name: diamond[: assuming a, b]
 file:line:col: name: gold[: assuming a, b]
 file:line:col: name: silver: not gold: <reason>
 file:line:col: name: silver[: assuming a, b]
 file:line:col: name: bronze[: assuming a, b]
 file:line:col: name: stone[: assuming a, b]
 file:line:col: name: stone: not silver (<kind>): <finding> at file:line
+file:line:col: name: stone: not silver (error): PORK_EQUIVALENT: <difference>
 file:line:col: name: stone: not bronze: <output> depends on <input>, which PORK_DEPENDS does not allow
 file:line:col: name: trusted
 file:line:col: name: not-stone: <reason> [HLP-…]
@@ -36,10 +39,13 @@ A reason may end with a help entry such as `[HLP-SPAN-1]`.
 `pork --explain=HLP-SPAN-1` prints it (see the [help entries](help/README.md)).
 `--hints=no` leaves them out.
 
-Gold lines appear only with `--gold`; see [Gold](#gold-experimental). The
-last line on stdout counts the functions per highest level
+Gold lines appear only with `--gold`; see [Gold](#gold-experimental).
+Diamond lines appear only with `--diamond`; see
+[Diamond](#diamond-experimental). The last line on stdout counts the
+functions per highest level
 (`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`; with
-`--gold` also `0 gold` or more).
+`--gold` also `0 gold` or more, with `--diamond` also `0 diamond` or
+more).
 `--summary=no` leaves it out, and `--summary=units` also lists the classes
 and files whose functions all reached Stone. `--reasons-out=<file>` writes
 every reason per function as JSON ([reasons.md](reasons.md)), and
@@ -161,6 +167,27 @@ void bump(int& x) {
   function could otherwise return makes the function Gold. One that holds
   for every result (`r == r`, `r >= 0 || r <= 100`) leaves it at Silver; see
   [Gold](#gold-experimental).
+
+### `PORK_EQUIVALENT`: a replacement of a reference
+
+```cpp
+int clamp_byte(int x) { return x < 0 ? 0 : x > 255 ? 255 : x; }
+
+PORK_EQUIVALENT(clamp_byte)
+int clamp_byte_fast(int x) { /* without branches */ }
+```
+
+- Before a declaration or definition, it names a reference function with
+  the same signature. The annotation adds no call at run time.
+- Silver proves that for every input the reference allows, the function
+  returns normally with the same result and the same values in its output
+  parameters and receiver. A difference, an input the reference allows but
+  the function excludes, or no answer, keeps the function from Silver,
+  also without `--diamond`.
+- Both functions and the project functions they call must reach Silver on
+  their own. Neither may call the other.
+- With `--diamond`, a relation that holds gives `diamond`; see
+  [Diamond](#diamond-experimental).
 
 ### `PORK_UNCHANGED` and `PORK_OLD`
 
@@ -679,12 +706,41 @@ result, not that it is the contract callers need: that is for a reviewer.
 [Examples and limits](../examples/gold/README.md) ·
 [Corpus measurement](gold-corpus.md)
 
+## Diamond (experimental)
+
+`--diamond` runs Gold and checks each `PORK_EQUIVALENT` relation: the
+function and its reference run on copies of the same input, and their
+results are compared. A relation that holds on every input the reference
+allows, with no size bound, and a Gold witness give `diamond`.
+
+```
+file.cpp:24:5: clamp_byte_fast: diamond
+  equivalent to clamp_byte [c:@F@clamp_byte#I#] at file.cpp:23:1, domain covered, equal
+file.cpp:19:5: clamp_byte_mask: stone: not silver (error): PORK_EQUIVALENT: different observable results
+    input 0 = -1
+    implementation = 255
+    reference = 0
+```
+
+The line under the verdict names the reference and where the relation was
+declared, then the domain (`covered`, `uncovered`, `empty`) and the result
+(`equal`, `different`, `unknown`). A relation that holds only up to a size
+bound is not Diamond. Integer values, trivial aggregates of integers, one
+reference or receiver, `void` functions and IEEE floating copies are
+supported; pointer results, external functions and recursion are not. In
+`--verdicts-out`, the `diamond` field holds the same
+([verdicts.md](verdicts.md)). Diamond says that the two functions agree,
+not that the reference is right; a shared helper can carry a mistake into
+both. [Supported forms and limits](diamond.md) ·
+[Specification](../spec/4_diamond.txt)
+
 ## Shield (experimental)
 
 Shield checks one built executable instead of the files named on the
 command line. A builder records the objects and functions the linker put
 into it; Pork analyses the reproduced build and gives the executable the
-lowest level among those functions, if every one was observed.
+lowest level among those functions, if every one was observed. Its
+levels go up to Gold; a Diamond relation does not raise them.
 
 ```sh
 python3 -I app/shield_build.py out --build plan.json --pork build/pork

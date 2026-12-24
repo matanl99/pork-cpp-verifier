@@ -1,6 +1,6 @@
 """The showcase files in examples/showcase give the verdicts their comments
 describe, with the command each file names in its header. --prover runs
-the files whose command needs a prover (Silver, Gold); without it the
+the files whose command needs a prover (Silver, Gold, Diamond); without it the
 others. Exit 77 when a prover is needed and cbmc is not found."""
 import re
 import shlex
@@ -23,6 +23,9 @@ EXPECTED = {
                    "checked": "silver"},
     "gold.cpp": {"percent": "silver: not gold: POST excludes no output in the model",
                  "percent_fixed": "gold"},
+    "diamond.cpp": {"clamp_byte": "silver",
+                    "clamp_byte_mask": "stone: not silver (error): PORK_EQUIVALENT: different observable results",
+                    "clamp_byte_fast": "diamond"},
 }
 
 
@@ -43,7 +46,7 @@ def main():
     errors = []
     for name, want in EXPECTED.items():
         args = command(root / name)
-        needs = any(a in ("--silver", "--gold") for a in args)
+        needs = any(a in ("--silver", "--gold", "--diamond") for a in args)
         if needs != prover:
             continue
         p = subprocess.run([pork, "--color=never", "--hints=no", "--silver-jobs=1", *args], cwd=root,

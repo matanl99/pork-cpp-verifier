@@ -3,7 +3,9 @@
 How pork goes from source to a verdict. Each function goes through the levels in order; one
 that falls at a level is reported there. In Silver, each answer comes from the first step
 that gives one. With `--gold`, a Silver function with an explicit `PORK_POST`
-gets one more question afterwards. GitHub draws the diagram from the text
+gets one more question afterwards. A function with `PORK_EQUIVALENT` is
+also compared with its reference, and with `--diamond` a relation that
+holds on every allowed input gives Diamond. GitHub draws the diagram from the text
 below.
 
 ```mermaid
@@ -27,6 +29,8 @@ flowchart TD
 
   gold["<b>Gold</b> (--gold, experimental)<br/>can another result break the PORK_POST?<br/>a witness gives Gold; the implementation is not run"]
 
+  diamond["<b>Diamond</b> (--diamond, experimental)<br/>same results as the PORK_EQUIVALENT reference<br/>for every input it allows?"]
+
   report["<b>Report</b><br/>verdict per function with reason and help entry<br/>summary; functions without an answer (stderr)<br/>every finding: --silver-findings=all<br/>JSON: --reasons-out, --verdicts-out"]
 
   inputs --> clang --> facts --> stone
@@ -49,10 +53,12 @@ flowchart TD
   prove -->|proof, finding or no answer| report
   report -.->|Silver with PORK_POST,<br/>--gold| gold
   gold -->|gold, or silver: not gold| report
+  report -.->|Gold with PORK_EQUIVALENT,<br/>--diamond| diamond
+  diamond -->|diamond, or a difference| report
 
   classDef level fill:#e6edf3,stroke:#60758a
   classDef out fill:#e0efe9,stroke:#60758a
-  class stone,bronze,gold level
+  class stone,bronze,gold,diamond level
   class report out
 ```
 

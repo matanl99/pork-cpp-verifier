@@ -176,6 +176,12 @@ std::uint32_t word_at(std::span<const std::uint8_t> in, std::size_t k) {
    output in the model` means it rules out none. Write the postcondition
    callers need, and let a reviewer read it: Gold does not say it is the
    right one. See [Pork Gold](../examples/gold/README.md).
+8. **`--diamond` when a function replaces another** (experimental). Keep the
+   simple version as the reference, put `PORK_EQUIVALENT(reference)` before
+   the fast one, and run `--diamond`. An input where the two differ is an
+   error, also under plain `--silver`. A reviewer still reads the
+   reference: Diamond says the two agree, not that it is right. See
+   [Pork Diamond](diamond.md).
 
 ## 6. When a verdict says no
 
@@ -228,6 +234,8 @@ accident (provable_code.md, section 14).
   the assumptions in the verdict.
 - **Gold** (experimental, `--gold`): Silver, and a `PORK_POST` that is
   proved to rule out some result for an allowed input.
+- **Diamond** (experimental, `--diamond`): Gold, and the function returns
+  what a named reference returns for every input the reference allows.
 - **Shield** (experimental, `--shield`): for one built executable, every
   linked function was analysed, and the executable gets the lowest level
   among them. See [Shield](shield.md).

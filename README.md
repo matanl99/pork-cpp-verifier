@@ -15,6 +15,7 @@ Pork is not affiliated with AdaCore or the SPARK project.
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Specification](spec/3_bronze.txt) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and declared postconditions hold within the proof's assumptions. [Specification](spec/2_silver.txt) |
 | 🥇 | **Pork Gold** (experimental) | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output for some allowed input. [Try the demo](examples/gold/README.md) |
+| 💎 | **Pork Diamond** (experimental) | Gold for a function that replaces a named reference (`PORK_EQUIVALENT`): for every input the reference allows, both return the same observable result. [How it works](docs/diamond.md) |
 | 🛡️ | **Pork Shield** (experimental) | One built executable, not single functions: every function linked into it is accounted for, and the executable gets the lowest level among them (Stone, Bronze, Silver or Gold). [How it works](docs/shield.md) |
 
 Bronze and Silver require Stone, and a `PORK_DEPENDS` that does not hold
@@ -24,8 +25,8 @@ holds only up to a size bound says so in the verdict. Gold inherits that
 bound and uses the same input domain for its witness query. Gold may
 never introduce a narrower bound.
 
-For examples of errors caught by Stone, Bronze, Silver and Gold, run the
-four short files in [examples/showcase](examples/showcase/).
+For examples of errors caught by Stone, Bronze, Silver, Gold and Diamond,
+run the five short files in [examples/showcase](examples/showcase/).
 
 What each verdict promises, and how that promise is tested, is described in
 [Verification confidence](docs/verification-confidence.md).
@@ -201,6 +202,27 @@ A postcondition that holds for every result, such as `r == r` or
 reviewer still decides whether the postcondition says what callers need.
 [More on Gold](examples/gold/README.md)
 
+Diamond goes one step further when a function replaces another: a faster
+version of a function that is easy to review. Put
+`PORK_EQUIVALENT(reference)` before the new function and run with
+`--diamond`, which includes Gold. [examples/showcase/diamond.cpp](examples/showcase/diamond.cpp)
+compares two versions of `clamp_byte` without branches:
+
+```
+🗿 diamond.cpp:19:5: clamp_byte_mask: stone: not silver (error): PORK_EQUIVALENT: different observable results
+    input 0 = -1
+    implementation = 255
+    reference = 0
+
+  equivalent to clamp_byte [c:@F@clamp_byte#I#] at diamond.cpp:18:1, domain covered, different
+💎 diamond.cpp:24:5: clamp_byte_fast: diamond
+  equivalent to clamp_byte [c:@F@clamp_byte#I#] at diamond.cpp:23:1, domain covered, equal
+```
+
+A difference is an error even with plain `--silver`. Diamond says that the
+two functions agree, not that the reference is right: a reviewer still
+reads the reference. [More on Diamond](docs/diamond.md)
+
 Change the return statement in `ratio` to `return 100 / x + log_level;` and
 run the first command again:
 
@@ -265,7 +287,7 @@ The mark first on each line shows what the function reached:
 
 | Mark | Means |
 |---|---|
-| 🗿 🥉 🥈 🥇 | the highest level reached, Stone, Bronze, Silver or Gold (green) |
+| 🗿 🥉 🥈 🥇 💎 | the highest level reached, Stone, Bronze, Silver, Gold or Diamond (green) |
 | 👺 | not Stone (red) |
 | 📦 | trusted: the body is not analysed (yellow) |
 | ⏳ | after the first mark: the prover gave no answer (timeout, out of memory) |
@@ -290,7 +312,8 @@ of the four are stone, two of those at least bronze, one silver. Trusted and
 not-stone are counted apart, so stone, trusted and not-stone add up to all
 the functions. The words are coloured as in the verdicts. A level no
 function reached is left out, except not-stone, which always stands there:
-`0 not-stone` is the news, and gold with `--gold`, which asked for it. A silver proof that holds only for inputs up to
+`0 not-stone` is the news, gold with `--gold` and diamond with
+`--diamond`, which asked for them. A silver proof that holds only for inputs up to
 `--vector-bound` elements says `silver (up to 16 elements)`, and the summary
 says how many of the silver ones that is: `2 silver (1 of them only up to a
 size bound)` (SLV-128). A
@@ -411,7 +434,9 @@ starts from one built executable instead: a builder records every object
 and function that the linker put into it, and Pork checks each of them.
 The executable gets the lowest level among its functions, and only when
 every linked function was observed. The first supported profile is small
-static x86-64 Linux programs built with Clang 23 and no C runtime.
+static x86-64 Linux programs built with Clang 23, with no C runtime and no
+stack protection. Shield counts levels up to Gold; Diamond is a relation
+between two functions and does not raise the level of an executable.
 
 ```sh
 python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
@@ -451,7 +476,9 @@ preconditions, or removing `PORK_STONE` and `PORK_DEPENDS`. Pork reports
 assumptions in every verdict, but the trust file and the annotations should
 be reviewed by a person and protected in CI. With `--gold`, a
 postcondition weakened until it promises nothing shows as `silver: not
-gold`. The assumptions can come from
+gold`. When an assistant rewrites a function for speed, keep the old one as
+the reference with `PORK_EQUIVALENT` and run `--diamond`: any input where
+the two differ is an error. The assumptions can come from
 the built-in std trust list (`summaries/std.trust`, shown by
 `pork --print-std-trust`), which applies without a flag; `--trust` files add
 to it and `--no-std-trust` turns it off.
@@ -535,6 +562,8 @@ Use a fresh output directory to retain files from multiple runs.
   the models of the std types, and the provers.
 - [Pork Gold](examples/gold/README.md): what the extra question proves, with
   examples, and the [corpus measurement](docs/gold-corpus.md).
+- [Pork Diamond](docs/diamond.md): a replacement proved to return what a
+  named reference returns, and its limits.
 - [Pork Shield](docs/shield.md): coverage of a built executable, the build
   profile and how a delivery is checked.
 - [Local ownership](docs/local-ownership.md): the experimental

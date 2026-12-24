@@ -15,6 +15,13 @@ Changes since 0.15.0.
   no result gives `silver: not gold: POST excludes no output in the
   model`. Gold keeps Silver's assumptions and size bound and never
   changes a Silver verdict. [Pork Gold](examples/gold/README.md)
+- **Pork Diamond (`--diamond`).** `PORK_EQUIVALENT(reference)` before a
+  function declares that it replaces the reference. Silver proves that
+  both return the same observable result for every input the reference
+  allows, and a difference keeps the function from Silver; with
+  `--diamond`, such a relation with a Gold witness and no size bound gives
+  `diamond`. The detail line names where the relation was declared as
+  `file:line:column`. [Pork Diamond](docs/diamond.md)
 - **Pork Shield (`--shield=DIR`).** The level of one built executable: a
   builder (`app/shield_build.py`) records every object and function the
   linker put into it, Pork analyses the reproduced build, and the
@@ -28,10 +35,12 @@ Changes since 0.15.0.
 ### Documentation
 
 - The README, the reference, the quick start, the coverage page, the
-  analysis flow and the verification confidence page describe Gold and
-  Shield, and the README's examples show the current output.
-- A fourth showcase, `examples/showcase/gold.cpp`: a postcondition that
-  promises nothing.
+  analysis flow and the verification confidence page describe Gold,
+  Diamond and Shield, and the README's examples show the current output.
+- Two more showcases: `examples/showcase/gold.cpp`, a postcondition that
+  promises nothing, and `examples/showcase/diamond.cpp`, a fast version of
+  a function that differs from its reference at one input. A test runs
+  every showcase file.
 
 ## 0.15.0
 

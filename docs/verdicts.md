@@ -26,13 +26,20 @@ file cannot be written: then pork says so and exits with 2, as for
 - **`name`, `loc`**: as in the report. The file has a line for every function
   the report shows, in the same order.
 - **`level`** gives the first word of the verdict. The possible levels are
-  `gold` (with `--gold`), `silver`, `bronze`, `stone`, `trusted` and `not-stone`.
+  `diamond` (with `--diamond`), `gold` (with `--gold`), `silver`, `bronze`, `stone`, `trusted` and `not-stone`.
 - **`gold`** appears only with `--gold`. A successful witness gives `proved`.
   A completed query excluding any witness gives `nonrestricting`. An
   inconclusive query gives `unknown`. Other functions have `no-post` (no
   explicit postcondition in the prologue), `not-silver` (a postcondition
   but no Silver verdict), or `not-run` (no saved answer for an unselected
   query). See [Pork Gold](../examples/gold/README.md).
+- **`diamond`** appears for a function with `PORK_EQUIVALENT`, also without
+  `--diamond`: `reference` and `usr` name the reference, `location` is where
+  the relation was declared, `domain` is `covered`, `uncovered`, `nonempty`,
+  `empty` or `unchecked`, `status` is `equal`, `different`, `unknown`,
+  `timeout` or `interrupted`, `proved` is true when the relation earns
+  Diamond, `detail` holds the finding and `shared` the project helpers both
+  functions call. See [Pork Diamond](diamond.md).
 - **`verdict`**: the text after `name: ` on the report's line, with the
   assumptions in their full form (`--assumptions=full`) and without help
   entries.

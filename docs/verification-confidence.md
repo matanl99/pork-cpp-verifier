@@ -54,6 +54,25 @@ inconclusive witness leaves the Silver guarantee intact.
 
 [Gold examples and limits](../examples/gold/README.md) · [Corpus measurement](gold-corpus.md)
 
+## Pork Diamond (experimental)
+
+Diamond adds to Gold that the function returns what a named reference
+returns, for every input the reference allows. The two run on copies of
+the same input, and the return value, output parameters and receiver
+fields are compared.
+
+The [end-to-end test](../tests/check_diamond.py) compares the analyzer
+with ordinary compiled runs over every byte, and covers a reference with
+a narrower precondition, overloads, references across translation units,
+a shared helper, aliasing, receiver fields, a `void` function and floating
+copies with signed zero and NaN payloads. The [unit tests](../tests/unit/DiamondTest.cpp)
+stop each stage at a timeout, keep an empty domain or a size bound from
+Diamond, and reject incompatible targets and conflicting layouts. A timeout, an unsupported form
+or an empty domain is no Diamond and no Silver. A reviewer still checks
+the reference and the helpers both functions call.
+
+[Diamond: supported forms and limits](diamond.md) · [Specification](../spec/4_diamond.txt)
+
 ## Pork Shield (experimental)
 
 | Rule or property | What acceptance means | Evidence and ways to challenge it | Remaining limits |
