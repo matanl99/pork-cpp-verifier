@@ -1,6 +1,10 @@
 #include "PorkHeader.hpp"
 
+#include <clang/AST/Decl.h>
+#include <clang/AST/Stmt.h>
+
 #include <algorithm>
+#include <functional>
 #include <array>
 
 namespace pork {
@@ -18,12 +22,57 @@ bool annotationHeader(llvm::StringRef path, llvm::StringRef text) {
   return false;
 }
 
-bool spelledByPork(const clang::Attr& a, const clang::SourceManager& sm) {
-  clang::SourceLocation at = sm.getExpansionLoc(a.getLocation());
-  if (at.isInvalid()) return false;
+namespace {
+
+bool inPorkFile(clang::SourceLocation at, const clang::SourceManager& sm) {
   clang::FileID id = sm.getFileID(at);
   clang::OptionalFileEntryRef file = sm.getFileEntryRefForID(id);
   return file && annotationHeader(file->getName(), sm.getBufferData(id));
+}
+
+bool written(clang::SourceLocation at, const clang::SourceManager& sm, int depth) {
+  if (at.isInvalid() || depth > 64) return false;
+  if (at.isFileID()) return inPorkFile(at, sm);
+  return written(sm.getImmediateSpellingLoc(at), sm, depth + 1) &&
+         written(sm.getImmediateExpansionRange(at).getBegin(), sm, depth + 1);
+}
+
+// The declaration (its name, its extent and its parameters) and, for a
+// definition, every statement of its body.
+bool declarationByPork(const clang::FunctionDecl& d, const clang::SourceManager& sm) {
+  for (clang::SourceLocation at : {d.getLocation(), d.getBeginLoc(), d.getEndLoc()})
+    if (!writtenByPork(at, sm)) return false;
+  for (const clang::ParmVarDecl* p : d.parameters())
+    for (clang::SourceLocation at : {p->getBeginLoc(), p->getEndLoc()})
+      if (at.isValid() && !writtenByPork(at, sm)) return false;
+  bool ok = true;
+  std::function<void(const clang::Stmt*)> walk = [&](const clang::Stmt* s) {
+    if (s == nullptr || !ok) return;
+    for (clang::SourceLocation at : {s->getBeginLoc(), s->getEndLoc()})
+      if (at.isValid() && !writtenByPork(at, sm)) ok = false;
+    for (const clang::Stmt* k : s->children()) walk(k);
+  };
+  if (d.doesThisDeclarationHaveABody()) walk(d.getBody());
+  return ok;
+}
+
+}  // namespace
+
+bool writtenByPork(clang::SourceLocation at, const clang::SourceManager& sm) { return written(at, sm, 0); }
+
+bool porkContractFunction(const clang::FunctionDecl& fd, const clang::FunctionDecl& carrier, const clang::Attr& a,
+                          const clang::SourceManager& sm) {
+  if (!writtenByPork(a.getLocation(), sm) || !declarationByPork(carrier, sm)) return false;
+  // The code a call runs: an explicit specialization is the project's own
+  // function with its own body; an instance runs its pattern.
+  const clang::FunctionDecl* code = &fd;
+  if (fd.getTemplateSpecializationKind() != clang::TSK_ExplicitSpecialization)
+    if (const clang::FunctionDecl* pattern = fd.getTemplateInstantiationPattern()) code = pattern;
+  // Its definition; without one, the declaration itself. Another
+  // declaration without the annotation (a project's forward declaration)
+  // changes neither.
+  const clang::FunctionDecl* def = code->getDefinition();
+  return declarationByPork(def != nullptr ? *def : *code, sm);
 }
 
 bool contractMarker(std::string_view annotation) {

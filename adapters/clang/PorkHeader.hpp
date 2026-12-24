@@ -17,8 +17,20 @@ bool annotationHeaderName(llvm::StringRef path);
 // is project code.
 bool annotationHeader(llvm::StringRef path, llvm::StringRef text);
 
-// The annotation is spelled in pork's own annotation header.
-bool spelledByPork(const clang::Attr& a, const clang::SourceManager& sm);
+// The location and every macro step that led to it (where each macro was
+// expanded and where each token was written) lie in pork's own annotation
+// header: no project macro expanded inside the header put it there.
+bool writtenByPork(clang::SourceLocation at, const clang::SourceManager& sm);
+
+// A contract function that is pork's own (STN-256): the declaration `carrier`
+// with the annotation `a`, the called function fd and the code a call of fd
+// runs (its definition, or the template pattern it is instantiated from) are
+// all written by pork; another declaration without the annotation does not
+// matter. A project's explicit specialization, its own
+// definition, or a declaration that a project macro builds inside the header
+// is not.
+bool porkContractFunction(const clang::FunctionDecl& fd, const clang::FunctionDecl& carrier,
+                          const clang::Attr& a, const clang::SourceManager& sm);
 
 // Annotations that mark pork's contract functions (pork::pre, pork::post ...):
 // they count only on the functions pork's header declares (STN-256).

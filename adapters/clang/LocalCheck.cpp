@@ -123,19 +123,23 @@ bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
   auto annotated = [&](const FunctionDecl& d) {
     for (const FunctionDecl* r : d.redecls())
       for (const auto* a : r->specific_attrs<AnnotateAttr>())
-        if (std::string_view(a->getAnnotation()) == annotation && (!marker || spelledByPork(*a, sm))) return true;
+        if (std::string_view(a->getAnnotation()) == annotation && (!marker || porkContractFunction(fd, *r, *a, sm)))
+          return true;
     return false;
   };
   if (annotated(fd)) return true;
+  // An instance has the annotation of the template it comes from; an
+  // explicit specialization is a declaration of its own.
+  if (fd.getTemplateSpecializationKind() == TSK_ExplicitSpecialization) return false;
   const FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
+  if (pattern == nullptr && fd.getPrimaryTemplate() != nullptr) pattern = fd.getPrimaryTemplate()->getTemplatedDecl();
   return pattern != nullptr && annotated(*pattern);
 }
 
 bool isContractHelper(const FunctionDecl& fd) {
-  const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
   for (const char* a : {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
                         "pork::loop_invariant"})
-    if (hasAnnotation(*p, a) || hasAnnotation(fd, a)) return true;
+    if (hasAnnotation(fd, a)) return true;
   return false;
 }
 
@@ -148,9 +152,10 @@ const CallExpr* flowRequirement(const Stmt* s, bool* result) {
   if (c == nullptr) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
   if (callee == nullptr) return nullptr;
-  const FunctionDecl* p = callee->getPrimaryTemplate() != nullptr ? callee->getPrimaryTemplate()->getTemplatedDecl() : callee;
-  bool r = hasAnnotation(*p, "pork::depends_result");
-  if (!r && !hasAnnotation(*p, "pork::depends")) return nullptr;
+  // STN-256: the called function itself (an explicit specialization is not
+  // pork's template); hasAnnotation looks at the template of an instance.
+  bool r = hasAnnotation(*callee, "pork::depends_result");
+  if (!r && !hasAnnotation(*callee, "pork::depends")) return nullptr;
   if (result != nullptr) *result = r;
   return c;
 }
@@ -216,8 +221,7 @@ const Expr* sharedOwnerObject(const Expr* e) {
 // bär en av annoteringarna.
 bool calls(const CallExpr& c, std::initializer_list<const char*> annotations) {
   auto annotated = [&](const FunctionDecl& fd) {
-    const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
-    return std::ranges::any_of(annotations, [&](const char* a) { return hasAnnotation(*p, a); });
+    return std::ranges::any_of(annotations, [&](const char* a) { return hasAnnotation(fd, a); });
   };
   if (const FunctionDecl* fd = c.getDirectCallee()) return annotated(*fd);
   const auto* u = dyn_cast<UnresolvedLookupExpr>(c.getCallee()->IgnoreParenImpCasts());
@@ -373,8 +377,7 @@ const Expr* oldValue(const Expr* e) {
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
   if (callee == nullptr) return nullptr;
-  const FunctionDecl* p = callee->getPrimaryTemplate() != nullptr ? callee->getPrimaryTemplate()->getTemplatedDecl() : callee;
-  if (!hasAnnotation(*p, "pork::old") && !hasAnnotation(*callee, "pork::old")) return nullptr;
+  if (!hasAnnotation(*callee, "pork::old")) return nullptr;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;

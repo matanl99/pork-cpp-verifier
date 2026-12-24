@@ -76,3 +76,47 @@ int quarter(int x) {
   PORK_PRE(x >= 0);
   return x / 4;
 }
+
+// A project's explicit specialization of a contract function template is
+// the project's own function with its own body, whatever annotation it
+// inherits from pork's template.
+namespace pork {
+// rules: STN-22
+// expect: not-stone
+template <> constexpr void unchanged<long>(const long& v) noexcept {
+  counter = static_cast<int>(v);
+}
+// rules: STN-22
+// expect: not-stone
+template <> constexpr void depends_result<long>(const long& v) noexcept {
+  counter = static_cast<int>(v);
+}
+}  // namespace pork
+
+// rules: STN-256, STN-23
+// expect: not-stone
+long keep(long x) {
+  pork::unchanged(x);
+  return x;
+}
+
+// rules: STN-256, STN-23
+// expect: not-stone
+long take(long x) {
+  pork::depends_result(x);
+  return x;
+}
+
+// A project's own declaration of pork's template (no annotation, no body)
+// leaves pork's contract function as it is.
+namespace pork {
+template <typename... T>
+constexpr void depends(const T&...) noexcept;
+}  // namespace pork
+
+// rules: BRZ-1
+// expect: bronze
+void requires_x(int& out, int x) {
+  PORK_DEPENDS(out, x);
+  out = x;
+}

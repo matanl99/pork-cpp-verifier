@@ -1854,10 +1854,15 @@ STN-256  Contract functions are pork's  [rejects]
 The contract functions (pork::pre, proved_for, proof_value, post,
 unchanged, old, depends, depends_result, loop_invariant, and the C header's
 pork_detail_pre and pork_detail_loop_invariant) are known by their
-annotation. The annotation shall count only where it is spelled in pork's
-own annotation header, known by its text (STN-128). A project function
-with the same annotation is an ordinary function: a call to it is checked
-as any call, its body included. The annotations meant for the project's
+annotation. The annotation shall count only for a function that pork's
+own annotation header, known by its text (STN-128), declares and defines:
+the annotation, the declaration and the code a call runs shall be written
+in that header, every macro step that wrote them included. A project
+function with the same annotation is an ordinary function: a call to it is
+checked as any call, its body included. So are a project's explicit
+specialization of one of the header's templates (it has its own body,
+whatever annotation it inherits) and a declaration that a project macro,
+expanded inside the header, writes there. The annotations meant for the project's
 own declarations (pork::trusted, stone, equivalent, invariant, queue,
 interface_contract) are unaffected.
 

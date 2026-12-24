@@ -3,6 +3,10 @@
 the rule on code hidden with PORK_ANALYSIS. A project file of the same name,
 or an older copy of pork's, is project code.
 
+STN-256: a project macro that pork's header expands can declare the
+project's own function with the header's contract annotation; it stays an
+ordinary function (macro.cpp, macro.c).
+
     check_annotation_copy.py <pork> <repo>
 """
 import shutil
@@ -59,6 +63,12 @@ with tempfile.TemporaryDirectory() as tmp:
         (old / name).write_text("// an older copy\n" + (repo / "include/pork" / name).read_text())
     expect(verdicts(program, tmp / "old"), "twice", "not-stone", "(STN-128): " + hint)
     expect(verdicts(c_program, tmp / "old", "-std=c11"), "twice", "not-stone", "(STN-128): " + hint)
+
+# A project macro expanded inside pork's header (STN-256).
+for source, std in ((data / "macro.cpp", "-std=c++23"), (data / "macro.c", "-std=c11")):
+    got = verdicts(source, repo / "include", std)
+    expect(got, "twice", "not-stone", "my_pre")
+    expect(got, "my_pre" if std == "-std=c11" else "app::my_pre", "not-stone", "counter")
 
 for f in failures:
     print("FAIL", f)
