@@ -31,6 +31,51 @@ const BinaryOperator* writeSlot(const Stmt* s, const FieldDecl& f, const ValueDe
   return b && b->getOpcode() == BO_Assign && slot(b->getLHS(), f, source) ? b : nullptr;
 }
 
+bool guardedAssignment(const CompoundStmt* block, const ParmVarDecl* other,
+                       const CompoundStmt*& body, OwningUses& uses) {
+  if (block->size() != 2) return false;
+  const auto* test = dyn_cast<IfStmt>(block->body_front());
+  const auto* ret = dyn_cast<ReturnStmt>(block->body_back());
+  if (!test || test->isConsteval() || test->isConstexpr() || test->getInit() ||
+      test->getConditionVariable() || test->getElse() || !ret || !ret->getRetValue()) return false;
+  const auto* result = dyn_cast<UnaryOperator>(ret->getRetValue()->IgnoreParenImpCasts());
+  const auto* guard = dyn_cast<BinaryOperator>(test->getCond()->IgnoreParenImpCasts());
+  if (!result || result->getOpcode() != UO_Deref ||
+      !isa<CXXThisExpr>(result->getSubExpr()->IgnoreParenImpCasts()) ||
+      !guard || guard->getOpcode() != BO_NE || !isa<CXXThisExpr>(guard->getLHS()->IgnoreParenImpCasts()))
+    return false;
+  const auto* addr = dyn_cast<UnaryOperator>(guard->getRHS()->IgnoreParenImpCasts());
+  if (!addr || addr->getOpcode() != UO_AddrOf || nameOf(addr->getSubExpr()) != other) return false;
+  uses.sanctioned.insert(guard);
+  body = dyn_cast<CompoundStmt>(test->getThen());
+  return body != nullptr;
+}
+
+bool moveSlot(const CXXMethodDecl* m, const CompoundStmt* block, const FieldDecl& f,
+              const CXXMethodDecl* clear, OwningUses& uses) {
+  if (m->getNumParams() != 1 || !m->getType()->castAs<FunctionProtoType>()->isNothrow()) return false;
+  const auto* other = m->getParamDecl(0);
+  const Expr* from = nullptr;
+  if (const auto* c = dyn_cast<CXXConstructorDecl>(m)) {
+    if (c->getNumCtorInitializers() != 1 || block->size() != 1) return false;
+    const auto* i = *c->init_begin();
+    if (i->getMember() != &f) return false;
+    from = i->getInit();
+  } else {
+    if (!guardedAssignment(block, other, block, uses) || block->size() != 3 ||
+        !clears(block->body_front(), clear)) return false;
+    const auto* take = writeSlot(block->body_begin()[1], f);
+    if (!take) return false;
+    uses.sanctioned.insert(take);
+    from = take->getRHS();
+  }
+  const auto* reset = writeSlot(block->body_back(), f, other);
+  if (!reset || !emptyValue(reset->getRHS()) || !slot(from, f, other)) return false;
+  uses.sanctioned.insert(from->IgnoreParenImpCasts());
+  uses.sanctioned.insert(reset);
+  return true;
+}
+
 bool shape(const FieldDecl& f, OwningUses& uses) {
   const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
   if (!rd || !rd->isCompleteDefinition() || rd->isUnion() || rd->getNumBases() || rd->isPolymorphic() ||
@@ -59,7 +104,10 @@ bool shape(const FieldDecl& f, OwningUses& uses) {
     if (!block || m->isImplicit()) return false;
     for (const auto* p : m->parameters())
       if (p->hasDefaultArg()) return false;
-    if (const auto* c = dyn_cast<CXXConstructorDecl>(m)) {
+    if (m->isMoveAssignmentOperator() ||
+        (isa<CXXConstructorDecl>(m) && cast<CXXConstructorDecl>(m)->isMoveConstructor())) {
+      if (!moveSlot(m, block, f, clear, uses)) return false;
+    } else if (const auto* c = dyn_cast<CXXConstructorDecl>(m)) {
       if (c->getNumParams() || !block->body_empty()) return false;
       for (const auto* i : c->inits())
         if (!i->isInClassMemberInitializer() && !emptyValue(i->getInit())) return false;

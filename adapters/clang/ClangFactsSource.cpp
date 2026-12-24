@@ -1254,7 +1254,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
         f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
     }
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
-    if (!f.trusted) f.flow = buildFlowGraph(*fd, &loans_.summaries);
+    if (!f.trusted) {
+      f.flow = buildFlowGraph(*fd, &loans_.summaries);
+      if (owners.reset() && f.flow) f.flow->unsupported = "resettable owner effects";
+    }
     facts_.emplace(usr, std::move(f));
     return true;
   }

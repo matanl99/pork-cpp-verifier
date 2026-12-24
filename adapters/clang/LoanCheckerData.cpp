@@ -751,7 +751,13 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       b != nullptr && b->getOpcode() == BO_Assign && types_.owningFields().sanctioned(b)) {
     std::vector<PlaceRef> target = places(b->getLHS(), s);
     change(target, st, s);
-    if (const FieldDecl* f = types_.owningFields().owningMember(b->getLHS())) owningInit(*f, b->getRHS(), s);
+    if (const FieldDecl* f = types_.owningFields().owningMember(b->getLHS())) {
+      // Moving the source slot already emptied it. The explicit null
+      // store to the source must not empty the destination as well.
+      const auto* lhs = cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts());
+      if (!ownership_.reset() || isa<CXXThisExpr>(lhs->getBase()->IgnoreParenImpCasts()))
+        owningInit(*f, b->getRHS(), s);
+    }
     return;
   }
   if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) {

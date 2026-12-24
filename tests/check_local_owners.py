@@ -98,3 +98,9 @@ check("access.cpp", {"read_before": "stone", "empty": "not-stone: loans: passes 
                      "replaced": "not-stone: loans: changes 'x.ptr'",
                      "escaped": "not-stone: returns a reference",
                      "after_failure": reject + "handler may observe"}, "--local-owners")
+check("moves.cpp", {"filled": "stone", "construct": "stone", "target": "stone",
+                    "source": "not-stone: loans: passes", "moved_from": "not-stone: loans: passes",
+                    "self": "not-stone: 'x' is used in the same call",
+                    "from_empty": "not-stone: loans: passes", "borrowed": "not-stone: loans: changes",
+                    "lost": "not-stone: local variable", "shared": "not-stone: local variable"},
+      "--local-owners")

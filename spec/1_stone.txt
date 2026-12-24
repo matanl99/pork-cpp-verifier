@@ -5545,3 +5545,5 @@ The caller owns the allocation until function entry. A consuming function may ta
 With the option, STN-106 also accepts a single private arithmetic pointer initialized to nullptr in a closed class with an empty constructor and deleted copying and moving. clear deletes the field and sets it to nullptr. allocate clears first and stores a fresh scalar initialized from its argument. Failure leaves the field empty. The destructor calls clear. A client starts with an automatic object of this type.
 
 A const value() method may return a const lvalue reference from dereferencing the field. Its inferred requirement is a full slot. Releasing, replacing or destroying the object ends that loan. Reject handlers in clients because normal summaries cannot describe an interrupted allocation.
+
+Allow noexcept moves from a full slot by taking the field and resetting the source immediately. Assignment requires a self guard and clear before taking the field. STN-108 still rejects an explicit self move and a possibly empty source. Bronze cannot summarize resettable field effects.
