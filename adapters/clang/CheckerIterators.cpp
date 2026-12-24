@@ -382,6 +382,11 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
       noteWrites(uses[i].e);
       continue;
     }
+    // STN-238 (experiment): a self-locking object with static storage, or
+    // the result of a function that hands one out. It is no place in the
+    // function's data: nothing borrows its state, and its members lock.
+    if (!p && uses[i].e != nullptr && (lockedStaticRef(uses[i].e) != nullptr || lockedAccessorCall(uses[i].e) != nullptr))
+      continue;
     if (!p) {
       // `Registry::instance().add(v)`: the reference comes from a call that
       // takes no object to return a part of, so it names state outside the

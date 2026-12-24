@@ -1,3 +1,4 @@
+#include "LockedStatic.hpp"
 #include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
 #include "ScalarOwner.hpp"
@@ -1273,6 +1274,14 @@ class Builder {
   FlowValues eval(const Expr* e) {
     if (e == nullptr) return {};
     e = e->IgnoreParens();
+    // STN-238 (experiment): the state of a self-locking object with static
+    // storage is no input of the function, and another thread may change
+    // it between two reads: what is read from it depends on nothing the
+    // flow can name.
+    if (lockedStaticRef(e) != nullptr || lockedAccessorCall(e) != nullptr) {
+      fail("use of shared state with static storage, which is no input of the function");
+      return {};
+    }
     // STN-17, STN-39: memset över hela x är `x = c`, memcpy och memmove är
     // `x = y` (också en omtolkning: x får sitt värde ur y och inget annat).
     // Resultatet används aldrig (Stone).

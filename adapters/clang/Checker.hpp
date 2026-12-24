@@ -29,6 +29,7 @@
 #include "StdOutput.hpp"
 #include "PortArray.hpp"
 #include "StringLiteralArg.hpp"
+#include "LockedStatic.hpp"
 #include "VectorBool.hpp"
 
 #include "Assumptions.hpp"
@@ -690,6 +691,7 @@ class Checker {
   static bool holdsNoAddress(QualType t);
   static bool staticStringInit(const Expr* e, QualType field);
   bool dynamicConstGlobal(const VarDecl& vd) const;
+  bool lockedStatic(const VarDecl& vd) const;
   bool libraryInitializedConstant(const VarDecl& vd) const;
   Reason staticVariable(const VarDecl& vd) const;
   Reason declRef(const DeclRefExpr* dr);

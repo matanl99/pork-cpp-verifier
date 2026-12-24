@@ -1313,8 +1313,11 @@ bool Checker::libraryInitializedConstant(const VarDecl& vd) const {
   return ok;
 }
 
+bool Checker::lockedStatic(const VarDecl& vd) const { return lockedStaticObject(vd); }
+
 Reason Checker::staticVariable(const VarDecl& vd) const {
   if (vd.hasLocalStorage()) return std::nullopt;
+  if (lockedStatic(vd)) return std::nullopt;
   if (!holdsNoAddress(vd.getType())) {
     // STN-22: every address in the value points into a string literal.
     if (literalViewConstant(vd)) return std::nullopt;
@@ -1347,6 +1350,14 @@ Reason Checker::declRef(const DeclRefExpr* dr) {
     if (vd == initializing_)
       return "local variable '" + vd->getNameAsString() + "' is used in its own initializer";
     if (constantStatics_.contains(vd)) return std::nullopt;  // STN-99
+    if (lockedStatic(*vd)) {
+      // A static local is named with its function: `Registry::instance()::r`.
+      std::string name = vd->getQualifiedNameAsString();
+      if (const auto* in = dyn_cast<FunctionDecl>(vd->getDeclContext()); vd->isStaticLocal() && in != nullptr)
+        name = in->getQualifiedNameAsString() + "()::" + vd->getNameAsString();
+      callees_.emplace(std::string(kSharedStatePrefix) + name, Callee{name, "shared state " + name, true, ""});
+      return std::nullopt;
+    }
     Reason r = staticVariable(*vd);
     if (r && dynamicConstGlobal(*vd)) {
       callees_.emplace("global:" + vd->getQualifiedNameAsString(),

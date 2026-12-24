@@ -1101,6 +1101,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     // initieras av kompilatorn och ändras aldrig: som en konstant global.
     // Bara med trivial destruktor (inget körs vid programmets slut).
     if (!vd->hasLocalStorage()) {
+      if (lockedStatic(*vd)) continue;  // STN-238 (experiment)
       QualType t = vd->getType();
       bool constant = !t->isReferenceType() && !staticVariable(*vd) &&
                       (types_.isValueType(t) || types_.isOwnedArray(t)) &&

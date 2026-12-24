@@ -1,5 +1,6 @@
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
+#include "LockedStatic.hpp"
 #include "LockRegions.hpp"
 #include "LiveAfter.hpp"
 #include "NoReturn.hpp"
@@ -1923,6 +1924,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   } else if (TypeRules::forwardingIterator(fd) != nullptr) {
     // STN-222: `auto begin() const { return items.begin(); }`, an iterator
     // into a field; Checker allows a call of it only in a range-for.
+  } else if (lockedAccessor(fd) != nullptr) {
+    // STN-238 (experiment): `T&` to a self-locking object with static storage.
   } else if (returnsThis(fd)) {
     thisReturn = true;  // STN-73: bara `return *this;`, se Checker
   } else if (userInserter(fd)) {
