@@ -83,4 +83,39 @@ std::expected<Translator::Iter, std::string> Translator::filteredCopy(
               writeElement(*out, x, n) + "} } " + out->cursor + "; })"};
 }
 
+// Merge sorted integer ranges. Consume one occurrence from each side
+// on equality. This preserves the specified multiplicities of duplicates.
+std::expected<Translator::Iter, std::string> Translator::setOperation(
+    const CallExpr& c, const std::string& n, bool indexOnly) {
+  if (c.getNumArgs() != 5 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
+  auto left = algoRange(n, c.getArg(0), c.getArg(1), true);
+  if (!left) return std::unexpected(left.error());
+  auto right = algoRange(n, c.getArg(2), c.getArg(3), true);
+  if (!right) return std::unexpected(right.error());
+  const auto& a = *left;
+  const auto& b = *right;
+  QualType type = elementOf(a).getCanonicalType();
+  if (!vectorSpec(a.spec) || !vectorSpec(b.spec) || !type->isIntegerType() || type->isBooleanType() ||
+      !ctx_.hasSameType(type, elementOf(b).getCanonicalType()))
+    return fail(n + " needs vectors of the same integer type (not translated yet)");
+  auto out = vectorOutput(c, n, 4, type, indexOnly);
+  if (!out) return std::unexpected(out.error());
+  if (out->object == a.o || out->object == b.o) return fail(n + " into its input (not translated yet)");
+
+  const bool intersection = n == "std::set_intersection", unite = n == "std::set_union";
+  std::string i = a.f + "_pos", j = b.f + "_pos";
+  std::string x = a.o + a.data + "[" + i + "]", y = b.o + b.data + "[" + j + "]";
+  std::string emitX = writeElement(*out, x, n), emitY = writeElement(*out, y, n);
+  std::string code = "({ " + rangeHead(a, n) + rangeHead(b, n) + out->setup +
+                     checkSorted(a, n, "first") + checkSorted(b, n, "second") +
+                     "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
+  code += "while (" + inRange(a, i) + " && " + inRange(b, j) + ") { "
+          "if (" + x + " < " + y + ") { " + (intersection ? "" : emitX) + "++" + i + "; } "
+          "else if (" + y + " < " + x + ") { " + (unite ? emitY : "") + "++" + j + "; } "
+          "else { " + (unite || intersection ? emitX : "") + "++" + i + "; ++" + j + "; } } ";
+  if (!intersection) code += "while (" + inRange(a, i) + ") { " + emitX + "++" + i + "; } ";
+  if (unite) code += "while (" + inRange(b, j) + ") { " + emitY + "++" + j + "; } ";
+  return Iter{out->container, code + out->cursor + "; })"};
+}
+
 }  // namespace pork::ctranslate

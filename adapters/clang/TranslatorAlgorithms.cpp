@@ -694,6 +694,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   const std::string name = fd->getQualifiedNameAsString();
+  if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference")
+    return setOperation(c, name, indexOnly);
   if (name == "std::unique_copy" || name == "std::remove_copy_if") return filteredCopy(c, name, indexOnly);
   std::string n = "std::copy";
   const Expr* whole = nullptr;
@@ -1665,6 +1667,13 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
   return out + orct + " " + r + " = " + call + "; " + acc + " = " + back + ";";
 }
 
+std::string Translator::checkSorted(const AlgoRange& r, const std::string& n, const std::string& which) const {
+  std::string i = r.f + "_sorted", data = r.o + r.data;
+  return "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
+         ") { if (" + i + " != " + r.f + ") __CPROVER_assert(" + data + "[" + i + " - 1] <= " +
+         data + "[" + i + "], " + quoted("precondition of '" + n + "': " + which + " range is sorted") + "); } ";
+}
+
 // SLV-95: check both ranges even when one is empty.
 Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
   if (c.getNumArgs() != 4) return fail(n + " with these arguments (not translated yet)");
@@ -1690,13 +1699,9 @@ Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
                 "; } " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
                 " < " + y + ")); })");
   }
-  auto sorted = [&](const AlgoRange& r, const std::string& which) {
-    return "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
-           ") { if (" + i + " != " + r.f + ") __CPROVER_assert(" + at(r, i + " - 1") + " <= " + at(r, i) +
-           ", " + quoted("precondition of 'std::includes': " + which + " range is sorted") + "); } ";
-  };
+  if (n != "std::includes") return fail(n + " with two ranges (not translated yet)");
   // Match each occurrence once, including repeated elements.
-  return Text(head + sorted(a, "first") + sorted(b, "second") + init + "while (" + both + ") { if (" +
+  return Text(head + checkSorted(a, n, "first") + checkSorted(b, n, "second") + init + "while (" + both + ") { if (" +
               y + " < " + x + ") break; if (" + x + " == " + y + ") ++" + j + "; ++" + i + "; } " +
               j + " == " + b.l + "; })");
 }

@@ -712,6 +712,8 @@ class Translator {
   // last, d_first, init): a prefix sum whose result is d_first + N.
   static bool prefixSum(const CallExpr& c);
   bool resultUnused(const Expr& e);
+  std::string checkSorted(const AlgoRange& r, const std::string& n, const std::string& which) const;
+  std::expected<Iter, std::string> setOperation(const CallExpr& c, const std::string& n, bool indexOnly);
   Text compareRanges(const CallExpr& c, const std::string& n);
   std::optional<Text> algoCall(const CallExpr& c);
   std::optional<std::expected<Iter, std::string>> extremeLoop(const CallExpr& c);
