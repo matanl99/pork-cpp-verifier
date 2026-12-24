@@ -45,5 +45,46 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
   return pair;
 }
 
+enum class Stage { witness, coverage, equality };
+constexpr auto gap = "reference input excluded by implementation";
+constexpr auto difference = "different observable results";
+
+struct Query {
+  std::string id, setup, covered, compare;
+  bool bounded, alternative;
+
+  std::string program(Stage stage) const {
+    if (stage == Stage::witness)
+      return setup + "__CPROVER_assert(0, \"" + kGoldMarker + "\");\n}\n";
+    if (stage == Stage::coverage)
+      return setup + "__CPROVER_assert(" + covered + ", \"" + gap + "\");\n}\n";
+    return setup + compare + "}\n";
+  }
+};
+
+bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
+  if (!result) {
+    d.status = result.error().timedOut ? "timeout" : "unknown";
+    d.detail = result.error().message;
+    return false;
+  }
+  if (stage == Stage::witness && result->empty()) {
+    d.domain = "empty";
+    d.detail = "empty reference domain";
+    return false;
+  }
+  for (const auto& failure : *result) {
+    if (stage == Stage::witness && failure.description == kGoldMarker && failure.missingFunction.empty()) continue;
+    if (stage == Stage::coverage && failure.description == gap) d.domain = "uncovered";
+    if (stage == Stage::equality && failure.description == difference) d.status = "different";
+    d.detail = failure.description;
+    if (!failure.modelInputs.empty()) d.detail += "\n" + failure.modelInputs;
+    return false;
+  }
+  if (stage == Stage::witness) d.domain = "nonempty";
+  if (stage == Stage::coverage) d.domain = "covered";
+  return true;
+}
+
 }  // namespace
 }  // namespace pork
