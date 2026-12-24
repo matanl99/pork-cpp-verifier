@@ -66,7 +66,7 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
       inputs += "    " + name + "\n";
       continue;
     }
-    if (name == "input span" && values->size() == 2) {
+    if ((name == "input span" || name == "input array") && values->size() == 2) {
       const auto* index = values->front().getAsObject();
       if (!index) continue;
       // CBMC prints the unsigned long index with a suffix, e.g. 2ul.

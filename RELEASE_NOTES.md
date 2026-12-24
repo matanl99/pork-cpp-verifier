@@ -38,6 +38,13 @@ Changes since 0.15.0.
   `std::span<const T>` over the same integer elements, and a difference
   names the index and value of each element (DIA-1, DIA-3).
   [Pork Diamond](docs/diamond.md)
+- **Diamond compares functions that read the same array or span.** Two
+  free functions with the same integer result and a like read-only
+  buffer, a `std::span<const T>` or a `const std::array<T, N>&` over
+  integer elements, are compared on the same arbitrary elements. A
+  difference, or an input the replacement does not allow, shows every
+  element of the common input in index order (DIA-1, DIA-3, DIA-6).
+  A writable buffer and more than one buffer are not compared.
 - **Diamond says first when the reference is not Stone.** When the
   reference of a `PORK_EQUIVALENT` is not Stone, the comparison names the
   reference and its reason, in the text and in `--verdicts-out`, before

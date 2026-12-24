@@ -101,7 +101,9 @@ No relation declared                  ordinary Silver and Gold rules only
 
 A timeout or an unsupported obligation is not a counterexample. A real
 difference identifies a common input and the two observed outcomes.
-For representable buffer inputs, report each remaining element with its
+For matching read-only buffers report all elements from index zero in
+order for both a domain gap and a result difference. For a pointer and
+count mapped to a representable span, report each remaining element with its
 index after the first value, also when the replacement excludes an input.
 A failed mandatory relation prevents using the function as Silver evidence
 for callers. Shield keeps its separate product inventory and coverage rules.

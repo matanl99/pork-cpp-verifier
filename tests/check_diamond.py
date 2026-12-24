@@ -1,5 +1,6 @@
 """Compare the analyzer with ordinary compiled executions over every byte."""
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -130,7 +131,18 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     for name in ("head", "limited_only_here"):
         assert rows[name]["level"] == "gold" and rows[name]["size_bound"] == 4, text
         assert rows[name]["diamond"]["status"] == "equal" and not rows[name]["diamond"]["proved"], text
-    assert rows["nonempty"]["diamond"]["domain"] == "uncovered", text
+    for name in ("array_wrong", "fixed_wrong", "last", "array_gap", "fixed_gap", "span_gap", "nonempty"):
+        result = rows[name]["diamond"]
+        detail = result["detail"]
+        kind = "array" if name.startswith("array_") else "span"
+        size = 4 if kind == "array" else int(re.search(r"input size = (\d+)", detail).group(1))
+        elements = re.findall(rf"input {kind}\[(\d+)\] = ([^\n]+)", detail)
+        assert [int(i) for i, value in elements] == list(range(size)), detail
+        assert all(f"input {kind}[{i}] = {value}" in text for i, value in elements), text
+        if name.endswith("_gap"):
+            assert result["domain"] == "uncovered" and elements[1][1] == "42", detail
+        if name == "nonempty":
+            assert result["domain"] == "uncovered" and size == 0, detail
     assert "reference signature mismatch" in rows["wrong_extent"]["diamond"]["detail"], text
     for name in ("mutable_impl", "writable_impl"):
         assert "read-only integer buffer" in rows[name]["diamond"]["detail"], text

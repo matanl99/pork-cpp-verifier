@@ -71,3 +71,19 @@ int wrong_extent(std::span<const int, 3> v) { return v[0]; }
 int writable_ref(Array& a) { return a[0]; }
 PORK_EQUIVALENT(writable_ref)
 int writable_impl(Array& a) { return a[0]; }
+
+PORK_EQUIVALENT(array_ref)
+int array_gap(const Array& a) {
+  PORK_PRE(a[1] != 42);
+  return 0;
+}
+PORK_EQUIVALENT(fixed_ref)
+int fixed_gap(Fixed v) {
+  PORK_PRE(v[1] != 42);
+  return 0;
+}
+PORK_EQUIVALENT(first)
+int span_gap(Span v) {
+  PORK_PRE(v.size() < 2 || v[1] != 42);
+  return 0;
+}

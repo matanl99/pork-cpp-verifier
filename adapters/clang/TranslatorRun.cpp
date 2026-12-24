@@ -377,7 +377,10 @@ std::expected<CFunction, std::string> Translator::run() {
             if (!most || *most > options_.vectorBound) pair.spanBound = options_.vectorBound;
           }
           pair.sharedInputs += "  pork_a0.data = pork_a0.size || " + nondet("_Bool") + " ? &pork_data.v[0] : 0;\n"
-                               "  __CPROVER_input(\"input size\", pork_a0.size);\n";
+                               "  __CPROVER_input(\"input size\", pork_a0.size);\n"
+                               "  __CPROVER_input(\"input null\", (int)(pork_a0.data == 0));\n"
+                               "  for (unsigned long pork_j = 0; pork_j < pork_a0.size; ++pork_j)\n"
+                               "    __CPROVER_input(\"input span\", pork_j, +pork_data.v[pork_j]);\n";
         }
       }
       bool preBounded = false;
@@ -449,6 +452,13 @@ std::expected<CFunction, std::string> Translator::run() {
       if (array && array->getElementType()->isIntegerType() && !array->getElementType().isVolatileQualified()) {
         pair.buffer = Comparison::Buffer::fixed;
         pair.sharedInputs = harness;
+        // The trace traverses the whole array even for a single indexed read.
+        const auto count = array->getSize().getZExtValue();
+        if (count >= options_.unwind && count <= options_.maxArrayUnwind)
+          pair.sharedInputs += std::string(kRoundsMarker) + std::to_string(count + 1) + " */\n";
+        pair.sharedInputs +=
+            "  for (unsigned long pork_j = 0; pork_j < " + std::to_string(count) + "ul; ++pork_j)\n"
+            "    __CPROVER_input(\"input array\", pork_j, +pork_a0.v[pork_j]);\n";
       }
     }
     // STN-170: a char array the body reads as a C string has a '\0' in it,

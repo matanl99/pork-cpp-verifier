@@ -87,7 +87,8 @@ Two free functions returning the same integer type can take one matching
 `const std::array<T, N>&`, `std::span<const T, N>` or `std::span<const T>`.
 The element type must be a non-volatile integer. Both functions see the
 same length and the same arbitrary elements. The comparison checks the
-return values. Writable buffers and multiple buffers are outside this form.
+return values. CBMC counterexamples list the elements in index order,
+including when a precondition excludes a reference input. Writable buffers and multiple buffers are outside this form.
 
 For example, the following reference admits every span of at most four
 elements. With `--vector-bound=4` or higher, the comparison covers its
