@@ -3214,9 +3214,10 @@ by an insert) is not proved.
 
 SLV-183  Range members of sequences and container adaptors  [allows]
 append_range(rg), prepend_range(rg), assign_range(rg) and insert_range(pos,
-rg) of std::vector, std::deque, std::list and std::basic_string
-(prepend_range not on a vector; insert_range with pos a position of the
-container, giving the position of the first inserted element), and
+rg) of std::vector, std::inplace_vector (SLV-147), std::deque, std::list
+and std::basic_string where available (prepend_range on deque and list,
+insert_range with pos a position of the container, giving the position
+of the first inserted element), and
 push_range(rg) of std::stack, std::queue and
 std::priority_queue, shall be translated when rg is a whole sequence, a
 std::array or a span, another object than the container
@@ -3224,7 +3225,11 @@ std::array or a span, another object than the container
 insert rg's elements in order at the end (a priority queue keeps its best
 element on top), prepend_range at the beginning, and assign_range
 replaces the elements with them. The size limit of the model applies as
-for insert. Any other range (a view, a temporary) is not translated.
+for insert. A span may also be the temporary result of first, last or
+subspan, including on a span made from an array or vector. The slice and
+its preconditions are evaluated once before the container changes. Its
+elements shall not overlap the destination, as for a named span. Other
+temporary ranges are not translated by this rule.
 
 SLV-184  std::bitset  [allows]
 A std::bitset<N> with 0 < N <= 4096 shall be translated as its N bits

@@ -1034,6 +1034,12 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   // literal as a range ends with its '\0').
   if ((member == "assign_range" || member == "append_range") && nargs == 1) {
     const Expr* a = c.getArg(first);
+    if (silverSpanSpec(a->getType()) != nullptr) {
+      if (!isPath(object)) return fail("std::string::" + member + " on a temporary");
+      TRY(o, objectExpr(object));
+      TRY(ins, rangeInsert(o, spec, "std::string", member, member == "append_range" ? o + ".size" : "0ul", a, nullptr));
+      return "(" + ins + ", " + o + ")";
+    }
     if (stringSpec(a->getType()) == nullptr && viewSpec(a->getType()) == nullptr)
       return fail("std::string::" + member + " with a range of type " + a->getType().getAsString() +
                   " (not translated yet)");

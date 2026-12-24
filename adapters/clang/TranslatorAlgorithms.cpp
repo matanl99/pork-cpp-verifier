@@ -460,17 +460,33 @@ std::expected<std::string, std::string> Translator::rangeInsert(const std::strin
     to = jx->index;
     range = "__CPROVER_assert(" + l + " <= " + x + " && " + x + " <= " + src + "->size, " +
             quoted("precondition of '" + seq + "::" + member + "': [i, j) is a valid range") + "); ";
-  } else if (!isList(first) && isPath(first->IgnoreImplicit())) {
+  } else if (!isList(first) && (isPath(first->IgnoreImplicit()) || member.ends_with("_range"))) {
     // SLV-183: a whole range rg (insert_range, append_range,
     // prepend_range, assign_range, push_range): a sequence, a std::array or
     // a span, another object than o ([sequence.reqmts]: rg shall not
     // overlap the container).
     const Expr* rg = first->IgnoreImplicit();
     QualType rt = rg->getType().getNonReferenceType().getUnqualifiedType();
+    const bool temporary = !isPath(rg);
+    if (temporary) {
+      const auto* call = dyn_cast<CXXMemberCallExpr>(rg->IgnoreParens());
+      const auto* md = call != nullptr ? call->getMethodDecl() : nullptr;
+      const std::string part = md != nullptr ? memberName(*md) : "";
+      const Expr* base = call != nullptr ? call->getImplicitObjectArgument() : nullptr;
+      if (silverSpanSpec(rt) == nullptr || base == nullptr || silverSpanSpec(base->getType()) == nullptr ||
+          (part != "first" && part != "last" && part != "subspan"))
+        return fail(seq + "::" + member + " of a temporary (name the range in a local first)");
+    }
     TRY(cr, expr(rg));
     if (cr == o) return fail(seq + "::" + member + " of the container itself");
     TRY(st, cType(rt));
-    decl = "const " + st + " *" + src + " = &" + cr + "; ";
+    // Evaluate the slice once, including its bounds checks, before changing
+    // the destination. Only the span descriptor is copied.
+    if (temporary) {
+      decl = "const " + st + " pork_esv" + k + " = " + cr + "; ";
+      cr = "pork_esv" + k;
+    }
+    decl += "const " + st + " *" + src + " = &" + cr + "; ";
     from = "0ul";
     if (const auto* rs = sequenceSpec(rt)) {
       if (!convertible(optionalValue(*rs), optionalValue(spec))) return fail(seq + "::" + member + " from another element type");
@@ -499,6 +515,7 @@ std::expected<std::string, std::string> Translator::rangeInsert(const std::strin
     from = "0ul";
     to = src + "->size";
   }
+  if (member == "assign_range") decl += o + ".size = 0; ";
   TRY(et, cType(optionalValue(spec)));
   std::string n = "(" + x + " - " + l + ")";
   std::string ok = f + " <= " + o + ".size && " + l + " <= " + x + " && " + x + " <= " + size + " && " + o +

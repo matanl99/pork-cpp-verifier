@@ -74,6 +74,17 @@ Changes since 0.15.0.
   still checked, and `data() + n` stays pointer arithmetic (STN-39,
   STN-78).
 
+### Silver
+
+- **A slice of a span as the range of a range member.** `append_range`,
+  `assign_range`, `insert_range`, `prepend_range` and `push_range` are
+  translated when the argument is `first`, `last` or `subspan` of a span
+  written in the call, as in `v.append_range(in.first(n))`, with the
+  slice evaluated once before the destination changes. `std::string`'s
+  range members take a span, and `std::inplace_vector` is among the
+  containers. Another temporary range gets the advice to name it in a
+  local first (SLV-183).
+
 ### Fixes
 
 - **The contract files are found from where the binary is.** A source
