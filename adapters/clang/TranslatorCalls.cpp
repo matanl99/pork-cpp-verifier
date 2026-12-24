@@ -303,6 +303,29 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
     TRY(v, expr(c.getArg(1)));
     return "memset(&(" + x + "), " + v + ", sizeof(" + x + "))";
   }
+  if (auto m = memcpyWhole(c); m && m->from) {
+    // STN-253: sizeof x bytes from position k of the span into x. The
+    // bytes shall be inside the span's size (not its capacity in the model).
+    TRY(x, expr(m->xRef));
+    TRY(s, expr(m->from->spanRef));
+    std::string k = "0ul";
+    if (m->from->offset != nullptr) {
+      TRY(o, expr(m->from->offset));
+      k = "(unsigned long)(" + o + ")";
+      if (m->from->offset->getType()->isSignedIntegerType())
+        k = "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, \"" +
+            "buffer position not negative\"); (unsigned long)pork_k; })";
+    }
+    byteDecls();
+    QualType tx = m->x->getType().getNonReferenceType();
+    std::string n = std::to_string(++loops_);
+    std::string at = "pork_bk" + n;
+    std::string read = "unsigned long " + at + " = " + k + "; __CPROVER_assert(" + at + " <= (" + s + ").size && (" + s +
+                       ").size - " + at + " >= sizeof(" + x + "), \"buffer read inside the span\"); memcpy(&(" + x +
+                       "), (" + s + ").data + " + at + ", sizeof(" + x + ")); ";
+    TRY(check, validBits(tx, x, x));
+    return "({ " + read + check + "(void)0; })";
+  }
   if (auto m = memcpyWhole(c)) {
     TRY(x, expr(m->xRef));
     if (m->literal != nullptr) {

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "Lookup.hpp"
+#include "Span.hpp"
 
 namespace pork {
 
@@ -75,6 +76,44 @@ inline std::optional<std::pair<const clang::VarDecl*, const clang::DeclRefExpr*>
   return std::pair{x, dr};
 }
 
+// STN-253: a byte type, whose objects any bytes may be copied into and out
+// of: char, signed char, unsigned char and std::byte.
+inline bool byteType(QualType t) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (t->isSpecificBuiltinType(BuiltinType::Char_S) || t->isSpecificBuiltinType(BuiltinType::Char_U) ||
+      t->isSpecificBuiltinType(BuiltinType::SChar) || t->isSpecificBuiltinType(BuiltinType::UChar))
+    return true;
+  const auto* e = t->getAsEnumDecl();
+  return e != nullptr && e->getName() == "byte" && e->isInStdNamespace();
+}
+
+// STN-253: a position in a std::span of bytes named directly, `s.data()`
+// or `s.data() + k` with an integer k. The span's size bounds it; Silver
+// proves that what is read stays inside.
+struct BufferPlace {
+  const clang::VarDecl* span = nullptr;
+  const clang::DeclRefExpr* spanRef = nullptr;
+  const clang::Expr* offset = nullptr;  // nullptr: s.data() itself
+};
+inline std::optional<BufferPlace> bufferPlace(const Expr* e) {
+  e = e->IgnoreParenImpCasts();
+  const Expr* offset = nullptr;
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_Add) {
+    offset = b->getRHS();
+    e = b->getLHS()->IgnoreParenImpCasts();
+    if (!offset->getType()->isIntegerType()) return std::nullopt;
+  }
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getName() != "data")
+    return std::nullopt;
+  const auto* dr = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (v == nullptr || v->getType()->isReferenceType()) return std::nullopt;
+  const auto* spec = silverSpanSpec(v->getType());
+  if (spec == nullptr || !byteType(spanElement(*spec))) return std::nullopt;
+  return BufferPlace{v, dr, offset};
+}
+
 // STN-17, STN-39 (memcpy och memmove över hela objekt): `memcpy(&x, &y, n)`
 // (std:: eller inte, också memmove) där x är som i memset, y en lokal, en
 // parameter eller (för en char-array x) en strängliteral, och n är `sizeof`
@@ -87,6 +126,7 @@ struct ByteCopy {
   const clang::DeclRefExpr* yRef = nullptr;
   const clang::StringLiteral* literal = nullptr;
   bool move = false;  // memmove: x och y får överlappa
+  std::optional<BufferPlace> from;  // STN-253: the source is a position in a span of bytes
 };
 inline const clang::FunctionDecl* memcpyFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
@@ -104,16 +144,23 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
   ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, hasName(fd, "memmove")};
   if (const auto* lit = dyn_cast<StringLiteral>(c.getArg(1)->IgnoreParenImpCasts())) {
     b.literal = lit;
-  } else {
-    auto src = byteObject(c.getArg(1), true);
-    if (!src) return std::nullopt;
+  } else if (auto src = byteObject(c.getArg(1), true)) {
     b.y = src->first;
     b.yRef = src->second;
+  } else if (auto place = bufferPlace(c.getArg(1))) {
+    b.from = place;
+  } else {
+    return std::nullopt;
   }
   const auto* n = dyn_cast<UnaryExprOrTypeTraitExpr>(c.getArg(2)->IgnoreParenImpCasts());
   if (n == nullptr || n->getKind() != UETT_SizeOf) return std::nullopt;
   ASTContext& ctx = b.x->getASTContext();
   QualType tx = b.x->getType().getNonReferenceType();
+  if (b.from) {  // the size is x's: sizeof x or sizeof(T)
+    if (n->isArgumentType()) return ctx.hasSameUnqualifiedType(n->getArgumentType(), tx) ? std::optional(b) : std::nullopt;
+    const auto* nr = dyn_cast<DeclRefExpr>(n->getArgumentExpr()->IgnoreParens());
+    return nr != nullptr && nr->getDecl() == b.x ? std::optional(b) : std::nullopt;
+  }
   QualType ty = b.y != nullptr ? b.y->getType().getNonReferenceType() : b.literal->getType();
   if (n->isArgumentType()) {
     if (!ctx.hasSameUnqualifiedType(n->getArgumentType(), tx) && !ctx.hasSameUnqualifiedType(n->getArgumentType(), ty))

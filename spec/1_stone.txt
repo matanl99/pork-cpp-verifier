@@ -6246,3 +6246,17 @@ call ... may be the same object and one is changed`), and so is a pointer
 to an array that goes out of scope. Stepping the pointer to the next array
 (`a[1]`, `a + 1`) stays rejected (STN-39). A pointer to an array of
 unknown or variable length (`int (*a)[]`, `int (*a)[n]`) is not allowed.
+
+STN-253  Bytes from a span of bytes  [allows]
+`std::memcpy(&x, s.data() + k, sizeof x)` (also memmove, `s.data()` for
+k = 0, `sizeof(T)` for x's type T), where s is a std::span of a byte type
+(char, signed char, unsigned char, std::byte) named directly and x a whole
+local variable or T& parameter, shall be allowed: it reads sizeof x bytes
+of s from position k into all of x, as a reinterpretation (STN-39: x's
+type shall be one every bit pattern of which STN-39 allows; a pointer is
+not). s is read as `s[k]` is, so the loan model checks that what s borrows
+is still alive and unchanged, and the flow (BRZ) takes x's value from s
+and k. Silver proves k >= 0 and k + sizeof x <= s.size() (SLV-3), and for
+a bool or an enumeration that the bytes are a value of it (SLV-11).
+Writing into a span, memset over part of it and memmove inside it are not
+covered by this rule.

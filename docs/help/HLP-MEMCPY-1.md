@@ -55,26 +55,30 @@ use an indexed loop. Copy backwards if the destination starts after
 the source, forwards if it starts before it. If the starts coincide,
 there is nothing to move.
 
-**Reading or writing a word:** Take the part as a fixed-size `std::span`
-and copy it through a local array. For an eight-byte word:
+**Reading a word:** Stone accepts `std::memcpy(&w, in.data() + i, sizeof w)`
+when `in` is a `std::span` of bytes (`char`, `unsigned char`, `signed char`
+or `std::byte`) named directly and `w` a whole local (STN-253). Silver proves
+`i + sizeof w <= in.size()`, so state it before the copy:
 
 ```cpp
-// before
 std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
-  std::uint64_t w = 0;
+  PORK_PRE(i <= in.size() && in.size() - i >= sizeof(std::uint64_t));
+  std::uint64_t w;
   std::memcpy(&w, in.data() + i, sizeof w);
   return w;
 }
+```
 
-// after
-std::uint64_t load(std::span<const std::uint8_t, 8> part) {
-  std::uint8_t a[8] = {};
-  for (std::size_t k = 0; k < 8; ++k) a[k] = part[k];
-  std::uint64_t w;
-  std::memcpy(&w, a, sizeof w);
-  return w;
+**Writing a word:** Take the part as a fixed-size `std::span` and copy
+through a local array:
+
+```cpp
+// before
+void store_at(std::span<std::uint8_t> out, std::size_t i, std::uint64_t w) {
+  std::memcpy(out.data() + i, &w, sizeof w);
 }
 
+// after
 void store(std::span<std::uint8_t, 8> part, std::uint64_t w) {
   std::uint8_t a[8] = {};
   std::memcpy(a, &w, sizeof a);
@@ -82,16 +86,13 @@ void store(std::span<std::uint8_t, 8> part, std::uint64_t w) {
 }
 
 // in the loop
-for (; i + 8 <= n; i += 8) {
-  std::uint64_t w = load(in.subspan(i).first<8>());
-  store(out.subspan(i).first<8>(), work(w));
-}
+for (; i + 8 <= n; i += 8) store(out.subspan(i).first<8>(), work(load_at(in, i)));
 ```
 
-Both are Stone and Silver. With clang and GCC at `-O2`, `load` is a single 8-byte load
-and `store` a single 8-byte store, as with the `memcpy` at `in.data() + i`. Silver checks
-the bound where the part is taken (`first<8>()`: count <= size()), so the loop states it:
-`i + 8 <= n`.
+Both are Stone and Silver. With clang and GCC at `-O2`, `store` is a single
+8-byte store, as with the `memcpy` at `out.data() + i`. Silver checks the
+bound where the part is taken (`first<8>()`: count <= size()), so the loop
+states it: `i + 8 <= n`.
 
 `memcpy` gives the machine's byte order. Where a format fixes one, convert with
 `std::byteswap` when `std::endian::native` differs.

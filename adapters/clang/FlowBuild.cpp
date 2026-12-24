@@ -1251,6 +1251,10 @@ class Builder {
         FlowValues v;
         if (memsetWhole(*c)) v = eval(c->getArg(1));
         else if (auto m = memcpyWhole(*c); m && m->yRef != nullptr) v = eval(m->yRef);
+        else if (m && m->from) {  // STN-253: the span's bytes and where they are taken
+          v = eval(m->from->spanRef);
+          if (m->from->offset != nullptr) append(v, eval(m->from->offset));
+        }
         if (innerWrites_.insert(c).second) assign(w->second, std::move(v), false, mayBeSkipped(c));
         return {};
       }

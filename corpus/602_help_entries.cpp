@@ -190,8 +190,14 @@ int ratio(int x, int log_level) {
 // help: HLP-MEMCPY-1
 // rules: STN-17
 // expect: not-stone: memcpy other than between whole objects
+void store_at(std::span<std::uint8_t> out, std::size_t i, std::uint64_t w) {
+  std::memcpy(out.data() + i, &w, sizeof w);
+}
+
+// rules: STN-253
+// expect: stone: assuming std::memcpy, type std::span
 std::uint64_t load_at(std::span<const std::uint8_t> in, std::size_t i) {
-  std::uint64_t w = 0;
+  std::uint64_t w;
   std::memcpy(&w, in.data() + i, sizeof w);
   return w;
 }

@@ -1196,8 +1196,26 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
                 "one of them or of their type" + rule;
   std::string name = "'" + m->x->getNameAsString() + "'";
   QualType tx = m->x->getType().getNonReferenceType();
-  QualType ty = m->y != nullptr ? m->y->getType().getNonReferenceType() : m->literal->getType();
   if (tx.isConstQualified()) return fn + " into " + name + ", which is const" + rule;
+  if (m->from) {
+    // STN-253: sizeof x bytes of a span of bytes into all of x, a
+    // reinterpretation of those bytes as x (punTypes); Silver proves the
+    // bytes are inside the span. The span is read as s[k] would be.
+    QualType bytes = ctx.getConstantArrayType(ctx.UnsignedCharTy, llvm::APInt(64, ctx.getTypeSizeInChars(tx).getQuantity()),
+                                              nullptr, ArraySizeModifier::Normal, 0);
+    if (auto r = punTypes(tx, bytes, fn + " into " + name)) return *r;
+    markRead(m->from->spanRef);
+    if (auto r = expr(m->from->spanRef)) return r;
+    if (m->from->offset != nullptr) {
+      markRead(m->from->offset);
+      if (auto r = expr(m->from->offset)) return r;
+    }
+    if (auto r = written(m->xRef)) return r;
+    noteWrites(m->xRef);
+    unassigned_.erase(m->x);
+    return recordCallee(*memcpyFunction(c));
+  }
+  QualType ty = m->y != nullptr ? m->y->getType().getNonReferenceType() : m->literal->getType();
   if (!m->move && m->y == m->x)
     return fn + " from " + name + " to itself: the objects shall not overlap (memmove allows it)" + rule;
   bool same = ctx.hasSameUnqualifiedType(tx, ty);
