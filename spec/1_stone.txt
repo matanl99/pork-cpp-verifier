@@ -5647,3 +5647,12 @@ A literal store initializes the object. Local pointer copies borrow the
 same identity. Release once with free on the original pointer. The only
 standalone null release is free(nullptr). No new/delete operation can
 satisfy this obligation. Library calls remain explicit dependencies.
+
+Zeroed C arrays [test: local_owners]
+The owner may start at calloc(count, sizeof(int)). Keep element count
+separate from element size. Zeroed bytes represent zero for int. This
+does not establish general class initialization. Null returns exit before
+access. A non-null zero-size result must be freed without dereferencing.
+A literal index must be smaller than the literal count. For a size_t
+parameter only index zero inside a nonzero guard is admitted. No general
+product or object size proof is implied. Silver declines these bodies.

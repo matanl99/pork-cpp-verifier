@@ -63,7 +63,17 @@ struct Storage {
   bool initialized = false;
   std::set<const VarDecl*> loans{};
 
+  // A dynamic count proves only the first element, under a positive
+  // count guard. No multiplication or general range inference is used.
+  const ParmVarDecl* dynamicCount = nullptr;
+  uint64_t count = 1;
+
   bool deref(const Expr* e) const {
+    if (const auto* a = dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts())) {
+      const auto* i = dyn_cast<IntegerLiteral>(a->getIdx()->IgnoreParenImpCasts());
+      return i && i->getValue().getLimitedValue() < count && var(a->getBase()) == owner;
+    }
+    if (!count) return false;
     const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
     if (!u || u->getOpcode() != UO_Deref) return false;
     const auto* v = var(u->getSubExpr());
@@ -80,6 +90,20 @@ struct Storage {
       return {};
     }
     if (!live) return "use after free";
+    if (const auto* test = dyn_cast<IfStmt>(s); test && dynamicCount && !test->isConsteval() &&
+        !test->isConstexpr() && !test->getInit() && !test->getConditionVariable() && !test->getElse() &&
+        var(test->getCond()) == dynamicCount) {
+      const auto* body = dyn_cast<CompoundStmt>(test->getThen());
+      if (!body) return "requires a guarded element block";
+      Storage branch = *this;
+      branch.dynamicCount = nullptr;
+      branch.count = 1;
+      for (const auto* child : body->body()) {
+        if (auto why = branch.step(child); !why.empty()) return why;
+        if (!branch.live) return "conditional free leaves a live alternative";
+      }
+      return {};
+    }
     if (isa<CXXDeleteExpr>(s)) return "delete cannot release C storage";
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
         deref(b->getLHS()) && isa<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts())) {
@@ -103,8 +127,11 @@ struct Storage {
 // Return true only for this protocol. A nonempty reason rejects the body.
 bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, std::string& reason) {
   if (isa<CXXMethodDecl>(fd) || fd.isTemplated() || fd.isVariadic() || fd.hasAttrs() ||
-      !fd.getReturnType()->isVoidType() || fd.getNumParams() || !fd.getASTContext().getLangOpts().CPlusPlus20)
+      !fd.getReturnType()->isVoidType() || fd.getNumParams() > 1 || !fd.getASTContext().getLangOpts().CPlusPlus20)
     return false;
+  const auto* count = fd.getNumParams() ? fd.getParamDecl(0) : nullptr;
+  if (count && (!fd.getASTContext().hasSameType(count->getType(), fd.getASTContext().getSizeType()) ||
+                count->hasDefaultArg() || count->hasAttrs())) return false;
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!body || body->body_empty()) return false;
   const auto* first = body->body_front();
@@ -115,9 +142,10 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
   }
   const auto* owner = localVar(first);
   const auto* call = allocation(owner);
-  if (!library(call, "malloc", 1)) return false;
+  const bool zeroed = library(call, "calloc", 2);
+  if (!zeroed && !library(call, "malloc", 1)) return false;
   ASTContext& ctx = fd.getASTContext();
-  if (!ctx.hasSameType(owner->getType(), ctx.getPointerType(ctx.IntTy)) || !intSize(call->getArg(0), ctx)) {
+  if (!ctx.hasSameType(owner->getType(), ctx.getPointerType(ctx.IntTy)) || !intSize(call->getArg(zeroed ? 1 : 0), ctx)) {
     reason = "requires int storage of the matching size";
     return true;
   }
@@ -127,6 +155,20 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
     return true;
   }
   Storage state{ctx, calls, owner};
+  if (zeroed) {
+    const auto* n = call->getArg(0)->IgnoreParenImpCasts();
+    state.initialized = true;
+    if (const auto* literal = dyn_cast<IntegerLiteral>(n);
+        literal && literal->getValue().getActiveBits() <= ctx.getTypeSize(ctx.getSizeType())) {
+      state.count = literal->getValue().getLimitedValue();
+    } else if (count && var(n) == count) {
+      state.dynamicCount = count;
+      state.count = 0;
+    } else {
+      reason = "requires a literal or size_t element count";
+      return true;
+    }
+  }
   for (auto it = body->body_begin() + 2; it != body->body_end(); ++it) {
     reason = state.step(*it);
     if (!reason.empty()) return true;

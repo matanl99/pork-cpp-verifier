@@ -144,3 +144,7 @@ check("malloc.cpp", {"scalar": "stone", "free_null": "stone", "mixed": reject + 
                      "twice": reject + "second free", "late": reject + "use after free",
                      "uninitialized": reject + "read before", "unchecked": reject + "requires a null",
                      "wrong_family": reject + "call requires"}, *storage_flags)
+check("calloc.cpp", {"both": "stone", "dynamic_count": "stone", "zero_size": "stone",
+                     "zero_read": reject + "unsupported C storage", "wrong_type": reject + "requires int",
+                     "wrong_size": reject + "requires int", "interior_free": reject + "free requires",
+                     "conditional": reject + "conditional free"}, *storage_flags)
