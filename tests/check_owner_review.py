@@ -21,9 +21,13 @@ def expect(output, function, verdict):
     assert ": " + function + ": " + verdict in output, output
 
 
-transfer = analyze("transfer")
-for function in ("probe", "probeAssign"):
-    expect(transfer, function, "not-stone: loans: passes 'a.r_', which may be empty")
+# A computed null replacement may itself read the moved-from object.
+# Reject it at the transfer site, before checking the subsequent calls.
+for flags, method in [((), "Owner::Owner"), (("-DLITERAL_CTOR",), "Owner::operator=")]:
+    transfer = analyze("transfer", flags=flags)
+    for function in ("probe", "probeAssign"):
+        expect(transfer, function, "not-stone")
+    assert method + ": untracked ownership transfer" in transfer, transfer
 
 direct = ("Chain::push_front", "nil", "normal", "attributed", "late_free")
 clients = ("one", "many", "call_many", "call_nil", "call_late")

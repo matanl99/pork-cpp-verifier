@@ -1,14 +1,9 @@
-#include "OwnerComparison.hpp"
+#include "OwningField.hpp"
 #include "OwnerSlot.hpp"
 #include "LocalCheck.hpp"
 #include "PureExchange.hpp"
 
 #include <clang/Basic/SourceManager.h>
-
-#include <cstdlib>
-#include <iostream>
-#include <string_view>
-#include <syncstream>
 
 namespace pork {
 namespace {
@@ -89,9 +84,8 @@ class Method {
       const OwnerTransition::Slots slots{p.receiver, same ? p.receiver : p.argument};
       if (exceptional) exceptional->join(slots);
       else exceptional = slots;
-      // STN-175 merges the before/after states at handlers. A wrapper
-      // does not export its intermediate states. Only publish a summary
-      // when every unwind edge preserves this concrete input.
+      // Require stable occupancy at each throwing edge of the method.
+      // STN-175 separately propagates losses between calls in wrappers.
       if (entry && *entry != slots)
         return fail(at, "exceptional exit changes owner occupancy");
       return true;
@@ -157,12 +151,22 @@ class Method {
       nonnull = false;
     }
     auto* tested = slot(p, operand);
-    if (!tested) return fail(cond, "unsupported ownership condition");
-    if (!tested->valid()) return fail(cond, "test of " + state(*tested));
     Path other = p;
-    using Edge = OwnerSlot::Edge;
-    if (tested->refine(nonnull) == Edge::impossible) p.live = false;
-    if (slot(other, operand)->refine(!nonnull) == Edge::impossible) other.live = false;
+    if (tested) {
+      if (!tested->valid()) return fail(cond, "test of " + state(*tested));
+      using Edge = OwnerSlot::Edge;
+      if (tested->refine(nonnull) == Edge::impossible) p.live = false;
+      if (slot(other, operand)->refine(!nonnull) == Edge::impossible) other.live = false;
+    } else {
+      // A test of scalar metadata cannot refine the owner's state.
+      // Follow both branches. STN-108 separately checks metadata transfer.
+      const auto* op = dyn_cast<BinaryOperator>(cond->IgnoreParenImpCasts());
+      if (!op || !op->isComparisonOp() || !sibling(op->getLHS()) ||
+          !op->getLHS()->getType()->isArithmeticType() ||
+          !isa<IntegerLiteral>(op->getRHS()->IgnoreParenImpCasts()) ||
+          op->HasSideEffects(field.getASTContext()))
+        return fail(cond, "unsupported ownership condition");
+    }
     if (!walk(p, test.getThen()) || !walk(other, test.getElse())) return false;
     if (!p.live) p = other;
     else if (other.live) {
@@ -181,6 +185,15 @@ class Method {
     const auto* m = dyn_cast<MemberExpr>(e);
     const auto* other = m ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
     return other && other != &field && other->getParent() == field.getParent() && isThisField(e, *other);
+  }
+
+  bool metadataExchange(const FieldDecl* member, const Expr* rhs) const {
+    if (!peer || !member->getType()->isArithmeticType() || !literalExchange(rhs, true)) return false;
+    const auto* call = cast<CallExpr>(skipParens(rhs));
+    const auto* source = dyn_cast<MemberExpr>(call->getArg(0)->IgnoreParenImpCasts());
+    return source && !source->isArrow() && source->getMemberDecl() == member &&
+           variable(source->getBase()) == peer &&
+           field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation());
   }
 
   bool walk(Path& p, const Stmt* s) {
@@ -233,7 +246,7 @@ class Method {
     }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
       if (sibling(d->getArgument()) && (isa<CXXDestructorDecl>(method) ||
-          (primaryOwnerFlow() && method.isMoveAssignmentOperator()))) return true;
+          method.isMoveAssignmentOperator())) return true;
       auto* target = slot(p, d->getArgument());
       if (!target || d->isArrayForm() || !globalAllocation(d->getOperatorDelete()))
         return fail(d, "unsupported deletion");
@@ -243,7 +256,7 @@ class Method {
     // A disjoint sibling transfer is checked in the sibling's own pass.
     // No calls or reads crossing between fields can be skipped here.
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
-        primaryOwnerFlow() && method.isMoveAssignmentOperator() && sibling(b->getLHS()) &&
+        method.isMoveAssignmentOperator() && sibling(b->getLHS()) &&
         b->getLHS()->getType()->isPointerType() && literalExchange(b->getRHS())) {
       const auto* lhs = cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts());
       const auto* other = cast<FieldDecl>(lhs->getMemberDecl());
@@ -267,8 +280,13 @@ class Method {
       }
     }
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
-        sibling(b->getLHS()) && b->getLHS()->getType()->isArithmeticType() &&
-        !mentionsField(b->getRHS(), field) && !b->getRHS()->HasSideEffects(field.getASTContext()))
+        sibling(b->getLHS()) && b->getLHS()->getType()->isArithmeticType()) {
+      const auto* lhs = cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts());
+      if (metadataExchange(cast<FieldDecl>(lhs->getMemberDecl()), b->getRHS())) return true;
+      if (!mentionsField(b->getRHS(), field) && !b->getRHS()->HasSideEffects(field.getASTContext())) return true;
+    }
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u && u->isIncrementDecrementOp() &&
+        sibling(u->getSubExpr()) && u->getSubExpr()->getType()->isArithmeticType())
       return true;
     return fail(s, "unsupported operation on " + state(p.receiver));
   }
@@ -307,7 +325,7 @@ class Method {
           if (member->getType()->isPointerType() &&
               plainNew(init, member->getType()->getPointeeType(), field.getASTContext())) {
             if (!exit(p, init, true)) return failure;
-          } else if (init->HasSideEffects(field.getASTContext())) {
+          } else if (!metadataExchange(member, init) && init->HasSideEffects(field.getASTContext())) {
             return location(field, init->getBeginLoc()) + "unsupported sibling initializer";
           }
           continue;
@@ -344,7 +362,7 @@ std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m,
   // every sibling operation, including the same-object path.
   for (const auto* sibling : m.getParent()->fields())
     if (sibling != &f && sibling->getType()->isPointerType() && mentionsField(m.getBody(), *sibling) &&
-        !(primaryOwnerFlow() && m.isMoveAssignmentOperator()))
+        !m.isMoveAssignmentOperator())
       return "method also accesses a sibling pointer";
   const auto pointee = f.getType()->getPointeeType();
   if (pointee.isDestructedType() != QualType::DK_none)
@@ -379,7 +397,7 @@ std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m,
   return std::nullopt;
 }
 
-std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, OwnerProof* proof = nullptr) {
+std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, OwnerProof& proof) {
   if (auto why = ownerStructureProblem(f)) return why;
   if (rd.getNumBases()) return "unsupported base class";
   for (const auto* m : rd.methods()) {
@@ -402,77 +420,27 @@ std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, 
         peer = arg;
       }
     }
-    auto* uses = proof ? &proof->uses : nullptr;
+    auto* uses = &proof.uses;
     if (auto why = Method(f, *m, peer, false, uses).run()) return why;
     if (peer && !ctor)
       if (auto why = Method(f, *m, peer, true, uses).run()) return why;
-    if (proof && !ctor && !isa<CXXDestructorDecl>(m)) {
-      if (auto why = summarize(f, *m, peer, proof->effects[m->getCanonicalDecl()])) return why;
+    if (!ctor && !isa<CXXDestructorDecl>(m)) {
+      if (auto why = summarize(f, *m, peer, proof.effects[m->getCanonicalDecl()])) return why;
     }
   }
   return std::nullopt;
 }
 }  // namespace
 
-bool primaryOwnerFlow() {
-  static const bool enabled = [] {
-    const char* mode = std::getenv("PORK_TEST_OWNER_FLOW");
-    return mode && std::string_view(mode) == "primary";
-  }();
-  return enabled;
-}
-
-bool testOwnerFlow() {
-  static const bool enabled = [] {
-    const char* mode = std::getenv("PORK_TEST_OWNER_FLOW");
-    return primaryOwnerFlow() || (mode && std::string_view(mode) == "1");
-  }();
-  return enabled;
-}
-
-std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f, std::optional<std::string>& issue) {
+std::expected<OwnerProof, std::string> proveOwnerMethods(const clang::FieldDecl& f) {
   const auto* rd = clang::dyn_cast<clang::CXXRecordDecl>(f.getParent());
-  auto unsupported = [&](const char* reason) -> std::optional<OwnerProof> {
-    // Keep an existing legacy diagnostic outside the integration subset.
-    if (!issue) issue = reason;
-    return std::nullopt;
-  };
-  if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic()) return unsupported("unsupported class");
-  // Value eligibility is checked independently by the ordinary type rules.
+  if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic())
+    return std::unexpected("unsupported class");
   const auto pointee = f.getType()->getPointeeType();
   if (!pointee->isObjectType() || pointee->isArrayType() || pointee->isIncompleteType())
-    return unsupported("incomplete or non-scalar allocation");
+    return std::unexpected("incomplete or non-scalar allocation");
   OwnerProof proof;
-  if (auto why = analyze(*rd, f, &proof)) {
-    if (!issue || why->starts_with("line ")) issue = *why;
-    return std::nullopt;
-  }
+  if (auto why = analyze(*rd, f, proof)) return std::unexpected(*why);
   return proof;
-}
-
-bool compareOwnersEnabled() {
-  static const bool enabled = [] {
-    const char* mode = std::getenv("PORK_COMPARE_OWNERS");
-    return mode && std::string_view(mode) == "1";
-  }();
-  return enabled;
-}
-
-void compareOwners(const clang::CXXRecordDecl& rd) {
-  for (const auto* f : rd.fields()) {
-    if (!f->getType()->isPointerType()) continue;
-    OwningUses isolated;
-    const auto old = ownedFieldProblem(*f, isolated);
-    const auto flow = analyze(rd, *f);
-    if (old && flow && !rd.hasUserDeclaredDestructor()) continue;
-    // Field validity alone does not establish a usable transition for callers.
-    // Probe the actual integration path even when the legacy check succeeds.
-    std::optional<std::string> issue;
-    const bool usable = !flow && proveOwnerMethods(*f, issue).has_value();
-    std::osyncstream(std::cerr) << "owner comparison " << f->getQualifiedNameAsString()
-        << " old=" << (old ? "reject" : "accept") << " flow=" << (flow ? "reject" : "accept")
-        << (flow ? " " + *flow : "") << " caller=" << (usable ? "accept" : "reject")
-        << (issue ? " " + *issue : "") << '\n';
-  }
 }
 }  // namespace pork

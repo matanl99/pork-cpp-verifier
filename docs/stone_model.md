@@ -29,13 +29,9 @@ record containing an integer can qualify. A record containing a
 does nothing to keep the string alive. The same restriction applies to
 nested views, references and observing pointers.
 
-The experimental scalar analysis checks the method body against this
-invariant. The default analysis still checks the forms in
-[STN-106](../spec/1_stone.txt). For development, set
-`PORK_TEST_OWNER_FLOW=primary` to require the method proof. Setting it to
-`1` tries the proof only after the usual scalar check fails.
-`PORK_COMPARE_OWNERS=1` prints the field comparisons and whether a caller
-summary can be built. These settings are read at process startup.
+Stone checks each method body against this invariant under
+[STN-106](../spec/1_stone.txt). The same check applies when producing
+library receipts or analyzing a Shield delivery.
 
 ### Replacing a value
 
@@ -58,7 +54,7 @@ again is invalid.
 With `delete p; p = new int(v);` a throw can leave the destructor with a
 dangling pointer. Clearing the field before allocating prevents that
 double deletion, but a handler may then observe an empty field where the
-caller had a value. The experimental method proof requires unchanged
+caller had a value. The method proof requires unchanged
 occupancy on every exceptional exit of an ordinary owner method. A failed
 constructor has no surviving receiver. Any source object still matters.
 Stone makes no promise of leak freedom on those paths.
@@ -83,7 +79,7 @@ the very next statement without any other use.
 The interpreter handles simple conditionals, early returns, one temporary
 owner at a time and independent field transfers in move assignment.
 Loops, out-of-class method definitions and arbitrary calls in a transfer
-are outside this subset. A method accepted only by the experimental proof
+are outside this subset. A method that passes the ownership proof
 can still receive `not silver` because its translation is unavailable.
 See [the owner tests](../tests/unique_owner/) for complete examples.
 

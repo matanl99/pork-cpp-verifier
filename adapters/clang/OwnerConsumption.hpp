@@ -46,7 +46,6 @@ inline const clang::CXXDeleteExpr* ownerConsumer(const clang::Expr* call, clang:
 
 inline bool consumesOwner(const clang::CXXDeleteExpr& d, OwningFields& owners) {
   using namespace clang;
-  if (!testOwnerFlow()) return false;
   const Expr* e = d.getArgument()->IgnoreParenImpCasts();
   if (const auto* ref = dyn_cast<DeclRefExpr>(e)) {
     const auto* local = dyn_cast<VarDecl>(ref->getDecl());

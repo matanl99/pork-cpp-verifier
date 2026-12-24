@@ -1,18 +1,8 @@
 #pragma once
 
-// RAII med ett ägande pekarfält (STN-106). Delas av LocalCheck (typregeln och
-// new/delete) och LoanCheck (fältet som en std::unique_ptr<T>).
-//
-// Ett fält `T* f` i en klass C är ägande när C tar objektet i konstruktorerna,
-// släpper det i destruktorn och gör allt annat med det inuti C. Kontrollen är
-// syntaktisk och stannar inom C: f är private, C har inga vänner, inga
-// nästlade eller lokala klasser, och alla medlemsfunktioner är definierade i
-// klassdefinitionen. Då kommer ingen annan kod åt f (åtkomstkontrollen), och
-// alla användningar syns i varje TU som ser klassen.
-//
-// `ownedFieldProblem(f)`: nullopt = formen stämmer (T:s värdetyp prövas av
-// typregeln). `OwningUses::sanctioned`: new- och delete-uttrycken som formen
-// godtar, och `o.f` i std::exchange(o.f, nullptr).
+// STN-106. Check encapsulation and prove ownership changes from method
+// bodies. The type checker validates the pointee separately. Loan checking
+// uses the recorded field transitions at each call.
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
@@ -26,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <expected>
 #include <map>
 #include <optional>
 #include <set>
@@ -64,9 +55,7 @@ struct OwnerProof {
   OwningUses uses;
   std::map<const clang::CXXMethodDecl*, OwnerTransition> effects;
 };
-bool testOwnerFlow();
-bool primaryOwnerFlow();
-std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl&, std::optional<std::string>&);
+std::expected<OwnerProof, std::string> proveOwnerMethods(const clang::FieldDecl&);
 
 namespace owning_detail {
 
@@ -466,91 +455,6 @@ inline std::optional<std::string> ownerStructureProblem(const clang::FieldDecl& 
   return std::nullopt;
 }
 
-// Varför f inte är ett ägande fält (STN-106 a-f utom T:s värdetyp), eller nullopt.
-// `uses` får de godtagna new/delete-uttrycken.
-inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, OwningUses& uses) {
-  using namespace clang;
-  using namespace owning_detail;
-  if (auto problem = ownerStructureProblem(f)) return problem;
-  ASTContext& ctx = f.getASTContext();
-  QualType pointee = f.getType().getCanonicalType()->getPointeeType();
-  const auto* rd = cast<CXXRecordDecl>(f.getParent())->getDefinition();
-  const auto* dtor = rd->getDestructor();
-  std::string n = "'" + f.getNameAsString() + "'";
-  OwningUses local;
-  const ParmVarDecl* moveSelf = nullptr;
-  for (const CXXMethodDecl* m : rd->methods()) {
-    if (m->isDeleted()) continue;
-    std::string mn = "'" + m->getNameAsString() + "'";
-    if (m->isCopyAssignmentOperator()) return "its class is copyable (copy assignment)";
-    if (m->isMoveAssignmentOperator() && m->isUserProvided() && m->doesThisDeclarationHaveABody())
-      if (auto p = moveAssignProblem(*cast<CXXMethodDecl>(m), f, local)) return p;
-    if (const auto* c = dyn_cast<CXXConstructorDecl>(m); c != nullptr && c->isCopyConstructor())
-      return "its class is copyable (copy constructor)";
-    if (!m->isUserProvided()) return "member function " + mn + " is not user-provided";
-    if (!m->doesThisDeclarationHaveABody()) return "member function " + mn + " is not defined in the class";
-  }
-
-  for (const CXXMethodDecl* m : rd->methods()) {
-    if (m->isDeleted()) continue;
-    const auto* c = dyn_cast<CXXConstructorDecl>(m);
-    if (c == nullptr || c->isDelegatingConstructor()) continue;
-    moveSelf = c->isMoveConstructor() ? c->getParamDecl(0) : nullptr;
-    const CXXCtorInitializer* mine = nullptr;
-    for (const CXXCtorInitializer* i : c->inits())
-      if (i->getMember() == &f) mine = i;
-    std::string cn = "constructor '" + c->getQualifiedNameAsString() + "'";
-    if (mine == nullptr || mine->getInit() == nullptr) {
-      if (f.getInClassInitializer() == nullptr) return cn + " does not initialize " + n;
-      continue;
-    }
-    const Expr* init = mine->getInit();
-    if (!mine->isWritten()) {
-      if (f.getInClassInitializer() == nullptr) return cn + " does not initialize " + n;
-      continue;  // standardinitieraren nullptr
-    }
-    if (const CXXNewExpr* ne = plainNew(init, pointee, ctx)) {
-      local.sanctioned.insert(ne);
-      continue;
-    }
-    if (nullConstant(skipParens(init), ctx)) continue;
-    if (const MemberExpr* from = exchangeFrom(init, f, moveSelf, ctx)) {
-      local.sanctioned.insert(from);
-      continue;
-    }
-    if (auto byHand = nulledByHand(*c, init, f, moveSelf, ctx); !byHand.empty()) {
-      local.sanctioned.insert(byHand.begin(), byHand.end());
-      continue;
-    }
-    return cn + " initializes " + n + " with something other than new " + pointee.getAsString() +
-           ", nullptr or std::exchange(o." + f.getNameAsString() + ", nullptr) (or o." + f.getNameAsString() +
-           " with 'o." + f.getNameAsString() + " = nullptr;' first in the body)";
-  }
-
-  // Användningar (f, d): initierarna och kropparna.
-  unsigned deletes = 0;
-  for (const CXXMethodDecl* m : rd->methods()) {
-    if (m->isDeleted()) continue;
-    UseScan scan(f, ctx, local);
-    if (const auto* c = dyn_cast<CXXConstructorDecl>(m))
-      for (const CXXCtorInitializer* i : c->inits())
-        if (i->getInit() != nullptr && i->isWritten())
-          if (auto p = scan.body(*m, i->getInit())) return p;
-    if (auto p = scan.body(*m, m->getBody())) return p;
-    if (isa<CXXDestructorDecl>(m)) deletes = scan.deletes;
-  }
-  // Standardinitierare i andra fält ser this->f.
-  for (const FieldDecl* other : rd->fields())
-    if (other != &f && other->getInClassInitializer() != nullptr) {
-      UseScan scan(f, ctx, local);
-      if (auto p = scan.body(*dtor, other->getInClassInitializer()))
-        return n + " is used in a default member initializer";
-    }
-  if (deletes != 1) return "the destructor does not have 'delete " + f.getNameAsString() + ";' once as a statement of its body";
-  uses.sanctioned.insert(local.sanctioned.begin(), local.sanctioned.end());
-  return std::nullopt;
-}
-
 // Minne per instans (LocalCheck/LoanCheck skapas per funktion).
 // A successful proof ties the allocation site to its length field.
 const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses* = nullptr);
@@ -564,24 +468,16 @@ class OwningFields {
     if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
     if (arrayLength(f, &uses_)) return memo_[&f] = std::nullopt;
     if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
-    const bool primary = primaryOwnerFlow();
-    std::optional<std::string> issue;
-    if (!primary) {
-      issue = ownedFieldProblem(f, uses_);
-      if (!issue || !testOwnerFlow()) return memo_[&f] = issue;
-    }
-    if (auto proof = proveOwnerMethods(f, issue)) {
-      uses_.sanctioned.merge(proof->uses.sanctioned);
-      for (auto& [method, effect] : proof->effects)
-        effects_[method].push_back(std::move(effect));
-      inferred_.insert(&f);
-      return memo_[&f] = std::nullopt;
-    }
-    // A failed primary proof never falls back to legacy acceptance.
-    return memo_[&f] = issue.value_or("owner transition could not be proved");
+    auto proof = proveOwnerMethods(f);
+    if (!proof) return memo_[&f] = proof.error();
+    uses_.sanctioned.merge(proof->uses.sanctioned);
+    for (auto& [method, effect] : proof->effects)
+      effects_[method].push_back(std::move(effect));
+    inferred_.insert(&f);
+    return memo_[&f] = std::nullopt;
   }
   bool inferred(const clang::CXXRecordDecl* rd) {
-    if (!testOwnerFlow() || !rd || !rd->hasDefinition()) return false;
+    if (!rd || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     // Populate all summaries before looking up an individual method.
     bool found = false;

@@ -7,7 +7,6 @@
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
-#include "OwnerComparison.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
 #include <llvm/Support/SHA256.h>
@@ -990,8 +989,6 @@ class Visitor : public DynamicRecursiveASTVisitor {
   // implicit code, so it is reached from the class.
   bool VisitCXXRecordDecl(CXXRecordDecl* rd) override {
     if (rd->isDependentContext() || !rd->hasDefinition() || rd->getDefinition() != rd) return true;
-    if (compareOwnersEnabled() && !ctx_.getSourceManager().isInSystemHeader(rd->getLocation()))
-      compareOwners(*rd);
     for (Decl* d : rd->decls())
       if (auto* c = dyn_cast<CXXConstructorDecl>(d); c != nullptr && c->isImplicit() && c->isInheritingConstructor())
         // One inherited from a library class (a std exception, STN-83) is

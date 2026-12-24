@@ -750,7 +750,7 @@ bool LoanChecker::valueMaybeEmpty(const Expr* e, const State& s) {
 std::optional<Place> LoanChecker::releaseKey(const Expr* e) {
   const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
   const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
-  if (testOwnerFlow() && types_.owningFields().releases(md)) return Place{rootOf(mc, Root::temporary), {}};
+  if (types_.owningFields().releases(md)) return Place{rootOf(mc, Root::temporary), {}};
   if (md == nullptr || md->isConst() || !libraryRuleImpl(ctx_.lib, md).resultNullIfEmpty) return std::nullopt;
   if (!isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType())) return std::nullopt;
   return Place{rootOf(mc, Root::temporary), {}};

@@ -10,7 +10,11 @@ class Owner {
   ~Owner() { delete r_; }
   Owner(const Owner&) = delete;
   Owner& operator=(const Owner&) = delete;
+#ifdef LITERAL_CTOR
+  Owner(Owner&& o) noexcept : r_(std::exchange(o.r_, nullptr)) {}
+#else
   Owner(Owner&& o) noexcept : r_(std::exchange(o.r_, (o.unchecked() ? nullptr : nullptr))) {}
+#endif
   Owner& operator=(Owner&& o) noexcept {
     if (this != &o) {
       delete r_;

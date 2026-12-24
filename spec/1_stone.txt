@@ -440,7 +440,7 @@ argument is not a value type). Emptiness is as for any std::unique_ptr
 (STN-89).
 
 STN-106  RAII: an owning pointer field
-A second form is a closed class with one private arithmetic array owner
+The array form is a closed class with one private arithmetic array owner
 and one private size_t length. The constructor initializes both from the
 same parameter, using ordinary new T[n]{}. Copying is deleted. A move
 constructor exchanges the pointer with nullptr and the length with zero.
@@ -449,41 +449,33 @@ before making those same exchanges.
 The destructor performs delete[] on the original field. An accessor
 returns data[i] through this, optionally preceded by PORK_PRE(i < n).
 Index bounds are a Silver obligation (SLV-75). The scalar form follows.
-A field `T* f` (or `const T* f`) of a class C shall be an owning field, and
-C a value type with it (STN-4), when C acquires the object in its
-constructors, releases it in its destructor and does everything else with it
-inside C:
+A scalar field `T* f` or `const T* f` of a class C qualifies as an owning
+field when the following conditions hold and the method proof below
+succeeds. The remaining value type rules apply to C (STN-4).
   a. T is a non-array value type (STN-4) that carries no loans. This
      excludes references, observing pointers and views such as std::span
      and std::string_view, including those held through fields, bases,
      array elements or container elements. An owning pointer carries the
      loans of its pointee. The allocation does not extend the lifetime
      of objects borrowed by its initializer;
-  b. f is private, not mutable, and has no default member initializer other
-     than `nullptr`; C is not a template specialization and has no friends
-     and no nested or local classes; every member function of C that is not
-     deleted is user-provided and defined in the class definition;
-  c. every constructor that does not delegate initializes f with
-     `new T(...)` or `new T{...}` (no array, no placement, the global
-     operator new) or a null pointer constant, in its member initializer list
-     or through the default member initializer; a move constructor may also
-     initialize it with `std::exchange(o.f, nullptr)`, where o is its `C&&`
-     parameter, or with `o.f` when `o.f = nullptr;` is the first statement
-     of its body: the same as std::exchange, since only the other
-     fields' initializers run in between, and they do not reach o.f (f) and
-     if one throws, C's destructor does not run and o still owns the object;
-  d. the destructor has `delete f;` (the global operator delete) once, as a
-     statement of its body that is not nested in another statement, and uses
-     f nowhere else;
-  e. the copy constructor and copy assignment operator are deleted (declared
-     `= delete`, or not declared while a move constructor or move assignment
-     operator is); a move assignment operator is deleted, or user-provided
-     with the body `if (this != &o) { ... delete f; f = std::exchange(o.f,
-     nullptr); ... } return *this;` (the guard written `this != &o` or
-     `&o != this`, the two statements next to each other in its block):
-     without the guard `x = std::move(x)` deletes the object and keeps the
-     pointer; the aliasing rule stops that in Stone callers, the guard
-     makes the class safe for any caller;
+  b. f is private and non-mutable. Its default member initializer, if
+     present, is null. C has no bases, virtual dispatch, friends, member
+     templates or nested classes. It is neither local nor a template
+     specialization. Non-deleted methods are user-provided and defined in
+     the class, except that an explicitly defaulted default constructor
+     may use a null member initializer.
+  c. Construction initializes f to null, a fresh scalar allocation or a
+     transfer from the corresponding field of a move source. A transfer
+     may use `std::exchange(o.f, nullptr)` or initialize f from `o.f` and
+     clear `o.f` as the first statement. No intervening initializer may
+     access that field. The constructor body may replace an empty slot.
+  d. Destruction leaves no live allocation in f. A conditional deletion
+     suffices if all paths that skip it have an empty field. Allocation
+     and deletion use the global scalar operators without placement.
+  e. C is non-copyable. Move assignment must satisfy the proof for both
+     alias cases. A guard such as `this != &o` excludes the identical
+     case from the guarded block. A swap or a transfer through a
+     temporary can also preserve ownership under self-assignment.
   f. everywhere else f is used only through `this`, outside lambdas and
      unevaluated operands, as: a test (`if (f)`, `!f`, `f ? a : b`), a
      comparison with a null pointer constant, or `*f` / `f->m`; in a const
@@ -495,33 +487,14 @@ inside C:
      passing them by reference would hand out a loan of what f owns
      (`'C::get' returns a reference into what 'f' owns`).
 The new-expression runs T's constructor (STN-67) and delete runs T's
-destructor (STN-68); operator new and operator delete are calls like any
-other (a trust file names them). The loan model (STN-62) treats f as a
-`std::unique_ptr<T>`: `*f` and `f->m` borrow what C owns (`this->f[*]`, part
-of the value), and are paths into it like `*o` for a unique_ptr: the object
-of a call (`f->clear()`, `(*f).clear()`) and an argument for a non-const
-reference (`g(*f)`, `f->v.push_back(x)`), and STN-89 follows whether f may be null: `new` makes it
-non-null, a null pointer constant and `std::exchange(o.f, nullptr)` (for o.f)
-make it null (`f(o.f)` in the hand-written form gives f o.f's state and
-makes o.f null), `delete f` makes it null until the move assignment gives it
-o.f's state, and `*this` is assumed non-null at entry except in a
-constructor and the destructor. Any other field of pointer type is not a
-value type. Silver translates an owning field as SLV-75 says.
+destructor (STN-68). Both allocation functions are checked as calls.
+The loan model (STN-62) treats f like a `std::unique_ptr<T>`. The
+expressions `*f` and `f->m` borrow the owned object at `this->f[*]`.
+Changing the owner invalidates outstanding loans into its storage.
 
-Experimental scalar method proof under STN-106
-This subsection applies only in the owner analysis test modes. The default
-scalar rule above and the separate array and reset rules remain in force
-outside this experiment. In primary mode the proof replaces the scalar
-shape checks. Failure to establish the proof rejects the field as an owner.
-
-The restrictions on T, allocation, visibility and encapsulation still apply.
-C has no bases, virtual dispatch, copying or escaping address of f. Its
-methods are defined in the class. An explicitly defaulted default constructor
-may use a null member initializer. At an ordinary method boundary each field
-is empty (null) or exclusively owns one live allocation. Distinct fields and
-a temporary owner have separate states. A reference into the owned object
-remains subject to the loan rules. An untracked copy of the pointer is
-forbidden.
+At an ordinary method boundary each field is empty (null) or exclusively
+owns one live allocation. Distinct fields and a temporary owner have
+separate states. No field address or untracked pointer copy may escape.
 
   * A field begins uninitialized. Successful scalar new establishes owned.
     Assigning nullptr establishes empty. Neither operation may overwrite an
@@ -555,7 +528,10 @@ also account for losses between calls inside a wrapper (STN-175).
 
 The interpreter handles blocks, null and identity guards, early returns,
 simple throws, scalar allocation and deletion, assignment, one temporary
-owner at a time, literal-null std::exchange and std::swap. It can compose
+owner at a time, literal-null std::exchange and std::swap. An arithmetic
+metadata field may be exchanged with literal zero. A comparison of that
+field with an integer literal leaves both branches possible. STN-108
+checks that the metadata is transferred completely. The proof can compose
 independent same-field moves in a guarded move assignment. It does not
 infer transfers across different fields, loops or general helper calls.
 Ordinary uses without ownership changes remain subject to the loan checks.
@@ -2420,11 +2396,11 @@ test or a null-checked read is allowed and a dereference that requires f is
 rejected until x is assigned again. Arithmetic metadata is also permitted
 when each available move explicitly copies the corresponding field or
 exchanges it with zero. Otherwise the ordinary field rules apply under
-STN-57. In the summary of a move assignment of the form in STN-106 (e), the
-summary follows the branch where the guard `this != &o` is true.
+STN-57. At a move assignment the caller applies the proven field
+transitions for distinct or identical objects (STN-106 e).
 A direct self move `x = std::move(x)` is an identity for a local with a
-single owned arithmetic value and the exact guarded delete and literal
-exchange protocol. This narrow exception to STN-57 requires the same
+single owned arithmetic value when the proven self transition preserves
+the slot for both empty and full inputs. This narrow exception to STN-57 requires the same
 local declaration on both sides. Overlap through aliases remains rejected.
 Standard library code that moves an object to itself does not use the
 distinct-object summary.

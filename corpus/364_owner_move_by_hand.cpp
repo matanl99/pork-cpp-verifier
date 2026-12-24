@@ -83,15 +83,15 @@ int unchecked_after_move(int v) {
 class Late {
  public:
   // rules: STN-106
-  // expect: not-stone: member of non-object type Late (field 'r_' of Late has type Resource * (not an owning field, STN-106: constructor 'Late::Late' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   explicit Late(int v) : r_(new Resource{v}) {}
   // rules: STN-106
-  // expect: not-stone: member of non-object type Late (field 'r_' of Late has type Resource * (not an owning field, STN-106: constructor 'Late::Late' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ~Late() { delete r_; }
   Late(const Late&) = delete;
   Late& operator=(const Late&) = delete;
   // rules: STN-106
-  // expect: not-stone: member of non-object type Late (field 'r_' of Late has type Resource * (not an owning field, STN-106: constructor 'Late::Late' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   Late(Late&& o) noexcept : r_(o.r_) {
     int x = 1;
     static_cast<void>(x);
@@ -107,15 +107,15 @@ class Late {
 class Never {
  public:
   // rules: STN-106
-  // expect: not-stone: member of non-object type Never (field 'r_' of Never has type Resource * (not an owning field, STN-106: constructor 'Never::Never' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   explicit Never(int v) : r_(new Resource{v}) {}
   // rules: STN-106
-  // expect: not-stone: member of non-object type Never (field 'r_' of Never has type Resource * (not an owning field, STN-106: constructor 'Never::Never' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ~Never() { delete r_; }
   Never(const Never&) = delete;
   Never& operator=(const Never&) = delete;
   // rules: STN-106
-  // expect: not-stone: member of non-object type Never (field 'r_' of Never has type Resource * (not an owning field, STN-106: constructor 'Never::Never' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   Never(Never&& o) noexcept : r_(o.r_) {}
   Never& operator=(Never&&) = delete;
 
@@ -127,15 +127,15 @@ class Never {
 class Reread {
  public:
   // rules: STN-106
-  // expect: not-stone: member of non-object type Reread (field 'r_' of Reread has type Resource * (not an owning field, STN-106: 'r_' is used through another object than this in 'Reread::Reread'
+  // expect: not-stone: Reread::Reread: write to peer
   explicit Reread(int v) : r_(new Resource{v}) {}
   // rules: STN-106
-  // expect: not-stone: member of non-object type Reread (field 'r_' of Reread has type Resource * (not an owning field, STN-106: 'r_' is used through another object than this in 'Reread::Reread'
+  // expect: not-stone: Reread::Reread: write to peer
   ~Reread() { delete r_; }
   Reread(const Reread&) = delete;
   Reread& operator=(const Reread&) = delete;
   // rules: STN-106
-  // expect: not-stone: member of non-object type Reread (field 'r_' of Reread has type Resource * (not an owning field, STN-106: 'r_' is used through another object than this in 'Reread::Reread'
+  // expect: not-stone: Reread::Reread: write to peer
   Reread(Reread&& o) noexcept : r_(o.r_) {
     o.r_ = nullptr;
     if (o.r_ != nullptr) return;
@@ -150,15 +150,15 @@ class Reread {
 class Refill {
  public:
   // rules: STN-106
-  // expect: not-stone: member of non-object type Refill (field 'r_' of Refill has type Resource * (not an owning field, STN-106: constructor 'Refill::Refill' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   explicit Refill(int v) : r_(new Resource{v}) {}
   // rules: STN-106
-  // expect: not-stone: member of non-object type Refill (field 'r_' of Refill has type Resource * (not an owning field, STN-106: constructor 'Refill::Refill' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ~Refill() { delete r_; }
   Refill(const Refill&) = delete;
   Refill& operator=(const Refill&) = delete;
   // rules: STN-106
-  // expect: not-stone: member of non-object type Refill (field 'r_' of Refill has type Resource * (not an owning field, STN-106: constructor 'Refill::Refill' initializes 'r_' with something other than
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   Refill(Refill&& o) noexcept : r_(o.r_) { o.r_ = new Resource{1}; }
   Refill& operator=(Refill&&) = delete;
 

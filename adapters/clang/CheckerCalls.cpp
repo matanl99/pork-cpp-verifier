@@ -2736,7 +2736,7 @@ Reason Checker::convertingOwner(const CXXRecordDecl& target, llvm::ArrayRef<cons
 // deleter), och pekaren passerar ingen annanstans.
 const CXXMemberCallExpr* Checker::handedOver(const CXXMethodDecl& md, const Expr* a) const {
   const auto* rc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts());
-  if (rc && testOwnerFlow() && types_.owning().releases(rc->getMethodDecl())) {
+  if (rc && types_.owning().releases(rc->getMethodDecl())) {
     const auto* dest = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
     if (!dest || dest->getQualifiedNameAsString() != "std::unique_ptr" ||
         !releasedDefault(*dest)) return nullptr;

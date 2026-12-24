@@ -1,9 +1,9 @@
-// RAII med ett ägande pekarfält (STN-106): klassen tar objektet i
-// konstruktorn (new), släpper det i destruktorn (delete) och gör allt annat
-// med det inuti klassen. Då är klassen en värdetyp, och lånemodellen
-// behandlar fältet som en std::unique_ptr: *f och f-> lånar det klassen äger,
-// och tomhet följs som i STN-89 (new = inte null, nullptr och
-// std::exchange(o.f, nullptr) = null för o.f). Allt annat underkänns.
+// STN-106: each scalar field is empty or owns one live allocation at
+// ordinary method boundaries. The checker follows changes to occupancy
+// through the body. STN-89 checks uses that require a non-empty field.
+// This includes the state after moving ownership from another object.
+// A guarded delete can establish a valid destructor exit on both paths.
+// A constructor can acquire an allocation after initializing to null.
 #include <utility>
 #include <vector>
 
@@ -296,10 +296,10 @@ void steal(WithFriend& w) { w.p_ = nullptr; }
 class OutOfLine {
  public:
   // rules: STN-106
-  // expect: not-stone: member function 'read' is not defined in the class
+  // expect: not-stone: missing method body
   OutOfLine() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: member function 'read' is not defined in the class
+  // expect: not-stone: missing method body
   ~OutOfLine() { delete p_; }
   OutOfLine(OutOfLine&&) = delete;
   int read() const;
@@ -308,7 +308,7 @@ class OutOfLine {
   Resource* p_;
 };
 // rules: STN-106
-// expect: not-stone: member function 'read' is not defined in the class
+// expect: not-stone: missing method body
 int OutOfLine::read() const { return p_->value; }
 
 // b: en mall.
@@ -340,10 +340,10 @@ int use_template() {
 class Uninitialized {
  public:
   // rules: STN-106
-  // expect: not-stone: does not initialize 'p_'
+  // expect: not-stone: uninitialized field
   Uninitialized() {}
   // rules: STN-106
-  // expect: not-stone: constructor 'Uninitialized::Uninitialized' does not initiali
+  // expect: not-stone: uninitialized field
   ~Uninitialized() { delete p_; }
   Uninitialized(Uninitialized&&) = delete;
 
@@ -351,14 +351,14 @@ class Uninitialized {
   Resource* p_;
 };
 
-// c: tilldelning i konstruktorkroppen.
+// The assignment replaces an empty slot.
 class AssignedInBody {
  public:
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'AssignedInBody::AssignedInBody' other than
+  // expect: stone: assuming operator delete, operator new
   AssignedInBody() : p_(nullptr) { p_ = new Resource{1}; }
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'AssignedInBody::AssignedInBody' other than
+  // expect: stone: assuming operator delete
   ~AssignedInBody() { delete p_; }
   AssignedInBody(AssignedInBody&&) = delete;
 
@@ -370,10 +370,10 @@ class AssignedInBody {
 class ArrayNew {
  public:
   // rules: STN-106
-  // expect: not-stone: initializes 'p_' with something other than new
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ArrayNew() : p_(new Resource[2]{}) {}
   // rules: STN-106
-  // expect: not-stone: constructor 'ArrayNew::ArrayNew' initializes 'p_' with somet
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ~ArrayNew() { delete[] p_; }
   ArrayNew(ArrayNew&&) = delete;
 
@@ -385,10 +385,10 @@ class ArrayNew {
 class Adopts {
  public:
   // rules: STN-106
-  // expect: not-stone: initializes 'p_' with something other than new
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   explicit Adopts(Resource* r) : p_(r) {}
   // rules: STN-106
-  // expect: not-stone: constructor 'Adopts::Adopts' initializes 'p_' with something
+  // expect: not-stone: untracked ownership transfer into possibly uninitialized
   ~Adopts() { delete p_; }
   Adopts(Adopts&&) = delete;
 
@@ -396,14 +396,14 @@ class Adopts {
   Resource* p_;
 };
 
-// d: delete bara i en gren.
+// The skipped branch is already empty.
 class ConditionalDelete {
  public:
   // rules: STN-106
-  // expect: not-stone: other than by delete
+  // expect: stone: assuming operator delete, operator new
   ConditionalDelete() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'ConditionalDelete::~ConditionalDelete' othe
+  // expect: stone: assuming operator delete
   ~ConditionalDelete() {
     if (p_) delete p_;
   }
@@ -417,10 +417,10 @@ class ConditionalDelete {
 class DoubleDelete {
  public:
   // rules: STN-106
-  // expect: not-stone: once as a statement of its body
+  // expect: not-stone: delete of possibly released
   DoubleDelete() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: the destructor does not have 'delete p_;' once as a statemen
+  // expect: not-stone: delete of possibly released
   ~DoubleDelete() {
     delete p_;
     delete p_;
@@ -452,10 +452,10 @@ class Leaks {
 class ReadAfterDelete {
  public:
   // rules: STN-106
-  // expect: not-stone: other than by delete
+  // expect: not-stone: unsupported operation on possibly released
   ReadAfterDelete() : p_(new Resource{1}), last_(0) {}
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'ReadAfterDelete::~ReadAfterDelete' other th
+  // expect: not-stone: unsupported operation on possibly released
   ~ReadAfterDelete() {
     delete p_;
     last_ = p_->value;
@@ -485,10 +485,10 @@ class Copyable {
 class DefaultedMove {
  public:
   // rules: STN-106
-  // expect: not-stone: is not user-provided
+  // expect: not-stone: missing method body
   DefaultedMove() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: member function 'DefaultedMove' is not user-provided
+  // expect: not-stone: missing method body
   ~DefaultedMove() { delete p_; }
   DefaultedMove(DefaultedMove&&) = default;
 
@@ -500,14 +500,14 @@ class DefaultedMove {
 class Resets {
  public:
   // rules: STN-106
-  // expect: not-stone: 'delete p_' outside the destructor
+  // expect: not-stone: Resets::reset: exceptional exit: possibly released
   Resets() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'delete p_' outside the destructor, in 'Resets::reset'
+  // expect: not-stone: Resets::reset: exceptional exit: possibly released
   ~Resets() { delete p_; }
   Resets(Resets&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'delete p_' outside the destructor, in 'Resets::reset'
+  // expect: not-stone: Resets::reset: exceptional exit: possibly released
   void reset(int v) {
     delete p_;
     p_ = new Resource{v};
@@ -521,14 +521,14 @@ class Resets {
 class Leaks2 {
  public:
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Leaks2::get' other than
+  // expect: not-stone: Leaks2::get: untracked return from possibly owned
   Leaks2() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Leaks2::get' other than as a test, a compar
+  // expect: not-stone: Leaks2::get: untracked return from possibly owned
   ~Leaks2() { delete p_; }
   Leaks2(Leaks2&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Leaks2::get' other than as a test, a compar
+  // expect: not-stone: Leaks2::get: untracked return from possibly owned
   Resource* get() const { return p_; }
 
  private:
@@ -539,14 +539,14 @@ class Leaks2 {
 class ConstWrites {
  public:
   // rules: STN-106
-  // expect: not-stone: is const but may change what 'p_' owns
+  // expect: not-stone: ConstWrites::poke: unsupported operation on possibly owned
   ConstWrites() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'ConstWrites::poke' is const but may change what 'p_' owns
+  // expect: not-stone: ConstWrites::poke: unsupported operation on possibly owned
   ~ConstWrites() { delete p_; }
   ConstWrites(ConstWrites&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'ConstWrites::poke' is const but may change what 'p_' owns
+  // expect: not-stone: ConstWrites::poke: unsupported operation on possibly owned
   void poke() const { p_->value = 2; }
 
  private:
@@ -565,14 +565,14 @@ struct Cell {
 class LeaksCall {
  public:
   // rules: STN-106
-  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
   LeaksCall() : p_(new Cell{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
   ~LeaksCall() { delete p_; }
   LeaksCall(LeaksCall&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'LeaksCall::get' returns a reference into what 'p_' owns, which an owning field does not allow
+  // expect: not-stone: LeaksCall::get: untracked return from possibly owned
   const int& get() const { return p_->ref(); }
 
  private:
@@ -583,14 +583,14 @@ class LeaksCall {
 class Other {
  public:
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Other::same' other than
+  // expect: not-stone: Other::same: untracked return from possibly owned
   Other() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Other::same' other than as a test, a compar
+  // expect: not-stone: Other::same: untracked return from possibly owned
   ~Other() { delete p_; }
   Other(Other&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in 'Other::same' other than as a test, a compar
+  // expect: not-stone: Other::same: untracked return from possibly owned
   bool same(const Other& o) const { return p_ == o.p_; }
 
  private:
@@ -601,14 +601,14 @@ class Other {
 class InLambda {
  public:
   // rules: STN-106
-  // expect: not-stone: is used in a lambda
+  // expect: not-stone: InLambda::read: unsupported operation on possibly owned
   InLambda() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in a lambda in 'InLambda::read'
+  // expect: not-stone: InLambda::read: unsupported operation on possibly owned
   ~InLambda() { delete p_; }
   InLambda(InLambda&&) = delete;
   // rules: STN-106
-  // expect: not-stone: 'p_' is used in a lambda in 'InLambda::read'
+  // expect: not-stone: InLambda::read: unsupported operation on possibly owned
   int read() const {
     auto f = [this] { return p_->value; };
     return f();
@@ -737,13 +737,13 @@ int move_assign(int initial, int replacement) {
 class NoGuard {
  public:
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: transfer from possibly released on self-move
   NoGuard() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: transfer from possibly released on self-move
   ~NoGuard() { delete p_; }
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: transfer from possibly released on self-move
   NoGuard& operator=(NoGuard&& o) noexcept {
     delete p_;
     p_ = std::exchange(o.p_, nullptr);
@@ -758,13 +758,13 @@ class NoGuard {
 class WrongOrder {
  public:
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: overwrite of possibly owned
   WrongOrder() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: overwrite of possibly owned
   ~WrongOrder() { delete p_; }
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: overwrite of possibly owned
   WrongOrder& operator=(WrongOrder&& o) noexcept {
     if (this != &o) {
       p_ = std::exchange(o.p_, nullptr);
@@ -781,13 +781,13 @@ class WrongOrder {
 class EarlyReturn {
  public:
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported ownership condition
   EarlyReturn() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported ownership condition
   ~EarlyReturn() { delete p_; }
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported ownership condition
   EarlyReturn& operator=(EarlyReturn&& o) noexcept {
     if (this == &o) return *this;
     delete p_;
@@ -803,13 +803,13 @@ class EarlyReturn {
 class ReplacesWithNew {
  public:
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: exceptional exit: possibly released
   ReplacesWithNew() : p_(new Resource{1}) {}
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: exceptional exit: possibly released
   ~ReplacesWithNew() { delete p_; }
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: exceptional exit: possibly released
   ReplacesWithNew& operator=(ReplacesWithNew&& o) noexcept {
     if (this != &o) {
       delete p_;
@@ -826,13 +826,13 @@ class ReplacesWithNew {
 class UseBetween {
  public:
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported operation on possibly released
   UseBetween() : p_(new Resource{1}), last_(0) {}
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported operation on possibly released
   ~UseBetween() { delete p_; }
   // rules: STN-106
-  // expect: not-stone: the move assignment operator is not
+  // expect: not-stone: unsupported operation on possibly released
   UseBetween& operator=(UseBetween&& o) noexcept {
     if (this != &o) {
       delete p_;

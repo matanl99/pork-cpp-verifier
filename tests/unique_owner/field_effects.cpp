@@ -1,4 +1,4 @@
-// Inputs for the experimental STN-106 caller analysis. Negative cases are
+// Inputs for the STN-106 caller analysis. Negative cases are
 // analyzed only. Names deliberately differ from the standard library.
 #include <utility>
 

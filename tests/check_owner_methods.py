@@ -1,5 +1,4 @@
-"""Compare STN-106 decisions without changing the user-visible verdicts."""
-import os
+"""Check ownership invariants using ordinary Stone verdicts."""
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +29,7 @@ cases = {
     "Copy": "void copy(X& o) { p = o.p; }",
     "Dangling": "void bad() { delete p; if (p) p = nullptr; }",
     "Forgot": "~X() {}",
+    "OnlyNull": "~X() { if (!p) delete p; }",
     "Missing": "X() {}",
     "Escape": "int** address() { return &p; }",
     "ReadFreed": "int bad() { delete p; return *p; }",
@@ -38,9 +38,11 @@ cases = {
     "Unused": "void bad() { int* n = std::exchange(p, nullptr); }",
 }
 errors = {
+    "Renew": "exceptional exit changes owner occupancy",
+    "ThrowWithTemp": "no normal owner exit",
     "Twice": "released", "Leak": "overwrite", "Throw": "exceptional exit",
     "Self": "self-move", "Copy": "untracked", "Dangling": "released",
-    "Forgot": "possibly owned", "Missing": "uninitialized", "Escape": "untracked",
+    "OnlyNull": "OnlyNull::~OnlyNull: exit:", "Missing": "uninitialized", "Escape": "untracked",
     "Unused": "temporary", "ReadFreed": "released", "Join": "released",
     "CtorPeer": "source possibly released",
     "Skip": "released", "ThrowAfterDelete": "exceptional exit", "ThrowWithPeer": "source possibly released",
@@ -62,11 +64,10 @@ public:
 """.replace("X", name)
 
 
-def run(file, mode):
+def run(file):
     cmd = [sys.argv[1], "--jobs=1", "--no-warnings", "--color=never", "--trust",
            str(root / "tests/unique_owner/unique_owner.trust"), str(file), "--", "-std=c++23"]
-    return subprocess.run(cmd, env=dict(os.environ, PORK_COMPARE_OWNERS=mode),
-                          capture_output=True, text=True, timeout=20)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=20)
 
 
 # Neither field outlives failed construction. A leak on that path is
@@ -85,24 +86,19 @@ public:
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "owners.cpp"
     path.write_text("#include <utility>\n" + "".join(definition(k, v) for k, v in cases.items()) + pair)
-    before = run(path, "0")
-    after = run(path, "1")
-    assert before.returncode in (0, 1) and before.returncode == after.returncode, after
-    assert before.stdout == after.stdout, after.stdout
-    assert "owner comparison" not in before.stderr
-    ordinary = [s for s in after.stderr.splitlines() if not s.startswith("owner comparison ")]
-    assert before.stderr.splitlines() == ordinary, ordinary
-    for name in cases:
-        prefix = "owner comparison " + name + "::p "
-        lines = [line for line in after.stderr.splitlines() if line.startswith(prefix)]
-        assert len(lines) == 1, (name, after.stderr)
-        if name in errors:
-            assert "flow=reject line " in lines[0] and errors[name] in lines[0], lines
-        else:
-            assert "flow=accept" in lines[0], lines
-    assert "Original::p old=accept flow=accept caller=accept" in after.stderr
-    assert "Pair::first old=accept flow=accept caller=accept" in after.stderr
-    renew = next(s for s in after.stderr.splitlines() if s.startswith("owner comparison Renew::p "))
-    assert "flow=accept caller=reject" in renew and "exceptional exit changes owner occupancy" in renew, renew
-    assert "Pair::first old=accept flow=accept" in after.stderr, after.stderr
-    assert "Pair::second old=accept flow=accept caller=accept" in after.stderr, after.stderr
+    result = run(path)
+    assert result.returncode in (0, 1), result
+    for name in [*cases, "Pair"]:
+        lines = [line for line in result.stdout.splitlines()
+                 if line.partition(": ")[2].startswith(name + "::")]
+        assert lines, (name, result.stderr)
+        if name == "Forgot":
+            # Without any delete, the pointer can be an observing field.
+            # The allocation must still be rejected at its source.
+            assert any("Forgot::Forgot: not-stone: new-expression" in line for line in lines), lines
+            continue
+        for line in lines:
+            if name in errors:
+                assert ": not-stone:" in line and errors[name] in line, line
+            else:
+                assert ": stone" in line, line

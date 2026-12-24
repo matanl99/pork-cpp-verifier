@@ -10,7 +10,7 @@ class HandsOut {
 
  public:
   // rules: STN-106
-  // expect: not-stone: member of non-object type HandsOut (field 'p_' of HandsOut has type Res * (not an owning field, STN-106: 'HandsOut::ref' returns a reference into what 'p_' owns, which an owning field does not allow))
+  // expect: not-stone: HandsOut::ref: untracked return from possibly owned
   HandsOut() : p_(new Res{1}) {}
   // rules: STN-106
   // expect: not-stone: member of non-object type HandsOut

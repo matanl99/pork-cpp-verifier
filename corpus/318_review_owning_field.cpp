@@ -48,10 +48,10 @@ class Enm {
 class Pick {
  public:
   // rules: STN-106
-  // expect: not-stone: returns a reference into what 'f_' owns
+  // expect: not-stone: Pick::pick: untracked return from possibly owned
   Pick() : f_(new R{1}) {}
   // rules: STN-106
-  // expect: not-stone: returns a reference into what 'f_' owns
+  // expect: not-stone: Pick::pick: untracked return from possibly owned
   ~Pick() { delete f_; }
   Pick(Pick&&) = delete;
   // rules: STN-106
@@ -67,10 +67,10 @@ class Pick {
 class Bind {
  public:
   // rules: STN-106
-  // expect: not-stone: decomposes the class of 'f_'
+  // expect: not-stone: Bind::drop: unsupported operation on possibly owned
   Bind() : f_(new R{1}) {}
   // rules: STN-106
-  // expect: not-stone: decomposes the class of 'f_'
+  // expect: not-stone: Bind::drop: unsupported operation on possibly owned
   ~Bind() { delete f_; }
   Bind(Bind&&) = delete;
   // rules: STN-106
@@ -88,10 +88,10 @@ class Bind {
 class LamW {
  public:
   // rules: STN-106
-  // expect: not-stone: 'f_' is used in a lambda in 'LamW::w'
+  // expect: not-stone: LamW::w: unsupported operation on possibly owned
   LamW() : f_(new R{1}) {}
   // rules: STN-106
-  // expect: not-stone: 'f_' is used in a lambda in 'LamW::w'
+  // expect: not-stone: LamW::w: unsupported operation on possibly owned
   ~LamW() { delete f_; }
   LamW(LamW&&) = delete;
   // rules: STN-106
