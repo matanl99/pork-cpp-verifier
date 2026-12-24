@@ -759,6 +759,37 @@ without `const` or `&` appended: `std::hypot(float, float)` becomes
 the name of a libc function the prover models itself. Without a contract:
 `not silver (not supported): no contract for 'f'`.
 
+### Combined Silver preset
+
+`--silver --silver-auto` enables these options together with CBMC.
+
+```sh
+--silver-loop-generator=builtin --silver-accumulator-induction --silver-slice-induction --silver-solver=auto --silver-find-bound
+```
+
+1. During translation Pork checks whether a loop fits a supported induction
+   form. Matching a form does not establish a proof.
+2. On uncached queries the usual early passes remain available. Random runs
+   check reachability, Hunt looks for errors and Eva can prove safety before
+   CBMC. Each pass applies only to eligible queries.
+3. For CBMC, the solver portfolio can retry a timed-out query with
+   `minisat-raw`. The usual unrolled fallback remains available for
+   eligible induction attempts. See [induction statistics](#induction-statistics).
+4. After the main batch, [bound search](#finding-a-proof-bound) can try
+   narrower inputs for unresolved functions. A suggestion leaves the
+   original proof level unchanged.
+
+Explicit settings win in any argument order. For example,
+`--silver-solver=cadical` disables the portfolio while keeping induction
+and bound search. A nonzero `--silver-conflicts` suppresses the implicit
+portfolio and keeps the existing CaDiCaL requirement. Explicitly combining
+that limit with `--silver-solver=auto` remains an error.
+
+`--silver-timeout` applies per attempt. A retry can consume another full
+timeout, including during bound search. Use `--silver-find-bound=false` to
+skip the extra search and `--silver-induction-stats=false` to hide the
+induction summary. Plain `--silver` keeps the existing defaults.
+
 ### Induction statistics
 
 Add `--silver-induction-stats` to a Silver run to see how many loops fit
@@ -792,6 +823,7 @@ The loop may be only one of several costs in the query.
 |---|---|---|
 | `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
 | `--silver-induction-stats` | automatic | [Report loop matches and unrolled retries](#induction-statistics). Can be enabled without changing the proof strategy. |
+| `--silver-auto` | off | [Combined Silver preset](#combined-silver-preset) for CBMC. Explicit options take precedence. |
 | `--silver-accumulator-induction` | off | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
 | `--silver-slice-induction` | off | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
 | `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |

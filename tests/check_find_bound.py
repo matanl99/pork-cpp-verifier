@@ -71,6 +71,10 @@ exec "$REAL_CBMC" "$@"
     assert "bound search inconclusive, tried x >= -1024 && x <= 1024, x >= -16 && x <= 16" in rows["empty"]["verdict"]
     assert "bound search" not in rows["hidden"]["verdict"]
     log = calls.read_text()
+    # The preset enables diagnostics even with a manually selected solver.
+    selected = "--silver-solver=" + ("cadical" if shutil.which("cadical") else "minisat")
+    assert run(env, "--silver-auto", selected) == rows
+    assert run(env, "--silver-auto", selected, "--silver-find-bound=false") == run(env)
     assert "check" in log and "retry" in log
     assert run(env, "--silver-find-bound") == rows
     assert calls.read_text() == log, calls.read_text()[len(log):]

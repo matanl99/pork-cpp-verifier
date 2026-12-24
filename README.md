@@ -77,6 +77,19 @@ them; they save prover time.
 | [Frama-C](https://frama-c.com) with its Eva plug-in (`frama-c`) | Abstract interpretation, tried before the prover. Eva can only prove: what it cannot prove goes to the prover, and its alarms are never findings. `--silver-eva` sets it explicitly. |
 | A C compiler (`cc`) | Random reachability runs. Silver also checks that every statement can be reached under the model, so that no proof holds only because code is never entered. That check is compiled and run with random inputs first; when the runs reach every statement, the prover is not needed for it. The runs never look for errors and never show that something cannot be reached. `--silver-fuzz-reach` sets it explicitly. |
 
+### Try the combined Silver preset
+
+```sh
+./build/release/pork --silver --silver-auto examples/find_bound.cpp -- -std=c++23 -Iinclude
+```
+
+With CBMC, the experimental [Silver preset](docs/reference.md#combined-silver-preset)
+enables extra induction rules, automatic solver selection and a search for
+verified input ranges. It keeps the usual reachability, Hunt and Eva settings.
+Each attempt gets its own timeout, so the whole run can take longer. Use
+`--silver-auto --silver-find-bound=false` to skip the range search.
+Plain `--silver` keeps its existing defaults.
+
 ### Try automatic solver selection
 
 From the repository root with a release build, run the same example at

@@ -115,6 +115,10 @@ llvm::cl::opt<bool> noSilverCache(
     llvm::cl::desc("Prove everything again: read no saved result, save only proofs and findings "
                    "(for an untouched cache give --silver-cache an empty directory)"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverAuto(
+    "silver-auto", llvm::cl::desc("Experimental Silver preset for CBMC with induction, solver retries and bound search. "
+                                 "Explicit options take precedence. Timeouts apply per attempt"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverFindBound(
     "silver-find-bound", llvm::cl::desc("After a Silver timeout or conflict limit, test PORK_PROVED_FOR conditions "
                                         "(at most 6 candidates per function, 24 per run). Report suggestions and findings"),
@@ -705,6 +709,17 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (silverAuto) {
+    if (!silverOpt || silverProver != "cbmc") {
+      llvm::errs() << fatal << "--silver-auto requires Silver with CBMC\n";
+      return pork::analysisFailed;
+    }
+    if (!silverSolver.getNumOccurrences() && !silverConflicts) silverSolver = std::string("auto");
+    if (!silverLoopGenerator.getNumOccurrences()) silverLoopGenerator = std::string("builtin");
+    if (!silverSliceInduction.getNumOccurrences()) silverSliceInduction = true;
+    if (!silverAccumulatorInduction.getNumOccurrences()) silverAccumulatorInduction = true;
+    if (!silverFindBound.getNumOccurrences()) silverFindBound = true;
+  }
   if (silverSolver == "auto" && (!silverOpt || silverProver != "cbmc" || silverConflicts != 0)) {
     llvm::errs() << fatal << "--silver-solver=auto requires Silver with CBMC and no conflict limit\n";
     return pork::analysisFailed;

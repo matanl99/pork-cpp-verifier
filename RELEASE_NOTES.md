@@ -27,6 +27,13 @@ Changes since 0.15.0.
 
 ### Experimental levels
 
+- **`--silver-auto`: one option for the optional Silver strategies.**
+  It turns on the extra induction forms, `--silver-solver=auto` and
+  `--silver-find-bound` together. The default proof chain is unchanged
+  without it, an option given explicitly wins over the preset, and a
+  suggested bound never raises a level. Each attempt keeps its own time
+  limit, so a run takes longer. See the
+  [reference](docs/reference.md#combined-silver-preset).
 - **Automatic solver selection for Diamond arithmetic.** With
   `--silver-solver=auto`, CBMC prefers an installed Bitwuzla for equality
   queries involving variable integer divisors or unsigned products of

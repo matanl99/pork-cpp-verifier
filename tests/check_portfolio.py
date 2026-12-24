@@ -22,6 +22,32 @@ int overflow(int x) { return x + 1; }
         print(mode, p.stdout, p.stderr, flush=True)
         return p
 
+    def preset(*args):
+        return subprocess.run([pork, *args, '--silver-eva=false', '--silver-hunt=0',
+            '--silver-timeout=5', '--silver-cache='+str(root/'preset'), src, '--', '-std=c++23'],
+            capture_output=True, text=True, timeout=30)
+
+    for flags in [[], ['--silver', '--silver-prover=esbmc']]:
+        bad = preset('--silver-auto', *flags)
+        assert bad.returncode and '--silver-auto requires Silver with CBMC' in bad.stderr
+    manual = preset('--silver', '--silver-solver=auto', '--silver-loop-generator=builtin',
+                    '--silver-accumulator-induction', '--silver-slice-induction', '--silver-find-bound')
+    combined = preset('--silver', '--silver-auto')
+    assert manual.returncode == combined.returncode == 0
+    assert manual.stdout == combined.stdout and 'not silver (error)' in combined.stdout
+    assert 'induction:' in combined.stderr and 'auto: minisat-raw' in combined.stderr
+    hits, total = map(int, re.search(r'(\d+) of (\d+) from cache', combined.stderr).groups())
+    assert hits == total > 0
+    disabled = preset('--silver', '--silver-solver=minisat', '--silver-loop-generator=off',
+                      '--silver-auto', '--silver-accumulator-induction=false',
+                      '--silver-slice-induction=false', '--silver-find-bound=false')
+    assert disabled.returncode == 0 and 'induction:' not in disabled.stderr
+    assert 'auto: minisat-raw' not in disabled.stderr
+    if shutil.which('cadical'):
+        limited = preset('--silver', '--silver-auto', '--silver-conflicts=100')
+        assert limited.returncode == 0 and 'auto: minisat-raw' not in limited.stderr
+        assert preset('--silver', '--silver-auto', '--silver-conflicts=100', '--silver-solver=auto').returncode
+
     for arg in ['--silver-prover=esbmc','--silver-conflicts=100']:
         bad = run('auto', arg)
         assert bad.returncode and '--silver-solver=auto requires' in bad.stderr
