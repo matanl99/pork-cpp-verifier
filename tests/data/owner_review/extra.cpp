@@ -11,7 +11,11 @@ public:
     if (this != &o) {
       delete data_;
       data_ = std::exchange(o.data_, nullptr);
+#ifdef TRANSFORM_LENGTH
+      size_ = o.size_ + 1;
+#else
       size_ = std::exchange(o.size_, 0); ++size_;
+#endif
     }
     return *this;
   }

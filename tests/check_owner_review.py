@@ -38,7 +38,15 @@ for function in direct + clients:
     expect(positive, function, "stone")
 
 for fixture in ("meta", "extra"):
-    expect(analyze(fixture), "assigned", "not-stone: 'a' is used after std::move(a)")
+    expect(analyze(fixture), "assigned", "not-stone: 'a' is used after std::move(a) "
+           "(cannot verify metadata transfer with additional statements, STN-57)")
+
+expect(analyze("extra", flags=("-DTRANSFORM_LENGTH",)), "assigned",
+       "not-stone: 'a' is used after std::move(a) (cannot verify move of field 'size_', STN-57)")
+
+storage = analyze("assign")
+moves = [line for line in storage.splitlines() if "requires non-empty 'o.data_'" in line]
+assert len(moves) == 2 and "'o.n_'" not in storage, storage
 
 if shutil.which("cbmc"):
     for fixture in ("ctor", "assign"):

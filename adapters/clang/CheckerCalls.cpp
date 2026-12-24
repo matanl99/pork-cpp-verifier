@@ -1722,7 +1722,7 @@ std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
 // värdeparameter, och roten får inte vara levande efter anropet: efter en
 // move är värdet giltigt men ospecificerat, och ingen får läsa det.
 // STN-108 also covers scalar metadata transferred together with an owner.
-static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
+static bool mixedOwner(QualType t, OwningFields& owners, std::string& problem) {
   const auto* rd = t->getAsCXXRecordDecl();
   if (!rd || !rd->hasDefinition() || rd->getNumBases() || rd->isUnion() || rd->isPolymorphic())
     return false;
@@ -1779,8 +1779,12 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
             !owning_detail::exchangeFrom(rhs, *f, m->getParamDecl(0), m->getASTContext())) return false;
         continue;
       }
-      missing = f->getNameAsString();
-      if (!rhs) return false;
+      if (!rhs) {
+        problem = (ctor ? "move does not transfer field '" : "no direct move assignment found for field '") +
+                  f->getNameAsString() + "'";
+        return false;
+      }
+      problem = "cannot verify move of field '" + f->getNameAsString() + "'";
       rhs = owning_detail::skipParens(rhs)->IgnoreParenImpCasts();
       if (const auto* call = dyn_cast<CallExpr>(rhs)) {
         if (!owning_detail::literalExchange(call, true)) return false;
@@ -1790,15 +1794,18 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& missing) {
       if (!field || field->getMemberDecl() != f) return false;
       const auto* base = dyn_cast<DeclRefExpr>(field->getBase()->IgnoreParenImpCasts());
       if (!base || base->getDecl() != m->getParamDecl(0)) return false;
-      missing.clear();
+      problem.clear();
     }
-    if (block && block->size() != expected) return false;
+    if (block && block->size() != expected) {
+      problem = "cannot verify metadata transfer with additional statements";
+      return false;
+    }
   }
   return moves;
 }
 
 Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
-  std::string missingMetadata;
+  std::string metadataProblem;
   std::optional<Path> p = pathOf(arg);
   // STN-90: en flyttad std::unique_ptr är tom ([unique.ptr.single.ctor],
   // [unique.ptr.single.asgn]: u.get() == nullptr), och lånemodellen följer
@@ -1809,7 +1816,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // STN-196, STN-197: a std::indirect or std::polymorphic moved from is
   // valueless, followed the same way.
   if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) || types_.owning().ownerOnly(arg->getType()) ||
-            mixedOwner(arg->getType(), types_.owning(), missingMetadata))) {
+            mixedOwner(arg->getType(), types_.owning(), metadataProblem))) {
     noteWrite(*p);
     markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
     if (auto r = sameExpression(call, *p, true)) return r;
@@ -1823,7 +1830,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     noteWrite(*p);
     if (auto r = sameExpression(call, *p, false)) return r;
     if (auto r = usedAfterMove(call, *p)) {
-    if (!missingMetadata.empty()) return *r + " (move does not transfer field '" + missingMetadata + "', STN-57)";
+    if (!metadataProblem.empty()) return *r + " (" + metadataProblem + ", STN-57)";
     return r;
   }
     return expr(arg);
@@ -1857,7 +1864,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     if (liveRef != nullptr) return "'" + liveRef->getNameAsString() + "' is used after std::move(" + p->text + ")";
   }
   if (auto r = usedAfterMove(call, *p)) {
-    if (!missingMetadata.empty()) return *r + " (move does not transfer field '" + missingMetadata + "', STN-57)";
+    if (!metadataProblem.empty()) return *r + " (" + metadataProblem + ", STN-57)";
     return r;
   }
   return expr(arg);

@@ -1431,7 +1431,8 @@ void LoanChecker::initializer(const CXXCtorInitializer& init, State& s) {
 // anropet (tom/full), som swap: obj ändras av anropet, temporären inte. Inte
 // känd full (en parameter): ett krav vid ingången.
 void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
-  if (c->getNumArgs() != 2 || c->isGLValue()) return;
+  // Arithmetic values (including zero lengths) have no empty owner state.
+  if (c->getNumArgs() != 2 || c->isGLValue() || c->getType()->isArithmeticType()) return;
   std::vector<Place> from = trackedPlaces(c->getArg(0), s);
   Place t = tempPlace(c);
   clearUnder(t, s);
