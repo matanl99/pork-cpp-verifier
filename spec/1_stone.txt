@@ -5186,6 +5186,14 @@ it, and the push_back is then a change as any other (`changes 'a' while 'x'
 borrows 'a[*]'`).
 
 STN-228  Receipts of libraries  [test: receipt]
+Traverse nested template argument packs and type-bearing arguments,
+including types within system template specializations. For each named
+header record the definition hashes of externally visible function bodies,
+including inline functions, constexpr functions and instantiated templates.
+Reject a differing definition of the same function in the consumer and
+propagate the failure to its callers. Require a complete body inventory
+when reading receipts that name headers.
+
 Each exported function carries ABI entries for its target data model,
 canonical signature and project types reachable through parameters,
 return type, receiver, fields, bases and template type arguments. Compare

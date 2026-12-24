@@ -1047,12 +1047,16 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
     std::string usr = usrOf(*fd);
     if (usr.empty()) return true;
+    ODRHash hash;
+    hash.AddFunctionDecl(fd);
+    // Clang can omit an instantiated body from the declaration hash.
+    // Include it explicitly for both cross-unit and receipt comparisons.
+    if (fd->isTemplateInstantiation() && fd->getBody()) hash.AddStmt(fd->getBody());
+    const unsigned bodyHash = hash.CalculateHash();
     if (auto seen = facts_.find(usr); seen != facts_.end()) {  // inline i header: redan sedd
       // CF7 (granskning 2026-12-04): samma fil med ett annat
       // kompileringskommando (-D) kan ge en annan definition (STN-94).
-      ODRHash h;
-      h.AddFunctionDecl(fd);
-      if (h.CalculateHash() != seen->second.definitionHash && !seen->second.trusted &&
+      if (bodyHash != seen->second.definitionHash && !seen->second.trusted &&
           !hasAnnotation(*fd, "pork::trusted"))
         seen->second.local = "defined differently by two compile commands for the same file (one definition rule)";
       return true;
@@ -1061,11 +1065,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
     PresumedLoc p = sm.getPresumedLoc(loc);
     FunctionFacts f;
     f.usr = usr;
-    {
-      ODRHash h;
-      h.AddFunctionDecl(fd);
-      f.definitionHash = h.CalculateHash();
-    }
+    f.definitionHash = bodyHash;
+    if (trust_.writingReceipt && fd->isExternallyVisible())
+      if (auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(fd->getLocation()))))
+        notes_.definitionFiles.emplace(usr, file->getFileEntry().tryGetRealPathName().str());
     if (notes_.forDelivery && (!fd->isMain() || fd->getNumParams() == 0) && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
         !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
       ASTNameGenerator names(ctx_);
@@ -1991,6 +1994,22 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           if (auto it = names.receiptProblems.find(key); it != names.receiptProblems.end() && !facts.contains(key))
             f.local = it->second;
     }
+  // STN-228: a linker may choose either copy of an inline definition.
+  if (receiptOut && !receiptOut->inputHeaders.empty()) {
+    receiptOut->headerBodies.clear();
+    for (const auto& unit : namesPerFile)
+      for (const auto& [usr, path] : unit.definitionFiles)
+        if (receiptOut->inputHeaders.contains(path))
+          if (auto it = facts.find(usr); it != facts.end())
+            receiptOut->headerBodies.emplace(usr, it->second.definitionHash);
+  }
+  if (trust_.receipts)
+    for (const auto& receipt : trust_.receipts->all)
+      for (const auto& [usr, hash] : receipt.headerBodies)
+        if (auto it = facts.find(usr); it != facts.end() && it->second.definitionHash != hash) {
+          it->second.trusted = false;
+          it->second.local = "header definition differs from receipt of " + receipt.library;
+        }
   // STN-247: an assembler name can bypass the definition selected by USR.
   if (!names.asmLabels.empty())
     for (auto& [usr, f] : facts) {

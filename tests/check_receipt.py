@@ -213,6 +213,35 @@ def main():
         p, v = run(pork, [f"--receipt={proof}"], ["geo_client.cpp"], d, big)
         expect(v, "write_it", "not-stone: receipt mismatch")
 
+        # Header bytes are identical across these builds. Both the types
+        # inside system template packs and shared bodies can still differ.
+        packs = d / "packs"
+        shutil.copytree(src / "packs", packs)
+        build(compiler, "-std=c++23", *big, "-c", packs / "geo.cpp", "-o", "packs.o")
+        build(archiver, "rcs", "libpacks.a", "packs.o")
+        proof = d / "packs.receipt"
+        p, _ = run(pork, [f"--receipt-out={proof}", f"--receipt-library={d / 'libpacks.a'}",
+                          f"--receipt-header={packs / 'geo.hpp'}"], ["geo.cpp"], packs, big)
+        check(p.returncode == 0 and proof.exists(), p.stderr)
+        text = proof.read_text()
+        check("header-bodies " in text and "divisor" in text, "missing header body inventory")
+        for flags in (big, ()):
+            p, v = run(pork, [f"--receipt={proof}"], ["app.cpp"], packs, flags)
+            check(p.returncode == 0, p.stderr)
+            for name in ("w_tuple", "w_variant"):
+                if flags:
+                    expect(v, name, "stone", "receipt libpacks.a")
+                else:
+                    expect(v, name, "not-stone: receipt mismatch", "geo::P")
+            for name in ("w_inline", "w_constexpr", "w_template"):
+                expect(v, name, "stone" if flags else "not-stone: calls non-stone")
+            if not flags:
+                for name in ("geo::divisor", "geo::offset", "geo::adjust<int>"):
+                    expect(v, name, "not-stone: header definition differs from receipt")
+        proof.write_text(re.sub(r"^body .*\n", "", text, count=1, flags=re.M))
+        p, _ = run(pork, [f"--receipt={proof}"], ["app.cpp"], packs)
+        check(p.returncode == 2 and "header body inventory" in p.stderr, p.stderr)
+
     for f in failures:
         print("FAIL " + f)
     print("receipt: " + ("FAIL" if failures else "PASS"))

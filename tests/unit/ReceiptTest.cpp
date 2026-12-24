@@ -223,12 +223,16 @@ TEST(Receipt, KeepsHeadersAndTheClassOfAnAssumption) {
   stone.assumptions.insert(pork::withGroup("std::vector::size", "std::vector"));
   std::map<std::string, Verdict> v{{"usr:count", stone}};
   std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab",
-                                        {{"include/a.hpp", "cd"}}, [](const FunctionFacts&) { return true; });
+                                        {{"include/a.hpp", "cd"}}, [](const FunctionFacts&) { return true; },
+                                        {{"usr:inline", 17}});
   EXPECT_NE(text.find("\nheader include/a.hpp sha256 cd\n"), std::string::npos) << text;
   EXPECT_NE(text.find("  assuming std::vector::size\tstd::vector\n"), std::string::npos) << text;
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value()) << back.error();
   ASSERT_EQ(back->headers.size(), 1u);
+  EXPECT_EQ(back->headerBodies.at("usr:inline"), 17u);
+  EXPECT_FALSE(pork::parseReceipt(text + "body 17 usr:inline\n"));
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 ab\nheader a.hpp sha256 cd\n"));
   EXPECT_EQ(back->headers[0], (std::pair<std::string, std::string>{"include/a.hpp", "cd"}));
   EXPECT_EQ(back->entries.at("usr:count").assumptions, stone.assumptions);
 }

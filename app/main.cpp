@@ -688,6 +688,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         llvm::errs() << fatal << "--receipt-header=" << header << ": cannot read the file\n";
         return pork::analysisFailed;
       }
+      llvm::SmallString<256> real;
+      if (llvm::sys::fs::real_path(header, real)) {
+        llvm::errs() << fatal << "cannot resolve receipt header " << header << "\n";
+        return pork::analysisFailed;
+      }
+      receiptOutData->inputHeaders.emplace(real.str());
       receiptOutData->headers.emplace_back(receiptHeaderName(header), *h);
     }
   }
@@ -716,6 +722,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
     only.emplace_back(abs);
   }
+  source.receiptOut = receiptPtr;
   source.forDelivery = delivery != nullptr;
   std::ostringstream quiet;
   pork::shield::Report report(delivery ? quiet : std::cout, std::cerr, colorFor(1), colorFor(2), style);

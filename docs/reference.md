@@ -337,6 +337,11 @@ assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
 namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
+When a public header is named, the receipt also records externally linked
+function definitions from that header. Regenerate older header receipts
+without a body inventory. Matching header bytes alone cannot detect
+different macro expansions in inline functions.
+
 Each function also records the target data model and its interface types.
 Pork checks those entries against the definitions visible to the caller.
 For example, a macro may change the layout of `geo::P` without changing

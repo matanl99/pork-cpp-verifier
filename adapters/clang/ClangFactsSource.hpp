@@ -20,7 +20,9 @@ namespace pork {
 // STN-4: namnen i användarens `type X` som en TU visar, i en systemheader
 // eller i projektet.
 // What a unit tells the whole program beyond its functions' facts.
+struct ReceiptOut;
 struct UnitNotes {
+  std::map<std::string, std::string> definitionFiles;
   bool forDelivery = false;
   std::map<std::string, std::set<std::string>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;
@@ -55,6 +57,7 @@ class ClangFactsSource : public IFactsSource {
         trust_(std::move(trust)), translate_(translate), loans_(std::move(loans)), jobs_(jobs), flow_(flow) {}
 
   std::expected<FactsMap, std::string> collect() override;
+  ReceiptOut* receiptOut = nullptr;
   bool forDelivery = false;
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;

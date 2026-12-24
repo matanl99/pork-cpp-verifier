@@ -29,6 +29,8 @@ class ReceiptTypes {
     entries_["signature"] = fd.getType().getCanonicalType().getAsString();
     if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&fd))
       visit(ctx_.getCanonicalTagType(m->getParent()));
+    if (const auto* args = fd.getTemplateSpecializationArgs())
+      for (const auto& a : args->asArray()) argument(a);
     visit(fd.getType());
     return std::move(entries_);
   }
@@ -37,6 +39,27 @@ class ReceiptTypes {
   clang::ASTContext& ctx_;
   Entries entries_;
   std::set<const clang::Type*> seen_;
+
+  void argument(const clang::TemplateArgument& a) {
+    using A = clang::TemplateArgument;
+    switch (a.getKind()) {
+      case A::Pack:
+        for (const auto& element : a.pack_elements()) argument(element);
+        break;
+      case A::Type: visit(a.getAsType()); break;
+      case A::Declaration:
+        visit(a.getParamTypeForDecl());
+        visit(a.getAsDecl()->getType());
+        break;
+      case A::NullPtr: visit(a.getNullPtrType()); break;
+      case A::Integral: visit(a.getIntegralType()); break;
+      case A::StructuralValue: visit(a.getStructuralValueType()); break;
+      case A::Expression: visit(a.getAsExpr()->getType()); break;
+      case A::Template:
+      case A::TemplateExpansion:
+      case A::Null: break;
+    }
+  }
 
   void visit(clang::QualType q) {
     using namespace clang;
@@ -50,6 +73,10 @@ class ReceiptTypes {
     }
     auto inner = q.getSingleStepDesugaredType(ctx_);
     if (inner != q) return visit(inner);
+    if (const auto* member = q->getAs<MemberPointerType>()) {
+      if (const auto* owner = member->getMostRecentCXXRecordDecl()) visit(ctx_.getCanonicalTagType(owner));
+      return visit(member->getPointeeType());
+    }
     if (q->isPointerType() || q->isReferenceType()) return visit(q->getPointeeType());
     if (const auto* a = ctx_.getAsArrayType(q)) return visit(a->getElementType());
     if (const auto* f = q->getAs<FunctionProtoType>()) {
@@ -61,7 +88,7 @@ class ReceiptTypes {
     if (!tag) return;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(tag))
       for (const auto& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type) visit(a.getAsType());
+        argument(a);
     const auto* def = tag->getDefinition();
     if (!def || def->isInvalidDecl() || ctx_.getSourceManager().isInSystemHeader(def->getLocation())) return;
     std::ostringstream value;

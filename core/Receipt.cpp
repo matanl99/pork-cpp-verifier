@@ -3,6 +3,7 @@
 #include "Assumptions.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 
 namespace pork {
@@ -71,7 +72,8 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
                          const std::vector<std::pair<std::string, std::string>>& headers,
-                         const std::function<bool(const FunctionFacts&)>& include) {
+                         const std::function<bool(const FunctionFacts&)>& include,
+                         const std::map<std::string, unsigned>& headerBodies) {
   std::map<std::string, std::vector<std::string>> overriders;
   for (const auto& [usr, f] : facts)
     for (const std::string& base : f.overrides) overriders[base].push_back(usr);
@@ -80,6 +82,10 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
   os << "pork " << porkVersion << "\n";
   os << "library " << library << " sha256 " << sha256 << "\n";
   for (const auto& [name, hash] : headers) os << "header " << name << " sha256 " << hash << "\n";
+  if (!headers.empty()) {
+    os << "header-bodies " << headerBodies.size() << "\n";
+    for (const auto& [usr, hash] : headerBodies) os << "body " << hash << " " << usr << "\n";
+  }
   for (const auto& [usr, f] : facts) {
     if (!f.exported || !include(f)) continue;
     const Verdict& v = verdicts.at(usr);
@@ -154,6 +160,7 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   ReceiptEntry* e = nullptr;
   unsigned n = 0;
   bool format = false;
+  std::optional<unsigned> expectedBodies;
   while (!text.empty()) {
     std::size_t end = text.find('\n');
     std::string_view raw = text.substr(0, end);
@@ -198,6 +205,17 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
         std::size_t at = value.rfind(" sha256 ");
         if (at == std::string::npos) return bad("expected 'header <file> sha256 <hex>'");
         r.headers.emplace_back(value.substr(0, at), value.substr(at + 8));
+      } else if (key == "header-bodies" || key == "body") {
+        unsigned number = 0;
+        const auto* end = value.data() + value.size();
+        auto [ptr, error] = std::from_chars(value.data(), end, number);
+        if (error != std::errc{}) return bad("invalid header body number");
+        if (key == "header-bodies") {
+          if (ptr != end || expectedBodies) return bad("invalid header body count");
+          expectedBodies = number;
+        } else if (ptr == end || *ptr != ' ' || ptr + 1 == end ||
+                   !r.headerBodies.emplace(value.substr(ptr + 1 - value.data()), number).second)
+          return bad("missing or duplicate header function");
       } else if (key == "function") {
         if (value.empty()) return bad("a function without its usr");
         auto [it, fresh] = r.entries.try_emplace(value);
@@ -256,6 +274,8 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   }
   if (!format) return std::unexpected(std::string("empty, expected '") + std::string(kReceiptFormat) + "'");
   if (r.library.empty() || r.sha256.empty()) return std::unexpected(std::string("no 'library <file> sha256 <hex>' line"));
+  if ((!r.headers.empty() && !expectedBodies) || expectedBodies.value_or(0) != r.headerBodies.size())
+    return std::unexpected(std::string("incomplete header body inventory, regenerate the receipt"));
   for (const auto& [usr, e2] : r.entries) {
     static const std::set<std::string> levels{"silver", "bronze", "stone", "trusted", "not-stone"};
     if (!levels.contains(e2.level)) return std::unexpected("function " + usr + ": no level or an unknown one ('" + e2.level + "')");

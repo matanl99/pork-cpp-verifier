@@ -28,6 +28,9 @@ namespace pork {
 //   pork-receipt 1
 //   pork 0.15.0
 //   library libgeo.a sha256 12c1...
+//   header geo.hpp sha256 34ab...
+//   header-bodies 1
+//   body 123 c:@N@geo@F@divisor#
 //   function c:@N@geo@F@forward_keep#&$@N@geo@S@Sink#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#
 //     name geo::forward_keep
 //     signature int (geo::Sink &, const std::vector<int> &)
@@ -97,6 +100,7 @@ struct Receipt {
   // the library's public headers: path (relative to the receipt's
   // directory, or absolute) and SHA-256, as --receipt-header gave them
   std::vector<std::pair<std::string, std::string>> headers;
+  std::map<std::string, unsigned> headerBodies{};
   std::map<std::string, ReceiptEntry> entries;  // by usr
 };
 
@@ -198,6 +202,8 @@ struct ReceiptOut {
   std::string sha256;
   std::vector<std::pair<std::string, std::string>> headers;  // as in Receipt
   std::string text;
+  std::set<std::string> inputHeaders{};
+  std::map<std::string, unsigned> headerBodies{};
 };
 
 // The text above; an error names the line.
@@ -209,6 +215,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
                          const std::vector<std::pair<std::string, std::string>>& headers,
-                         const std::function<bool(const FunctionFacts&)>& include);
+                         const std::function<bool(const FunctionFacts&)>& include,
+                         const std::map<std::string, unsigned>& headerBodies = {});
 
 }  // namespace pork
