@@ -31,3 +31,15 @@ double after_move() {
   Storage b(std::move(a));
   return a.at(0);
 }
+void repeat_constructor() {
+  Storage a(2);
+  Storage b(std::move(a));
+  Storage c(std::move(a));
+}
+void repeat_assignment() {
+  Storage a(2);
+  Storage b(3);
+  b = std::move(a);
+  Storage c(4);
+  c = std::move(a);
+}

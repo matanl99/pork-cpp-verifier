@@ -2350,6 +2350,12 @@ that does (`std::swap(x, x)`) does not use the summary.
 A visible single-slot move consisting solely of the checked exchange
 or reset protocol transfers the source entry state, including emptiness,
 to the destination. Other bodies retain their inferred requirements.
+This exception requires exactly one field, the owning pointer. For
+example, after Y is move-constructed from X, a second construction or
+assignment from X transfers emptiness. Reading through the new target
+requires a separate check. An array owner with a pointer and a length
+retains the non-empty pointer requirement for both move operations.
+A second move from that source is rejected until ownership is restored.
 
 STN-91  Borrows through owning elements
 A loan of what a `std::unique_ptr` element owns (`R& b = *v[0];`) shall stay

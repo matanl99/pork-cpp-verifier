@@ -123,3 +123,22 @@ int read_empty_assignment() {
   y = std::move(x);
   return y.value();
 }
+void repeat_constructor() {
+  Box x;
+  x.allocate(2);
+  Box y(std::move(x));
+  Box z(std::move(x));
+}
+void repeat_assignment() {
+  Box x;
+  x.allocate(2);
+  Box y;
+  y = std::move(x);
+  Box z;
+  z = std::move(x);
+}
+int read_empty_constructor() {
+  Box x;
+  Box y(std::move(x));
+  return y.value();
+}

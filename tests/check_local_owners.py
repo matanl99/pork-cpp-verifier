@@ -120,12 +120,16 @@ check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
 check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
                      "throwing_destructor": reject + "array requires", "borrowed_field": reject + "array requires",
                      "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
+check("moves.cpp", {"repeat_constructor": "stone", "repeat_assignment": "stone",
+                    "read_empty_constructor": "not-stone: loans: passes 'y.ptr'"}, "--local-owners")
 check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone: loans: passes 'y.ptr'"},
       "--local-owners")
 check("metadata.cpp", {"moved": "stone", "assigned": "stone",
                        "forgotten": "not-stone: 'a' is used after std::move(a) (move does not transfer field 'size_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
-check("array_move.cpp", {"array_move": "stone", "after_move": "not-stone: loans: passes 'a.data_'"},
+check("array_move.cpp", {"repeat_constructor": "not-stone: loans: passes 'a.data_'",
+                         "repeat_assignment": "not-stone: loans: passes 'a.data_'",
+                         "array_move": "stone", "after_move": "not-stone: loans: passes 'a.data_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
 bad_region = "not-stone: local variable"
 check("chains.cpp", {"many": bad_region})
