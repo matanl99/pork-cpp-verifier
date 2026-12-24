@@ -1374,9 +1374,7 @@ Text Translator::roundLoopInvariant(const Stmt* body) {
   const Expr* c = bodyInvariant(body);
   if (c == nullptr) return std::string();
   if (c->HasSideEffects(ctx_)) return fail("PORK_LOOP_INVARIANT with a side effect");
-  inContract_ = true;
-  auto t = expr(c);
-  inContract_ = false;
+  auto t = contractExpr(c);
   if (!t) return t;
   return "(" + *t + ")";
 }

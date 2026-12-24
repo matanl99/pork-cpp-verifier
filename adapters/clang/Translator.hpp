@@ -560,6 +560,14 @@ class Translator {
   Text spanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text spanFrom(QualType spanType, const Expr* src);
 
+  // In TranslatorContracts.cpp. A PRE also records bounds after translation.
+  using PostNames = std::map<const ValueDecl*, std::string>;
+  enum class ContractUse { expression, precondition };
+  enum class PostUse { check, assume };
+  Text contractExpr(const Expr* e, ContractUse use = ContractUse::expression);
+  Text postText(const std::vector<Postcondition>& posts, const std::string& result,
+                PostUse use, PostNames names = {});
+
   // In TranslatorViews.cpp: std::string_view, vector elements, priority_queue, variant, lambdas.
   Text viewStruct(const ClassTemplateSpecializationDecl& spec);
   static std::string viewMessage(const std::string& op, const std::string& cond);
@@ -606,9 +614,6 @@ class Translator {
   // SLV-147: std::inplace_vector: its capacity checked before the sequence model.
   Text inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);
-  // assumed: the text for the contract version, where the caller assumes it
-  // (SLV-18): its arithmetic is guarded by assumptions (assumedArith).
-  Text postText(const std::vector<Postcondition>& posts, const std::string& result, bool assumed = false);
   Text variantStruct(const ClassTemplateSpecializationDecl& spec);
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
   Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);
@@ -1392,17 +1397,15 @@ class Translator {
   // scalar arguments (out_.lambdaEntry).
   std::string lambdaProbes_;
 
-  // lambdornas C-funktioner, före definitionen
-  std::map<const ValueDecl*, std::string> overrides_;
+  // Only live while translating a contract expression. Calls made here
+  // are recorded in contractCallees. Assumed posts guard arithmetic (SLV-18).
+  bool inContract_ = false;
+  bool assumedPost_ = false;
+  PostNames overrides_;  // entry values and the current POST lambda parameter
 
-  // namn som ersätts (PORK_POST)
+  // Emitted at each return, after translation of the contracts has finished.
   std::string postCheck_;
 
-   // assert av eftervillkoret vid return (tomt = inget)
-  bool inContract_ = false;
-  bool assumedPost_ = false;  // translating a postcondition that a caller assumes (SLV-18)
-
-  // översätter PRE/POST: anrop noteras i contractCallees
   std::set<std::string> types_;
 
         // deklarerade structar och hjälpfunktioner

@@ -986,30 +986,6 @@ const VarDecl* Translator::capacityFloorOf(const Expr* object) {
   return vd;
 }
 
-// PORK_POST-villkoren som ett C-uttryck, med resultatet som `result`.
-// overrides_ avgör vad parametrarna betyder (ingångsvärden i funktionen).
-Text Translator::postText(const std::vector<Postcondition>& posts, const std::string& result, bool assumed) {
-  std::string all;
-  for (const Postcondition& post : posts) {
-    if (post.result != nullptr) {
-      // STN-73 checks every return before the postcondition is translated.
-      const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
-                            returnsOwnClass(fd_);
-      overrides_[post.result] = receiver ? selfValue() : result;
-    }
-    const Expr* cond = post.condition;
-    if (cond == nullptr) return fail("unsupported PORK_POST");
-    inContract_ = true;
-    assumedPost_ = assumed;
-    auto translated = expr(cond);
-    inContract_ = false;
-    assumedPost_ = false;
-    TRY(c, std::move(translated));
-    all += (all.empty() ? "" : " && ") + std::string("(") + c + ")";
-  }
-  return all;
-}
-
 // --- std::variant<A, B, ...> -------------------------------------------------
 Text Translator::variantStruct(const ClassTemplateSpecializationDecl& spec) {
   std::string name = "struct x_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));

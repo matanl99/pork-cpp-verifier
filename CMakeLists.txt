@@ -144,6 +144,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorOracle.cpp
   adapters/clang/TranslatorOwners.cpp
   adapters/clang/TranslatorVectors.cpp
+  adapters/clang/TranslatorContracts.cpp
   adapters/clang/TranslatorViews.cpp
   adapters/clang/TranslatorStringStreams.cpp
   adapters/clang/TranslatorTasks.cpp

@@ -234,9 +234,7 @@ std::expected<CFunction, std::string> Translator::run() {
       sawProofCondition = true;
       if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
       if (!validProofCondition(bound, ctx_, !ctor)) continue;
-      inContract_ = true;
-      auto condition = expr(bound);
-      inContract_ = false;
+      auto condition = contractExpr(bound);
       if (!condition) return std::unexpected(condition.error());
       proofConditionText = *condition;
       llvm::raw_string_ostream os(out_.proofDomain);
@@ -244,16 +242,11 @@ std::expected<CFunction, std::string> Translator::run() {
       if (out_.proofDomain.empty() || out_.proofDomain.find_first_of("\r\n\t") != std::string::npos)
         return fail("cannot display PORK_PROVED_FOR");
     } else if (const Expr* cond = preCondition(*it)) {
-      inContract_ = true;
-      auto c = expr(cond);
-      if (c) wrapBounds(cond);
-      inContract_ = false;
+      auto c = contractExpr(cond, ContractUse::precondition);
       if (!c) return std::unexpected(c.error());
       pre.push_back({lineOf(cond->getBeginLoc()), *c, precondition});
     } else if (auto a = assertMacro(*it, sm_, ctx_.getLangOpts())) {
-      inContract_ = true;
-      auto c = expr(a->condition);
-      inContract_ = false;
+      auto c = contractExpr(a->condition);
       if (!c) return std::unexpected(c.error());
       pre.push_back({lineOf((*it)->getBeginLoc()), *c, precondition + ": assert(" + a->text + ")"});
     } else if (disabledAssert(*it, sm_, ctx_.getLangOpts())) {
@@ -392,9 +385,7 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const CallExpr* c : found) {
       const Expr* e = oldValue(c);
       TRY(ct, cType(e->getType()));
-      inContract_ = true;
-      auto v = expr(e);
-      inContract_ = false;
+      auto v = contractExpr(e);
       if (!v) return std::unexpected(v.error());
       std::string name = "pork_oldv" + std::to_string(olds_.size());
       olds_[c] = name;
@@ -405,6 +396,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // Eftervillkoret i funktionen: värdeparametrar är ingångsvärdena (kopior
   // tas först), T& och *this slutvärdena; kontrolleras vid varje return.
   if (!posts.empty()) {
+    PostNames entryNames;
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       if (pointers_.contains(p) || p->getName().empty()) continue;
@@ -412,16 +404,15 @@ std::expected<CFunction, std::string> Translator::run() {
       if (p->getType()->isPointerType()) {  // SLV-50: pekarvärdet vid ingången
         TRY(pt, pointerCType(p->getType()));
         old += pt + copy + " = " + varName(*p, i) + ";\n";
-        overrides_[p] = copy;
+        entryNames[p] = copy;
         continue;
       }
       TRY(ct, cType(p->getType().getNonReferenceType()));
       old += ct + " " + copy + " = " + varName(*p, i) + ";\n";
-      overrides_[p] = copy;
+      entryNames[p] = copy;
     }
-    TRY(check, postText(posts, "pork_result"));
+    TRY(check, postText(posts, "pork_result", PostUse::check, std::move(entryNames)));
     postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
-    overrides_.clear();
   }
   // PORK_UNCHANGED (SLV-49): värdet sparas när förvillkoren antagits och
   // jämförs vid varje return. Kontraktsversionen sparar det före de nya
@@ -432,9 +423,7 @@ std::expected<CFunction, std::string> Translator::run() {
   std::vector<Kept> kept;
   for (const Expr* e : unchanged) {
     TRY(ct, cType(e->getType()));
-    inContract_ = true;
-    auto v = expr(e);
-    inContract_ = false;
+    auto v = contractExpr(e);
     if (!v) return std::unexpected(v.error());
     std::string name = "pork_unchanged" + std::to_string(kept.size());
     kept.push_back({ct, name, *v, "unchanged value of '" + displayName(fd_) + "': " + sourceText(*e)});
@@ -455,7 +444,6 @@ std::expected<CFunction, std::string> Translator::run() {
     if (capacityFloor(*p)) {
       std::string n = varName(*p), cap = n + "__cap";
       std::string v = pointers_.contains(p) ? "(*" + n + ")" : n;
-      if (auto ov = overrides_.find(p); ov != overrides_.end()) v = ov->second;
       rest += "unsigned long " + cap + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + cap + " >= " + v +
               ".size);\n";
     }
@@ -472,7 +460,6 @@ std::expected<CFunction, std::string> Translator::run() {
   for (unsigned i = 0; i < fd_.getNumParams(); ++i)
     if (const ParmVarDecl* p = fd_.getParamDecl(i); calleeDestroys(p->getType())) {
       std::string n = varName(*p, i);
-      if (auto ov = overrides_.find(p); ov != overrides_.end()) return fail("parameter '" + n + "' by value with a user-provided destructor, rebound");
       scopes_.back().push_back(destructorCall(*directDestructor(p->getType()), pointers_.contains(p) ? n : "&" + n));
     }
   for (; it != stmts.end(); ++it) {
@@ -610,7 +597,7 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const Cond& p : invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!posts.empty()) {
-      TRY(post, postText(posts, "pork_result", true));
+      TRY(post, postText(posts, "pork_result", PostUse::assume));
       const std::string condition = assumedChecks(post);
       if (options_.gold && contractOf_ == nullptr) {
         std::string assumptions;
@@ -675,7 +662,7 @@ std::expected<CFunction, std::string> Translator::run() {
     std::string postFn = "_Bool " + out_.name + "__post(" + postParams + ")";
     std::string postCond = "1";
     if (!posts.empty()) {
-      TRY(pc, postText(posts, "pork_result"));
+      TRY(pc, postText(posts, "pork_result", PostUse::check));
       postCond = pc;
     }
     out_.predicates = preFn + "\n{\n  return " + (all.empty() ? "1" : all) + ";\n}\n" + postFn + "\n{\n  return " +
