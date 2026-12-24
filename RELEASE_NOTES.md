@@ -55,6 +55,15 @@ Changes since 0.15.0.
   non-const call on the reference returned by a call without arguments,
   as in `Registry::instance().add(v)`, are rejected as before, with
   reasons that say what the state is (STN-22, STN-238, STN-26).
+- **Self-locking objects with static storage (experiment).** An object of
+  a self-locking class may be a global, a static data member or a static
+  local handed out by a function, as in
+  `static Registry& instance() { static Registry r; return r; }`, when it
+  has constant initialization or is built at the first call by code of
+  the library alone, with the compiler's guard. The verdict names it:
+  `stone: assuming shared state Registry::instance()::r`. Bronze does not
+  compute the flow where it is used. Only within one translation unit
+  (STN-238).
 
 ### Fixes
 

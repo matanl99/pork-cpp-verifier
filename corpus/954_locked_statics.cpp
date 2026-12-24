@@ -344,6 +344,36 @@ class LoudComparator {
   std::map<int, int, LoudLess> map_;
 };
 
+// The same comparator with an explicit initializer on the field.
+class LoudComparatorBraced {
+ public:
+  // rules: STN-238
+  // expect: not-stone: G1: 'LoudLess::LoudLess' runs here
+  static LoudComparatorBraced& instance() {
+    static LoudComparatorBraced e;
+    return e;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::map<int, int, LoudLess> map_{};
+};
+
+// A vector that is built with one element runs its constructor.
+class LoudFirstElement {
+ public:
+  // rules: STN-238
+  // expect: not-stone: G1: 'Loud::Loud' runs here
+  static LoudFirstElement& instance() {
+    static LoudFirstElement e;
+    return e;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::vector<Loud> items_ = std::vector<Loud>(1);
+};
+
 class UserDestroyed {
  public:
   // rules: STN-238
