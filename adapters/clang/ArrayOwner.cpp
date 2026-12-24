@@ -1,6 +1,7 @@
 // A bounded array field and its length form one resource.
 #include "ArrayOwnerCache.hpp"
 #include "ArrayMethods.hpp"
+#include "LocalCheck.hpp"
 
 using namespace clang;
 
@@ -22,10 +23,11 @@ bool accessor(const CompoundStmt* body, const CXXMethodDecl* m,
       !m->getASTContext().hasSameUnqualifiedType(result.getNonReferenceType(), f.getType()->getPointeeType()))
     return false;
   if (body->size() == 2) {
-    const auto* call = dyn_cast<CallExpr>(body->body_front());
-    if (!call || !call->getDirectCallee() || call->getDirectCallee()->getQualifiedNameAsString() != "pork::pre" ||
-        call->getNumArgs() != 1) return false;
-    const auto* b = dyn_cast<BinaryOperator>(call->getArg(0)->IgnoreParenImpCasts());
+    // PORK_PRE, recognised by its annotation as everywhere else (the C
+    // header's function is not pork::pre).
+    const Expr* condition = preCondition(body->body_front());
+    if (!condition) return false;
+    const auto* b = dyn_cast<BinaryOperator>(condition->IgnoreParenImpCasts());
     if (!b || b->getOpcode() != BO_LT || !names(b->getLHS(), index) ||
         !owning_detail::isThisField(b->getRHS()->IgnoreParenImpCasts(), size)) return false;
   }

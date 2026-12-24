@@ -70,6 +70,12 @@ bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::strin
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
+// Pork's annotation headers: C++ (annotations.hpp) and C (annotations.h).
+// Their compiler conditions are pork's, not the project's (STN-128).
+bool annotationHeader(llvm::StringRef path) {
+  return path.ends_with("pork/annotations.hpp") || path.ends_with("pork/annotations.h");
+}
+
 // STN-62: rounds of loan summaries over units (collect()): a chain of calls
 // through this many units gets the summaries of all of them.
 constexpr int kLoanRounds = 3;
@@ -350,7 +356,7 @@ class CompilerMacros : public PPCallbacks {
   bool project(SourceLocation at) const {
     if (at.isInvalid() || sm_.isInSystemHeader(at)) return false;
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
-    return p.isValid() && !llvm::StringRef(p.getFilename()).ends_with("pork/annotations.hpp");
+    return p.isValid() && !annotationHeader(p.getFilename());
   }
   bool dependent(llvm::StringRef n) const { return compilerMacro(n) || config_.contains(n.str()); }
   std::string named(const Token& t) const {
@@ -2161,7 +2167,7 @@ class HiddenCode : public PPCallbacks {
     last_ = group.at.isValid();
     if (!last_ || sm_.isInSystemHeader(group.at)) return;
     const auto path = sm_.getFilename(group.at);
-    if (path.ends_with("pork/annotations.hpp")) return;
+    if (annotationHeader(path)) return;
     auto buf = sm_.getBufferData(sm_.getFileID(group.at));
     unsigned begin = sm_.getFileOffset(group.at);
     auto first = buf.find('\n', begin);
@@ -2183,7 +2189,7 @@ class HiddenCode : public PPCallbacks {
     PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(at));
     if (p.isInvalid()) return;
     std::string file = p.getFilename();
-    if (llvm::StringRef(file).ends_with("pork/annotations.hpp")) return;
+    if (annotationHeader(file)) return;
     out_.push_back(file + ":" + std::to_string(p.getLine()));
   }
 

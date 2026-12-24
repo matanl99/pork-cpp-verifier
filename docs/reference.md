@@ -63,7 +63,7 @@ compile error, a missing trust file).
 
 ## Annotations
 
-Include `<pork/annotations.hpp>`. In an ordinary build every annotation
+Include `<pork/annotations.hpp>` (C: `<pork/annotations.h>`, [below](#in-c)). In an ordinary build every annotation
 compiles to nothing: conditions are type-checked but never run. When Pork
 analyses the code it defines `PORK_ANALYSIS`, and the annotations become
 calls Pork recognises. Contracts stand first in the function body, before
@@ -74,6 +74,33 @@ Put `PORK_STONE`, `PORK_TRUSTED`, `PORK_INTERFACE_CONTRACT` and
 `PORK_QUEUE`, put the marker after the class key, as in `class PORK_QUEUE Q`.
 If Clang discards a marker on a redeclaration after the definition,
 Pork stops with an analysis error (exit 2) before reporting verdicts.
+
+### In C
+
+C code includes `<pork/annotations.h>` (C11 or C23). It has `PORK_PRE`,
+`PORK_LOOP_INVARIANT`, `PORK_EQUIVALENT`, `PORK_STONE` and
+`PORK_TRUSTED`, which work as in C++. Compiled as C++, the header includes
+`<pork/annotations.hpp>`.
+
+```c
+#include <pork/annotations.h>
+
+int half(int a) {
+  PORK_PRE(a >= 0);
+  return a / 2;
+}
+
+unsigned bits(unsigned v, unsigned lo, unsigned hi);  /* one bit at a time */
+PORK_EQUIVALENT(bits) unsigned bits_masked(unsigned v, unsigned lo, unsigned hi);
+```
+
+`PORK_POST`, `PORK_OLD`, `PORK_UNCHANGED`, `PORK_DEPENDS` and
+`PORK_INVARIANT` are C++ only: their forms need lambdas, templates or
+member functions. In C, state what a function computes with a reference
+function and `PORK_EQUIVALENT` ([Diamond](diamond.md)). An `assert` first
+in the body is also a precondition in C (see below). Other compilers than
+Clang see empty attributes; `PORK_PRE` and `PORK_LOOP_INVARIANT` check the
+condition's type without evaluating it.
 
 ### `PORK_STONE`: a requirement
 

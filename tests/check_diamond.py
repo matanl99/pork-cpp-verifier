@@ -97,6 +97,12 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "unsupported replacement parameter" in rows["ignores"]["diamond"]["detail"], text
     assert "aliasing" in rows["two_swapped"]["diamond"]["detail"], text
 
+    annotated = root / "tests/data/diamond/annotations.c"
+    rows, text = check(folder, {"annotations.c": annotated.read_text()})
+    assert rows["bits_masked"]["level"] == "diamond", text
+    assert rows["bits_short_mask"]["diamond"]["status"] == "different", text
+    assert "implementation = " in text and "reference = " in text, text
+
     buffer = root / "tests/data/diamond/buffer.cpp"
     rows, text = check(folder, {"buffer.cpp": buffer.read_text()})
     assert rows["head"]["level"] == "diamond", text
