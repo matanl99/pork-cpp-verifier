@@ -512,6 +512,26 @@ free std::transform(iterator,iterator,iterator,any) : default interval(0,1) same
 free std::transform(iterator,iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,3) sameAs(2,3) bothInput(0,2) bothInput(1,2) resultIn(3)
 free std::partial_sum(iterator,iterator,iterator) std::adjacent_difference(iterator,iterator,iterator) : default interval(0,1) sameAs(0,2) resultIn(2)
 free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2)
+# [alg.partitions], [alg.heap.operations], [alg.random.shuffle]. Require
+# iterator arguments first so a policy cannot shift the range by one.
+free std::partition(iterator,iterator,any) : default interval(0,1) resultIn(0)
+free std::stable_partition(iterator,iterator,any) : default interval(0,1) resultIn(0)
+free std::make_heap(iterator,iterator,...) : default interval(0,1)
+free std::push_heap(iterator,iterator,...) : default interval(0,1)
+free std::pop_heap(iterator,iterator,...) : default interval(0,1)
+free std::shuffle(iterator,iterator,any) : default interval(0,1)
+# [alg.lex.comparison], [includes]. Both input ranges may coincide.
+free std::lexicographical_compare(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
+free std::includes(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
+# [alg.set.operations]. The output must not overlap either input.
+# Output shape any includes back_insert_iterator, which holds a container
+# rather than a position. Only the result can borrow from this output.
+free std::set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+free std::set_union(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+free std::set_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+# [alg.remove], [alg.unique]. The output is separate from the input.
+free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2)
+free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2)
 # [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [algorithms.parallel.overloads]: an overload with an execution policy takes

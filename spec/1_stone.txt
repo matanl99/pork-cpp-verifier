@@ -3219,7 +3219,9 @@ call that object borrows what the other arguments hold, and when the function
 only copies elements of the referent's type (iterators to it, values of it,
 integers; no callable), what the source elements hold instead of the source
 itself. The use of the elements after the lender changes is then rejected as
-for any loan (STN-62).
+for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
+and std::insert_iterator the writable type is the destination container's
+value_type. The container holds the loans of the inserted elements (STN-134).
 
 STN-118  make_unique_for_overwrite  [rejects]
 std::make_unique_for_overwrite and std::make_shared_for_overwrite

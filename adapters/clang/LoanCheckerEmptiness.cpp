@@ -298,6 +298,17 @@ QualType LoanChecker::iteratorReferent(QualType t) {
 
 // Som iteratorReferent, men bara ett lånebärande mål som kan skrivas.
 QualType LoanChecker::writableReferent(QualType t) {
+  // STN-117, STN-134: an insert iterator has no reference to an
+  // element. Assignment stores a value in the container it holds.
+  if (const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl(); rd && inStd(*rd)) {
+    const auto name = rd->getNameAsString();
+    if (name == "back_insert_iterator" || name == "front_insert_iterator" || name == "insert_iterator") {
+      QualType container = elementType(t);
+      if (container.isNull()) return {};
+      QualType value = valueType(container);
+      return !value.isNull() && types_.loanBearing(value) ? value : QualType{};
+    }
+  }
   if (!iteratorType(t)) return {};
   QualType r = iteratorReferent(t);
   if (r.isNull() || r.isConstQualified() || !types_.loanBearing(r)) return {};
