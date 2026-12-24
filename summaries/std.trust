@@ -459,6 +459,11 @@ std::chrono_literals::operator""ns
 range-for:std::ranges::views::__adaptor::operator|
 range-for:std::ranges::views::__adaptor::_RangeAdaptor::operator()
 range-for:std::ranges::views::_Iota::operator()
+range-for:std::ranges::views::_Reverse::operator()
+range-for:std::ranges::views::_Take::operator()
+range-for:std::ranges::views::_Drop::operator()
+range-for:std::ranges::views::_Filter::operator()
+range-for:std::ranges::views::_Transform::operator()
 range-for:std::ranges::iota_view::begin
 range-for:std::ranges::iota_view::end
 range-for:std::ranges::filter_view::begin
@@ -478,6 +483,11 @@ range-for:std::ranges::drop_view::end
 view-argument:std::ranges::views::__adaptor::operator|
 view-argument:std::ranges::views::__adaptor::_RangeAdaptor::operator()
 view-argument:std::ranges::views::_Iota::operator()
+view-argument:std::ranges::views::_Reverse::operator()
+view-argument:std::ranges::views::_Take::operator()
+view-argument:std::ranges::views::_Drop::operator()
+view-argument:std::ranges::views::_Filter::operator()
+view-argument:std::ranges::views::_Transform::operator()
 
 # --- Algorithms (lambdas: only overloads with `calls` in std.txt) ---------
 std::sort

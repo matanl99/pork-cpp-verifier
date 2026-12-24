@@ -1931,6 +1931,10 @@ bool Checker::viewTrust(const FunctionDecl& callee) const {
       "std::ranges::views::__adaptor::operator|",
       "std::ranges::views::__adaptor::_RangeAdaptor::operator()",
       "std::ranges::views::_Iota::operator()",
+      // the call forms of the adaptors (`views::reverse(r)`, `views::take(r, n)`)
+      "std::ranges::views::_Reverse::operator()", "std::ranges::views::_Take::operator()",
+      "std::ranges::views::_Drop::operator()",    "std::ranges::views::_Filter::operator()",
+      "std::ranges::views::_Transform::operator()",
       "std::ranges::iota_view::begin",       "std::ranges::iota_view::end",
       "std::ranges::filter_view::begin",     "std::ranges::filter_view::end",
       "std::ranges::transform_view::begin",  "std::ranges::transform_view::end",

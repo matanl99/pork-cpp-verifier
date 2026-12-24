@@ -1762,7 +1762,9 @@ loop and is checked as a statement of its own, as in a block around the loop.
 A range-for may also be over a view built in its range:
 `std::views::iota(a, b)` over integers, or such a container named by a
 path followed by `std::views::filter`, `transform`, `reverse`, `take` and
-`drop`. The view lives as long as the loop and borrows the container as an
+`drop`, piped (`v | std::views::reverse`) or called with the range
+(`std::views::reverse(v)`, `std::views::take(v, n)`: the same view,
+[range.adaptor.object]); a built-in array is such a container. The view lives as long as the loop and borrows the container as an
 iterator does. A function given to filter or transform is a lambda (an
 STN-79 lambda that writes nothing it captures by reference) or the name of
 a function (a callee); either takes its parameters by value or

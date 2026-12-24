@@ -918,35 +918,53 @@ bool Checker::viewChain(const Expr* e, ViewChain& vc) {
   e = peel(e);
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
   if (oc == nullptr) return false;
-  if (oc->getOperator() == OO_Call) {
-    if (viewObject(oc->getArg(0)) != "iota" || oc->getNumArgs() != 3) return false;
-    if (!integral(oc->getArg(1)) || !integral(oc->getArg(2))) return false;
-    vc.counts.push_back(oc->getArg(1));
-    vc.counts.push_back(oc->getArg(2));
-    vc.preconditions.push_back({"views::iota(a, b) with a <= b", oc->getArg(1), oc->getArg(2)});
-    return true;
-  }
-  if (oc->getOperator() != OO_Pipe || oc->getNumArgs() != 2 || oc->getDirectCallee() == nullptr ||
-      !inSystemHeader(*oc->getDirectCallee()))
-    return false;
-  const Expr* adaptor = peel(oc->getArg(1));
-  if (viewObject(adaptor) == "reverse") {
-    // nothing to check
-  } else if (const auto* call = dyn_cast<CXXOperatorCallExpr>(adaptor);
-             call != nullptr && call->getOperator() == OO_Call && call->getNumArgs() == 2) {
-    std::string what = viewObject(call->getArg(0));
+  // An adaptor with its argument, if any (`take` and 2 in `views::take(2)`
+  // and in `views::take(r, 2)`): checked the same in both spellings.
+  auto adapt = [&](const std::string& what, const Expr* arg) {
+    if (what == "reverse") return arg == nullptr;
+    if (arg == nullptr) return false;
     if (what == "filter" || what == "transform") {
-      vc.callables.push_back(call->getArg(1));
+      vc.callables.push_back(arg);
       vc.filter = vc.filter || what == "filter";
-    } else if ((what == "take" || what == "drop") && integral(call->getArg(1))) {
-      vc.counts.push_back(call->getArg(1));
-      vc.preconditions.push_back({"views::" + what + "(n) with n >= 0", nullptr, call->getArg(1)});
+      return true;
     }
-    else return false;
-  } else {
+    if ((what == "take" || what == "drop") && integral(arg)) {
+      vc.counts.push_back(arg);
+      vc.preconditions.push_back({"views::" + what + "(n) with n >= 0", nullptr, arg});
+      return true;
+    }
     return false;
+  };
+  const Expr* left = nullptr;
+  if (oc->getOperator() == OO_Call) {
+    std::string what = viewObject(oc->getArg(0));
+    if (what == "iota") {
+      if (oc->getNumArgs() != 3 || !integral(oc->getArg(1)) || !integral(oc->getArg(2))) return false;
+      vc.counts.push_back(oc->getArg(1));
+      vc.counts.push_back(oc->getArg(2));
+      vc.preconditions.push_back({"views::iota(a, b) with a <= b", oc->getArg(1), oc->getArg(2)});
+      return true;
+    }
+    // [range.adaptor.object]: `views::reverse(r)` is `r | views::reverse`,
+    // `views::take(r, n)` is `r | views::take(n)`.
+    if (oc->getDirectCallee() == nullptr || !inSystemHeader(*oc->getDirectCallee()) || oc->getNumArgs() < 2 ||
+        oc->getNumArgs() > 3 || !adapt(what, oc->getNumArgs() == 3 ? oc->getArg(2) : nullptr))
+      return false;
+    left = oc->getArg(1);
+  } else {
+    if (oc->getOperator() != OO_Pipe || oc->getNumArgs() != 2 || oc->getDirectCallee() == nullptr ||
+        !inSystemHeader(*oc->getDirectCallee()))
+      return false;
+    const Expr* adaptor = peel(oc->getArg(1));
+    if (viewObject(adaptor) == "reverse") {
+      // nothing to check
+    } else if (const auto* call = dyn_cast<CXXOperatorCallExpr>(adaptor);
+               call == nullptr || call->getOperator() != OO_Call || call->getNumArgs() != 2 ||
+               !adapt(viewObject(call->getArg(0)), call->getArg(1))) {
+      return false;
+    }
+    left = oc->getArg(0);
   }
-  const Expr* left = oc->getArg(0);
   if (viewChain(left, vc)) return vc.base != nullptr;
   left = left->IgnoreParenImpCasts();
   if (!left->isGLValue() || !pathOf(left)) return false;
