@@ -12,7 +12,7 @@ class Settings {
  public:
   // A class with a path member: the other members can be proved.
   // rules: SLV-116
-  // expect: silver: assuming std::filesystem::path size <= 16, type std::filesystem::path
+  // expect: silver: assuming type std::filesystem::path
   bool verbose() const { return verbose_; }
 
   // rules: SLV-116

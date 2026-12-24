@@ -1,5 +1,6 @@
 #include "Silver.hpp"
 
+#include "Assumptions.hpp"
 #include "Reasons.hpp"
 
 #include <algorithm>
@@ -745,10 +746,21 @@ std::vector<ContractProbe> silver(
   };
   // the proof leans on the model's bound as SLV-70 sees it (the root's
   // inputs, or a bounded type or arbitrary state in any part): the bound, or 0.
+  // A bounded type alone (a std::vector built in the body) is no bound on
+  // the inputs: the model reports a container that would grow beyond it.
+  // The proof leans on the bound when the root's inputs or arbitrary state
+  // in any part are bounded, or when it takes a called function by its
+  // contract and that function's own proof is bounded (SLV-18: the caller
+  // is then silver only up to the bound too).
+  auto boundedInputs = [&](const Job& job) {
+    return job.parts.front()->harnessBounded ||
+           std::ranges::any_of(job.parts, [&](const CFunction* c) {
+             return c->bodyBounded || (c != job.parts.front() && job.asContract.contains(c) && c->harnessBounded);
+           });
+  };
   auto boundOf = [&](const Job& job) {
     unsigned bound = 0;
-    if (job.parts.front()->harnessBounded ||
-        std::ranges::any_of(job.parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; }))
+    if (boundedInputs(job))
       for (const CFunction* c : job.parts) bound = std::max(bound, c->sizeBound);
     return bound;
   };
@@ -824,6 +836,10 @@ std::vector<ContractProbe> silver(
       v.proverNote = note;
       v.sizeBound = boundOf(work[i]);
       addAssumptions(work[i], v);
+      // SLV-70: with no input of a bounded size the size bounds of the types
+      // are not assumptions of the proof.
+      if (!boundedInputs(work[i]))
+        std::erase_if(v.assumptions, [](const std::string& a) { return assumptionKind(a) == AssumptionKind::bound; });
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);

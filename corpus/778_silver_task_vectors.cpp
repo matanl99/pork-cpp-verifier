@@ -38,7 +38,7 @@ long areas_wrong() {
 }
 
 // rules: SLV-159
-// expect: silver: std::vector size <= 16
+// expect: silver: assuming std::async
 long areas_right() {
   std::vector<std::future<int>> pending;
   pending.reserve(2);
@@ -64,7 +64,7 @@ long area_of_negative() {
 }
 
 // rules: SLV-159
-// expect: silver: std::vector size <= 16
+// expect: silver: assuming std::async
 long areas_in_loop(int count) {
   std::vector<std::future<int>> pending;
   for (int side = 0; side < count && side < 4; ++side) pending.push_back(std::async(squared, side));
@@ -87,7 +87,7 @@ int stepped_stale() {
 }
 
 // rules: SLV-159
-// expect: silver: std::vector size <= 16
+// expect: silver: assuming std::vector::clear
 int stepped_each_turn(int turns) {
   int step = 0;
   std::vector<std::jthread> workers;
@@ -100,7 +100,7 @@ int stepped_each_turn(int turns) {
 }
 
 // rules: SLV-159
-// expect: silver: std::vector size <= 16
+// expect: silver: assuming std::vector::clear
 int two_lambdas(int left, int right) {
   PORK_PRE(left >= 0 && right >= 0);
   std::vector<std::jthread> workers;
@@ -123,7 +123,7 @@ int joined_in_loop_stale() {
 }
 
 // rules: SLV-159
-// expect: silver: std::vector size <= 16
+// expect: silver: assuming std::jthread::join
 int joined_in_loop() {
   int first = 0, second = 0;
   std::vector<std::jthread> workers;

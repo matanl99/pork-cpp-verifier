@@ -2043,9 +2043,8 @@ is unrolled, and the assumptions of that unrolled loop count there.
 
 SLV-128  The bound in the verdict  [test: TextReport.SilverUpToASizeBound, TextReport.SummaryCountsTheSilverUpToASizeBound, Silver.BoundedProofCarriesTheBoundIntoTheVerdict]
 A silver verdict whose proof leans on the model's bound (the root's inputs
-of at most --vector-bound elements, or a bounded type or arbitrary state in
-any part of the proof, as for SLV-70) holds only for inputs of up to that
-many elements. The verdict shall say so before its assumptions:
+of at most --vector-bound elements, or arbitrary state of a bounded size in
+any part of the proof) holds only for inputs of up to that many elements. The verdict shall say so before its assumptions:
 `silver (up to N elements): assuming std::vector size <= N, ...`, with N =
 --vector-bound, and a prover note in the same parentheses after it
 (`silver (up to 16 elements; no answer with inputs of up to 32 elements,
@@ -2054,9 +2053,13 @@ every input its types allow. The summary line shall count them among the
 silver ones, saying how many of them hold only up to the bound: `pork: 63
 functions: 63 stone, 61 bronze, 61 silver (40 of them only up to a size
 bound), 0 not-stone`. The level is still silver; the bound is a fact about the proof, not
-a level between Bronze and Silver. A function whose bounded type is only a
-local vector, or whose precondition pins a size below the bound, is also
-said to be bounded: pork does not tell those apart.
+a level between Bronze and Silver. A bounded type alone is no bound: a
+function that only builds its containers itself (`main` with a std::vector
+of 17 elements) has no input of a bounded size, a container that would grow
+beyond the model is a finding of the model, and its verdict is silver
+without the parentheses and without the size assumptions of its types. A
+function whose precondition pins a size below the bound is still said to be
+bounded: pork does not tell that apart.
 When parameters of the function of one type (std::span, std::string_view)
 have different size assumptions, each shall name its parameters after
 it, `std::span size <= 16 for 'src', std::span size <= PTRDIFF_MAX /

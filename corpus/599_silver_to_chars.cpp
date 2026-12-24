@@ -17,7 +17,7 @@ namespace tochars {
 
 // The form of a game log: the shortest text of a float, or "nan".
 // rules: SLV-135
-// expect: silver: assuming std::allocator::allocator, std::array::data, std::array::size, std::basic_string::basic_string, std::string size <= 16, std::to_chars, std::to_chars text unknown
+// expect: silver: assuming std::allocator::allocator, std::array::data, std::array::size, std::basic_string::basic_string, std::to_chars, std::to_chars text unknown
 std::string number(float value) {
   std::array<char, 32> buffer{};
   const auto [end, ec] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);

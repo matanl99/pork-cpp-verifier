@@ -13,7 +13,7 @@
 
 // std::less: top() är det största.
 // rules: SLV-103
-// expect: silver: assuming std::priority_queue size <= 16
+// expect: silver: assuming std::priority_queue::priority_queue
 int max_first() {
   std::priority_queue<int> q;
   q.push(3);
@@ -52,7 +52,7 @@ int min_first() {
   return 100 / (q.top() - 2);
 }
 // rules: SLV-103
-// expect: silver: assuming std::priority_queue size <= 16
+// expect: silver: assuming std::priority_queue::priority_queue
 int min_first_transparent() {
   std::priority_queue<int, std::vector<int>, std::greater<>> q;
   q.push(4);
@@ -62,7 +62,7 @@ int min_first_transparent() {
 }
 // Godtyckliga värden: top() är aldrig mindre än något av dem.
 // rules: SLV-103
-// expect: silver: assuming std::priority_queue size <= 16
+// expect: silver: assuming std::priority_queue::priority_queue
 int top_is_max(int a, int b) {
   std::priority_queue<int, std::vector<int>, std::ranges::less> q;
   q.push(a);
@@ -92,7 +92,7 @@ int pair_max() {
 }
 // size() och empty().
 // rules: SLV-103
-// expect: silver: assuming std::priority_queue size <= 16
+// expect: silver: assuming std::priority_queue::empty
 int sizes() {
   std::priority_queue<int> q;
   q.push(1);

@@ -16,7 +16,7 @@
 namespace c617 {
 
 // rules: SLV-146
-// expect: silver: assuming std::make_unique, std::unique_ptr::operator[], std::unique_ptr<T[]> size <= 16
+// expect: silver: assuming std::make_unique, std::unique_ptr::operator[]
 int first(int n) {
   PORK_PRE(n >= 1 && n <= 16);
   auto buf = std::make_unique<int[]>(static_cast<std::size_t>(n));
@@ -32,7 +32,7 @@ int one_past(int n) {
 }
 
 // rules: SLV-146
-// expect: silver: assuming std::make_unique, std::unique_ptr::operator[], std::unique_ptr<T[]> size <= 16
+// expect: silver: assuming std::make_unique, std::unique_ptr::operator[]
 int fill_and_sum(int n) {
   PORK_PRE(n >= 0 && n <= 16);
   const std::size_t m = static_cast<std::size_t>(n);
@@ -52,7 +52,7 @@ int read_empty_array() {
 
 // A move takes the elements along; the source gets an array of its own.
 // rules: SLV-146
-// expect: silver: assuming std::make_unique, std::unique_ptr::operator[], std::unique_ptr<T[]> size <= 16
+// expect: silver: assuming std::make_unique, std::unique_ptr::operator[]
 int read_after_move() {
   auto a = std::make_unique<int[]>(4);
   auto b = std::move(a);
@@ -61,7 +61,7 @@ int read_after_move() {
 }
 
 // rules: SLV-146
-// expect: silver: assuming std::make_unique, std::unique_ptr::operator bool, std::unique_ptr::operator[], std::unique_ptr::reset, std::unique_ptr<T[]> size <= 16
+// expect: silver: assuming std::make_unique, std::unique_ptr::operator bool, std::unique_ptr::operator[], std::unique_ptr::reset
 int checked_after_reset() {
   auto a = std::make_unique<int[]>(4);
   a.reset();

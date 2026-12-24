@@ -33,7 +33,7 @@ std::size_t count_of(std::span<const int> part, int value) {
 }
 
 // rules: STN-205, STN-206, SLV-159
-// expect: silver: assuming std::span size <= 16, type std::array, type std::jthread
+// expect: silver: assuming type std::array, type std::jthread
 void fill_halves(Row& row) {
   std::span<int> all(row);
   std::jthread left(fill_part, all.first(4), 1);

@@ -246,10 +246,41 @@ TEST(Silver, ProverErrorKeepsStone) {
 TEST(Silver, ModelAssumptionsOfAllPartsAreAddedWhenProved) {
   Fixture r;
   FunctionFacts a = fn("a", {"b"});
+  a.c->value().harnessBounded = true;
   FunctionFacts b = fn("b");
   b.c->value().assumptions = {"std::vector size <= 16"};
   run(r, {a, b});
   EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (std::set<std::string>{"std::vector size <= 16"}));
+}
+
+// SLV-128: a bounded type with no input of a bounded size (a vector the
+// function builds itself) is no bound: no size assumption, no bound.
+TEST(Silver, BoundedTypeWithoutBoundedInputsIsNoBound) {
+  Fixture r;
+  FunctionFacts a = fn("a");
+  a.c->value().bounded = true;
+  a.c->value().sizeBound = 16;
+  a.c->value().assumptions = {"std::vector size <= 16", "std::vector::push_back"};
+  run(r, {a});
+  EXPECT_EQ(r.verdicts.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(r.verdicts.at("usr:a").sizeBound, 0u);
+  EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (std::set<std::string>{"std::vector::push_back"}));
+}
+
+// SLV-18, SLV-128: a caller that takes a called function by its contract,
+// whose own proof holds only up to the bound, is silver only up to it too.
+TEST(Silver, ContractOfABoundedCalleeBoundsTheCaller) {
+  Fixture r;
+  FunctionFacts a = fn("a", {"b"});
+  FunctionFacts b = fn("b");
+  b.c->value().contract = "<contract b>";
+  b.c->value().harnessBounded = true;
+  b.c->value().sizeBound = 16;
+  b.c->value().assumptions = {"std::span size <= 16"};
+  run(r, {a, b});
+  EXPECT_EQ(r.verdicts.at("usr:a").kind, Verdict::Kind::silver);
+  EXPECT_EQ(r.verdicts.at("usr:a").sizeBound, 16u);
+  EXPECT_TRUE(r.verdicts.at("usr:a").assumptions.contains("std::span size <= 16"));
 }
 
 TEST(Silver, ModelAssumptionsAreNotAddedWhenNotProved) {
