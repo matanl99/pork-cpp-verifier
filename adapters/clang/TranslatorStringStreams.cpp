@@ -426,8 +426,11 @@ Text Translator::knownStreamWrite(const VarDecl& vd, const Expr* chain) {
     }
     // PORK_LIMIT reads its condition twice: the write happens once, before.
     std::string ok = "pork_kw" + std::to_string(++loops_);
-    out += "{ _Bool " + ok + " = " + call + "; PORK_LIMIT(" + ok + ", " + quoted(knownStreamGrow(vd)) + "); }\n";
+    // All the writes of one statement on one line of C: a finding in any of
+    // them is at the statement's line, not some lines below it.
+    out += "{ _Bool " + ok + " = " + call + "; PORK_LIMIT(" + ok + ", " + quoted(knownStreamGrow(vd)) + "); } ";
   }
+  if (!out.empty()) out.back() = '\n';
   return out.empty() ? std::string(";\n") : out;
 }
 

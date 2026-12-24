@@ -3171,7 +3171,8 @@ eofbit at the end and failbit when it extracts nothing. Output follows
 [stringbuf.virtuals]: each character is written at the write position,
 over the text or after its end, in decimal (%d, %ld, %lld, %u, ...) for a
 number. More than N + G characters is a finding of the model (`std::ostringstream
-may grow beyond N + G characters (raise --vector-growth)`). str() is a copy
+may grow beyond N + G characters (raise --vector-growth)`), reported at the
+line where the statement starts, whichever value of the chain it is in. str() is a copy
 of the text, str(t) makes t the text and both positions 0 and keeps the
 flags ([stringbuf.members]), view() is a std::string_view of the text
 (STN-230 keeps the stream alive and unchanged while it is used), clear()

@@ -11,6 +11,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   function was `not silver: cannot translate to C: std::optional::operator=
   is not supported`.
 
+- Silver reports a finding in `s << a << b << c` on a local string stream
+  at the line of the statement. Before, the line was counted once per
+  value, so a finding in the fourth value was reported three lines below
+  the statement, sometimes inside the next function.
+
 - A pointer or reference to a moved local may be used again once the local
   is assigned as a whole (`const auto* p = &v; auto x = std::move(v);
   v = "new"; return *p;`). The assignment has to come before every later
