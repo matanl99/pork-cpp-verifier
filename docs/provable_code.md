@@ -198,6 +198,73 @@ out at 10 s. Keep the product check. If a partial proof is useful, add
 in the measured case. This leaves larger values unproved. Use
 `PORK_PRE(y <= 10)` only if that is a real requirement on callers.
 
+**State what the helper guarantees.** A contract on a rounded intermediate
+value is hard for the caller to meet. Moving a coordinate part of the way
+towards a target was first split like this:
+
+```cpp
+float between_strict(float from, float step, float part) {
+  PORK_PRE(from >= -1.0e4F && from <= 1.0e4F && part >= 0.0F && part < 1.0F);
+  PORK_PRE(from + step >= -1.0e4F && from + step <= 1.0e4F);
+  ...
+  return from + step * part;
+}
+
+return between_strict(from, to - from, part);  // precondition of 'between_strict'
+```
+
+The call fails although `from` and `to` are both within the limit: the
+caller passes `to - from`, which is rounded, and `from + (to - from)` can
+land one unit in the last place outside. Pork reported `from = 7647.99902`
+and `to = -1.0E+4`. The code was not wrong. The contract asked for more
+than the calculation needs. Give the helper the values the guarantee is
+about and let it compute the difference itself:
+
+```cpp
+float between(float from, float to, float part) {
+  PORK_PRE(from >= -1.0e4F && from <= 1.0e4F && to >= -1.0e4F && to <= 1.0e4F &&
+           part >= 0.0F && part < 1.0F);
+  PORK_POST(float r, r >= -1.0e4F && r <= 1.0e4F);
+  return from + (to - from) * part;
+}
+```
+
+When a call fails a helper's precondition, check the contract before you
+change the code. A precondition on the original inputs is one the caller
+can show. The [example](../examples/guaranteed_contract.cpp) has the
+division in a helper of its own (`fraction`, with a result in `[0, 1)`)
+and a caller that uses both.
+
+**The cost moves, it does not vanish.** In that example the caller was
+proved in under a second, and each helper took about 15 s of solver time,
+more than the default limit of 10 s:
+
+```sh
+./build/release/pork --silver --silver-timeout=30 examples/guaranteed_contract.cpp -- -std=c++23 -Iinclude
+```
+
+The gain is that the expensive question is asked once, not in every
+function that uses the result, and that a timeout now names the one
+operation that is hard. Prove such a helper once with a higher
+`--silver-timeout`; the saved answer is reused while the helper is
+unchanged.
+
+**Start where a chain hangs.** When several functions have the reason
+`relies on the unproven postcondition of 'f'` with the same `f`, work on
+`f` first. In the measured project one such function held seven others back:
+they all became Silver in the run where it did, without a change of their
+own.
+
+**No cost at run time.** In an ordinary build `PORK_PRE` and `PORK_POST`
+produce no code. A small helper in the same file (in an unnamed namespace)
+or in a header is inlined by an optimizing compiler: the measured object
+file, built with `-O3`, had no symbol for any of the helpers. The `inline`
+keyword is not needed for that. A helper defined in another source file
+is a real call unless the program is built with link-time optimization.
+The helper performs the same operations in the same order, so results are
+expected to be unchanged; this was not measured bit for bit, and options
+such as `-ffast-math` let a compiler reorder floating-point code anyway.
+
 Try the [standalone examples](../examples/one_operation.cpp) from the
 repository root. Times and the ranges a solver can prove vary by machine.
 

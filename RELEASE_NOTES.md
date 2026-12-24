@@ -11,6 +11,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   use of the pointer, on every path, including the paths an exception takes
   to a handler (STN-96).
 
+- "Writing code that Silver can prove" says more about helpers with
+  contracts: state what the helper guarantees and not a rounded
+  intermediate value, expect the helper itself to stay expensive, start
+  with the function a chain relies on, and why the split costs nothing at
+  run time. New example `examples/guaranteed_contract.cpp`.
+
 - A type invariant that calls a method of its object is now proved when
   the object holds other objects with invariants. Before, the invariant was
   reported as an error (`invariant of 'T' inside '*this' on entry to ...`).

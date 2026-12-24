@@ -27,9 +27,11 @@ int clamp(int x) {
 }
 ```
 
-The caller then becomes Silver without a change.
+The caller then becomes Silver without a change. When several functions name the same
+function here, start with that one: they follow together.
 
 **Not a fix:** a weaker postcondition that the caller can no longer use; a trust entry for
 the called function.
 
-**See also:** SLV-18, [Writing code that Silver can prove](../provable_code.md) section 3.
+**See also:** SLV-18, [Writing code that Silver can prove](../provable_code.md) section 3 and
+[one expensive operation per function](../provable_code.md#one-expensive-operation-per-function).
