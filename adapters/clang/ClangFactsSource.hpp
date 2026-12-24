@@ -30,7 +30,7 @@ struct UnitNotes {
   std::map<std::string, std::string> crtpBreaks;
   // STN-45: functions (usr) that a declaration without the body marks
   // pork::stone or pork::trusted; the body may be in another unit.
-  std::map<std::string, std::string> floatingLimits;
+  std::map<std::string, std::string> proofLimits;
   bool multipleUnits = false;
   std::set<std::string> noReturnPromises;
   std::set<std::string> normalExits;

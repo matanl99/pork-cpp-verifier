@@ -40,3 +40,8 @@ if shutil.which("cbmc"):
             expect(output, name, "stone: not silver (model limit)" if flag else "silver")
         if flag:
             assert flag in output, output
+
+    for flag in ("", "-m32", "--target=x86_64-pc-windows-msvc", "-fshort-wchar"):
+        output = analyze("model.cpp", options=proof, flags=(flag,) if flag else ())
+        for name in ("twice", "next"):
+            expect(output, name, "stone: not silver (model limit): target ABI" if flag else "silver")

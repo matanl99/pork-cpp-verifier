@@ -33,6 +33,13 @@ variable in an inner block with the name of a parameter or of a local of
 an enclosing block gets a name of its own (`pork_l<k>_`), so the checks at
 a return there (PORK_POST, PORK_UNCHANGED, invariants) still read the
 parameter and a lambda call there passes the variable it captured.
+Silver requires the target data model used by the prover (LP64 with 8-bit
+bytes, 16-bit short, 32-bit int and signed wchar_t, 64-bit long, long long
+and pointers, unsigned long size_t and long ptrdiff_t, 32-bit float,
+64-bit double and x87 extended long double in 128 bits). A mismatch in
+any translation unit containing a definition limits that proof and its
+dependents, even when the host uses the supported model.
+
 Where a plain char is unsigned (`-funsigned-char`, Arm) the C keeps `char`
 and the program starts with `#define PORK_CHAR_UNSIGNED 1`, so that every
 prover and compiler that reads it takes a plain char to be unsigned too
