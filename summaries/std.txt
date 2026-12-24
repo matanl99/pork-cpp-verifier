@@ -307,6 +307,8 @@ free get_if : access
 # returns std::forward/std::move of the element, a reference; nothing moves
 # in the call (structured bindings on a copy call get with an xvalue).
 free get : access forwards
+# std::data: restricted to built-in arrays and std::array in libraryRuleImpl.
+free data : access
 # [iterator.range]: std::begin(c) returns c.begin(), std::end(c) c.end(), and so on.
 free begin end cbegin cend rbegin rend crbegin crend : access
 # [iterator.operations]: next(i, n) and prev(i, n) return a copy of i advanced

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "LoanCheck.hpp"
+#include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "TemplateArgs.hpp"
 #include "LocalCheck.hpp"
@@ -660,6 +661,7 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
     q.isConstructor = isa<CXXConstructorDecl>(md);
   } else {
     q.name = fd->getNameAsString();
+    if (q.name == "data" && !library::arrayData(*fd)) return {};
     q.qualified = trustName(*fd);
   }
   return lib.find(q).value_or(LoanRule{});

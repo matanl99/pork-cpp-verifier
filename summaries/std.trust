@@ -619,6 +619,8 @@ std::copy_n
 std::copy_backward
 std::move_backward
 std::fill_n
+# std::data: only the array overload and ordinary std::array instantiations.
+array:std::data
 # [iterator.range]: std::begin(c) is c.begin(), and so on.
 std::begin
 std::end

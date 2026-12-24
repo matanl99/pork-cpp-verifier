@@ -23,6 +23,7 @@
 // (`a + k`, `++p`) of these forms, and LocalCheck lets exactly those nodes
 // through. Any other decay or arithmetic is rejected as before (STN-39).
 
+#include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "PositionMode.hpp"
 
@@ -139,6 +140,12 @@ inline const Expr* dataObject(const Expr* e, const char* method) {
 // STN-191 (data()): position 0 of c's elements.
 inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
   const Expr* obj = dataObject(e, "data");
+  if (const auto* call = dyn_cast<CallExpr>(e->IgnoreParens()); call && call->getNumArgs() == 1) {
+    if (const auto* f = call->getDirectCallee(); f && library::arrayData(*f)) {
+      obj = call->getArg(0);
+      if (ctx.getAsConstantArrayType(obj->getType())) return arrayOf(obj, ctx);
+    }
+  }
   if (obj == nullptr) return std::nullopt;
   auto key = pathKey(obj, ctx);
   if (!key) return std::nullopt;
@@ -235,6 +242,7 @@ inline bool intoArray(const Expr* e, const ASTContext& ctx) {
     return intoArray(b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS(), ctx);
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
+    if (f && library::arrayData(*f)) return true;
     return f != nullptr && library::inStdNamespace(*f) && ctx.getAsConstantArrayType(call->getArg(0)->getType()) &&
            (hasName(f, "begin") || hasName(f, "end") || hasName(f, "cbegin") || hasName(f, "cend"));
   }

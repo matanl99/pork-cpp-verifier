@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
 #include "MovedOwner.hpp"
@@ -1456,6 +1457,9 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   const auto* ref = callee.getParamDecl(i)->getType()->getAs<ReferenceType>();
   if (ref == nullptr) return Mode::value;
   if (ref->getPointeeType().isConstQualified()) return Mode::constRef;
+  // Getting the array address only reads the argument. Writes through
+  // the result belong to the enclosing expression.
+  if (library::arrayData(callee) && types_.libraryReads(callee)) return Mode::constRef;
   // STN-72, [forward]: std::forward<T&>(x) is x as an lvalue
   // (static_cast<T&>(x)); the call itself changes nothing, and what is done
   // with its result is the outer expression's. std::forward<T>(x) with T
