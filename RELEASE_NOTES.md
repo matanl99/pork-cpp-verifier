@@ -349,6 +349,10 @@ Changes since 0.15.0.
   the limit before the bounded proof was tried. A witness already
   verified for the range, which assumes every precondition, is now
   reused in the same model. The safety and reachability checks are kept.
+- **Sizes in `PORK_PROVED_FOR`.** The condition may read the size of a
+  standard container or view that is a parameter, as in
+  `PORK_PROVED_FOR(v.size() <= 8)`. A caller is still checked with the
+  body outside the range.
 
 ### Fixes
 

@@ -182,3 +182,53 @@ exec "$REAL_CBMC" "$@"
     assert not rows["wide"]["proved_for"] and not rows["wide"]["no_answer"]
     note = next(line for line in text.splitlines() if "Proof for all sizes failed" in line)
     assert "within PORK_PROVED_FOR(x < 10)" in note and "(raise --silver-timeout)" not in note
+
+    # Only the actual modeled size read is a permitted call. A size guard
+    # does not restrict callers or suppress findings outside the range.
+    src.write_text(r"""
+#include <pork/annotations.hpp>
+#include <vector>
+#include <span>
+#include <string>
+#include <string_view>
+#include <map>
+struct Team { std::vector<int> players; };
+static_assert(sizeof(std::map<int,int>::value_type) > 0);
+int vsize(const Team& t) { PORK_PROVED_FOR(t.players.size() <= 8); return 42; }
+int view(std::string_view s) { PORK_PROVED_FOR(s.size() <= 4); return 0; }
+int span_size(std::span<const int> s) { PORK_PROVED_FOR(s.size() <= 4); return 0; }
+int text_size(const std::string& s) { PORK_PROVED_FOR(s.size() <= 4); return 0; }
+int map_size(const std::map<int,int>& m) { PORK_PROVED_FOR(m.size() <= 4); return 0; }
+int outside_size(std::string_view s) {
+  PORK_PROVED_FOR(s.size() <= 4);
+  return 42 / (s.size() == 5 ? 0 : 1);
+}
+int caller_size(std::string_view s) { return outside_size(s); }
+int impossible(std::string_view s) { PORK_PRE(s.size() > 5); PORK_PROVED_FOR(s.size() <= 4); return 0; }
+struct Fake { int size() const { return 1; } };
+int fake_size(Fake x) { PORK_PROVED_FOR(x.size() == 1); return 0; }
+int mutating(std::string_view s, int x) { PORK_PROVED_FOR(s.size() <= ++x); return 0; }
+std::string_view global;
+int hidden_size(int x) { PORK_PROVED_FOR(global.size() <= 4); return x; }
+""")
+    shim.write_text(r"""#!/bin/sh
+case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
+if [ -f "$1" ] && grep -q ' f_vsize_.*__entry(' "$1" &&
+   ! grep -Eq '^#define (PORK_APPLY_PROOF_BOUND|PORK_REACH_)' "$1"; then
+    exec sleep 15
+fi
+exec "$REAL_CBMC" "$@"
+""")
+    cmd.remove("--silver-solver=auto")
+    cmd.insert(1, "--vector-bound=6")
+    rows, _ = run(env)
+    assert rows["vsize"]["level"] == "silver"
+    assert rows["vsize"]["proved_for"] == "t.players.size() <= 8"
+    for name in ("view", "span_size", "text_size", "map_size"):
+        assert rows[name]["level"] == "silver" and not rows[name]["proved_for"], name
+        assert rows[name]["declared_proved_for"], name
+    for name in ("outside_size", "caller_size"):
+        assert "division by zero" in rows[name]["verdict"], name
+    assert "no witness" in rows["impossible"]["verdict"]
+    for name in ("fake_size", "mutating", "hidden_size"):
+        assert "side effect in PORK_PROVED_FOR" in rows[name]["verdict"], name

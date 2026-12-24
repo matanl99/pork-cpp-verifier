@@ -1,5 +1,6 @@
 // Checker's rules for statements, try and throw, constant tables, views, range for, paths and writes, returned references.
 #include "Checker.hpp"
+#include "ProofCondition.hpp"
 #include "PlainChar.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
@@ -360,7 +361,8 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
   for (; it != cs->body_end(); ++it) {
     if (const Expr* bound = proofCondition(*it)) {
       if (!fd) return std::string("PORK_PROVED_FOR in a lambda");
-      if (bound->HasSideEffects(types_.context())) return std::string("side effect in PORK_PROVED_FOR");
+      if (bound->HasSideEffects(types_.context()) && !ctranslate::validProofCondition(bound, types_.context()))
+        return std::string("side effect in PORK_PROVED_FOR");
       pureCondition_ = true;
       Reason r = expr(bound);
       pureCondition_ = false;

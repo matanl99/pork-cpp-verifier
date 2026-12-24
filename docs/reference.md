@@ -151,8 +151,15 @@ with two 32-bit unsigned parameters you can limit both operands and their produc
 PORK_PROVED_FOR(x <= 4000 && y <= 4000 && x * y <= 160000);
 ```
 
-Write a pure expression on entry parameters. Calls, local variables and side
-effects are unsupported. The return value is available only in `PORK_POST`.
+Write a pure expression on entry parameters. You can read `.size()` on
+a modeled standard container or view passed as a parameter or reached
+through its fields. For example, use `PORK_PROVED_FOR(line.size() <= 4)`
+for a `std::string_view` or `PORK_PROVED_FOR(world.players.size() <= 8)`
+for a vector field. This condition applies only to the fallback proof.
+It does not change the model capacity or impose a size limit on callers.
+Other calls, including a user-defined `size()`, local variables, `this`
+and side effects are unsupported. The return value is available only in
+`PORK_POST`.
 You can combine `+`, `-`, `*`, `/` and `%` with comparisons and Boolean operators.
 C++ types and promotions apply. Unsigned arithmetic can wrap. Put guards
 first so the expression itself is defined for every legal input. For example,

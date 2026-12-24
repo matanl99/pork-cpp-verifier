@@ -1,5 +1,6 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "OwnerAssignment.hpp"
+#include "ProofCondition.hpp"
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
@@ -523,17 +524,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (const Expr* bound = proofCondition(*it)) {
       if (!proofConditionText.empty()) return fail("only one PORK_PROVED_FOR per function");
       if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
-      // A domain is evaluated on entry. Do not let a local, global or
-      // callback supply a hidden input to the fallback proof.
-      auto valid = [&](this auto&& self, const Stmt* s) -> bool {
-        if (const auto* ref = dyn_cast<DeclRefExpr>(s))
-          return isa<ParmVarDecl, EnumConstantDecl>(ref->getDecl());
-        if (isa<CallExpr, LambdaExpr, StmtExpr, CXXThisExpr>(s)) return false;
-        for (auto* sub : s->children())
-          if (sub && !self(sub)) return false;
-        return true;
-      };
-      if (!valid(bound) || bound->HasSideEffects(ctx_))
+      if (!validProofCondition(bound, ctx_))
         return fail("PORK_PROVED_FOR requires a pure expression over parameters");
       inContract_ = true;
       auto condition = expr(bound);

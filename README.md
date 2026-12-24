@@ -457,7 +457,9 @@ your source actually builds with. In particular, `PORK_DEPENDS` uses
 
 In [the multiplication example](examples/proved_for.cpp),
 `PORK_PROVED_FOR(y <= 10)` lets Pork retry a hard proof for small values
-of `y`. Calls with larger values remain legal.
+of `y`. Calls with larger values remain legal. A range can also use
+`PORK_PROVED_FOR(line.size() <= 4)` for a `std::string_view` parameter
+or `PORK_PROVED_FOR(world.players.size() <= 8)` for a vector field.
 
 ```sh
 ./build/pork --gold --silver-timeout=3 examples/proved_for.cpp -- -std=c++23 -Iinclude
