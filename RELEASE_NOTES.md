@@ -5,6 +5,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `std::min`, `std::max` and `std::clamp` have Silver contracts for every
+  standard integer type. Before, a call with `unsigned`, `short`, a
+  character type or `long long` arguments gave `no contract for 'std::min'`
+  (SLV-21).
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a
