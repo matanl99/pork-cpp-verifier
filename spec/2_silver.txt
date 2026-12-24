@@ -1984,7 +1984,13 @@ the bound. A round starts at K0 or, by a jump, from any k of the counter's
 sequence where the condition holds (k + C <= E as above) and any value of
 those locals; a round that goes on to the next (also by continue) ends the
 path, a round that leaves (the condition fails, break, return, throw)
-goes on after the loop with the state it leaves. A path that leaves runs
+goes on after the loop with the state it leaves. When the round calls
+steps as SLV-156 takes them (free functions with a contract, given state
+the round writes, whose precondition reads only variables outside the
+round), the conjunction of their preconditions is the invariant instead:
+it is assumed where a round starts by a jump and checked, `loop
+invariant: the round keeps the precondition of 'step'`, when a round goes
+on to the next. A path that leaves runs
 only in the last round, so what only it writes has its value from before
 the loop. `loop counter wraps around` is checked as above. When the round
 cannot be translated so, the loop is unrolled. A loop of another form is

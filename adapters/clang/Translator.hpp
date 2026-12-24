@@ -1004,6 +1004,7 @@ class Translator {
     // round. The invariant is true.
     bool generic = false;
     std::vector<const VarDecl*> roundState;
+    std::vector<const CallExpr*> roundSteps;  // their preconditions are the invariant
     bool selfStep = false;                            // step is a method called on *this
     bool selfWritten = false;                         // ... and not const: the round writes *this
     // SLV-154: `while (in >> x) <round>`: the read, and its targets (locals
@@ -1089,6 +1090,13 @@ class Translator {
   };
   std::optional<RoundsInduction> roundsInduction(const WhileStmt& w) const;
   Text inductionRounds(const RoundsInduction& r, const std::string& at);
+  // SLV-156, SLV-125: the calls of a round that give the invariant (free
+  // functions with a contract given state the round writes, whose
+  // precondition reads only variables outside the round), and the invariant
+  // they give with its finding.
+  std::vector<const CallExpr*> roundSteps(const Stmt* round, const std::vector<const VarDecl*>& state,
+                                          bool* refused = nullptr) const;
+  Text roundInvariant(const std::vector<const CallExpr*>& steps, std::string* what);
   Text inductionDown(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);

@@ -249,6 +249,15 @@ std::optional<Translator::RoundsInduction> Translator::roundsInduction(const Whi
   std::ranges::sort(r.state, [](const VarDecl* a, const VarDecl* b) {
     return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
   });
+  bool refused = false;
+  r.steps = roundSteps(w.getBody(), r.state, &refused);
+  if (refused || r.steps.empty()) return std::nullopt;
+  return r;
+}
+
+std::vector<const CallExpr*> Translator::roundSteps(const Stmt* round, const std::vector<const VarDecl*>& state,
+                                                    bool* refused) const {
+  std::vector<const CallExpr*> out;
   // The variables declared in the round: not readable before it.
   std::set<const VarDecl*> inRound;
   std::function<void(const Stmt*)> declared = [&](const Stmt* s) {
@@ -258,18 +267,18 @@ std::optional<Translator::RoundsInduction> Translator::roundsInduction(const Whi
         if (const auto* v = dyn_cast<VarDecl>(d)) inRound.insert(v);
     for (const Stmt* c : s->children()) declared(c);
   };
-  declared(w.getBody());
+  declared(round);
   bool ok = true;
-  std::function<void(const Stmt*)> steps = [&](const Stmt* s) {
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || !ok || isa<LambdaExpr>(s)) return;
-    for (const Stmt* c : s->children()) steps(c);
+    for (const Stmt* c : s->children()) walk(c);
     const auto* c = dyn_cast<CallExpr>(s);
     if (c == nullptr || isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c)) return;
     const FunctionDecl* fn = c->getDirectCallee();
     if (fn == nullptr || isa<CXXMethodDecl>(fn) || isTrustedCallee(*fn, sm_)) return;
     bool given = false;
     for (const Expr* a : c->arguments())
-      for (const VarDecl* v : r.state)
+      for (const VarDecl* v : state)
         if (refTo(a, v) != nullptr) given = true;
     if (!given) return;
     // A function without a contract is translated as any call: not a step.
@@ -283,12 +292,13 @@ std::optional<Translator::RoundsInduction> Translator::roundsInduction(const Whi
         return;
       }
     }
-    r.steps.push_back(c);
+    out.push_back(c);
   };
-  steps(w.getBody());
-  if (!ok || r.steps.empty()) return std::nullopt;
-  return r;
+  walk(round);
+  if (refused != nullptr) *refused = !ok;
+  return ok ? out : std::vector<const CallExpr*>{};
 }
+
 
 std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) const {
   if (w.getConditionVariable() != nullptr) return std::nullopt;
@@ -1251,6 +1261,9 @@ bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
   std::ranges::sort(ind.roundState, [](const VarDecl* a, const VarDecl* b) {
     return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
   });
+  // As SLV-156: the preconditions of the steps the round calls with its
+  // state are the invariant (none: true).
+  ind.roundSteps = roundSteps(ind.round, ind.roundState);
   return true;
 }
 
@@ -1271,6 +1284,11 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
     TRY(h, havocInto(v->getType(), varName(*v), true));
     havoc += h;
   }
+  std::string inv = "1", what;
+  if (!ind.roundSteps.empty()) {
+    TRY(x, roundInvariant(ind.roundSteps, &what));
+    inv = x;
+  }
   TRY(b, branch(ind.round));
   std::string k = varName(*ind.counter);
   llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
@@ -1283,9 +1301,14 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   std::string margin = std::to_string(ind.margin) + "ul";
   if (ind.fits)
     out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
-  out += "  __CPROVER_assume(" + c + ");\n}\n";
+  out += "  __CPROVER_assume(" + c + ");\n";
+  if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
+  out += "}\n";
   out += at + "for (; " + c + "; " + inc + ") {\n";
-  out += "  if (!" + first + ") __CPROVER_assume(0);\n  " + first + " = 0;\n";
+  // a round went on: the invariant holds for the next one, which is a jump
+  out += "  if (!" + first + ") {\n";
+  if (!ind.roundSteps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
+  out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
   if (!ind.fits)
     out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
            quoted("loop counter wraps around") + ");\n";
@@ -1386,19 +1409,11 @@ Text Translator::inductionInput(const Induction& ind, const std::string& at) {
 // and targets where the invariant holds; every path that goes on to the
 // next round shall leave the invariant holding. A path that leaves the
 // loop (break, return) needs nothing.
-Text Translator::inductionRounds(const RoundsInduction& r, const std::string& at) {
-  std::string havoc;
-  std::set<const VarDecl*> done;
-  for (const std::vector<const VarDecl*>* vs : {&r.state, &r.targets})
-    for (const VarDecl* v : *vs) {
-      if (!done.insert(v).second) continue;
-      TRY(h, havocInto(v->getType(), varName(*v), true));
-      havoc += h;
-    }
+Text Translator::roundInvariant(const std::vector<const CallExpr*>& steps, std::string* what) {
   std::string inv;
   std::vector<std::string> names;
   std::set<std::string> seen;
-  for (const CallExpr* c : r.steps) {
+  for (const CallExpr* c : steps) {
     const FunctionDecl* fn = c->getDirectCallee();
     const StepContract* contract = stepContract(*fn);
     std::string args;
@@ -1430,8 +1445,22 @@ Text Translator::inductionRounds(const RoundsInduction& r, const std::string& at
   std::string list;
   for (std::size_t i = 0; i < names.size(); ++i)
     list += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + ("'" + names[i] + "'");
-  std::string what = "loop invariant: the round keeps the precondition" + std::string(names.size() > 1 ? "s" : "") +
+  *what = "loop invariant: the round keeps the precondition" + std::string(names.size() > 1 ? "s" : "") +
                      " of " + list;
+  return inv;
+}
+
+Text Translator::inductionRounds(const RoundsInduction& r, const std::string& at) {
+  std::string havoc;
+  std::set<const VarDecl*> done;
+  for (const std::vector<const VarDecl*>* vs : {&r.state, &r.targets})
+    for (const VarDecl* v : *vs) {
+      if (!done.insert(v).second) continue;
+      TRY(h, havocInto(v->getType(), varName(*v), true));
+      havoc += h;
+    }
+  std::string what;
+  TRY(inv, roundInvariant(r.steps, &what));
   TRY(c, expr(r.input));
   TRY(b, branch(r.round));
   std::string out = "{\ndo {\n";
