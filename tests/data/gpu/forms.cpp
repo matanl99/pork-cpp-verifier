@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,19 @@ int caught(const std::vector<int>& v, std::size_t i, int x) {
 int printed(int x) {
   std::cout << x << '\n';
   return 10 / (x - 6);
+}
+
+// The loop is proved for every size, so the vector's storage has the size
+// that the input says.
+int tired(std::vector<int>& v, int x) {
+  for (int& s : v) s = s > 0 ? s - 1 : 0;
+  return 10 / (x - 8);
+}
+
+// What a loop over a span may have written is free afterwards.
+int cleared(std::span<unsigned char> out, int x) {
+  for (unsigned char& c : out) c = 0;
+  return 10 / (x - 12);
 }
 
 int safe_forms(int x) { return static_cast<int>(length("abc")) + pick(Pair{x, 2}).b; }

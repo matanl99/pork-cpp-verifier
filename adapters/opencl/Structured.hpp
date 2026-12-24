@@ -160,6 +160,9 @@ struct Builder {
   // goto: the jumps that wait for their label, and the labels passed.
   std::map<const LabelDecl*,std::vector<unsigned>> gotos;
   std::set<const LabelDecl*> placed;
+  // Arrays of bytes whose size is decided at run time and that are never
+  // written: free bytes, which the model copies over what it lets change.
+  std::set<const VarDecl*> freeBytes;
   string alphabet="0x1-+9aAfF.eE \t\r\"'\\";
   std::vector<unsigned> returns,breaks,continues;
   std::map<const SwitchCase*,unsigned> cases;
@@ -394,6 +397,7 @@ struct Builder {
   unsigned variable(const VarDecl* v){
     auto it=vars.find(v);if(it!=vars.end())return it->second;
     if(auto known=statics.find(v->getCanonicalDecl());known!=statics.end())return known->second;
+    require(!freeBytes.contains(v),"an array of a size decided at run time that is used other than as the source of a memcpy");
     if(!v->hasGlobalStorage()){why="variable '"+v->getNameAsString()+"', which is no local of the function that uses it";throw Unsupported{};}
     if(!v->hasInit()||!v->getType().isConstQualified()){
       // A variable the program may write (a global, a static local) starts
@@ -451,6 +455,26 @@ struct Builder {
     if(isa<CompoundLiteralExpr>(e)||isa<StmtExpr>(e))return expr(e);
     reject(ctx,e);
   }
+  // A region of elements with sampled contents, for storage whose size the
+  // run decides: at least 64 elements, and twice the model's size bound.
+  unsigned open(QualType elem,unsigned& count){
+    require(!elem->isIncompleteType()&&ctx.getTypeSizeInChars(elem).getQuantity(),"storage of elements of an incomplete type");
+    count=std::max(64u,2*bound);
+    unsigned w=width(elem);
+    require(uint64_t(count)*w<=8192,"storage of a size decided at run time whose elements take more than 8192 cells");
+    auto base=alloc(count*w);
+    require(internals.size()<256,"more than 256 values left open inside the model");
+    internals.push_back({base,ctx.getConstantArrayType(elem,llvm::APInt(64,count),nullptr,ArraySizeModifier::Normal,0)});
+    return base;
+  }
+  // The number of elements in a size in bytes. A lane that asks for more
+  // than the region holds stops without a finding.
+  unsigned elements(const Expr* bytes,QualType elem,unsigned count){
+    auto n=binary(Div,expr(bytes),literal(uint64_t(ctx.getTypeSizeInChars(elem).getQuantity())));
+    auto j=emit(Unless,0,binary(Eq,binary(Le,n,literal(count)),literal(0)));
+    emit(Stop);patch(j);
+    return n;
+  }
   // malloc of a constant number of scalars, cast to its element type. The
   // call site owns a region of blocks and a counter, zero at the start of
   // a lane, so that each run of the site gets the next block. A lane that
@@ -461,6 +485,19 @@ struct Builder {
     require(c->getNumArgs()==1&&pointer->isPointerType(),"malloc that is not one size cast to a pointer");
     auto elem=pointer->getPointeeType();
     Expr::EvalResult bytes;
+    if(!c->getArg(0)->EvaluateAsInt(bytes,ctx)){
+      // A size that the run decides, as for a vector or a span whose size
+      // is an input: the call site owns one region and hands out its
+      // elements in order. A lane that asks for more stops.
+      unsigned count=0;auto base=open(elem,count);
+      auto used=alloc(),n=elements(c->getArg(0),elem,count);
+      auto end=binary(Add,used,n);
+      auto j=emit(Unless,0,binary(Eq,binary(Le,end,literal(count)),literal(0)));
+      emit(Stop);patch(j);
+      auto p=binary(Add,literal(base),binary(Mul,used,literal(width(elem))));
+      emit(Copy,used,end);
+      return p;
+    }
     require(!aggregate(elem)&&width(elem)==1&&c->getArg(0)->EvaluateAsInt(bytes,ctx),"malloc of other than a constant number of scalars");
     uint64_t size=ctx.getTypeSizeInChars(elem).getQuantity(),n=bytes.Val.getInt().getZExtValue();
     require(size&&n&&n%size==0&&n/size<=4096,"malloc of more than 4096 elements, or of a size that is no multiple of the element");
@@ -480,6 +517,23 @@ struct Builder {
   // value and no bytes, so nothing else is a copy the model can make.
   unsigned copyObject(const CallExpr* c){
     require(c->getNumArgs()==3,"memcpy without three arguments");
+    // Free bytes copied over elements: every element gets a sampled value,
+    // which CBMC keeps free in the replay.
+    if(auto* d=dyn_cast<DeclRefExpr>(c->getArg(1)->IgnoreParenCasts()))
+      if(auto* v=dyn_cast<VarDecl>(d->getDecl());v&&freeBytes.contains(v)){
+        auto t=c->getArg(0)->IgnoreParenCasts()->getType();
+        require(t->isPointerType(),"memcpy onto something that is no pointer");
+        auto elem=t->getPointeeType().getUnqualifiedType();
+        unsigned count=0;auto base=open(elem,count);
+        auto cells=binary(Mul,elements(c->getArg(2),elem,count),literal(width(elem)));
+        auto dest=expr(c->getArg(0)),i=alloc();
+        emit(Copy,i,literal(0));
+        auto start=code.size();
+        auto done=emit(Unless,0,binary(Lt,i,cells));
+        emit(Store,binary(Add,dest,i),binary(Load,binary(Add,literal(base),i)));
+        emit(Add,i,i,literal(1),64);emit(Jump,start);patch(done);
+        return dest;
+      }
     auto object=[&](const Expr* a){
       auto t=a->IgnoreParenCasts()->getType();
       require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType(),"memcpy of an object of an incomplete type");
@@ -532,6 +586,21 @@ struct Builder {
       return literal(std::bit_cast<uint64_t>(std::numeric_limits<double>::infinity()));
     }
     if(name=="memcpy"&&!f->getDefinition())return copyObject(c);
+    // memset of zeros over one whole object: every cell of it is zero.
+    if(name=="memset"&&!f->getDefinition()){
+      require(c->getNumArgs()==3,"memset without three arguments");
+      auto t=c->getArg(0)->IgnoreParenCasts()->getType();
+      Expr::EvalResult value,bytes;
+      require(t->isPointerType()&&!t->getPointeeType()->isIncompleteType()&&
+              c->getArg(1)->EvaluateAsInt(value,ctx)&&value.Val.getInt().isZero()&&c->getArg(2)->EvaluateAsInt(bytes,ctx)&&
+              bytes.Val.getInt().getZExtValue()==uint64_t(ctx.getTypeSizeInChars(t->getPointeeType()).getQuantity()),
+              "memset of other than zeros over one whole object");
+      unsigned w=width(t->getPointeeType());
+      auto dest=expr(c->getArg(0));
+      // A block that nothing writes is zero in every lane.
+      emit(Move,dest,literal(alloc(w)),w);
+      return dest;
+    }
     // A call through an interface that gives nothing back: the model
     // leaves it open, and CBMC lets such a call write nothing.
     if(name.starts_with("pork_ic_")&&!f->getDefinition()&&c->getType()->isVoidType()){
@@ -725,6 +794,11 @@ struct Builder {
         auto* v=dyn_cast<VarDecl>(decl);require(v,"a declaration in a function that is no variable");
         // A static local is one object for the whole run (variable()).
         if(v->isStaticLocal()){variable(v);continue;}
+        if(v->getType()->isVariableArrayType()){
+          require(!v->hasInit()&&v->getType()->getAsArrayTypeUnsafe()->getElementType()->isCharType(),
+                  "an array of a size decided at run time that is no array of free bytes");
+          freeBytes.insert(v);continue;
+        }
         auto t=v->getType();auto base=alloc(width(t));vars[v]=base;
         if(harness&&v->hasInit()){
           auto* c=dyn_cast<CallExpr>(v->getInit()->IgnoreParenImpCasts());

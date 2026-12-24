@@ -411,7 +411,14 @@ a contract, such as `std::exp`) when its arguments and its result are
 numbers; with a pointer among them the program is outside the subset. `malloc` of a
 constant number of scalars, as in the harness of a vector of
 `std::string_view`, gives blocks with sampled contents that CBMC keeps
-free in the replay; other heap storage is outside it. A bit-field holds a value of its
+free in the replay. `malloc` of a size that the run decides, as the storage
+of a vector or a span whose size is an input, takes its elements from a
+region of at least 64 with sampled contents, and a lane that asks for more
+stops. An array of bytes with such a size that is only copied from (the
+model's way to leave what a loop wrote open) gives each element it is
+copied over a sampled value. `memset` of zeros over one whole object makes
+its cells zero. Other uses of `memset` and other heap storage are outside
+it. A bit-field holds a value of its
 width: a store keeps the low bits, and its inputs come from that range. `float` runs as the `double` of the same
 value with every result rounded to `float`, and a conversion to an integer
 outside the target's range is a candidate. `memcpy` of one whole object
