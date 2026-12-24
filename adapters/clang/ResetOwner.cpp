@@ -67,6 +67,15 @@ bool shape(const FieldDecl& f, OwningUses& uses) {
     } else if (isa<CXXDestructorDecl>(m)) {
       if (block->size() != 1 || !clears(block->body_front(), clear)) return false;
       finish = true;
+    } else if (m->getIdentifier() && m->getName() == "value") {
+      const auto* ret = block->size() == 1 ? dyn_cast<ReturnStmt>(block->body_front()) : nullptr;
+      const auto* u = ret && ret->getRetValue()
+                          ? dyn_cast<UnaryOperator>(ret->getRetValue()->IgnoreParenImpCasts()) : nullptr;
+      QualType t = m->getReturnType();
+      if (!m->isConst() || m->getNumParams() || !t->isLValueReferenceType() ||
+          !t.getNonReferenceType().isConstQualified() ||
+          !rd->getASTContext().hasSameUnqualifiedType(t.getNonReferenceType(), f.getType()->getPointeeType()) ||
+          !u || u->getOpcode() != UO_Deref || !slot(u->getSubExpr(), f)) return false;
     } else if (m == clear) {
       if (block->size() != 2) return false;
       const auto* d = dyn_cast<CXXDeleteExpr>(block->body_front());
@@ -106,7 +115,7 @@ bool resetField(const FieldDecl& f, OwningUses& uses) {
   return true;
 }
 
-bool resetFunction(const FunctionDecl& fd, std::optional<std::string>&) {
+bool resetFunction(const FunctionDecl& fd, std::optional<std::string>& failure) {
   if (const auto* m = dyn_cast<CXXMethodDecl>(&fd)) {
     OwningUses uses;
     return !m->getParent()->field_empty() && shape(**m->getParent()->field_begin(), uses);
@@ -116,6 +125,20 @@ bool resetFunction(const FunctionDecl& fd, std::optional<std::string>&) {
   const auto* decl = dyn_cast<DeclStmt>(block->body_front());
   if (!decl || !decl->isSingleDecl()) return false;
   const auto* v = dyn_cast<VarDecl>(decl->getSingleDecl());
-  return v && v->hasLocalStorage() && resetType(v->getType());
+  if (!v || !v->hasLocalStorage() || !resetType(v->getType())) return false;
+  // Normal summaries describe the completed allocation. A handler can
+  // instead see the empty slot left by an interrupted allocation.
+  std::vector<const Stmt*> pending{block};
+  while (!pending.empty()) {
+    const Stmt* s = pending.back();
+    pending.pop_back();
+    if (isa<CXXTryStmt>(s)) {
+      failure = "local ownership: handler may observe an interrupted field update";
+      break;
+    }
+    for (const Stmt* child : s->children())
+      if (child) pending.push_back(child);
+  }
+  return true;
 }
 }  // namespace pork

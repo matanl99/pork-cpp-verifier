@@ -92,3 +92,9 @@ check("entry.cpp", {"release": "stone", "early": "not-stone: throws something",
 check("reset.cpp", {"repeat": "not-stone: local variable"})
 check("reset.cpp", {"repeat": "stone", "overwrite": "not-stone: local variable",
                     "leaks": "not-stone: local variable"}, "--local-owners")
+check("access.cpp", {"read_before": "stone", "empty": "not-stone: loans: passes 'x.ptr'",
+                     "emptied": "not-stone: loans: passes 'x.ptr'",
+                     "old": "not-stone: loans: changes 'x.ptr'",
+                     "replaced": "not-stone: loans: changes 'x.ptr'",
+                     "escaped": "not-stone: returns a reference",
+                     "after_failure": reject + "handler may observe"}, "--local-owners")

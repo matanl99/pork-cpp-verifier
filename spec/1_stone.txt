@@ -5543,3 +5543,5 @@ A single direct return of a producer or a single noexcept forwarding call of a c
 The caller owns the allocation until function entry. A consuming function may take a second boolean, delete the first parameter and then conditionally throw an integer literal. The sibling argument must be a checked scalar read or literal so no permitted argument order can leave a completed allocation unclaimed. After entry the consumer releases before either exit.
 
 With the option, STN-106 also accepts a single private arithmetic pointer initialized to nullptr in a closed class with an empty constructor and deleted copying and moving. clear deletes the field and sets it to nullptr. allocate clears first and stores a fresh scalar initialized from its argument. Failure leaves the field empty. The destructor calls clear. A client starts with an automatic object of this type.
+
+A const value() method may return a const lvalue reference from dereferencing the field. Its inferred requirement is a full slot. Releasing, replacing or destroying the object ends that loan. Reject handlers in clients because normal summaries cannot describe an interrupted allocation.
