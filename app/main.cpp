@@ -295,18 +295,34 @@ std::expected<pork::Receipts, std::string> loadReceipts() {
   return out;
 }
 
+// A path with symbolic links resolved, so that the '..' of a relative name
+// means what it means to the file system; lexically when it does not exist.
+llvm::SmallString<256> resolvedPath(llvm::StringRef path) {
+  llvm::SmallString<256> out;
+  if (!llvm::sys::fs::real_path(path, out)) return out;
+  out = path;
+  llvm::sys::fs::make_absolute(out);
+  llvm::sys::path::remove_dots(out, true);
+  return out;
+}
+
 // --receipt-header: a header's path as the receipt names it, relative to
-// the receipt's directory when it lies under it, else absolute.
+// the receipt's directory (STN-228), also when it lies outside it
+// (../include/x.hpp): the receipt then checks the header next to it wherever
+// the tree is moved or copied, not the one where it was written. Absolute
+// only when no relative path leads there (another root).
 std::string receiptHeaderName(const std::string& header) {
-  llvm::SmallString<256> abs(header), dir(llvm::sys::path::parent_path(receiptOut.getValue()));
-  llvm::sys::fs::make_absolute(abs);
-  llvm::sys::fs::make_absolute(dir);
-  llvm::sys::path::remove_dots(abs, true);
-  llvm::sys::path::remove_dots(dir, true);
-  llvm::StringRef a(abs), d(dir);
-  if (a.starts_with(d) && a.size() > d.size() && llvm::sys::path::is_separator(a[d.size()]))
-    return a.substr(d.size() + 1).str();
-  return a.str();
+  llvm::SmallString<256> dirIn(llvm::sys::path::parent_path(receiptOut.getValue()));
+  if (dirIn.empty()) dirIn = ".";
+  const llvm::SmallString<256> abs = resolvedPath(header), dir = resolvedPath(dirIn);
+  if (llvm::sys::path::root_name(abs) != llvm::sys::path::root_name(dir)) return abs.str().str();
+  auto a = llvm::sys::path::begin(abs), ae = llvm::sys::path::end(abs);
+  auto d = llvm::sys::path::begin(dir), de = llvm::sys::path::end(dir);
+  for (; a != ae && d != de && *a == *d; ++a) ++d;
+  llvm::SmallString<256> rel;
+  for (; d != de; ++d) llvm::sys::path::append(rel, "..");
+  for (; a != ae; ++a) llvm::sys::path::append(rel, *a);
+  return rel.str().str();
 }
 
 // --receipt-out: written after the analysis, as --reasons-out.

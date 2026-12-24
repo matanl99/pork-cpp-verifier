@@ -161,6 +161,34 @@ def main():
               f"changed header: exit {p.returncode}: {p.stderr}")
         (d / "tally.hpp").write_text(header)
 
+        # A header outside the receipt's directory is named relative to it
+        # too, so a copy of the tree checks its own header, not the original.
+        tree = d / "tree"
+        (tree / "build").mkdir(parents=True)
+        (tree / "include").mkdir()
+        (tree / "include" / "tally.hpp").write_text(header)
+        (tree / "build" / "libtally.a").write_bytes(lib.read_bytes())
+        outside = tree / "build" / "libtally.receipt"
+        p, _ = run(pork, [f"--receipt-out={outside}", f"--receipt-library={tree / 'build' / 'libtally.a'}",
+                          f"--receipt-header={tree / 'include' / 'tally.hpp'}"], ["tally.cpp"], d,
+                   ["-I", str(tree / "include")])
+        check(p.returncode == 0 and outside.exists(), f"receipt outside: exit {p.returncode}: {p.stderr}")
+        named = outside.read_text() if outside.exists() else ""
+        check(re.search(r"^header \.\./include/tally\.hpp sha256 [0-9a-f]{64}$", named, re.M) is not None,
+              "receipt: a header outside the receipt's directory is not named relative to it")
+        copy = d / "copy"
+        shutil.copytree(tree, copy)
+        for f in ["app.cpp"]:
+            shutil.copy(d / f, copy / f)
+        p, v = run(pork, [f"--receipt={copy / 'build' / 'libtally.receipt'}"], ["app.cpp"], copy,
+                   ["-I", str(copy / "include")])
+        expect(v, "sum_pair", "stone: assuming receipt libtally.a")
+        (copy / "include" / "tally.hpp").write_text(header + "// changed\n")
+        p, v = run(pork, [f"--receipt={copy / 'build' / 'libtally.receipt'}"], ["app.cpp"], copy,
+                   ["-I", str(copy / "include")])
+        check(p.returncode == 2 and "has changed since the receipt was written" in p.stderr and not v,
+              f"changed header in a copy of the tree: exit {p.returncode}: {p.stderr}")
+
         lib.write_bytes(b"!<arch>\nanother build\n")
         p, v = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d)
         check(p.returncode == 2 and "its SHA-256 differs" in p.stderr and not v,
