@@ -19,6 +19,7 @@ int wrap_sum(const std::vector<int>& v) {
 
 // rules: SLV-81
 // expect: silver: assuming std::span size <= 64
+// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void paint(std::span<int> part) {
   for (int& x : part) x = 1;
 }

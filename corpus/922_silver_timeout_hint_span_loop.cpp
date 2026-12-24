@@ -12,6 +12,7 @@
 
 // rules: SLV-81
 // expect: silver: assuming std::span size <= 64
+// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void paint(std::span<int> part) {
   for (int& x : part) x = 1;
 }
@@ -33,8 +34,8 @@ int split(unsigned k) {
 // A loop over integers runs as often as the inputs say: the reason still
 // points to a precondition.
 // rules: SLV-89
-// expect: stone: not silver (no answer): prover failed: cbmc timed out after 1 s; the loop at line 39 runs as often as the inputs say
-// expect[esbmc]: stone: not silver (no answer): prover failed: esbmc timed out after 1 s; the loop at line 39 runs as often as the inputs say
+// expect: stone: not silver (no answer): prover failed: cbmc timed out after 1 s; the loop at line 40 runs as often as the inputs say
+// expect[esbmc]: stone: not silver (no answer): prover failed: esbmc timed out after 1 s; the loop at line 40 runs as often as the inputs say
 unsigned gcd(unsigned a, unsigned b) {
   while (b != 0) {
     unsigned t = a % b;
