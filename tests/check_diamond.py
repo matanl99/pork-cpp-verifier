@@ -93,7 +93,19 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
         assert rows[name]["level"] == "diamond", text
     for name in ("set_off", "overwrite"):
         assert rows[name]["diamond"]["status"] == "different", text
-    assert "implementation 0 = 8" in text and "reference 0 = 7" in text, text
+        diamond = rows[name]["diamond"]
+        assert diamond["domain"] == "covered", diamond
+        values = {}
+        for label in ("input 0", "input 1", "implementation 0", "reference 0"):
+            match = re.search(rf"^ +{label} = ([0-9]+)$", diamond["detail"], re.MULTILINE)
+            assert match, diamond
+            values[label] = int(match[1])
+        if name == "set_off":
+            assert (values["input 1"], values["implementation 0"], values["reference 0"]) == (7, 8, 7), diamond
+        else:
+            assert values["implementation 0"] == values["input 1"], diamond
+            assert values["reference 0"] == values["input 0"], diamond
+            assert values["implementation 0"] != values["reference 0"], diamond
     assert "unsupported replacement parameter" in rows["ignores"]["diamond"]["detail"], text
     assert "aliasing" in rows["two_swapped"]["diamond"]["detail"], text
 
