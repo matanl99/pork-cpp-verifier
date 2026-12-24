@@ -5719,6 +5719,9 @@ transfers the preserved initialized prefix to a distinct identity, even
 if the address has not changed. Initialize new elements before reading.
 
 STN-245  Packed field alignment [allows] [rejects]
+Reject a record with insufficient alignment or offset for a base or a
+record-valued field, including nested records and arrays. Check structured
+bindings against the alignment of the field they name.
 A scalar field may be read or assigned directly even with reduced
 alignment. Its address shall not escape, including through a reference
 or a member call, unless both the enclosing record alignment and the

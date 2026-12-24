@@ -45,3 +45,55 @@ int range_address() {
   }
   return 0;
 }
+struct A {
+  int v = 0;
+  // rules: STN-245
+  // expect: stone
+  int get() const { return v; }
+};
+#pragma pack(push, 1)
+struct D2 : A {
+  char c = 0;
+};
+struct P2 {
+  char c;
+  int i;
+};
+#pragma pack(pop)
+struct Outer {
+  char c = 0;
+  D2 d;
+};
+// rules: STN-245
+// expect: not-stone: packed base
+int base_call() {
+  Outer o;
+  return o.d.get();
+}
+// rules: STN-245
+// expect: not-stone: packed base
+int base_field(Outer& o) {
+  int* q = &o.d.v;
+  *q = 1;
+  return *q;
+}
+// rules: STN-245
+// expect: not-stone: packed field
+int binding(P2& p) {
+  auto& [c, i] = p;
+  int* q = &i;
+  return *q;
+}
+// rules: STN-245
+// expect: stone
+int binding_value(P2& p) { auto& [c, i] = p; i = 3; return i; }
+// rules: STN-245
+// expect: not-stone: packed field
+int binding_ref(P2& p) { auto& [c, i] = p; int& r = i; return r; }
+// rules: STN-245
+// expect: not-stone: packed field
+int nested(const Q& q) { return q.c; }
+struct Normal : A {};
+// rules: STN-245
+// expect: stone
+int aligned_base(const Normal& n) { return n.get(); }

@@ -12,11 +12,15 @@
 using namespace clang;
 namespace pork {
 namespace {
+bool underaligned(const FieldDecl& f);
+
 // STN-246: inspect aliases before canonicalization erases their promises.
 struct AlignmentPromises {
   ASTContext& ctx;
   llvm::SmallPtrSet<const Type*, 16> seen;
   const char* problem = nullptr;
+  const FieldDecl* packedField = nullptr;
+  bool packedBase = false;
 
   void type(QualType t) {
     if (problem || t.isNull() || t->isDependentType() || !seen.insert(t.getTypePtr()).second) return;
@@ -41,8 +45,21 @@ struct AlignmentPromises {
     }
     const auto* rd = t->getAsCXXRecordDecl();
     if (!rd || !rd->hasDefinition() || ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return;
-    for (const auto* f : rd->getDefinition()->fields()) decl(f);
-    for (const auto& b : rd->getDefinition()->bases()) type(b.getType());
+    const auto* def = rd->getDefinition();
+    if (def->isInvalidDecl() || !def->isCompleteDefinition() || def->isDependentContext()) return;
+    for (const auto* f : def->fields()) {
+      if (ctx.getBaseElementType(f->getType())->isRecordType() && underaligned(*f)) packedField = f;
+      decl(f);
+    }
+    for (const auto& b : def->bases()) {
+      type(b.getType());
+      const auto* base = b.getType()->getAsCXXRecordDecl();
+      if (!base || !base->hasDefinition() || base->isInvalidDecl()) continue;
+      const auto& layout = ctx.getASTRecordLayout(def);
+      auto offset = b.isVirtual() ? layout.getVBaseClassOffset(base) : layout.getBaseClassOffset(base);
+      auto need = ctx.getASTRecordLayout(base->getDefinition()).getAlignment();
+      if (layout.getAlignment() < need || !offset.isMultipleOf(need)) packedBase = true;
+    }
   }
 
   void decl(const ValueDecl* d) {
@@ -77,8 +94,7 @@ bool underaligned(const FieldDecl& f) {
   return ctx.toBits(layout.getAlignment()) < need || layout.getFieldOffset(f.getFieldIndex()) % need;
 }
 
-bool valueAccess(const MemberExpr& m) {
-  auto& ctx = m.getMemberDecl()->getASTContext();
+bool valueAccess(const Expr& m, ASTContext& ctx) {
   const Stmt* s = &m;
   while (true) {
     auto parents = ctx.getParents(*s);
@@ -104,9 +120,14 @@ bool valueAccess(const MemberExpr& m) {
 
 const FieldDecl* packedUse(const Stmt* s) {
   if (!s) return nullptr;
-  if (const auto* m = dyn_cast<MemberExpr>(s)) {
-    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
-    if (f && underaligned(*f) && !valueAccess(*m)) return f;
+  const auto* member = dyn_cast<MemberExpr>(s);
+  if (const auto* ref = dyn_cast<DeclRefExpr>(s))
+    if (const auto* binding = dyn_cast<BindingDecl>(ref->getDecl()))
+      if (const auto* expr = binding->getBinding())
+        member = dyn_cast<MemberExpr>(expr->IgnoreParenImpCasts());
+  if (member) {
+    const auto* f = dyn_cast<FieldDecl>(member->getMemberDecl());
+    if (f && underaligned(*f) && !valueAccess(*cast<Expr>(s), f->getASTContext())) return f;
   }
   for (const auto* child : s->children())
     if (const auto* bad = packedUse(child)) return bad;
@@ -126,7 +147,8 @@ std::optional<std::string> alignmentProblem(const FunctionDecl& fd) {
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const auto* init : ctor->inits()) promises.body(init->getInit());
   if (promises.problem) return std::string("unsupported alignment promise '") + promises.problem + "' (STN-246)";
-  const auto* bad = packedUse(fd.getBody());
+  if (promises.packedBase) return "packed base may be misaligned (STN-245)";
+  const auto* bad = promises.packedField ? promises.packedField : packedUse(fd.getBody());
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const auto* init : ctor->inits())
       if (!bad) bad = packedUse(init->getInit());
