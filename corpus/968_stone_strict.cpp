@@ -240,3 +240,126 @@ int kept_narrow(long x) {
     return 9;
   }
 }
+
+// A bit-field keeps only its width.
+struct Bits {
+  unsigned x : 3;
+  int s : 4;
+};
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_store(unsigned u) {
+  Bits b{};
+  b.x = u;
+  return b.x;
+}
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_compound(unsigned u) {
+  Bits b{};
+  b.x += u;
+  return b.x;
+}
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_constant() {
+  Bits b{};
+  b.x = 9;
+  return b.x;
+}
+// rules: STN-19
+// expect: not-stone: to the 3-bit field 'x'
+unsigned bitfield_init(unsigned u) {
+  Bits b{u, 0};
+  return b.x;
+}
+// rules: STN-19
+// expect: stone
+int bitfield_fits() {
+  Bits b{1, 2};
+  int before = b.s;
+  b.x = 7;
+  b.s = -8;
+  return static_cast<int>(b.x) + b.s + before;
+}
+// rules: STN-19
+// expect: stone
+int bitfield_cast(unsigned u) {
+  Bits b{};
+  b.x = static_cast<unsigned>(u & 7u);
+  return static_cast<int>(b.x) + b.s;
+}
+
+// A default member initializer runs in the constructor the compiler
+// writes, whichever way the object is made.
+struct Defaulted {
+  unsigned u = -1;
+};
+struct Wrapper {
+  Defaulted inner;
+};
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+unsigned implicit_constructor() {
+  Defaulted d;
+  return d.u;
+}
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+unsigned nested_constructor() {
+  Wrapper w;
+  return w.inner.u;
+}
+
+// Compile-time values in types, template arguments and constants that the
+// function reads choose what it computes.
+// rules: STN-19
+// expect: pick<9>: stone
+template <int N> int pick() { return N; }
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int template_argument() { return pick<(-1 < 3u) ? 7 : 9>(); }
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int array_bound() {
+  int a[(-1 < 3u) ? 2 : 3] = {};
+  return static_cast<int>(sizeof(a));
+}
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int sizeof_type() { return static_cast<int>(sizeof(char[(-1 < 3u) ? 2 : 3])); }
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int local_enum() {
+  enum { K = (-1 < 3u) ? 7 : 9 };
+  return K;
+}
+
+template <int N>
+  requires(N < 3u)
+int constrained() {
+  return 7;
+}
+// rules: STN-19
+// expect: constrained<-1>: stone
+template <int N> int constrained() { return 9; }
+// A constraint is written with the parameter, as a body is with a variable.
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int constraint_choice() { return constrained<-1>(); }
+
+constexpr Byte kWrapped = 300;
+constexpr Byte kFits = 200;
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'const Byte'
+int wrapped_constant() { return kWrapped; }
+// rules: STN-19
+// expect: stone
+int fitting_constant() { return kFits; }
+
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+consteval unsigned lossy_at_compile_time(int n) { return n; }
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+unsigned consteval_call() { return lossy_at_compile_time(-1); }
