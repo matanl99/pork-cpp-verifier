@@ -73,3 +73,34 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert rows["neg"]["diamond"]["status"] == "different" and "-0 [1" in text, text
     assert rows["negate"]["diamond"]["status"] == "different", text
     assert rows["plus"]["diamond"]["status"] == "unknown", text
+
+    demo = (root / "examples/diamond/replacement.cpp").read_text()
+    for mode in ("--silver", "--gold", "--diamond"):
+        rows, text = check(folder, {"demo.cpp": demo}, mode=mode)
+        assert rows["equivalent"]["level"] == mode[2:], text
+        assert rows["different"]["level"] == rows["narrower"]["level"] == "stone", text
+        assert rows["narrower"]["diamond"]["domain"] == "uncovered", text
+        assert "implementation = 43" in text and "reference = 42" in text, text
+        assert "💎" not in text, text
+
+    declaration = "namespace api { int spec(int); PORK_EQUIVALENT(spec) int impl(int); }"
+    sources = {"decl.cpp": declaration, "impl.cpp": "namespace api { int impl(int a){return a;} }",
+               "ref.cpp": "namespace api { int h(int x){return x;} int spec(int x){return h(x);} }"}
+    before, text = check(folder, sources)
+    assert before["api::impl"]["level"] == "diamond", text
+    after, text = check(folder, sources, "--silver-function=api::impl", jobs=2, style="emoji")
+    assert before["api::impl"] == after["api::impl"] and "💎" in text, text
+    for change in ("return x ^ 1;", "return x;"):
+        sources["ref.cpp"] = "namespace api { int h(int x){" + change + "} int spec(int x){return h(x);} }"
+        rows, text = check(folder, sources, jobs=2)
+        assert rows["api::impl"]["level"] == ("diamond" if change == "return x;" else "stone"), text
+    sources["ref.cpp"] = "namespace api { int spec(int x){return x ^ 1;} }"
+    rows, text = check(folder, sources)
+    assert rows["api::impl"]["level"] == "stone", text
+    sources["ref.cpp"] = "namespace api { int spec(int x){PORK_PRE(x==0); return x;} }"
+    sources["impl.cpp"] = "namespace api { int impl(int x){PORK_PRE(x==0); return x;} }"
+    rows, text = check(folder, sources)
+    assert rows["api::impl"]["level"] == "diamond", text
+    sources["ref.cpp"] = sources["ref.cpp"].replace("x==0", "x>=0")
+    rows, text = check(folder, sources)
+    assert rows["api::impl"]["diamond"]["domain"] == "uncovered", text

@@ -625,3 +625,7 @@ set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons corpus_ve
   corpus_constexpr corpus_analyzer summaries_runtime summaries_runtime_selftest summaries_runtime_init_selftest
   corpus_silver corpus_esbmc flow_oracle flow_oracle_esbmc flow_oracle_selftest jobs_same_verdicts_all
   PROPERTIES RUN_SERIAL TRUE)
+
+add_test(NAME pork_diamond
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_diamond.py $<TARGET_FILE:pork>)
+set_tests_properties(pork_diamond PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
