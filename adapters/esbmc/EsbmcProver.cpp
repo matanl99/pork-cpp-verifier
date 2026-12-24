@@ -57,6 +57,10 @@ bool observesFloatBits(llvm::StringRef program) {
 
 constexpr const char* kMultiProperty = "--multi-property";
 
+// The model's limits as assumptions only: a run with it finds errors of the
+// program within the model, and its proof proves nothing.
+constexpr const char* kLimitsAssumed = "PORK_LIMIT(c,m)=__ESBMC_assume(c)";
+
 constexpr const char* kSolvers[] = {"bitwuzla", "z3", "boolector", "cvc5", "yices", "mathsat"};
 
 // ESBMC:s namn på operationer -> pork:s (CBMC:s) ordalydelse.
@@ -207,6 +211,7 @@ std::string EsbmcProver::configuration() const {
     out += " " + std::to_string(options_.proverUnwind()) + " --" + options_.solver;
     out += " (--fp2bv for floating byte copies and sign contracts)";
     out += " (first without --multi-property, complete reach required)";
+    out += " (a timed-out listing whose first finding is a model limit: once more with the limits assumed)";
     out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
     if (options_.strict) out += " --unsigned-overflow-check";
@@ -255,10 +260,14 @@ ProofResult EsbmcProver::prove(const std::string& program) {
 
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
-  auto once = [&](bool multi, bool quick = false) -> ProofResult {
+  auto once = [&](bool multi, bool quick = false, bool limitsAssumed = false) -> ProofResult {
     std::vector<llvm::StringRef> a;
     for (llvm::StringRef x : args)
       if (multi || x != kMultiProperty) a.push_back(x);
+    if (limitsAssumed) {
+      a.push_back("-D");
+      a.push_back(kLimitsAssumed);
+    }
     if (quick)  // the rounds follow --unwind
       if (auto at = std::find(a.begin(), a.end(), llvm::StringRef("--unwind")); at != a.end() && at + 1 != a.end())
         at[1] = shortUnwind;
@@ -287,7 +296,20 @@ ProofResult EsbmcProver::prove(const std::string& program) {
   // A single counterexample is a finding, but a partial list of reached
   // markers says nothing about the missing ones. Preserve the limit.
   if (program.starts_with("#define PORK_REACH_")) return all;
-  if (!all && hitLimit(all.error()) && single && !single->empty()) return single;
+  if (!all && hitLimit(all.error()) && single && !single->empty()) {
+    // The single counterexample is whichever esbmc found first. When it is
+    // only where the model ends, look once more for an error of the program
+    // with the model's limits assumed: an error comes before a limit.
+    if (!llvm::all_of(*single, [](const ProofFailure& f) { return modelFinding(f.description); })) return single;
+    ProofResult errors = once(false, false, true);
+    if (!errors) return single;
+    std::vector<ProofFailure> found;
+    for (const ProofFailure& f : *errors)
+      if (!modelFinding(f.description)) found.push_back(f);
+    if (found.empty()) return single;
+    found.insert(found.end(), single->begin(), single->end());
+    return found;
+  }
   return all;
 }
 

@@ -264,3 +264,56 @@ TEST(EsbmcProver, FloatRepresentationUsesBitVectors) {
   }
   EXPECT_EQ(log.contents(), "native\nnative\nbits\nbits\nbits\n");
 }
+
+// When the run that lists every finding times out, the single counterexample
+// of the first run is left. If it is only where the model ends, one more run
+// with the model's limits assumed looks for an error of the program.
+namespace {
+
+struct SlowListing {
+  llvm::SmallString<128> script;
+  SlowListing() {
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-fake-esbmc", "sh", fd, script)) return;
+    llvm::raw_fd_ostream os(fd, true);
+    os << "#!/bin/sh\nif [ \"$1\" = --version ]; then exec esbmc --version; fi\n"
+          "case \" $* \" in *' --multi-property '*) exec sleep 30;; esac\nexec esbmc \"$@\"\n";
+    os.close();
+    llvm::sys::fs::setPermissions(script, llvm::sys::fs::owner_all);
+  }
+  ~SlowListing() { llvm::sys::fs::remove(script); }
+  EsbmcProver::Options options() const {
+    EsbmcProver::Options o;
+    o.esbmc = script.str().str();
+    o.timeoutSeconds = 2;
+    return o;
+  }
+};
+
+std::string limitProgram(const char* check) {
+  return std::string("#ifndef PORK_LIMIT\n#define PORK_LIMIT(c, m) (__CPROVER_assert((c), (m)), __CPROVER_assume(c))\n"
+                     "#endif\nint __VERIFIER_nondet_int(void);\nvoid pork_harness(void) {\n"
+                     "  int n = __VERIFIER_nondet_int();\n"
+                     "  PORK_LIMIT(n <= 4, \"std::vector may grow beyond 4 elements (raise --vector-growth)\");\n  ") +
+         check + "\n}\n";
+}
+
+}  // namespace
+
+TEST(EsbmcProverSlowListing, AnErrorComesBeforeTheModelLimit) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  SlowListing s;
+  auto r = EsbmcProver(s.options()).prove(limitProgram("__CPROVER_assert(n != 3, \"precondition of 'f': n != 3\");"));
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  ASSERT_FALSE(r->empty());
+  EXPECT_EQ((*r)[0].description, "precondition of 'f': n != 3");
+}
+
+TEST(EsbmcProverSlowListing, AModelLimitAloneStays) {
+  if (!haveEsbmc()) GTEST_SKIP() << "no esbmc";
+  SlowListing s;
+  auto r = EsbmcProver(s.options()).prove(limitProgram("__CPROVER_assert(n <= 4, \"precondition of 'f': n <= 4\");"));
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  ASSERT_EQ(r->size(), 1u);
+  EXPECT_EQ((*r)[0].description, "std::vector may grow beyond 4 elements (raise --vector-growth)");
+}
