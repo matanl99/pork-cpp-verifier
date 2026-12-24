@@ -69,8 +69,10 @@ for a size_t parameter of a constructor of std::vector, std::deque,
 std::list, std::forward_list, std::basic_string, the unordered containers
 and std::valarray, or of their `resize`, `reserve`, `assign`, `append`,
 `insert`, `replace` and `rehash`) is known to fit when it is a constant
-within max_size(), an unsigned value of at most 32 bits, a default argument,
-or `size()` or `length()` of a std object; any other (`v.resize(n)` with an
+within max_size(), an unsigned value of at most 32 bits within it, a default
+argument, or `size()` or `length()` of a std object whose elements, at most
+2^56 bytes of them (eight to a byte for std::vector<bool>), stay within
+max_size() (not `std::vector<Huge>` from a string's size); any other (`v.resize(n)` with an
 int or a size_t n, `std::vector<int> v(n)`, `s.size() + 1`) makes the call
 an exit that n decides. Those functions are data: the members of the
 containers, views, std::optional, std::variant, std::expected, std::pair,

@@ -224,8 +224,10 @@ class ProgramThrows {
 // kSizeClasses, or a member of kSizeMembers, with an argument for a
 // parameter of type size_t that is not known to fit. Known to fit: a
 // constant within max_size(), an unsigned value of at most 32 bits widened
-// (`std::uint32_t n`), a default argument of the library, and size() or
-// length() of a std object (an existing size is bounded by memory). A
+// (`std::uint32_t n`) within it, a default argument of the library, and
+// size() or length() of a std object whose elements, at most 2^56 bytes of
+// them, are no more than max_size() (not `std::vector<Huge>` from a
+// string's size). A
 // signed number converted (`std::vector<int> v(n)` with int n, which may be
 // negative), a size_t from elsewhere and arithmetic are not.
 inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, llvm::ArrayRef<const clang::Expr*> args,
@@ -236,16 +238,36 @@ inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, l
   if (!constructor && (m.getIdentifier() == nullptr || !kSizeMembers.contains(std::string_view(m.getName()))))
     return false;
   if (constructor && cast<CXXConstructorDecl>(m).isCopyOrMoveConstructor()) return false;
-  // max_size() is at most PTRDIFF_MAX / sizeof(element); a quarter of it
-  // leaves room for a string's own bookkeeping. A bucket is a pointer.
-  std::uint64_t element = 0;
-  for (const NamedDecl* d : m.getParent()->lookup(&ctx.Idents.get("value_type")))
-    if (const auto* td = dyn_cast<TypedefNameDecl>(d); td != nullptr && !td->getUnderlyingType()->isDependentType() &&
-                                                       !td->getUnderlyingType()->isIncompleteType())
-      element = ctx.getTypeSizeInChars(td->getUnderlyingType()).getQuantity();
-  if (cls.starts_with("unordered_")) element = std::max<std::uint64_t>(element, ctx.getTypeSizeInChars(ctx.VoidPtrTy).getQuantity());
-  const std::uint64_t limit =
-      element == 0 ? 0 : (llvm::APInt::getSignedMaxValue(ctx.getTypeSize(ctx.getSizeType())).getZExtValue() / element) / 4;
+  // A lower bound of max_size(): PTRDIFF_MAX / sizeof(element) for
+  // std::vector, std::deque and std::valarray; a quarter of it for a string
+  // (its own bookkeeping); a node (two pointers more) for the lists and the
+  // unordered containers, whose buckets are pointers.
+  auto elementSize = [&](const CXXRecordDecl& rd) -> std::uint64_t {
+    for (const NamedDecl* d : rd.lookup(&ctx.Idents.get("value_type")))
+      if (const auto* td = dyn_cast<TypedefNameDecl>(d); td != nullptr && !td->getUnderlyingType()->isDependentType() &&
+                                                         !td->getUnderlyingType()->isIncompleteType())
+        return ctx.getTypeSizeInChars(td->getUnderlyingType()).getQuantity();
+    return 0;
+  };
+  const std::uint64_t pointer = ctx.getTypeSizeInChars(ctx.VoidPtrTy).getQuantity();
+  std::uint64_t element = elementSize(*m.getParent());
+  const bool node = cls == "list" || cls == "forward_list" || cls.starts_with("unordered_");
+  if (node && element != 0) element = (element + pointer - 1) / pointer * pointer + 2 * pointer;
+  const std::uint64_t ptrdiffMax = llvm::APInt::getSignedMaxValue(ctx.getTypeSize(ctx.getSizeType())).getZExtValue();
+  const std::uint64_t limit = element == 0 ? 0 : ptrdiffMax / element / (cls == "basic_string" ? 4 : 1);
+  // An existing object's size: its elements lie in memory, which a 64-bit
+  // address space holds at most 2^56 bytes of (2^57 with five-level paging,
+  // half of it the program's); a std::vector<bool> keeps eight to a byte.
+  auto sizeBound = [&](const CXXRecordDecl& rd) -> std::uint64_t {
+    std::uint64_t e = elementSize(rd);
+    if (e == 0) return ~std::uint64_t{0};
+    const std::uint64_t bytes = std::uint64_t{1} << 56;
+    if (rd.getIdentifier() != nullptr && rd.getName() == "vector")
+      for (const NamedDecl* d : rd.lookup(&ctx.Idents.get("value_type")))
+        if (const auto* td = dyn_cast<TypedefNameDecl>(d); td != nullptr && td->getUnderlyingType()->isBooleanType())
+          return bytes * 8;
+    return bytes / e;
+  };
   auto fits = [&](const Expr* a) {
     if (isa<CXXDefaultArgExpr>(a->IgnoreImplicit())) return true;
     if (Expr::EvalResult r; !a->isValueDependent() && a->EvaluateAsInt(r, ctx))
@@ -270,7 +292,7 @@ inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, l
       if (const CXXMethodDecl* sm = call->getMethodDecl(); sm != nullptr && sm->getIdentifier() != nullptr &&
                                                          (sm->getName() == "size" || sm->getName() == "length") &&
                                                          sm->getNumParams() == 0 && sm->getParent()->isInStdNamespace())
-        return true;
+        return sizeBound(*sm->getParent()) <= limit;
     return false;
   };
   const unsigned offset = constructor ? 0 : 1;

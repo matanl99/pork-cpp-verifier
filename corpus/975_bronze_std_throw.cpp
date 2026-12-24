@@ -8,6 +8,7 @@
 // std-trust: builtin
 #include <pork/annotations.hpp>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <bitset>
 #include <map>
@@ -295,6 +296,18 @@ void resize_known(int& out, int a, std::vector<int>& v, std::uint32_t n, const s
   PORK_DEPENDS(out, a);
   v.resize(10);
   v.reserve(n);
+  v.resize(s.size());
+  out = a;
+}
+
+// An existing size fits only where max_size() is at least what memory can
+// hold: a vector of huge elements has a small max_size().
+using Huge = std::array<char, (std::size_t{1} << 40)>;
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on out, which PORK_DEPENDS does not allow (+2 more)
+// expect-violation
+void huge_from_size(int& out, int a, std::vector<Huge>& v, const std::string& s) {
+  PORK_DEPENDS(out, a);
   v.resize(s.size());
   out = a;
 }

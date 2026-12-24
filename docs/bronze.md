@@ -187,7 +187,9 @@ size is followed unless the size is known to fit: `v.resize(n)`,
 `n` decides when `n` is a parameter (an `int` may be negative, a
 `std::size_t` may be past `max_size()`) or arithmetic (`s.size() + 1`),
 and are not when `n` is a constant, a `std::uint32_t` or narrower, or
-`w.size()` of an existing container.
+`w.size()` of an existing container, unless the elements are so large that
+`max_size()` is below what memory can hold (`std::vector<Huge>` resized to
+a string's size is an exit).
 
 ### When the flow is not computed
 
