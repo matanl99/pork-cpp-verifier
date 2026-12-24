@@ -172,3 +172,71 @@ int cast_to_int(double x) { return static_cast<int>(x); }
 // rules: STN-19
 // expect: not-stone: implicit conversion
 int generic_lambda(int x) { return [](auto n) -> short { return n; }(x); }
+
+// The condition of if constexpr chooses the branch: a conversion in it that
+// changes a value chooses another one.
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'int' to 'unsigned int'
+int folded_compare() {
+  if constexpr (-1 < 3u)
+    return 7;
+  else
+    return 9;
+}
+
+// rules: STN-19
+// expect: compare_with<-1>: not-stone: implicit conversion from 'int' to 'unsigned int'
+// expect: compare_with<2>: stone
+template <int N> int compare_with() {
+  if constexpr (N < 3u)
+    return 7;
+  else
+    return 9;
+}
+// rules: STN-19
+// expect: not-stone: calls non-stone 'compare_with<-1>'
+int negative_instance() { return compare_with<-1>(); }
+// rules: STN-19
+// expect: stone
+int positive_instance() { return compare_with<2>(); }
+
+// rules: STN-19
+// expect: stone
+int folded_explicit() {
+  if constexpr (static_cast<unsigned>(-1) > 3u)
+    return 7;
+  else
+    return 9;
+}
+
+// The conversion of the condition itself to bool is a condition's.
+// rules: STN-19
+// expect: stone
+int folded_int() {
+  if constexpr (3)
+    return 7;
+  else
+    return 9;
+}
+
+// A discarded branch is not run; the kept one is checked.
+// rules: STN-19
+// expect: stone
+int discarded_narrow(long x) {
+  if constexpr (false) {
+    int y = x;
+    return y;
+  } else {
+    return 9;
+  }
+}
+// rules: STN-19
+// expect: not-stone: implicit conversion from 'long' to 'int'
+int kept_narrow(long x) {
+  if constexpr (true) {
+    int y = x;
+    return y;
+  } else {
+    return 9;
+  }
+}

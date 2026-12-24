@@ -57,8 +57,15 @@ bool fitsConstant(ASTContext& ctx, const Expr& e, QualType to) {
   return value.getFloat().convertToInteger(result, llvm::APFloat::rmTowardZero, &exact) == llvm::APFloat::opOK && exact;
 }
 
+// The condition of an `if constexpr` comes wrapped in a ConstantExpr.
+bool isCond(const Expr* cond, const Stmt* child) {
+  if (cond == child) return true;
+  const auto* c = dyn_cast_or_null<ConstantExpr>(cond);
+  return c != nullptr && c->getSubExpr() == child;
+}
+
 bool condition(const Stmt* parent, const Stmt* child) {
-  if (const auto* s = dyn_cast_or_null<IfStmt>(parent)) return s->getCond() == child;
+  if (const auto* s = dyn_cast_or_null<IfStmt>(parent)) return isCond(s->getCond(), child);
   if (const auto* s = dyn_cast_or_null<WhileStmt>(parent)) return s->getCond() == child;
   if (const auto* s = dyn_cast_or_null<DoStmt>(parent)) return s->getCond() == child;
   if (const auto* s = dyn_cast_or_null<ForStmt>(parent)) return s->getCond() == child;
@@ -84,6 +91,11 @@ struct Check {
            "' may lose value at line " + std::to_string(line) + " (STN-19, --stone-strict)";
   }
 
+  Problem visitCondition(const Expr* cond, const Stmt* parent) {
+    if (const auto* c = dyn_cast_or_null<ConstantExpr>(cond)) cond = c->getSubExpr();
+    return visit(cond, parent);
+  }
+
   Problem visit(const Stmt* s, const Stmt* parent = nullptr) {
     if (!s || isa<UnaryExprOrTypeTraitExpr, CXXNoexceptExpr, RequiresExpr>(s)) return {};
     if (const auto* l = dyn_cast<LambdaExpr>(s)) {
@@ -102,6 +114,10 @@ struct Check {
       if (auto kept = i->getNondiscardedCase(ctx)) {
         if (auto r = visit(i->getInit())) return r;
         if (auto r = visit(i->getConditionVariableDeclStmt())) return r;
+        // The condition chooses the branch: a conversion in it that loses
+        // a value chooses another one (`-1 < 3u`). Only its own conversion
+        // to bool is a condition's.
+        if (auto r = visitCondition(i->getCond(), i)) return r;
         return visit(*kept);
       }
     }
