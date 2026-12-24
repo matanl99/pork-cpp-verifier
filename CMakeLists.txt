@@ -95,10 +95,17 @@ add_custom_command(OUTPUT ${throw_tables}
           ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std-throws.txt ${throw_tables}
   DEPENDS tools/throw_tables.py summaries/std-throws.txt
   VERBATIM)
+
+# summaries/attributes.txt is built into the binary (STN-251, known attributes and pragmas).
+configure_file(summaries/attributes.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/attributes.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/attributes.txt PORK_KNOWN_ATTRIBUTES)
+configure_file(adapters/clang/KnownAttributes.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp @ONLY)
 add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
   adapters/clang/ContractFiles.cpp
+  adapters/clang/Attributes.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp
   adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp

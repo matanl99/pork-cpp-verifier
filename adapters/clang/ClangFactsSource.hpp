@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 
+#include "Attributes.hpp"
 #include "AnalysisBlock.hpp"
 #include "CTranslate.hpp"
 #include "LoanCheck.hpp"
@@ -61,6 +62,10 @@ struct UnitNotes {
   bool multipleUnits = false;
   std::set<std::string> noReturnPromises;
   std::set<std::string> asmLabels;
+  // STN-251: the unit's pragmas that are not on the list, and the functions
+  // (usr) they reject, whichever unit comes first.
+  std::vector<UnknownPragma> pragmas;
+  std::map<std::string, std::string> pragmaRejects;
   std::set<std::string> reservedDefinitions;
   std::map<std::string, std::string> receiptProblems;
   std::set<std::string> normalExits;

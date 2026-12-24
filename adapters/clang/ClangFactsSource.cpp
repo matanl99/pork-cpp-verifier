@@ -1684,6 +1684,17 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.declHashes = dep.declHashes();
     }
     if (!f.trusted && !f.local) f.local = alignmentProblem(*fd);
+    // STN-251 after the other rules, so that a rule of its own gives its
+    // reason; the pragma is noted for the other units either way.
+    std::optional<std::string> unknownPragmaReason;
+    if (!f.trusted) unknownPragmaReason = unknownPragma(*fd, notes_.pragmas);
+    if (unknownPragmaReason) notes_.pragmaRejects[usr] = *unknownPragmaReason;
+    auto unknownToStone = [&] {
+      if (f.trusted || f.local) return;
+      f.local = unknownAttribute(*fd);
+      if (!f.local) f.local = unknownPragmaReason;
+      if (f.local && loans_.allReasons) f.reasons.push_back(*f.local);
+    };
     // Keep only stable identifiers past the lifetime of this AST.
     if (((notes_.multipleUnits && fd->isExternallyVisible()) || !f.overrides.empty()) &&
         !f.trusted && !f.local &&
@@ -1705,6 +1716,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
           const auto name = target->getQualifiedNameAsString();
           f.callees.emplace(usrOf(*target), Callee{name, name});
         }
+        unknownToStone();
         f.flow.emplace().unsupported = "closed ownership region";
         if (translate_) f.c = std::unexpected(std::string(kModelLimit) + "closed ownership region");
         facts_.emplace(usr, std::move(f));
@@ -1733,6 +1745,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
                               &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr,
                               selfUse, &f, owners);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
+      unknownToStone();
     } else if (!f.trusted && loans_.allReasons) {
       // The preprocessor rejected it: the rules run only for the list, with
       // their own maps, so that no fact the verdicts use changes.
@@ -2083,6 +2096,7 @@ class Consumer : public SemaConsumer {
       if (ctx.getDiagnostics().hasErrorOccurred()) return;
     }
     checkWholeDefinitions(ctx, names_.analysisBlocks);
+    placeIgnoredAttributes(ctx, names_.pragmas);
     ArrayOwnerCache arrays(ctx);
     Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
@@ -2276,6 +2290,10 @@ class Action : public ASTFrontendAction {
           names_.cppFlags.insert(names_.cppFlags.end(), {"-D", macro});
     }
     ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_, names_));
+    ci.getPreprocessor().addPPCallbacks(
+        std::make_unique<PragmaWatch>(ci.getSourceManager(), ci.getPreprocessor(), ci.getLangOpts().OpenMP != 0,
+                                      names_.pragmas));
+    watchIgnoredAttributes(ci, names_.pragmas);
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
     return true;
   }
@@ -2561,6 +2579,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     names.analysisFailures.insert(n.analysisFailures.begin(), n.analysisFailures.end());
     names.reservedDefinitions.insert(n.reservedDefinitions.begin(), n.reservedDefinitions.end());
     names.asmLabels.insert(n.asmLabels.begin(), n.asmLabels.end());
+    // STN-251: a pragma in one unit holds for the function, whichever unit
+    // comes first.
+    for (const auto& [key, reason] : n.pragmaRejects)
+      if (auto it = facts.find(key); it != facts.end() && !it->second.trusted && !it->second.local)
+        it->second.local = reason;
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
     names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
     names.system.insert(n.system.begin(), n.system.end());

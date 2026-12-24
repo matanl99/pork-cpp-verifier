@@ -6165,6 +6165,53 @@ through a std::shared_ptr; it is not a value type and has neither property
 here. No trust entry promises either property yet: a queue port (STN-207)
 keeps its own promise, which covers calls from one thread.
 
+STN-251  Attributes and pragmas that Stone does not know  [rejects]
+What Stone does not know it rejects. A function shall not be Stone when an
+attribute written in the project's sources that is not on the list in
+summaries/attributes.txt stands on the function (any declaration of it),
+a parameter, a variable it declares or uses, a statement or lambda in it,
+or a type it uses (the type, its fields, its bases, an alias or enum on
+the way, a template argument), or on its class. The list names the
+attributes that do not change what the build computes (`nodiscard`,
+`maybe_unused`, `likely`, `fallthrough`, `deprecated`, `gnu::cold`,
+`gnu::noinline`, `override`, `final`, `constinit`, the attributes of
+clang's thread safety analysis ...) and those that a
+rule of their own checks (`noreturn`, STN-113; the promises of STN-184;
+`alignas`, `gnu::aligned`, `gnu::packed`, STN-245 and STN-246;
+`gsl::Owner`, `gsl::Pointer`, `clang::annotate`, `no_unique_address`;
+`assume`, STN-221; `gnu::cleanup`, which a local variable may not have).
+A statement attribute that is not known is rejected by STN-13 already
+(`unsupported statement: AttributedStmt`). A rule with its own reason
+gives it first; STN-251 comes after the other rules. The reason names the attribute by its normalized
+name (`gnu::flatten` also for `__attribute__((flatten))`) and what it
+stands on: `attribute 'clang::trivial_abi' on the type 'Handle' is not one
+Stone knows (STN-251)`.
+An attribute that the compiler ignores, because it does not know it or it
+stands on the wrong kind of declaration, counts too, since another
+compiler may act on it (`noipa`): it rejects the function whose
+declaration or body holds it, and otherwise every function after it in the
+unit (`an attribute at f.cpp:7 that the compiler ignores (STN-251)`).
+A pragma in the project's sources that is not on the list rejects every
+function whose definition ends after it in the unit, and every instance of
+a template in the unit. The list names the pragmas that only steer the
+preprocessor or the diagnostics (`once`, `clang diagnostic`, `GCC
+diagnostic`, `message`, `push_macro` ...) and `pack`, whose layout STN-245
+checks, the floating-point modes (`clang fp`, `STDC FP_CONTRACT`,
+`STDC FENV_ACCESS`, `float_control` ...), which keep the function out of
+Silver (STN-47), and `redefine_extname`, whose asm label a rule of its
+own rejects. A diagnostic pragma that silences the warning for an ignored
+attribute (`clang diagnostic ignored "-Wunknown-attributes"`, also
+`-Wignored-attributes`, `-Wattributes` or `-Weverything`) is not known:
+it would hide such an attribute. An OpenMP pragma counts only with -fopenmp: without it the
+compiler ignores it. The name is the pragma's first word, or its first two
+when the first is a namespace (`#pragma GCC optimize at f.cpp:3 is not one
+Stone knows (STN-251)`); `_Pragma("...")`, also one a macro builds
+(`_Pragma(#x)`), and `__pragma(...)` count as the directive. A function rejected so in one unit is rejected whichever
+unit comes first, as an inline function from a header that one unit
+includes after the pragma. Implicit attributes, and attributes and pragmas
+in system headers, do not count. A known attribute or pragma is one line
+in the list and one corpus case.
+
 STN-252  Pointers to arrays whose length is in the type  [allows]
 A pointer to an array whose length is a constant in its type and whose
 elements are value types (`const int (*a)[8]`, `int (*a)[4]`), C's form of

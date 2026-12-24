@@ -1,0 +1,369 @@
+// STN-251: an attribute or pragma that Stone does not know rejects the
+// function. The list of known ones is data (summaries/attributes.txt); what
+// is not on it may change what the compiler does with the code, and Stone
+// does not check it.
+#include "Attributes.hpp"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/AST/Stmt.h>
+#include <clang/Basic/DiagnosticIDs.h>
+#include <clang/Basic/SourceManager.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Lex/Lexer.h>
+#include <llvm/ADT/SmallPtrSet.h>
+
+#include <algorithm>
+#include <cctype>
+#include <set>
+
+using namespace clang;
+
+namespace pork {
+
+std::string_view builtinAttributesText();  // generated from summaries/attributes.txt
+
+namespace {
+
+struct Known {
+  std::set<std::string, std::less<>> attributes;
+  std::set<std::string, std::less<>> pragmas;
+};
+
+const Known& known() {
+  static const Known k = [] {
+    Known out;
+    std::string_view text = builtinAttributesText();
+    while (!text.empty()) {
+      auto end = text.find('\n');
+      std::string_view line = text.substr(0, end);
+      text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+      while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.remove_suffix(1);
+      if (line.empty() || line.front() == '#') continue;
+      if (line.starts_with("attribute ")) out.attributes.emplace(line.substr(10));
+      else if (line.starts_with("pragma ")) out.pragmas.emplace(line.substr(7));
+    }
+    return out;
+  }();
+  return k;
+}
+
+// The name the list and the reason use: the normalized name with its scope
+// (`gnu::cold` for `__attribute__((cold))`), a keyword by its spelling.
+std::string attributeName(const Attr& a) {
+  if (a.isKeywordAttribute() || a.getAttrName() == nullptr) {
+    if (isa<AsmLabelAttr>(a)) return "asm";
+    return a.getSpelling();
+  }
+  std::string name = a.getNormalizedFullName();
+  // `__attribute__((cold))` is `gnu::cold`, as with the scope written.
+  if (a.isGNUAttribute() && name.find("::") == std::string::npos) name = "gnu::" + name;
+  return name;
+}
+
+struct Walk {
+  ASTContext& ctx;
+  const SourceManager& sm = ctx.getSourceManager();
+  llvm::SmallPtrSet<const void*, 32> seen;
+  std::optional<std::string> found;
+
+  bool system(SourceLocation at) const { return at.isValid() && sm.isInSystemHeader(sm.getExpansionLoc(at)); }
+
+  void attrs(const Decl& d, const char* what) {
+    if (found || system(d.getLocation())) return;
+    for (const Attr* a : d.attrs()) {
+      if (a->isImplicit() || a->isInherited() || system(a->getLocation())) continue;
+      std::string name = attributeName(*a);
+      if (knownAttribute(name)) continue;
+      std::string on = what;
+      if (const auto* nd = dyn_cast<NamedDecl>(&d); nd != nullptr && !nd->getName().empty())
+        on += " '" + nd->getNameAsString() + "'";
+      found = "attribute '" + name + "' on " + on + " is not one Stone knows (STN-251)";
+      return;
+    }
+  }
+
+  void attr(const Attr& a, const char* what) {
+    if (found || a.isImplicit() || system(a.getLocation())) return;
+    std::string name = attributeName(a);
+    if (!knownAttribute(name))
+      found = "attribute '" + name + "' on " + what + " is not one Stone knows (STN-251)";
+  }
+
+  void record(const RecordDecl& rd) {
+    const RecordDecl* def = rd.getDefinition();
+    if (def == nullptr || found || system(def->getLocation()) || !seen.insert(def).second) return;
+    attrs(*def, "the type");
+    for (const FieldDecl* f : def->fields()) {
+      attrs(*f, "the field");
+      type(f->getType());
+    }
+    if (const auto* cxx = dyn_cast<CXXRecordDecl>(def))
+      for (const CXXBaseSpecifier& b : cxx->bases()) type(b.getType());
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(def))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type) type(a.getAsType());
+  }
+
+  void type(QualType t) {
+    if (found || t.isNull() || !seen.insert(t.getAsOpaquePtr()).second) return;
+    const Type* ty = t.getTypePtr();
+    if (const auto* at = dyn_cast<AttributedType>(ty)) {
+      if (const Attr* a = at->getAttr()) attr(*a, "a type");
+    }
+    if (const auto* td = dyn_cast<TypedefType>(ty)) {
+      const TypedefNameDecl* d = td->getDecl();
+      attrs(*d, "the alias");
+      if (!system(d->getLocation())) type(d->getUnderlyingType());
+    }
+    if (const auto* ts = dyn_cast<TemplateSpecializationType>(ty))
+      for (const TemplateArgument& a : ts->template_arguments())
+        if (a.getKind() == TemplateArgument::Type) type(a.getAsType());
+    QualType next = t.getSingleStepDesugaredType(ctx);
+    if (next != t) return type(next);
+    if (ty->isPointerType() || ty->isReferenceType() || ty->isMemberPointerType()) type(ty->getPointeeType());
+    if (const auto* a = ctx.getAsArrayType(t)) type(a->getElementType());
+    if (const auto* fn = ty->getAs<FunctionProtoType>()) {
+      type(fn->getReturnType());
+      for (QualType p : fn->param_types()) type(p);
+    }
+    if (const auto* tag = ty->getAsTagDecl()) {
+      if (const auto* rd = dyn_cast<RecordDecl>(tag)) record(*rd);
+      else if (const auto* ed = dyn_cast<EnumDecl>(tag); ed != nullptr && seen.insert(ed).second)
+        attrs(*ed, "the enum");
+    }
+  }
+
+  void var(const VarDecl& v, const char* what) {
+    if (!seen.insert(&v).second) return;
+    attrs(v, what);
+    type(v.getType());
+  }
+
+  void body(const Stmt* s) {
+    if (s == nullptr || found) return;
+    if (const auto* as = dyn_cast<AttributedStmt>(s))
+      for (const Attr* a : as->getAttrs()) attr(*a, "a statement");
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls()) {
+        if (const auto* v = dyn_cast<VarDecl>(d)) var(*v, "the variable");
+        else if (const auto* td = dyn_cast<TypedefNameDecl>(d)) {
+          attrs(*td, "the alias");
+          type(td->getUnderlyingType());
+        }
+        else if (const auto* rd = dyn_cast<RecordDecl>(d)) record(*rd);
+      }
+    if (const auto* e = dyn_cast<Expr>(s)) type(e->getType());
+    if (const auto* c = dyn_cast<ExplicitCastExpr>(s)) type(c->getTypeAsWritten());
+    if (const auto* d = dyn_cast<DeclRefExpr>(s))
+      if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !v->isLocalVarDeclOrParm())
+        var(*v, "the variable");
+    if (const auto* l = dyn_cast<LambdaExpr>(s)) {
+      if (const CXXMethodDecl* call = l->getCallOperator()) {
+        attrs(*call, "the lambda");
+        for (const ParmVarDecl* p : call->parameters()) var(*p, "the parameter");
+      }
+      body(l->getBody());
+      return;
+    }
+    for (const Stmt* child : s->children()) body(child);
+  }
+};
+
+}  // namespace
+
+bool knownAttribute(std::string_view name) { return known().attributes.contains(name); }
+bool knownPragma(std::string_view name) { return known().pragmas.contains(name); }
+
+std::optional<std::string> unknownAttribute(const FunctionDecl& fd) {
+  Walk w{fd.getASTContext()};
+  for (const FunctionDecl* r : fd.redecls()) {
+    w.attrs(*r, "the function");
+    w.type(r->getReturnType());
+    for (const ParmVarDecl* p : r->parameters()) w.var(*p, "the parameter");
+  }
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) w.record(*md->getParent());
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+    for (const CXXCtorInitializer* init : ctor->inits()) w.body(init->getInit());
+  w.body(fd.getBody());
+  return w.found;
+}
+
+std::optional<std::string> unknownPragma(const FunctionDecl& fd, const std::vector<UnknownPragma>& pragmas) {
+  const SourceManager& sm = fd.getASTContext().getSourceManager();
+  const FunctionDecl* def = nullptr;
+  if (!fd.hasBody(def) || def == nullptr) return std::nullopt;
+  // An instance of a template takes the pattern's place in the unit, and is
+  // made at the end of it: compare with the pattern, and also reject when the
+  // pragma comes before the point of instantiation.
+  SourceLocation end = sm.getExpansionLoc(def->getEndLoc());
+  const FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
+  for (const UnknownPragma& p : pragmas) {
+    if (p.owner != nullptr) {
+      if (p.owner->getCanonicalDecl() == fd.getCanonicalDecl() ||
+          (pattern != nullptr && p.owner->getCanonicalDecl() == pattern->getCanonicalDecl()))
+        return "an attribute at " + p.where + " that the compiler ignores (STN-251)";
+      continue;
+    }
+    bool before = sm.isBeforeInTranslationUnit(p.at, end);
+    if (!before && fd.isTemplateInstantiation()) before = true;
+    if (!before) continue;
+    if (p.name.empty()) return "an attribute at " + p.where + " that the compiler ignores (STN-251)";
+    return "#pragma " + p.name + " at " + p.where + " is not one Stone knows (STN-251)";
+  }
+  return std::nullopt;
+}
+
+void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored) {
+  if (std::ranges::none_of(ignored, [](const UnknownPragma& p) { return p.name.empty(); })) return;
+  struct Finder : DynamicRecursiveASTVisitor {
+    const SourceManager& sm;
+    std::vector<UnknownPragma>& ignored;
+    Finder(const SourceManager& s, std::vector<UnknownPragma>& i) : sm(s), ignored(i) {}
+    bool VisitFunctionDecl(FunctionDecl* fd) override {
+      SourceRange r(sm.getExpansionLoc(fd->getBeginLoc()), sm.getExpansionLoc(fd->getEndLoc()));
+      if (r.isInvalid()) return true;
+      for (UnknownPragma& p : ignored)
+        // The innermost: a lambda's operator() lies inside its function, and
+        // is visited after it.
+        if (p.name.empty() && !sm.isBeforeInTranslationUnit(p.at, r.getBegin()) &&
+            !sm.isBeforeInTranslationUnit(r.getEnd(), p.at) &&
+            (p.owner == nullptr || !isa<CXXMethodDecl>(fd) || !cast<CXXMethodDecl>(fd)->getParent()->isLambda()))
+          p.owner = fd;
+      return true;
+    }
+  } finder(ctx.getSourceManager(), ignored);
+  finder.TraverseDecl(ctx.getTranslationUnitDecl());
+}
+
+std::string pragmaName(std::string_view text) {
+  auto word = [&]() {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    std::size_t n = 0;
+    while (n < text.size() && (std::isalnum(static_cast<unsigned char>(text[n])) || text[n] == '_')) ++n;
+    std::string w(text.substr(0, n));
+    text.remove_prefix(n);
+    return w;
+  };
+  std::string first = word();
+  if (first == "clang" || first == "GCC" || first == "STDC" || first == "omp" || first == "acc") {
+    std::string second = word();
+    if (!second.empty()) return first + " " + second;
+  }
+  return first;
+}
+
+void PragmaWatch::PragmaDirective(SourceLocation loc, PragmaIntroducerKind introducer) {
+  SourceLocation at = sm_.getExpansionLoc(loc);
+  if (at.isInvalid() || sm_.isInSystemHeader(at)) return;
+  std::string_view text;
+  // The lexer the preprocessor reads the pragma from stands at its text:
+  // after `pragma` in the file, at the start of the destringified
+  // `_Pragma("...")`, also one that a macro builds (`_Pragma(#x)`).
+  // Every PreprocessorLexer is a Lexer; `__pragma` is read from tokens.
+  if (const auto* lexer = static_cast<const Lexer*>(pp_.getCurrentLexer());
+      lexer != nullptr && introducer != PIK___pragma) {
+    const char* from = lexer->getBufferLocation();
+    llvm::StringRef buffer = lexer->getBuffer();
+    if (from >= buffer.begin() && from <= buffer.end()) text = std::string_view(from, buffer.end() - from);
+  }
+  if (text.empty()) {
+    // `__pragma(x)` comes as tokens: read the source after the keyword.
+    SourceLocation spelling = sm_.getSpellingLoc(loc);
+    bool invalid = false;
+    const char* data = sm_.getCharacterData(spelling, &invalid);
+    llvm::StringRef buffer = sm_.getBufferData(sm_.getFileID(spelling), &invalid);
+    if (invalid || data == nullptr) return;
+    text = std::string_view(data, buffer.end() - data);
+    std::string_view keyword = introducer == PIK___pragma ? "__pragma" : introducer == PIK__Pragma ? "_Pragma" : "pragma";
+    auto key = text.find(keyword);
+    if (key == std::string_view::npos) return;
+    text.remove_prefix(key + keyword.size());
+    while (!text.empty() && (text.front() == ' ' || text.front() == '(' || text.front() == '"')) text.remove_prefix(1);
+  }
+  text = text.substr(0, std::min(text.find('\n'), std::size_t(200)));
+  std::string name = pragmaName(text);
+  // Without -fopenmp the compiler ignores an OpenMP pragma.
+  if ((name == "omp" || name.starts_with("omp ")) && !openmp_) return;
+  // A diagnostic pragma that silences the warnings for ignored attributes
+  // would hide them from watchIgnoredAttributes.
+  bool hides = false;
+  if (name == "clang diagnostic" || name == "GCC diagnostic") {
+    std::string_view rest = text;
+    std::string kind = pragmaName(rest.substr(rest.find("diagnostic") + 10));
+    hides = kind == "ignored" &&
+            (rest.find("attributes") != std::string_view::npos || rest.find("everything") != std::string_view::npos);
+  }
+  if (knownPragma(name) && !hides) return;
+  if (hides) name += " ignored";
+  PresumedLoc p = sm_.getPresumedLoc(at);
+  std::string where = p.isValid() ? std::string(p.getFilename()) + ":" + std::to_string(p.getLine()) : std::string();
+  out_.push_back({at, name.empty() ? "(empty)" : name, where});
+}
+
+namespace {
+
+// Records each attribute that the compiler ignores, and passes on what the
+// unit would have shown without it.
+class IgnoredAttributes : public DiagnosticConsumer {
+ public:
+  IgnoredAttributes(DiagnosticConsumer* next, std::unique_ptr<DiagnosticConsumer> owned, std::set<unsigned> watched,
+                    std::set<unsigned> silent, std::vector<UnknownPragma>& out)
+      : next_(next), owned_(std::move(owned)), watched_(std::move(watched)), silent_(std::move(silent)), out_(out) {}
+  void BeginSourceFile(const LangOptions& lo, const Preprocessor* pp) override { next_->BeginSourceFile(lo, pp); }
+  void EndSourceFile() override { next_->EndSourceFile(); }
+  bool IncludeInDiagnosticCounts() const override { return next_->IncludeInDiagnosticCounts(); }
+  void HandleDiagnostic(DiagnosticsEngine::Level level, const Diagnostic& info) override {
+    const unsigned id = info.getID();
+    if (watched_.contains(id) && info.hasSourceManager() && info.getLocation().isValid()) {
+      const SourceManager& sm = info.getSourceManager();
+      SourceLocation at = sm.getExpansionLoc(info.getLocation());
+      if (!sm.isInSystemHeader(at)) {
+        PresumedLoc p = sm.getPresumedLoc(at);
+        std::string where = p.isValid() ? std::string(p.getFilename()) + ":" + std::to_string(p.getLine()) : "";
+        out_.push_back({at, "", where});
+      }
+    }
+    // Only the remark made here: a pragma (the annotation header's) may
+    // have raised the warning to an error at this place.
+    if (level == DiagnosticsEngine::Remark && silent_.contains(id)) return;
+    DiagnosticConsumer::HandleDiagnostic(level, info);
+    next_->HandleDiagnostic(level, info);
+  }
+
+ private:
+  DiagnosticConsumer* next_;
+  std::unique_ptr<DiagnosticConsumer> owned_;
+  std::set<unsigned> watched_;
+  std::set<unsigned> silent_;
+  std::vector<UnknownPragma>& out_;
+};
+
+}  // namespace
+
+void watchIgnoredAttributes(CompilerInstance& ci, std::vector<UnknownPragma>& out) {
+  DiagnosticsEngine& diags = ci.getDiagnostics();
+  std::set<unsigned> watched, silent;
+  for (const char* group : {"unknown-attributes", "ignored-attributes"}) {
+    llvm::SmallVector<diag::kind, 64> ids;
+    if (diags.getDiagnosticIDs()->getDiagnosticsInGroup(diag::Flavor::WarningOrError, group, ids)) continue;
+    for (diag::kind id : ids) {
+      watched.insert(id);
+      // A warning the unit does not show is made a remark, which -Werror
+      // leaves alone, and is not passed on.
+      if (diags.getDiagnosticLevel(id, SourceLocation()) == DiagnosticsEngine::Ignored) {
+        diags.setSeverity(id, diag::Severity::Remark, SourceLocation());
+        silent.insert(id);
+      }
+    }
+  }
+  DiagnosticConsumer* next = diags.getClient();
+  std::unique_ptr<DiagnosticConsumer> owned = diags.ownsClient() ? diags.takeClient() : nullptr;
+  diags.setClient(new IgnoredAttributes(next, std::move(owned), std::move(watched), std::move(silent), out),
+                  /*ShouldOwnClient=*/true);
+}
+
+}  // namespace pork

@@ -139,7 +139,9 @@ above.
   with other flags, macros or `NDEBUG` settings, or code changed after the
   analysis, is not covered. Code that the compiler chooses (`#if` on
   `__clang__`, `__GNUC__`, `_MSC_VER` and the like) is not Stone, since
-  another compiler may see other code (STN-131).
+  another compiler may see other code (STN-131). An attribute or pragma
+  that Pork does not know (`summaries/attributes.txt`) makes the function
+  not Stone, also one the compiler ignores (STN-251).
 - **Trusted code.** Trusted functions and types (trust file,
   `pork::trusted`, the standard library) are assumed correct and are
   reported as assumptions. Silver also assumes that their C contracts are

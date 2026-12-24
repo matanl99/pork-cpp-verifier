@@ -1,0 +1,167 @@
+# Attributes and pragmas that Stone knows (STN-251).
+#
+# An attribute or pragma written in the project's sources that is not on
+# this list makes a function not Stone. Each line is a kind and a name:
+#
+#   attribute <name>   the attribute's normalized name, as the reason prints
+#                      it (`gnu::cold`, `nodiscard`, `clang::annotate`); a
+#                      keyword (`alignas`, `override`) by its spelling
+#   pragma <name>      the pragma's first word, or its first two words when
+#                      the first is a namespace (`clang diagnostic`)
+#
+# An addition is one line here and one corpus case. Comments say why the
+# entry does not change what the build does with the code, or which rule
+# checks it.
+
+# No effect on what the code computes: warnings, inlining, placement in the
+# binary.
+attribute nodiscard
+attribute gnu::warn_unused_result
+attribute clang::warn_unused_result
+attribute maybe_unused
+attribute gnu::unused
+attribute likely
+attribute unlikely
+attribute fallthrough
+attribute clang::fallthrough
+attribute deprecated
+attribute gnu::deprecated
+attribute gnu::noinline
+attribute clang::noinline
+attribute gnu::always_inline
+attribute clang::always_inline
+attribute gnu::cold
+attribute gnu::hot
+attribute gnu::visibility
+attribute gnu::format
+attribute override
+attribute final
+attribute constinit
+# Only for warnings (measured: mosh).
+attribute gnu::warn_unused
+# Clang's thread safety analysis (-Wthread-safety), no effect on the code
+# (measured: leveldb).
+attribute gnu::lockable
+attribute clang::lockable
+attribute gnu::capability
+attribute clang::capability
+attribute gnu::shared_capability
+attribute clang::shared_capability
+attribute gnu::scoped_lockable
+attribute clang::scoped_lockable
+attribute gnu::guarded_by
+attribute clang::guarded_by
+attribute gnu::pt_guarded_by
+attribute clang::pt_guarded_by
+attribute gnu::guarded_var
+attribute clang::guarded_var
+attribute gnu::pt_guarded_var
+attribute clang::pt_guarded_var
+attribute gnu::acquired_before
+attribute clang::acquired_before
+attribute gnu::acquired_after
+attribute clang::acquired_after
+attribute gnu::requires_capability
+attribute clang::requires_capability
+attribute gnu::requires_shared_capability
+attribute clang::requires_shared_capability
+attribute gnu::exclusive_locks_required
+attribute clang::exclusive_locks_required
+attribute gnu::shared_locks_required
+attribute clang::shared_locks_required
+attribute gnu::acquire_capability
+attribute clang::acquire_capability
+attribute gnu::acquire_shared_capability
+attribute clang::acquire_shared_capability
+attribute gnu::release_capability
+attribute clang::release_capability
+attribute gnu::release_shared_capability
+attribute clang::release_shared_capability
+attribute gnu::release_generic_capability
+attribute clang::release_generic_capability
+attribute gnu::try_acquire_capability
+attribute clang::try_acquire_capability
+attribute gnu::try_acquire_shared_capability
+attribute clang::try_acquire_shared_capability
+attribute gnu::exclusive_lock_function
+attribute clang::exclusive_lock_function
+attribute gnu::shared_lock_function
+attribute clang::shared_lock_function
+attribute gnu::unlock_function
+attribute clang::unlock_function
+attribute gnu::exclusive_trylock_function
+attribute clang::exclusive_trylock_function
+attribute gnu::shared_trylock_function
+attribute clang::shared_trylock_function
+attribute gnu::locks_excluded
+attribute clang::locks_excluded
+attribute gnu::lock_returned
+attribute clang::lock_returned
+attribute gnu::assert_capability
+attribute clang::assert_capability
+attribute gnu::assert_shared_capability
+attribute clang::assert_shared_capability
+attribute gnu::assert_exclusive_lock
+attribute clang::assert_exclusive_lock
+attribute gnu::assert_shared_lock
+attribute clang::assert_shared_lock
+attribute gnu::no_thread_safety_analysis
+attribute clang::no_thread_safety_analysis
+
+# Checked by a rule of their own.
+attribute noreturn
+attribute gnu::noreturn
+attribute _Noreturn
+attribute gsl::Owner
+attribute gsl::Pointer
+attribute clang::annotate
+attribute no_unique_address
+attribute msvc::no_unique_address
+attribute alignas
+attribute gnu::aligned
+attribute gnu::align_value
+attribute gnu::packed
+attribute asm
+# STN-221: an assumption shall be a pure condition.
+attribute assume
+attribute clang::assume
+# A local variable with a cleanup function is rejected.
+attribute gnu::cleanup
+# STN-184 rejects these with its own reason.
+attribute gnu::const
+attribute gnu::pure
+attribute gnu::nonnull
+attribute gnu::returns_nonnull
+attribute gnu::assume_aligned
+attribute gnu::alloc_align
+attribute gnu::alloc_size
+attribute gnu::malloc
+
+# Pragmas that only steer the preprocessor or the diagnostics.
+pragma once
+pragma clang diagnostic
+pragma GCC diagnostic
+pragma message
+pragma GCC warning
+pragma GCC error
+pragma mark
+pragma region
+pragma endregion
+pragma push_macro
+pragma pop_macro
+pragma GCC poison
+# STN-245 checks the layout that `pack` gives.
+pragma pack
+# Floating-point modes: STN-47 keeps a function whose code they change out
+# of Silver (a local floating-point pragma); they do not touch what Stone
+# checks.
+pragma clang fp
+pragma STDC FP_CONTRACT
+pragma STDC FENV_ACCESS
+pragma STDC FENV_ROUND
+pragma STDC CX_LIMITED_RANGE
+pragma float_control
+pragma fp_contract
+pragma fenv_access
+# Gives a function an asm label, which a rule of its own rejects.
+pragma redefine_extname
