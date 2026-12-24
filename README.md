@@ -471,8 +471,9 @@ If a Silver safety proof hits a time or conflict limit, try the optional search 
 A line such as `with PORK_PROVED_FOR(x <= 16384) the Silver proof holds`
 means Pork checked that condition separately.
 After a successful first probe Pork tries larger ranges within the search budget.
-A suggestion leaves the original
-verdict in place. If the search finds an error, Pork reports the error.
+Pork explains skipped searches and lists the conditions tried when the
+search is inconclusive. A suggestion leaves the original verdict in place.
+If the search finds an error, Pork reports the error.
 Review the range, add the annotation if useful and rerun. The search
 costs extra solver calls and may yield a different suggestion on another
 machine. See [search limits](docs/reference.md#finding-a-proof-bound).

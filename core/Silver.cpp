@@ -1693,31 +1693,49 @@ std::vector<ContractProbe> silver(
   // or with assumptions from another function's contract.
   unsigned budget = 24;
   for (const Job& job : work) {
-    if (!budget) break;
     const auto& root = *job.parts.front();
     const auto& result = results[job.proof];
     auto& v = *job.verdict;
-    if (root.boundCandidates.empty() || !root.proofDomain.empty() || result ||
-        (!result.error().timedOut && !result.error().gaveUpAt) || result.error().outOfMemoryAt || result.error().notRun ||
-        (!run.empty() && !run[job.proof]) || !v.limitHit || v.kind != Verdict::Kind::stone ||
-        !v.findings.empty() || boundOf(job) || !job.relies.empty() || !job.implementations.empty() ||
-        !job.lsp.empty() || job.orderProof)
+    if ((root.boundCandidates.empty() && root.boundSkip.empty()) || !v.limitHit ||
+        v.kind != Verdict::Kind::stone || !v.findings.empty())
       continue;
-    if (job.selfTest && !hasWitness(results[*job.selfTest])) continue;
-    if (job.reachTest) {
-      const auto& reach = results[*job.reachTest];
-      auto reached = [&](const CFunction& c) { return reachedIn(reach, c).size() == c.reach.size(); };
-      if (!reach || !reached(root) ||
-          !std::ranges::all_of(job.inlined, [&](const auto& in) { return reached(*in.first); }))
-        continue;
-    }
     const auto& program = programs[job.proof];
     const auto& witness = root.boundWitness.empty() ? root.satisfiable : root.boundWitness;
-    if (witness.empty() || root.entry.empty() || !program.ends_with(root.entry)) continue;
+    auto skipReason = [&]() -> std::string {
+      if (!root.proofDomain.empty()) return "explicit proof range";
+      if (!root.boundSkip.empty()) return root.boundSkip;
+      if (job.selfTest && !hasWitness(results[*job.selfTest])) return "preconditions unconfirmed";
+      if (result || (!run.empty() && !run[job.proof]) || result.error().notRun)
+        return "no safety proof timeout or conflict limit";
+      if (result.error().outOfMemoryAt) return "memory limit";
+      if (!result.error().timedOut && !result.error().gaveUpAt) return "solver failure";
+      if (boundOf(job)) return "size-bounded model";
+      if (!job.relies.empty()) return "relies on call contracts";
+      if (!job.implementations.empty() || !job.lsp.empty() || job.orderProof)
+        return "additional proof obligations";
+      if (job.reachTest) {
+        const auto& reach = results[*job.reachTest];
+        auto reached = [&](const CFunction& c) { return reachedIn(reach, c).size() == c.reach.size(); };
+        if (!reach || !reached(root) ||
+            !std::ranges::all_of(job.inlined, [&](const auto& in) { return reached(*in.first); }))
+          return "reachability unconfirmed";
+      }
+      if (witness.empty() || root.entry.empty() || !program.ends_with(root.entry))
+        return "no matching witness program";
+      if (!budget) return "run budget exhausted";
+      return {};
+    };
+    if (auto why = skipReason(); !why.empty()) {
+      v.reason += " (bound search skipped: " + why + ")";
+      continue;
+    }
     const auto sat = program.substr(0, program.size() - root.entry.size()) + witness;
     unsigned tried = 0;
+    std::string attempts;
     enum class Probe { proved, inconclusive, stop, finding };
     auto probe = [&](const std::string& condition) {
+      if (!attempts.empty()) attempts += ", ";
+      attempts += condition;
       ++tried;
       --budget;
       const auto define = "#define PORK_TRY_PRE (" + condition + ")\n";
@@ -1754,8 +1772,11 @@ std::vector<ContractProbe> silver(
       }
       if (answer != Probe::finding)
         v.reason += " (with PORK_PROVED_FOR(" + best + ") the Silver proof holds)" + unresolved;
+      attempts.clear();
       break;
     }
+    if (v.limitHit && !attempts.empty())
+      v.reason += " (bound search inconclusive, tried " + attempts + ")";
   }
 
   // SLV-107: cbmc names the value that a called function returns by the

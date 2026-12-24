@@ -21,6 +21,7 @@ for name, op in ops.items():
     source += f"unsigned {name}(unsigned x, unsigned y) {{ {pre} return x {op} y; }}\n"
 source += """
 int small(int x) { return x; }
+bool flag(bool x) { return x; }
 int empty(int x) { PORK_PRE(x > 1024); return x; }
 unsigned hidden(unsigned x) { return 100u / (x - 7u); }
 int broken(int x) { return 100 / x; }
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # candidate proof and counterexample is checked by the installed CBMC.
     shim.write_text(r"""#!/bin/sh
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
-if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|empty|hidden|wide|later|mid)_.*__entry[(]' "$1" &&
+if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|flag|empty|hidden|wide|later|mid)_.*__entry[(]' "$1" &&
    ! grep -Eq '^#define (PORK_TRY_PRE|PORK_REACH_)' "$1"; then
     echo timeout >> "$LOG"
     exec sleep 15
@@ -64,7 +65,11 @@ exec "$REAL_CBMC" "$@"
 
     plain = run(env)
     assert all("PORK_PROVED_FOR" not in row["verdict"] for row in plain.values())
+    assert all("bound search" not in row["verdict"] for row in plain.values())
     rows = run(env, "--silver-find-bound")
+    assert "bound search skipped: no eligible integer expression" in rows["flag"]["verdict"]
+    assert "bound search inconclusive, tried x >= -1024 && x <= 1024, x >= -16 && x <= 16" in rows["empty"]["verdict"]
+    assert "bound search" not in rows["hidden"]["verdict"]
     log = calls.read_text()
     assert "check" in log and "retry" in log
     assert run(env, "--silver-find-bound") == rows

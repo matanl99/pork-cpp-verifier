@@ -1271,6 +1271,13 @@ std::expected<CFunction, std::string> Translator::run() {
       }
     }
   }
+  if (options_.findBound && out_.boundCandidates.empty()) {
+    if (!gated.empty()) out_.boundSkip = "explicit proof range";
+    else if (contractOf_) out_.boundSkip = "contract definition";
+    else if (fd_.isTemplated() || fd_.isTemplateInstantiation()) out_.boundSkip = "function template";
+    else if (isa<CXXMethodDecl>(fd_)) out_.boundSkip = "member function";
+    else out_.boundSkip = "no eligible integer expression";
+  }
   if (!pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {
     std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
     for (const Cond& c : pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";

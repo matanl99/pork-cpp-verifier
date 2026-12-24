@@ -219,6 +219,13 @@ variation from machine load, use `--silver-solver=cadical` with
 No search runs on a finding or memory limit, or for a function with an explicit
 `PORK_PROVED_FOR`. The search skips templates, methods, size-bounded inputs,
 unconfirmed reachability and proofs relying on other call contracts.
+With the flag enabled, a Silver proof timeout or conflict limit shows
+`bound search skipped` and the reason if no candidate could be tried.
+`bound search inconclusive` lists the conditions actually tried when none
+yielded both a witness and a proof. A failed search leaves the original
+limit in place. A call contract can admit results the implementation never
+returns, so a failed probe under that assumption could report a spurious
+counterexample. The search therefore keeps this exclusion.
 It does not search for Gold witnesses or Diamond equivalence bounds.
 
 ### `PORK_POST`: postconditions and modular proof

@@ -16,6 +16,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Silver timeout or conflict limit. Errors found during the search are reported.
   After a range that holds, larger ranges are tried within the same budget;
   the largest confirmed one is suggested and the first unconfirmed one is named.
+  When the search is skipped or confirms nothing, the reason says why or
+  lists the ranges that were tried.
 
 - `PORK_PROVED_FOR` lets Pork retry a proof within a specified input range
   after a resource limit. Restricted verdicts show the condition in text and

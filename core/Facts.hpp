@@ -273,6 +273,7 @@ struct CFunction {
   // Wider alternatives for the same expression, in increasing order.
   std::map<std::string, std::vector<std::string>> widerBounds{};
   std::string boundWitness{};
+  std::string boundSkip{};  // opt-in explanation when translation produced no candidates
   std::string proofDomain{};  // display text, never an assumption on callers
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
   std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning

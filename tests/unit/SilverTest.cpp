@@ -610,7 +610,17 @@ TEST(Silver, BoundSearchCapsAttemptsPerFunctionAndRun) {
   run(r, {candidate("a"), candidate("b"), candidate("c"), candidate("d"), candidate("e")});
   EXPECT_EQ(std::ranges::count_if(r.prover.programs, [](const auto& p) { return p.ends_with("<witness>"); }), 24);
   for (const auto& p : r.prover.programs) EXPECT_FALSE(p.contains("x <= 7"));
-  for (const auto& [id, v] : r.verdicts) EXPECT_FALSE(v.reason.contains("PORK_PROVED_FOR"));
+  unsigned skipped = 0;
+  for (const auto& [id, v] : r.verdicts) {
+    EXPECT_FALSE(v.reason.contains("PORK_PROVED_FOR"));
+    if (v.reason.contains("bound search skipped: run budget exhausted")) ++skipped;
+    else {
+      EXPECT_TRUE(v.reason.contains("bound search inconclusive, tried x <= 1"));
+      EXPECT_TRUE(v.reason.contains("x <= 6"));
+      EXPECT_FALSE(v.reason.contains("x <= 7"));
+    }
+  }
+  EXPECT_EQ(skipped, 1u);
 }
 
 TEST(Silver, BoundSearchAlsoRunsAtAConflictLimit) {
