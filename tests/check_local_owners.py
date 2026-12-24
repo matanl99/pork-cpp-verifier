@@ -101,7 +101,7 @@ check("access.cpp", {"read_before": "stone", "empty": "not-stone: loans: passes 
 check("moves.cpp", {"filled": "stone", "construct": "stone", "target": "stone",
                     "source": "not-stone: loans: passes", "moved_from": "not-stone: loans: passes",
                     "self": "not-stone: 'x' is used in the same call",
-                    "from_empty": "not-stone: loans: passes", "borrowed": "not-stone: loans: changes",
+                    "from_empty": "stone", "borrowed": "not-stone: loans: changes",
                     "lost": "not-stone: local variable", "shared": "not-stone: local variable"},
       "--local-owners")
 check("copies.cpp", {"copy_empty": "stone", "independent": "stone", "assign": "stone",
@@ -120,3 +120,5 @@ check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
 check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
                      "throwing_destructor": reject + "array requires", "borrowed_field": reject + "array requires",
                      "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
+check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone: loans: passes 'y.ptr'"},
+      "--local-owners")

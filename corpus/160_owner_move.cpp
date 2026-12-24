@@ -152,10 +152,10 @@ int self_local_ref(int v) {
   return a.read();
 }
 
-// Försiktigt men sunt: flyttkonstruktorn kräver en källa som inte är tom, så
-// en andra flytt avvisas (sammanfattningen kan inte säga "som källan").
+// A second move transfers an empty slot. The guarded read is safe.
+// The unguarded variants below must fail at the read.
 // rules: STN-108, STN-89
-// expect: not-stone: passes 'a.r_', which may be empty, to 'Owner::Owner'
+// expect: stone: assuming
 int move_twice(int v) {
   Owner a{v};
   Owner b{std::move(a)};
@@ -195,10 +195,10 @@ int mixed(int v) {
   return a.n() + b.n();
 }
 
-// En flytt ur en redan flyttad källa ger ett tomt mål: kravet på källan i
-// flyttkonstruktorn och flyttilldelningen följer std::exchange (STN-141).
+// The entry state of a moved source follows the owner into the destination.
+// An unchecked read still requires the destination to be full.
 // rules: STN-141, STN-106, STN-108
-// expect: not-stone: loans: passes 'a.r_', which may be empty, to 'Owner::Owner', which assumes it is not
+// expect: not-stone: loans: passes 'c.r_', which may be empty, to 'Owner::unchecked', which assumes it is not
 int twice_unchecked(int v) {
   Owner a{v};
   Owner b{std::move(a)};
@@ -207,7 +207,7 @@ int twice_unchecked(int v) {
 }
 
 // rules: STN-141, STN-106, STN-108
-// expect: not-stone: loans: passes 'a.r_', which may be empty, to 'Owner::operator=', which assumes it is not
+// expect: not-stone: loans: passes 'c.r_', which may be empty, to 'Owner::unchecked', which assumes it is not
 int assign_empty(int v) {
   Owner a{v};
   Owner b{std::move(a)};

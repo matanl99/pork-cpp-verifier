@@ -110,3 +110,16 @@ void from_empty() {
   Box x;
   Box y(std::move(x));
 }
+void assign_empty() {
+  Box x;
+  Box y;
+  y.allocate(3);
+  y = std::move(x);
+}
+int read_empty_assignment() {
+  Box x;
+  Box y;
+  y.allocate(3);
+  y = std::move(x);
+  return y.value();
+}

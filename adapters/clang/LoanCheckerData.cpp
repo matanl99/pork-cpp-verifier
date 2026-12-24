@@ -13,6 +13,33 @@ const clang::VarDecl* selfLockGuardOf(const clang::FunctionDecl& fd);  // STN-23
 
 namespace pork::loancheck {
 
+// At a visible, pure slot transfer the destination inherits the entry
+// state of the source. Never relax requirements of arbitrary move bodies.
+static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
+  if (!m || m->getNumParams() != 1 || !m->isUserProvided()) return false;
+  const auto* rd = m->getParent();
+  if (rd->getNumBases() || rd->field_empty() || std::distance(rd->field_begin(), rd->field_end()) != 1)
+    return false;
+  const auto* f = *rd->field_begin();
+  if (!fields.owning(f)) return false;
+  const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+  if (!(ctor ? ctor->isMoveConstructor() : m->isMoveAssignmentOperator())) return false;
+  OwningUses uses;
+  if (fields.allowReset && resetField(*f, uses)) return true;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
+  if (!body) return false;
+  if (ctor) {
+    if (!body->body_empty() || ctor->getNumCtorInitializers() != 1) return false;
+    const auto* i = *ctor->init_begin();
+    return i->getMember() == f &&
+           owning_detail::exchangeFrom(i->getInit(), *f, m->getParamDecl(0), m->getASTContext());
+  }
+  if (body->size() != 2 || owning_detail::moveAssignProblem(*m, *f, uses)) return false;
+  const auto* test = dyn_cast<IfStmt>(body->body_front());
+  const auto* block = test ? dyn_cast<CompoundStmt>(test->getThen()) : nullptr;
+  return block && block->size() == 2;
+}
+
 // --- data() på en vektor, span eller vy (STN-112) -------------------
 // resultNullIfEmpty på något annat än unique_ptr: data() är null bara om
 // objektet är tomt. Till skillnad från unique_ptr (STN-89) antas en parameter
@@ -855,7 +882,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
     bool transfer = assign != nullptr && amd != nullptr &&
                     (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
-                    !amd->isUserProvided() && !inStd(*amd) && assign->getNumArgs() == 2 &&
+                    (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
                     containsUnique(assign->getArg(0)->getType());
     if (assign != nullptr && (assign->getOperator() != OO_Equal || assign->getNumArgs() != 2 ||
                               !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
@@ -1007,10 +1034,14 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // utgångstillståndet gäller (en tom unique_ptr får flyttas); källan till
     // en flytt kan vara tom efteråt.
     bool transfer = ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided() && !inStd(*ctor);
+    if (own && c->getNumArgs() == 1 && slotTransfer(ctor, types_.owningFields())) {
+      initFrom(tempPlace(c), c->getArg(0), s);
+      transfer = true;
+    }
     if (own != nullptr && !transfer) ownRequirements(c, ctor, ops, *own, s);
     // En flytt- eller implicit kopieringskonstruktor flyttar bara tillståndet
     // (constructEmptiness): den avrefererar inget.
-    else if (!(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
+    else if (!transfer && !(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
       unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
     callEffects(c, ctor, ops, s);
     if (own != nullptr && !transfer) ownExit(c, ctor, ops, *own, s);

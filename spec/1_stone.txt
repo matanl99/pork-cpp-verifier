@@ -2335,10 +2335,10 @@ STN-57. In the summary of a move assignment of the form in STN-106 (e), the
 branch where the guard `this != &o` is false is not followed: no analysed
 caller moves an object to itself (STN-57 rejects `x = std::move(x)`, the
 loan model rejects two arguments that may be the same object), and std code
-that does (`std::swap(x, x)`) does not use the summary. A source that may be
-empty is rejected by the move constructor and move assignment
-(`std::exchange` from it: the field takes its state, which a summary cannot
-relate to the source), so moving from x twice is rejected.
+that does (`std::swap(x, x)`) does not use the summary.
+A visible single-slot move consisting solely of the checked exchange
+or reset protocol transfers the source entry state, including emptiness,
+to the destination. Other bodies retain their inferred requirements.
 
 STN-91  Borrows through owning elements
 A loan of what a `std::unique_ptr` element owns (`R& b = *v[0];`) shall stay
@@ -5566,10 +5566,9 @@ the field. Its inferred requirement is a full slot. Releasing, replacing or
 destroying the object ends that loan. Reject handlers in clients because
 normal summaries cannot describe an interrupted allocation.
 
-Allow noexcept moves from a full slot by taking the field and resetting the
+Allow noexcept moves from a full or empty slot by taking the field and resetting the
 source immediately. Assignment requires a self guard and clear before taking
-the field. STN-108 still rejects an explicit self move and a possibly empty
-source. Bronze cannot summarize resettable field effects.
+the field. STN-108 still rejects an explicit self move. Bronze cannot summarize resettable field effects.
 
 A copy starts empty and calls the checked allocate operation on the source
 value only when the source is full. Assignment guards against self copy,
