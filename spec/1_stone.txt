@@ -884,7 +884,9 @@ begin() and cbegin() of a std::string_view and begin() of a
 std::initializer_list are data(): null when the object may be empty
 ([string.view.iterators], [support.initlist.access]), so a test of its
 emptiness makes them non-null, and a local initializer_list initialized by
-a braced list with elements is not empty ([dcl.init.list]), and end() and cend()
+a braced list with elements is not empty ([dcl.init.list]); `c.end() - 1`
+(or cend) of such an object known not to be empty is its last element
+(the model knows that it is not empty, not its size, so only 1), and end() and cend()
 of any std class are one past the end, the null of the model, as for a
 std::array: `*s.begin()` is rejected, and `p != s.end()` makes p
 non-null on its branch. Another std member function returning a pointer

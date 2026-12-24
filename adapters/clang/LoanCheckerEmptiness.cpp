@@ -867,6 +867,19 @@ std::optional<bool> LoanChecker::stepBackFromEnd(const BinaryOperator& b) const 
   return v.isStrictlyPositive() && v.getZExtValue() <= n;
 }
 
+// STN-89: `c.end() - 1` (or cend) where the end is a pointer (a
+// std::string_view, an initializer_list) and c is known not to be empty
+// (a test, a list written with elements): the last element. Only 1: the
+// model knows that c is not empty, not its size.
+bool LoanChecker::lastOfNonEmpty(const BinaryOperator& b, const State& s) {
+  if (b.getOpcode() != BO_Sub || !library::pointerEndCall(b.getLHS())) return false;
+  Expr::EvalResult k;
+  if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext()) || k.Val.getInt() != 1)
+    return false;
+  const auto* mc = cast<CXXMemberCallExpr>(b.getLHS()->IgnoreParenImpCasts());
+  return knownNonEmpty(mc->getImplicitObjectArgument(), s);
+}
+
 void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
   if (!containsUnique(c->getType())) return;
   Place t = tempPlace(c);
@@ -1205,6 +1218,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
     const Expr* offset = pointer == b->getLHS() ? b->getRHS() : b->getLHS();
     if (auto back = stepBackFromEnd(*b)) return *back ? Null::no : Null::maybe;
+    if (lastOfNonEmpty(*b, s)) return Null::no;
     if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType())
       return pointerNull(pointer->IgnoreParenImpCasts(), s, assumed);
   }
@@ -1593,7 +1607,9 @@ std::string LoanChecker::mayBeNull(const Expr* x) {
 void LoanChecker::stepPointer(const Expr* e, const Stmt* at, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
   // STN-191: `a.end() - k` back into the array, `--it` from the end.
-  if (const auto* b = dyn_cast<BinaryOperator>(at); b != nullptr && stepBackFromEnd(*b).value_or(false)) return;
+  if (const auto* b = dyn_cast<BinaryOperator>(at);
+      b != nullptr && (stepBackFromEnd(*b).value_or(false) || lastOfNonEmpty(*b, s)))
+    return;
   if (const VarDecl* v = decremented(at); v != nullptr && s.atEnd.contains(Place{rootOf(v, Root::object), {}}))
     return;
   std::vector<Place> assumed;

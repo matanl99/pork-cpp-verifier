@@ -43,8 +43,9 @@ int empty_range() {
   return 1;
 }
 
-// rules: SLV-48
-// expect: stone: not silver (error): precondition of 'std::string_view::iterator::operator*': it != end()
+// begin() of a view that may be empty may be null: Stone rejects the read.
+// rules: SLV-48, STN-89
+// expect: not-stone: loans: dereferences a pointer, which may be null
 int view_deref_empty(std::string_view v) {
   return *v.begin() == 'A' ? 1 : 0;
 }
