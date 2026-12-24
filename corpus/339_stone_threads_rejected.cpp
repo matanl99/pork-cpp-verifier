@@ -66,7 +66,7 @@ int join_ref() {
 
 // Only a read, but detached: the thread may read n after the return.
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: has an unsupported use of its thread handle (STN-249)
 void detach_read() {
     int n = 5;
     std::thread t([&n] { int s = n; (void)s; });

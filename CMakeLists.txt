@@ -313,6 +313,12 @@ add_test(NAME local_owner_review
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_review.py $<TARGET_FILE:pork>)
 add_test(NAME thread_flow
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_thread_flow.py $<TARGET_FILE:pork>)
+add_test(NAME thread_flow_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_thread_flow.py $<TARGET_FILE:pork> --silver)
+set_tests_properties(thread_flow_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+add_test(NAME thread_flow_receipt
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_thread_receipt.py
+          $<TARGET_FILE:pork> ${CMAKE_CXX_COMPILER} ${CMAKE_AR})
 
 # STN-244: check local ownership with and without the option.
 add_test(NAME local_owners

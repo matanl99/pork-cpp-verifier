@@ -942,10 +942,7 @@ bool Checker::isTaskThread(QualType t) { return taskThreadType(t); }
 // joins it at the end of its block (its destructor: request_stop(), join()).
 // f and the arguments as for std::async (STN-190, STN-192, STN-205), and
 // std::ref; t is only joined, asked whether joinable or asked to stop.
-// STN-249: a std::thread the same way, joined by the statement right after
-// its declaration and used nowhere else: nothing runs between the start and
-// the join, so no throw or return leaves it joinable (its destructor would
-// call std::terminate, [thread.thread.destr]).
+// STN-249: the thread must be joined on every path to destruction.
 Reason Checker::jthreadLocal(const VarDecl& vd) {
   const bool plain = pork::plainThreadRecord(vd.getType().getCanonicalType()->getAsCXXRecordDecl());
   const std::string rule = plain ? "STN-249" : "STN-206";
@@ -974,44 +971,32 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
       return head + ": a thread is allowed as a local of a function or of the lambda being checked (" + rule + ")";
     return head + ": cannot see the function's body (" + rule + ")";
   }
-  // Every use: t.join(), t.joinable(), t.request_stop().
-  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
-  // STN-249: `t.join();` as the statement right after t's declaration.
-  const DeclRefExpr* directJoin = nullptr;
-  if (plain && threadFlow_) {
+  if (plain) {
     if (const char* problem = threadJoinProblem(vd, *owner))
       return head + ": " + problem + " (STN-249)";
-  } else if (plain) {
-    directJoin = adjacentJoin(vd);
-    if (directJoin == nullptr)
-      return head + " is not joined by `" + localName(vd) + ".join();` right after its declaration: a throw or "
-                    "return before the join would leave it joinable, and its destructor calls std::terminate "
-                    "(STN-249; a std::jthread joins in its destructor, STN-206)";
+  } else {
+    ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+    Reason bad;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+      if (st == nullptr || bad) return;
+      if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == &vd) {
+        auto ps = ctx.getParents(*d);
+        // `t.joinable()`: t is converted to const.
+        while (ps.size() == 1 && ps[0].get<ImplicitCastExpr>() != nullptr &&
+               ps[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp)
+          ps = ctx.getParents(*ps[0].get<ImplicitCastExpr>());
+        const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
+        const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+        std::string n = md != nullptr ? md->getNameAsString() : "";
+        if (n != "join" && n != "joinable" && n != "request_stop")
+          bad = head + " is used other than by join(), joinable() or request_stop(): its thread may outlive what "
+                       "it borrows (" + rule + ")";
+      }
+      for (const Stmt* c : st->children()) walk(c);
+    };
+    walk(owner->getBody());
+    if (bad) return bad;
   }
-  Reason bad;
-  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
-    if (st == nullptr || bad) return;
-    if (const auto* d = dyn_cast<DeclRefExpr>(st); d != nullptr && d->getDecl() == &vd) {
-      auto ps = ctx.getParents(*d);
-      // `t.joinable()`: t is converted to const.
-      while (ps.size() == 1 && ps[0].get<ImplicitCastExpr>() != nullptr &&
-             ps[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp)
-        ps = ctx.getParents(*ps[0].get<ImplicitCastExpr>());
-      const auto* m = ps.size() == 1 ? ps[0].get<MemberExpr>() : nullptr;
-      const auto* md = m != nullptr ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
-      std::string n = md != nullptr ? md->getNameAsString() : "";
-      if (plain) {
-        if (d != directJoin)
-          bad = head + " is used other than by the join() right after its declaration: its thread may outlive "
-                       "what it borrows, or a throw before the join may leave it joinable (" + rule + ")";
-      } else if (n != "join" && n != "joinable" && n != "request_stop")
-        bad = head + " is used other than by join(), joinable() or request_stop(): its thread may outlive what "
-                     "it borrows (" + rule + ")";
-    }
-    for (const Stmt* c : st->children()) walk(c);
-  };
-  if (!plain || !threadFlow_) walk(owner->getBody());
-  if (bad) return bad;
   std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
   if (auto r = asyncCall(*ce, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), true, tasks)) return r;
   recordTasks(tasks, true);
@@ -1237,7 +1222,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   }
   // STN-206: the members of a local std::jthread that the form allows; its
   // constructor only as the initializer jthreadLocal checks.
-  // STN-249: of a local std::thread only the join() right after it, the
+  // STN-249: allow the verified join() and joinable() calls, the
   // constructor jthreadLocal checks and the destructor (a joined thread is
   // not joinable: nothing to terminate). join() on a joinable thread that is
   // not the calling one meets none of its error conditions
@@ -1246,7 +1231,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
       m != nullptr && inSystemHeader(*m) && pork::plainThreadRecord(m->getParent())) {
     std::string n = m->getNameAsString();
     const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-    bool known = isa<CXXDestructorDecl>(m) || n == "join" || (threadFlow_ && n == "joinable") ||
+    bool known = isa<CXXDestructorDecl>(m) || n == "join" || n == "joinable" ||
                  (ctor != nullptr && jthreadInit_ != nullptr && jthreadInit_->getConstructor() == ctor);
     if (!known) return "calls std::thread::" + n + " (" + std::string(threadsNotSupported) + ")";
     callees_.emplace(usr, Callee{displayName(callee), "std::thread::" + n, true, ""});

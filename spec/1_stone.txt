@@ -4384,8 +4384,8 @@ when:
     that starts the inner thread, given to the outer one); a std::jthread
     whose task is a lambda is not translated yet (SLV-159). A
     std::jthread anywhere else (a field, an element other than of the
-    vector of STN-210, a return type) stays rejected (STN-169), and so does std::thread, whose destructor calls
-    std::terminate on a thread that was not joined ([thread.thread.destr]).
+    vector of STN-210, a return type) stays rejected (STN-169). For std::thread,
+    see STN-249 and [thread.thread.destr].
 t holds the loans of its arguments as a future does (STN-192, STN-205):
 from the constructor to t.join() on every path, or to the end of t's block.
 A branch where t.joinable() is false also ends them: by (b) t is never
@@ -4478,17 +4478,13 @@ use of v is one of
     thread in (`gets a std::jthread in emplace_back: only the arguments
     of a new thread`);
 (b) v.size(), v.empty(), v.reserve(n) or v.clear();
-(c) the range of a loop `for (std::jthread& t : v) t.join();` whose body is
-    that join() and nothing else (no break, no condition): leaving it the
-    normal way has joined every thread, so v's loans end there, without the
-    stop that clear() and the destructor request first. A join() that
-    throws leaves the loop with v's loans still held.
-With --thread-flow the body in (c) may also contain built-in arithmetic
-on scalar variables and scalar declarations. There must be exactly one
-unconditional join, optionally parenthesized. No other call, vector
-access, early exit or potentially throwing work is allowed.
-All loans remain live throughout the loop,
-including on an exceptional exit from join.
+(c) the range of a loop `for (std::jthread& t : v) t.join();`. The body
+    must contain exactly one unconditional join, optionally parenthesized.
+    Built-in arithmetic on scalar variables and scalar declarations may
+    surround it. No other call, vector access, early exit or potentially
+    throwing work is allowed. All loans remain live throughout the loop
+    and on exceptional exit from join(). Normal completion releases the
+    loans without requesting stop, unlike clear() or destruction.
 No lambda captures v, and nothing else names it: no index, element,
 iterator, reference, copy, move, argument or return (`is used other than by
 emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
@@ -5983,33 +5979,21 @@ signatures. Compiler-generated calls rely on the runtime implementations.
 This rule applies to definitions, leaving independently checked callers
 and system header declarations under their existing rules.
 
-STN-249  A local std::thread joined right away  [allows]
-A local variable `std::thread t(f, args...);` (not static, not a reference,
-not const) shall be allowed when the statement right after its declaration,
-in the same block, is `t.join();`, and t is used nowhere else. f and the
-arguments are as for a std::jthread (STN-206 (a)), and t holds their loans
-from the constructor to that join, as a std::jthread does. Nothing runs
-between the start and the join, so no throw, return or jump can leave t
-joinable when it is destroyed, which calls std::terminate
-([thread.thread.destr]); a constructor that cannot start the thread
-throws before t exists ([thread.thread.constr]). join() on a thread that
-is joinable and not the calling one meets none of its error conditions
-([thread.thread.member]), and after it t is not joinable: its destructor
-does nothing. The verdict names `type std::thread` and
-`std::thread::join` as assumptions. Otherwise `local variable 't' of type std::thread is not
-joined by `t.join();` right after its declaration` (a missing join, a
-statement before it, `if (t.joinable()) t.join();`, detach(), an early
-return or a throw), or `... is used other than by the join() right after
-its declaration` (a second join, a move, a reference). Silver translates t
-as a std::jthread (SLV-159). A std::jthread (STN-206) needs no such form,
-since its destructor joins.
+STN-249  A local std::thread joined on every path  [allows]
+An automatic, non-const local object `std::thread t(f, args...);` shall be
+allowed with the worker and arguments of STN-206 (a) if the following
+check proves that t cannot be destroyed while joinable. Such destruction
+would call std::terminate ([thread.thread.destr]). The verdict assumes
+`type std::thread` and `std::thread::join`: a joinable thread distinct
+from its caller meets none of the join error conditions
+([thread.thread.member]). Calls to joinable() are also named when used.
 
-Experimental path check (--thread-flow). Successful construction of a
-local thread in its own declaration creates a join obligation. Before
-construction there is no obligation. Track the union of joinable and
-joined states at each control-flow merge. A join requires a joinable
-thread and changes it to joined on normal completion. Parentheses around
-the call are immaterial. An if or loop condition testing t.joinable()
+Successful construction of a local thread in its own declaration creates
+a join obligation. Before construction there is no obligation. Track the
+union of joinable and joined states at each control-flow merge. A join
+requires a joinable thread and changes it to joined on normal completion.
+Parentheses around the call are immaterial. An if or loop condition
+testing t.joinable()
 with any number of logical negations filters the two branches. A test
 on another local thread gives no information about t. No other
 uses are allowed, including move, detach, capture or aliasing.
@@ -6029,9 +6013,8 @@ increment. A break transfers the current state to the loop exit.
 A potentially throwing direct call or a second
 thread start needs a local catch (...) that discharges the obligation on
 every exceptional path. The second thread requires its own proof.
-Unsupported work while joinable rejects the function. There is no
-fallback to the adjacent-statement rule. Receipt output is unavailable
-in this experimental mode.
+Unsupported work while joinable rejects the function. Silver translates
+only the immediate join form (SLV-159).
 
 STN-250  Types that may change thread or be shared  [allows] [rejects]
 The rules for tasks and threads (STN-190 and the rules that extend it)

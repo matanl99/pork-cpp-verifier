@@ -1,6 +1,6 @@
 #pragma once
 // STN-206, STN-249: the thread types of the library that a local may start a
-// task with: std::jthread, and std::thread joined by the next statement.
+// task with: std::jthread, and std::thread joined before destruction.
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/Basic/SourceManager.h>

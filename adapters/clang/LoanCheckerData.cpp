@@ -642,7 +642,7 @@ void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
   const CFGBlock* f = (pred.succ_begin() + 1)->getReachableBlock();
   bool onTrue = t == &b, onFalse = f == &b;
   if (onTrue == onFalse) return;
-  // STN-206: t.joinable() is false only after t.join(): t is only joined,
+  // STN-206, STN-249: t.joinable() is false only after t.join(): t is only joined,
   // asked whether joinable or asked to stop, never moved or detached. On
   // that edge the thread has ended, and so have its loans
   // (`if (t.joinable()) t.join();`).
@@ -660,8 +660,7 @@ void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
                                                          mc->getMethodDecl()->getNameAsString() == "joinable")
       if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
         if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd) && !threadVector(vd) &&
-                                                               (vd->getType()->getAsCXXRecordDecl()->getName() == "jthread" ||
-                                                                (ctx_.threadFlow && plainThreadRecord(vd->getType()->getAsCXXRecordDecl()))))
+                                                               taskThreadRecord(vd->getType()->getAsCXXRecordDecl()))
           e.erase(vd);
   }
   refineWith(e, cond, onTrue);
@@ -1888,7 +1887,7 @@ bool LoanChecker::futureVector(const VarDecl* vd) {
 }
 
 // STN-210: the vector of a join loop (JoinLoop.hpp), else nullptr.
-const VarDecl* LoanChecker::joinLoopVector(const CXXForRangeStmt& rf) const { return pork::joinLoopVector(rf, ctx_.threadFlow); }
+const VarDecl* LoanChecker::joinLoopVector(const CXXForRangeStmt& rf) const { return pork::joinLoopVector(rf); }
 
 // STN-210: a local std::vector<std::jthread>.
 bool LoanChecker::threadVector(const VarDecl* vd) {

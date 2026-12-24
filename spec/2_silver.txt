@@ -2740,9 +2740,9 @@ Two parameters are two stop states, and a callee's queries are its own. A loop t
 stop ends meets the loop bound as any loop does (SLV-16).
 
 SLV-159  Tasks and threads
-With --thread-flow, a local std::thread still requires the immediate
-join of STN-249 for translation. A non-immediate join or extra work in
-a vector join loop is reported as unsupported.
+For a local std::thread (STN-249), Silver requires t.join() as the next
+statement in the same block and no other uses of t. A non-immediate join or
+extra work in a vector join loop is reported as unsupported.
 
 A local std::future from std::async is translated in one form: the
 declaration `auto t = std::async(policy, f, args...)` (also as

@@ -1092,7 +1092,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
     return futureLoop(rf);
   // STN-210: `for (std::jthread& t : v) t.join();` over an approved local
   // vector of std::jthread; the loop variable is only joined.
-  if (const VarDecl* v = joinLoopVector(rf, threadFlow_)) {
+  if (const VarDecl* v = joinLoopVector(rf)) {
     if (auto r = jthreadVectorLocal(*v)) return r;
     jthreadLocals_.insert(rf.getLoopVariable());
     return stmt(rf.getBody());

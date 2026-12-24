@@ -216,7 +216,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
 }
 
 // SLV-159: `std::jthread t(f, args...)`, or `std::thread t(f, args...)`
-// that Stone has shown is joined by the next statement (STN-249): its
+// joined by the next statement (STN-249): its
 // constructor, else nullptr.
 const CXXConstructExpr* Translator::threadStart(const VarDecl& vd) const {
   const auto* rd = vd.getType()->getAsCXXRecordDecl();
@@ -347,7 +347,7 @@ std::optional<std::string> Translator::concurrentTask() {
         return;
       }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
-      if (options_.threadFlow && extendedJoinLoop(*rf)) {
+      if (extendedJoinLoop(*rf)) {
         out = "extended thread join loop" + std::string(tail159);
         return;
       }
@@ -497,7 +497,7 @@ Text Translator::taskElement(const Task& task) {
 }
 
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
-  if (options_.threadFlow && plainThreadRecord(vd.getType()->getAsCXXRecordDecl()) && !immediateThreadJoin(vd))
+  if (plainThreadRecord(vd.getType()->getAsCXXRecordDecl()) && !immediateThreadJoin(vd))
     return fail("non-immediate thread join (STN-249, not translated yet)");
   const FunctionDecl& fn = *task.callee;
   TRY(call, taskCall(task));

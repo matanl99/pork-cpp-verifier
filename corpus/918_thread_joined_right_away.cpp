@@ -1,7 +1,7 @@
-// STN-249: a local std::thread joined by the statement right after its
-// declaration, and used nowhere else. Nothing runs between the start and the
-// join, so nothing can leave it joinable for its destructor, which would call
-// std::terminate. Every other form is rejected.
+// STN-249: both direct and guarded joins discharge the obligation.
+// A worker may write through its loan until a successful join.
+// Missing or repeated joins and escaping handles are rejected,
+// as are unsupported operations before the join.
 // std-trust: builtin
 #include <pork/annotations.hpp>
 #include <functional>
@@ -40,7 +40,7 @@ int joined_value(int v) {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: may leave its scope without join() (STN-249)
 int never_joined() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -48,8 +48,8 @@ int never_joined() {
 }
 
 // The function reads x while the thread may write it.
-// rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// rules: STN-208, STN-249
+// expect: not-stone: uses 'x' while the task of 't' may write 'x' (STN-208)
 int read_before_join() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -59,7 +59,7 @@ int read_before_join() {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: may leave its scope without join() (STN-249)
 int early_return(bool stop) {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -69,7 +69,7 @@ int early_return(bool stop) {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: unsupported control flow or operation before join() (STN-249)
 int throws_before_join(int v) {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -79,7 +79,7 @@ int throws_before_join(int v) {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: has an unsupported use of its thread handle (STN-249)
 int detached() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -88,7 +88,7 @@ int detached() {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is not joined by `t.join();` right after its declaration
+// expect: stone: assuming std::thread::join, std::thread::joinable, type std::thread
 int joinable_check() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -97,7 +97,7 @@ int joinable_check() {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is used other than by the join() right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: may call join() twice (STN-249)
 int joined_twice() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -107,7 +107,7 @@ int joined_twice() {
 }
 
 // rules: STN-249
-// expect: not-stone: local variable 't' of type std::thread is used other than by the join() right after its declaration
+// expect: not-stone: local variable 't' of type std::thread: has an unsupported use of its thread handle (STN-249)
 int moved_after_join() {
   int x = 0;
   std::thread t(send, std::ref(x));
@@ -119,5 +119,6 @@ int moved_after_join() {
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES({"joined", [] { return joined() == 42 ? 0 : 1; }},
+               {"joinable_check", [] { return joinable_check() == 42 ? 0 : 1; }},
                {"joined_value", [] { return joined_value(4) == 5 ? 0 : 1; }})
 #endif

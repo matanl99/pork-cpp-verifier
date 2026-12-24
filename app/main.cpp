@@ -181,8 +181,6 @@ llvm::cl::opt<bool> silverCounterexample(
 llvm::cl::opt<bool> positionIntervalsOpt(
     "position-intervals", llvm::cl::desc("Use experimental Stone interval proofs for argv and array positions"),
     llvm::cl::cat(category));
-llvm::cl::opt<bool> threadFlowOpt(
-    "thread-flow", llvm::cl::desc("Prove local thread joins on each path (experimental)"), llvm::cl::cat(category));
 llvm::cl::opt<bool> localOwnersOpt(
     "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
@@ -571,10 +569,6 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
     return pork::analysisFailed;
   }
-  if (threadFlowOpt && !receiptOut.empty()) {
-    llvm::errs() << "pork: --thread-flow cannot be combined with receipt output\n";
-    return pork::analysisFailed;
-  }
   if (localOwnersOpt && !receiptOut.empty()) {
     llvm::errs() << "pork: --local-owners cannot be combined with receipt output\n";
     return pork::analysisFailed;
@@ -666,7 +660,6 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::LoanOptions loans;
   loans.localOwners = localOwnersOpt;
-  loans.threadFlow = threadFlowOpt;
   loans.allReasons = !reasonsOut.empty();
   if (loansOpt == "report") loans.mode = pork::LoanMode::report;
   else if (loansOpt == "enforce") loans.mode = pork::LoanMode::enforce;
@@ -744,7 +737,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, threadFlowOpt})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

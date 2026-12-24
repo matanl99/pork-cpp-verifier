@@ -234,8 +234,7 @@ struct Graph {
     return nullptr;
   }
 };
-}  // namespace
-
+// SLV-159 translates only the original adjacent join.
 const DeclRefExpr* adjacentJoin(const VarDecl& v) {
   const DeclStmt* decl;
   const auto* block = scope(v, decl);
@@ -244,6 +243,8 @@ const DeclRefExpr* adjacentJoin(const VarDecl& v) {
   if (it == block->body_end() || ++it == block->body_end()) return nullptr;
   return member(*it, v, "join");
 }
+
+}  // namespace
 
 bool immediateThreadJoin(const VarDecl& v) {
   auto* only = adjacentJoin(v);

@@ -1254,7 +1254,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
                               &f.writesHidden, &f.readOnlyCalls, &f.outCalls, loans_.allReasons ? &rules : nullptr,
-                              selfUse, &f, owners, loans_.threadFlow);
+                              selfUse, &f, owners);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     } else if (!f.trusted && loans_.allReasons) {
       // The preprocessor rejected it: the rules run only for the list, with
@@ -1262,7 +1262,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       std::vector<std::string> rules;
       std::set<std::string> types;
       (void)checkFunction(*fd, trust_, f.laterCallees, types, nullptr, &loans_.summaries, nullptr, nullptr, nullptr,
-                          &rules, selfUse, nullptr, {}, loans_.threadFlow);
+                          &rules, selfUse);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
@@ -1448,7 +1448,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
   const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
-  LoanContext loanContext_{loans_.summaries, loans_.localOwners, loans_.threadFlow};  // Summaries for this translation unit.
+  LoanContext loanContext_{loans_.summaries, loans_.localOwners};  // Summaries for this translation unit.
 };
 
 class Consumer : public SemaConsumer {

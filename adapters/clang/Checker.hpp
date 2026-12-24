@@ -249,9 +249,8 @@ struct Path {
 
 class Checker {
  public:
-  Checker(TypeRules& types, std::map<std::string, Callee>& callees, const OwnershipFacts* ownership = nullptr,
-          bool threadFlow = false)
-      : threadFlow_(threadFlow), ownership_(ownership), types_(types), callees_(callees) {}
+  Checker(TypeRules& types, std::map<std::string, Callee>& callees, const OwnershipFacts* ownership = nullptr)
+      : ownership_(ownership), types_(types), callees_(callees) {}
 
   // --reasons-out: statements and steps after the first obstacle are checked
   // too, and their reasons go to `out`. The first reason is still the one
@@ -946,7 +945,6 @@ class Checker {
   Reason visit(const CallExpr& c, bool effectHere);
   Reason visitOverloadSet(const CallExpr& c, const std::vector<const LambdaExpr*>& lambdas, bool effectHere);
 
-  bool threadFlow_ = false;
   const OwnershipFacts* ownership_ = nullptr;
   TypeRules& types_;
   std::vector<std::string>* collect_ = nullptr;

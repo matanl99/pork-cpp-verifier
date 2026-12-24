@@ -86,7 +86,6 @@ struct LoanContext::Impl {
   // loan summaries isolated from production verdicts and receipts.
   const std::map<const VarDecl*, const Stmt*>* regionGuards = nullptr;
   bool localOwners = false;
-  bool threadFlow = false;
   std::map<const FunctionDecl*, OwnershipFacts> owners{};
   const OwnershipFacts& ownership(const FunctionDecl& fd) {
     static const OwnershipFacts empty;

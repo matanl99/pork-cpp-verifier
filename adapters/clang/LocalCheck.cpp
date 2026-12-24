@@ -1960,7 +1960,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
                      std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all,
-                     SelfUse selfUse, FunctionFacts* cStrings, const OwnershipFacts& ownership, bool threadFlow) {
+                     SelfUse selfUse, FunctionFacts* cStrings, const OwnershipFacts& ownership) {
   // Mönstret (beroende kod) klassas inte; instanserna klassas var för sig.
   if (fd.isTemplated()) return "template pattern (classified per instantiation)";
   if (isInterfaceContract(fd)) {
@@ -2114,7 +2114,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   const VarDecl* lockGuard = nullptr;
   if (stop(selfLockingProblem(fd, types, lockedClass, lockGuard))) return first;  // STN-238
   if (cStrings != nullptr) cStrings->locks = lockedClass;
-  Checker checker(types, callees, &ownership, threadFlow);
+  Checker checker(types, callees, &ownership);
   if (lockGuard != nullptr) checker.allowSelfLock(lockGuard);
   std::vector<std::string> later;  // the checker's reasons after its first one
   if (all != nullptr) checker.collectAll(&later);

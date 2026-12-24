@@ -429,6 +429,14 @@ When the program is analysed:
   function with `--no-std-trust`, a line of a trust file the program does
   not use) is a reason: `calls 'tally::sum_to', whose receipt from
   libtally.a assumes 'std::array::operator[]', which is not trusted here`.
+  For example, a library that joins a local thread under a
+  `joinable()` guard can require these entries in the client's trust file.
+
+  ```text
+  type std::thread
+  std::thread::join
+  std::thread::joinable
+  ```
 - The receipt carries each function's derived flow, so Bronze judges a
   caller as it would with the library's sources: `PORK_DEPENDS` and
   statements without effect (`int hi = 0;` before a call that always

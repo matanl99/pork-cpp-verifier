@@ -1,5 +1,5 @@
 // STN-210: `for (std::jthread& t : v) t.join();` over a local
-// std::vector<std::jthread>, with nothing else in the body.
+// std::vector<std::jthread>, with optional scalar work in the body.
 #pragma once
 #include "ThreadFlow.hpp"
 
@@ -34,8 +34,8 @@ inline bool joinsLoopElement(const clang::Stmt* body, const clang::VarDecl* t) {
 }
 
 // The vector a join loop runs over, else nullptr. Leaving the loop the
-// normal way (no break: the body has nothing else) has joined every thread.
-inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf, bool threadFlow) {
+// normal way (no early exit) has joined every thread.
+inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf) {
   const auto* d = llvm::dyn_cast<clang::DeclRefExpr>(rf.getRangeInit()->IgnoreParenImpCasts());
   const auto* v = d != nullptr ? llvm::dyn_cast<clang::VarDecl>(d->getDecl()) : nullptr;
   if (!localThreadVector(v)) return nullptr;
@@ -44,7 +44,7 @@ inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf, bo
     return nullptr;
   const clang::Stmt* body = rf.getBody();
   if (const auto* cs = llvm::dyn_cast<clang::CompoundStmt>(body)) {
-    if (cs->size() != 1) return threadFlow && extendedJoinLoop(rf) ? v : nullptr;
+    if (cs->size() != 1) return extendedJoinLoop(rf) ? v : nullptr;
     body = cs->body_front();
   }
   return joinsLoopElement(body, t) ? v : nullptr;

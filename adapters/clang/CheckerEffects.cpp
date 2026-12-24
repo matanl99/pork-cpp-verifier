@@ -1148,7 +1148,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       if (auto r = randomDeviceLocal(*vd)) return r;
       continue;
     }
-    // STN-206: a local std::jthread; STN-249: a std::thread joined right away.
+    // STN-206: a local std::jthread; STN-249: a std::thread joined on every path.
     if (isTaskThread(vd->getType())) {
       if (auto r = jthreadLocal(*vd)) return r;
       continue;
