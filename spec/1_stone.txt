@@ -4923,7 +4923,8 @@ yet.
 A `const char*` inserted with `<<` (or given to printf %s or puts) shall be a
 C string whose source Stone knows: an ordinary string literal or a literal
 choice; `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std
-exception; `typeid(x).name()`; a local `const char*` that only such sources
+exception; `typeid(x).name()`; `file_name()` or `function_name()` of a
+std::source_location (static storage, STN-215); a local `const char*` that only such sources
 are assigned to; a call of the program's own whose every return is such a
 source; a `const char*` parameter, or a
 `const char (&)[N]` parameter (a template `const T&` with T = char[N]),
