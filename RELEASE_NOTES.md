@@ -31,6 +31,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   proved; it does not know the value. An infinity as the argument is a
   finding (`precondition of 'std::sin': x is not an infinity`).
 
+- The OpenCL search (`--silver-gpu=hunt`) runs a program that calls a
+  function it only declares, as a trusted function without a contract
+  (`std::exp`), when the arguments and the result are numbers: the result
+  is sampled. Such a program was `unsupported`.
+
 - The OpenCL search (`--silver-gpu=hunt`) runs programs that read the bits
   of a floating-point value (`std::bit_cast`, and the contracts of
   `std::signbit`, `std::copysign` and `std::pow`) and programs with an

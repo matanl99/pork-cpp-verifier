@@ -446,7 +446,12 @@ struct Builder {
     if(name=="memcpy"&&!f->getDefinition())return copyObject(c);
     // So does a call through an interface, which the model leaves open
     // (pork_ic_...): its result is sampled and its arguments are untouched.
-    if((name.starts_with("__VERIFIER_nondet_pork_")&&!harness)||name.starts_with("nondet_")||
+    // And so does a function the program only declares, as a trusted one
+    // without a contract: CBMC leaves its result free. Only with numbers
+    // in and a number out, so that nothing it could write is missed.
+    bool numbers=!f->getDefinition()&&c->getType()->isArithmeticType();
+    for(auto* a:c->arguments())numbers=numbers&&a->getType()->isArithmeticType();
+    if((name.starts_with("__VERIFIER_nondet_pork_")&&!harness)||name.starts_with("nondet_")||numbers||
        (name.starts_with("pork_ic_")&&!f->getDefinition()&&!c->getType()->isVoidType())){
       for(auto* a:c->arguments())expr(a);
       // An unconstrained value inside the model gets one sampled value

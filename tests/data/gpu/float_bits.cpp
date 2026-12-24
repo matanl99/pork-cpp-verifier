@@ -37,3 +37,6 @@ double carried(double x) {
   double more = top + 1.0;
   return x < more ? x : 0.0;
 }
+double cotangent(double x) { return 1.0 / std::tan(x); }
+double declared(double y, double x) { return 1.0 / std::atan2(y, x); }
+double secant(double x) { return 1.0 / std::cos(x); }

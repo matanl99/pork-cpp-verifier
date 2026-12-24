@@ -208,14 +208,17 @@ with tempfile.TemporaryDirectory() as tmp:
         # The bits of a floating-point value read as an integer and back
         # (std::bit_cast, and memcpy in the contracts of std::signbit,
         # std::copysign and std::pow), and an infinity as a value: carried
-        # along it is no finding, and a NaN that it makes is one.
+        # along it is no finding, and a NaN that it makes is one. A function
+        # that the program only declares (std::atan2, trusted and without a
+        # contract) gives a sampled result.
         bits = [name + ": stone: not silver (error): " for name in
                 ("double_bits", "float_bits", "from_bits", "sign", "magnitude", "inverse_square",
-                 "cell", "least", "least_float")]
-        bits += ["difference: stone: not silver (error): NaN on -", "carried: silver"]
+                 "cell", "least", "least_float", "cotangent")]
+        bits += ["difference: stone: not silver (error): NaN on -", "carried: silver", "secant: silver",
+                 "declared: stone: not silver (not supported): no contract for 'std::atan2'"]
         expect(run(work, "float_bits", False), *bits)
         expect(run(work, "float_bits", True), *bits,
-               "10 confirmed by CBMC, 10 candidates, 1 misses, 0 unsupported, 0 unavailable")
+               "12 confirmed by CBMC, 12 candidates, 2 misses, 0 unsupported, 0 unavailable")
         # std::variant as a tagged union, and functions whose bodies are in
         # the contract file.
         variant = [name + ": stone: not silver (error): " for name in

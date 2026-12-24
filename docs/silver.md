@@ -405,7 +405,10 @@ the model of `std::variant`, gets a sampled tag and values in the member
 the tag picks. The bodies of the contract functions (`contracts/std.c` and
 `--contracts` files, with their include lines removed) follow the program
 to the helper, so `std::clamp` or `std::fabs` runs as its contract. A call through an
-interface that the model leaves open gives a sampled result. `malloc` of a
+interface that the model leaves open gives a sampled result, and so does
+a call of a function the program only declares (a trusted function without
+a contract, such as `std::exp`) when its arguments and its result are
+numbers; with a pointer among them the program is outside the subset. `malloc` of a
 constant number of scalars, as in the harness of a vector of
 `std::string_view`, gives blocks with sampled contents that CBMC keeps
 free in the replay; other heap storage is outside it. A bit-field holds a value of its
