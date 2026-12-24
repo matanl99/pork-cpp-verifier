@@ -3,121 +3,109 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.16.0
 
-- A view read after a call on a port: the loan error for a port held as a
-  field now says the same as for a port passed as a parameter, and names the
-  field (`calls 'Log::write' on 'log_', which reaches a polymorphic object
-  and may change 'text[*]' while 'text' borrows it and is used later`). Both
-  name the new help entry HLP-PORT-1. The new page
-  [What Stone sees](docs/what_stone_sees.md) explains the verdict with a
-  program where the read goes wrong, and says what to write instead. No
-  verdict changes.
+Changes since 0.15.0.
 
-- `--silver-racers` accepts `esbmc-cpp-native` beside its CBMC solvers
-  (experimental). For a function in the standalone integer domain, the
-  standalone ESBMC C++ proof then competes for Silver in both rounds. Only
-  a complete proof can win. It is saved with the standalone proofs, apart
-  from the answers of the CBMC solvers. The default Silver run does not use it.
+### Changes that may change a verdict or stop a run
 
-- `std::lround` and `std::llround` have Silver contracts, exact ones: the
-  value is known, so `table[std::lround(x)]` is proved from the range of
-  `x`. A value that rounds outside `long` (or a NaN) is a finding,
-  `precondition of 'std::lround': the rounded value fits in long`.
-
-- `std::pow` has a Silver contract. A function that called it was `not
-  silver (not supported): no contract for 'std::pow'`. A NaN result, a
-  pole and an overflow are findings (`precondition of 'std::pow': ...`);
-  the bound on the overflow is sufficient and not exact, so state a range
-  for the arguments with `PORK_PRE`. Of the result Silver knows that it is
-  finite and on which side of 1 it is, not its value.
-
-- A `--contracts` file that defines a function which `contracts/std.c`,
-  another `--contracts` file or a receipt also defines stops the run: `--contracts:
-  'std__round__double' has a contract in both ... and ...`. Both files went
-  to the prover, which used one of the two definitions without saying
-  which. A contract of your own for a function that pork has since got a
-  contract for has to be removed.
-
-- The OpenCL search (`--silver-gpu=hunt`) runs programs with a string
-  literal used as a value, a temporary in a full expression, a `long
-  double`, a pointer parameter that may be null, a call through an
-  interface that gives nothing back, a `try` block with its handlers, an
-  output statement (`std::cout << x`), a vector or a span whose storage
-  has the size an input says, `memcpy` and `memset` of bytes between
-  objects of different types, and arrays of more than 256 elements (with
-  their first 256). A finding in a program whose harness has a free value
-  that is not an input no longer turns the search off for the rest of the
-  run. With `PORK_GPU_WHY=1` every reason for
-  a program outside the search says what the program has; many said only
-  where in the helper it was refused.
-
-- `std::sin`, `std::cos` and `std::tan` have Silver contracts. A function
-  that called one was `not silver (not supported): no contract for
-  'std::cos'`. Silver knows that the result is finite, that `sin` and `cos`
-  lie in [-1, 1], that `cos` is never zero and that `tan` does not
-  overflow, so `1.0 / std::cos(x)` and `std::sin(x) / std::cos(x)` are
-  proved; it does not know the value. An infinity as the argument is a
-  finding (`precondition of 'std::sin': x is not an infinity`).
-
-- The OpenCL search (`--silver-gpu=hunt`) runs a program that calls a
-  function it only declares, as a trusted function without a contract
-  (`std::exp`), when the arguments and the result are numbers: the result
-  is sampled. Such a program was `unsupported`.
-
-- The OpenCL search (`--silver-gpu=hunt`) runs programs that read the bits
-  of a floating-point value (`std::bit_cast`, and the contracts of
-  `std::signbit`, `std::copysign` and `std::pow`) and programs with an
-  infinity as a value; they were `unsupported`. `PORK_GPU_WHY=1` now shows
-  the reason for an unsupported program when the helper runs under `pork`,
-  with the name of the function; the line never arrived.
-
-- `std::numeric_limits<T>::infinity()` for `float` and `double`, and the
-  macros `INFINITY` and `HUGE_VAL`, are translated for Silver as the value.
-  A function that started a search for the least value from infinity was
-  `not silver (not supported): no contract for
-  'std::numeric_limits::infinity'`.
-
-- A zero times an infinity is found in either order. With cbmc, `x * s`
-  with `x` possibly zero and `s` an infinity (from `std::bit_cast`, say)
-  was `silver` although the product is a NaN; only `s * x` was a finding.
-  The proof program now has its own check, and the finding is `NaN on * in
-  x * s`. The text of every proof program with a floating-point product of
-  two values that are not constants changes, so their cached answers are
-  not reused.
-
-- The `unchecked:` line no longer names lines past the end of the file. A
-  function with a `std::vector&` parameter that grows had checks of the
-  translation's own first statements on lines of the C program
-  (`pointer (lines 20, 23, 26)` in a file of 22 lines); they are on the
-  function's line.
-
-- A source file with a quote or a backslash in its name (`a "b".cpp`) gets
-  a Silver answer from cbmc. Every function of such a file was `not silver
-  (no answer)`; the proof program now names the file by an alias, and the
-  answer gets the name back.
-
-- `std::min`, `std::max` and `std::clamp` have Silver contracts for every
-  standard integer type. Before, a call with `unsigned`, `short`, a
-  character type or `long long` arguments gave `no contract for 'std::min'`
-  (SLV-21).
-
-- The `limit:` line under a `std::span` whose fixed extent is above the
-  model's sizes, and under a string built from more characters than the
-  model holds, now names the size and the option that fits it
-  (`rerun with ... --vector-bound=48`). Before, it said `--vector-bound=0`
-  (SLV-188).
-
-- "Writing code that Silver can prove" shows a bound that follows from the
-  preconditions but gets no answer (a share `amount * part / whole` with
-  `part <= whole`), and the guard that makes it provable, with what was
-  measured. New example `examples/guard_quotient.cpp`.
+Stone rejects more than it did, compiler warnings are no longer shown by
+default, and a receipt carries less on its own word. Read this section
+before upgrading a project that is checked in a build.
 
 - Silver with CBMC now defaults to `--silver-auto`. Use
   `--silver-auto=false` for the previous strategy. Silver queries for
   one function share an active time budget of 30 seconds at quick effort.
   `--silver-budget=N` sets seconds and zero removes this shared limit.
   `--silver-timeout` still limits each attempt.
+
+- A `--contracts` file that defines a function which `contracts/std.c`,
+  another `--contracts` file or a receipt also defines stops the run:
+  `--contracts: 'std__round__double' has a contract in both ... and ...`.
+  Both files went to the prover, which used one of the two definitions
+  without saying which. A contract of your own for a function that pork has since got a
+  contract for has to be removed.
+
+- **A range whose end lies before its start is not Stone (STN-191).**
+  `std::find(std::end(a), std::begin(a), x)` on an array whose length is
+  in its type is undefined whatever the elements are, and was Stone. Every
+  call of a std function, member or constructor now checks the ranges it
+  takes: two positions of one array with the first after the last are a
+  reason that names the array and both elements. The check sees a
+  built-in array, a `std::array` and a class derived from one, and every
+  spelling of a position: `std::begin`/`std::end` and the `c` forms, the
+  members, `a.data() + k`, `&a[k]`, `&a.at(k)`, `&std::get<k>(a)`,
+  `std::addressof`, `std::next`/`std::prev` and their `std::ranges`
+  forms, a local pointer that holds one of these (also assigned in a
+  branch or a loop), and each arm of `c ? x : y`. A bound with more
+  possible positions than Stone follows is rejected too. A range whose
+  length is known only at run time (`v.end(), v.begin()` on a
+  `std::vector`) is wrong only for a non-empty container and stays
+  Silver's. To go backwards, use `rbegin()`/`rend()` or
+  `std::views::reverse`.
+
+- **An attribute or pragma that Stone does not know rejects the function
+  (STN-251).** An attribute or pragma can change what the code means, so
+  one that is not on the list in `summaries/attributes.txt` makes the
+  function not Stone, with its name in the reason (`attribute
+  'gnu::flatten' on the function 'flat'`). The list holds the attributes
+  and pragmas whose meaning the rules account for; an addition is one
+  line there. An attribute that the compiler ignores on a
+  declaration counts for each declarator it applies to, also for a local
+  declaration of a function defined in another unit.
+
+- **A write through a pointer argument is a side effect (STN-21).** A
+  call that may write through a pointer it is given
+  (`std::stoi(s, &n)`) is a call with a side effect, so
+  `std::stoi(s, &n) + static_cast<int>(n)` is rejected as an unsequenced
+  read and write. Write the call as its own statement. A std function
+  that only reads through its pointer or its range (`std::string(p, q)`,
+  `std::find(a.data(), a.data() + n, x)`, `std::get_if<T>(&v)`) is no
+  such write.
+
+- **`*s.begin()` needs a test of emptiness where the iterator is a
+  pointer (STN-89).** `begin()` of a `std::string_view` or a
+  `std::initializer_list` is `data()`: null when the object may be empty.
+  Reading through it, or through `end() - 1`, is rejected unless the
+  object is known not to be empty: after `if (s.empty()) return;`, a
+  test of `size()`, `std::empty`, `begin() != end()`, or for a constant
+  local built from a list with elements. The same now holds for
+  `std::ranges::data`, `std::ranges::begin` and `std::ranges::end`, which
+  answer as the members they stand for, and a pointer stepped with
+  `std::ranges::next` or `std::ranges::prev` may be null as one stepped
+  with `std::next` is. A range-for and the algorithms are unchanged.
+
+- **A C function declared with different types in two units is not
+  Stone (STN-94).** `double f(int);` in one unit and `int f(int)` defined
+  in another link without a diagnostic and are undefined. Each unit now
+  records the type it declares for every function with C linkage; where
+  two units differ, the function and every function that reaches it are
+  rejected.
+
+- **A pork mark where no rule reads it is an error (STN-259).**
+  `PORK_TRUSTED` on a variable, `PORK_STONE` on a type alias, a mark on a
+  lambda and a misspelled `pork::` annotation were accepted without
+  effect. Each is now an analysis error at the mark.
+
+- **A receipt's trusted functions, operators and fields need the
+  client's trust (STN-228).** See "Receipts for libraries" below.
+
+- **A `std::length_error` from a size that is not known to fit is an
+  exit in Bronze (BRZ-2).** See "Bronze" below.
+
+### Changes to the output
+
+- **The compiler's own warnings are hidden (`--compiler-warnings`).** The
+  flags in `compile_commands.json` (`-Wall`, `-Wextra`) made the compiler
+  print its warnings in the middle of the report, where they read like
+  findings. Pork now passes `-w` unless `--compiler-warnings` is given.
+  Compile errors are shown as before, and Pork's own warnings are not
+  compiler diagnostics.
+
+- **A reachability query that runs out of budget says which phase
+  stopped.** With ESBMC, an interrupted query gave advice about dead
+  code. The report now names the phase that ran out, in the text and in
+  `--verdicts-out`, and keeps the limits of the answer.
 
 - `--verdicts-out` has the findings of a function as fields: a list
   `findings` with the file, line, text, kind and tip of each (all of them,
@@ -126,81 +114,56 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `model_inputs`. A script no longer has to read them out of the verdict
   text (docs/verdicts.md).
 
-- Silver lists and counts a finding once when the proof reports the same
-  text at the same line several times. A statement such as
-  `out << a << b << c`, where each value is checked against the room of
-  the stream, gave three identical `finding:` lines with
-  `--silver-findings=all` and was counted three times in `(+n more)`.
-
 - `--silver-counterexample` shows the size of a `std::string`,
   `std::vector`, `std::string_view` or `std::span` input
   (`a.size() = 0`) and names the inputs it has no value for on a last
   line, `(inputs not shown: this, b)`. A finding whose inputs were all
   objects showed nothing, as if the option had no effect.
 
-- Silver translates `std::optional::emplace(v)` with a value of the
-  optional's type, and assignment, `reset` and `emplace` on an optional
-  inside an element of a `std::array` (`a[i].field = v`). Before, such a
-  function was `not silver: cannot translate to C: std::optional::operator=
-  is not supported`.
+- The `limit:` line under a `std::span` whose fixed extent is above the
+  model's sizes, and under a string built from more characters than the
+  model holds, now names the size and the option that fits it
+  (`rerun with ... --vector-bound=48`). Before, it said `--vector-bound=0`
+  (SLV-188).
 
-- Silver reports a finding in `s << a << b << c` on a local string stream
-  at the line of the statement. Before, the line was counted once per
-  value, so a finding in the fourth value was reported three lines below
-  the statement, sometimes inside the next function.
+### Trusted code and handles of other libraries
 
-- A pointer or reference to a moved local may be used again once the local
-  is assigned as a whole (`const auto* p = &v; auto x = std::move(v);
-  v = "new"; return *p;`). The assignment has to come before every later
-  use of the pointer, on every path, including the paths an exception takes
-  to a handler (STN-96).
+- **A trusted field holds a library's handle (STN-257).** A class that
+  keeps a C library's handle (a `void*`, a pointer to an opaque struct, a
+  file descriptor) in a field could not be used by any checked function.
+  `PORK_TRUSTED` on the field leaves it out of the type rules when the
+  class keeps it to itself: the field is private and not mutable, the
+  class has no friends, only `PORK_TRUSTED` member functions name it,
+  each constructor is trusted or the field has an initializer, copy and
+  move are deleted or trusted, and a written destructor is trusted. The
+  verdicts that rely on it say `assuming trusted field C::f`, and the
+  summary counts the trusted fields. When a condition fails the type is
+  rejected with that condition, so the mark is never without effect.
 
-- "Writing code that Silver can prove" says more about helpers with
-  contracts: state what the helper guarantees and not a rounded
-  intermediate value, expect the helper itself to stay expensive, start
-  with the function a chain relies on, and how to check what the split
-  costs at run time. New example `examples/guaranteed_contract.cpp`.
+- **`PORK_EFFECT`: a trusted function declares its effect (STN-258).** A
+  call of a trusted function is checked against the worst case: every
+  argument may be written and a loan of each kept. `PORK_EFFECT(reads)`
+  and `PORK_EFFECT(self)` beside `PORK_TRUSTED` tell the loan model what
+  the function does, in the words of the std summaries, and every
+  caller's verdict names what was declared. A call with the class named
+  (`b.Base::f(v)`) uses the effect of exactly that function. The
+  reference says why the claim is easier to get wrong than
+  `PORK_TRUSTED`.
 
-- A type invariant that calls a method of its object is now proved when
-  the object holds other objects with invariants. Before, the invariant was
-  reported as an error (`invariant of 'T' inside '*this' on entry to ...`).
-  Proofs of functions that take such an object with a `std::array` or
-  `std::vector` inside are several times smaller: the invariants inside a
-  const object are no longer checked again at every return.
-- When a line is never reached under a size bound and only inputs that
-  break an invariant would reach it within the bound, the reason now says
-  so and names the invariant. For a check like `if (!p.sane()) return
-  false;` over a `std::vector` of a type with `PORK_INVARIANT(sane())` it
-  adds that a check that only repeats the invariant can be removed. The
-  verdict and the advice on `--vector-bound` are unchanged.
-
-- `--silver-induction-stats` shows loop matches and retries by unrolling.
-  The experimental induction options enable this report automatically.
-
-- When a restricted proof hits a limit, Pork shows the attempted condition.
-  The summary lists restricted proofs. In `--verdicts-out`, compare
-  `declared_proved_for` with `proved_for` to see which bounds were needed.
-
-- `--silver-find-bound` can suggest a checked `PORK_PROVED_FOR` after a
-  Silver timeout or conflict limit. Errors found during the search are reported.
-  After a range that holds, larger ranges are tried within the same budget;
-  the largest confirmed one is suggested and the first unconfirmed one is named.
-  When the search is skipped or confirms nothing, the reason says why or
-  lists the ranges that were tried.
-
-- `PORK_PROVED_FOR` lets Pork retry a proof within a specified input range
-  after a resource limit. Restricted verdicts show the condition in text and
-  in the `proved_for` JSON field. See [proof bounds](docs/reference.md#proof-bounds).
-
-Changes since 0.15.0.
+- **A `std::unique_ptr` with a deleter of the program owns an opaque
+  handle (STN-89).** `std::unique_ptr<T, D>` with a `T` the program never
+  defines and a deleter class `D` of its own is a type of Stone, with no
+  mark: checked code cannot read or write through it, and destroying it
+  calls `D`, which is checked where it runs.
 
 ### Experimental levels
 
 - **`--silver-auto`: one option for the optional Silver strategies.**
   It turns on the extra induction forms, `--silver-solver=auto` and
-  `--silver-find-bound` together. The default proof chain is unchanged
-  without it, an option given explicitly wins over the preset, and a
-  suggested bound never raises a level. Each attempt keeps its own time
+  `--silver-find-bound` together. It is on by default for Silver with
+  CBMC; `--silver-auto=false` gives the previous chain. An option given
+  explicitly wins over the preset, and a suggested bound never raises a
+  level. Each attempt keeps its own time
   limit, so a run takes longer. See the
   [reference](docs/reference.md#combined-silver-preset).
 - **Automatic solver selection for Diamond arithmetic.** With
@@ -348,6 +311,60 @@ Changes since 0.15.0.
   default; a build without the option, or a machine without a device,
   uses the ordinary search.
 
+- `--silver-racers` accepts `esbmc-cpp-native` beside its CBMC solvers
+  (experimental). For a function in the standalone integer domain, the
+  standalone ESBMC C++ proof then competes for Silver in both rounds. Only
+  a complete proof can win. It is saved with the standalone proofs, apart
+  from the answers of the CBMC solvers. The default Silver run does not use it.
+
+- `--silver-induction-stats` shows loop matches and retries by unrolling.
+  The experimental induction options enable this report automatically.
+
+- The OpenCL search (`--silver-gpu=hunt`) runs programs with a string
+  literal used as a value, a temporary in a full expression, a `long
+  double`, a pointer parameter that may be null, a call through an
+  interface that gives nothing back, a `try` block with its handlers, an
+  output statement (`std::cout << x`), a vector or a span whose storage
+  has the size an input says, `memcpy` and `memset` of bytes between
+  objects of different types, and arrays of more than 256 elements (with
+  their first 256). A finding in a program whose harness has a free value
+  that is not an input no longer turns the search off for the rest of the
+  run. With `PORK_GPU_WHY=1` every reason for
+  a program outside the search says what the program has; many said only
+  where in the helper it was refused.
+
+- The OpenCL search (`--silver-gpu=hunt`) runs a program that calls a
+  function it only declares, as a trusted function without a contract
+  (`std::exp`), when the arguments and the result are numbers: the result
+  is sampled. Such a program was `unsupported`.
+
+- The OpenCL search (`--silver-gpu=hunt`) runs programs that read the bits
+  of a floating-point value (`std::bit_cast`, and the contracts of
+  `std::signbit`, `std::copysign` and `std::pow`) and programs with an
+  infinity as a value; they were `unsupported`. `PORK_GPU_WHY=1` now shows
+  the reason for an unsupported program when the helper runs under `pork`,
+  with the name of the function; the line never arrived.
+
+- **Shield builds a C product.** The build plan takes
+  `"language": "c11"`, `"c23"` or `"c++23"` (the default). A C product
+  has `.c` sources, built and preprocessed in that standard; the GNU
+  dialects are not accepted. One product has one language.
+
+- **A proved runtime for Shield.** A Shield product links no C library,
+  but a struct copy or a zeroing calls `memcpy` or `memset`, and
+  `<assert.h>` calls `__assert_fail`. With `"runtime": true` in the plan
+  the builder links Pork's own `memcpy`, `memmove`, `memset` and assert
+  handler, built freestanding, and proves each body for every length
+  against the C standard's meaning. After linking it checks that the
+  runtime functions in the product make no calls.
+
+- **A template for unbounded contract proofs.** `app/contract_proof.py`
+  runs the proof of a function against its contract and refuses the ways
+  such a proof passes while proving nothing: a harness that does not call
+  the function, a loop without a contract, a quantifier. It then breaks
+  the body in the ways a mutants file lists and requires each broken body
+  to fail. The Shield runtime is proved through it.
+
 ### Receipts for libraries
 
 - **A Silver receipt names the contract files it was proved with.** A
@@ -357,6 +374,31 @@ Changes since 0.15.0.
   compare by hand: Pork does not check them when it reads a receipt, and
   it reads older receipts without them (STN-228).
 
+- **A receipt holds only the functions the library defines.**
+  `--receipt-out` listed every exported function the analysis read, also
+  those the library file does not link in. Pork now reads the symbols the
+  `--receipt-library` file defines (an archive, an object file or a
+  shared library) and keeps a function only when one of its linker names
+  is among them; the others are left out with a note.
+
+- **Trust named in a receipt is the client's to give.** A verdict in a
+  receipt that rests on a trusted function, a trusted conversion
+  operator or a trusted field of the library is used only when the
+  client's own trust file names it (`C::f`, or a pattern). An assumption
+  of a kind the client's Pork does not know is rejected.
+
+- **One contract per function, also across receipts.** A receipt's
+  contract is compared with `contracts/std.c` also when no `--contracts`
+  file is given, and two receipts with different contracts for one
+  function, or with contracts of two functions under one C name, stop
+  `--silver`. The same receipt twice, and one library analysed in two
+  directories, are accepted. `--receipt-out` stops before it writes a
+  receipt with a contract under a name `std.c` defines. The check reads
+  the files as each prover that will use them does, with plain `char`
+  signed and unsigned; a contract file the prover cannot read stops the
+  run with CBMC and is named in a warning with another prover. The
+  readings are saved with the Silver cache.
+
 ### Tools
 
 - **`tools/contract_mutations.py`.** Runs a hand-written plan of edits
@@ -364,6 +406,9 @@ Changes since 0.15.0.
   whether the function's `PORK_POST` or another check stops it or the
   edit survives. The whole plan is validated before the first proof.
   [Which changes does a contract detect?](docs/contract-mutations.md)
+
+- **`tests/check_corpus.py --only`** runs single corpus cases, and fails
+  when none of the named cases ran.
 
 ### Documentation
 
@@ -379,7 +424,103 @@ Changes since 0.15.0.
 - The quick start explains how Bronze appears in the verdicts and in the
   totals of a `--silver` run.
 
+- "Writing code that Silver can prove" shows a bound that follows from the
+  preconditions but gets no answer (a share `amount * part / whole` with
+  `part <= whole`), and the guard that makes it provable, with what was
+  measured. New example `examples/guard_quotient.cpp`.
+
+- "Writing code that Silver can prove" says more about helpers with
+  contracts: state what the helper guarantees and not a rounded
+  intermediate value, expect the helper itself to stay expensive, start
+  with the function a chain relies on, and how to check what the split
+  costs at run time. New example `examples/guaranteed_contract.cpp`.
+
+- A view read after a call on a port: the loan error for a port held as a
+  field now says the same as for a port passed as a parameter, and names the
+  field (`calls 'Log::write' on 'log_', which reaches a polymorphic object
+  and may change 'text[*]' while 'text' borrows it and is used later`). Both
+  name the new help entry HLP-PORT-1. The new page
+  [What Stone sees](docs/what_stone_sees.md) explains the verdict with a
+  program where the read goes wrong, and says what to write instead. No
+  verdict changes.
+
 ### Stone
+
+- **`--stone-strict`: implicit conversions that may lose a value
+  (STN-19).** An option, off by default. It checks implicit numeric
+  conversions against the range of the target type, with exact values
+  for constants: in returns, arguments, initializers, comparisons,
+  assignments (also compound ones) and lambdas. A written cast and a
+  test of truth are not such a conversion.
+
+- **`argv[k]` wherever the flow shows `k < argc`.** `main` could read
+  `argv[k]` only after one guard `if (argc < n) return ...;`. The bounds
+  now come from every comparison of `argc` with a constant that is a
+  branch, so `if (argc > 1) name = std::string(argv[1]);`,
+  `argc > 2 && std::string(argv[2]) == "-v"` and
+  `for (int i = 1; i < argc; ++i)` are accepted. The text may also be
+  printed with `<<`.
+
+- **A private accessor of a port array (STN-51).** A private,
+  non-virtual member function that returns `I&` and whose body is
+  `return ports_[i];` is Stone, and a call of it is that element at the
+  caller. Before, `ports_[i].get()` had to be written at each call.
+
+- **A `T&&` parameter.** `void set(std::string&& s)`, a sink and a
+  forwarding reference with `std::forward` are analysed as a `T&`
+  parameter; `std::move` from it follows the rules of a move source.
+  Silver does not translate these parameters yet and says so.
+
+- **Built-in arrays of types with code of their own (STN-75).** A
+  built-in array of `std::string`, `std::vector` or a struct with its
+  own destructor is an owned array, as a `std::array` of it is.
+
+- **Streams.** A standard `<<` returns the stream and keeps no loan of
+  what it writes, and a function may return its `std::ostream&`
+  parameter (STN-170). A read that is a statement
+  (`std::cin >> a; if (!std::cin) return 0;`) assigns its target on the
+  path where the stream has not failed, as `if (in >> a)` does.
+
+- **A call given as a value runs before the call that takes it.**
+  `std::mt19937 gen(rd())` was rejected as two calls with side effects in
+  one expression. A call given by value or as `const T&` to a free
+  function or a constructor runs to its end first.
+
+- **Views called as functions (STN-35).** A range-for over
+  `std::views::reverse(a)`, `std::views::take(v, n)` and the other
+  adaptors in their call form is the same view as the one written with
+  `|`, with the same checks, over a built-in array as over a
+  `std::array`.
+
+- **More of std is known.** `std::ranges::find_last`, `find_last_if`
+  and `find_last_if_not`, with a range and with two iterators;
+  `std::as_const` of a built-in array is the same array; `std::data` of
+  a built-in array or a `std::array` is a borrowed start position;
+  `std::make_pair` and `std::make_tuple` as an argument change nothing;
+  `NULL` is accepted where it is converted to a pointer (STN-18).
+
+- **Positions that are known not to be null.** `std::prev(std::end(a), k)`
+  with a constant `k` within the array is a step back into it, also with
+  `std::ranges::prev`, and `std::next`/`std::prev` that land on an
+  element give a pointer that is not null. `std::data(v)` and
+  `std::ranges::data(v)` follow a test of emptiness as `v.data()` does
+  (STN-112), and `v.data()` is not null right after `push_back` or
+  `emplace_back`. A write through `std::begin(a)` belongs to the
+  expression around it, as `a[0] = 5` does.
+
+- **A call that runs one analysed body uses its summary (STN-62).** A
+  call with the class named (`b.Base::h(v)`) or of a non-virtual member
+  on a polymorphic object was checked as a dispatching call. It now uses
+  the summary of the body it runs.
+
+- **The iterator roles of thirteen more algorithms (STN-77), and loans
+  of inserted elements (STN-117).**
+
+- **An incomplete erase-remove call is explained (STN-85).** The reason
+  for `v.erase(std::remove(...))` without the end says what is missing.
+
+- **A borrower that is not read later** is not live where its scope and
+  the scope of what it borrows end together.
 
 - **Constants that point into string literals.** A constant with static
   storage whose every address points into a string literal is a constant:
@@ -503,6 +644,27 @@ Changes since 0.15.0.
   using that owner type in the program; the reason now says so and keeps
   the function and location where it happened (STN-186).
 
+- A pointer or reference to a moved local may be used again once the local
+  is assigned as a whole (`const auto* p = &v; auto x = std::move(v);
+  v = "new"; return *p;`). The assignment has to come before every later
+  use of the pointer, on every path, including the paths an exception takes
+  to a handler (STN-96).
+
+### Bronze
+
+- **A `std::length_error` from a size that is not known to fit is an
+  exit (BRZ-2).** A std call that takes a size (a constructor, `resize`,
+  `reserve`, `assign`, `append`, `insert`, `replace`, `rehash`) throws
+  `std::length_error` when the size passes `max_size()`. It was taken as
+  ending the program, so a caller that catches it saw outputs decided by
+  a size the flow did not follow. Such a call is now an exit decided by
+  its arguments unless every size is known to fit: a constant within
+  `max_size()`, an unsigned value of at most 32 bits, a default
+  argument, or `size()` or `length()` of a std object within the
+  target's `max_size()`. A count that adds to a size fits only in the
+  room above it. The classes and members are data
+  (`summaries/std-throws.txt`). `std::bad_alloc` stays an assumption.
+
 ### Silver
 
 - **A loop bound taken from a precondition.** For
@@ -587,6 +749,83 @@ Changes since 0.15.0.
   example, is reported and left out, and the function is analysed as if
   the annotation were absent. A misplaced or repeated annotation is
   still an error.
+
+- `PORK_PROVED_FOR` lets Pork retry a proof within a specified input range
+  after a resource limit. Restricted verdicts show the condition in text and
+  in the `proved_for` JSON field. See [proof bounds](docs/reference.md#proof-bounds).
+
+- When a restricted proof hits a limit, Pork shows the attempted condition.
+  The summary lists restricted proofs. In `--verdicts-out`, compare
+  `declared_proved_for` with `proved_for` to see which bounds were needed.
+
+- `--silver-find-bound` can suggest a checked `PORK_PROVED_FOR` after a
+  Silver timeout or conflict limit. Errors found during the search are reported.
+  After a range that holds, larger ranges are tried within the same budget;
+  the largest confirmed one is suggested and the first unconfirmed one is named.
+  When the search is skipped or confirms nothing, the reason says why or
+  lists the ranges that were tried.
+
+- `std::lround` and `std::llround` have Silver contracts, exact ones: the
+  value is known, so `table[std::lround(x)]` is proved from the range of
+  `x`. A value that rounds outside `long` (or a NaN) is a finding,
+  `precondition of 'std::lround': the rounded value fits in long`.
+
+- `std::pow` has a Silver contract. A function that called it was `not
+  silver (not supported): no contract for 'std::pow'`. A NaN result, a
+  pole and an overflow are findings (`precondition of 'std::pow': ...`);
+  the bound on the overflow is sufficient and not exact, so state a range
+  for the arguments with `PORK_PRE`. Of the result Silver knows that it is
+  finite and on which side of 1 it is, not its value.
+
+- `std::sin`, `std::cos` and `std::tan` have Silver contracts. A function
+  that called one was `not silver (not supported): no contract for
+  'std::cos'`. Silver knows that the result is finite, that `sin` and `cos`
+  lie in [-1, 1], that `cos` is never zero and that `tan` does not
+  overflow, so `1.0 / std::cos(x)` and `std::sin(x) / std::cos(x)` are
+  proved; it does not know the value. An infinity as the argument is a
+  finding (`precondition of 'std::sin': x is not an infinity`).
+
+- `std::numeric_limits<T>::infinity()` for `float` and `double`, and the
+  macros `INFINITY` and `HUGE_VAL`, are translated for Silver as the value.
+  A function that started a search for the least value from infinity was
+  `not silver (not supported): no contract for
+  'std::numeric_limits::infinity'`.
+
+- `std::min`, `std::max` and `std::clamp` have Silver contracts for every
+  standard integer type. Before, a call with `unsigned`, `short`, a
+  character type or `long long` arguments gave `no contract for 'std::min'`
+  (SLV-21).
+
+- Silver translates `std::optional::emplace(v)` with a value of the
+  optional's type, and assignment, `reset` and `emplace` on an optional
+  inside an element of a `std::array` (`a[i].field = v`). Before, such a
+  function was `not silver: cannot translate to C: std::optional::operator=
+  is not supported`.
+
+- A type invariant that calls a method of its object is now proved when
+  the object holds other objects with invariants. Before, the invariant was
+  reported as an error (`invariant of 'T' inside '*this' on entry to ...`).
+  Proofs of functions that take such an object with a `std::array` or
+  `std::vector` inside are several times smaller: the invariants inside a
+  const object are no longer checked again at every return.
+
+- When a line is never reached under a size bound and only inputs that
+  break an invariant would reach it within the bound, the reason now says
+  so and names the invariant. For a check like `if (!p.sane()) return
+  false;` over a `std::vector` of a type with `PORK_INVARIANT(sane())` it
+  adds that a check that only repeats the invariant can be removed. The
+  verdict and the advice on `--vector-bound` are unchanged.
+
+- **More algorithms on vectors (SLV-95).** Comparing two ranges, with
+  the sorted inputs of `std::includes` checked; filtered copies, output
+  positions and `std::back_inserter`; the set operations on sorted
+  integer vectors; `std::partition`, with every order within a group,
+  and `std::stable_partition`.
+
+- **The erase-remove idiom.**
+  `a.erase(std::remove(a.begin(), a.end(), x), a.end());`, also with
+  `std::remove_if`, is translated as `std::erase` and `std::erase_if`
+  when it is a statement on a `std::vector` or `std::string`.
 
 ### Fixes
 
@@ -677,6 +916,63 @@ Changes since 0.15.0.
   another solver. It now counts as a timeout and follows the retry
   policy for timeouts. A separate failure of the solver still
   invalidates the answer.
+
+- A zero times an infinity is found in either order. With cbmc, `x * s`
+  with `x` possibly zero and `s` an infinity (from `std::bit_cast`, say)
+  was `silver` although the product is a NaN; only `s * x` was a finding.
+  The proof program now has its own check, and the finding is `NaN on * in
+  x * s`. The text of every proof program with a floating-point product of
+  two values that are not constants changes, so their cached answers are
+  not reused.
+
+- The `unchecked:` line no longer names lines past the end of the file. A
+  function with a `std::vector&` parameter that grows had checks of the
+  translation's own first statements on lines of the C program
+  (`pointer (lines 20, 23, 26)` in a file of 22 lines); they are on the
+  function's line.
+
+- A source file with a quote or a backslash in its name (`a "b".cpp`) gets
+  a Silver answer from cbmc. Every function of such a file was `not silver
+  (no answer)`; the proof program now names the file by an alias, and the
+  answer gets the name back.
+
+- Silver lists and counts a finding once when the proof reports the same
+  text at the same line several times. A statement such as
+  `out << a << b << c`, where each value is checked against the room of
+  the stream, gave three identical `finding:` lines with
+  `--silver-findings=all` and was counted three times in `(+n more)`.
+
+- Silver reports a finding in `s << a << b << c` on a local string stream
+  at the line of the statement. Before, the line was counted once per
+  value, so a finding in the fourth value was reported three lines below
+  the statement, sometimes inside the next function.
+
+- **A call without a contract names the contract.** With a receipt, a
+  call of a function the receipt gives Stone but not Silver was `the
+  generated C does not compile`. The reason now says that the function
+  has no contract.
+
+- **A first attempt with arrays as functions that stops is no answer
+  (SLV-59).** For a harness input of 64 KiB or more, a first attempt that
+  stopped without a result left a note of a retry in the verdict. The
+  usual way now follows with the same solver, and the verdict has no
+  note. No verdict changes.
+
+- **A `?:` of char arrays read as a string.**
+  `std::string s(c ? "cd" : "ab")` is translated with the array taken in
+  each branch.
+
+- **With ESBMC, an error comes before a model limit when the full
+  listing times out.** ESBMC lists every finding in a second run. When
+  that run hit the time limit, the reason was the one counterexample of
+  the first run, which could be where the model ends (`raise
+  --vector-growth`) although the program has an error. One more run then
+  takes the limit as an assumption, and the errors it finds come first.
+  It cannot turn a verdict into `silver`.
+
+- **An unknown attribute on a lambda in a build with assertions.** A
+  build of Pork with assertions on stopped at such a lambda. A build
+  without them gave the right verdict. No verdict changes.
 
 ## 0.15.0
 
