@@ -776,7 +776,9 @@ declared, then the domain (`covered`, `uncovered`, `empty`) and the result
 (`equal`, `different`, `unknown`). A relation that holds only up to a size
 bound is not Diamond. Integer values, trivial aggregates of integers, one
 reference or receiver, `void` functions and IEEE floating copies are
-supported; pointer results, external functions and recursion are not. In
+supported. The receiver can also be a standard-layout, trivially copyable
+class with private integer fields and user-defined constructors.
+Pointer results, external functions and recursion are unsupported. In
 `--verdicts-out`, the `diamond` field holds the same
 ([verdicts.md](verdicts.md)). Diamond says that the two functions agree,
 not that the reference is right; a shared helper can carry a mistake into

@@ -42,9 +42,17 @@ the cap. A user PRE defines the allowed inputs.
 | --- | --- |
 | Integer values | Matching canonical signatures |
 | One lvalue reference or receiver | No other potentially aliasing place |
+| Method receivers | Also standard-layout, trivially copyable classes with flat integer fields, including private fields and user-defined constructors |
 | Trivial aggregates | Flat integer fields, no bases, unions or bit fields |
 | void | All mutable fields and output parameters are checked |
 | IEEE binary32 and binary64 on x86-64 | Literal, copy and unary sign operations under supported Silver flags |
+
+A method starts with an existing receiver. The comparison covers all
+field values allowed by the contracts, including values reached after
+construction. Constructors and destructors cannot be compared directly.
+Receivers must have at least one field, no bases, no unions and no
+bit-fields. Fields cannot be const, volatile or mutable. The additional
+receiver support does not apply to ordinary parameters or return values.
 
 The comparison uses the flow oracle's leaves, including fields left
 unchanged by either body. Padding is excluded. Floating copies preserve

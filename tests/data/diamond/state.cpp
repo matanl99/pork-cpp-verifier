@@ -13,3 +13,34 @@ void zero(Pair& p){p.a=0;}
 PORK_EQUIVALENT(zero) void both(Pair& p){p.a=0;p.b=0;}
 void assign(int& a,int& b){a=b;}
 PORK_EQUIVALENT(assign) void move_to(int& a,int& b){a=b;}
+
+// A receiver already exists when the method is called. The constructor
+// must not restrict the comparison to its initial state.
+class Counter {
+ public:
+  Counter() : value(0), saved(0) {}
+  void original(unsigned x) { value = x; }
+  PORK_EQUIVALENT(&Counter::original) void replace(unsigned x) { value = x; }
+  PORK_EQUIVALENT(&Counter::original) void overwrite(unsigned x) { value = x; saved = 0; }
+  unsigned read() const { return value; }
+  PORK_EQUIVALENT(&Counter::read) unsigned inspect() const { return value; }
+
+ private:
+  unsigned value;
+  unsigned saved;
+};
+
+// The extension is specific to the receiver.
+void keep(Counter& c) { (void)c; }
+PORK_EQUIVALENT(keep) void keep_too(Counter& c) { (void)c; }
+
+// Mixed access control makes this a non-standard-layout receiver.
+class Mixed {
+ public:
+  int visible;
+  int original() const { return hidden; }
+  PORK_EQUIVALENT(&Mixed::original) int read() const { return hidden; }
+
+ private:
+  int hidden;
+};

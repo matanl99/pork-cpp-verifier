@@ -950,13 +950,18 @@ std::expected<CFunction, std::string> Translator::run() {
   pair.result = ret;
   pair.arguments = args;
   pair.copiedArguments = renamedForB(args);
-  auto plain = [&](QualType t) {
+  auto plain = [&](QualType t, bool receiver = false) {
     if (t.isVolatileQualified()) return false;
     if (t->isIntegerType() || binary(t)) return true;
     const auto* rd = t->getAsCXXRecordDecl();
-    if (!rd || !rd->hasDefinition() || !rd->isAggregate() || !rd->isTrivial() || rd->isUnion() ||
-        rd->getNumBases() || rd->field_empty()) return false;
-    for (const auto* field : rd->getDefinition()->fields())
+    if (!rd || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (rd->isUnion() || rd->getNumBases() || rd->field_empty()) return false;
+    // DIA-4: the receiver is already alive. The oracle copies its fields,
+    // without constructing it or assuming the constructor's initial values.
+    if (!(rd->isAggregate() && rd->isTrivial()) &&
+        !(receiver && rd->isStandardLayout() && rd->isTriviallyCopyable())) return false;
+    for (const auto* field : rd->fields())
       if (!field->getType()->isIntegerType() || field->isBitField() || field->isMutable() ||
           field->getType().isVolatileQualified() || field->getType().isConstQualified()) return false;
     return true;
@@ -965,7 +970,7 @@ std::expected<CFunction, std::string> Translator::run() {
     pair.unsupported = "unsupported replacement signature";
   unsigned places = 0;
   if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md)) {
-    if (md->isVirtual() || !plain(selfTypeOf(*md)) || isa<CXXConstructorDecl, CXXDestructorDecl>(md))
+    if (md->isVirtual() || !plain(selfTypeOf(*md), /*receiver=*/true) || isa<CXXConstructorDecl, CXXDestructorDecl>(md))
       pair.unsupported = "unsupported receiver";
     ++places;
   }

@@ -36,7 +36,13 @@ successful unwinding assertions. Reject unsupported effects and unproved
 bounds. The result asserts no termination property outside that domain.
 Compare the return value and the union of observable output parameters
 and receiver state, including unchanged values. Compare records field by
-field, omitting padding. Compare supported floating representations
+field, omitting padding. For an existing receiver also allow a trivially
+copyable standard-layout class without bases whose non-static fields are
+one or more non-const, non-volatile, non-mutable integers, excluding bit
+fields and unions. Private fields and user-defined constructors are
+allowed. Compare from the same arbitrary valid receiver state, without
+calling a constructor. Exclude constructors and destructors as targets.
+Compare supported floating representations
 bitwise, including signed zero. Decline unsupported representations,
 pointer identity, external effects and incompatible target semantics.
 

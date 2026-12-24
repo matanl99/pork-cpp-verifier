@@ -67,6 +67,13 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "implementation this.a" in text and "reference this.b" in text, text
     assert "aliasing" in rows["move_to"]["diamond"]["detail"], text
 
+    for name in ("Counter::replace", "Counter::inspect"):
+        assert rows[name]["level"] == "diamond", text
+    assert rows["Counter::overwrite"]["diamond"]["status"] == "different", text
+    assert "implementation this.saved" in text and "reference this.saved" in text, text
+    assert "unsupported replacement parameter" in rows["keep_too"]["diamond"]["detail"], text
+    assert "unsupported receiver" in rows["Mixed::read"]["diamond"]["detail"], text
+
     fp = root / "tests/data/diamond/float.cpp"
     rows, text = check(folder, {"float.cpp": fp.read_text()})
     assert rows["copy"]["level"] == "diamond", text
