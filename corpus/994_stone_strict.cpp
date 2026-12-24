@@ -305,6 +305,42 @@ int bitfield_masked(int i) {
   b.x = static_cast<unsigned>(i) & 7u;
   return static_cast<int>(b.x) + b.s;
 }
+// A mask counts only through conversions that keep its range: a signed
+// char makes 255 into -1, and unsigned into 4294967295.
+struct EightBits {
+  unsigned x : 8;
+};
+// rules: STN-19
+// expect: not-stone: to the 8-bit field 'x'
+unsigned bitfield_mask_then_signed(unsigned u) {
+  EightBits b{};
+  b.x = static_cast<unsigned>(static_cast<signed char>(u & 255u));
+  return b.x;
+}
+// rules: STN-19
+// expect: stone
+unsigned bitfield_through_unsigned_char(unsigned u) {
+  EightBits b{static_cast<unsigned>(static_cast<unsigned char>(u))};
+  return b.x;
+}
+struct MaskedByBraces {
+  unsigned x : 3;
+  // rules: STN-19
+  // expect: stone
+  explicit MaskedByBraces(unsigned u) : x{u & 7u} {}
+};
+struct MaskedByDefault {
+  unsigned raw;
+  unsigned x : 3 = raw & 7u;
+};
+// rules: STN-19
+// expect: stone
+unsigned bitfield_masked_default(unsigned u) {
+  MaskedByDefault d{u};
+  unsigned first = d.x;
+  unsigned second = MaskedByBraces(u).x;
+  return first + second;
+}
 // rules: STN-19
 // expect: not-stone: to the 3-bit field 'x'
 unsigned bitfield_through_conditional(bool c, unsigned u) {

@@ -1248,7 +1248,9 @@ not the conversions inside it. A value stored into a bit-field
 structured binding, initialization with braces or parentheses, also after
 the bases of an aggregate, a member initializer of any constructor) shall
 fit the field's width: a constant that fits, a value masked to the width
-(`u & 7u`), or a value whose type fits. An explicit cast does not say that
+(`u & 7u`), or a value whose type fits. A mask counts through a
+conversion only when the conversion keeps its range
+(`static_cast<signed char>(u & 255u)` does not). An explicit cast does not say that
 a value fits a field (`static_cast<unsigned>(u)` into 3 bits). The default
 member initializers that a constructor the compiler writes (implicit or
 `= default`) runs are part of the function that makes the object, also of
@@ -1257,7 +1259,8 @@ are not part of it (the condition of `if constexpr`, of which only the kept
 branch is checked; template arguments, array bounds and other expressions
 in types; constraints; initializers of variables and enumerators outside
 the function; the call of a consteval function, whose own body is checked
-as a function). Declarations in system headers do not count
+as a function; its arguments are converted in the caller and checked
+there). Declarations in system headers do not count
 (`std::string::npos`). An explicit
 numeric cast expresses the
 conversion even when Clang represents it with an implicit inner cast.

@@ -85,33 +85,46 @@ struct Check {
     return d != nullptr && sm.isInSystemHeader(sm.getExpansionLoc(d->getLocation()));
   }
 
-  // The bits a stored value is known to fit in: a constant's, a mask's
-  // (`u & 7u`), else its type's. An explicit cast says nothing about a
-  // field's width, so it is looked through only for a mask or constant.
+  // The bits a stored value is known to fit in, step by step: a
+  // constant's, a mask's (`u & 7u`), a conversion's only when it keeps
+  // the value's range, else the type's. An explicit cast says nothing
+  // about a field's width.
   struct Bits {
     unsigned bits = 0;
     bool isSigned = false;
   };
-  std::optional<Bits> known(const Expr* e, QualType type) {
-    if (e != nullptr && !e->isValueDependent()) {
-      APValue v;
-      if (e->isCXX11ConstantExpr(ctx, &v) && v.isInt()) {
-        const auto& i = v.getInt();
-        if (i.isNegative()) return Bits{unsigned(i.getSignificantBits()) - 1, true};
-        return Bits{i.getActiveBits(), false};
-      }
-      const Expr* x = e->IgnoreParenCasts();
-      if (const auto* b = dyn_cast<BinaryOperator>(x); b != nullptr && b->getOpcode() == BO_And)
-        for (const Expr* side : {b->getLHS(), b->getRHS()}) {
-          APValue m;
-          if (!side->isValueDependent() && side->isCXX11ConstantExpr(ctx, &m) && m.isInt() && !m.getInt().isNegative())
-            return Bits{m.getInt().getActiveBits(), false};
-        }
-    }
+  std::optional<Bits> ofType(QualType type) const {
     if (type.isNull() || type->isDependentType() || !type->isIntegralOrEnumerationType()) return std::nullopt;
     if (type->isBooleanType()) return Bits{1, false};
     bool sign = type->isSignedIntegerOrEnumerationType();
     return Bits{ctx.getIntWidth(type) - unsigned(sign), sign};
+  }
+  static bool fitsIn(Bits k, Bits t) { return (!k.isSigned || t.isSigned) && k.bits <= t.bits; }
+  std::optional<Bits> known(const Expr* e, QualType type) {
+    if (e == nullptr || e->isValueDependent()) return ofType(type);
+    e = e->IgnoreParens();
+    APValue v;
+    if (e->isCXX11ConstantExpr(ctx, &v) && v.isInt()) {
+      const auto& i = v.getInt();
+      if (i.isNegative()) return Bits{unsigned(i.getSignificantBits()) - 1, true};
+      return Bits{i.getActiveBits(), false};
+    }
+    if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e)) return known(d->getExpr(), d->getExpr()->getType());
+    if (const auto* il = dyn_cast<InitListExpr>(e); il != nullptr && il->getNumInits() == 1 && !il->getType()->isRecordType())
+      return known(il->getInit(0), il->getInit(0)->getType());
+    if (const auto* c = dyn_cast<CastExpr>(e)) {
+      std::optional<Bits> t = ofType(c->getType());
+      std::optional<Bits> k = known(c->getSubExpr(), c->getSubExpr()->getType());
+      if (t && k && fitsIn(*k, *t)) return k;
+      return t;
+    }
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_And)
+      for (const Expr* side : {b->getLHS(), b->getRHS()}) {
+        APValue m;
+        if (!side->isValueDependent() && side->isCXX11ConstantExpr(ctx, &m) && m.isInt() && !m.getInt().isNegative())
+          return Bits{m.getInt().getActiveBits(), false};
+      }
+    return ofType(type.isNull() ? e->getType() : type);
   }
 
   // A value stored into a bit-field keeps only the field's width.
