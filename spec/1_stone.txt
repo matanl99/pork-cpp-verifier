@@ -1382,11 +1382,13 @@ other global or static variables.
 An address into a string literal is no such address: the literal is never
 written and lives until the program ends. A const variable with static
 storage (a static local too) and constant initialization, of a type with no
-reference, no pointer to something writable, no member pointer, no union and
+pointer or reference to something writable, no member pointer, no union and
 no mutable field, is a constant when every pointer in its value is null or
-points into a string literal (`constexpr std::string_view name = "pork";`, an
-array of them, a class with such a field, `constexpr const char* text =
-"text";`). What it holds is a loan of static storage that is only read, also
+points into a string literal, and every reference in it is bound to a
+character of one (`constexpr std::string_view name = "pork";`, an array of
+them, a class with such a field, `constexpr const char* text = "text";`, a
+field `const char& first` bound to `"abc"[0]`). The variable itself is no
+reference. What it holds is a loan of static storage that is only read, also
 through an element or a field of it. A value with any other address (a view
 of a buffer, of a constant array) is rejected: `uses variable 'v' with static
 storage`, or, where only the value shows it, `variable 'v' with static

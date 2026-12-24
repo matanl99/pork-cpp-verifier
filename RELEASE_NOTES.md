@@ -42,6 +42,20 @@ Changes since 0.15.0.
   a function that differs from its reference at one input. A test runs
   every showcase file.
 
+### Stone
+
+- **Constants that point into string literals.** A constant with static
+  storage whose every address points into a string literal is a constant:
+  `constexpr std::string_view name = "pork";`, an array of them, a class
+  with such a field, and `constexpr const char* text = "text";`, also as
+  static locals. A view of a buffer or of a constant array stays rejected,
+  and the reason names the variable (STN-22).
+- **Reasons that name the state outside the function.** A use of `errno`,
+  a lock guard of a mutex that is no field of a self-locking class, and a
+  non-const call on the reference returned by a call without arguments,
+  as in `Registry::instance().add(v)`, are rejected as before, with
+  reasons that say what the state is (STN-22, STN-238, STN-26).
+
 ### Fixes
 
 - **The contract files are found from where the binary is.** A source

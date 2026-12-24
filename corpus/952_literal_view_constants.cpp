@@ -34,9 +34,20 @@ struct Label {
 };
 constexpr Label kLabel{"label", 2};
 
+struct Initial {
+  const char& first;
+  int id;
+};
+constexpr Initial kInitial{"abc"[0], 42};
+
 // rules: STN-22
 // expect: stone: assuming type std::basic_string_view
 std::size_t ok_size() { return kName.size(); }
+
+// A reference field bound to a character of a literal.
+// rules: STN-22
+// expect: stone
+char ok_reference_field() { return kInitial.first; }
 
 // rules: STN-22
 // expect: stone: assuming type std::basic_string_view
@@ -172,3 +183,20 @@ std::size_t bad_elsewhere() { return kElsewhere.size(); }
 // rules: STN-22
 // expect: not-stone: uses variable 'kWritable' with static storage
 int bad_writable_field() { return kWritable.p == nullptr ? 0 : 1; }
+
+char letter = 'a';
+struct Aliased {
+  const char& c;
+};
+constexpr Aliased kAliased{letter};
+constexpr const char& kLiteralReference = "abc"[0];
+
+// The reference field reaches a variable that the program may write.
+// rules: STN-22
+// expect: not-stone: uses variable 'kAliased' with static storage
+char bad_reference_field() { return kAliased.c; }
+
+// A reference with static storage is not followed, whatever it is bound to.
+// rules: STN-22
+// expect: not-stone: uses variable 'kLiteralReference' with static storage
+char bad_reference_variable() { return kLiteralReference; }
