@@ -359,6 +359,9 @@ free lower_bound upper_bound partition_point min_element max_element : access in
 free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 # [alg.min.max]: minmax_element gives a pair of positions in [first, last).
 free minmax_element : access interval(0,1) resultIn(0)
+# [alg.find.last]: ranges::find_last(first, last, ...) gives the subrange
+# [i, last) of [first, last) (ranges only; ranges::search's form).
+free find_last find_last_if find_last_if_not : access interval(0,1) resultIn(0)
 
 # --- Range forms of the std::ranges algorithms (STN-87) ---------------------
 # [algorithms.requirements]: an overload with range arguments does what the

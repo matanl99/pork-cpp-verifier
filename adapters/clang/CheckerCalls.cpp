@@ -1615,7 +1615,10 @@ class BoundWalk {
 
 Reason Checker::reversedRange(const CallParts& c) const {
   const FunctionDecl& callee = *c.callee;
-  if (!inSystemHeader(callee) || !library::loanNamespace(callee) || isa_and_nonnull<CXXOperatorCallExpr>(c.call))
+  // A std::ranges algorithm is a call of its function object
+  // (`std::ranges::find(first, last, x)`); other operators are not ranges.
+  if (!inSystemHeader(callee) || !library::loanNamespace(callee) ||
+      (isa_and_nonnull<CXXOperatorCallExpr>(c.call) && localcheck::niebloidName(callee).empty()))
     return std::nullopt;
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   for (unsigned i = 0; i < c.args.size(); ++i)
