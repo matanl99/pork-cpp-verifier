@@ -424,16 +424,25 @@ bool Translator::iteratorCondition(const Stmt* s) {
 // unwinding to --unwind. The check stays, so a loop that needs more is a
 // finding of the model, never a proof.
 Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips,
-                        SourceLocation loc, bool container, bool atMost) {
+                        SourceLocation loc, bool container, bool atMost, bool sized) {
   std::string n = "pork_ln" + std::to_string(++loops_);
   unsigned k = options_.unwind;
   std::uint64_t body = doLoop ? k : (k == 0 ? 0 : k - 1);
-  if (container && !trips && !doLoop && capacity() + 1 < body) {
+  // A loop over a container (or, with a raised --vector-bound, over a span)
+  // ends within the model's sizes: its counter's limit is the largest size
+  // + 1, PORK_LIM + 1, whether that is below --unwind or above it; above it
+  // the program asks the prover for that many rounds. Only a container's
+  // size is assumed below the limit: a span may view an array of any size.
+  if (!trips && !doLoop && (container || (sized && capacity() + 1 >= body))) {
+    std::string marker = capacity() + 1 < body ? std::string()
+                                               : std::string(kRoundsMarker) + std::to_string(capacity() + 2) + " */\n";
     std::string cond = n + " < " + bound() + " + 1ul";
     std::string msg = std::string(kLoopBoundFailure) + std::to_string(capacity() + 1) +
-                      " iterations (a loop over a container; raise --vector-growth)";
-    return {"unsigned long " + n + " = 0;\n", at + "__CPROVER_assert(" + cond + ", " + quoted(msg) +
-                                                 "); __CPROVER_assume(" + cond + "); " + n + " = " + n + " + 1;\n"};
+                      (container ? " iterations (a loop over a container; raise --vector-growth)"
+                                 : " iterations (a loop over a span; raise --vector-bound)");
+    std::string assume = container ? " __CPROVER_assume(" + cond + ");" : std::string();
+    return {marker + "unsigned long " + n + " = 0;\n",
+            at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + ");" + assume + " " + n + " = " + n + " + 1;\n"};
   }
   std::string msg = loopBoundFailure(options_.unwind);
   std::string marker;
@@ -676,7 +685,7 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     }
   }
   TRY(b, branch(rf.getBody()));
-  LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr);
+  LoopCounter c = loopCounter(at, false, std::nullopt, {}, sequenceSpec(range->getType()) != nullptr, false, true);
   return inBlock("{\n" + at + "unsigned long " + i + ";\n" + c.decl + at + "for (" + i + " = 0; " + i + " < " + v +
                  ".size && " + i + " < " + bound() + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n");
 }

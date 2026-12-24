@@ -3,9 +3,10 @@
 // SLV-127, search loops: a loop whose rounds carry nothing to the next
 // round (a round that goes on writes nothing declared outside it) is
 // proved as one round at any position, or no round that leaves. With
-// --unwind=3 an unrolled loop over up to 16 elements stops at `loop may
-// need more than 3 iterations`, so a loop that is not a search loop shows
-// that finding.
+// --unwind=3 an unrolled loop stops at `loop may need more than 3
+// iterations`, so a loop that is not a search loop shows that finding; a
+// loop over a std::vector ends within the model's sizes (SLV-81) and is
+// unrolled to them, so it is silver only up to --vector-bound.
 
 // std-trust: builtin
 #include <array>
@@ -174,7 +175,7 @@ private:
 
 // A counter outside the round.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int count_positive(const std::vector<int>& v) {
     int count = 0;
     for (int x : v)
@@ -184,7 +185,7 @@ int count_positive(const std::vector<int>& v) {
 
 // A reference of the round to a variable outside it.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int alias_total(const std::vector<int>& v) {
     int total = 0;
     for (int x : v) {
@@ -202,7 +203,7 @@ void add_into(int& total, int x) {
 
 // A write through a T& argument.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int call_total(const std::vector<int>& v) {
     int total = 0;
     for (int x : v) add_into(total, x);
@@ -211,7 +212,7 @@ int call_total(const std::vector<int>& v) {
 
 // A non-const member function of a variable outside the round.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 std::size_t copy_small(const std::vector<int>& v) {
     std::vector<int> small;
     for (int x : v)
@@ -221,7 +222,7 @@ std::size_t copy_small(const std::vector<int>& v) {
 
 // The write is in a block that goes on (continue) before its return.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int skip_then_stop(const std::vector<int>& v) {
     int seen = 0;
     for (int x : v) {
@@ -238,7 +239,7 @@ int skip_then_stop(const std::vector<int>& v) {
 
 // A break that leaves only the inner loop: the outer rounds carry `hits`.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int matches(const std::vector<int>& v, const std::array<int, 4>& w) {
     int hits = 0;
     for (int x : v) {
@@ -254,7 +255,7 @@ int matches(const std::vector<int>& v, const std::array<int, 4>& w) {
 
 // A by-value parameter written in the round.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 bool shrinking(const std::vector<int>& v, int limit) {
     PORK_PRE(limit > 0 && limit < 1000);
     for (int x : v) {
@@ -266,7 +267,7 @@ bool shrinking(const std::vector<int>& v, int limit) {
 
 // A write in the condition of an if.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 int last_seen(const std::vector<int>& v) {
     int last = 0;
     for (int x : v)
@@ -276,7 +277,7 @@ int last_seen(const std::vector<int>& v) {
 
 // The element by non-const reference writes the data.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 void clear_negative(std::vector<int>& v) {
     for (int& x : v)
         if (x < 0) x = 0;
@@ -304,7 +305,7 @@ public:
     }
 
     // rules: SLV-127
-    // expect: stone: not silver: loop may need more than 3 iterations
+    // expect: silver: assuming std::vector size <= 16
     int note_all(const std::vector<int>& v) {
         for (int x : v)
             if (x > 0) note();

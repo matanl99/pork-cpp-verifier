@@ -1137,7 +1137,8 @@ class Translator {
     std::string check;
   };
   LoopCounter loopCounter(const std::string& at, bool doLoop, std::optional<std::uint64_t> trips = std::nullopt,
-                          SourceLocation loc = {}, bool container = false, bool atMost = false);
+                          SourceLocation loc = {}, bool container = false, bool atMost = false,
+                          bool sized = false);
   static std::string loopBody(const std::string& body);
   Text positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at);
   Text rangeFor(const CXXForRangeStmt& rf, const std::string& at);

@@ -4,9 +4,9 @@
 // the round the proof jumps to, so the same predicate assumed (a
 // precondition of the root) and checked (the precondition of a call) may
 // disagree. When the proof fails it is made again with the called
-// functions' induction loops unrolled and the root's kept. With
-// --unwind=3 an unrolled loop over up to 16 elements stops at `loop may
-// need more than 3 iterations`; one over an array of 8 is unrolled whole.
+// functions' induction loops unrolled and the root's kept. An unrolled
+// loop over a std::vector runs to the model's sizes (SLV-81), so it is
+// silver only up to --vector-bound; one over an array of 8 is unrolled whole.
 
 // std-trust: builtin
 #include <array>
@@ -41,10 +41,10 @@ std::size_t needs_small(const std::vector<std::uint8_t>& v) {
 }
 
 // No loop of its own: the proof with all_small unrolled is the unrolled
-// program, and its finding is the model's bound (not a false
+// program, which holds up to the model's sizes (not a false
 // `precondition of 'callees::needs_small'`).
 // rules: SLV-125
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: silver: assuming std::vector size <= 16
 std::size_t check_all(const std::vector<std::uint8_t>& v) {
     PORK_PRE(all_small(v));
     return needs_small(v);
