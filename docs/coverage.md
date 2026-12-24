@@ -12,7 +12,7 @@ trusted (STN-23). A function defined in several translation units (an inline
 function in a header) gets one verdict; if the definitions differ after
 preprocessing it is rejected (STN-94).
 
-The experimental levels sit on top. [Gold](../examples/gold/README.md)
+Gold and Diamond sit on top. [Gold](../examples/gold/README.md)
 requires Silver and covers no further kind of error: it shows that a
 proved `PORK_POST` restricts the result (see Functional correctness
 below). [Diamond](diamond.md) requires Gold and adds one property: the

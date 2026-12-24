@@ -27,9 +27,9 @@ flowchart TD
     prove["CBMC or ESBMC<br/>proof of the generated C"]
   end
 
-  gold["<b>Gold</b> (--gold, experimental)<br/>can another result break the PORK_POST?<br/>a witness gives Gold; the implementation is not run"]
+  gold["<b>Gold</b> (--gold)<br/>can another result break the PORK_POST?<br/>a witness gives Gold; the implementation is not run"]
 
-  diamond["<b>Diamond</b> (--diamond, experimental)<br/>same results as the PORK_EQUIVALENT reference<br/>for every input it allows?"]
+  diamond["<b>Diamond</b> (--diamond)<br/>same results as the PORK_EQUIVALENT reference<br/>for every input it allows?"]
 
   report["<b>Report</b><br/>verdict per function with reason and help entry<br/>summary; functions without an answer (stderr)<br/>every finding: --silver-findings=all<br/>JSON: --reasons-out, --verdicts-out"]
 
@@ -62,6 +62,6 @@ flowchart TD
   class report out
 ```
 
-[Shield](shield.md) (`--shield`, experimental) runs the same flow over a
+[Shield](shield.md) (`--shield`) runs the same flow over a
 reproduced build of one executable, with every function the linker put
 into it, and gives the executable the lowest level among them.

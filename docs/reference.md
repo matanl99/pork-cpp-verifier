@@ -4,7 +4,7 @@ Annotations, trust files and options, with what each one does. For the
 order of work when writing new code, see the [quick start](quick_start.md).
 For the rules themselves, see the specifications:
 [Stone](../spec/1_stone.txt), [Silver](../spec/2_silver.txt) and
-[Bronze](../spec/3_bronze.txt); for the experimental levels,
+[Bronze](../spec/3_bronze.txt); for the levels above them,
 [Gold](../examples/gold/README.md), [Diamond](diamond.md) and
 [Shield](shield.md). `pork --help`
 lists every option.
@@ -39,9 +39,9 @@ A reason may end with a help entry such as `[HLP-SPAN-1]`.
 `pork --explain=HLP-SPAN-1` prints it (see the [help entries](help/README.md)).
 `--hints=no` leaves them out.
 
-Gold lines appear only with `--gold`; see [Gold](#gold-experimental).
+Gold lines appear only with `--gold`; see [Gold](#gold).
 Diamond lines appear only with `--diamond`; see
-[Diamond](#diamond-experimental). The last line on stdout counts the
+[Diamond](#diamond). The last line on stdout counts the
 functions per highest level
 (`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`; with
 `--gold` also `0 gold` or more, with `--diamond` also `0 diamond` or
@@ -166,7 +166,7 @@ void bump(int& x) {
 - With `--gold`, a proved postcondition that rules out some result the
   function could otherwise return makes the function Gold. One that holds
   for every result (`r == r`, `r >= 0 || r <= 100`) leaves it at Silver; see
-  [Gold](#gold-experimental).
+  [Gold](#gold).
 
 ### `PORK_EQUIVALENT`: a replacement of a reference
 
@@ -187,7 +187,7 @@ int clamp_byte_fast(int x) { /* without branches */ }
 - Both functions and the project functions they call must reach Silver on
   their own. Neither may call the other.
 - With `--diamond`, a relation that holds gives `diamond`; see
-  [Diamond](#diamond-experimental).
+  [Diamond](#diamond).
 
 ### `PORK_UNCHANGED` and `PORK_OLD`
 
@@ -686,7 +686,7 @@ on a division by the function's own integer parameters, Silver tries again
 with `!= 0` and then `> 0` assumed on them, and names the precondition that
 makes the proof hold. These hints do not change the verdict.
 
-## Gold (experimental)
+## Gold
 
 `--gold` runs Silver and then asks one more question per Silver function
 with an explicit `PORK_POST`: can an allowed input and some other result
@@ -708,7 +708,7 @@ result, not that it is the contract callers need: that is for a reviewer.
 [Examples and limits](../examples/gold/README.md) ·
 [Corpus measurement](gold-corpus.md)
 
-## Diamond (experimental)
+## Diamond
 
 `--diamond` runs Gold and checks each `PORK_EQUIVALENT` relation: the
 function and its reference run on copies of the same input, and their
@@ -736,7 +736,7 @@ not that the reference is right; a shared helper can carry a mistake into
 both. [Supported forms and limits](diamond.md) ·
 [Specification](../spec/4_diamond.txt)
 
-## Shield (experimental)
+## Shield
 
 Shield checks one built executable instead of the files named on the
 command line. A builder records the objects and functions the linker put
