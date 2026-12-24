@@ -422,6 +422,45 @@ TEST(CbmcProverLargeInput, ConflictLimitKeepsTheExternalSolver) {
   EXPECT_NE(l.text().find("--external-sat-solver"), std::string::npos) << l.text();
 }
 
+// cbmc 6.11 stops on an invariant with arrays as functions for an array in a
+// member of a member (arrays.cpp collect_arrays), whatever the solver. That
+// attempt gives no answer: the usual way follows with the same solver, and
+// the verdict carries no note of a crashed solver.
+namespace {
+const std::string kArraysUfAborts =
+    "for a in \"$@\"; do [ \"$a\" = --arrays-uf-always ] && { echo 'arrays.cpp:211 unexpected array expression' >&2; "
+    "kill -ABRT $$; }; done\n";
+}  // namespace
+
+TEST(CbmcProverLargeInput, CrashWithArraysAsFunctionsIsProvedTheUsualWay) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  Script cbmc(kArraysUfAborts + "exec cbmc \"$@\"\n");
+  CbmcProver::Options o;
+  o.cbmc = cbmc.str();
+  CbmcProver p(o);
+  auto r = p.prove(kLarge);
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_TRUE(r->empty());
+  EXPECT_EQ(p.noteFor(kLarge), "");
+}
+
+TEST(CbmcProverLargeInput, CrashWithArraysAsFunctionsKeepsTheExternalSolver) {
+  if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
+  auto cadical = llvm::sys::findProgramByName("cadical");
+  if (!cadical) GTEST_SKIP() << "cadical saknas";
+  ArgLog l;
+  Script cbmc(kArraysUfAborts + "exec '" + l.cbmc->str() + "' \"$@\"\n");
+  CbmcProver::Options o;
+  o.cbmc = cbmc.str();
+  o.solver = *cadical;
+  CbmcProver p(o);
+  auto r = p.prove(kLarge);
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_TRUE(r->empty());
+  EXPECT_EQ(p.noteFor(kLarge), "");
+  EXPECT_NE(l.text().find("--external-sat-solver"), std::string::npos) << l.text();
+}
+
 // SLV-81: a proof program with a loop from the source (a pork_ln counter)
 // is first proved with PORK_CAP + 1 rounds. The script stands in for cbmc
 // and writes each --unwind it is given to a log.

@@ -407,7 +407,11 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
       return finish(program, source.path.str().str(), std::move(quick.result));
   }
   Attempt first = attemptAll(program, source.path.str().str(), solver, 0, huge);
-  if (huge && noAnswer(first)) first = attemptAll(program, source.path.str().str(), solver);
+  // cbmc 6.11 can stop on an invariant with arrays as functions (an array
+  // in a member of a member: arrays.cpp collect_arrays, "unexpected array
+  // expression"), whatever the solver. That is no answer either: the usual
+  // way follows with the same solver, not the retry for a crashed solver.
+  if (huge && (noAnswer(first) || !first.crash.empty())) first = attemptAll(program, source.path.str().str(), solver);
   if (first.crash.empty()) return finish(program, source.path.str().str(), std::move(first.result));
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
