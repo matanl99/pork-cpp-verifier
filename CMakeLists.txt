@@ -235,6 +235,7 @@ add_executable(pork_unit_tests
   tests/unit/BronzeTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/GoldTest.cpp
+  tests/unit/DiamondTest.cpp
   tests/unit/ShieldTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp

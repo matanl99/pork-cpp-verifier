@@ -64,7 +64,7 @@ struct Query {
 
 bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
   if (!result) {
-    d.status = result.error().timedOut ? "timeout" : "unknown";
+    d.status = result.error().timedOut ? "timeout" : "interrupted";
     d.detail = result.error().message;
     return false;
   }
@@ -125,6 +125,11 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
     auto& d = v.diamond.emplace();
     d.binding = *f.replacement;
     d.status = "unknown";
+    if (auto ref = verdicts.find(d.binding.reference); ref != verdicts.end()) {
+      const auto& r = ref->second;
+      v.assumptions.insert(r.assumptions.begin(), r.assumptions.end());
+      if (r.sizeBound && (!v.sizeBound || r.sizeBound < v.sizeBound)) v.sizeBound = r.sizeBound;
+    }
     auto q = prepare(facts, verdicts, f, d);
     if (!q) d.detail = q.error();
     else pending.push_back(std::move(*q));
@@ -144,7 +149,7 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
       else {
         d.status = "equal";
         // A nonempty domain and two legal scalar outputs give a
-        // restricting postcondition: change one bit of a valid result.
+        // restricting postcondition. Choose another scalar value.
         if (q.alternative) v.gold = {GoldResult::Status::proved};
         d.proved = !q.bounded && v.gold.status == GoldResult::Status::proved;
         if (q.bounded) d.detail = "size bound limits coverage";
@@ -155,10 +160,15 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
   std::set<std::string> failed;
   for (auto& [id, v] : verdicts) {
     if (!v.diamond || v.diamond->status == "equal") continue;
+    if (v.diamond->status == "timeout") v.diamond->detail = "timeout: " + v.diamond->detail;
     failed.insert(id);
     if (v.kind == Verdict::Kind::silver) {
       v.kind = Verdict::Kind::stone;
       v.reason = "PORK_EQUIVALENT: " + v.diamond->detail;
+      if (v.diamond->status == "timeout" || v.diamond->status == "interrupted")
+        v.reason = "prover failed: " + v.reason;
+      else if (v.diamond->status == "unknown" && v.diamond->domain == "unchecked")
+        v.reason = std::string(kModelLimit) + v.reason;
       v.gold = {};
     }
   }

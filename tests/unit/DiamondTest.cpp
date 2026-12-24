@@ -1,0 +1,93 @@
+#include "Diamond.hpp"
+
+#include <gtest/gtest.h>
+
+namespace {
+using namespace pork;
+
+class Script : public IProver {
+ public:
+  std::string configuration() const override { return "test"; }
+  unsigned calls = 0, timeout = 0;
+  bool empty = false;
+  ProofResult prove(const std::string& program) override {
+    if (++calls == timeout) return std::unexpected(ProverError{"timeout", true});
+    if (program.contains(kGoldMarker) && !empty)
+      return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
+    return std::vector<ProofFailure>{};
+  }
+};
+
+struct Fixture {
+  FactsMap facts;
+  Evidence evidence;
+  Script prover;
+  Fixture() {
+    for (const std::string id : {"i", "r"}) {
+      auto& f = facts[id];
+      f.usr = f.name = id;
+      f.c = CFunction{};
+      (**f.c).name = id;
+      (**f.c).comparison.alternative = true;
+      (**f.c).comparison.observations = " && pork_ra == pork_rb";
+      evidence[id].kind = Verdict::Kind::silver;
+    }
+    facts["i"].replacement = Replacement{"r", "r", "", "", ""};
+  }
+  Verdict& run() {
+    diamond(facts, evidence, prover, 1);
+    return evidence.at("i");
+  }
+};
+
+TEST(Diamond, TimeoutStopsEachStage) {
+  for (unsigned stage : {1, 2, 3}) {
+    Fixture f;
+    f.prover.timeout = stage;
+    auto& v = f.run();
+    EXPECT_EQ(v.kind, Verdict::Kind::stone);
+    ASSERT_TRUE(v.diamond);
+    EXPECT_EQ(v.diamond->status, "timeout");
+    EXPECT_EQ(f.prover.calls, stage);
+  }
+}
+
+TEST(Diamond, EmptyDomainCannotProveEquality) {
+  Fixture f;
+  f.prover.empty = true;
+  auto& v = f.run();
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.diamond->domain, "empty");
+  EXPECT_EQ(f.prover.calls, 1u);
+}
+
+TEST(Diamond, ReferenceBoundCapsResultAtGold) {
+  Fixture f;
+  f.evidence["r"].sizeBound = 12;
+  auto& v = f.run();
+  EXPECT_EQ(v.kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.gold.status, GoldResult::Status::proved);
+  EXPECT_FALSE(v.diamond->proved);
+}
+
+TEST(Diamond, NoMarkerNoQueries) {
+  Fixture f;
+  f.facts["i"].replacement.reset();
+  EXPECT_FALSE(f.run().diamond);
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+
+TEST(Diamond, IncompatibleTargetsNeverReachProver) {
+  Fixture f;
+  (**f.facts["i"].c).decls.emplace_back("pork_char_unsigned", "");
+  EXPECT_EQ(f.run().kind, Verdict::Kind::stone);
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+
+TEST(Diamond, RejectConflictingLayouts) {
+  Fixture f;
+  for (auto& [id, fn] : f.facts) (**fn.c).decls.emplace_back("layout", id);
+  EXPECT_EQ(f.run().kind, Verdict::Kind::stone);
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+}  // namespace

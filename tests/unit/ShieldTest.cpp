@@ -89,6 +89,19 @@ TEST(Shield, OnlyProvedWitnessRaisesSilver) {
   EXPECT_EQ(saved.preconditions.at(0), "n > 0");
 }
 
+TEST(Shield, DiamondKeepsTheProductInventory) {
+  auto inv = app;
+  inv.items.push_back({ref, Role::specification});
+  Verdict implementation, reference;
+  implementation.kind = reference.kind = Verdict::Kind::silver;
+  implementation.gold.status = GoldResult::Status::proved;
+  implementation.diamond.emplace().proved = true;
+  const std::vector<Evidence> results{{mainFn, implementation, {}}, {ref, reference, {}}};
+  EXPECT_EQ(assess(inv, results).level, Level::gold);
+  inv.items[1].role = Role::product;
+  EXPECT_EQ(assess(inv, results).level, Level::silver);
+}
+
 TEST(Shield, MixedLevelsIdentifyEveryLimitingFunction) {
   auto inv = app;
   inv.items.push_back({ref, Role::product});

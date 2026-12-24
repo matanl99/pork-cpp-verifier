@@ -22,7 +22,7 @@ def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word"):
         paths.append(path)
     text = subprocess.check_output(
         [binary, mode, f"--silver-cache={folder / 'cache'}", "--silver-eva=false",
-         f"--jobs={jobs}", f"--silver-jobs={jobs}", f"--verdict={style}", "--color=never",
+         f"--jobs={jobs}", f"--silver-jobs={jobs}", f"--verdict={style}", "--color=always" if style == "emoji" else "--color=never",
          f"--verdicts-out={report}", *flags, *paths, "--", "-std=c++23", include], text=True)
     return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, text
 
@@ -104,3 +104,78 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     sources["ref.cpp"] = sources["ref.cpp"].replace("x==0", "x>=0")
     rows, text = check(folder, sources)
     assert rows["api::impl"]["diamond"]["domain"] == "uncovered", text
+
+    cases = """
+int r(int x) { return x; }
+long r(long x) { return x; }
+PORK_EQUIVALENT(static_cast<int (*)(int)>(r)) int overloaded(int x) {return x;}
+int self(int);
+PORK_EQUIVALENT(self) int self(int x){return x;}
+int missing(int);
+PORK_EQUIVALENT(missing) int no_body(int x){return x;}
+PORK_EQUIVALENT(missing) long wrong(long x){return x;}
+int shared(int x){return x;}
+int spec(int x){return shared(x);}
+PORK_EQUIVALENT(spec) int same(int x){return shared(x);}
+PORK_EQUIVALENT(spec) int delegate(int x){return spec(x);}
+int middle(int x){return spec(x);}
+PORK_EQUIVALENT(spec) int indirect(int x){return middle(x);}
+PORK_EQUIVALENT(spec) int bad_post(int x){PORK_POST(int y,y==0);return x;}
+PORK_EQUIVALENT(spec) int broken(int x){return 1;}
+int caller(int x){return broken(x);}
+int empty(int x){PORK_PRE(x>0 && x<0);return x;}
+PORK_EQUIVALENT(empty) int vacuous(int x){return x;}
+int bad(int x){PORK_PRE(10/x==2);return x;}
+PORK_EQUIVALENT(bad) int undefined_pre(int x){return x;}
+PORK_EQUIVALENT(spec) int conflict(int);
+PORK_EQUIVALENT(shared) int conflict(int x){return x;}
+"""
+    rows, text = check(folder, {"graph.cpp": cases})
+    assert rows["overloaded"]["level"] == "diamond", text
+    assert rows["same"]["diamond"]["shared"] == ["shared"], text
+    for name in ("self", "no_body", "wrong", "delegate", "indirect", "bad_post", "broken",
+                 "caller", "vacuous", "undefined_pre", "conflict"):
+        assert rows[name]["level"] == "stone", text
+
+    # Compare copies and sign changes independently, including two NaN payloads.
+    (folder / "native_float.cpp").write_text("""
+#include "float.cpp"
+#include <bit>
+#include <initializer_list>
+#include <cstdint>
+int main() {
+  using U = std::uint32_t;
+  for (U bits : {0u, 0x80000000u, 0x7f800000u, 0xff800000u, 0x7fc00001u,
+                 0x7fc00002u, 0x3f800000u}) {
+    float x = std::bit_cast<float>(bits);
+    if (std::bit_cast<U>(copy(x)) != bits) return 1;
+    if (std::bit_cast<U>(negate(x)) != (bits ^ 0x80000000u)) return 2;
+  }
+}
+        """)
+    subprocess.run(["c++", "-std=c++23", include, "native_float.cpp", "-o", "native_float"],
+                   check=True, cwd=folder)
+    subprocess.run([folder / "native_float"], check=True)
+
+    # Include the reverse call direction, a cycle of proof obligations and
+    # a postcondition that both bodies satisfy despite different results.
+    more = """
+int impl(int);
+int calls_impl(int x){return impl(x);}
+PORK_EQUIVALENT(calls_impl) int impl(int x){return x;}
+int left(int);
+PORK_EQUIVALENT(left) int right(int x){return x;}
+PORK_EQUIVALENT(right) int left(int x){return x;}
+int one(int x){PORK_POST(int r, r>0);return 1;}
+PORK_EQUIVALENT(one) int two(int x){PORK_POST(int r, r>0);return 2;}
+void nothing(){}
+PORK_EQUIVALENT(nothing) void also_nothing(){}
+int identity(int x){return x;}
+PORK_EQUIVALENT(identity) int unbounded(int x){while(x>0) --x; return x;}
+PORK_EQUIVALENT(identity) int stopped(int x){if(x==1) throw 1; return x;}
+"""
+    rows, text = check(folder, {"more.cpp": more})
+    for name in ("left", "right", "impl", "two", "unbounded", "stopped"):
+        assert rows[name]["level"] in ("stone", "not-stone"), text
+    assert rows["two"]["diamond"]["status"] == "different", text
+    assert rows["also_nothing"]["level"] == "silver", text
