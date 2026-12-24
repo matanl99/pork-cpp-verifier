@@ -459,7 +459,9 @@ def split_list(text):
 
 def is_name(entry):
     """A class or free function, as core/Assumptions.cpp isName: no space
-    outside <...>, except after `operator`; a `type` line counts with them."""
+    outside <...>, except after `operator`; a `type` line counts with them.
+    A copy: it must follow isName and shortAssumptions, or a line pork never
+    prints could pass (in_text_order)."""
     if entry.startswith("type "):
         return True
     depth = 0
@@ -654,11 +656,18 @@ def main():
         sys.exit("--jobs must be at least 1")
     only = None
     if "--only" in silver_args:
+        # The cases are the arguments after --only up to the next flag.
         at = silver_args.index("--only")
-        names = [a for a in silver_args[at + 1:] if not a.startswith("--")]
+        end = at + 1
+        while end < len(silver_args) and not silver_args[end].startswith("-"):
+            end += 1
+        names = silver_args[at + 1:end]
         if not names:
             sys.exit("--only needs at least one case")
-        silver_args = silver_args[:at] + silver_args[at + 1 + len(names):]
+        silver_args = silver_args[:at] + silver_args[end:]
+        stray = [a for a in silver_args if not a.startswith("-")]
+        if stray:
+            sys.exit(f"--only: cases after a flag ({' '.join(stray)}); give them all after --only")
         only = []
         for n in names:
             case = Path(n) if Path(n).exists() else corpus / n
@@ -694,6 +703,9 @@ def main():
             # specen gäller bevisaren, inte cachen
             extra = extra + ["--no-silver-cache", *silver_args]
         jobs.append((case, files, extra))
+    # A targeted run that runs nothing is no green result.
+    if only is not None and not jobs:
+        sys.exit("--only: none of the cases runs in this part (--part, the prover)")
     # Först fallen utan Silver parallellt; Silver-fallen sedan, --silver-cases
     # åt gången (förvalt ett) och först när poolen är klar, så att bevisaren
     # inte delar minnet med den.

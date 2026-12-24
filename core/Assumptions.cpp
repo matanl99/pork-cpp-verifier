@@ -70,6 +70,8 @@ const Family* familyOf(std::string_view name) {
 
 // Ett namn (klass, fri funktion) och inte en annan sorts antagande: inget
 // mellanslag utanför <...>, utom efter `operator` (`operator new`).
+// tests/check_corpus.py (is_name, in_text_order) copies this rule and the
+// order shortAssumptions gives: change them together.
 bool isName(std::string_view a) {
   int depth = 0;
   for (std::size_t i = 0; i < a.size(); ++i) {
