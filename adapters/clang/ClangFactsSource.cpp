@@ -489,6 +489,8 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
   void reach(const FunctionDecl& fd) {
     seen_.clear();
     texts_.clear();
+    cFunctions_.clear();
+    noteC(&fd);
     const_cast<FunctionDecl&>(fd).getBody() ? TraverseStmt(const_cast<FunctionDecl&>(fd).getBody()) : true;
     // CF5 (granskning 2026-12-04): konstruktorns medlemsinitierare.
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
@@ -548,10 +550,37 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
       std::string usr = usrOf(*d);
       if (!usr.empty()) out[usr] = {nd->getQualifiedNameAsString(), *h};
     }
+    // A function with C linkage has no mangled name: two units may declare
+    // it with types that do not match (`double f(int)` here, `int f(int a)
+    // { ... }` there, or `int f();` without a prototype) and the program
+    // still links, with undefined behaviour (C11 6.2.7p2). Its type as this
+    // unit sees it, with one spelling for C and C++.
+    for (const FunctionDecl* f : cFunctions_) {
+      ASTContext& ctx = f->getASTContext();
+      QualType t = f->getType().getCanonicalType();
+      // A definition `int f() { ... }` takes no parameters, as `int
+      // f(void)` does; a declaration `int f();` says nothing of them.
+      if (const auto* np = t->getAs<FunctionNoProtoType>(); np != nullptr && f->getDefinition() != nullptr &&
+                                                           f->getDefinition()->param_empty())
+        t = ctx.getFunctionType(np->getReturnType(), {}, FunctionProtoType::ExtProtoInfo()).getCanonicalType();
+      if (t->getAs<FunctionProtoType>() != nullptr)
+        t = ctx.getFunctionTypeWithExceptionSpec(t, FunctionProtoType::ExceptionSpecInfo()).getCanonicalType();
+      PrintingPolicy pp{LangOptions()};
+      pp.Bool = true;
+      pp.UseVoidForZeroParams = true;
+      std::string usr = usrOf(*f);
+      if (!usr.empty()) out[usr] = {std::string(kCFunction) + f->getNameAsString(), static_cast<unsigned>(std::hash<std::string>{}(t.getAsString(pp)))};
+    }
     return out;
   }
+  // The prefix that marks a function's type in declHashes.
+  static constexpr std::string_view kCFunction = "function ";
 
-  bool VisitDeclRefExpr(DeclRefExpr* e) override { note(e->getDecl()); return true; }
+  bool VisitDeclRefExpr(DeclRefExpr* e) override {
+    if (const auto* f = dyn_cast<FunctionDecl>(e->getDecl())) noteC(f);
+    note(e->getDecl());
+    return true;
+  }
   bool VisitMemberExpr(MemberExpr* e) override { note(e->getMemberDecl()); return true; }
   bool VisitCXXConstructExpr(CXXConstructExpr* e) override { note(e->getConstructor()); return true; }
   bool VisitVarDecl(VarDecl* v) override { note(declOfType(v->getType())); return true; }
@@ -569,6 +598,9 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     }
     if (const auto* td = t->getAs<TypedefType>()) return td->getDecl();
     return t->getAsTagDecl();
+  }
+  void noteC(const FunctionDecl* f) {
+    if (f != nullptr && !f->isImplicit() && f->isExternC()) cFunctions_.insert(f->getMostRecentDecl());
   }
   void note(const Decl* d) {
     if ((found_ && !all_) || d == nullptr) return;
@@ -902,6 +934,9 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
   std::optional<std::vector<std::string>> all_;     // --reasons-out
   std::set<const Decl*> seen_;
   std::set<const Decl*> texts_;  // declarations whose text was read
+  // STN-94: the functions with C linkage the function calls or names, and
+  // itself, as this unit declares them.
+  std::set<const FunctionDecl*> cFunctions_;
 };
 
 // Ett virtuellt anrop på *this i en konstruktors eller destruktors
@@ -2515,8 +2550,13 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       for (const auto& [d, nameHash] : f.declHashes) {
         auto [s, fresh] = declSeen.try_emplace(d, DeclSeen{nameHash.second, i});
         if (!fresh && s->second.hash != nameHash.second && !declDiffers.contains(d))
-          declDiffers[d] = "uses '" + nameHash.first + "', defined differently in the translation units " +
-                           files_[s->second.file] + " and " + files_[i] + " (one definition rule)";
+          declDiffers[d] =
+              nameHash.first.starts_with(CompilerDependence::kCFunction)
+                  ? "uses '" + nameHash.first.substr(CompilerDependence::kCFunction.size()) +
+                        "', a function with C linkage declared with different types in the translation units " +
+                        files_[s->second.file] + " and " + files_[i] + " (C11 6.2.7)"
+                  : "uses '" + nameHash.first + "', defined differently in the translation units " +
+                        files_[s->second.file] + " and " + files_[i] + " (one definition rule)";
       }
       auto [it, added] = facts.try_emplace(usr, std::move(f));
       if (added) {

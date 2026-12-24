@@ -1500,7 +1500,16 @@ definition, wherever it stands in the unit, and none where a unit only
 declares it), every function
 that reaches it shall be rejected (`uses 'A', defined differently in the
 translation units ...`), since it is proved against one definition and may
-run with the other.
+run with the other. A function with C linkage (in C, or `extern "C"`) has no
+mangled name, so two units may declare it with types that do not match
+(`double f(int)` in one, `int f(int a) { ... }` in the other, or `int f();`
+without a prototype) and the program still links, with undefined behaviour
+(C11 6.2.7p2): its type as each unit declares it is compared, and the
+function and every function that calls or names it shall be rejected where
+they differ (`uses 'f', a function with C linkage declared with different
+types in the translation units ...`). A definition with an empty list
+(`int f() { ... }`) counts as `(void)`; exception specifications and
+qualifiers on parameters are no part of the type.
 
 STN-67  User code inside std
 A call to a function in a system header shall also be a call (STN-23) to
