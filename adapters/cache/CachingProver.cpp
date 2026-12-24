@@ -1,4 +1,5 @@
 #include "CachingProver.hpp"
+#include "ProofBudget.hpp"
 
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
@@ -189,6 +190,8 @@ ProofResult CachingProver::prove(const std::string& program) {
   ++misses_;
   auto start = std::chrono::steady_clock::now();
   ProofResult r = inner_.prove(program);
+  // A shared budget says nothing about the time needed by this query alone.
+  if (!r && ProofBudget::expired()) return r;
   // Ett svar med en anmärkning (lösaren kraschade, minisat svarade)
   // gäller körningen och sparas inte.
   if (!inner_.noteFor(program).empty()) return r;

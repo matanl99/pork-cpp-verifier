@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ports.hpp"
+#include "ProofBudget.hpp"
 
 #include <functional>
 #include <optional>
@@ -29,6 +30,7 @@ using ProofProgress = std::function<void(std::size_t done, std::size_t total)>;
 // Up to jobs workers, with answers in input order. For an unselected
 // program, return a cached answer or notRun without starting the prover.
 std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
-                                     const std::vector<bool>& selected, const ProofProgress& progress);
+                                     const std::vector<bool>& selected, const ProofProgress& progress,
+                                     const std::vector<ProofBudget*>& budgets = {});
 
 }  // namespace pork

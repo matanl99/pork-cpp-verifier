@@ -32,7 +32,7 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
-            const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt) {
+            const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -96,7 +96,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     auto probes = silver(*facts, verdict, *prover, jobs, wanted, chosenNames.empty() ? Choice{} : Choice(selected),
                          [&](std::size_t done, std::size_t total) {
                            report.progress("Silver proofs done (a function can need several)", done, total);
-                         }, trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{});
+                         }, trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{}, silverBudget);
     if (!probes.empty())
       gold(std::move(probes), verdict, *prover, jobs,
            [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });

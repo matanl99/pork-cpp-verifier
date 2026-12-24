@@ -671,7 +671,7 @@ void TextReport::finish() {
   for (std::size_t i = 0; i < names.size() && i < kShown; ++i) err_ << (i == 0 ? "" : ", ") << names[i];
   if (names.size() > kShown) err_ << " (+" << names.size() - kShown << " more)";
   err_ << "\npork: silver: prove one alone with more time or memory: --silver-function=" << names.front()
-       << " --silver-effort=thorough (or a higher --silver-timeout or --silver-memory)\n";
+       << " --silver-effort=thorough (or raise --silver-timeout, --silver-budget or --silver-memory)\n";
 }
 
 }  // namespace pork

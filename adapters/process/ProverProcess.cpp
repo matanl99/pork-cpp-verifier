@@ -1,4 +1,5 @@
 #include "ProverProcess.hpp"
+#include "ProofBudget.hpp"
 
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Format.h>
@@ -398,6 +399,7 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
   if (cancelled()) return std::unexpected(ProverError{name.str() + " cancelled"});
+  if (ProofBudget::expired()) return std::unexpected(ProofBudget::exhausted());
   // Fynd 6: en ärvd ignorerad SIGCHLD låter kärnan skörda barnen, och varje
   // körning ser ut som en krasch (ECHILD). Standardhanteringen, en gång.
   static std::once_flag sigchld;
@@ -504,11 +506,13 @@ std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef progra
       killGroup();
       return std::unexpected(ProverError{name.str() + " cancelled"});
     }
-    if (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline) {
+    const bool exhausted = ProofBudget::expired();
+    if (exhausted || (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline)) {
       ::kill(pi.Pid, SIGKILL);
       llvm::sys::Wait(pi, std::nullopt, &err, &stats);
-      logTime(stats, "timeout");
+      logTime(stats, exhausted ? "budget" : "timeout");
       killGroup();
+      if (exhausted) return std::unexpected(ProofBudget::exhausted());
       return std::unexpected(ProverError{name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) +
                                              " s (raise --silver-timeout)",
                                          true});

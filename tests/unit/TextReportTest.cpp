@@ -448,7 +448,7 @@ TEST(TextReport, NoAnswerIsWrittenLastAndNamesTheCommand) {
   EXPECT_EQ(err.str(),
             "pork: silver: 2 functions got no answer within the limits: fibonacci_recursive, Box::get\n"
             "pork: silver: prove one alone with more time or memory: --silver-function=fibonacci_recursive "
-            "--silver-effort=thorough (or a higher --silver-timeout or --silver-memory)\n");
+            "--silver-effort=thorough (or raise --silver-timeout, --silver-budget or --silver-memory)\n");
   EXPECT_EQ(out.str(), "");
 }
 

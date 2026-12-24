@@ -1,4 +1,5 @@
 #include "WithEvaProver.hpp"
+#include "ProofBudget.hpp"
 
 #include "ProverProcess.hpp"
 
@@ -53,7 +54,8 @@ ProofResult WithEvaProver::after(const std::string& program) {
 ProofResult WithEvaProver::race(const std::string& program) {
   std::atomic<bool> stopEva = false, stopOther = false;
   std::optional<ProofResult> e;
-  std::thread evaThread([&] {
+  std::thread evaThread([&, budget = ProofBudget::current()] {
+    ProofBudget::Scope clock(budget);
     process::CancelScope scope(stopEva);
     ProofResult r = runEva(program);
     if (proved(r)) stopOther = true;

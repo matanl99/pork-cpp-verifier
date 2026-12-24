@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -269,9 +270,9 @@ std::string cxxNames(std::string d) {
 }
 
 std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
-                                  const std::vector<bool>& run = {},
+                                  const std::vector<ProofBudget*>& clocks, const std::vector<bool>& run = {},
                                   const std::function<void(std::size_t, std::size_t)>& progress = {}) {
-  auto results = runPrograms(programs, prover, jobs, run, progress);
+  auto results = runPrograms(programs, prover, jobs, run, progress, clocks);
   for (ProofResult& r : results)
     if (r)
       for (ProofFailure& f : *r) f.description = cxxNames(std::move(f.description));
@@ -358,7 +359,7 @@ std::vector<ContractProbe> silver(
     unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
     const std::function<bool(const FunctionFacts&)>& chosen,
     const std::function<void(std::size_t, std::size_t)>& progress,
-    const std::map<std::string, bool>& receiptCharUnsigned) {
+    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -388,8 +389,13 @@ std::vector<ContractProbe> silver(
     bool calleesUnrolled = false;
     std::optional<std::string> probe{}, uniqueness{};
     std::optional<std::size_t> domainTest{};
+    ProofBudget* clock = nullptr;
   };
   std::vector<Job> work;
+  // Stable addresses across all batches. Each program belongs to the root
+  // being checked, including inlined code and speculative retries.
+  std::deque<ProofBudget> clocks;
+  std::vector<ProofBudget*> mainClocks, domainClocks;
   std::vector<std::string> domainTests;
   std::vector<std::string> programs;
   // the functions that something orders by (only they get the proof).
@@ -595,7 +601,10 @@ std::vector<ContractProbe> silver(
       programs.push_back(p + entry);
     }
 
-    if (!v.reason.empty()) continue;
+    if (!v.reason.empty()) {
+      programs.resize(programs.size() - lsp.size());
+      continue;
+    }
     std::optional<std::size_t> selfTest;
     bool anyInherited = false;
     for (const auto& [macro, method] : parts.front()->inherits) anyInherited = anyInherited || interfaceContracts.contains(method);
@@ -628,6 +637,12 @@ std::vector<ContractProbe> silver(
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
                     std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract, orderProof});
+    if (budgetSeconds) {
+      auto* clock = &clocks.emplace_back(budgetSeconds);
+      work.back().clock = clock;
+      mainClocks.resize(programs.size() + 1, clock);
+      if (domainTest) domainClocks.push_back(clock);
+    }
     work.back().domainTest = domainTest;
     work.back().probe = std::move(probe);
     work.back().uniqueness = std::move(uniqueness);
@@ -688,8 +703,11 @@ std::vector<ContractProbe> silver(
     originals.push_back(std::move(programs[id]));
     programs[id] = withDefines("#define PORK_SINGLE_INPUT 1\n", originals.back());
   }
-  auto results = proveAll(programs, prover, jobs, run, progress);
+  // Resolve shared tool versions before cache keys are requested under root clocks.
+  if (!mainClocks.empty()) (void)prover.configuration();
+  auto results = proveAll(programs, prover, jobs, mainClocks, run, progress);
   std::vector<std::string> fallback;
+  std::vector<ProofBudget*> fallbackClocks;
   std::vector<std::size_t> retryIds;
   for (std::size_t i = 0; i < witnessProbes.size(); ++i) {
     auto [id, job] = witnessProbes[i];
@@ -711,9 +729,10 @@ std::vector<ContractProbe> silver(
     }
     retryIds.push_back(id);
     fallback.push_back(programs[id]);
+    if (budgetSeconds) fallbackClocks.push_back(job->clock);
   }
   if (!fallback.empty()) {
-    auto full = proveAll(fallback, prover, jobs);
+    auto full = proveAll(fallback, prover, jobs, fallbackClocks);
     for (std::size_t i = 0; i < full.size(); ++i) results[retryIds[i]] = std::move(full[i]);
   }
   // SLV-125: a proof by induction that fails is made again with the loops
@@ -749,6 +768,7 @@ std::vector<ContractProbe> silver(
     auto retry = [&](auto defines, auto select, bool Job::*mode) {
       std::vector<std::vector<std::size_t>> again;
       std::vector<std::string> variant;
+      std::vector<ProofBudget*> variantClocks;
       for (Job& job : work) {
         if (!pending(job) || !select(job)) continue;
         std::vector<std::size_t> ids{job.proof};
@@ -757,9 +777,10 @@ std::vector<ContractProbe> silver(
         if (job.orderProof) ids.push_back(*job.orderProof);
         for (std::size_t id : ids) variant.push_back(withDefines(defines(job), programs[id]));
         again.push_back(std::move(ids));
+        if (budgetSeconds) variantClocks.resize(variant.size(), job.clock);
         job.*mode = true;
       }
-      auto second = proveAll(variant, prover, jobs);
+      auto second = proveAll(variant, prover, jobs, variantClocks);
       std::size_t at = 0;
       for (const auto& ids : again) {
         for (std::size_t k = 0; k < ids.size(); ++k) {
@@ -794,7 +815,7 @@ std::vector<ContractProbe> silver(
       const auto& answer = results[job.proof];
       checkDomain[*job.domainTest] = answer ? answer->empty() : hitLimit(answer.error());
     }
-  auto witnesses = proveAll(domainTests, prover, jobs, checkDomain);
+  auto witnesses = proveAll(domainTests, prover, jobs, domainClocks, checkDomain);
   auto witnessed = [&](const Job& job) { return hasWitness(witnesses[*job.domainTest]); };
   // The domain harness assumes every precondition before the extra bound.
   // Its marker therefore also witnesses the ordinary preconditions, but
@@ -811,6 +832,7 @@ std::vector<ContractProbe> silver(
     std::vector<Job*> pending;
     std::vector<bool> selected;
     std::vector<std::string> restricted;
+    std::vector<ProofBudget*> restrictedClocks;
     for (auto& job : work) {
       if (!job.domainTest || !witnessed(job)) continue;
       const auto& answer = results[job.proof];
@@ -818,8 +840,9 @@ std::vector<ContractProbe> silver(
       pending.push_back(&job);
       selected.push_back(run.empty() || run[job.proof]);
       restricted.push_back(withDefines(kApplyProofBound, programs[job.proof]));
+      if (budgetSeconds) restrictedClocks.push_back(job.clock);
     }
-    auto retries = proveAll(restricted, prover, jobs, selected);
+    auto retries = proveAll(restricted, prover, jobs, restrictedClocks, selected);
     for (std::size_t i = 0; i < pending.size(); ++i) {
       auto& job = *pending[i];
       describeBoundRetry(retries[i], job.parts.front()->proofDomain);
@@ -866,6 +889,7 @@ std::vector<ContractProbe> silver(
   // Never replace a safety proof or infer dead code from this subset.
   {
     std::vector<std::string> shortRuns;
+    std::vector<ProofBudget*> shortRunsClocks;
     std::vector<const Job*> pending;
     for (const Job& job : work) {
       if (!job.reachTest || (!run.empty() && !run[job.proof]) || results[*job.reachTest] ||
@@ -875,9 +899,10 @@ std::vector<ContractProbe> silver(
       if (!source.contains("defined(PORK_SHORT_REACH)")) continue;
       pending.push_back(&job);
       shortRuns.push_back(withDefines("#define PORK_SHORT_REACH 1\n", source));
+      if (budgetSeconds) shortRunsClocks.push_back(job.clock);
     }
     if (!pending.empty()) {
-      auto answers = proveAll(shortRuns, prover, jobs);
+      auto answers = proveAll(shortRuns, prover, jobs, shortRunsClocks);
       for (std::size_t i = 0; i < answers.size(); ++i) {
         const auto& job = *pending[i];
         auto& answer = answers[i];
@@ -1187,6 +1212,7 @@ std::vector<ContractProbe> silver(
   // verdict stay.
   {
     std::vector<std::string> freed;
+    std::vector<ProofBudget*> freedClocks;
     std::vector<std::size_t> who;
     for (const auto& [i, ids] : unreachedRoot) {
       const CFunction& root = *work[i].parts.front();
@@ -1194,10 +1220,11 @@ std::vector<ContractProbe> silver(
       if (root.insideInvariants.empty() || !source.contains("#ifndef PORK_FREE_INSIDE")) continue;
       freed.push_back(withDefines("#define PORK_FREE_INSIDE 1\n", source));
       who.push_back(i);
+      if (budgetSeconds) freedClocks.push_back(work[i].clock);
     }
     // the statements an invariant inside rules out, and the invariants
     std::map<std::pair<const CFunction*, std::size_t>, std::string> ruledOut;
-    auto answers = proveAll(freed, prover, jobs);
+    auto answers = proveAll(freed, prover, jobs, freedClocks);
     for (std::size_t n = 0; n < who.size(); ++n) {
       if (!answers[n]) continue;
       const Job& job = work[who[n]];
@@ -1262,6 +1289,7 @@ std::vector<ContractProbe> silver(
     };
     std::vector<ProgramsB> jobB;
     std::vector<std::string> programsB;
+    std::vector<ProofBudget*> programsBClocks;
     for (std::size_t i = 0; i < work.size(); ++i) {
       bool unsat = unsatisfiableInA.contains(i);
       bool unreached = unsat || unreachedInA.contains(i);
@@ -1286,23 +1314,26 @@ std::vector<ContractProbe> silver(
         programsB.push_back("#define PORK_VECTOR_B\n" + domainTests[*work[i].domainTest]);
       }
       jobB.push_back(b);
+      if (budgetSeconds) programsBClocks.resize(programsB.size(), work[i].clock);
     }
     // A slice abstracts state, so it may prove safety but cannot supply
     // concrete findings or witnesses. Leave self-tests and reach untouched.
     std::vector<std::string> slices;
+    std::vector<ProofBudget*> slicesClocks;
     std::vector<std::size_t> ids;
     for (const auto& b : jobB) {
       const auto* root = work[b.job].parts.front();
       if (!root->sliceB) continue;
       ids.push_back(b.proof);
+      if (budgetSeconds) slicesClocks.push_back(work[b.job].clock);
       slices.push_back("#define PORK_VECTOR_B\n#define PORK_SLICE_" + root->name + " 1\n" +
                        programs[work[b.job].proof]);
     }
-    auto attempts = proveAll(slices, prover, jobs);
+    auto attempts = proveAll(slices, prover, jobs, slicesClocks);
     std::vector<bool> concrete(programsB.size(), true);
     for (std::size_t i = 0; i < ids.size(); ++i)
       if (attempts[i] && attempts[i]->empty()) concrete[ids[i]] = false;
-    auto proved = proveAll(programsB, prover, jobs, concrete);
+    auto proved = proveAll(programsB, prover, jobs, programsBClocks, concrete);
     for (std::size_t i = 0; i < ids.size(); ++i)
       if (!concrete[ids[i]]) proved[ids[i]] = std::move(attempts[i]);
     for (const ProgramsB& b : jobB) {
@@ -1321,6 +1352,7 @@ std::vector<ContractProbe> silver(
       bool restrictedB = false;
       if (b.domain && !provedB && hitLimit(provedB.error()) && !provedB.error().notRun &&
           hasWitness(proved[*b.domain])) {
+        ProofBudget::Scope scope(job.clock);
         provedB = prover.prove(withDefines(kApplyProofBound, programsB[b.proof]));
         restrictedB = true;
         if (!provedB && !provedB.error().notRun) {
@@ -1412,6 +1444,7 @@ std::vector<ContractProbe> silver(
     };
     std::vector<LambdaPrograms> jobL;
     std::vector<std::string> programsL;
+    std::vector<ProofBudget*> programsLClocks;
     for (const auto& [i, ids] : lambdaUnreached) {
       const Job& job = work[i];
       if (job.verdict->kind == Verdict::Kind::silver || !job.reachTest) continue;
@@ -1422,8 +1455,9 @@ std::vector<ContractProbe> silver(
       jobL.push_back({i, programsL.size(), programsL.size() + 1});
       programsL.push_back(proof.substr(0, proof.size() - root.entry.size()) + root.lambdaEntry);
       programsL.push_back(reach.substr(0, reach.size() - root.entry.size()) + root.lambdaEntry);
+      if (budgetSeconds) programsLClocks.resize(programsL.size(), job.clock);
     }
-    auto proved = proveAll(programsL, prover, jobs);
+    auto proved = proveAll(programsL, prover, jobs, programsLClocks);
     for (const LambdaPrograms& l : jobL) {
       Job& job = work[l.job];
       const ProofResult& pr = proved[l.proof];
@@ -1446,6 +1480,7 @@ std::vector<ContractProbe> silver(
   {
     std::vector<std::size_t> wideJob;
     std::vector<std::string> widePrograms;
+    std::vector<ProofBudget*> wideProgramsClocks;
     for (std::size_t i = 0; i < work.size(); ++i) {
       if (work[i].verdict->kind != Verdict::Kind::silver || unboundedByB.contains(i)) continue;
       if (!run.empty() && !run[work[i].proof]) continue;
@@ -1454,9 +1489,10 @@ std::vector<ContractProbe> silver(
         if (!c->widePrefix.empty()) withBound = c;
       if (withBound == nullptr) continue;
       wideJob.push_back(i);
+      if (budgetSeconds) wideProgramsClocks.push_back(work[i].clock);
       widePrograms.push_back(withBound->widePrefix + programs[work[i].proof]);
     }
-    auto wide = proveAll(widePrograms, prover, jobs);
+    auto wide = proveAll(widePrograms, prover, jobs, wideProgramsClocks);
     for (std::size_t k = 0; k < wideJob.size(); ++k) {
       Job& job = work[wideJob[k]];
       unsigned bound = 0;
@@ -1518,6 +1554,7 @@ std::vector<ContractProbe> silver(
     };
     std::vector<Tip> tips;
     std::vector<std::string> tipPrograms;
+    std::vector<ProofBudget*> tipProgramsClocks;
     for (std::size_t i = 0; i < work.size(); ++i) {
       Verdict& v = *work[i].verdict;
       if (v.kind != Verdict::Kind::stone || (!run.empty() && !run[work[i].proof])) continue;
@@ -1542,6 +1579,7 @@ std::vector<ContractProbe> silver(
           tipPrograms.push_back(make(programs[*work[i].reachTest]));
         }
         tips.push_back(std::move(t));
+        if (budgetSeconds) tipProgramsClocks.resize(tipPrograms.size(), work[i].clock);
       };
       auto candidate = [&](const std::string& cond, const std::string& text, int group) {
         std::string define = "#define PORK_TRY_PRE (" + cond + ")\n";
@@ -1606,7 +1644,7 @@ std::vector<ContractProbe> silver(
         candidate(cond, " (with PORK_PRE(" + cond + ") the proof holds)", 0);
       }
     }
-    auto tried = proveAll(tipPrograms, prover, jobs);
+    auto tried = proveAll(tipPrograms, prover, jobs, tipProgramsClocks);
     std::set<std::pair<std::size_t, int>> tipped;
     for (const Tip& t : tips) {
       if (!tried[t.proof] || !tried[t.proof]->empty() || tipped.contains({t.job, t.group})) continue;
@@ -1849,6 +1887,8 @@ std::vector<ContractProbe> silver(
       v.reason += " (bound search skipped: " + why + ")";
       continue;
     }
+    ProofBudget::Scope scope(job.clock);
+    if (ProofBudget::expired()) continue;
     const auto sat = program.substr(0, program.size() - root.entry.size()) + witness;
     unsigned tried = 0;
     std::string attempts;
@@ -1858,6 +1898,7 @@ std::vector<ContractProbe> silver(
       return it == root.receiverBounds.end() ? condition : it->second;
     };
     auto probe = [&](const std::string& condition) {
+      if (ProofBudget::expired()) return Probe::stop;
       if (!attempts.empty()) attempts += ", ";
       attempts += display(condition);
       ++tried;
@@ -1938,6 +1979,7 @@ std::vector<ContractProbe> silver(
   auto lister = [&] {
     for (std::size_t i = nextListed++; i < listed.size(); i = nextListed++) {
       auto [v, job] = listed[i];
+      ProofBudget::Scope scope(job->clock);
       auto found = prover.checks(programs[job->proof]);
       v->unchecked = found ? uncheckedItems(*found, job->parts.front()->name, job->root->name) : std::vector<std::string>{"unknown"};
     }
@@ -2141,7 +2183,7 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
     if (probes.size() == before) v.flowOracle.push_back("untested: no outputs");
   }
 
-  auto results = proveAll(programs, prover, jobs, {}, progress);
+  auto results = proveAll(programs, prover, jobs, {}, {}, progress);
   std::map<Verdict*, std::pair<unsigned, unsigned>> counts;  // (prövade, hål)
   std::map<Verdict*, unsigned> untested;
   for (const Probe& p : probes) {

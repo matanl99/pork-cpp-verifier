@@ -1,4 +1,5 @@
 #include "CbmcProver.hpp"
+#include "ProofBudget.hpp"
 
 #include "ProverProcess.hpp"
 
@@ -281,7 +282,7 @@ std::string CbmcProver::noteFor(const std::string& program) const {
 // a reachability witness. Both must be preserved. Retry the same source
 // with full unwinding, even if the primary timed out on the short pass.
 ProofResult CbmcProver::finish(const std::string& program, const std::string& path, ProofResult result) {
-  if (!options_.portfolio || result || !result.error().timedOut || options_.hunt || options_.conflicts)
+  if (ProofBudget::expired() || !options_.portfolio || result || !result.error().timedOut || options_.hunt || options_.conflicts)
     return result;
   ++retries_;
   Options raw = options_;

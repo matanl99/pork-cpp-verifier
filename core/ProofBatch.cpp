@@ -19,7 +19,8 @@ void describeBoundRetry(ProofResult& answer, const std::string& domain) {
 }
 
 std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
-                                     const std::vector<bool>& run, const ProofProgress& progress) {
+                                     const std::vector<bool>& run, const ProofProgress& progress,
+                                     const std::vector<ProofBudget*>& budgets) {
   std::vector<ProofResult> results(programs.size());
   std::atomic<std::size_t> next{0};
   std::atomic<std::size_t> done{0};
@@ -27,7 +28,11 @@ std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, I
   auto worker = [&] {
     for (std::size_t i = next++; i < programs.size(); i = next++) {
       if (run.empty() || run[i]) {
-        results[i] = prover.prove(programs[i]);
+        {
+          ProofBudget::Scope scope(budgets.empty() ? nullptr : budgets.at(i));
+          if (ProofBudget::expired()) results[i] = std::unexpected(ProofBudget::exhausted());
+          else results[i] = prover.prove(programs[i]);
+        }
         if (progress) progress(++done, total);
         continue;
       }

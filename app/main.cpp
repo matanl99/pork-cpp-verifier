@@ -95,8 +95,11 @@ llvm::cl::opt<unsigned> vectorGrowth(
     "vector-growth",
     llvm::cl::desc("Elements a std::vector may grow beyond the largest input size (default 8)"),
     llvm::cl::init(8), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> silverBudget(
+    "silver-budget", llvm::cl::desc("Total active seconds per Silver function across attempts (0 disables the budget)"),
+    llvm::cl::init(0), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> proverTimeout(
-    "silver-timeout", llvm::cl::desc("Seconds per function for the prover (default: from --silver-effort, quick 10)"),
+    "silver-timeout", llvm::cl::desc("Seconds per prover attempt (default: from --silver-effort, quick 10)"),
     llvm::cl::init(120), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> stoneJobs(
     "jobs", llvm::cl::desc("Translation units analysed in parallel (default: cores, at most RAM / 2 GB)"),
@@ -723,6 +726,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-prepass requires Silver with CBMC and off, samples, interval or quick\n";
     return pork::analysisFailed;
   }
+  if (silverBudget && !silverOpt) {
+    llvm::errs() << fatal << "--silver-budget requires Silver\n";
+    return pork::analysisFailed;
+  }
+  if (silverBudget) llvm::errs() << "pork: silver: function budget " << silverBudget << " s\n";
   if (silverSmallWitness && (!silverOpt || silverProver != "cbmc")) {
     llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
     return pork::analysisFailed;
@@ -1160,7 +1168,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   if (!keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
     std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                           silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
+                           silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget);
     evaSummary();
     report.finish();
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
@@ -1180,7 +1188,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::CachingProver cached(prover, {dir, silverSlow, noSilverCache});
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget);
   evaSummary();
   if (noSilverCache) {
     if (cached.stored() > 0)

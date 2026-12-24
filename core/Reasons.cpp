@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <regex>
+#include <limits>
 #include <tuple>
 
 namespace pork {
@@ -235,6 +236,14 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     if (!limitHit) {
       l.kind = "tool error";
       return l;
+    }
+    if (auto at = r.find("Silver function budget exhausted after "); at != r.npos) {
+      // A prior solver timeout in the same message has its own limit.
+      r.remove_prefix(at);
+      l.tool = "pork";
+      const auto seconds = numberBefore(r, "s");
+      return withValue("time", "s", "--silver-budget", "--silver-budget=" +
+                       std::to_string(seconds > std::numeric_limits<unsigned>::max() / 2 ? 0 : 2 * seconds));
     }
     if (std::uint64_t mb = numberBefore(r, "MB"); r.contains("out of memory") && mb != 0)
       return withValue("memory", "MB", "--silver-memory", "--silver-memory=" + std::to_string(2 * mb));
