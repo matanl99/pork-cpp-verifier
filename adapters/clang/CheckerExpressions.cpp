@@ -1355,7 +1355,9 @@ Reason Checker::declRef(const DeclRefExpr* dr) {
       std::string name = vd->getQualifiedNameAsString();
       if (const auto* in = dyn_cast<FunctionDecl>(vd->getDeclContext()); vd->isStaticLocal() && in != nullptr)
         name = in->getQualifiedNameAsString() + "()::" + vd->getNameAsString();
-      callees_.emplace(std::string(kSharedStatePrefix) + name, Callee{name, "shared state " + name, true, ""});
+      callees_.emplace(std::string(kSharedStatePrefix) + name,
+                       Callee{name, "shared state " + name + (destroyedAtExit(*vd) ? " until it is destroyed at program exit" : ""),
+                              true, ""});
       return std::nullopt;
     }
     Reason r = staticVariable(*vd);

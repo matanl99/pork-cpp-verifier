@@ -611,7 +611,15 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
       std::set<std::string> found = f.assumedTypes;
       for (const auto& [calleeUsr, callee] : f.callees) {
         // STN-190, STN-204: the task is also an ordinary callee
-        if (calleeUsr.starts_with(kAsyncPrefix) || calleeUsr.starts_with(kParallelPrefix)) continue;
+        if (calleeUsr.starts_with(kAsyncPrefix) || calleeUsr.starts_with(kParallelPrefix)) {
+          // STN-238 (experiment): the shared state that the task reaches
+          // is reached by the function that starts it.
+          std::string task(calleeUsr.substr((calleeUsr.starts_with(kAsyncPrefix) ? kAsyncPrefix : kParallelPrefix).size()));
+          if (auto t = v.find(task); t != v.end())
+            for (const std::string& a : t->second.assumptions)
+              if (a.starts_with("shared state ")) found.insert(a);
+          continue;
+        }
         for (const std::string& target : dispatchTargets(impl, calleeUsr)) {
           const Verdict& t = v.at(target);
           if (t.kind == Kind::trusted) found.insert(facts.at(target).name);

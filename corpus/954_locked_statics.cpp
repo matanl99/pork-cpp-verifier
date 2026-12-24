@@ -5,6 +5,7 @@
 // share it. The verdict names it: `shared state <name>`.
 
 // std-trust: builtin
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -126,6 +127,40 @@ void ok_registry_put(const std::string& k, int v) { Registry::instance().put(k, 
 // expect: stone: assuming shared state Registry::instance()::r
 int ok_registry_get(const std::string& k) { return Registry::instance().get(k); }
 
+// Its fields have destructors: the verdict says until when it holds.
+// rules: STN-238
+// expect: stone: assuming shared state Registry::instance()::r until it is destroyed at program exit
+int ok_registry_lifetime(const std::string& k) { return Registry::instance().get(k) + 1; }
+
+struct Quiet {
+  int v = 0;
+  std::string name;
+};
+
+// A class of the program's among the fields, built without its code.
+class Quiets {
+ public:
+  // rules: STN-238
+  // expect: stone: assuming shared state Quiets::instance()::q
+  static Quiets& instance() {
+    static Quiets q;
+    return q;
+  }
+  // rules: STN-238
+  // expect: stone: assuming std::map::size
+  std::size_t count() const {
+    std::scoped_lock lock(m_);
+    return by_name_.size();
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::map<std::string, Quiet> by_name_;
+  Quiet first_;
+  int limit_ = 2 * 5;
+  std::string label_ = "quiets";
+};
+
 class Holder {
  public:
   // rules: STN-238, STN-26
@@ -142,8 +177,9 @@ Tally Holder::shared_;
 // expect: stone: assuming shared state tally
 void ok_worker() { tally.add(1); }
 
+// The function that starts the threads reaches what they reach.
 // rules: STN-238, STN-206
-// expect: stone: assuming type std::jthread
+// expect: stone: assuming shared state tally
 void ok_two_threads() {
   std::jthread a(ok_worker);
   std::jthread b(ok_worker);
@@ -231,6 +267,82 @@ InitializerCalls& bad_initializer_calls() {
   static InitializerCalls c;
   return c;
 }
+
+int start_again();
+constexpr auto start_pointer = &start_again;
+
+// The library calls the program's function through a constant pointer,
+// and that function comes back to instance() before c is built.
+class ThroughPointer {
+ public:
+  // rules: STN-238
+  // expect: not-stone: return type ThroughPointer &
+  static ThroughPointer& instance() {
+    static ThroughPointer c;
+    return c;
+  }
+  // rules: STN-238
+  // expect: stone: assuming std::scoped_lock
+  int get() const {
+    std::scoped_lock lock(m_);
+    return n_;
+  }
+
+ private:
+  mutable std::mutex m_;
+  int n_ = std::invoke(start_pointer);
+};
+
+// rules: STN-9
+// expect: not-stone: calls non-stone 'ThroughPointer::instance'
+int start_again() { return ThroughPointer::instance().get(); }
+
+struct Loud {
+  // rules: STN-9
+  // expect: not-stone: calls 'start_value' with no definition
+  Loud() : v(start_value()) {}
+  int v;
+};
+
+struct LoudLess {
+  // rules: STN-9
+  // expect: not-stone: calls 'start_value' with no definition
+  LoudLess() : bias(start_value()) {}
+  // rules: STN-4
+  // expect: stone
+  bool operator()(int a, int b) const { return a + bias < b; }
+  int bias;
+};
+
+// The library builds two elements, and each runs the program's constructor.
+class LoudElements {
+ public:
+  // rules: STN-238
+  // expect: not-stone: return type LoudElements &
+  static LoudElements& instance() {
+    static LoudElements e;
+    return e;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::array<Loud, 2> pair_;
+};
+
+// The map builds its comparator.
+class LoudComparator {
+ public:
+  // rules: STN-238
+  // expect: not-stone: return type LoudComparator &
+  static LoudComparator& instance() {
+    static LoudComparator e;
+    return e;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::map<int, int, LoudLess> map_;
+};
 
 class UserDestroyed {
  public:
