@@ -8,6 +8,8 @@
 // itself is a dispatch to them (Dispatch.hpp) for every rule that looks at
 // what a call may change.
 
+#include "PorkHeader.hpp"
+
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
@@ -288,8 +290,7 @@ inline std::optional<std::string> pointerUseProblem(
       }
       if (const auto* c = dyn_cast_or_null<CallExpr>(up))
         if (const FunctionDecl* f = c->getDirectCallee();
-            f != nullptr && (f->getQualifiedNameAsString() == "pork::depends" ||
-                             f->getQualifiedNameAsString() == "pork::depends_result"))
+            f != nullptr && (hasAnnotation(*f, "pork::depends") || hasAnnotation(*f, "pork::depends_result")))
           return;
       // `p = f;` as a statement
       if (const auto* a = dyn_cast_or_null<BinaryOperator>(p);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "PorkHeader.hpp"
 #include "LocalOwner.hpp"
 #include "LoanSummaries.hpp"
 
@@ -64,9 +65,6 @@ void staticOwnerOrigins(const clang::VarDecl& v, const TrustList& trust, Functio
 // Klassens form för en metod (FunctionFacts::fieldReach m.fl., STN-55).
 void classShape(const clang::CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f);
 
-// Sant om någon deklaration av funktionen (eller av templatemönstret den är
-// en instans av) har [[clang::annotate("<annotation>")]].
-bool hasAnnotation(const clang::FunctionDecl& fd, std::string_view annotation);
 
 // Unified Symbol Resolution för en deklaration ("" om den inte går att ta fram).
 std::string usrOf(const clang::Decl& d);

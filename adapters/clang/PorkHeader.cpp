@@ -1,6 +1,8 @@
 #include "PorkHeader.hpp"
 
+#include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
+#include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Stmt.h>
 
 #include <algorithm>
@@ -80,6 +82,26 @@ bool contractMarker(std::string_view annotation) {
       "pork::pre", "pork::proved_for", "pork::proof_value", "pork::post", "pork::unchanged",
       "pork::old", "pork::depends", "pork::depends_result", "pork::loop_invariant"};
   return std::ranges::find(kMarkers, annotation) != kMarkers.end();
+}
+
+bool hasAnnotation(const clang::FunctionDecl& fd, std::string_view annotation) {
+  // STN-256: a contract function's annotation counts only in pork's header.
+  bool marker = contractMarker(annotation);
+  const clang::SourceManager& sm = fd.getASTContext().getSourceManager();
+  auto annotated = [&](const clang::FunctionDecl& d) {
+    for (const clang::FunctionDecl* r : d.redecls())
+      for (const auto* a : r->specific_attrs<clang::AnnotateAttr>())
+        if (std::string_view(a->getAnnotation()) == annotation && (!marker || porkContractFunction(fd, *r, *a, sm)))
+          return true;
+    return false;
+  };
+  if (annotated(fd)) return true;
+  // An instance has the annotation of the template it comes from; an
+  // explicit specialization is a declaration of its own.
+  if (fd.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization) return false;
+  const clang::FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
+  if (pattern == nullptr && fd.getPrimaryTemplate() != nullptr) pattern = fd.getPrimaryTemplate()->getTemplatedDecl();
+  return pattern != nullptr && annotated(*pattern);
 }
 
 }  // namespace pork

@@ -116,26 +116,6 @@ std::string displayName(const FunctionDecl& fd) {
   return out;
 }
 
-bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
-  // STN-256: a contract function's annotation counts only in pork's header.
-  bool marker = contractMarker(annotation);
-  const SourceManager& sm = fd.getASTContext().getSourceManager();
-  auto annotated = [&](const FunctionDecl& d) {
-    for (const FunctionDecl* r : d.redecls())
-      for (const auto* a : r->specific_attrs<AnnotateAttr>())
-        if (std::string_view(a->getAnnotation()) == annotation && (!marker || porkContractFunction(fd, *r, *a, sm)))
-          return true;
-    return false;
-  };
-  if (annotated(fd)) return true;
-  // An instance has the annotation of the template it comes from; an
-  // explicit specialization is a declaration of its own.
-  if (fd.getTemplateSpecializationKind() == TSK_ExplicitSpecialization) return false;
-  const FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
-  if (pattern == nullptr && fd.getPrimaryTemplate() != nullptr) pattern = fd.getPrimaryTemplate()->getTemplatedDecl();
-  return pattern != nullptr && annotated(*pattern);
-}
-
 bool isContractHelper(const FunctionDecl& fd) {
   for (const char* a : {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
                         "pork::loop_invariant"})

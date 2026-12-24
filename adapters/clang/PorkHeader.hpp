@@ -2,6 +2,7 @@
 // known by their text as this pork was built with them (STN-128).
 #pragma once
 #include <clang/AST/Attr.h>
+#include <clang/AST/Decl.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/StringRef.h>
 
@@ -35,5 +36,11 @@ bool porkContractFunction(const clang::FunctionDecl& fd, const clang::FunctionDe
 // Annotations that mark pork's contract functions (pork::pre, pork::post ...):
 // they count only on the functions pork's header declares (STN-256).
 bool contractMarker(std::string_view annotation);
+
+// Some declaration of the function (or of the template pattern it is an
+// instance of) has [[clang::annotate("<annotation>")]]; a contract marker
+// only as spelled in pork's header. The one way the adapter knows pork's
+// annotations on functions (tests/check_annotation_queries.py).
+bool hasAnnotation(const clang::FunctionDecl& fd, std::string_view annotation);
 
 }  // namespace pork
