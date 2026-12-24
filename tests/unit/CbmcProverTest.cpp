@@ -246,6 +246,68 @@ TEST(CbmcProverCrash, CrashedSolverIsNotAProofAndMinisatAnswers) {
       << p.noteFor(kProvable);
 }
 
+// Reproduce both statuses without relying on the race between the solver
+// writing its marker and the process group being stopped.
+TEST(CbmcProverCrash, TimeoutTakesPriorityOverSolverPipeMarker) {
+  Script solver("exit 141\n");
+  Script tool(R"(while [ "$#" -gt 0 ]; do
+  if [ "$1" = --external-sat-solver ]; then
+    "$2"
+    exec sleep 10
+  fi
+  if [ "$1" = --no-sat-preprocessor ]; then
+    echo '[{"messageType":"ERROR","messageText":"Out of memory"}]'
+    exit 6
+  fi
+  shift
+done
+exit 1
+)");
+  for (bool automatic : {false, true}) {
+    CbmcProver::Options o;
+    o.solver = solver.str();
+    o.cbmc = tool.str();
+    o.timeoutSeconds = 1;
+    o.portfolio = automatic;
+    o.counterexample = true;
+    CbmcProver p(o);
+    auto r = p.prove(kProvable);
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().timedOut, !automatic);
+    EXPECT_EQ(r.error().outOfMemoryAt, automatic ? o.memoryLimitMB : 0u);
+    EXPECT_NE(r.error().message.find("timed out"), std::string::npos);
+    EXPECT_EQ(r.error().message.find("crashed"), std::string::npos);
+    EXPECT_EQ(p.retries(), automatic ? 1u : 0u);
+    EXPECT_EQ(p.retryAnswers(), 0u);
+    EXPECT_TRUE(p.noteFor(kProvable).empty());
+  }
+}
+
+TEST(CbmcProverCrash, IndependentPipeFailureStillRequiresMinisat) {
+  if (!haveCbmc()) GTEST_SKIP();
+  Script solver("exit 141\n");
+  Script tool(R"(previous=
+for arg in "$@"; do
+  if [ "$previous" = --external-sat-solver ]; then
+    "$arg"
+    exit 6
+  fi
+  previous=$arg
+done
+exec cbmc "$@"
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.solver = solver.str();
+  o.portfolio = true;
+  CbmcProver p(o);
+  auto r = p.prove(kOverflow);
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  ASSERT_EQ(r->size(), 1u);
+  EXPECT_NE(p.noteFor(kOverflow).find("crashed (SIGPIPE), checked with minisat"), std::string::npos);
+  EXPECT_EQ(p.retries(), 0u);
+}
+
 TEST(CbmcProverCrash, SolverTextOnStderrDoesNotDisturbTheAnswer) {
   if (!haveCbmc()) GTEST_SKIP() << "cbmc saknas";
   auto cadical = llvm::sys::findProgramByName("cadical");

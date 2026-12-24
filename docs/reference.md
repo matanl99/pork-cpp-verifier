@@ -911,7 +911,10 @@ nonzero `--silver-conflicts` are incompatible with this option.
 Only a property with status SUCCESS counts as proved. When the solver or
 cbmc crashes, the same program is run again with MiniSAT, and the verdict
 says so: `silver (cadical crashed (SIGABRT), proved with minisat)`. Such an
-answer is not cached. Every prover runs in its own process group, which is
+answer is not cached. If Pork stops CBMC at its deadline, the solver can
+receive SIGPIPE when CBMC closes its pipe. Pork counts this as a timeout
+and follows the timeout retry policy. A separate solver failure still
+invalidates the answer. Every prover runs in its own process group, which is
 killed when it ends, so no solver is left running.
 
 ### Time, memory and effort

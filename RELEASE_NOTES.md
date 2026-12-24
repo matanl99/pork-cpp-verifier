@@ -509,6 +509,12 @@ Changes since 0.15.0.
   so the sign bit and the payload of a NaN survive the copy. Earlier
   such a proof could fail on a correct program. Other programs keep the
   default encoding, and proofs with CBMC are unchanged (SLV-101).
+- **Stopping CBMC at its deadline is a timeout, not a solver crash.**
+  When Pork stops CBMC, the SAT solver can end on a closed pipe. That
+  was read as a crash of the solver and could start an extra try with
+  another solver. It now counts as a timeout and follows the retry
+  policy for timeouts. A separate failure of the solver still
+  invalidates the answer.
 
 ## 0.15.0
 

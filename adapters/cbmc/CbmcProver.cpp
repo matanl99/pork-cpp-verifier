@@ -227,6 +227,8 @@ std::string CbmcProver::configuration() const {
     if (options_.solver == "minisat-raw") out += " --no-sat-preprocessor";
     if (options_.counterexample) out += " --trace";
     for (const std::string& f : solverFlags_) out += " " + f;
+    // A cached timeout can carry the old, misleading crash diagnostic.
+    if (externalSolver()) out += " external-status-v2";
     if (!solverFlags_.empty()) out += "\nsolver " + versionOf(options_.solver);
     out += "\n";  // tids- och minnesgränsen ingår inte (SLV-99)
     out += process::contractSources(options_.contracts, options_.includeDirs);  // PR1
@@ -550,12 +552,6 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   if (program.contains("#define PORK_SINGLE_INPUT 1\n")) label = "single " + label;
   if (options_.solver == "minisat-raw") label = "minisat-raw " + label;
   auto run = process::run("cbmc", *cbmc, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB, label});
-  if (!failedMarker.path.empty())
-    if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path)) {
-      std::string tail = stderrTail(errors.path);
-      return {std::unexpected(ProverError{"the SAT solver crashed"}),
-              solverName + " crashed (" + exitText((*m)->getBuffer()) + ")", tail};
-    }
   if (!run) {
     // cbmc kraschade (inte tidsgräns, avbrott eller SIGKILL, som minnesgränsen
     // ger): inget svar som gäller.
@@ -566,6 +562,14 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     }
     return {std::unexpected(run.error()), ""};
   }
+  // Killing CBMC closes the solver pipe. A marker written during cleanup
+  // (often SIGPIPE) must not override the process failure or trigger a crash retry.
+  if (!failedMarker.path.empty())
+    if (auto m = llvm::MemoryBuffer::getFile(failedMarker.path)) {
+      std::string tail = stderrTail(errors.path);
+      return {std::unexpected(ProverError{"the SAT solver crashed"}),
+              solverName + " crashed (" + exitText((*m)->getBuffer()) + ")", tail};
+    }
   int rc = *run;
 
   auto buf = llvm::MemoryBuffer::getFile(output.path);
