@@ -266,6 +266,8 @@ add_test(NAME corpus_rules
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
 add_test(NAME language_promises
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_language_promises.py $<TARGET_FILE:pork>)
+add_test(NAME local_owner_scalar_flow
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_scalar_owner.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_array_field
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_field.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_chain_model

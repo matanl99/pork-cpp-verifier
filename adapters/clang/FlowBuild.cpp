@@ -1,4 +1,5 @@
 #include "FlowBuild.hpp"
+#include "ScalarOwner.hpp"
 #include "Assert.hpp"
 #include "Memset.hpp"
 #include "StdOutput.hpp"
@@ -173,6 +174,11 @@ class Builder {
   Builder(const FunctionDecl& fd, const LoanSummaries* lib, std::vector<CaptureParam> caps)
       : fd_(fd), lib_(lib), lambdaBody_(true), caps_(std::move(caps)) {
     for (const CaptureParam& c : caps_) capNames_[c.var] = c.name;
+  }
+
+  OwningFields owners_;
+  bool scalarOwner(QualType t) {
+    return scalarOwnerField(t.getNonReferenceType()->getAsCXXRecordDecl(), owners_) != nullptr;
   }
 
   FlowGraph run() {
@@ -495,7 +501,8 @@ class Builder {
       // STN-234: what the result depends on is in the target pork does not see.
       if (t->isFunctionPointerType() && pork::openFunctionPointer(*p))
         fail("parameter '" + name + "' is a function pointer whose targets are not known (BRZ-9, STN-234)");
-      else if (refLike(t) && !stringViewParameter(t) && !functionPointer)
+      else if (refLike(t) && !stringViewParameter(t) && !functionPointer &&
+               !(isa<CXXConstructorDecl>(fd_) && scalarMoveConstructor(cast<CXXConstructorDecl>(fd_), owners_)))
         fail(pork::stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr
                  ? "parameter '" + name + "' is a std::function whose targets are not known here (BRZ-10)"
                  : "parameter '" + name + "' can write elsewhere (pointer, iterator or view)");
@@ -588,7 +595,7 @@ class Builder {
       // STN-203: a local function pointer whose targets are known holds
       // which of them it names, a value the flow follows like any other.
       if (localFunctionPointer(*vd)) return pork::pointerTargets(*vd) ? std::optional(localName(vd)) : std::nullopt;
-      if (refLike(vd->getType()) && !(isa<ParmVarDecl>(vd) && stringViewParameter(vd->getType())))
+      if (refLike(vd->getType()) && !scalarOwner(vd->getType()) && !(isa<ParmVarDecl>(vd) && stringViewParameter(vd->getType())))
         return std::nullopt;  // pekar någon annanstans: inget mål
       if (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) {
         if (auto a = aliases_.find(vd); a != aliases_.end()) return a->second;
@@ -1283,6 +1290,12 @@ class Builder {
     // En läsning genom en pekare (`*p`, `p->f`) läser det pekaren pekar på
     // nu, inte värdet som pekaren byggdes av: flödet följer inte det.
     if (readsThroughPointer(e)) {
+      if (const auto* u = dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+        const auto* m = dyn_cast<MemberExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+        const auto* f = m ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+        if (f && f == scalarOwnerField(dyn_cast<CXXRecordDecl>(f->getParent()), owners_))
+          if (auto p = place(m)) return {FlowValue::read(*p + "[*]")};
+      }
       if (auto v = pointerRead(e)) return *v;
       fail("read through a pointer");
       return {};
@@ -1422,6 +1435,10 @@ class Builder {
     if (isa<CXXThisExpr>(e)) return {FlowValue::read("this")};
     if (const auto* c = dyn_cast<CallExpr>(e)) return call(c);
     if (const auto* c = dyn_cast<CXXConstructExpr>(e)) {
+      if (c->getConstructor()->isMoveConstructor() && scalarOwner(c->getType())) {
+        fail("owner move outside direct local initialization");
+        return {};
+      }
       // [util.smartptr.shared.const]: a std::shared_ptr built from a
       // std::weak_ptr throws std::bad_weak_ptr when the observed object has
       // no owner left, which the control block says and other owners
@@ -2771,6 +2788,14 @@ class Builder {
         fail("base or delegating initializer");
         return;
       }
+      if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_); ctor && scalarMoveConstructor(*ctor, owners_)) {
+        const auto field = "." + fieldId(*i->getMember());
+        const auto source = g_.params.at(1) + field;
+        block_->stmts.push_back({FlowStmt::Kind::assign, "this" + field,
+                                 {FlowValue::read(source), FlowValue::read(source + "[*]")}, {}, {}});
+        block_->stmts.push_back({FlowStmt::Kind::assign, source, {}, {}, {}});
+        return;
+      }
       FlowValues v = eval(i->getInit());
       block_->stmts.push_back({FlowStmt::Kind::assign, "this." + fieldId(*i->getMember()), std::move(v), {}, {}});
       return;
@@ -2861,6 +2886,9 @@ class Builder {
         up = pm_->getParent(up);
       if (isa_and_nonnull<DeclStmt>(up)) return;
     }
+    // The declaration handles the transfer once, including the source write.
+    if (const auto* c = dyn_cast<CXXConstructExpr>(ex); c && isa_and_nonnull<DeclStmt>(pm_->getParent(c)) &&
+        scalarMoveConstructor(*c->getConstructor(), owners_)) return;
     if (outputStatement(ex)) return;  // STN-170
     eval(ex);  // anrop som sats
   }
@@ -3092,6 +3120,16 @@ class Builder {
         !ce->requiresZeroInitialization() && ce->getType()->getAsCXXRecordDecl() != nullptr &&
         !ce->getType()->getAsCXXRecordDecl()->field_empty())
       return;
+    // Snapshot the source before clearing it. Only a direct initializer
+    // executes unconditionally at this point in the declaration block.
+    if (const auto* c = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
+        c && c->getNumArgs() == 1 && scalarMoveConstructor(*c->getConstructor(), owners_)) {
+      if (auto source = movedLocal(c->getArg(0))) {
+        block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), {FlowValue::read(*source)}, {}, initNote(*vd)});
+        block_->stmts.push_back({FlowStmt::Kind::assign, *source, {}, {}, {}});
+        return;
+      }
+    }
     if (fieldwiseList(localName(vd), init, initNote(*vd))) return;
     FlowValues v = eval(init);
     block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
@@ -3113,7 +3151,10 @@ class Builder {
   }
   static bool emptyDestructor(const CXXDestructorDecl& d, std::set<const CXXRecordDecl*>& seen) {
     const auto* body = dyn_cast_or_null<CompoundStmt>(d.getBody());
-    if (!d.isDefaulted() && (body == nullptr || !body->body_empty())) return false;
+    if (!d.isDefaulted() && (body == nullptr || !body->body_empty())) {
+      OwningFields owners;
+      return scalarOwnerField(d.getParent(), owners) != nullptr;
+    }
     const CXXRecordDecl* rd = d.getParent();
     if (!seen.insert(rd).second) return false;
     for (const CXXBaseSpecifier& b : rd->bases())
@@ -3194,7 +3235,10 @@ class Builder {
           if (typeArgumentHasUserDtor(a, seen)) return true;
       return false;
     }
-    if (!dtor->isDefaulted()) return true;
+    if (!dtor->isDefaulted()) {
+      OwningFields owners;
+      return !scalarOwnerField(rd, owners);
+    }
     for (const CXXBaseSpecifier& b : rd->bases())
       if (hasUserDtor(b.getType(), seen)) return true;
     for (const CXXBaseSpecifier& b : rd->vbases())

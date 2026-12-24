@@ -118,6 +118,13 @@ which throws std::bad_weak_ptr when no owner is left (`std::shared_ptr<int>
 q(w);`: `not computed: construction of 'std::shared_ptr' from a
 'std::weak_ptr' reads the count of owners, which other owners change`).
 
+For a single STN-106 field owning an arithmetic value, a direct read of
+`*p` observes `this.p[*]`. The field includes presence and payload. A
+move constructor consisting only of a literal null exchange transfers
+the entire field and clears the source. Direct local initialization from
+std::move snapshots the source before that write. A destructor whose only
+statement deletes that field has no surviving output.
+
 These are not reasons, since pork knows enough to compute the flow:
 `o->f` on a std::optional (like `(*o).f`); `push_back(std::move(v))` with a
 local or a by-value parameter v (the call may write v); `while
