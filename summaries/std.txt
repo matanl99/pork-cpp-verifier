@@ -372,6 +372,8 @@ free minmax_element : access interval(0,1) resultIn(0)
 # [alg.partitions], [alg.sort]: the result is a position (or a subrange) in
 # the first range.
 free find(range,...) find_if(range,...) find_if_not(range,...) adjacent_find(range,...) search_n(range,...) : access
+# [alg.find.last]: a subrange at the end of r (ranges only).
+free find_last(range,...) find_last_if(range,...) find_last_if_not(range,...) : access
 free lower_bound(range,...) upper_bound(range,...) equal_range(range,...) partition_point(range,...) : access
 free min_element(range,...) max_element(range,...) is_sorted_until(range,...) is_heap_until(range,...) : access
 free minmax_element(range,...) : access
@@ -723,6 +725,7 @@ reads std::transform_inclusive_scan
 reads std::list::remove_if std::list::unique std::forward_list::remove_if
 reads std::forward_list::unique
 reads std::ranges::transform std::ranges::find_if std::ranges::find_if_not
+reads std::ranges::find_last_if std::ranges::find_last_if_not
 reads std::ranges::count_if std::ranges::all_of std::ranges::any_of
 reads std::ranges::none_of std::ranges::adjacent_find std::ranges::equal
 reads std::ranges::mismatch std::ranges::search std::ranges::search_n

@@ -1,0 +1,10 @@
+type std::vector
+std::vector::*
+type std::allocator
+type std::array
+std::array::*
+type std::ranges::subrange
+std::ranges::subrange::*
+std::ranges::find_last
+std::ranges::find_last_if
+std::ranges::find_last_if_not
