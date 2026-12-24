@@ -481,6 +481,12 @@ add_test(NAME pre_bool
 add_test(NAME local_owners_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_proofs.py $<TARGET_FILE:pork>)
 set_tests_properties(local_owners_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+# A hand-written unique owner through the whole chain: Stone, Bronze,
+# Silver and Gold, each function at the level its `// expect:` names.
+add_test(NAME unique_owner
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_unique_owner.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/unique_owner ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set_tests_properties(unique_owner PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 
 add_test(NAME pork_gold
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gold.py $<TARGET_FILE:pork>)

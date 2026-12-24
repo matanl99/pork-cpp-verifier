@@ -176,3 +176,30 @@ Possible extensions require separate checks.
   at every exit. Reject transfers until both roots can be updated together.
 - For returns, check the expression before cleanup, prove that no loan
   escapes and verify cleanup on every returning path.
+
+## A unique owner written by hand
+
+[tests/unique_owner/unique_owner.cpp](../tests/unique_owner/unique_owner.cpp)
+is a complete user-written unique owner of one int. It covers construction,
+destruction, move construction, move assignment, the empty state, flow
+requirements and pre- and postconditions. The class is an owning pointer
+field (STN-106), not the local-owner grammar above. Each function carries
+the level it shall reach, and the unique_owner test checks all of them
+with `--gold`. Clients reach Gold. The destructor, the move constructor,
+has_value and value reach Silver.
+
+The form follows from the rules:
+
+* A const reader copies `*p_` into a local and returns that local. Written
+  as `p_ ? *p_ : fallback` the result is an lvalue of what `p_` owns, and
+  STN-106 rejects it.
+* A postcondition names the state through member functions (`has_value()`,
+  `value()`), not the field. A lambda that uses the field is outside STN-106.
+* A postcondition that Gold shall use calls only helpers without a
+  postcondition of their own (has_value and value, not value_or): Gold does
+  not build a witness through a helper's contract.
+* PORK_OLD is not allowed in a constructor. A move constructor therefore
+  has no postcondition, and its callers' proofs use its body.
+* Self-assignment through a reference is rejected in the caller by Stone's
+  aliasing rule. The guard in the move assignment operator is checked by
+  that operator's own postcondition.
