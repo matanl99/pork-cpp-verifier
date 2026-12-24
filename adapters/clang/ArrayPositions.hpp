@@ -96,19 +96,35 @@ inline std::optional<std::string> pathKey(const Expr* e, ASTContext& ctx) {
   return std::nullopt;
 }
 
-// A position in an array, with the nodes that would be permitted.
+// A position in an array, with the nodes that would be permitted. The
+// same start has one position however it is written: `a`, `std::begin(a)`
+// and `std::data(a)` of a built-in array (key "a"), `c.data()` and
+// `std::data(c)` of a std::array or a container (key "c.data").
 struct Position {
   std::string key;
-  std::uint64_t n = 0;
-  // `c.data()` of a container whose size is not in its type (std::vector,
-  // std::basic_string, std::span): only position 0 and the end
-  // `c.data() + c.size()` (at 0 and 1); nothing is read through by position.
-  bool sized = false;
+  // The number of elements, when the type gives it (a built-in array, a
+  // std::array). nullopt for a container whose size is known only at run
+  // time (std::vector, std::basic_string, std::span): of those only the
+  // start `c.data()` and the end `c.data() + c.size()` are positions, and
+  // nothing is read through by position.
+  std::optional<std::uint64_t> length;
+  // With a run-time length: the end `c.data() + c.size()`, not the start.
+  bool runTimeEnd = false;
   const Expr* array = nullptr;  // the array, or the object of data()
   QualType element;
+  // The element index with a known length: in [0, *length], the end at
+  // *length. 0 when the length is not known.
   std::uint64_t at = 0;
   std::vector<const CastExpr*> decays;
   std::vector<const Expr*> steps;
+
+  bool runTimeLength() const { return !length.has_value(); }
+  bool atEnd() const { return length ? at == *length : runTimeEnd; }
+  // The position names an element (it may be read through).
+  bool readable() const { return length && at < *length; }
+  // The order of positions in the same array: the index, or with a run-time
+  // length 0 for the start and 1 for the end.
+  std::uint64_t place() const { return length ? at : (runTimeEnd ? 1 : 0); }
 };
 
 inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
@@ -119,7 +135,7 @@ inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
   Position p;
   p.key = *key;
   p.array = e;
-  p.n = t->getSize().getZExtValue();
+  p.length = t->getSize().getZExtValue();
   p.element = t->getElementType().getCanonicalType().getUnqualifiedType();
   return p;
 }
@@ -159,10 +175,7 @@ inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
   if (spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && spec->getTemplateArgs().size() >= 2 &&
       spec->getTemplateArgs()[1].getKind() == TemplateArgument::Integral) {
-    p.n = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
-  } else {
-    p.sized = true;
-    p.n = 1;
+    p.length = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
   }
   return p;
 }
@@ -196,7 +209,7 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     std::string name = f->getNameAsString();
     if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return std::nullopt;
     auto p = arrayOf(call->getArg(0), ctx);
-    if (p && (name == "end" || name == "cend")) p->at = p->n;
+    if (p && (name == "end" || name == "cend")) p->at = *p->length;
     return p;
   }
   if (const auto* b = dyn_cast<BinaryOperator>(e);
@@ -204,15 +217,15 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     bool left = b->getLHS()->getType()->isPointerType();
     if (!left && b->getOpcode() == BO_Sub) return std::nullopt;
     auto p = position(left ? b->getLHS() : b->getRHS(), ctx);
-    if (p && p->sized) {
+    if (p && p->runTimeLength()) {
       // only `c.data() + c.size()`, the same c
       const Expr* size = dataObject(left ? b->getRHS() : b->getLHS(), "size");
       const Expr* other = left ? b->getRHS() : b->getLHS();
       if (const auto* ic = dyn_cast<ImplicitCastExpr>(other->IgnoreParens()); size == nullptr && ic != nullptr)
         size = dataObject(ic->getSubExpr(), "size");
       auto key = size != nullptr ? pathKey(size, ctx) : std::nullopt;
-      if (b->getOpcode() != BO_Add || p->at != 0 || !key || *key + ".data" != p->key) return std::nullopt;
-      p->at = 1;
+      if (b->getOpcode() != BO_Add || p->runTimeEnd || !key || *key + ".data" != p->key) return std::nullopt;
+      p->runTimeEnd = true;
       p->steps.push_back(b);
       return p;
     }
@@ -221,7 +234,7 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     // Check distance before arithmetic, including subtraction of INT64_MIN.
     const bool backwards = (b->getOpcode() == BO_Sub) != (*k < 0);
     const auto distance = *k < 0 ? 0 - static_cast<std::uint64_t>(*k) : static_cast<std::uint64_t>(*k);
-    if (distance > (backwards ? p->at : p->n - p->at)) return std::nullopt;
+    if (distance > (backwards ? p->at : *p->length - p->at)) return std::nullopt;
     p->at = backwards ? p->at - distance : p->at + distance;
     p->steps.push_back(b);
     return p;
@@ -326,7 +339,7 @@ class Finder : public DynamicRecursiveASTVisitor {
       return true;
     auto first = position(call->getArg(pointers[0]), ctx_);
     auto last = position(call->getArg(pointers[1]), ctx_);
-    if (!first || !last || first->key != last->key || first->at > last->at) return true;
+    if (!first || !last || first->key != last->key || first->place() > last->place()) return true;
     commit(*first);
     commit(*last);
     return true;
@@ -357,7 +370,7 @@ class Finder : public DynamicRecursiveASTVisitor {
       if (count > (std::uint64_t{1} << 32)) return true;
     }
     auto first = position(ce->getArg(0), ctx_);
-    if (!first || first->sized || first->at > first->n || count > first->n - first->at) return true;
+    if (!first || first->runTimeLength() || first->at > *first->length || count > *first->length - first->at) return true;
     QualType element = spec->getTemplateArgs()[0].getAsType().getCanonicalType().getUnqualifiedType();
     if (element != first->element) return true;
     commit(*first);
@@ -387,18 +400,18 @@ class Finder : public DynamicRecursiveASTVisitor {
         (rd->getName() != "basic_string" && rd->getName() != "basic_string_view") || mc.getNumArgs() < 2)
       return;
     auto p = position(mc.getArg(0), ctx_);
-    if (!p || p->sized || p->element.getCanonicalType() != md->getParamDecl(0)->getType()->getPointeeType().getCanonicalType())
+    if (!p || p->runTimeLength() || p->element.getCanonicalType() != md->getParamDecl(0)->getType()->getPointeeType().getCanonicalType())
       return;
     Expr::EvalResult r;
     const Expr* count = mc.getArg(1);
     if (count->isValueDependent() || !count->EvaluateAsInt(r, ctx_) || r.Val.getInt().isNegative()) return;
-    if (r.Val.getInt().getActiveBits() > 63 || p->at + r.Val.getInt().getZExtValue() > p->n) return;
+    if (r.Val.getInt().getActiveBits() > 63 || p->at + r.Val.getInt().getZExtValue() > *p->length) return;
     commit(*p);
   }
 
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
-    if (p && !p->sized && p->at < p->n) commit(*p);
+    if (p && p->readable()) commit(*p);
   }
   void commit(const Position& p) {
     out.decays.insert(p.decays.begin(), p.decays.end());
@@ -426,7 +439,7 @@ inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx) {
                                                       : nullptr;
   if (other == nullptr) return std::nullopt;
   auto end = position(other, ctx);
-  if (!end || end->key != start->key || start->at > end->at) return std::nullopt;
+  if (!end || end->key != start->key || start->place() > end->place()) return std::nullopt;
   // ++p or p++
   const auto* inc = dyn_cast_or_null<UnaryOperator>(f.getInc());
   if (inc == nullptr || inc->getOpcode() == UO_PreDec || inc->getOpcode() == UO_PostDec ||

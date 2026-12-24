@@ -567,7 +567,7 @@ std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::pos
                                                                     bool scalar) {
   auto first = array_positions::position(x, ctx_);
   auto last = array_positions::position(y, ctx_);
-  if (!first || !last || first->key != last->key || first->at > last->at) return arrayIterRange(n, x, y, scalar);
+  if (!first || !last || first->key != last->key || first->place() > last->place()) return arrayIterRange(n, x, y, scalar);
   QualType et = first->element;
   if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
     return std::expected<AlgoRange, std::string>(fail(n + " with a non-scalar element type (not translated yet)"));
@@ -578,12 +578,12 @@ std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::pos
   std::string k = std::to_string(++loops_);
   AlgoRange r{{x, ""}, {y, ""}, *o, "pork_af" + k, "pork_al" + k, *ct, nullptr};
   r.element = et;
-  if (first->sized) {
+  if (first->runTimeLength()) {
     r.first.index = "0ul";
-    r.last.index = last->at == 0 ? std::string("0ul") : "(" + *o + ").size";
+    r.last.index = !last->atEnd() ? std::string("0ul") : "(" + *o + ").size";
   } else {
     r.data = ".v";
-    r.size = std::to_string(first->n) + "ul";
+    r.size = std::to_string(*first->length) + "ul";
     r.first.index = std::to_string(first->at) + "ul";
     r.last.index = std::to_string(last->at) + "ul";
   }

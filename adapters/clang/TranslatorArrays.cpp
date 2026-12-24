@@ -380,13 +380,13 @@ Text Translator::arrayStruct(const ConstantArrayType& at) {
 // std::basic_string or std::span (data()).
 Text Translator::positionElement(const array_positions::Position& p, const std::string& index) {
   TRY(a, expr(p.array));
-  return a + (p.sized ? ".data[" : ".v[") + index + "]";
+  return a + (p.runTimeLength() ? ".data[" : ".v[") + index + "]";
 }
 
 // `*(a + k)`, `(a + k)->m` as Stone permits them (STN-191): k < N.
 std::optional<array_positions::Position> Translator::readPosition(const Expr* e) {
   auto p = array_positions::position(e, ctx_);
-  if (!p || p->sized || p->at >= p->n) return std::nullopt;
+  if (!p || !p->readable()) return std::nullopt;
   return p;
 }
 

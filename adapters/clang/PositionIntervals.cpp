@@ -327,7 +327,7 @@ std::optional<Loop> intervalLoop(const ForStmt& f, ASTContext& ctx) {
     if (it != ds->decl_end() || !q || localRef(limit) != q || op != BO_LT) return {};
     auto end = cursor(q, f, ctx);
     auto* inc = dyn_cast<BinaryOperator>(f.getInc());
-    if (!end || start->sized || end->key != start->key || end->at >= end->n ||
+    if (!end || start->runTimeLength() || end->key != start->key || !end->readable() ||
         !inc || inc->getOpcode() != BO_Comma || stepOf(inc->getLHS(), p, ctx) != 1 ||
         stepOf(inc->getRHS(), q, ctx) != -1) return {};
     start->steps.push_back(inc->getLHS());
@@ -336,12 +336,12 @@ std::optional<Loop> intervalLoop(const ForStmt& f, ASTContext& ctx) {
   }
   auto end = position(limit, ctx);
   auto step = stepOf(f.getInc(), p, ctx);
-  if (!end || start->key != end->key || !step || start->n != end->n || start->sized != end->sized) return {};
-  if (start->sized) {
+  if (!end || start->key != end->key || !step || start->length != end->length) return {};
+  if (start->runTimeLength()) {
     // Symbolic endpoints stand for zero and size, never numeric offsets.
-    if (*step != 1 || (op != BO_NE && op != BO_LT) || start->at > end->at) return {};
-  } else if (start->n > std::numeric_limits<Bound>::max() ||
-             !safeProgression(start->at, end->at, start->n, op, *step)) return {};
+    if (*step != 1 || (op != BO_NE && op != BO_LT) || start->place() > end->place()) return {};
+  } else if (*start->length > std::numeric_limits<Bound>::max() ||
+             !safeProgression(start->at, end->at, *start->length, op, *step)) return {};
   return Loop{p, std::move(*start), std::move(*end)};
 }
 

@@ -541,19 +541,19 @@ Text Translator::positionLoop(const ForStmt& f, const array_positions::Loop& loo
   TRY(ct, cType(pointee.getUnqualifiedType()));
   std::string decl = std::string(pointee.isConstQualified() ? "const " : "") + ct + " *" + x + " = &" + element + ";\n";
   observing_.insert(&p);
-  std::string from = loop.start.sized ? std::string("0ul") : std::to_string(loop.start.at) + "ul";
+  std::string from = loop.start.runTimeLength() ? std::string("0ul") : std::to_string(loop.start.at) + "ul";
   std::string to;
   std::optional<std::uint64_t> trips;
-  if (loop.start.sized) {
+  if (loop.start.runTimeLength()) {
     TRY(a, expr(loop.start.array));
-    to = loop.end.at == 0 ? std::string("0ul") : a + ".size";
+    to = !loop.end.atEnd() ? std::string("0ul") : a + ".size";
   } else {
     to = std::to_string(loop.end.at) + "ul";
     trips = loop.end.at - loop.start.at;
   }
-  std::string cond = i + " < " + to + (loop.start.sized ? " && " + i + " < " + bound() : std::string());
+  std::string cond = i + " < " + to + (loop.start.runTimeLength() ? " && " + i + " < " + bound() : std::string());
   TRY(b, branch(f.getBody()));
-  LoopCounter c = loopCounter(at, false, trips, f.getBeginLoc(), loop.start.sized);
+  LoopCounter c = loopCounter(at, false, trips, f.getBeginLoc(), loop.start.runTimeLength());
   std::string hint = trips ? unrollHint(*trips) : std::string();
   return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + hint + at + "for (" + i + " = " + from + "; " + cond +
          "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";

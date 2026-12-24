@@ -103,7 +103,7 @@ Reason Checker::expr(const Expr* e) {
   // end pointer of STN-39: only a bound of a range, or with ==, != or -
   // (or a step back into the array that Stone permits).
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && !isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c))
-    if (auto p = array_positions::position(c, const_cast<ASTContext&>(types_.context())); p && !p->sized && p->at == p->n)
+    if (auto p = array_positions::position(c, const_cast<ASTContext&>(types_.context())); p && !p->runTimeLength() && p->atEnd())
       if (auto r = boundaryUse(c, "the end position '" + sourceOf(c) + "'")) return r;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e))
     if (auto r = polymorphicAssignment(*oc)) return r;
