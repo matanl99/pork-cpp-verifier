@@ -1,6 +1,7 @@
 #include "DiamondBuffer.hpp"
 #include "PorkHeader.hpp"
 #include "Alignment.hpp"
+#include "StrictConversions.hpp"
 #include "ReservedNames.hpp"
 #include "FloatingMode.hpp"
 #include "TargetModel.hpp"
@@ -1680,6 +1681,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.declHashes = dep.declHashes();
     }
     if (!f.trusted && !f.local) f.local = alignmentProblem(*fd);
+    if (notes_.stoneStrict && !f.trusted && (!f.local || loans_.allReasons)) {
+      if (auto problem = strictConversionProblem(*fd)) {
+        if (loans_.allReasons) f.reasons.push_back(*problem);
+        if (!f.local) f.local = *problem;
+      }
+    }
     // STN-251 after the other rules, so that a rule of its own gives its
     // reason; the pragma is noted for the other units either way.
     std::optional<std::string> unknownPragmaReason;
@@ -2739,6 +2746,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   names.cppProve = cppProve;
   names.cppSlice = cppSlice;
   names.forDelivery = forDelivery;
+  names.stoneStrict = stoneStrict;
   names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;
   if (translate) {

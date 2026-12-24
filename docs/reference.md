@@ -747,6 +747,30 @@ Stone is an allowlist: everything that is not explicitly allowed gives
 `not-stone: unsupported ...`. A wrong no is only irritating, a wrong yes
 would break the idea. The rules are in [spec/1_stone.txt](../spec/1_stone.txt),
 with the test corpus as executable examples ([corpus/README.md](../corpus/README.md)).
+
+**`--stone-strict`** requires an explicit conversion when an implicit
+numeric conversion could change the value (STN-19). The check uses the
+target's type ranges and precision, including the signedness of `char`.
+It accepts constants that fit exactly. For example, `bool b = 1;` passes
+and `bool b = 2;` fails. Pointers also need an explicit conversion to
+store or return a bool. Conditions such as `if (p)` remain valid.
+
+```cpp
+using Byte = unsigned char;
+Byte narrow(int n) { return n; }  // not-stone with --stone-strict
+Byte checked(int n) {
+  if (n < 0 || n > 255) return 0;
+  return static_cast<Byte>(n);
+}
+```
+
+The check applies at calls, in mixed expressions and when a compound
+assignment converts its result back to the destination type. It accepts
+`static_cast<Byte>(n)`, `Byte(n)` and `(Byte)n`. A range guard alone does
+not change the source type. Use `--silver --silver-strict` to check the
+range of explicit integer conversions as well. The two strict options
+can be used independently.
+
 A few points that are easy to miss:
 
 - **Templates are judged per instance**, like generics in SPARK:

@@ -1234,6 +1234,20 @@ implicit conversion that does (`int* w = &c;` with `const int c`, an
 argument or a return), which C allows with a warning only (C11 6.5.16.1)
 and through which a write to a const object is undefined (6.7.3p6).
 
+With --stone-strict, an implicit conversion between built-in integer
+(including bool and character types) and floating-point types shall
+preserve every value of the source type on the target platform, or
+preserve the actual value of a constant expression exactly. This includes
+argument passing, returns, mixed arithmetic, comparisons, initialization,
+assignment and conversion of a compound assignment result back to its
+destination type. Pointer and member pointer conversions to bool shall
+also require an explicit cast. Contextual tests in if, while, do, for,
+?:, !, && and || remain allowed. An explicit numeric cast expresses the
+conversion even when Clang represents it with an implicit inner cast.
+The rule uses types and constants only. Range guards do not change it.
+It does not restrict user-defined conversions beyond the existing checks
+on their calls and bodies (STN-8).
+
 STN-20  Side effects only at statement level
 `++`, `--`, `=` and compound assignment (including struct assignment) shall
 only appear as an expression statement, a for step, or a statement-level

@@ -293,6 +293,10 @@ llvm::cl::list<std::string> silverFunctions(
 llvm::cl::opt<bool> flowOpt(
     "flow", llvm::cl::desc("Show the derived data flow of Stone functions (Bronze step 1, no verdict)"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> stoneStrict(
+    "stone-strict", llvm::cl::desc("Require explicit casts for potentially lossy implicit numeric conversions "
+                                  "and pointer-to-bool conversions outside conditions (STN-19)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> noWarnings(
     "no-warnings", llvm::cl::desc("Do not warn about statements and conditions without effect (BRZ-7)"),
     llvm::cl::cat(category));
@@ -1085,6 +1089,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                 silverOpt && !standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
+  source.stoneStrict = stoneStrict;
   std::vector<std::string> only;
   for (const std::string& d : onlyDirs) {
     llvm::SmallString<256> abs(d);

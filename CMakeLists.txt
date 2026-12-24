@@ -116,6 +116,7 @@ add_library(pork_clang STATIC
   adapters/clang/ResetOwner.cpp
   adapters/clang/OwnerMethods.cpp
   adapters/clang/Alignment.cpp
+  adapters/clang/StrictConversions.cpp
   adapters/clang/ArrayOwner.cpp
   adapters/clang/ArrayMethods.cpp
   adapters/clang/ClosedRegion.cpp

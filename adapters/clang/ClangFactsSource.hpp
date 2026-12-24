@@ -47,6 +47,7 @@ struct UnitNotes {
   std::vector<AnalysisBlock> analysisBlocks;
   std::map<std::string, std::string> analysisFailures;
   bool forDelivery = false;
+  bool stoneStrict = false;
   std::map<std::string, std::set<std::string>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;
   // STN-4: the names of the trust file's `type X` lines that name a class
@@ -94,6 +95,7 @@ class ClangFactsSource : public IFactsSource {
   std::set<std::string> cppSlice;
   std::map<std::string, CppProbe> cppProbes;
   bool forDelivery = false;
+  bool stoneStrict = false;
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;
   // Called after each translation unit (done of total, the unit's file),
