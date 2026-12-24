@@ -149,8 +149,7 @@ std::expected<CFunction, std::string> Translator::run() {
       if (arrayLength(*f)) continue;
       if (!owning_.releases(m) &&
           (translatedRecordOwner(m->getParent(), owning_) == f ||
-           (isa<ClassTemplateSpecializationDecl>(m->getParent()) &&
-            scalarOwnerField(m->getParent(), owning_) == f)))
+           scalarOwnerField(m->getParent(), owning_) == f))
         continue;
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");

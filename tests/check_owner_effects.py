@@ -54,7 +54,8 @@ expect(fields, "bothEmpty", "not-stone")
 
 if shutil.which("cbmc"):
     silver = run("--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
-    expect(silver, "Box::take Temp::reset", "stone: not silver", "method-based ownership proof")
+    expect(silver, "Box::take", "stone: not silver", "method-based ownership proof")
+    expect(silver, "Temp::reset", "stone: not silver", "user-provided move assignment")
     expect(silver, "consumed swapGood moveGood resetGood", "stone: not silver")
 
 # These previously rejected forms become provable for record pointees.

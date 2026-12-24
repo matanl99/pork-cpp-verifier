@@ -1,0 +1,113 @@
+// pork-args: --silver
+//
+// SLV-75: a class (not only a class template specialization) whose single
+// owned arithmetic value has a direct destructor is translated once its
+// STN-106 method proof holds, also when it does not follow the original
+// fixed protocol: a defaulted default constructor with a null member
+// initializer, and methods that delete and replace the value.
+
+#include <utility>
+#include <pork/annotations.hpp>
+
+class Cell {
+ public:
+  // rules: SLV-75
+  // expect: silver
+  Cell() = default;
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Cell(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Cell() { delete p_; }
+  Cell(const Cell&) = delete;
+  Cell& operator=(const Cell&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming std::exchange
+  Cell(Cell&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  Cell& operator=(Cell&& o) noexcept {
+    if (this != &o) {
+      delete p_;
+      p_ = std::exchange(o.p_, nullptr);
+    }
+    return *this;
+  }
+  // rules: SLV-75
+  // expect: silver
+  bool has_value() const { return p_ != nullptr; }
+  // rules: SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  int value() const {
+    PORK_PRE(has_value());
+    return *p_;
+  }
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  void reset() {
+    delete p_;
+    p_ = nullptr;
+  }
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  void reset_to(int v) {
+    int* next = new int(v);
+    delete p_;
+    p_ = next;
+  }
+
+ private:
+  int* p_ = nullptr;
+};
+
+// rules: SLV-75
+// expect: silver: assuming operator delete
+int default_is_empty() {
+  PORK_POST(int r, r == 0);
+  Cell c;
+  return c.has_value() ? 1 : 0;
+}
+
+// rules: SLV-75
+// expect: silver: assuming operator delete
+int reset_is_empty(int x) {
+  PORK_POST(int r, r == 0);
+  Cell c(x);
+  c.reset();
+  return c.has_value() ? 1 : 0;
+}
+
+// rules: SLV-75
+// expect: stone: not silver: postcondition of 'reset_is_full'
+int reset_is_full(int x) {
+  PORK_POST(int r, r == 1);
+  Cell c(x);
+  c.reset();
+  return c.has_value() ? 1 : 0;
+}
+
+// rules: SLV-75
+// expect: silver: assuming operator delete
+int replaced(int x) {
+  PORK_POST(int r, r == x);
+  Cell c(1);
+  c.reset_to(x);
+  return c.value();
+}
+
+// rules: SLV-75
+// expect: stone: not silver: postcondition of 'replaced_wrong'
+int replaced_wrong(int x) {
+  PORK_POST(int r, r == 1);
+  Cell c(1);
+  c.reset_to(x);
+  return c.value();
+}
+
+// rules: SLV-75
+// expect: stone: not silver: division by zero
+int divided(int x) {
+  Cell c(x);
+  return 100 / c.value();
+}
