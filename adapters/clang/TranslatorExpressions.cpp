@@ -5,6 +5,7 @@
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
+#include <functional>
 #include <llvm/ADT/StringExtras.h>
 
 using namespace clang;
@@ -853,8 +854,21 @@ Text Translator::castExpr(const CastExpr& c) {
       const ConstantArrayType* at = ctx_.getAsConstantArrayType(sub->getType());
       if (at == nullptr || !at->getElementType()->isCharType())
         return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
-      TRY(x, expr(sub));
-      return "(" + x + ").v";
+      // The array of each branch of a ?: (`(c ? "ab" : "cd")`): cbmc 6.11
+      // fails an invariant on the array member of a struct value that a ?:
+      // gives, `(c ? x : y).v`, so the member is taken in each branch.
+      std::function<Text(const Expr*)> data = [&](const Expr* e) -> Text {
+        e = e->IgnoreParens();
+        if (const auto* co = dyn_cast<ConditionalOperator>(e)) {
+          TRY(k, expr(co->getCond()));
+          TRY(a, data(co->getTrueExpr()));
+          TRY(b, data(co->getFalseExpr()));
+          return "(" + k + " ? " + a + " : " + b + ")";
+        }
+        TRY(x, expr(e));
+        return "(" + x + ").v";
+      };
+      return data(sub);
     }
     default:
       return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
