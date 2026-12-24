@@ -1172,6 +1172,44 @@ struct Bound {
   bool chosen = false;  // a conditional chooses at run time
 };
 
+// A bound of a std::array<T, N> (N in the type): `a.begin()`, `a.cbegin()`
+// (0), `a.end()`, `a.cend()` (N), and std::begin/std::end/std::cbegin/
+// std::cend of it, with the key of `a.data()`. Only for the range check:
+// whether such an iterator may be stepped or read is the array model's.
+std::optional<array_positions::Position> stdArrayBound(const Expr* e, ASTContext& ctx) {
+  const Expr* object = nullptr;
+  std::string name;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && mc->getNumArgs() == 0) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    if (md == nullptr || md->getIdentifier() == nullptr) return std::nullopt;
+    object = mc->getImplicitObjectArgument();
+    name = md->getName().str();
+  } else if (const auto* c = dyn_cast<CallExpr>(e);
+             c != nullptr && !isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c) && c->getNumArgs() == 1) {
+    const FunctionDecl* f = c->getDirectCallee();
+    if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
+    object = c->getArg(0);
+    name = f->getName().str();
+  }
+  if (object == nullptr || (name != "begin" && name != "cbegin" && name != "end" && name != "cend")) return std::nullopt;
+  if (!e->getType()->isPointerType()) return std::nullopt;
+  object = object->IgnoreParenImpCasts();
+  const auto* spec =
+      dyn_cast_or_null<ClassTemplateSpecializationDecl>(object->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getSpecializedTemplate()->getName() != "array" ||
+      spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
+    return std::nullopt;
+  auto key = array_positions::pathKey(object, ctx);
+  if (!key) return std::nullopt;
+  array_positions::Position p;
+  p.key = *key + ".data";
+  p.array = object;
+  p.element = e->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
+  p.length = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+  p.at = name == "end" || name == "cend" ? *p.length : 0;
+  return p;
+}
+
 class BoundWalk {
  public:
   explicit BoundWalk(ASTContext& ctx) : ctx_(ctx) {}
@@ -1244,6 +1282,18 @@ class BoundWalk {
       Bound from;
       walk(step->base, from);
       return moved(from, step->next ? *k : -*k, out);
+    }
+    if (auto p = stdArrayBound(e, ctx_)) return add(out, *p);
+    // `a.begin() + 3`, `std::end(a) - 1` on a std::array: a constant step of
+    // a position above (array_positions::position knows the built-in forms).
+    if (const auto* b = dyn_cast<BinaryOperator>(e);
+        b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub) && b->getType()->isPointerType()) {
+      bool left = b->getLHS()->getType()->isPointerType();
+      if (left || b->getOpcode() == BO_Add)
+        if (auto k = array_positions::constant(left ? b->getRHS() : b->getLHS(), ctx_);
+            k && *k != std::numeric_limits<std::int64_t>::min())
+          if (auto p = stdArrayBound((left ? b->getLHS() : b->getRHS())->IgnoreParenImpCasts(), ctx_))
+            return moved(Bound{{*p}}, b->getOpcode() == BO_Sub ? -*k : *k, out);
     }
     if (auto p = array_positions::position(e, ctx_)) add(out, *p);
   }
