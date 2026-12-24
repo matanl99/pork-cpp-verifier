@@ -136,14 +136,13 @@ int quiet(int x) { return x; }
 #pragma GCC diagnostic pop
 
 // Also one that a macro builds with the operator.
-#define PRAGMA_IMPL(x) _Pragma(#x)
-#define PRAGMA_CLANG(x) PRAGMA_IMPL(clang x)
-PRAGMA_CLANG(diagnostic push)
-PRAGMA_CLANG(diagnostic ignored "-Wweak-vtables")
+#define QUIET_BEGIN _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunused-parameter\"")
+#define QUIET_END _Pragma("clang diagnostic pop")
+QUIET_BEGIN
 // rules: STN-251
 // expect: stone
 int quiet_macro(int x) { return x; }
-PRAGMA_CLANG(diagnostic pop)
+QUIET_END
 
 // A floating-point mode is known: STN-47 keeps the function out of Silver.
 #pragma STDC FP_CONTRACT ON
