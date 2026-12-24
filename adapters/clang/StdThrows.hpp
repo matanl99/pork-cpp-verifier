@@ -296,7 +296,7 @@ inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, l
     if (const auto* call = dyn_cast<CXXMemberCallExpr>(e))
       if (const CXXMethodDecl* sm = call->getMethodDecl(); sm != nullptr && sm->getIdentifier() != nullptr &&
                                                          (sm->getName() == "size" || sm->getName() == "length") &&
-                                                         sm->getNumParams() == 0 && sm->getParent()->isInStdNamespace())
+                                                         sm->getNumParams() == 0 && library::inStdNamespace(*sm->getParent()))
         return sizeBound(*sm->getParent()) <= room;
     return false;
   };
