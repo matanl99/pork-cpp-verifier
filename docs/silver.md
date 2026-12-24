@@ -405,8 +405,10 @@ the model of `std::variant`, gets a sampled tag and values in the member
 the tag picks. The bodies of the contract functions (`contracts/std.c` and
 `--contracts` files, with their include lines removed) follow the program
 to the helper, so `std::clamp` or `std::fabs` runs as its contract. A call through an
-interface that the model leaves open gives a sampled result. Heap
-storage (`malloc`) is outside it. A bit-field holds a value of its
+interface that the model leaves open gives a sampled result. `malloc` of a
+constant number of scalars, as in the harness of a vector of
+`std::string_view`, gives blocks with sampled contents that CBMC keeps
+free in the replay; other heap storage is outside it. A bit-field holds a value of its
 width: a store keeps the low bits, and its inputs come from that range. `float` runs as the `double` of the same
 value with every result rounded to `float`, and a conversion to an integer
 outside the target's range is a candidate. The replay replaces the initializer of each input with the sampled

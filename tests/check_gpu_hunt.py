@@ -132,6 +132,13 @@ with tempfile.TemporaryDirectory() as tmp:
                     ("append", "division by zero"), ("empty_front", "precondition"),
                     ("count_spaces", "division by zero"))]
         strings += ["first_char: silver", "safe_len: silver"]
+        # The harness of a vector of string_view gives each element storage
+        # from malloc. Its contents stay free in the replay.
+        heap = [name + ": stone: not silver (error): " for name in
+                ("total_length", "first_letters", "second_word")]
+        heap.append("safe_words: silver")
+        expect(run(work, "heap", False), *heap)
+        expect(run(work, "heap", True), *heap, "0 unsupported, 0 unavailable")
         expect(run(work, "strings", False), *strings)
         report = run(work, "strings", True)
         expect(report, *strings, "0 unsupported, 0 unavailable")

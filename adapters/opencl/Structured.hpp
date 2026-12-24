@@ -357,6 +357,29 @@ struct Builder {
     if(isa<CompoundLiteralExpr>(e)||isa<StmtExpr>(e))return expr(e);
     reject(ctx,e);
   }
+  // malloc of a constant number of scalars, cast to its element type. The
+  // call site owns a region of blocks and a counter, zero at the start of
+  // a lane, so that each run of the site gets the next block. A lane that
+  // asks for more blocks than the region holds stops without a finding.
+  // The contents are sampled like the model's other open values and are
+  // not part of the reply: CBMC keeps them free during replay.
+  unsigned heap(const CallExpr* c,QualType pointer){
+    require(c->getNumArgs()==1&&pointer->isPointerType());
+    auto elem=pointer->getPointeeType();
+    Expr::EvalResult bytes;
+    require(!aggregate(elem)&&width(elem)==1&&c->getArg(0)->EvaluateAsInt(bytes,ctx));
+    uint64_t size=ctx.getTypeSizeInChars(elem).getQuantity(),n=bytes.Val.getInt().getZExtValue();
+    require(size&&n&&n%size==0&&n/size<=4096);
+    unsigned count=n/size,blocks=std::min<unsigned>(64,8192/count);
+    auto counter=alloc(),base=alloc(count*blocks);
+    require(internals.size()<256);
+    internals.push_back({base,ctx.getConstantArrayType(elem,llvm::APInt(64,count*blocks),nullptr,ArraySizeModifier::Normal,0)});
+    auto j=emit(Unless,0,binary(Eq,binary(Lt,counter,literal(blocks)),literal(0)));
+    emit(Stop);patch(j);
+    auto p=binary(Add,literal(base),binary(Mul,counter,literal(count)));
+    emit(Add,counter,counter,literal(1),64);
+    return p;
+  }
   unsigned call(const CallExpr* c){
     auto* f=c->getDirectCallee();require(f);
     string name=f->getNameAsString();
@@ -370,6 +393,7 @@ struct Builder {
       else {emit(Check,0,expr(c->getArg(0)));++checks;}
       return 0;
     }
+    if(name=="free"&&!f->getDefinition()){for(auto* a:c->arguments())expr(a);return 0;}
     if(name=="__CPROVER_isnand"||name=="__CPROVER_isinfd"||name=="__CPROVER_isnanf"||name=="__CPROVER_isinff")
       return binary(Finite,expr(c->getArg(0)),0,256);
     // So does a call through an interface, which the model leaves open
@@ -422,6 +446,8 @@ struct Builder {
       return literal(std::bit_cast<uint64_t>(kind(e->getType())==257?double(float(whole)):whole));
     }
     if(auto* c=dyn_cast<CastExpr>(e)){
+      if(auto* m=dyn_cast<CallExpr>(c->getSubExpr()->IgnoreParens());m&&c->getCastKind()==CK_BitCast)
+        if(auto* f=m->getDirectCallee();f&&f->getName()=="malloc"&&!f->getDefinition())return heap(m,e->getType());
       auto x=expr(c->getSubExpr());
       switch(c->getCastKind()){
       // A pointer is a cell index whatever it points to.
