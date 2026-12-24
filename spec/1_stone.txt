@@ -5504,9 +5504,15 @@ after release. The body admits simple declarations, compound statements,
 ordinary if/else with simple scalar conditions, delete and early returns.
 At a join take the union of live and released states from arms that fall
 through. Check each return before removing that path. Assume no correlation
-between tests. Reject escapes, assignments, arrays, loops and explicit calls.
+between tests. Further forms are listed below. Reject all other statements.
 STN-106 remains unchanged for fields. The usual checks on allocation
 functions (including STN-185), initializers and loans still apply. The
 option is incompatible with receipt generation. Silver shall report a
 model limit for a function with a local owner and for proofs that need
 its body. Independent proofs remain eligible for Silver and Gold.
+
+Loop extension [test: local_owners]
+A single counted for or simple while may enclose the entire owner block.
+All loans must be local to that block. Reject a live obligation on reentry,
+return or exit. A fresh acquisition clears the previous release witness.
+Break and continue have their ordinary control-flow edges.

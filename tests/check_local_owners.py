@@ -67,3 +67,7 @@ if replacement.returncode or not re.search(
 # A caller can request a summary before the visitor reaches its definition.
 check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "live owner"},
       "--local-owners")
+
+check("local.cpp", {"iterations": "stone", "skipped_cleanup": reject + "live owner"}, "--local-owners")
+check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live owner",
+                    "retained": "not-stone"}, "--local-owners")

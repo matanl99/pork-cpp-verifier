@@ -575,6 +575,11 @@ void LoanChecker::ownershipStep(const Stmt* st, State& s) {
   };
   if (ownership_.checked(st)) {
     if (isa<CXXNewExpr>(st)) {
+      // A repeated site is fresh only after all paths discharged the
+      // previous obligation. The grammar confines all loans to this block.
+      if (checking_ && s.ownerLive)
+        fail(st, "local ownership: live owner at next iteration");
+      s.ownerReleased = nullptr;
       s.ownerLive = true;
     } else {
       if (checking_ && (s.ownerReleased || !s.ownerLive))

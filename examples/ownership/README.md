@@ -7,7 +7,7 @@ Run `ctest --test-dir build -R '^local_owners$' --output-on-failure`
 to check the implementation with and without the option.
 
 In [local.cpp](local.cpp), the option admits balanced and branches.
-The missing_path function leaves an owner live on one path. Loops and
+The missing_path function leaves an owner live on one path. General loops and
 explicit exceptions remain outside the supported subset even where both
 paths would release the object. The ordinary_loan case needs no option.
 

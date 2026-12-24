@@ -158,7 +158,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
   if (!error_) {
     // Värdeparametrar förstörs efter funktionen: självlån kontrolleras här.
     State exit = in(&cfg.getExit());
-    if (ownership_.owner() && (exit.ownerLive || !exit.ownerReleased))
+    if (ownership_.owner() && exit.ownerLive)
       fail(nullptr, "local ownership: live owner at end of function");
     for (const ParmVarDecl* p : fd_.parameters())
       if (!error_) selfLoanOrder(*p, fd_.getBody(), exit);

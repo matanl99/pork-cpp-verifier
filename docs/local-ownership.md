@@ -55,8 +55,8 @@ each function. LocalOwner checks syntax and identifies the original owner
 and its allocation and release expressions. It never grants permission to
 other functions. LoanChecker gives the scalar the place owner[*] and binds
 pointer copies and references through its ordinary origin and loan tables.
-The owner declaration is a sufficient identity only because there is one
-acquisition and no back edge. A missing origin blocks acceptance.
+The owner declaration is a sufficient identity within a single
+iteration when every loan is confined to the body. A missing origin blocks acceptance.
 
 The control-flow state carries a possible live obligation and a release
 witness. At a join both can be present. Check the return before leaving its

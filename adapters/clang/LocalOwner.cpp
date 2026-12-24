@@ -31,6 +31,21 @@ struct Check {
   const FunctionDecl& fd;
   const VarDecl* owner;
   std::set<const Stmt*>& nodes;
+  bool loop = false;
+
+  bool loopHeader(const Stmt* s) const {
+    if (const auto* w = dyn_cast<WhileStmt>(s))
+      return !w->getConditionVariable() && value(w->getCond());
+    const auto* f = dyn_cast<ForStmt>(s);
+    if (!f || !f->getInit() || !f->getCond() || !f->getInc() || f->getConditionVariable()) return false;
+    const auto* i = declaration(f->getInit());
+    const auto* cond = dyn_cast<BinaryOperator>(f->getCond()->IgnoreParenImpCasts());
+    const auto* step = dyn_cast<UnaryOperator>(f->getInc()->IgnoreParenImpCasts());
+    return i && i->getType()->isIntegerType() && value(i->getInit()) &&
+           cond && cond->isComparisonOp() && variable(cond->getLHS()) == i && value(cond->getRHS()) &&
+           step && step->isIncrementDecrementOp() && variable(step->getSubExpr()) == i;
+  }
+
   // Every permitted pointer or reference declaration must bind from
   // another local in this closed grammar. LoanChecker tracks its origin.
   bool pointer(const Expr* e) const {
@@ -79,6 +94,10 @@ struct Check {
       fallsThrough = yes || no;
       return {};
     }
+    if (loop && isa<BreakStmt, ContinueStmt>(s)) {
+      fallsThrough = false;
+      return {};
+    }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
       if (d->isArrayForm() || variable(d->getArgument()) != owner)
         return "delete requires the scalar owner at line " + line(s);
@@ -121,11 +140,20 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (!fd.getReturnType()->isVoidType() && !scalar(fd.getReturnType())) return;
   const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!block || block->body_empty()) return;
+  const auto* first = block->body_front();
+  const bool loop = isa<ForStmt, WhileStmt>(first);
+  if (loop) {
+    if (block->size() != 1) return;
+    const Stmt* inner = isa<ForStmt>(first) ? cast<ForStmt>(first)->getBody() : cast<WhileStmt>(first)->getBody();
+    block = dyn_cast<CompoundStmt>(inner);
+    if (!block || block->body_empty()) return;
+  }
   const auto* owner = declaration(block->body_front());
   if (!owner) return;
   const auto* n = dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts());
   if (!n) return;
-  Check check{fd, owner, nodes_};
+  Check check{fd, owner, nodes_, loop};
+  if (loop && !check.loopHeader(first)) return;
   if (auto why = check.body(block, n)) {
     nodes_.clear();
     failure = "local ownership: " + *why;

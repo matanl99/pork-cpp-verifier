@@ -113,7 +113,7 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // Lån som lagrats utanför funktionen (i en parameter, *this): de lever
   // efter funktionen, så de räknas som använda till slutet. Lån -> målet.
   std::map<int, Place> heldOutside;
-  // STN-244 has one allocation, with no back edge. Its identity is the
+  // STN-244 has one allocation site. Its iteration-local identity is the
   // place owner[*]. Keep both alternatives at a control-flow join.
   bool ownerLive = false;
   const Stmt* ownerReleased = nullptr;
