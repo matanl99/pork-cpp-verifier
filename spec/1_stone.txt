@@ -5551,3 +5551,5 @@ Allow noexcept moves from a full slot by taking the field and resetting the sour
 A copy starts empty and calls the checked allocate operation on the source value only when the source is full. Assignment guards against self copy, clears first and follows the same protocol. Failure leaves an empty destination and preserves the source. Direct assignment of a local to itself leaves that object unchanged.
 
 A local new T[n]{} of arithmetic elements uses the array form. The length must be a simple scalar expression. Even zero-length allocations require delete[] on the original base. The array form cannot cross a scalar transfer contract.
+
+A reference to p[i] or pointer formed by &p[i] borrows the allocation through the existing array place model. Copies keep that origin. Only the original base may be released. Stone checks lifetime only. Proving 0 <= i < n for an element read requires value analysis. Silver and Gold currently report a model limit for these bodies.

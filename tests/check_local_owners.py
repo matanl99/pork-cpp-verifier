@@ -114,3 +114,6 @@ check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
                      "mismatch": reject + "delete requires", "interior": reject + "delete requires",
                      "wrong_transfer": reject + "call requires", "escape_array": "not-stone: new-expression"},
       "--local-owners")
+check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
+                       "inner": reject + "delete requires", "old_ref": reject + "released at line"},
+      "--local-owners")

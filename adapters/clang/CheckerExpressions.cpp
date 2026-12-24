@@ -536,6 +536,13 @@ Reason Checker::expr(const Expr* e) {
     return member(m);
   }
   if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
+    if (ownership_ && ownership_->owner()) {
+      // The closed owner grammar has checked both the array site and index.
+      const auto* base = dyn_cast<DeclRefExpr>(subscript->getBase()->IgnoreParenImpCasts());
+      if (base && base->getDecl() == ownership_->owner())
+        return all(expr(base), expr(subscript->getIdx()));
+    }
+  if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
     if (const Expr* base = ownedArrayBase(*subscript)) return all(expr(base), expr(subscript->getIdx()));
   // A table that never changes, read by index: a const array of value
   // types at namespace scope built by the library's code (`names[i]` with

@@ -14,3 +14,9 @@ int independent(int x) {
   PORK_POST(int result, result == x);
   return x;
 }
+int indexed(unsigned i) {
+  int* p = new int[4]{};
+  int x = p[i];
+  delete[] p;
+  return x;
+}

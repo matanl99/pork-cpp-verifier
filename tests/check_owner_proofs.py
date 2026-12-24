@@ -25,9 +25,9 @@ with tempfile.TemporaryDirectory() as work:
         rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
         if rows["independent"]["level"] != mode:
             sys.exit(run.stdout)
-        for name in ("owned", "direct", "indirect", "across"):
+        for name in ("owned", "direct", "indirect", "across", "indexed"):
             row = rows[name]
             if row["level"] != "stone" or "not silver (model limit)" not in row["verdict"]:
                 sys.exit(run.stdout)
-            if name != "owned" and "'owned'" not in row["verdict"]:
+            if name not in ("owned", "indexed") and "'owned'" not in row["verdict"]:
                 sys.exit(run.stdout)

@@ -92,7 +92,18 @@ struct Check {
     return v && v->isLocalVarDecl() && v->getType()->isPointerType();
   }
 
+  bool element(const Expr* e) const {
+    const auto* a = dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts());
+    return a && arrayOwner() && variable(a->getBase()) == owner && value(a->getIdx());
+  }
+
+  bool elementAddress(const Expr* e) const {
+    const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
+    return u && u->getOpcode() == UO_AddrOf && element(u->getSubExpr());
+  }
+
   bool borrowedValue(const Expr* e) const {
+    if (element(e)) return true;
     const auto* operand = e->IgnoreParenImpCasts();
     if (const auto* m = dyn_cast<MemberExpr>(operand))
       return m->isArrow() && pointer(m->getBase()) && isa<FieldDecl>(m->getMemberDecl()) &&
@@ -181,7 +192,7 @@ struct Check {
     if (const auto* local = declaration(s)) {
       const auto* init = local->getInit();
       QualType t = local->getType();
-      if ((t->isPointerType() && pointer(init)) ||
+      if ((t->isPointerType() && (pointer(init) || elementAddress(init))) ||
           (t->isLValueReferenceType() && borrowedValue(init)) ||
           (scalar(t) && value(init))) return {};
     }
