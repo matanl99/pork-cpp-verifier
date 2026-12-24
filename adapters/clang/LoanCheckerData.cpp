@@ -781,10 +781,29 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);
       return;
     }
-  // STN-255: a write into a buffer of bytes changes values of elements, as
-  // `s[k] = v` does, and no loans; the buffers inside it are used as they
-  // are (their own nodes).
-  if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && bufferWrite(*c)) return;
+  // STN-255: a write into a buffer of bytes changes the elements, as
+  // `s[k] = v` does: a task that reads them races (STN-192, STN-206), and
+  // the summary records the write, so that callers see two views of one
+  // buffer. The buffers inside it are used as they are (their own nodes).
+  if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && bufferWrite(*c)) {
+    // Only the conversion to void*: `*a` keeps its decay to a pointer.
+    const Expr* to = c->getArg(0)->IgnoreParens();
+    for (const auto* ic = dyn_cast<ImplicitCastExpr>(to);
+         ic != nullptr && (ic->getCastKind() == CK_BitCast || ic->getCastKind() == CK_NoOp);
+         ic = dyn_cast<ImplicitCastExpr>(to))
+      to = ic->getSubExpr()->IgnoreParens();
+    // The buffer's start: `p + k` and `&(*a)[k]` (bytePlace) are positions in
+    // the elements p and *a point to.
+    if (const auto* b = dyn_cast<BinaryOperator>(to); b != nullptr && b->isAdditiveOp())
+      to = (b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS())->IgnoreParens();
+    else if (const auto* u = dyn_cast<UnaryOperator>(to); u != nullptr && u->getOpcode() == UO_AddrOf)
+      if (const auto* a = dyn_cast<ArraySubscriptExpr>(u->getSubExpr()->IgnoreParens())) to = a->getBase();
+    for (PlaceRef& r : values(to, s)) {
+      change(opened(r.place, false), st, s);
+      if (error_) return;
+    }
+    return;
+  }
   // STN-39: slutpekaren jämförs bara med en pekare in i
   // samma objekt (r.ptr == text.data() + text.size()).
   if (const auto* b = dyn_cast<BinaryOperator>(st);

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstring>
 #include <span>
+#include <thread>
 #include <vector>
 
 // rules: STN-255
@@ -51,8 +52,9 @@ void two_vectors(std::vector<unsigned char>& a, const std::vector<unsigned char>
   copy_between(a, b, 3);
 }
 
+// Two views of one vector: the call writes through one of them.
 // rules: STN-255
-// expect: stone: not silver (error): memcpy between overlapping bytes (memmove allows it)
+// expect: not-stone: may be the same object and one is changed
 void one_vector(std::vector<unsigned char>& v) {
   assert(v.size() >= 4);
   copy_between(std::span<unsigned char>(v).subspan(0, 3), std::span<const unsigned char>(v).subspan(1, 3), 3);
@@ -70,4 +72,35 @@ void store_pointer(std::span<unsigned char> out, int* p) {
 // expect: not-stone: memset over something other than a whole local or reference parameter
 void clear_ints(std::span<int> out) {
   std::memset(out.data(), 0, sizeof(int));
+}
+
+// The write changes the elements, as out[0] = 0 does: a task that reads
+// them races with it (STN-192, STN-206), here and through a call.
+// rules: STN-255, STN-206
+// expect: not-stone: changes 'v[*]' while the task of 't' may read 'v'
+void clear_while_read(std::vector<unsigned char>& v) {
+  std::span<unsigned char> s(v);
+  std::jthread t([&v] { (void)v[0]; });
+  std::memset(s.data(), 0, 1);
+}
+
+// rules: STN-255, STN-206
+// expect: not-stone: changes 'v[*]' while the task of 't' may read 'v'
+void shift_while_read(std::vector<unsigned char>& v) {
+  std::jthread t([&v] { (void)v[0]; });
+  shift_left(v, 0);
+}
+
+// rules: STN-255
+// expect: not-stone: may be the same object and one is changed
+void same_vector(std::vector<unsigned char>& v) {
+  copy_between(v, v, 1);
+}
+
+// Within one span, memcpy shall not overlap: Silver.
+// rules: STN-255
+// expect: stone: not silver (error): memcpy between overlapping bytes (memmove allows it)
+void overlap_in_one(std::span<unsigned char> b) {
+  assert(b.size() >= 4);
+  std::memcpy(b.data(), b.data() + 1, 3);
 }

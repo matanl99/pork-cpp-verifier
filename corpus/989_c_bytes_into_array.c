@@ -48,3 +48,17 @@ int caller(void) {
 void put_const(size_t n, const unsigned char (*b)[n], int x) {
   memcpy(*b, &x, sizeof x);
 }
+
+// rules: STN-255, STN-254
+// expect: silver: assuming array of variable length of size <= 16, memcpy; requires non-null 'to', 'from'
+void copy_into(size_t n, unsigned char (*to)[n], const unsigned char (*from)[n]) {
+  memcpy(*to, *from, n);
+}
+
+// One array as both buffers: the call writes through one of them.
+// rules: STN-255, STN-254
+// expect: not-stone: may be the same object and one is changed
+void same_array(void) {
+  unsigned char a[4] = {0};
+  copy_into(4, &a, &a);
+}

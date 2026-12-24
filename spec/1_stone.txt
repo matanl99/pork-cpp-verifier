@@ -6292,8 +6292,11 @@ sizeof x)` (also memmove, `sizeof(T)`) writes the bytes of a whole object
 x, whose type every bit of which is a value (STN-39: no pointer, no
 padding); `memset(p, c, n)` sets n bytes; `memmove(p, q, n)` and
 `memcpy(p, q, n)` copy n bytes from another such position q. The call
-changes values of elements, as `s[k] = v` does, and no loans; the buffers,
-positions and sizes in it are read as they are. A buffer whose elements
+changes the elements of the destination, as `s[k] = v` does: a task that
+reads them races with it (STN-192, STN-206), and a caller that passes one
+buffer as two arguments is rejected as for any write through an alias. It
+changes no loans; the buffers, positions and sizes in it are read as they
+are. A buffer whose elements
 are const is rejected. The flow (BRZ) is not computed for a function that
 writes through a span or a pointer, as before. Silver proves that the
 position is not negative, that the bytes written and read are inside their
