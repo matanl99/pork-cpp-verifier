@@ -178,3 +178,23 @@ int effect_in_post(int& a) {
   PORK_POST(int r, r == a++);
   return a;
 }
+
+// Both result parameters shadow the same spelling. The body changes x,
+// but each postcondition still refers to its entry value.
+// rules: STN-21, SLV-18
+// expect: silver
+int increment_with_two_posts(int x) {
+  PORK_PRE(x >= 0 && x < 10);
+  PORK_POST(int r, r > x);
+  PORK_POST(int r, r <= x + 1);
+  ++x;
+  return x;
+}
+
+// rules: STN-21, SLV-18
+// expect: silver
+int use_both_posts(int x) {
+  PORK_PRE(x >= 0 && x < 10);
+  PORK_POST(int r, r == x + 1);
+  return increment_with_two_posts(x);
+}
