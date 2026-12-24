@@ -31,6 +31,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_corpus import LOANS, OUTPUT, case_files, error_expectations, extra_args, std_flag, summaries_file, trust_file  # noqa: E402
+from pork_cache import PROVING  # noqa: E402
 
 LOANS_OUT = re.compile(r"^  loans: (ok|rejected: (.*)); local: (ok|rejected)$")
 
@@ -70,7 +71,7 @@ def main():
                 skip = False
             elif a == "--vector-bound":
                 skip = True
-            elif not a.startswith("--silver") and not a.startswith("--vector-bound"):
+            elif a not in PROVING and not a.startswith(("--silver", "--vector-bound")):
                 extra.append(a)
         std = std_flag(files)
         runs.append((case, files, [pork, "--loans=report", *extra, *trust_file(case), *summaries_file(case),

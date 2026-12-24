@@ -36,10 +36,12 @@ DEMOTED = re.compile(r"^(?:calls|dispatches to) non-stone '(.*)'$")
 
 
 def stone_args(extra):
-    """The arguments without those that only concern Silver and Bronze."""
+    """The arguments without those that only concern Silver and Bronze (also
+    --gold and --diamond, which prove: cc.pork_cache.PROVING)."""
     out = []
     for a in extra:
-        if a == "--silver" or a.startswith("--silver-") or a in ("--no-silver-cache", "--flow", "--flow-oracle"):
+        if (a in cc.pork_cache.PROVING or a.startswith("--silver-") or
+                a in ("--no-silver-cache", "--flow", "--flow-oracle")):
             continue
         out.append(a)
     return out

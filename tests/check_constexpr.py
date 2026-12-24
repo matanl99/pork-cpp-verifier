@@ -79,7 +79,7 @@ SKIP_NOTE = re.compile(r"^(expanded from|in call to|declared here|in instantiati
 
 def verdicts(pork, case, files, summaries):
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
-    args = [a for a in extra_args(files) if not a.startswith("--silver")]
+    args = [a for a in extra_args(files) if a not in pork_cache.PROVING and not a.startswith("--silver")]
     # The corpus test's own command: the pass is shared (pork_cache).
     proc = pork_cache.run(stone_command(pork, case, files, args, summaries))
     out, where = {}, {}  # namn -> [(rad, stone)]; fil -> {(rad, kolumn)}
