@@ -818,6 +818,17 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
         if (futureVector(dyn_cast<VarDecl>(d->getDecl()))) return;
     const FunctionDecl* fd = c->getDirectCallee();
+    // The verified self guard skips every write in a direct x = x.
+    // Keep normal alias checks for references and indirect operands.
+    if (ownership_.reset() && isa<CXXOperatorCallExpr>(c) && c->getNumArgs() == 2) {
+      const auto* m = dyn_cast_or_null<CXXMethodDecl>(fd);
+      const auto* a = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
+      const auto* b = dyn_cast<DeclRefExpr>(c->getArg(1)->IgnoreParenImpCasts());
+      const auto* x = a ? dyn_cast<VarDecl>(a->getDecl()) : nullptr;
+      if (m && m->isCopyAssignmentOperator() && x && x->isLocalVarDecl() &&
+          !x->getType()->isReferenceType() && b && x == b->getDecl() && ctx_.ownership(*m).reset())
+        return;
+    }
     std::vector<Operand> ops = operands(c, fd);
     // STN-106: std::exchange(o.f, nullptr) i en flyttkonstruktor. Ägandet går
     // över (owningInit); nullptr är inget lån. Anropet skriver bara o.f.

@@ -76,6 +76,31 @@ bool moveSlot(const CXXMethodDecl* m, const CompoundStmt* block, const FieldDecl
   return true;
 }
 
+// Copying delegates allocation to the same checked operation. No
+// pointer is installed until allocation has completed successfully.
+bool copySlot(const CXXMethodDecl* m, const CompoundStmt* block, const FieldDecl& f,
+              const CXXMethodDecl* clear, OwningUses& uses) {
+  if (m->getNumParams() != 1) return false;
+  const auto* other = m->getParamDecl(0);
+  if (!other->getType()->isLValueReferenceType() ||
+      !other->getType().getNonReferenceType().isConstQualified()) return false;
+  if (const auto* c = dyn_cast<CXXConstructorDecl>(m)) {
+    if (block->size() != 1) return false;
+    for (const auto* i : c->inits())
+      if (!i->isInClassMemberInitializer()) return false;
+  } else if (!guardedAssignment(block, other, block, uses) || block->size() != 2 ||
+             !clears(block->body_front(), clear)) return false;
+  const auto* test = dyn_cast<IfStmt>(block->body_back());
+  if (!test || test->getInit() || test->getConditionVariable() || test->isConsteval() ||
+      test->isConstexpr() || test->getElse() || !slot(test->getCond(), f, other)) return false;
+  const auto* call = dyn_cast<CXXMemberCallExpr>(test->getThen());
+  if (!call || call->getNumArgs() != 1 || !call->getMethodDecl() ||
+      !call->getMethodDecl()->getIdentifier() || call->getMethodDecl()->getName() != "allocate" ||
+      !isa<CXXThisExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts())) return false;
+  const auto* u = dyn_cast<UnaryOperator>(call->getArg(0)->IgnoreParenImpCasts());
+  return u && u->getOpcode() == UO_Deref && slot(u->getSubExpr(), f, other);
+}
+
 bool shape(const FieldDecl& f, OwningUses& uses) {
   const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
   if (!rd || !rd->isCompleteDefinition() || rd->isUnion() || rd->getNumBases() || rd->isPolymorphic() ||
@@ -104,7 +129,12 @@ bool shape(const FieldDecl& f, OwningUses& uses) {
     if (!block || m->isImplicit()) return false;
     for (const auto* p : m->parameters())
       if (p->hasDefaultArg()) return false;
-    if (m->isMoveAssignmentOperator() ||
+    if (m->isCopyAssignmentOperator() ||
+        (isa<CXXConstructorDecl>(m) && cast<CXXConstructorDecl>(m)->isCopyConstructor())) {
+      if (!copySlot(m, block, f, clear, uses)) return false;
+      copy |= isa<CXXConstructorDecl>(m);
+      assign |= m->isCopyAssignmentOperator();
+    } else if (m->isMoveAssignmentOperator() ||
         (isa<CXXConstructorDecl>(m) && cast<CXXConstructorDecl>(m)->isMoveConstructor())) {
       if (!moveSlot(m, block, f, clear, uses)) return false;
     } else if (const auto* c = dyn_cast<CXXConstructorDecl>(m)) {
