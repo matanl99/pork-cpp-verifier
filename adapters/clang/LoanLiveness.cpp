@@ -22,17 +22,18 @@ namespace {
 
 // --- Liveness ----------------------------------------------------------------
 
-// Clang räknar `r = 3` som en definition av r, inte en användning, också
-// när r är en referens: då är tilldelningen en skrivning genom r, och lånet r
-// bär måste leva till den (`int& r = v[0]; v.push_back(1); r = 3;`). För
-// referensvariabler som tilldelas räknas här varje förekomst som en
-// användning (bakåt över CFG:n, död vid deklarationen).
+// Clang counts `r = 3` as a definition of r, not a use, also when r is a
+// reference: the assignment is then a write through r, and the loan r carries
+// must live up to it (`int& r = v[0]; v.push_back(1); r = 3;`). For reference
+// variables that are assigned, every occurrence is counted here as a use
+// (backwards over the CFG, dead at the declaration).
 void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std::set<const VarDecl*>>& out) {
   CFG* cfg = ac.getCFG();
   const Decl* body = ac.getDecl();
   if (cfg == nullptr || body == nullptr || body->getBody() == nullptr) return;
-  // Variabeln som bär lånen för en förekomst: referensvariabeln själv, eller
-  // för en bindning i `auto& [a, b] = e` den dolda referensvariabeln.
+  // The variable that carries the loans for an occurrence: the reference
+  // variable itself, or for a binding in `auto& [a, b] = e` the hidden
+  // reference variable.
   auto carrier = [](const DeclRefExpr* dr) -> const VarDecl* {
     const VarDecl* vd = dyn_cast<VarDecl>(dr->getDecl());
     if (const auto* b = dyn_cast<BindingDecl>(dr->getDecl())) vd = dyn_cast_or_null<VarDecl>(b->getDecomposedDecl());
@@ -139,12 +140,12 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
 
 }  // namespace
 
-// Levande variabler efter varje uttryck (värdet efter satsen). En
-// tilldelning `p = ...` dödar p (killAtAssign): det gamla värdets lån
-// används inte efter den (`v.push_back(1); p = &cv[0]; return *p;`).
-// Clang dödar inte referenser (tilldelningen skriver genom dem), och i en
-// sammansatt tilldelning läses vänsterledet. Lånebärande klasser tilldelas
-// med operator=, ett anrop: där dödas inget.
+// Live variables after each expression (the value after the statement). An
+// assignment `p = ...` kills p (killAtAssign): the old value's loans are not
+// used after it (`v.push_back(1); p = &cv[0]; return *p;`). Clang does not
+// kill references (the assignment writes through them), and in a compound
+// assignment the left-hand side is read. Loan-carrying classes are assigned
+// with operator=, a call: nothing is killed there.
 std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& ac) {
   std::map<const Stmt*, std::set<const VarDecl*>> out;
   std::unique_ptr<LiveVariables> lv = LiveVariables::computeLiveness(ac, true);
@@ -155,8 +156,8 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& a
     void observeStmt(const Stmt* s, const CFGBlock*, const LiveVariables::LivenessValues& v) override {
       std::set<const VarDecl*>& live = out[s];
       for (const VarDecl* d : v.liveDecls) live.insert(d);
-      // STN-84: en levande bindning håller den dolda variabeln och sin
-      // hållare levande; det är de som bär lånen (clang räknar bindningen).
+      // STN-84: a live binding keeps the hidden variable and its holder
+      // live; they are what carry the loans (clang counts the binding).
       for (const BindingDecl* b : v.liveBindings) {
         if (const auto* dd = dyn_cast_or_null<VarDecl>(b->getDecomposedDecl())) live.insert(dd);
         if (const VarDecl* holding = b->getHoldingVar()) live.insert(holding);
