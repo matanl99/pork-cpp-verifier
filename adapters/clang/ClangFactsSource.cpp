@@ -1758,6 +1758,14 @@ class Action : public ASTFrontendAction {
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
         flow_(flow), names_(names), diagnostics_(diagnostics) {}
   bool BeginInvocation(CompilerInstance& ci) override {
+    // -w suppresses even a diagnostic promoted by the annotation header.
+    // Ignore warnings by default instead so its scoped pragma can still
+    // reject a discarded requirement.
+    auto& diags = ci.getDiagnostics();
+    if (diags.getIgnoreAllWarnings()) {
+      diags.setIgnoreAllWarnings(false);
+      diags.setSeverityForAll(diag::Flavor::WarningOrError, diag::Severity::Ignored);
+    }
     if (diagnostics_ != nullptr) diagnostics_->begin(ci);
     return true;
   }

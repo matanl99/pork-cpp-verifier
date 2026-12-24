@@ -66,6 +66,12 @@ analyses the code it defines `PORK_ANALYSIS`, and the annotations become
 calls Pork recognises. Contracts stand first in the function body, before
 any other statement.
 
+Put `PORK_STONE`, `PORK_TRUSTED`, `PORK_INTERFACE_CONTRACT` and
+`PORK_EQUIVALENT` on the first declaration or on the definition. For
+`PORK_QUEUE`, put the marker after the class key, as in `class PORK_QUEUE Q`.
+If Clang discards a marker on a redeclaration after the definition,
+Pork stops with an analysis error (exit 2) before reporting verdicts.
+
 ### `PORK_STONE`: a requirement
 
 ```cpp
@@ -177,8 +183,10 @@ PORK_EQUIVALENT(clamp_byte)
 int clamp_byte_fast(int x) { /* without branches */ }
 ```
 
-- Before a declaration or definition, it names a reference function with
-  the same signature. The annotation adds no call at run time.
+- Put the marker on the first declaration or on the definition of the
+  replacement. It names a reference function with the same signature.
+  If the reference body comes later, forward-declare the reference first
+  (for example, `int clamp_byte(int);`). The marker adds no runtime call.
 - Silver proves that for every input the reference allows, the function
   returns normally with the same result and the same values in its output
   parameters and receiver. A difference, an input the reference allows but

@@ -13,8 +13,18 @@ build/pork --diamond --verdict=word examples/diamond/replacement.cpp -- -std=c++
 | different | Stone | At 42 the implementation returns 43 and the reference returns 42 |
 | narrower | Stone | The implementation excludes negative arguments |
 
-Put `PORK_EQUIVALENT(identity)` before a declaration or definition. Make
-the reference visible there. Use a qualified name or an explicit
+Put `PORK_EQUIVALENT(identity)` on the first declaration or on the
+definition of the replacement. Clang can discard a marker added after
+the definition, which stops analysis with exit 2. If the reference
+body comes later, forward-declare it before the marker.
+
+```cpp
+int identity(int);
+PORK_EQUIVALENT(identity) int replacement(int x) { return x; }
+int identity(int x) { return x; }
+```
+
+Use a qualified name or an explicit
 `static_cast<int (*)(int)>(identity)` for overload resolution. Include
 both definitions in the analysis. For a method of the same class use
 `PORK_EQUIVALENT(&Pair::first)`. The annotation introduces no runtime call.

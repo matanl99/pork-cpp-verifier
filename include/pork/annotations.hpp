@@ -98,17 +98,24 @@
 //
 // Compilers other than clang see empty attribute macros.
 
+// Clang can drop an attribute on a declaration after the definition.
+// Make that an analysis error, scoped to this attribute alone.
 #if defined(PORK_ANALYSIS)
-#define PORK_EQUIVALENT(...) [[clang::annotate("pork::equivalent", __VA_ARGS__)]]
+#define PORK_DETAIL_ANNOTATE(...)                                  \
+  _Pragma("clang diagnostic push")                                 \
+  _Pragma("clang diagnostic error \"-Wignored-attributes\"")         \
+  [[clang::annotate(__VA_ARGS__)]] _Pragma("clang diagnostic pop")
+#define PORK_EQUIVALENT(...) PORK_DETAIL_ANNOTATE("pork::equivalent", __VA_ARGS__)
 #else
+#define PORK_DETAIL_ANNOTATE(...) [[clang::annotate(__VA_ARGS__)]]
 #define PORK_EQUIVALENT(...)
 #endif
 
 #if defined(__clang__)
-#define PORK_STONE [[clang::annotate("pork::stone")]]
-#define PORK_TRUSTED [[clang::annotate("pork::trusted")]]
-#define PORK_INTERFACE_CONTRACT [[clang::annotate("pork::interface_contract")]]
-#define PORK_QUEUE [[clang::annotate("pork::queue")]]
+#define PORK_STONE PORK_DETAIL_ANNOTATE("pork::stone")
+#define PORK_TRUSTED PORK_DETAIL_ANNOTATE("pork::trusted")
+#define PORK_INTERFACE_CONTRACT PORK_DETAIL_ANNOTATE("pork::interface_contract")
+#define PORK_QUEUE PORK_DETAIL_ANNOTATE("pork::queue")
 #else
 #define PORK_STONE
 #define PORK_TRUSTED

@@ -115,6 +115,15 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A marker after the definition was dropped without a word.**
+  `PORK_EQUIVALENT`, `PORK_STONE`, `PORK_TRUSTED`,
+  `PORK_INTERFACE_CONTRACT` or `PORK_QUEUE` on a declaration that follows
+  the definition is discarded by Clang, so a false `PORK_EQUIVALENT`
+  there left the function `silver`. The analysis now stops with an error
+  and exit code 2, also with `-w`. Put the marker on the first
+  declaration or on the definition, and declare the reference ahead when
+  it is defined later. This needs the current `pork/annotations.hpp`; a
+  hand-written attribute is not covered (DIA-1).
 - **A hole in Stone.** A constant with static storage built by a library
   call that was handed a function of the program, as in
   `const std::vector<int> table = std::invoke(make_table);`, was accepted

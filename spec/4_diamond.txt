@@ -5,6 +5,8 @@ PORK_EQUIVALENT(reference) on an implementation I declares a mandatory
 contract with one distinct function R. Bind by declaration identity,
 including the canonical signature. All declarations of I must agree.
 Reject ambiguous, missing and self bindings. Record the source location.
+If Clang discards PORK_EQUIVALENT on a redeclaration after the
+definition, stop analysis before issuing any verdicts.
 Ordinary compilation preserves the runtime behavior of I.
 
 DIA-2  Independent evidence

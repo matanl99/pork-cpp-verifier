@@ -669,6 +669,9 @@ set_tests_properties(corpus corpus_loans corpus_runtime corpus_reasons corpus_ve
 add_test(NAME position_intervals
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_position_intervals.py $<TARGET_FILE:pork>)
 
+add_test(NAME late_annotations
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_late_annotations.py $<TARGET_FILE:pork>)
+
 add_test(NAME pork_diamond
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_diamond.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_diamond PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
