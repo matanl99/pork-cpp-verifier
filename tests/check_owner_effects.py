@@ -7,11 +7,12 @@ import sys
 
 data = Path(__file__).resolve().parent / "unique_owner"
 command = [sys.argv[1], "--jobs=1", "--no-warnings", "--color=never", "--trust",
-           str(data / "unique_owner.trust"), str(data / "field_effects.cpp"), "--", "-std=c++23"]
+           str(data / "unique_owner.trust")]
 
 
-def run(mode, *flags):
-    p = subprocess.run([command[0], *flags, *command[1:]], env=dict(os.environ, PORK_TEST_OWNER_FLOW=mode),
+def run(mode, *flags, source="field_effects.cpp"):
+    p = subprocess.run([command[0], *flags, *command[1:], str(data / source), "--", "-std=c++23"],
+                       env=dict(os.environ, PORK_TEST_OWNER_FLOW=mode),
                        text=True, capture_output=True, timeout=20)
     assert p.returncode in (0, 1), p
     return p.stdout
@@ -19,7 +20,7 @@ def run(mode, *flags):
 
 def expect(output, names, prefix, reason=""):
     for name in names.split():
-        lines = [line for line in output.splitlines() if ": " + name + ": " in line]
+        lines = [line for line in output.splitlines() if line.partition(": ")[2].startswith(name + ": ")]
         assert len(lines) == 1 and ": " + name + ": " + prefix in lines[0] and reason in lines[0], (name, lines)
 
 
@@ -35,6 +36,12 @@ expect(flow, "wrongDelete", "not-stone")
 expect(flow, "sameFlip sameAssign sameMove", "stone")
 expect(flow, "sameEmpty", "not-stone: loans", "may be empty")
 expect(flow, "sameViaRef", "not-stone")
+
+edges = run("1", source="exception_edges.cpp")
+expect(edges, "after_failed_renew through_a_call f3 Peer::replace", "not-stone",
+       "exceptional exit changes owner occupancy")
+expect(edges, "safe_reset transferred", "stone")
+expect(edges, "after_clear after_transfer", "not-stone: loans", "may be empty")
 
 if shutil.which("cbmc"):
     silver = run("1", "--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")

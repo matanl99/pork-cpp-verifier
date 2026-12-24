@@ -22,7 +22,10 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/StmtCXX.h>
 
+#include "OwnerSlot.hpp"
+
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
@@ -36,13 +39,32 @@ struct OwningUses {
 };
 
 // A method effect belongs to a verified field, never to a method name.
-enum class OwnerEffect { none, swap, move, empty, replace, release };
+struct OwnerTransition {
+  struct Slots {
+    OwnerSlot receiver, peer;
+    void join(const Slots& other) {
+      receiver.join(other.receiver);
+      peer.join(other.peer);
+    }
+    bool operator==(const Slots&) const = default;
+  };
+  struct Exit {
+    Slots normal;
+    std::optional<Slots> exceptional;
+  };
+  bool hasPeer = false;
+  bool releases = false;
+  // Index by receiver occupancy, then peer occupancy. Same-object calls
+  // have just one independent input and are checked separately.
+  std::array<std::array<Exit, 2>, 2> distinct;
+  std::array<Exit, 2> same;
+};
 struct OwnerProof {
   OwningUses uses;
-  std::map<const clang::CXXMethodDecl*, OwnerEffect> effects;
+  std::map<const clang::CXXMethodDecl*, OwnerTransition> effects;
 };
 bool testOwnerFlow();
-std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl&);
+std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl&, std::optional<std::string>&);
 
 namespace owning_detail {
 
@@ -542,7 +564,7 @@ class OwningFields {
     if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
     auto issue = ownedFieldProblem(f, uses_);
     if (issue && testOwnerFlow()) {
-      if (auto proof = proveOwnerMethods(f)) {
+      if (auto proof = proveOwnerMethods(f, issue)) {
         uses_.sanctioned.merge(proof->uses.sanctioned);
         effects_.merge(proof->effects);
         inferred_.insert(&f);
@@ -558,11 +580,19 @@ class OwningFields {
     const auto* f = *rd->field_begin();
     return owning(f) && inferred_.contains(f);
   }
-  OwnerEffect effect(const clang::FunctionDecl* fd) {
+  const OwnerTransition* transition(const clang::FunctionDecl* fd) {
     const auto* m = clang::dyn_cast_or_null<clang::CXXMethodDecl>(fd);
-    if (!m || !inferred(m->getParent())) return OwnerEffect::none;
+    if (!m || !inferred(m->getParent())) return nullptr;
     const auto it = effects_.find(m->getCanonicalDecl());
-    return it == effects_.end() ? OwnerEffect::none : it->second;
+    return it == effects_.end() ? nullptr : &it->second;
+  }
+  bool releases(const clang::FunctionDecl* fd) {
+    const auto* t = transition(fd);
+    return t && t->releases;
+  }
+  bool permitsSelf(const clang::FunctionDecl* fd) {
+    const auto* t = transition(fd);
+    return t && t->hasPeer;
   }
   bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }
   // STN-108: en klass (utan baser) vars alla fält är ägande fält. Tillståndet
@@ -602,7 +632,7 @@ class OwningFields {
   std::map<const clang::FieldDecl*, std::optional<std::string>> memo_;
   OwningUses uses_;
   std::set<const clang::FieldDecl*> inferred_;
-  std::map<const clang::CXXMethodDecl*, OwnerEffect> effects_;
+  std::map<const clang::CXXMethodDecl*, OwnerTransition> effects_;
 };
 
 }  // namespace pork

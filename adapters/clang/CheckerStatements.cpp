@@ -460,7 +460,7 @@ Reason Checker::stmtImpl(const Stmt* s) {
     }
     // STN-10, STN-11: a writable result; each branch of `c ? a : b` may call
     // a function that changes the parameter, as the whole result may.
-    if (pointerReturn_ && types_.owning().effect(analysed_) == OwnerEffect::release)
+    if (pointerReturn_ && types_.owning().releases(analysed_))
       return effectAllowed(rs->getRetValue());
     if (pointerReturn_ && ownership_ && ownership_->produces()) return expr(rs->getRetValue());
     if (pointerReturn_ && mutableReturn_) return mutablePointerSource(rs->getRetValue());

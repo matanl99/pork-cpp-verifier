@@ -2021,7 +2021,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (stop("return type " + types.typeName(ret) + *w)) return first;
     }
     (ret->isPointerType() ? pointerReturn : refReturn) = true;
-  } else if (ret->isPointerType() && types.owning().effect(&fd) == OwnerEffect::release) {
+  } else if (ret->isPointerType() && types.owning().releases(&fd)) {
     pointerReturn = true;
   } else if (TypeRules::forwardingIterator(fd) != nullptr) {
     // STN-222: `auto begin() const { return items.begin(); }`, an iterator

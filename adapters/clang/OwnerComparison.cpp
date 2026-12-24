@@ -49,6 +49,7 @@ class Method {
   std::optional<std::string> failure;
   OwningUses* evidence;
   std::optional<Path> normal;
+  std::optional<OwnerTransition::Slots> entry, exceptional;
   std::optional<OwnerSlot> returned;
 
   void permit(const Expr* e) {
@@ -77,8 +78,23 @@ class Method {
     if (throwing) {
       // Only surviving objects need a valid field. Unwinding may lose
       // storage, but must never leave a dangling pointer for a destructor.
-      if (isa<CXXConstructorDecl>(method) || destroying || p.receiver.valid()) return true;
-      return fail(at, "exceptional exit: " + state(p.receiver));
+      if (isa<CXXConstructorDecl>(method) || destroying) {
+        // A failed constructor has no surviving receiver. Its peer does
+        // survive and must not silently lose its entry occupancy.
+        if (peer && p.argument != OwnerSlot::entry())
+          return fail(at, "exceptional exit changes source occupancy");
+        return true;
+      }
+      if (!p.receiver.valid()) return fail(at, "exceptional exit: " + state(p.receiver));
+      const OwnerTransition::Slots slots{p.receiver, same ? p.receiver : p.argument};
+      if (exceptional) exceptional->join(slots);
+      else exceptional = slots;
+      // STN-175 merges the before/after states at handlers. A wrapper
+      // does not export its intermediate states. Only publish a summary
+      // when every unwind edge preserves this concrete input.
+      if (entry && *entry != slots)
+        return fail(at, "exceptional exit changes owner occupancy");
+      return true;
     }
     if (!p.temporary.canDiscard()) return fail(at, "temporary still owns an allocation");
     if (destroying ? p.receiver.destructorExit() : p.receiver.valid()) {
@@ -253,14 +269,18 @@ class Method {
 
   // Determine occupancy on one concrete entry. No transition is inferred
   // from a method name or just from the presence of a swap or exchange.
-  bool evaluate(OwnerSlot self, OwnerSlot arg, Path& out, std::optional<OwnerSlot>& result) {
+  std::optional<std::string> evaluate(OwnerSlot self, OwnerSlot arg, OwnerTransition::Exit& out,
+                                      std::optional<OwnerSlot>& result) {
     Path p;
     p.receiver = self;
     p.argument = arg;
-    if (!walk(p, method.getBody()) || (p.live && !exit(p, method.getBody())) || !normal) return false;
-    out = *normal;
+    entry = OwnerTransition::Slots{self, arg};
+    if (!walk(p, method.getBody()) || (p.live && !exit(p, method.getBody()))) return failure;
+    if (!normal) return "no normal owner exit";
+    out.normal = {normal->receiver, same ? normal->receiver : normal->argument};
+    out.exceptional = exceptional;
     result = returned;
-    return true;
+    return std::nullopt;
   }
 
   std::optional<std::string> run() {
@@ -301,47 +321,40 @@ class Method {
   }
 };
 
-OwnerEffect summarize(const FieldDecl& f, const CXXMethodDecl& m, const ParmVarDecl* peer) {
-  if (m.isStatic() || m.isConst() || m.isVirtual() || m.isTemplated()) return OwnerEffect::none;
-  if (peer && m.getNumParams() != 1) return OwnerEffect::none;
+std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m, const ParmVarDecl* peer,
+                                     OwnerTransition& table) {
+  if (m.isStatic() || m.isConst() || m.isVirtual() || m.isTemplated()) return "unsupported owner method";
+  if (peer && m.getNumParams() != 1) return "extra parameters beside owner";
   if (!peer)
     for (const auto* param : m.parameters())
-      if (!param->getType()->isArithmeticType()) return OwnerEffect::none;
-  bool swaps = peer != nullptr;
-  bool moves = swaps && m.isMoveAssignmentOperator();
-  bool releases = !peer && !m.getNumParams() && f.getASTContext().hasSameType(m.getReturnType(), f.getType());
-  bool clears = !peer && m.getReturnType()->isVoidType();
-  bool replaces = clears;
+      if (!param->getType()->isArithmeticType()) return "non-scalar owner method parameter";
+  table.hasPeer = peer != nullptr;
+  table.releases = !peer && !m.getNumParams() && f.getASTContext().hasSameType(m.getReturnType(), f.getType());
+  if (!table.releases && !m.getReturnType()->isVoidType() && !m.getReturnType()->isReferenceType())
+    return "unsupported owner return";
   for (bool full : {false, true}) {
     for (bool other : {false, true}) {
       auto a = OwnerSlot::entry(), b = OwnerSlot::entry();
       if (a.refine(full) != OwnerSlot::Edge::reachable || b.refine(other) != OwnerSlot::Edge::reachable)
-        return OwnerEffect::none;
-      Path out;
+        return "invalid owner input";
+      auto& row = table.distinct[full][other];
       std::optional<OwnerSlot> result;
-      if (!Method(f, m, peer, false).evaluate(a, b, out, result)) return OwnerEffect::none;
-      // A caller may use the same local twice only if the alias case
-      // preserves both possible input occupancies.
-      if (peer && full == other) {
-        Path self;
-        std::optional<OwnerSlot> ret;
-        if (!Method(f, m, peer, true).evaluate(a, a, self, ret) || ret || self.receiver != a)
-          return OwnerEffect::none;
-      }
-      swaps &= !result && out.receiver == b && out.argument == a;
-      moves &= !result && out.receiver == b && out.argument.canDiscard();
-      releases &= result == a && out.receiver.canDiscard();
-      clears &= !result && out.receiver.canDiscard();
-      replaces &= !result && out.receiver.canDereference();
+      if (auto why = Method(f, m, peer, false).evaluate(a, b, row, result)) return why;
+      if (table.releases) {
+        if (result != a || !row.normal.receiver.canDiscard()) return "unproved release result";
+      } else if (result) return "untracked ownership result";
       if (!peer) break;
     }
+    if (peer) {
+      auto a = OwnerSlot::entry();
+      if (a.refine(full) != OwnerSlot::Edge::reachable) return "invalid self input";
+      std::optional<OwnerSlot> result;
+      auto& row = table.same[full];
+      if (auto why = Method(f, m, peer, true).evaluate(a, a, row, result)) return why;
+      if (result || row.normal.receiver != a) return "self-operation changes occupancy";
+    }
   }
-  if (swaps) return OwnerEffect::swap;
-  if (moves) return OwnerEffect::move;
-  if (releases) return OwnerEffect::release;
-  if (clears) return OwnerEffect::empty;
-  if (replaces) return OwnerEffect::replace;
-  return OwnerEffect::none;
+  return std::nullopt;
 }
 
 std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, OwnerProof* proof = nullptr) {
@@ -372,9 +385,7 @@ std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, 
     if (peer && !ctor)
       if (auto why = Method(f, *m, peer, true, uses).run()) return why;
     if (proof && !ctor && !isa<CXXDestructorDecl>(m)) {
-      const auto effect = summarize(f, *m, peer);
-      if (effect == OwnerEffect::none) return "unsupported owner effect";
-      proof->effects.emplace(m->getCanonicalDecl(), effect);
+      if (auto why = summarize(f, *m, peer, proof->effects[m->getCanonicalDecl()])) return why;
     }
   }
   return std::nullopt;
@@ -389,13 +400,16 @@ bool testOwnerFlow() {
   return enabled;
 }
 
-std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f) {
+std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f, std::optional<std::string>& issue) {
   const auto* rd = clang::dyn_cast<clang::CXXRecordDecl>(f.getParent());
   if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic() ||
       std::distance(rd->field_begin(), rd->field_end()) != 1 ||
       !f.getType()->getPointeeType()->isArithmeticType()) return std::nullopt;
   OwnerProof proof;
-  if (analyze(*rd, f, &proof)) return std::nullopt;
+  if (auto why = analyze(*rd, f, &proof)) {
+    if (why->starts_with("line ")) issue = *why;
+    return std::nullopt;
+  }
   return proof;
 }
 

@@ -454,7 +454,7 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
   if (isa<CXXNewExpr>(e) && ownership_.checked(e)) return {};
   // The field proof tracks this allocation through a temporary until
   // installation. Fresh storage has no loan on a pre-existing object.
-  if (isa<CXXNewExpr>(e) && types_.owningFields().effect(&fd_) == OwnerEffect::replace &&
+  if (isa<CXXNewExpr>(e) && types_.owningFields().transition(&fd_) &&
       types_.owningFields().sanctioned(e)) return {};
   if (const auto* c = dyn_cast<CallExpr>(e)) return callResult(c, s);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return constructResult(c, s);

@@ -904,12 +904,38 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,
     // och sammanfattningen (räknad under kravet att källan är full) gäller inte.
     const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
-    const auto ownerEffect = types_.owningFields().effect(amd);
-    const bool ownerSwap = ownerEffect == OwnerEffect::swap;
-    const bool ownerMove = ownerEffect == OwnerEffect::move;
-    if ((ownerMove || ownerSwap) && ops.size() != 2)
-      return fail(c, "cannot resolve the two owner operands");
-    bool transfer = assign != nullptr && amd != nullptr &&
+    const auto* transition = types_.owningFields().transition(amd);
+    std::vector<Place> receiver, peer;
+    std::optional<OwnerTransition::Slots> after;
+    if (transition) {
+      // Snapshot both inputs before callEffects invalidates any loans.
+      const Path field{*amd->getParent()->field_begin()};
+      receiver = targetsFor(c, ops, 0, field, s);
+      if (transition->hasPeer) peer = targetsFor(c, ops, 1, field, s);
+      if (receiver.empty() || (transition->hasPeer && peer.empty()))
+        return fail(c, "cannot resolve owner operands");
+      const bool same = receiver.size() == 1 && receiver == peer && strong(receiver.front());
+      auto full = [&](const std::vector<Place>& places) {
+        // Absence of an empty marker for a parameter may be an entry
+        // assumption. Do not silently export it as a guaranteed result.
+        return std::ranges::all_of(places, [&](const Place& p) {
+          return s.full.contains(p) || (!emptySlot(p.root) && !maybeEmpty(p, s));
+        });
+      };
+      const bool selfFull = full(receiver), peerFull = full(peer);
+      for (bool x : {false, true}) {
+        if (!x && selfFull) continue;
+        for (bool y : {false, true}) {
+          if (!same && transition->hasPeer && !y && peerFull) continue;
+          const auto& row = same ? transition->same[x] : transition->distinct[x][y];
+          if (after) after->join(row.normal);
+          else after = row.normal;
+          if (!transition->hasPeer || same) break;
+        }
+      }
+      if (same) peer.clear();
+    }
+    bool transfer = !transition && assign != nullptr && amd != nullptr &&
                     (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
                     (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
                     containsUnique(assign->getArg(0)->getType());
@@ -917,10 +943,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
                               !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
       assign = nullptr;
     // Källan sparas före anropet (som tömmer det den flyttas från).
-    // The operator syntax and the explicit a.operator=(...) call have
-    // different AST nodes. Both have the same normalized operands.
-    const Expr* lhs = ownerMove ? ops[0].e : assign ? assign->getArg(0) : nullptr;
-    const Expr* rhs = ownerMove ? ops[1].e : assign ? assign->getArg(1) : nullptr;
+    const Expr* lhs = assign ? assign->getArg(0) : nullptr;
+    const Expr* rhs = assign ? assign->getArg(1) : nullptr;
     std::optional<Place> source;
     if (rhs && !rhs->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
       source = Place{rootOf(c, Root::temporary), {}};
@@ -941,7 +965,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // swap: tillstånden byter plats ([unique.ptr.single.modifiers], [utility.swap]).
     std::vector<Place> swapped;
     std::vector<std::vector<Place>> swapTargets;
-    if ((lrule.swaps || ownerSwap) && ops.size() == 2) {
+    if (lrule.swaps && ops.size() == 2) {
       for (unsigned k = 0; k < 2; ++k) {
         swapTargets.push_back(trackedPlaces(ops[k].e, s));
         Place key{rootOf(k == 0 ? static_cast<const Stmt*>(c) : c->getCallee(), Root::temporary), {}};
@@ -961,22 +985,24 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
     }
     if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-    if (!transfer && ownerEffect == OwnerEffect::none) {
+    if (!transfer && !transition) {
       if (own) ownRequirements(c, fd, ops, *own, s);
       else unknownRequirements(c, fd, lrule, ops, s);
     }
     callEffects(c, fd, ops, s);
-    if (own && !transfer && ownerEffect == OwnerEffect::none) ownExit(c, fd, ops, *own, s);
-    if ((ownerEffect == OwnerEffect::empty || ownerEffect == OwnerEffect::release ||
-         ownerEffect == OwnerEffect::replace) && !ops.empty()) {
-      auto targets = trackedPlaces(ops.front().e, s);
-      for (auto target : targets) {
-        target.path.push_back(*amd->getParent()->field_begin());
-        if (ownerEffect == OwnerEffect::replace && targets.size() == 1) setFull(target, s);
-        else setEmpty(target, s);
-      }
+    if (own && !transfer && !transition) ownExit(c, fd, ops, *own, s);
+    if (after) {
+      auto update = [&](const std::vector<Place>& places, OwnerSlot result) {
+        for (const Place& place : places) {
+          if (result.canDereference()) {
+            if (places.size() == 1) setFull(place, s);
+          } else setEmpty(place, s);
+        }
+      };
+      update(receiver, after->receiver);
+      update(peer, after->peer);
     }
-    if (ownerMove || (transfer && amd->isMoveAssignmentOperator()))
+    if (transfer && amd->isMoveAssignmentOperator())
       for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
     if (lhs) {
       std::vector<Place> target = trackedPlaces(lhs, s);
@@ -1189,7 +1215,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // delete av ett ägande fält i destruktorn (fältet dinglar: som tomt).
   if (const auto* n = dyn_cast<CXXNewExpr>(st); n != nullptr && types_.owningFields().sanctioned(n)) return;
   if (const auto* d = dyn_cast<CXXDeleteExpr>(st)) {
-    if (consumesOwner(*d, types_.owningFields(), fd_.getASTContext())) return;
+    if (consumesOwner(*d, types_.owningFields())) return;
     if (types_.owningFields().owningMember(d->getArgument()) != nullptr && types_.owningFields().sanctioned(d)) {
       for (const Place& p : trackedPlaces(d->getArgument()->IgnoreParenImpCasts(), s)) setEmpty(p, s);
       return;

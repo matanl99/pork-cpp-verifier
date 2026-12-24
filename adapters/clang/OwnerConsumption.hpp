@@ -44,7 +44,7 @@ inline const clang::CXXDeleteExpr* ownerConsumer(const clang::Expr* call, clang:
   return d;
 }
 
-inline bool consumesOwner(const clang::CXXDeleteExpr& d, OwningFields& owners, clang::ASTContext& ctx) {
+inline bool consumesOwner(const clang::CXXDeleteExpr& d, OwningFields& owners) {
   using namespace clang;
   if (!testOwnerFlow()) return false;
   const Expr* e = d.getArgument()->IgnoreParenImpCasts();
@@ -54,6 +54,6 @@ inline bool consumesOwner(const clang::CXXDeleteExpr& d, OwningFields& owners, c
     e = local->getInit();
   }
   const auto* call = dyn_cast<CXXMemberCallExpr>(e);
-  return call && owners.effect(call->getMethodDecl()) == OwnerEffect::release && ownerConsumer(call, ctx) == &d;
+  return call && owners.releases(call->getMethodDecl()) && ownerConsumer(call, call->getMethodDecl()->getASTContext()) == &d;
 }
 }  // namespace pork
