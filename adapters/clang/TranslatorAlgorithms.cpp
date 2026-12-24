@@ -2671,9 +2671,10 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
       types.insert(inv->getParent()->getQualifiedNameAsString());
       out = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + v + ")" : v) + ")";
     }
+    // The objects inside first: the invariant assumes theirs on entry.
     std::string inner = nestedInvariants(et, v, types, depth + 1, viaReferences);
     if (inner.empty()) return out;
-    return out.empty() ? inner : out + " && " + inner;
+    return out.empty() ? inner : inner + " && " + out;
   };
   auto each = [&](QualType et, const std::string& data, const std::string& n, const std::string& limit = "") {
     std::string k = "pork_i" + std::to_string(++loops_);
@@ -2731,7 +2732,7 @@ std::string Translator::invariantCondition(QualType t, const std::string& value)
   }
   std::string nested = nestedInvariants(t, value, types, 0, true);
   if (nested.empty()) return out;
-  return out.empty() ? nested : out + " && " + nested;
+  return out.empty() ? nested : nested + " && " + out;  // the objects inside first, as in nestedInvariants
 }
 
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.

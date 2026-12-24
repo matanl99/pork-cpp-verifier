@@ -207,6 +207,11 @@ them (`invariant of 'T' inside 'p' on entry to 'f'`, `... on exit from
 to a field, an element or an optional's value that breaks one is found
 where the function hands the value back. Elements of other containers
 (maps, std::deque, std::list) are neither assumed nor checked.
+The invariant function itself assumes them too, as the methods it calls
+do: wherever an invariant is assumed or checked, those of the objects
+inside come first, also for an object that is itself inside another, in
+a std::optional or behind a pointer. Through a const object with no reference field they
+cannot change, so they are not checked again on exit.
 The objects a reference field reaches (a context reference, STN-54; not a
 port) are part of this, at any depth: assumed on entry and, since a
 function may write them through a const object or a copy, checked on exit

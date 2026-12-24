@@ -584,9 +584,12 @@ std::expected<CFunction, std::string> Translator::run() {
     // checked on exit whenever they are there; a dispatching call and a
     // contract then assume them after their new values (havocInto).
     std::set<std::string> ownTypes;
-    const bool invariantItself = hasAnnotation(fd_, "pork::invariant");
-    std::string owned = invariantItself ? "" : nestedInvariants(t, value, ownTypes);
-    if (std::string nested = invariantItself ? "" : nestedInvariants(t, value, types, 0, true); !nested.empty()) {
+    // The two conditions are compared below: give their loops the same
+    // counters, or a std::array or std::vector alone makes them differ.
+    const unsigned loopsBefore = loops_;
+    std::string owned = nestedInvariants(t, value, ownTypes);
+    loops_ = loopsBefore;
+    if (std::string nested = nestedInvariants(t, value, types, 0, true); !nested.empty()) {
       std::string which;
       for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
       std::string what = "invariant of " + which + " inside '" + name + "'";

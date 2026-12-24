@@ -551,6 +551,8 @@ add_test(NAME post_unused
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/post_unused)
 add_test(NAME silver_slices COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_slices.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_slices PROPERTIES LABELS silver TIMEOUT 420)
+add_test(NAME silver_invariant_exit COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_invariant_exit.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_invariant_exit PROPERTIES LABELS silver TIMEOUT 300)
 add_test(NAME silver_portfolio COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_portfolio.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_portfolio PROPERTIES LABELS silver TIMEOUT 180)
 add_test(NAME inclusive_search COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inclusive.py $<TARGET_FILE:pork>)

@@ -5,6 +5,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A type invariant that calls a method of its object is now proved when
+  the object holds other objects with invariants. Before, the invariant was
+  reported as an error (`invariant of 'T' inside '*this' on entry to ...`).
+  Proofs of functions that take such an object with a `std::array` or
+  `std::vector` inside are several times smaller: the invariants inside a
+  const object are no longer checked again at every return.
+
 - `--silver-induction-stats` shows loop matches and retries by unrolling.
   The experimental induction options enable this report automatically.
 
