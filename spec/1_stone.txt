@@ -996,10 +996,15 @@ within [0, N]:
     and std::next or std::prev (also the function objects std::ranges::next
     and std::ranges::prev) of a position with a constant count, and a
     local pointer initialised with one of these that the function only
-    reads (`const int* e = std::end(a); ... std::find(e, b, x)`; one that is
-    assigned, stepped, bound to a reference or has its address taken is not
-    followed), where nothing else needs a permission: last is not reachable
-    from first
+    reads (`const int* e = std::end(a); ... std::find(e, b, x)`, through
+    any number of copies; one that is assigned, stepped, bound to a
+    reference or has its address taken is not followed), and either arm of
+    a conditional (`c ? &a[3] : &a[0], &a[1]`: `a range of 'a' that may run
+    from element 3 to element 1`); the arms of each bound are taken one by
+    one, not together with the other bound's (`c ? &a[0] : &a[2], c ? &a[1]
+    : &a[3]` is rejected), and a bound with more positions than the check
+    follows keeps those it found, where nothing else needs a permission:
+    last is not reachable from first
     ([iterator.requirements.general]), so the call is undefined whatever
     the elements are (`calls std::find with a range of 'a' from element 4
     to element 0: the end lies before the start ...`). A range whose length

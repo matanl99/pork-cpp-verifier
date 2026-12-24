@@ -15,6 +15,7 @@
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Lex/Lexer.h>
+#include <limits>
 #include "QueuePorts.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -1155,38 +1156,103 @@ const Expr* readOnlyInit(const Expr* e, ASTContext& ctx) {
   return vd->getInit();
 }
 
-// A position for the range check below: array_positions::position, and the
-// spellings that need no permission there: the address of `a[k]` (also
-// `m[1][k]`) or of `*p` (`&*(a + 3)`), and std::next/std::prev of a position
-// with a constant count (1 without one), and a local pointer that is only
-// read (readOnlyInit). Outside [0, N] it is none.
-std::optional<array_positions::Position> rangePosition(const Expr* e, ASTContext& ctx, int depth = 0) {
-  e = e->IgnoreParenImpCasts();
-  // `const int* e = std::end(a); ... std::find(e, b, x)` (STN-191).
-  if (depth < 4)
-    if (const Expr* init = readOnlyInit(e, ctx)) return rangePosition(init, ctx, depth + 1);
-  auto moved = [](std::optional<array_positions::Position> p, std::int64_t k) -> std::optional<array_positions::Position> {
-    if (!p || !p->length) return std::nullopt;
-    std::int64_t at = static_cast<std::int64_t>(p->at) + k;
-    if (at < 0 || static_cast<std::uint64_t>(at) > *p->length) return std::nullopt;
-    p->at = static_cast<std::uint64_t>(at);
-    return p;
-  };
-  if (const Expr* operand = addressOperand(e)) {
-    if (const auto* s = dyn_cast<ArraySubscriptExpr>(operand))
-      if (auto k = array_positions::constant(s->getIdx(), ctx))
-        return moved(array_positions::position(s->getBase(), ctx), *k);
-    if (const auto* d = dyn_cast<UnaryOperator>(operand); d != nullptr && d->getOpcode() == UO_Deref)
-      if (auto p = rangePosition(d->getSubExpr(), ctx, depth)) return p;
+// The positions a bound of the range check below may have:
+// array_positions::position, and the spellings that need no permission
+// there: the address of `a[k]` (also `m[1][k]`) or of `*p` (`&*(a + 3)`),
+// std::next/std::prev of a position with a constant count (1 without one),
+// a local pointer that is only read (readOnlyInit, followed through any
+// number of copies), and each arm of `c ? x : y`, on its own. A spelling
+// outside these, or a position outside [0, N], gives none for that path;
+// the others still count. Each position found is one the bound may have,
+// so when the budget of nodes or positions runs out, those found so far
+// are kept: a reversed pair among them is still a reason.
+using Positions = std::vector<array_positions::Position>;
+struct Bound {
+  Positions positions;
+  bool chosen = false;  // a conditional chooses at run time
+};
+
+class BoundWalk {
+ public:
+  explicit BoundWalk(ASTContext& ctx) : ctx_(ctx) {}
+  Bound of(const Expr* e) {
+    Bound b;
+    walk(e, b);
+    return b;
   }
-  if (auto step = library::iteratorStep(e)) {  // std::next/prev, std::ranges::next/prev
-    std::optional<std::int64_t> k = 1;
-    if (step->count != nullptr) k = array_positions::constant(step->count, ctx);
-    if (!k) return std::nullopt;
-    return moved(rangePosition(step->base, ctx, depth), step->next ? *k : -*k);
+
+ private:
+  static constexpr std::size_t kMaxPositions = 64;
+  static constexpr std::size_t kMaxNodes = 4096;
+
+  static void add(Bound& b, const array_positions::Position& p) {
+    if (b.positions.size() >= kMaxPositions) return;
+    for (const auto& q : b.positions)
+      if (q.key == p.key && q.at == p.at && q.length == p.length) return;
+    b.positions.push_back(p);
   }
-  return array_positions::position(e, ctx);
-}
+  static void moved(const Bound& from, std::int64_t k, Bound& out) {
+    out.chosen = out.chosen || from.chosen;
+    for (array_positions::Position p : from.positions) {
+      if (!p.length) continue;
+      std::int64_t at = static_cast<std::int64_t>(p.at) + k;
+      if (at < 0 || static_cast<std::uint64_t>(at) > *p.length) continue;
+      p.at = static_cast<std::uint64_t>(at);
+      add(out, p);
+    }
+  }
+  static void merge(const Bound& from, Bound& out) {
+    out.chosen = out.chosen || from.chosen;
+    for (const auto& p : from.positions) add(out, p);
+  }
+
+  void walk(const Expr* e, Bound& out) {
+    if (++nodes_ > kMaxNodes) return;
+    e = e->IgnoreParenImpCasts();
+    // `const int* e = std::end(a); ... std::find(e, b, x)` (STN-191): the
+    // initialiser's positions, computed once however often it is reached.
+    if (const Expr* init = readOnlyInit(e, ctx_)) {
+      if (auto m = memo_.find(init); m != memo_.end()) return merge(m->second, out);
+      // `const int* p = p;` reads itself: no position.
+      if (!following_.insert(init).second) return;
+      Bound b;
+      walk(init, b);
+      following_.erase(init);
+      memo_.emplace(init, b);
+      return merge(b, out);
+    }
+    // `c ? &a[3] : &a[0]`: either arm may be the bound.
+    if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {
+      out.chosen = true;
+      walk(c->getTrueExpr(), out);
+      walk(c->getFalseExpr(), out);
+      return;
+    }
+    if (const Expr* operand = addressOperand(e)) {
+      if (const auto* s = dyn_cast<ArraySubscriptExpr>(operand)) {
+        if (auto k = array_positions::constant(s->getIdx(), ctx_))
+          if (auto p = array_positions::position(s->getBase(), ctx_)) moved(Bound{{*p}}, *k, out);
+        return;
+      }
+      if (const auto* d = dyn_cast<UnaryOperator>(operand); d != nullptr && d->getOpcode() == UO_Deref)
+        return walk(d->getSubExpr(), out);
+    }
+    if (auto step = library::iteratorStep(e)) {  // std::next/prev, std::ranges::next/prev
+      std::optional<std::int64_t> k = 1;
+      if (step->count != nullptr) k = array_positions::constant(step->count, ctx_);
+      if (!k || *k == std::numeric_limits<std::int64_t>::min()) return;
+      Bound from;
+      walk(step->base, from);
+      return moved(from, step->next ? *k : -*k, out);
+    }
+    if (auto p = array_positions::position(e, ctx_)) add(out, *p);
+  }
+
+  ASTContext& ctx_;
+  std::size_t nodes_ = 0;
+  std::set<const Expr*> following_;
+  std::map<const Expr*, Bound> memo_;
+};
 }  // namespace
 
 Reason Checker::reversedRange(const CallParts& c) const {
@@ -1199,17 +1265,28 @@ Reason Checker::reversedRange(const CallParts& c) const {
       if (!c.args[i]->getType()->isPointerType() || !c.args[j]->getType()->isPointerType() ||
           !types_.libraryInterval(callee, i, j))
         continue;
-      auto first = rangePosition(c.args[i], ctx);
-      auto last = rangePosition(c.args[j], ctx);
-      if (!first || !last || first->key != last->key || !first->length || !last->length || first->at <= last->at)
-        continue;
+      // Each pair of positions the bounds may have: a reversed one is a run
+      // of the call that is undefined (`c ? &a[3] : &a[0], &a[1]`).
+      Bound firsts = BoundWalk(ctx).of(c.args[i]);
+      Bound lasts = BoundWalk(ctx).of(c.args[j]);
+      const array_positions::Position* first = nullptr;
+      const array_positions::Position* last = nullptr;
+      for (const auto& f : firsts.positions)
+        for (const auto& l : lasts.positions)
+          if (first == nullptr && f.key == l.key && f.length && l.length && f.at > l.at) {
+            first = &f;
+            last = &l;
+          }
+      if (first == nullptr) continue;
+      const bool chosen = firsts.chosen || lasts.chosen;
       std::string array = "a";
       if (first->array != nullptr) {
         llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getTokenRange(first->array->getSourceRange()),
                                                     ctx.getSourceManager(), ctx.getLangOpts());
         if (!text.empty() && !first->array->getBeginLoc().isMacroID()) array = text.str();
       }
-      return "calls " + trustName(callee) + " with a range of '" + array + "' from element " +
+      return "calls " + trustName(callee) + " with a range of '" + array + "' " + (chosen ? "that may run " : "") +
+             "from element " +
              std::to_string(first->at) + " to element " + std::to_string(last->at) +
              ": the end lies before the start, so it is not reached from it (STN-191, "
              "[iterator.requirements.general]; the whole array is std::begin(" + array + "), std::end(" + array + "))";
