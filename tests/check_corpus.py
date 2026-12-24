@@ -25,6 +25,9 @@ fel men beskriver det olika:
 
     // expect: stone                     inga antaganden tillåts
     // expect: stone: assuming <...>     delsträng av antagandelistan
+                                      (the corpus runs with --assumptions=full; a
+                                      list in the order of a run without the flag,
+                                      other kinds before names, matches too)
     // expect: trusted                   pork::trusted, kroppen analyseras inte
     // expect: silver[: assuming <...>]  bevisat fri från körtidsfel (--silver)
     // expect: gold, expect: diamond     med --gold eller --diamond; en relation
@@ -56,6 +59,16 @@ Silver-fallen.
 `--part=plain` kör bara fallen utan --silver, `--part=silver` bara fallen med
 (ctest `corpus` och `corpus_silver`). Silver-fallen tar nästan all tid;
 `ctest -LE silver` hoppar över dem när Silver inte är berört.
+
+Single cases: `--only` followed by case paths (files or case directories,
+as tools/corpus_for.py prints them; a name is looked up in the corpus) runs
+just those, with their trust, summaries and contracts files as in a whole
+run:
+
+    check_corpus.py build/release/pork corpus --part=plain --only corpus/1037_trusted_field.cpp
+
+`--jobs=N` (or PORK_CORPUS_JOBS) caps the cases without Silver that run at
+once; the default is half the cores.
 
 `--silver-cases=N` (or the environment variable PORK_SILVER_CASES) runs N
 Silver cases at a time, each in its own memory cap; the default is one at a
@@ -423,6 +436,54 @@ def stone_command(pork, case, files, extra, summaries=None):
             *map(str, files), "--", std_flag(files), f"-I{include}"]
 
 
+ASSUMING = re.compile(r"assuming (.*?)(?=; |$)")
+
+
+def split_list(text):
+    """The entries of an assumption list, split at ", " outside <...>,
+    (...) and quotes."""
+    out, depth, quoted, start = [], 0, False, 0
+    for i, c in enumerate(text):
+        if c == "'":
+            quoted = not quoted
+        elif not quoted and c in "<(":
+            depth += 1
+        elif not quoted and c in ">)":
+            depth -= 1
+        elif not quoted and depth == 0 and text.startswith(", ", i):
+            out.append(text[start:i])
+            start = i + 2
+    out.append(text[start:])
+    return out
+
+
+def is_name(entry):
+    """A class or free function, as core/Assumptions.cpp isName: no space
+    outside <...>, except after `operator`; a `type` line counts with them."""
+    if entry.startswith("type "):
+        return True
+    depth = 0
+    for i, c in enumerate(entry):
+        if c == "<":
+            depth += 1
+        elif c == ">":
+            depth -= 1
+        elif c == " " and depth == 0 and not entry[:i].endswith("operator"):
+            return False
+    return True
+
+
+def in_text_order(detail):
+    """The detail with each assumption list (the corpus runs with
+    --assumptions=full, in alphabetical order) in the order a run without
+    the flag prints it: other kinds of assumption first, then the names. An
+    expect line copied from that run then matches as well."""
+    def reorder(m):
+        entries = split_list(m.group(1))
+        return "assuming " + ", ".join([e for e in entries if not is_name(e)] + [e for e in entries if is_name(e)])
+    return ASSUMING.sub(reorder, detail)
+
+
 def run_case(pork, case, files, extra, prover):
     cmd = stone_command(pork, case, files, with_silver_level(extra))
     if proves(extra):
@@ -508,7 +569,7 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"expected {verdict}: {line}")
         elif verdict in ("stone", "bronze", "silver", "gold", "diamond") and not reason and actual:
             errors.append(f"expected {verdict} without detail: {line}")
-        elif reason and reason not in (actual or ""):
+        elif reason and reason not in (actual or "") and reason not in in_text_order(actual or ""):
             errors.append(f"expected detail containing '{reason}': {line}")
     # the summary counts a level with every higher one (a silver function is
     # also bronze and stone); the verdict lines say the highest
@@ -585,14 +646,33 @@ def main():
             silver_cases = int(a.split("=", 1)[1])
     if silver_cases < 1:
         sys.exit("--silver-cases must be at least 1")
-    silver_args = [a for a in silver_args if not a.startswith(("--part=", "--silver-cases="))]
+    jobs_cap = int(os.environ.get("PORK_CORPUS_JOBS") or max(1, (os.cpu_count() or 2) // 2))
+    for a in silver_args:
+        if a.startswith("--jobs="):
+            jobs_cap = int(a.split("=", 1)[1])
+    if jobs_cap < 1:
+        sys.exit("--jobs must be at least 1")
+    only = None
+    if "--only" in silver_args:
+        at = silver_args.index("--only")
+        names = [a for a in silver_args[at + 1:] if not a.startswith("--")]
+        if not names:
+            sys.exit("--only needs at least one case")
+        silver_args = silver_args[:at] + silver_args[at + 1 + len(names):]
+        only = []
+        for n in names:
+            case = Path(n) if Path(n).exists() else corpus / n
+            if not case.exists() or (case.is_file() and not is_case_file(case)):
+                sys.exit(f"--only: no case {n}")
+            only.append(case)
+    silver_args = [a for a in silver_args if not a.startswith(("--part=", "--silver-cases=", "--jobs="))]
     prover = "cbmc"
     for a in silver_args:
         if a.startswith("--silver-prover="):
             prover = a.split("=", 1)[1]
     failed = 0
     jobs = []  # (case, files, extra)
-    for case in sorted(corpus.iterdir()):
+    for case in only if only is not None else sorted(corpus.iterdir()):
         files = case_files(case)
         if not files:
             continue
@@ -619,7 +699,7 @@ def main():
     # inte delar minnet med den.
     plain = [j for j in jobs if not proves(j[2])]
     silver = [j for j in jobs if proves(j[2])]
-    with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+    with ThreadPoolExecutor(jobs_cap) as pool:
         results = dict(zip((j[0] for j in plain), pool.map(lambda j: run_case(pork, *j, prover), plain)))
     with ThreadPoolExecutor(silver_cases) as pool:
         results.update(zip((j[0] for j in silver), pool.map(lambda j: run_case(pork, *j, prover), silver)))
