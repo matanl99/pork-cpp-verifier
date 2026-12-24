@@ -822,36 +822,30 @@ std::optional<Place> LoanChecker::releaseKey(const Expr* e) {
 
 // std::array<T, N> with N > 0.
 bool LoanChecker::nonEmptyStdArray(const CXXRecordDecl& rd) {
-  if (!fixedSize(rd)) return false;
-  const auto* spec = cast<ClassTemplateSpecializationDecl>(&rd);
-  const TemplateArgumentList& args = spec->getTemplateArgs();
-  return args.size() >= 2 && args[1].getKind() == TemplateArgument::Integral && args[1].getAsIntegral() > 0;
+  auto n = array_positions::stdArrayLength(&rd);
+  return n && *n > 0;
 }
 
 // std::array<T, N>: the number of elements is in the type.
-bool LoanChecker::fixedSize(const CXXRecordDecl& rd) {
-  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
-  return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && library::inStdNamespace(rd);
-}
+bool LoanChecker::fixedSize(const CXXRecordDecl& rd) { return array_positions::stdArrayClass(&rd) != nullptr; }
 
 // STN-89: begin() and end() on a std::array<T, 0> are the same position,
 // which no step may leave ([array.zero]); the model treats them as a
 // pointer that may be null (libstdc++ gives nullptr). STN-191: end() and
 // cend() of any std::array are one past the end, no element either: the
 // same "may be null" of the model, and `it != a.end()` tests it.
+// The place is array_positions::stdArrayMemberPlace, the range check's.
 bool LoanChecker::emptyArrayPosition(const Expr* e) {
-  const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
-  const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
-  if (m == nullptr || !mc->getType()->isPointerType() || !fixedSize(*m->getParent())) return false;
-  std::string n = m->getNameAsString();
-  if (n == "end" || n == "cend") return true;
-  return !nonEmptyStdArray(*m->getParent()) && (n == "begin" || n == "cbegin");
+  auto p = array_positions::stdArrayMemberPlace(e);
+  if (!p || !p->end()) return false;
+  // data() of a std::array<T, 0> is no position here: its own rule (data()).
+  const auto* mc = cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+  return mc->getMethodDecl()->getName() != "data";
 }
 
 bool LoanChecker::endOfNonEmptyArray(const Expr* e) {
   if (!emptyArrayPosition(e)) return false;
-  const auto* mc = cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
-  return nonEmptyStdArray(*mc->getMethodDecl()->getParent());
+  return array_positions::stdArrayMemberPlace(e)->length > 0;
 }
 
 // `--it`, `it--` on a local iterator: the local.
@@ -866,16 +860,11 @@ const VarDecl* LoanChecker::decremented(const Stmt* st) {
 // is element N - k.
 std::optional<bool> LoanChecker::stepBackFromEnd(const BinaryOperator& b) const {
   if (b.getOpcode() != BO_Sub || !emptyArrayPosition(b.getLHS())) return std::nullopt;
-  const auto* mc = cast<CXXMemberCallExpr>(b.getLHS()->IgnoreParenImpCasts());
-  const auto* spec = cast<ClassTemplateSpecializationDecl>(mc->getMethodDecl()->getParent());
-  const TemplateArgumentList& args = spec->getTemplateArgs();
+  const std::uint64_t n = array_positions::stdArrayMemberPlace(b.getLHS())->length;
   Expr::EvalResult k;
-  if (args.size() < 2 || args[1].getKind() != TemplateArgument::Integral || b.getRHS()->isValueDependent() ||
-      !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext()))
-    return false;
-  llvm::APSInt n = args[1].getAsIntegral();
+  if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext())) return false;
   llvm::APSInt v = k.Val.getInt();
-  return v.isStrictlyPositive() && v.getZExtValue() <= n.getZExtValue();
+  return v.isStrictlyPositive() && v.getZExtValue() <= n;
 }
 
 void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {

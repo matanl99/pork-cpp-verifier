@@ -150,6 +150,22 @@ inline std::optional<Position> arrayOf(const Expr* e, ASTContext& ctx) {
   return p;
 }
 
+// A std::array<T, N> specialisation with N in its arguments, else null.
+inline const ClassTemplateSpecializationDecl* stdArrayClass(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getSpecializedTemplate()->getName() != "array" ||
+      spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
+    return nullptr;
+  return spec;
+}
+
+// N of a std::array<T, N>, else none.
+inline std::optional<std::uint64_t> stdArrayLength(const CXXRecordDecl* rd) {
+  const auto* spec = stdArrayClass(rd);
+  if (spec == nullptr) return std::nullopt;
+  return spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+}
+
 // `c.data()` on std::vector, std::basic_string, std::span or std::array: the
 // object c.
 inline const Expr* dataObject(const Expr* e, const char* method) {
@@ -179,12 +195,7 @@ inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
   p.key = *key + ".data";
   p.array = obj;
   p.element = r->getPointeeType().getCanonicalType().getUnqualifiedType();
-  const auto* rd = obj->getType().getNonReferenceType()->getAsCXXRecordDecl();
-  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
-  if (spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && spec->getTemplateArgs().size() >= 2 &&
-      spec->getTemplateArgs()[1].getKind() == TemplateArgument::Integral) {
-    p.length = spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
-  }
+  p.length = stdArrayLength(obj->getType().getNonReferenceType()->getAsCXXRecordDecl());
   return p;
 }
 
@@ -194,6 +205,192 @@ inline std::optional<std::int64_t> constant(const Expr* e, ASTContext& ctx) {
   const auto& value = r.Val.getInt();
   if (value.isNegative() ? !value.isSignedIntN(64) : value.getActiveBits() > 63) return std::nullopt;
   return value.getExtValue();
+}
+
+// --- std::array: one model of its positions --------------------------------
+// Every spelling of a position in a std::array<T, N> (N in the type) is
+// computed here, once: the range check (STN-191), the null rule of the loan
+// model (STN-89) and dataStart take their facts from these functions.
+
+// The std::array whose member `member` a call on an object of class rd
+// runs: rd itself, or its one std::array base, reached through single
+// non-virtual bases none of which declares a member of that name (one that
+// does hides the std::array's). Else null. `path` gets the bases passed,
+// from rd towards the std::array.
+inline const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, llvm::StringRef member,
+                                                            std::vector<std::string>& path) {
+  for (int depth = 0; rd != nullptr && rd->hasDefinition() && depth < 16; ++depth) {
+    rd = rd->getDefinition();
+    if (const auto* spec = stdArrayClass(rd)) return spec;
+    if (!rd->lookup(DeclarationName(&rd->getASTContext().Idents.get(member))).empty()) return nullptr;
+    if (rd->getNumBases() != 1 || rd->getNumVBases() != 0) return nullptr;
+    QualType base = rd->bases_begin()->getType();
+    path.push_back(base.getCanonicalType().getAsString());
+    rd = base->getAsCXXRecordDecl();
+  }
+  return nullptr;
+}
+
+// The object under the conversions to a base class around it (`m` in the
+// object `(const A3&)m` of `m.A3::begin()`), and the bases converted to,
+// from the object's class towards the last base. NoOp casts are passed.
+inline const Expr* baseConversions(const Expr* e, std::vector<std::string>& path) {
+  for (;;) {
+    e = e->IgnoreParens();
+    const auto* c = dyn_cast<ImplicitCastExpr>(e);
+    if (c == nullptr) return e;
+    if (c->getCastKind() == CK_DerivedToBase || c->getCastKind() == CK_UncheckedDerivedToBase) {
+      std::vector<std::string> here;
+      for (const CXXBaseSpecifier* b : c->path()) here.push_back(b->getType().getCanonicalType().getAsString());
+      path.insert(path.begin(), here.begin(), here.end());  // an outer cast converts after the inner ones
+    } else if (c->getCastKind() != CK_NoOp && c->getCastKind() != CK_LValueToRValue) {
+      return e;
+    }
+    e = c->getSubExpr();
+  }
+}
+
+// The operand whose address `e` takes: `&x`, std::addressof(x) and
+// __builtin_addressof(x) alike (one rule, every spelling); else none.
+inline const Expr* addressOperand(const Expr* e) {
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+    return u->getSubExpr()->IgnoreParens();
+  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
+    if (call->getBuiltinCallee() == Builtin::BI__builtin_addressof) return call->getArg(0)->IgnoreParens();
+    if (const FunctionDecl* f = call->getDirectCallee();
+        f != nullptr && library::inStdNamespace(*f) && f->getName() == "addressof")
+      return call->getArg(0)->IgnoreParens();
+  }
+  return nullptr;
+}
+
+// A place in a std::array<T, N>, before it is named: the object (under its
+// conversions to a base), the std::array, the bases from the object's class
+// to it, and the element index in [0, N] (N for the end).
+struct StdArrayPlace {
+  const Expr* object = nullptr;
+  const ClassTemplateSpecializationDecl* spec = nullptr;
+  std::vector<std::string> bases;
+  std::uint64_t length = 0;
+  std::uint64_t at = 0;
+  bool member = false;  // a member call `a.begin()`, `a.end()` (no free function, no address)
+  bool end() const { return at == length; }
+};
+
+// `a.begin()`, `a.cbegin()` (0), `a.end()`, `a.cend()` (N) and `a.data()` (0)
+// as a member of the std::array that runs it (the class of the method, so a
+// class derived from it too), with a pointer result.
+inline std::optional<StdArrayPlace> stdArrayMemberPlace(const Expr* e) {
+  const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || mc->getNumArgs() != 0 || md->getIdentifier() == nullptr || !mc->getType()->isPointerType())
+    return std::nullopt;
+  llvm::StringRef name = md->getName();
+  if (name != "begin" && name != "cbegin" && name != "end" && name != "cend" && name != "data") return std::nullopt;
+  StdArrayPlace p;
+  p.spec = stdArrayClass(md->getParent());  // the class whose member runs
+  if (p.spec == nullptr) return std::nullopt;
+  p.object = baseConversions(mc->getImplicitObjectArgument(), p.bases);
+  p.length = p.spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+  p.at = name == "end" || name == "cend" ? p.length : 0;
+  p.member = true;
+  return p;
+}
+
+// Every spelling of a place in a std::array<T, N>: the members above,
+// std::begin/std::end/std::cbegin/std::cend and std::data of it (also of
+// an object of a class derived from std::array that runs the std::array's
+// own member: `struct D : std::array<int, 4> {}`, `std::end(d)`), and
+// `&a[k]`, `&a.at(k)` and `&std::get<k>(a)` with a constant k < N (k). Only
+// a place: whether such a pointer may be stepped or read is the array
+// model's, and the null rule's.
+inline std::optional<StdArrayPlace> stdArrayPlace(const Expr* e, ASTContext& ctx) {
+  StdArrayPlace p;
+  bool indexed = false;
+  // `&a[k]` (also std::addressof) through std::array::operator[] with a
+  // constant 0 <= k < N: element k ([array.overview]: a contiguous
+  // container, a[k] is *(a.begin() + k)). `&a.at(k)` ([sequence.reqmts]:
+  // *(a.begin() + k), or a throw when k >= N) and `&std::get<k>(a)`
+  // ([array.tuple]): element k, as `&a[k]`.
+  if (const Expr* operand = addressOperand(e)) {
+    operand = operand->IgnoreParens();
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(operand);
+        oc != nullptr && oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2)
+      if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee()))
+        if (auto k = constant(oc->getArg(1), ctx); k && *k >= 0) {
+          p.object = baseConversions(oc->getArg(0), p.bases);
+          p.spec = stdArrayClass(md->getParent());
+          p.at = static_cast<std::uint64_t>(*k);
+          indexed = true;
+        }
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(operand); !indexed && mc != nullptr && mc->getNumArgs() == 1)
+      if (const CXXMethodDecl* md = mc->getMethodDecl();
+          md != nullptr && md->getIdentifier() != nullptr && md->getName() == "at")
+        if (auto k = constant(mc->getArg(0), ctx); k && *k >= 0) {
+          p.object = baseConversions(mc->getImplicitObjectArgument(), p.bases);
+          p.spec = stdArrayClass(md->getParent());
+          p.at = static_cast<std::uint64_t>(*k);
+          indexed = true;
+        }
+    if (const auto* c = dyn_cast<CallExpr>(operand);
+        !indexed && c != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(c) && c->getNumArgs() == 1)
+      if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && library::inStdNamespace(*f) &&
+                                                         f->getIdentifier() != nullptr && f->getName() == "get")
+        if (const TemplateArgumentList* targs = f->getTemplateSpecializationArgs();
+            targs != nullptr && targs->size() >= 1 && targs->get(0).getKind() == TemplateArgument::Integral &&
+            f->getNumParams() == 1)
+          if (const auto* spec = stdArrayClass(f->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl())) {
+            p.object = baseConversions(c->getArg(0), p.bases);
+            p.spec = spec;
+            p.at = targs->get(0).getAsIntegral().getZExtValue();
+            indexed = true;
+          }
+    if (!indexed) return std::nullopt;
+    if (p.spec == nullptr || !e->getType()->isPointerType()) return std::nullopt;
+    p.length = p.spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+    if (p.at >= p.length) return std::nullopt;
+    return p;
+  }
+  if (isa<CXXMemberCallExpr>(e)) return stdArrayMemberPlace(e);
+  const auto* c = dyn_cast<CallExpr>(e);
+  if (c == nullptr || isa<CXXOperatorCallExpr>(c) || c->getNumArgs() != 1 || !e->getType()->isPointerType())
+    return std::nullopt;
+  const FunctionDecl* f = c->getDirectCallee();
+  if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
+  llvm::StringRef name = f->getName();
+  if (name != "begin" && name != "cbegin" && name != "end" && name != "cend" && name != "data") return std::nullopt;
+  // [iterator.range]: std::begin(c) runs c.begin(), std::cbegin(c) runs
+  // std::begin(c); end and cend likewise; std::data(c) runs c.data().
+  llvm::StringRef member = name == "end" || name == "cend" ? "end" : name == "data" ? "data" : "begin";
+  p.object = c->getArg(0);
+  p.spec = stdArrayOwning(p.object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(),
+                          member, p.bases);
+  if (p.spec == nullptr) return std::nullopt;
+  p.length = p.spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+  p.at = member == "end" ? p.length : 0;
+  return p;
+}
+
+// The position of a place above, for the range check: all spellings of one
+// std::array have one key, `<a>.data`; a std::array base subobject is an
+// array of its own, keyed by the bases to it, `<a>.base(<bases>).data` (two
+// std::array bases of one object are two arrays).
+inline std::optional<Position> stdArrayPosition(const Expr* e, ASTContext& ctx) {
+  auto place = stdArrayPlace(e, ctx);
+  if (!place) return std::nullopt;
+  const Expr* object = place->object->IgnoreParenImpCasts();
+  auto key = pathKey(object, ctx);
+  if (!key) return std::nullopt;
+  Position p;
+  std::string bases;
+  for (const std::string& b : place->bases) bases += "." + b;
+  p.key = place->bases.empty() ? *key + ".data" : *key + ".base(" + bases + ").data";
+  if (!place->bases.empty()) p.whole = *key;
+  p.array = object;
+  p.element = e->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
+  p.length = place->length;
+  p.at = place->at;
+  return p;
 }
 
 // `a` (decayed), `std::begin(a)`, `std::end(a)`, and those plus or minus a
