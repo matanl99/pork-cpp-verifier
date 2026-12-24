@@ -216,8 +216,8 @@ endif()
 # contracts/ as seen from the directory of the binary: a source tree that is
 # moved or copied together with its build directory keeps finding its own.
 file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
-add_executable(pork app/main.cpp app/ShieldRun.cpp)
-target_link_libraries(pork PRIVATE pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
+add_executable(pork app/main.cpp app/ShieldRun.cpp app/SilverRace.cpp)
+target_link_libraries(pork PRIVATE pork_process pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
   PORK_SHIELD_BUILDER="${CMAKE_CURRENT_SOURCE_DIR}/app/shield_build.py"
   PORK_VERSION="${PROJECT_VERSION}"
@@ -543,6 +543,8 @@ set_tests_properties(proved_for PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIM
 add_test(NAME small_witness
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_small_witness.py $<TARGET_FILE:pork>)
 set_tests_properties(small_witness PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
+add_test(NAME silver_race COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME silver_budget
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_budget.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_budget PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)

@@ -6,6 +6,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -673,6 +674,9 @@ struct FunctionFacts {
   std::optional<FlowGraph> flow;
   // Silver: C-översättningen eller varför den inte gick. nullopt = inte översatt.
   std::optional<std::expected<CFunction, std::string>> c;
+  // Only for the adaptive portfolio. Translation of the same AST and input
+  // domain with additional working space, including every inlined callee.
+  std::shared_ptr<const std::expected<CFunction, std::string>> retryC{};
   // Virtuella anrop på *this i konstruktorns eller destruktorns kropp,
   // som inte når härledda klassers overrides (C++ Core Guidelines C.82).
   std::vector<Warning> warnings;

@@ -12,6 +12,7 @@
 
 #include <csignal>
 #include "Analyse.hpp"
+#include "SilverRace.hpp"
 #include "CachingProver.hpp"
 #include "CbmcProver.hpp"
 #include "EsbmcProver.hpp"
@@ -48,6 +49,7 @@
 #include <string_view>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <map>
 #include <optional>
 #include <memory>
@@ -124,6 +126,13 @@ llvm::cl::opt<bool> silverSmallWitness(
     "silver-small-witness", llvm::cl::desc("Experimental CBMC probe with one vector element for precondition "
                                           "and reachability witnesses before the ordinary query"),
     llvm::cl::cat(category));
+llvm::cl::list<std::string> racers(
+    "silver-racers", llvm::cl::CommaSeparated, llvm::cl::desc("Experimental parallel Silver portfolio, e.g. minisat,cadical"),
+    llvm::cl::cat(category));
+llvm::cl::opt<unsigned> firstSeconds("silver-first-timeout", llvm::cl::init(3),
+    llvm::cl::desc("First portfolio round in seconds (default 3)"), llvm::cl::cat(category));
+llvm::cl::opt<unsigned> retryGrowth("silver-retry-growth", llvm::cl::init(80),
+    llvm::cl::desc("Second portfolio vector growth (default 80)"), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverAuto(
     "silver-auto", llvm::cl::desc("Use induction, solver retries and bound search (default for Silver with CBMC, disable with --silver-auto=false). "
                                  "Explicit options take precedence. Timeouts apply per attempt"),
@@ -700,7 +709,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       llvm::errs() << fatal << "--silver-effort must be quick, normal or thorough\n";
       return pork::analysisFailed;
     }
-    if (proverTimeout.getNumOccurrences() == 0) proverTimeout = e->prover;
+    if (proverTimeout.getNumOccurrences() == 0) proverTimeout = !racers.empty() && !silverEffort.getNumOccurrences() ? 30 : e->prover;
     if (silverEvaTimeout.getNumOccurrences() == 0) silverEvaTimeout = e->eva;
     if (silverEvaOrder.getNumOccurrences() == 0) silverEvaOrder = std::string("first");
     // Från nivån, inte uttryckligen begärda: saknas verktyget körs Silver
@@ -735,6 +744,30 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
     return pork::analysisFailed;
   }
+  const bool racing = !racers.empty();
+  if (racing) {
+    if (!silverOpt || goldOpt || silverProver != "cbmc" || silverSolver.getNumOccurrences() || silverConflicts ||
+        !keepC.empty() || silverEvaOrder != "first" || oracleMode() != pork::OracleMode::off || !receiptOut.empty() ||
+        !firstSeconds || (proverTimeout.getNumOccurrences() && !proverTimeout) ||
+        retryGrowth < vectorGrowth || retryGrowth >= std::numeric_limits<unsigned>::max() - vectorBound ||
+        (silverJobs && silverJobs < racers.size())) {
+      llvm::errs() << fatal << "--silver-racers needs plain Silver with CBMC, Eva first, positive budgets, "
+                    "retry growth >= growth and at least one job per solver. Cannot combine with --silver-solver, "
+                    "conflicts, receipt output, flow oracle or --keep-c\n";
+      return pork::analysisFailed;
+    }
+    std::set<std::string> seen;
+    for (const auto& s : racers) {
+      if (!seen.insert(s).second || (s != "minisat" && s != "minisat-raw" &&
+          ((s != "cadical" && s != "z3" && s != "bitwuzla" && s != "cvc5") || !llvm::sys::findProgramByName(s)))) {
+        llvm::errs() << fatal << "--silver-racers: duplicate, unsupported or unavailable solver '" << s << "'\n";
+        return pork::analysisFailed;
+      }
+    }
+  } else if (firstSeconds.getNumOccurrences() || retryGrowth.getNumOccurrences()) {
+    llvm::errs() << fatal << "--silver-first-timeout and --silver-retry-growth need --silver-racers\n";
+    return pork::analysisFailed;
+  }
   const bool useAuto = silverAuto.getNumOccurrences() ? silverAuto.getValue()
                                                      : silverOpt && silverProver == "cbmc";
   if (useAuto) {
@@ -742,7 +775,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       llvm::errs() << fatal << "--silver-auto requires Silver with CBMC\n";
       return pork::analysisFailed;
     }
-    if (!silverSolver.getNumOccurrences() && !silverConflicts) silverSolver = std::string("auto");
+    if (!racing && !silverSolver.getNumOccurrences() && !silverConflicts) silverSolver = std::string("auto");
     if (!silverLoopGenerator.getNumOccurrences()) silverLoopGenerator = std::string("builtin");
     if (!silverSliceInduction.getNumOccurrences()) silverSliceInduction = true;
     if (!silverAccumulatorInduction.getNumOccurrences()) silverAccumulatorInduction = true;
@@ -869,7 +902,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick"})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;
@@ -994,6 +1027,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::unique_ptr<pork::IProver> proverPtr;
   pork::CbmcProver* portfolio = nullptr;
+  pork::CbmcProver::Options raceOptions;
   std::unique_ptr<pork::CbmcProver> samplePtr;
   std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
   if (silverProver == "cbmc") {
@@ -1007,7 +1041,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     options.memoryLimitMB = silverMemory;
     // cadical when installed: on programs heavy in floating point, minisat's
     // time varies widely with the form of the formula.
-    std::string solver = silverSolver;
+    std::string solver = racing ? racers.front() : silverSolver.getValue();
     if (solver.empty() || solver == "auto") {
       solver = llvm::sys::findProgramByName("cadical") ? "cadical" : "minisat";
       if (solver == "minisat") llvm::errs() << "pork: silver: cadical not found, using minisat\n";
@@ -1046,6 +1080,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     options.portfolio = silverSolver == "auto";
     options.diamondBitwuzla = ((diamondOpt && silverSolver.empty()) || options.portfolio) && !options.conflicts &&
                                llvm::sys::findProgramByName("bitwuzla");
+    if (racing) raceOptions = options;
     auto cbmc = std::make_unique<pork::CbmcProver>(std::move(options));
     if (silverSolver == "auto") portfolio = cbmc.get();
     proverPtr = std::move(cbmc);
@@ -1073,6 +1108,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "unknown prover '" << silverProver << "' (cbmc or esbmc)\n";
     return pork::analysisFailed;
   }
+  if (racing) proverPtr = std::make_unique<pork::PendingProof>(std::move(proverPtr));
   std::unique_ptr<pork::EvaProver> evaPtr;
   std::unique_ptr<pork::WithEvaProver> evaFirstPtr;
   if (silverEva) {
@@ -1195,10 +1231,16 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   // --no-silver-cache reads nothing but saves proofs and findings (SLV-191).
   pork::CachingProver cached(prover, {dir, silverSlow, noSilverCache});
+  pork::SilverPortfolio race;
+  if (racing) {
+    race = pork::silverRace({{racers.begin(), racers.end()}, firstSeconds, proverTimeout, vectorBound,
+                             vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}}, cached);
+  }
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race);
   evaSummary();
+  if (racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
   if (noSilverCache) {
     if (cached.stored() > 0)
       llvm::errs() << "pork: silver: saved " << cached.stored() << " of " << cached.misses()

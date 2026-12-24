@@ -3,10 +3,15 @@
 #include "Ports.hpp"
 
 #include <string>
+#include <functional>
 #include <vector>
 
 namespace pork {
 
+using SilverSelection = std::function<bool(const FunctionFacts&)>;
+using SilverPortfolio = std::function<void(const FactsMap&, std::map<std::string, Verdict>&,
+                                           const SilverSelection&, const SilverSelection&,
+                                           const std::map<std::string, bool>&)>;
 struct ReceiptOut;  // Receipt.hpp
 
 // Exit-koder, som grep/diff: 0 = inga fynd, 1 = fynd, 2 = verktyget kunde inte köra.
@@ -34,7 +39,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             IProver* prover = nullptr, unsigned jobs = 1, const std::vector<std::string>& only = {},
             OracleMode oracle = OracleMode::off, bool showFlow = false, bool warnings = true,
             const std::vector<std::string>& silverFunctions = {}, std::string* reasonsJson = nullptr,
-            ReceiptOut* receipt = nullptr, unsigned silverBudget = 0);
+            ReceiptOut* receipt = nullptr, unsigned silverBudget = 0,
+            const SilverPortfolio& portfolio = {});
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.

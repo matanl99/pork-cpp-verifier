@@ -243,6 +243,13 @@ Changes since 0.15.0.
   checked for an arbitrary index at the root of the proof. Callers and
   reachability use the ordinary loop, and a failed induction is retried
   with unrolling.
+- **`--silver-racers=a,b`: two CBMC solvers race on each selected
+  function.** Each participant runs a complete Silver proof with the
+  same input bounds, and the first complete verdict or finding stops the
+  others. A model limit or a missing answer allows a second round with
+  more working space (`--silver-retry-growth`) and a longer deadline.
+  Off unless the option is given. See
+  [Parallel Silver portfolio](docs/reference.md#parallel-silver-portfolio-experimental).
 
 ### Receipts for libraries
 

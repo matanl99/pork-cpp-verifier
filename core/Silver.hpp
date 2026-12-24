@@ -28,7 +28,8 @@ std::vector<ContractProbe> silver(
     unsigned jobs = 1, const std::function<bool(const FunctionFacts&)>& wanted = {},
     const std::function<bool(const FunctionFacts&)>& chosen = {},
     const std::function<void(std::size_t done, std::size_t total)>& progress = {},
-    const std::map<std::string, bool>& receiptCharUnsigned = {}, unsigned budgetSeconds = 0);
+    const std::map<std::string, bool>& receiptCharUnsigned = {}, unsigned budgetSeconds = 0,
+    bool safetyFirst = false);
 
 // SLV-150: the items of an `unchecked:` line from the checks of a proof
 // program, those of the C function `function` (the one proved, named `name`

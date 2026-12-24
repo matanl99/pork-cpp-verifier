@@ -1352,8 +1352,17 @@ class Visitor : public DynamicRecursiveASTVisitor {
         f.c = std::unexpected(reason);
       } else if (owners.transfers())
         f.c = std::unexpected(std::string(kModelLimit) + "local ownership does not fit the model");
-      else
-        f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
+      else {
+        const auto params = loanContext_.nonNullParams(*fd);
+        f.c = translateToC(*fd, *translate_, params);
+        if (translate_->retryGrowth) {
+          auto retry = *translate_;
+          retry.vectorGrowth = retry.retryGrowth;
+          // Cross-unit step summaries were translated for the first capacity.
+          retry.steps = nullptr;
+          f.retryC = std::make_shared<const std::expected<CFunction, std::string>>(translateToC(*fd, retry, params));
+        }
+      }
     }
     // Flödet behövs för Bronze-kraven (BRZ-5) också utan --flow.
     if (!f.trusted) {
@@ -2058,7 +2067,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     // An inline body may have been compiled with different options in
     // different units. Preserve the limit regardless of merge order.
     for (const auto& [key, reason] : n.proofLimits)
-      if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
+      if (auto it = facts.find(key); it != facts.end()) {
+        it->second.c = std::unexpected(reason);
+        it->second.retryC.reset();
+      }
     names.receiptProblems.insert(n.receiptProblems.begin(), n.receiptProblems.end());
     names.analysisFailures.insert(n.analysisFailures.begin(), n.analysisFailures.end());
     names.reservedDefinitions.insert(n.reservedDefinitions.begin(), n.reservedDefinitions.end());

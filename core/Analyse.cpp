@@ -32,7 +32,8 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 
 int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProver* prover,
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
-            const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget) {
+            const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget,
+            const SilverPortfolio& portfolio) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -88,19 +89,32 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       if (f.replacement) self(f.replacement->reference);
       for (const auto& [target, callee] : f.callees) self(target);
     };
-    if (std::ranges::any_of(*facts, [](const auto& item) { return item.second.replacement.has_value(); }))
+    const bool replacements = std::ranges::any_of(*facts, [](const auto& item) { return item.second.replacement.has_value(); });
+    // Diamond must invalidate an unsuccessful replacement and its callers as
+    // a unit. Independent per-root verdicts cannot perform that final step.
+    if (portfolio && replacements) {
+      report.error("--silver-racers cannot check PORK_EQUIVALENT yet. Use ordinary --silver");
+      return analysisFailed;
+    }
+    if (replacements)
       for (const auto& [id, f] : *facts)
         if (inScope(f) && (chosenNames.empty() || chosen(f))) require(id);
     auto wanted = [&](const FunctionFacts& f) { return inScope(f) || required.contains(f.usr); };
     auto selected = [&](const FunctionFacts& f) { return chosen(f) || required.contains(f.usr); };
-    auto probes = silver(*facts, verdict, *prover, jobs, wanted, chosenNames.empty() ? Choice{} : Choice(selected),
+    const auto chars = trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{};
+    const Choice targets = chosenNames.empty() ? Choice{} : Choice(selected);
+    if (portfolio) {
+      portfolio(*facts, verdict, wanted, targets, chars);
+    } else {
+      auto probes = silver(*facts, verdict, *prover, jobs, wanted, targets,
                          [&](std::size_t done, std::size_t total) {
                            report.progress("Silver proofs done (a function can need several)", done, total);
-                         }, trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{}, silverBudget);
-    if (!probes.empty())
-      gold(std::move(probes), verdict, *prover, jobs,
+                         }, chars, silverBudget);
+      if (!probes.empty())
+        gold(std::move(probes), verdict, *prover, jobs,
            [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
-    diamond(*facts, verdict, *prover, jobs);
+      diamond(*facts, verdict, *prover, jobs);
+    }
     for (const auto& [id, f] : *facts) {
       auto& v = verdict.at(id);
       if (v.kind != Verdict::Kind::silver) v.provedFor.clear();

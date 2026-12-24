@@ -58,6 +58,7 @@ struct TranslateOptions {
   bool findBound = false;
   bool smallWitness = false;
   bool stringInduction = false;
+  unsigned retryGrowth = 0;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

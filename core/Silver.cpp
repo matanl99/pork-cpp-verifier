@@ -380,7 +380,7 @@ std::vector<ContractProbe> silver(
     unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
     const std::function<bool(const FunctionFacts&)>& chosen,
     const std::function<void(std::size_t, std::size_t)>& progress,
-    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds) {
+    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -449,6 +449,12 @@ std::vector<ContractProbe> silver(
 
   for (std::size_t k = 0; k < todo.size(); ++k) {
     const FunctionFacts& f = *todo[k];
+    // STN-177 applies even when the algorithm itself has no translation.
+    // Include its comparator before a translation failure can skip the job.
+    for (const auto& [id, callee] : f.callees)
+      if (id.starts_with(kOrderPrefix))
+        if (auto it = facts.find(id.substr(kOrderPrefix.size())); it != facts.end())
+          enqueue(&it->second);
     Verdict& v = verdicts.at(f.usr);
 
     std::vector<const CFunction*> parts;
@@ -676,8 +682,9 @@ std::vector<ContractProbe> silver(
   std::vector<bool> run;
   if (chosen) {
     std::set<const FunctionFacts*> prove;
-    for (const Job& job : work)
-      if (chosen(*job.root)) prove.insert(job.root);
+    // A selected caller can lack a Job and still require an order proof.
+    for (const auto* root : todo)
+      if (chosen(*root)) prove.insert(root);
     for (bool grew = true; grew;) {
       grew = false;
       for (const Job& job : work) {
@@ -726,7 +733,27 @@ std::vector<ContractProbe> silver(
   }
   // Resolve shared tool versions before cache keys are requested under root clocks.
   if (!mainClocks.empty()) (void)prover.configuration();
-  auto results = proveAll(programs, prover, jobs, mainClocks, run, progress);
+  // A slow reachability query must not consume the whole race before
+  // Hunt and the safety check have run. Keep domain and witness retries
+  // together. Induction retries below already replace companion checks.
+  auto initial = run;
+  std::vector<const Job*> deferred;
+  if (safetyFirst && !run.empty()) {
+    for (const auto& job : work) {
+      if (!job.reachTest || !run[job.proof] || job.domainTest ||
+          job.parts.front()->entry.contains("#ifdef PORK_SINGLE_INPUT\n")) continue;
+      initial[*job.reachTest] = false;
+      deferred.push_back(&job);
+    }
+  }
+  auto results = proveAll(programs, prover, jobs, mainClocks, initial, progress);
+  for (const auto* job : deferred) {
+    auto& safety = results[job->proof];
+    if (!safety || !safety->empty()) continue;
+    auto id = *job->reachTest;
+    auto reach = proveAll({programs[id]}, prover, 1, {job->clock});
+    results[id] = std::move(reach.front());
+  }
   std::vector<std::string> fallback;
   std::vector<ProofBudget*> fallbackClocks;
   std::vector<std::size_t> retryIds;

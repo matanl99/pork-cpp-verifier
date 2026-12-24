@@ -784,6 +784,38 @@ without `const` or `&` appended: `std::hypot(float, float)` becomes
 the name of a libc function the prover models itself. Without a contract:
 `not silver (not supported): no contract for 'f'`.
 
+### Parallel Silver portfolio (experimental)
+
+Run two CBMC solvers on each selected function with
+
+```sh
+pork --silver --silver-racers=minisat,cadical example.cpp -- -std=c++23
+```
+
+Choose distinct names from `minisat`, `minisat-raw`, `cadical`, `z3`,
+`bitwuzla` and `cvc5`. External solvers must be installed. The list
+replaces solver selection. Leave out `--silver-solver`. Functions run
+one at a time. Each solver can start a prover process with its own
+`--silver-memory` limit. Set `--silver-jobs` to at least the number of
+participants if specifying it explicitly.
+
+The first round has a shared three-second deadline
+(`--silver-first-timeout`) and uses `--vector-growth` (8 by default).
+The first complete Silver verdict or finding stops competing processes.
+A model limit or missing answer allows a second round with
+`--silver-retry-growth` (80) and a 30-second deadline. Explicit
+`--silver-timeout` or `--silver-effort` sets the second deadline.
+Both deadlines must be positive. The active `--silver-budget` spans both
+rounds. Additional working space leaves the input bound unchanged.
+Identical prechecks including Hunt, Eva and random reachability are
+shared within each round. Each participant must complete all necessary
+queries using its own solver or validated cache entries.
+
+This mode currently targets ordinary Silver with Eva first or disabled.
+Gold, Diamond, `PORK_EQUIVALENT`, conflict limits, receipt output, the flow oracle and
+`--keep-c` require the regular mode. Unselected functions are skipped,
+including their saved verdicts, unless needed for a selected proof.
+
 ### Combined Silver preset
 
 With CBMC, `--silver` and `--silver --silver-auto` enable the same

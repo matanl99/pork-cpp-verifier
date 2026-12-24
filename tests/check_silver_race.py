@@ -1,0 +1,110 @@
+"""Whole-function races on the real CBMC path, including process cancellation."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+real = shutil.which("cbmc")
+if not real:
+    sys.exit(77)
+pork = Path(sys.argv[1]).resolve()
+
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp)
+    src = d / "race.cpp"
+    src.write_text("""
+#include <vector>
+int ok(int x) { return x; }
+int bad(int x) { return 20 / x; }
+int grows(std::vector<int> v) {
+    for (int i = 0; i < 10; ++i) v.push_back(i);
+    return v.back();
+}
+""")
+    shim = d / "cbmc"
+    shim.write_text("""#!/bin/sh
+if [ "$1" != --version ]; then
+    if [ "$DELAY" = reach ] && grep -q '^#define PORK_REACH_' "$1"; then
+        echo $$ >> "$PIDS"
+        exec sleep 45
+    fi
+    case "$DELAY:$*" in
+        all:*|raw:*--no-sat-preprocessor*)
+            echo $$ >> "$PIDS"
+            exec sleep 45
+            ;;
+    esac
+fi
+exec "$REAL_CBMC" "$@"
+""")
+    shim.chmod(0o755)
+    pids = d / "pids"
+    report = d / "verdicts"
+    cache = d / "cache"
+
+    def run(name, solvers="minisat,minisat-raw", *flags, delay="", invalid=False):
+        pids.write_text("")
+        report.unlink(missing_ok=True)
+        args = [pork, "--silver", "--silver-racers="+solvers, "--silver-function="+name,
+                "--silver-hunt=0", "--silver-eva=false", "--silver-fuzz-reach=false",
+                "--silver-cache="+str(cache), "--verdicts-out="+str(report),
+                *flags, src, "--", "-std=c++23", "-I"+str(Path(__file__).resolve().parents[1] / "include")]
+        env = dict(os.environ, PATH=tmp+os.pathsep+os.environ["PATH"], PIDS=str(pids),
+                   REAL_CBMC=real, DELAY=delay)
+        p = subprocess.run(args, env=env, text=True, capture_output=True, timeout=40)
+        print(p.stderr, flush=True)
+        if invalid:
+            assert p.returncode == 2 and "--silver-racers" in p.stderr, p
+            return
+        assert p.returncode == 0, p
+        for pid in pids.read_text().splitlines():
+            assert not Path("/proc", pid).exists(), pid
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        return rows[name], p.stderr
+
+    original = src.read_text()
+    corpus = Path(__file__).resolve().parents[1] / "corpus" / "483_comparator_order_silver.cpp"
+    for selected in ([], ["--silver-function=sort_roughly"]):
+        report.unlink(missing_ok=True)
+        args = [pork, "--silver", "--silver-racers=minisat,minisat-raw", "--silver-jobs=2",
+                "--silver-hunt=0", "--silver-eva=false", "--silver-fuzz-reach=false",
+                "--silver-cache="+str(d/("chosen" if selected else "full")),
+                "--verdicts-out="+str(report), *selected, corpus, "--", "-std=c++23"]
+        result = subprocess.run(args, text=True, capture_output=True, timeout=40, check=True)
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        reason = rows["sort_roughly"]["verdict"]
+        assert "(error)" in reason and "incomparability is transitive" in reason, reason
+        assert "sort_roughly stage=2" not in result.stderr, result.stderr
+        if not selected:
+            assert "(not supported)" in rows["sort_rows"]["verdict"], rows["sort_rows"]
+            assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
+
+    src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'
+                   'PORK_EQUIVALENT(ref)\nint ok(int x) { return x+1; }\n')
+    run("ok", "minisat", invalid=True)
+    src.write_text(original)
+    # A safety finding does not need the slow reachability query.
+    src.write_text("int ok(int x) { if (x==4) return 7; return 10 / x; }\n")
+    r, log = run("ok", "minisat", delay="reach")
+    assert "(error)" in r["verdict"] and "stage=2" not in log and not pids.read_text(), r
+    # A safety proof must wait for reachability.
+    src.write_text("int ok(int x) { if (x==4) return 7; return x; }\n")
+    r, log = run("ok", "minisat", "--silver-budget=1", delay="reach")
+    assert pids.read_text() and r["level"] != "silver" and "stage=2" not in log, r
+    src.write_text(original)
+    run("ok", "minisat,minisat", invalid=True)
+    run("ok", "unknown", invalid=True)
+    run("ok", "minisat", "--silver-solver=minisat", invalid=True)
+    run("ok", "minisat,minisat-raw", "--silver-jobs=1", invalid=True)
+    r, log = run("bad", delay="raw")
+    assert "(error)" in r["verdict"] and "stage=2" not in log and pids.read_text(), r
+    r, log = run("ok", "minisat", "--silver-budget=1", delay="all")
+    assert "budget exhausted" in r["verdict"] and "stage=2" not in log, r
+    r, log = run("ok", delay="raw")
+    assert r["level"] == "silver" and "stage=2" not in log, r
+    r, log = run("grows", "minisat")
+    assert "stage=2 cbmc:minisat growth=80" in log and r["level"] == "silver", r
+    assert "up to 16" in r["verdict"], r
