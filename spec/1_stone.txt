@@ -5186,6 +5186,13 @@ it, and the push_back is then a change as any other (`changes 'a' while 'x'
 borrows 'a[*]'`).
 
 STN-228  Receipts of libraries  [test: receipt]
+Each exported function carries ABI entries for its target data model,
+canonical signature and project types reachable through parameters,
+return type, receiver, fields, bases and template type arguments. Compare
+alias targets, enum and record definitions, sizes, alignments and field
+and base offsets in the consuming translation units. Missing or divergent
+entries reject calls through that receipt even with identical header bytes.
+
 A library built from analysed sources may come with a receipt
 (`--receipt-out=FILE --receipt-library=LIB`): for each function with
 external linkage whose body runs from its definition there (not inline,

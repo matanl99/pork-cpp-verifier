@@ -1,6 +1,8 @@
 #include "Alignment.hpp"
 #include "FloatingMode.hpp"
 #include "TargetModel.hpp"
+#include "Receipt.hpp"
+#include "ReceiptTypes.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
@@ -993,6 +995,24 @@ class Visitor : public DynamicRecursiveASTVisitor {
   }
 
   bool VisitFunctionDecl(FunctionDecl* fd) override {
+    if (trust_.receipts && !fd->isTemplated() && fd->isExternallyVisible() &&
+        !ctx_.getSourceManager().isInSystemHeader(fd->getLocation())) {
+      auto key = usrOf(*fd);
+      if (const auto* entry = trust_.receipts->find(key)) {
+        comparedReceipts_.insert(key);
+        auto actual = ReceiptTypes(ctx_).collect(*fd);
+        const auto& expected = entry->receiptTypes;
+        auto compare = [&](const auto& a, const auto& b) {
+          for (const auto& [name, value] : a) {
+            auto it = b.find(name);
+            if (it == b.end() || it->second != value)
+              notes_.receiptProblems.try_emplace(key, "receipt mismatch for '" + name + "'");
+          }
+        };
+        compare(expected, actual);
+        compare(actual, expected);
+      }
+    }
     // STN-214: the visitor does not enter implicit code; the operator==
     // that a defaulted operator<=> declares is reached from it.
     if (fd->isDefaulted() && !fd->isImplicit() && fd->getOverloadedOperator() == OO_Spaceship)
@@ -1070,6 +1090,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       pp.SuppressScope = false;
       pp.PrintAsCanonical = true;
       f.signature = fd->getType().getAsString(pp);
+      if (trust_.writingReceipt) f.receiptTypes = ReceiptTypes(ctx_).collect(*fd);
     }
     f.required = hasAnnotation(*fd, "pork::stone");
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
@@ -1314,7 +1335,15 @@ class Visitor : public DynamicRecursiveASTVisitor {
   const LoanOptions& loans_;
  public:
   // Efter genomgången: kraven ingen kropp äger, där de står.
+  std::set<std::string> comparedReceipts_;
   void finish() {
+    // A call must not inherit a receipt if its declaration was skipped.
+    if (trust_.receipts)
+      for (const auto& [usr, f] : facts_)
+        for (const auto* calls : {&f.callees, &f.laterCallees})
+          for (const auto& [key, c] : *calls)
+            if (!comparedReceipts_.contains(key) && trust_.receipts->find(key))
+              notes_.receiptProblems.try_emplace(key, "receipt has no checked declaration for '" + c.name + "'");
     const SourceManager& sm = ctx_.getSourceManager();
     for (const CallExpr* c : everyRequirement_) {
       if (owned_.contains(c)) continue;
@@ -1918,6 +1947,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     // different units. Preserve the limit regardless of merge order.
     for (const auto& [key, reason] : n.proofLimits)
       if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
+    names.receiptProblems.insert(n.receiptProblems.begin(), n.receiptProblems.end());
     names.asmLabels.insert(n.asmLabels.begin(), n.asmLabels.end());
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
     names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
@@ -1936,6 +1966,15 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     if (!f.patternUsr.empty()) {
       if (names.requiredByDeclaration.contains(f.patternUsr)) f.required = true;
       if (names.trustedByDeclaration.contains(f.patternUsr)) f.trusted = true;
+    }
+  // STN-228: a mismatching declaration in any unit invalidates the call.
+  if (!names.receiptProblems.empty())
+    for (auto& [usr, f] : facts) {
+      if (f.trusted || f.local) continue;
+      for (const auto* calls : {&f.callees, &f.laterCallees})
+        for (const auto& [key, c] : *calls)
+          if (auto it = names.receiptProblems.find(key); it != names.receiptProblems.end() && !facts.contains(key))
+            f.local = it->second;
     }
   // STN-247: an assembler name can bypass the definition selected by USR.
   if (!names.asmLabels.empty())

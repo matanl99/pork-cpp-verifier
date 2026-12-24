@@ -87,6 +87,8 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";
+    for (const auto& [name, fingerprint] : f.receiptTypes)
+      os << "  abi " << name << "\t" << fingerprint << "\n";
     os << "  level " << level << "\n";
     if (level == "not-stone") {
       os << "  reason " << v.reason << "\n";
@@ -209,6 +211,11 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     if (e == nullptr) return bad("an indented line outside a function");
     if (key == "name") e->name = value;
     else if (key == "signature") e->signature = value;
+    else if (key == "abi") {
+      auto parts = fields();
+      if (parts.size() != 2 || parts[0].empty() || parts[1].empty() ||
+          !e->receiptTypes.emplace(parts[0], parts[1]).second) return bad("invalid or duplicate ABI entry");
+    }
     else if (key == "level") e->level = value;
     else if (key == "reason") e->reason = value;
     else if (key == "assuming") {

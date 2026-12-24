@@ -46,8 +46,8 @@ def check(cond, what):
         failures.append(what)
 
 
-def run(pork, args, files, cwd):
-    p = subprocess.run([pork, "--hints=no", "--color=never", *args, *files, "--", "-std=c++23", "-I", str(cwd)],
+def run(pork, args, files, cwd, flags=()):
+    p = subprocess.run([pork, "--hints=no", "--color=never", *args, *files, "--", "-std=c++23", "-I", str(cwd), *flags],
                        capture_output=True, text=True, cwd=cwd)
     verdicts = {}
     for line in p.stdout.splitlines():
@@ -174,6 +174,44 @@ def main():
         (d / "old" / "libtally.a").write_bytes(b"!<arch>\nstand-in for the library file\n")
         p, v = run(pork, [f"--receipt={old}"], ["app.cpp"], d)
         check(p.returncode == 2 and "written by pork 0.0.1" in p.stderr, f"old receipt: exit {p.returncode}: {p.stderr}")
+
+        # Identical header bytes can still produce different layouts.
+        for f in ("geo.hpp", "geo.cpp", "geo_client.cpp"):
+            shutil.copy(src / f, d / f)
+        geo = d / "libgeo.a"
+        proof = d / "geo.receipt"
+        big = ("-DGEO_BIG",)
+        compiler, archiver = sys.argv[3:5] or ("c++", "ar")
+
+        def build(*args):
+            subprocess.run(args, cwd=d, check=True, timeout=30)
+
+        build(compiler, "-std=c++23", *big, "-c", "geo.cpp", "-o", "geo.o")
+        build(archiver, "rcs", geo, "geo.o")
+        (d / "main.cpp").write_text("int write_it(); int main() { return write_it() == 7 ? 0 : 1; }")
+        build(compiler, "-std=c++23", *big, "geo_client.cpp", "main.cpp", geo, "-o", "geo_app")
+        build(d / "geo_app")
+        p, _ = run(pork, [f"--receipt-out={proof}", f"--receipt-library={geo}",
+                          f"--receipt-header={d / 'geo.hpp'}"], ["geo.cpp"], d, big)
+        check(p.returncode == 0 and proof.exists(), p.stderr)
+        for flags, problem in ((big, ""), ((), "geo::P"), ((*big, "-funsigned-char"), "target")):
+            p, v = run(pork, [f"--receipt={proof}"], ["geo_client.cpp"], d, flags)
+            check(p.returncode == 0, p.stderr)
+            if problem:
+                expect(v, "write_it", "not-stone: receipt mismatch", problem)
+            else:
+                expect(v, "write_it", "stone", "receipt libgeo.a")
+
+        text = proof.read_text()
+        for name in ("geo::Base", "geo::Color", "geo::Detail", "geo::Count"):
+            check(any(name in line for line in text.splitlines() if line.startswith("  abi ")),
+                  f"missing recursive ABI entry for {name}")
+        p, v = run(pork, [f"--receipt={proof}"], ["geo_client.cpp"], d, (*big, "-DGEO_ALT"))
+        expect(v, "inspect_it", "not-stone: receipt mismatch", "geo::")
+        expect(v, "write_it", "stone", "receipt libgeo.a")
+        proof.write_text(re.sub(r"^  abi .*\n", "", text, flags=re.M))
+        p, v = run(pork, [f"--receipt={proof}"], ["geo_client.cpp"], d, big)
+        expect(v, "write_it", "not-stone: receipt mismatch")
 
     for f in failures:
         print("FAIL " + f)

@@ -140,6 +140,7 @@ TEST(Receipt, WritesTheExportedFunctions) {
   FunctionFacts ok = caller("ok", "std::abs");
   ok.exported = true;
   ok.signature = "int (int)";
+  ok.receiptTypes["target"] = "test model";
   FunctionFacts inner = caller("inner", "std::abs");
   facts.emplace(ok.usr, ok);
   facts.emplace(inner.usr, inner);
@@ -150,10 +151,13 @@ TEST(Receipt, WritesTheExportedFunctions) {
   std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   EXPECT_EQ(text,
             "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\n"
-            "function usr:ok\n  name ok\n  signature int (int)\n  level stone\n  assuming std::abs\n");
+            "function usr:ok\n  name ok\n  signature int (int)\n  abi target\ttest model\n  level stone\n  assuming std::abs\n");
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value());
   EXPECT_EQ(back->entries.size(), 1u);
+  EXPECT_EQ(back->entries.at("usr:ok").receiptTypes, ok.receiptTypes);
+  EXPECT_FALSE(pork::parseReceipt(text + "  abi target\tother\n").has_value());
+  EXPECT_FALSE(pork::parseReceipt(text + "  abi missing-value\n").has_value());
 }
 
 TEST(Receipt, CarriesTheFlow) {

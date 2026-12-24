@@ -31,6 +31,7 @@ namespace pork {
 //   function c:@N@geo@F@forward_keep#&$@N@geo@S@Sink#&1$@N@std@S@vector>#I#$@N@std@S@allocator>#I#
 //     name geo::forward_keep
 //     signature int (geo::Sink &, const std::vector<int> &)
+//     abi <target, signature or type name><TAB><fingerprint>
 //     level stone
 //     assuming dispatch geo::Sink::put
 //     assuming type std::vector
@@ -67,6 +68,7 @@ struct ReceiptEntry {
   std::string usr;
   std::string name;
   std::string signature;
+  std::map<std::string, std::string> receiptTypes;
   std::string level;
   std::string reason;
   std::set<std::string> assumptions;

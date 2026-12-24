@@ -668,6 +668,7 @@ int run(int argc, const char** argv) {
   if (!receiptLoans.empty()) loans.imports = &receiptLoans;
   std::optional<pork::ReceiptOut> receiptOutData;
   if (!receiptOut.empty()) {
+    trust.writingReceipt = true;
     if (receiptLibrary.empty()) {
       llvm::errs() << fatal << "--receipt-out needs --receipt-library: the library file the receipt is for\n";
       return pork::analysisFailed;

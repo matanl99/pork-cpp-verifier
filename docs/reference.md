@@ -337,6 +337,12 @@ assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
 namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
+Each function also records the target data model and its interface types.
+Pork checks those entries against the definitions visible to the caller.
+For example, a macro may change the layout of `geo::P` without changing
+the header file. A mismatch rejects calls using that interface. Regenerate
+receipts that lack these entries before using them with this check.
+
 When the program is analysed:
 
 - A call of a function the receipt gives Stone or better is accepted, and

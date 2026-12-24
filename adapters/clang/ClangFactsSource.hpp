@@ -34,6 +34,7 @@ struct UnitNotes {
   bool multipleUnits = false;
   std::set<std::string> noReturnPromises;
   std::set<std::string> asmLabels;
+  std::map<std::string, std::string> receiptProblems;
   std::set<std::string> normalExits;
   std::set<std::string> requiredByDeclaration;
   std::set<std::string> trustedByDeclaration;
