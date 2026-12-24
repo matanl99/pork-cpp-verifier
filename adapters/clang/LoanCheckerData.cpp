@@ -910,7 +910,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     bool releasedFull = false;
     if (transition) {
       // Snapshot both inputs before callEffects invalidates any loans.
-      const Path field{*amd->getParent()->field_begin()};
+      const Path field{transition->field};
       receiver = targetsFor(c, ops, 0, field, s);
       if (transition->hasPeer) peer = targetsFor(c, ops, 1, field, s);
       if (receiver.empty() || (transition->hasPeer && peer.empty()))

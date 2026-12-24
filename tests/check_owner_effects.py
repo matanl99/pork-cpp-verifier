@@ -50,7 +50,22 @@ expect(handoff, "emptyAcquire emptyReplace sourceRead twice unknown", "not-stone
 expect(handoff, "stale", "not-stone: loans", "borrows")
 expect(handoff, "arrayTarget wrongDelete", "not-stone", "takes ownership of a raw pointer")
 
+fields = run("1", source="field_paths.cpp")
+expect(fields, "stillLeft stillRight restored", "stone")
+expect(fields, "lostLeft independent", "not-stone: loans", "f.left")
+expect(fields, "lostRight", "not-stone: loans", "f.right")
+expect(fields, "bothEmpty", "not-stone")
+
 if shutil.which("cbmc"):
     silver = run("1", "--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
     expect(silver, "Box::take Temp::reset", "stone: not silver", "method-based ownership proof")
     expect(silver, "consumed swapGood moveGood resetGood", "stone: not silver")
+
+# These previously rejected forms become provable for record pointees.
+legacy = data.parents[1] / "corpus/156_raii_owner.cpp"
+changed = ("AssignedInBody::AssignedInBody AssignedInBody::~AssignedInBody "
+           "ConditionalDelete::ConditionalDelete ConditionalDelete::~ConditionalDelete")
+expect(run("0", source=legacy), changed, "not-stone")
+expanded = run("1", source=legacy)
+expect(expanded, changed, "stone")
+expect(expanded, "DoubleDelete::~DoubleDelete", "not-stone")

@@ -52,6 +52,7 @@ struct OwnerTransition {
     Slots normal;
     std::optional<Slots> exceptional;
   };
+  const clang::FieldDecl* field = nullptr;
   bool hasPeer = false;
   bool releases = false;
   // Index by receiver occupancy, then peer occupancy. Same-object calls
@@ -576,9 +577,11 @@ class OwningFields {
   bool inferred(const clang::CXXRecordDecl* rd) {
     if (!testOwnerFlow() || !rd || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
-    if (rd->field_empty()) return false;
-    const auto* f = *rd->field_begin();
-    return owning(f) && inferred_.contains(f);
+    // Populate all summaries before looking up an individual method.
+    bool found = false;
+    for (const auto* f : rd->fields())
+      if (owning(f) && inferred_.contains(f)) found = true;
+    return found;
   }
   const OwnerTransition* transition(const clang::FunctionDecl* fd) {
     const auto* m = clang::dyn_cast_or_null<clang::CXXMethodDecl>(fd);

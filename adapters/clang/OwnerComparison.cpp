@@ -302,8 +302,9 @@ class Method {
           }
           continue;
         }
-        if (!nulledByHand(*ctor, init, field, peer, field.getASTContext()).empty()) {
-          if (evidence) return "manual move requires its original summary";
+        if (auto hand = nulledByHand(*ctor, init, field, peer, field.getASTContext()); !hand.empty()) {
+          if (!ctor->isMoveConstructor()) return "manual transfer outside move constructor";
+          for (const auto* e : hand) permit(e);
           if (!p.receiver.takeFrom(p.argument)) return "invalid constructor transfer";
         } else if (!transfer(p, p.receiver, init)) return failure;
       }
@@ -312,6 +313,7 @@ class Method {
       // As for ordinary methods, a body with no ownership changes keeps
       // its existing STN-89 obligations, including a known-null dereference.
       OwningUses uses;
+      if (evidence) uses.sanctioned = evidence->sanctioned;
       UseScan scan(field, field.getASTContext(), uses);
       if (!scan.body(method, method.getBody())) return std::nullopt;
     } else p.receiver = OwnerSlot::entry();
@@ -328,6 +330,15 @@ std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m,
   if (!peer)
     for (const auto* param : m.parameters())
       if (!param->getType()->isArithmeticType()) return "non-scalar owner method parameter";
+  // A transition describes one owner. Do not lose a second effect when
+  // indexing by method, or bypass a requirement on a sibling pointer.
+  for (const auto* sibling : m.getParent()->fields())
+    if (sibling != &f && sibling->getType()->isPointerType() && mentionsField(m.getBody(), *sibling))
+      return "method also accesses a sibling pointer";
+  const auto pointee = f.getType()->getPointeeType();
+  if (pointee.isDestructedType() != QualType::DK_none)
+    return "owner transition requires trivial destruction";
+  table.field = &f;
   table.hasPeer = peer != nullptr;
   table.releases = !peer && !m.getNumParams() && f.getASTContext().hasSameType(m.getReturnType(), f.getType());
   if (!table.releases && !m.getReturnType()->isVoidType() && !m.getReturnType()->isReferenceType())
@@ -408,8 +419,10 @@ std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f, std::opti
     return std::nullopt;
   };
   if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic()) return unsupported("unsupported class");
-  if (std::distance(rd->field_begin(), rd->field_end()) != 1) return unsupported("multiple fields");
-  if (!f.getType()->getPointeeType()->isArithmeticType()) return unsupported("non-arithmetic pointee");
+  // Value eligibility is checked independently by the ordinary type rules.
+  const auto pointee = f.getType()->getPointeeType();
+  if (!pointee->isObjectType() || pointee->isArrayType() || pointee->isIncompleteType())
+    return unsupported("incomplete or non-scalar allocation");
   OwnerProof proof;
   if (auto why = analyze(*rd, f, &proof)) {
     if (!issue || why->starts_with("line ")) issue = *why;

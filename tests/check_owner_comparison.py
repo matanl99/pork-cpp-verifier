@@ -101,8 +101,8 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             assert "flow=accept" in lines[0], lines
     assert "Original::p old=accept flow=accept caller=accept" in after.stderr
-    assert "Pair::first old=accept flow=accept caller=reject multiple fields" in after.stderr
+    assert "Pair::first old=accept flow=accept caller=accept" in after.stderr
     renew = next(s for s in after.stderr.splitlines() if s.startswith("owner comparison Renew::p "))
     assert "flow=accept caller=reject" in renew and "exceptional exit changes owner occupancy" in renew, renew
     assert "Pair::first old=accept flow=accept" in after.stderr, after.stderr
-    assert "Pair::second old=accept flow=accept" in after.stderr, after.stderr
+    assert "Pair::second old=accept flow=accept caller=accept" in after.stderr, after.stderr
