@@ -32,13 +32,16 @@ int by_object(Reader& r, std::vector<int>& v) {
 }
 
 struct Clearer {
+  // rules: STN-52
   // expect: stone: assuming std::vector::clear
   virtual void run(std::vector<int>& v) { v.clear(); }
+  // rules: STN-52
   // expect: stone
   virtual ~Clearer() = default;
 };
 
 struct Appender : Clearer {
+  // rules: STN-52
   // expect: stone: assuming std::vector::push_back
   void run(std::vector<int>& v) override { v.push_back(1); }
 };

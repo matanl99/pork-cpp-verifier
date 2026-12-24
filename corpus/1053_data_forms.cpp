@@ -33,6 +33,7 @@ int std_member_step(std::array<int, 4>& a) {
 
 struct Mine {
   int v[2];
+  // rules: STN-11
   // expect: not-stone: return type int *
   int* data() { return v; }
 };
@@ -56,6 +57,7 @@ namespace std {
 template <>
 struct array<Tag, 2> {
   Tag t[2];
+  // rules: STN-11
   // expect: not-stone: return type Tag *
   Tag* data() { return t; }
 };
