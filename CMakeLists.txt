@@ -439,6 +439,11 @@ add_test(NAME local_owner_receipt
 add_test(NAME receipt
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt ${CMAKE_CXX_COMPILER} ${CMAKE_AR})
+# STN-228, STN-258: a receipt names a trusted function with a declared
+# effect, and the client trusts it itself.
+add_test(NAME receipt_effect
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt_effect.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CXX_COMPILER} ${CMAKE_AR})
 add_test(NAME receipt_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt_silver.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt_silver ${CMAKE_CURRENT_SOURCE_DIR}/include)
