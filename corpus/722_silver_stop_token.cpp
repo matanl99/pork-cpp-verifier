@@ -54,7 +54,7 @@ int divides_by_answers(std::stop_token stop) {
 
 // Only a stop ends it.
 // rules: SLV-158
-// expect: stone: not silver (model limit): loop may need more than
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of
 void until_stopped(std::stop_token stop, int& x) {
   while (!stop.stop_requested()) step(x);
 }

@@ -3,8 +3,8 @@
 // SLV-125 with the step in another unit: what the induction needs of the
 // step (its precondition as the invariant, what its postcondition keeps
 // and counts) comes from the step's own unit. The arrays have 4096
-// elements and --unwind=3: an unrolled loop stops at `loop may need more
-// than 3 iterations`.
+// elements and --unwind=3: an unrolled loop stops at `loop proof reached
+// the unrolling limit of 3 steps`.
 
 // std-trust: builtin
 #include "steps.hpp"

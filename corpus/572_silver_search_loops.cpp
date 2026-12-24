@@ -3,8 +3,8 @@
 // SLV-127, search loops: a loop whose rounds carry nothing to the next
 // round (a round that goes on writes nothing declared outside it) is
 // proved as one round at any position, or no round that leaves. With
-// --unwind=3 an unrolled loop stops at `loop may need more than 3
-// iterations`, so a loop that is not a search loop shows that finding; a
+// --unwind=3 an unrolled loop stops at `loop proof reached the unrolling limit of 3
+// steps`, so a loop that is not a search loop shows that finding; a
 // loop over a std::vector ends within the model's sizes (SLV-81) and is
 // unrolled to them, so it is silver only up to --vector-bound. A round of
 // statements that writes only locals it can havoc goes by induction
@@ -287,7 +287,7 @@ void clear_negative(std::vector<int>& v) {
 
 // The counter written in the round.
 // rules: SLV-127
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: stone: not silver: loop proof reached the unrolling limit of 3 steps
 std::size_t skip_pairs(const std::vector<int>& v) {
     std::size_t n = 0;
     for (std::size_t k = 0; k < v.size(); ++k) {

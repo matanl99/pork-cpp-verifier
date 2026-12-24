@@ -4,7 +4,7 @@
 // step's contract like the counted loops, with x as the element of the
 // round. When the proof by induction fails, the function is proved again
 // with the loop unrolled; with --unwind=3 an unrolled loop over up to 16
-// elements stops at `loop may need more than 3 iterations`, so the findings
+// elements stops at `loop proof reached the unrolling limit of 3 steps`, so the findings
 // below are those of the induction proof, and a loop over two elements is
 // proved unrolled.
 

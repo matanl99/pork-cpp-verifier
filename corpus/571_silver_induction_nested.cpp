@@ -4,8 +4,8 @@
 // proof is its own, the caller uses its contract), an induction loop may
 // sit inside a loop that is unrolled, and an element of a range-for may be
 // passed to step as a span (an array element viewed as a span). With
-// --unwind=3 an unrolled loop over up to 16 elements stops at `loop may
-// need more than 3 iterations`.
+// --unwind=3 an unrolled loop over up to 16 elements stops at `loop proof reached
+// the unrolling limit of 3 steps`.
 
 // std-trust: builtin
 #include <array>

@@ -150,6 +150,21 @@ Changes since 0.15.0.
 
 ### Silver
 
+- **A loop bound taken from a precondition.** For
+  `for (int i = 0; i < n; ++i)` with a leading `PORK_PRE(n <= 64)`,
+  Silver raises the loop's budget to what the bound needs, up to
+  `--max-array-unwind`, so a loop of exactly 64 rounds is proved with the
+  default `--unwind`. The bound may be on a parameter or a field, alone
+  or in a conjunction, and also serves `while (n > 0 && ...)` with one
+  decrement of n. It is never assumed at the loop: the condition, the
+  counter and the prover's own unwinding check stay. A larger derived
+  bound costs memory and time (SLV-81).
+- **The loop limit is reported in steps.** The finding `loop may need
+  more than 64 iterations` is now `loop proof reached the unrolling
+  limit of 64 steps`: the number is the budget of the proof, a condition
+  check included, not how often the loop runs. In `--verdicts-out` the
+  unit of such a limit is `steps`. The Silver cache has a new format, so
+  earlier entries are proved again.
 - **128-bit integers.** `__int128` and `unsigned __int128` are
   translated, with the assumption `target supports __int128` in the
   verdict. Constants, conversion checks, shift distances and indexes keep

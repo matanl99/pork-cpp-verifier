@@ -125,7 +125,7 @@ TEST(EsbmcProver, NormalizesEsbmcDescriptions) {
   EXPECT_EQ(EsbmcProver::normalize("NaN on ieee_mul", 8), "NaN on multiplication");
   EXPECT_EQ(EsbmcProver::normalize("dereference failure: NULL pointer", 8), "dereference failure: pointer NULL");
   EXPECT_EQ(EsbmcProver::normalize("unwinding assertion loop 3", 8),
-            "loop may need more than 8 iterations (raise --unwind)");
+            "loop proof reached the unrolling limit of 8 steps (raise --unwind)");
   EXPECT_EQ(EsbmcProver::normalize("division by zero", 8), "division by zero");
   EXPECT_EQ(EsbmcProver::normalize("arithmetic overflow on shl", 8), "shift distance, operand or result out of range");
   EXPECT_EQ(EsbmcProver::normalize("precondition of 'half'", 8), "precondition of 'half'");
@@ -180,7 +180,7 @@ std::string loopProgram(unsigned most, const char* body) {
          "void pork_harness(void) {\n  unsigned n = __VERIFIER_nondet_unsigned();\n  __CPROVER_assume(n <= " +
          std::to_string(most) +
          "u);\n  int x = __VERIFIER_nondet_int();\n  unsigned long pork_ln1 = 0;\n  for (unsigned i = 0; i < n; ++i) {\n"
-         "    __CPROVER_assert(pork_ln1 < 63ul, \"loop may need more than 64 iterations (raise --unwind)\");\n"
+         "    __CPROVER_assert(pork_ln1 < 63ul, \"loop proof reached the unrolling limit of 64 steps (raise --unwind)\");\n"
          "    pork_ln1 = pork_ln1 + 1;\n    " +
          body + "\n  }\n}\n";
 }

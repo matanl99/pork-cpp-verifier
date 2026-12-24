@@ -44,7 +44,7 @@ void invert(Image& img) {
 using Strip = std::array<std::uint8_t, 4096>;
 
 // rules: SLV-16
-// expect: stone: not silver (model limit): loop may need more than
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of
 void invert_plain(Strip& img) {
     for (std::size_t k = 0; k < img.size(); ++k) img[k] = static_cast<std::uint8_t>(255 - img[k]);
 }

@@ -72,7 +72,7 @@ bool fill_all_kept(std::vector<std::uint8_t>& out) {
 }
 
 // rules: SLV-125
-// expect: stone: not silver (model limit): loop may need more than 64 iterations
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 bool fill_each(std::vector<std::uint8_t>& out) {
   for (std::size_t from = 0; from < out.size(); from += 1) {
     if (!fill_at(out, from)) return false;

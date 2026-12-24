@@ -4,7 +4,7 @@
 #include <pork/annotations.hpp>
 #include <span>
 
-// The loop runs up to 1000 rounds, beyond the model's loop bound: the
+// With --max-array-unwind=64, the 1000 rounds exceed the limit. The
 // overflow check of the sum is done only within the model.
 int half_sum(int n) {
   PORK_PRE(n >= 0 && n <= 1000);

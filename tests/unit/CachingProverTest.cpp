@@ -50,6 +50,7 @@ class CachingProverTest : public ::testing::Test {
 
 TEST_F(CachingProverTest, SecondProveOfSameProgramComesFromCache) {
   inner.answer = std::vector<ProofFailure>{{"overflow in a + b", "/src/x.cpp", 7, "", "    a = 2147483647\n    b = 1\n"},
+                                           {pork::loopBoundFailure(4), "x.cpp", 9, "", "", true},
                                            {"no body", "", 0, "std__hypot__float__float"}};
   auto first = make().prove("int f(void);");
   auto again = make();

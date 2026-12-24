@@ -446,6 +446,81 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   return Text(out.empty() ? std::string(";\n") : out);
 }
 
+namespace {
+// A precondition supplies a candidate for the existing checked loop counter.
+// Never constrain the program with it: the bound may have changed since entry.
+bool sameLimit(const Expr* a, const Expr* b) {
+  a = a->IgnoreParenImpCasts();
+  b = b->IgnoreParenImpCasts();
+  if (const auto* x = dyn_cast<DeclRefExpr>(a)) {
+    const auto* y = dyn_cast<DeclRefExpr>(b);
+    return y && isa<ParmVarDecl>(x->getDecl()) && x->getDecl() == y->getDecl();
+  }
+  if (isa<CXXThisExpr>(a)) return isa<CXXThisExpr>(b);
+  const auto* x = dyn_cast<MemberExpr>(a);
+  const auto* y = dyn_cast<MemberExpr>(b);
+  return x && y && x->getMemberDecl() == y->getMemberDecl() && sameLimit(x->getBase(), y->getBase());
+}
+
+// For -n look for a lower bound on n. Visit only conjunctions: either
+// alternative of a disjunction could allow arbitrarily many iterations.
+std::optional<std::uint64_t> entryLimit(const FunctionDecl& fn, const Expr* target) {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
+  if (!body || !target->getType()->isIntegerType()) return std::nullopt;
+  const auto* neg = dyn_cast<UnaryOperator>(target->IgnoreParenImpCasts());
+  if (neg && (neg->getOpcode() != UO_Minus || !neg->getType()->isSignedIntegerType())) return std::nullopt;
+  if (neg) target = neg->getSubExpr();
+  std::optional<std::uint64_t> best;
+  std::vector<const Expr*> work;
+  for (const Stmt* s : body->body()) {
+    const Expr* pre = preCondition(s);
+    if (!pre) break;
+    work.push_back(pre);
+  }
+  while (!work.empty()) {
+    const auto* op = dyn_cast<BinaryOperator>(work.back()->IgnoreParenImpCasts());
+    work.pop_back();
+    if (!op) continue;
+    if (op->getOpcode() == BO_LAnd) {
+      work.push_back(op->getLHS());
+      work.push_back(op->getRHS());
+      continue;
+    }
+    if (!op->isRelationalOp()) continue;
+    const Expr* low = op->getLHS();
+    const Expr* high = op->getRHS();
+    if (op->getOpcode() == BO_GT || op->getOpcode() == BO_GE) std::swap(low, high);
+    if (!sameLimit(target, neg ? high : low)) continue;
+    const Expr* constant = neg ? low : high;
+    if (!constant->getType()->isIntegerType()) continue;
+    auto c = constant->getIntegerConstantExpr(fn.getASTContext());
+    if (!c || c->getBitWidth() > 64 || c->isNegative() != (neg != nullptr)) continue;
+    // The absolute value, including the most negative signed integer.
+    std::uint64_t k = neg ? (-*c).getZExtValue() : c->getZExtValue();
+    if (k == 0 || k > 1'000'000'000) continue;
+    if (op->getOpcode() == BO_LT || op->getOpcode() == BO_GT) --k;
+    if (!best || k < *best) best = k;
+  }
+  return best;
+}
+
+// while (remaining > 0 && ...) { --remaining; }
+std::optional<std::uint64_t> countdownLimit(const FunctionDecl& fn, const WhileStmt& w) {
+  const Expr* test = w.getCond();
+  const auto* op = dyn_cast<BinaryOperator>(test->IgnoreParenImpCasts());
+  while (op && op->getOpcode() == BO_LAnd)
+    op = dyn_cast<BinaryOperator>(op->getLHS()->IgnoreParenImpCasts());
+  if (!op || op->getOpcode() != BO_GT) return std::nullopt;
+  const auto* zero = dyn_cast<IntegerLiteral>(op->getRHS()->IgnoreParenImpCasts());
+  if (!zero || !zero->getValue().isZero()) return std::nullopt;
+  const Stmt* body = w.getBody();
+  if (const auto* block = dyn_cast<CompoundStmt>(body); block && block->size() == 1) body = block->body_front();
+  const auto* dec = dyn_cast<UnaryOperator>(body);
+  if (!dec || !dec->isDecrementOp() || !sameLimit(op->getLHS(), dec->getSubExpr())) return std::nullopt;
+  return entryLimit(fn, op->getLHS());
+}
+}  // namespace
+
 Text Translator::stmt(const Stmt* s) {
   s = withoutHints(s);
   if (s == nullptr) return std::string();
@@ -698,7 +773,7 @@ Text Translator::stmt(const Stmt* s) {
     }
     TRY(c, loopCondition(w->getCond()));
     TRY(b, branch(w->getBody()));
-    LoopCounter n = loopCounter(at, false, std::nullopt, {}, iteratorCondition(w->getCond()));
+    LoopCounter n = loopCounter(at, false, countdownLimit(fd_, *w), w->getBeginLoc(), iteratorCondition(w->getCond()), true);
     return "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
   }
   if (const auto* d = dyn_cast<DoStmt>(s)) {
@@ -1069,6 +1144,9 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMo
   const auto* iv = dyn_cast<DeclRefExpr>(inc->getSubExpr()->IgnoreParenImpCasts());
   if (iv == nullptr || iv->getDecl() != v) return std::nullopt;
   if (!onlyRead(*v, f.getBody())) return std::nullopt;
+  // Keep entry hints separate. A constant conjunct still bounds the loop
+  // even when a value has changed since its precondition was checked.
+  std::optional<std::uint64_t> hint;
   // The count that one comparison `v < c1` (or <=, !=) gives.
   auto count = [&](const Expr* e) -> std::optional<std::uint64_t> {
     const auto* cond = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
@@ -1077,7 +1155,14 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMo
     const auto* lhs = dyn_cast<DeclRefExpr>(cond->getLHS()->IgnoreParenImpCasts());
     if (lhs == nullptr || lhs->getDecl() != v) return std::nullopt;
     std::optional<llvm::APSInt> to = constantBound(cond->getRHS()->IgnoreParenImpCasts());
-    if (!to) return std::nullopt;
+    if (!to) {
+      if (!from->isZero() || cond->getOpcode() == BO_NE) return std::nullopt;
+      auto limit = entryLimit(fd_, cond->getRHS());
+      if (!limit) return std::nullopt;
+      const auto n = *limit + (cond->getOpcode() == BO_LE ? 1 : 0);
+      if (!hint || n < *hint) hint = n;
+      return std::nullopt;
+    }
     if (from->getBitWidth() > 64 || to->getBitWidth() > 64) return std::nullopt;
     Int128 a = from->isSigned() ? Int128(from->getExtValue()) : Int128(from->getZExtValue());
     Int128 b = to->isSigned() ? Int128(to->getExtValue()) : Int128(to->getZExtValue());
@@ -1086,7 +1171,6 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMo
     return static_cast<std::uint64_t>(n);
   };
   if (f.getCond() == nullptr) return std::nullopt;
-  if (std::optional<std::uint64_t> n = count(f.getCond())) return n;
   // `a && b && ...`: the smallest count among the conjuncts that have one;
   // every conjunct only reads v.
   std::vector<const Expr*> parts{f.getCond()};
@@ -1102,8 +1186,11 @@ std::optional<std::uint64_t> Translator::fixedTrips(const ForStmt& f, bool* atMo
     if (!onlyRead(*v, e)) return std::nullopt;
     if (std::optional<std::uint64_t> n = count(e); n && (!best || *n < *best)) best = n;
   }
-  if (best && atMost != nullptr) *atMost = true;
-  return best;
+  if (atMost && (best || hint)) {
+    const auto* op = dyn_cast<BinaryOperator>(f.getCond()->IgnoreParenImpCasts());
+    *atMost = !best || (op && op->getOpcode() == BO_LAnd);
+  }
+  return best ? best : hint;
 }
 
 // Without implicit nodes, temporaries, copies and conversions between spans.

@@ -15,7 +15,7 @@ int while3() {
 }
 
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int while4() {
   int i = 0;
   while (i < 4) ++i;
@@ -41,7 +41,7 @@ int for4() {
 
 // Räknaren deklareras före loopen: inget konstant antal varv, --unwind.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int for4_open() {
   int s = 0;
   int i = 0;
@@ -61,7 +61,7 @@ int do4() {
 }
 
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int do5() {
   int i = 0;
   do {
@@ -72,7 +72,7 @@ int do5() {
 
 // continue hoppar inte över räknaren.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int with_continue() {
   int i = 0, odd = 0;
   while (i < 6) {
@@ -112,7 +112,7 @@ int range4(const std::array<int, 4>& a) {
 
 // En loop som aldrig slutar för k != 0.
 // rules: SLV-81, SLV-16
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int spin(int k) {
   // expect-warning: the condition has no effect
   while (k != 0) {

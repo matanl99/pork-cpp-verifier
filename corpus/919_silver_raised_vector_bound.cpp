@@ -45,7 +45,7 @@ int many_set(std::span<const int> part) {
 
 // A loop whose bound is not a size keeps --unwind.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int count_down(unsigned n) {
   int k = 0;
   while (n > 0) {

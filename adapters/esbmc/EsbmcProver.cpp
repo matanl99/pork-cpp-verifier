@@ -150,6 +150,7 @@ ProofResult EsbmcProver::parseOutput(llvm::StringRef output, int exitCode, unsig
       continue;
     }
     failures.push_back(ProofFailure{normalize(rest, unwind, strict), file, lineNo, ""});
+    failures.back().proverUnwind = rest.starts_with("unwinding assertion loop");
   }
 
   // ESBMC listar ofta sina egna kontroller (arraygränser, överspill) före

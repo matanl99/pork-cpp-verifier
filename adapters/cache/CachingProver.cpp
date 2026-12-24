@@ -19,7 +19,8 @@ namespace {
 // 2: status ERROR räknades som bevisat. 3: tidsgränsen ur nyckeln, sparas med timeouten.
 // 4: lösaren gav upp vid konfliktgränsen (SLV-90), sparas med gränsen.
 // 5: minnesgränsen ur nyckeln, slut på minne sparas med gränsen (SLV-99).
-constexpr int kFormat = 5;
+// 6: distinguish prover unwinding assertions from checked loop counters.
+constexpr int kFormat = 6;
 
 struct Entry {
   ProofResult result;
@@ -42,7 +43,8 @@ llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutL
                                             {"file", f.file},
                                             {"line", static_cast<int64_t>(f.line)},
                                             {"missingFunction", f.missingFunction},
-                                            {"modelInputs", f.modelInputs}});
+                                            {"modelInputs", f.modelInputs},
+                                            {"proverUnwind", f.proverUnwind}});
     o["failures"] = std::move(failures);
   } else if (gaveUp(r)) {
     o["gaveUp"] = r.error().message;
@@ -96,6 +98,7 @@ std::optional<Entry> fromJson(llvm::StringRef text) {
     pf.line = static_cast<unsigned>(f->getInteger("line").value_or(0));
     pf.missingFunction = f->getString("missingFunction").value_or("").str();
     pf.modelInputs = f->getString("modelInputs").value_or("").str();
+    pf.proverUnwind = f->getBoolean("proverUnwind").value_or(false);
     out.push_back(std::move(pf));
   }
   e.result = std::move(out);

@@ -45,7 +45,7 @@ int ne72(const int (&a)[72]) {
 
 // Gränsen kommer från indata: --unwind.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int input_bound(unsigned n) {
   int s = 0;
   for (unsigned i = 0; i < n; ++i) s ^= 1;
@@ -54,7 +54,7 @@ int input_bound(unsigned n) {
 
 // Räknaren skrivs i kroppen: inget K.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int changed_counter(const std::array<unsigned char, 70>& a) {
   unsigned s = 0;
   for (int i = 0; i < 70; ++i) {
@@ -73,7 +73,7 @@ void rewind_at(int& i) {
 // Räknaren skrivs genom en referens i ett anrop: inget K, och loopen kan gå
 // för evigt.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int counter_by_reference(const std::array<int, 70>& a) {
   int s = 0;
   for (int i = 0; i < 70; ++i) {
@@ -85,7 +85,7 @@ int counter_by_reference(const std::array<int, 70>& a) {
 
 // Fångad med referens i en lambda: inget K.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int counter_in_lambda(const std::array<int, 70>& a) {
   int s = 0;
   for (int i = 0; i < 70; ++i) {
@@ -98,7 +98,7 @@ int counter_in_lambda(const std::array<int, 70>& a) {
 
 // Över taket: --unwind, och fyndet nämner --max-array-unwind.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind or --max-array-unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind or --max-array-unwind)
 int over_cap(const std::array<int, 2000>& a) {
   int s = 0;
   for (const int x : a) s ^= x;
@@ -136,7 +136,7 @@ int stop_early_last(unsigned stop) {
 
 // With || the constant does not bound the loop.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind)
 int or_bound(unsigned stop) {
   int n = 0;
   for (unsigned i = 0; i < 70 || i < stop; ++i) n = 1;
@@ -145,7 +145,7 @@ int or_bound(unsigned stop) {
 
 // Above --max-array-unwind the finding says what to raise.
 // rules: SLV-81
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind or --max-array-unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind or --max-array-unwind)
 int stop_early_over_cap(unsigned stop) {
   int n = 0;
   for (unsigned i = 0; i < 2000 && i < stop; ++i) n = 1;

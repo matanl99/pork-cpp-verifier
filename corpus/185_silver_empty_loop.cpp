@@ -10,7 +10,7 @@
 
 // Stone lovar inte terminering; Silver gör det inom --unwind.
 // rules: SLV-16
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 unsigned spin(unsigned k) {
   // expect-warning: the condition has no effect
   while (k != 0) {
@@ -19,7 +19,7 @@ unsigned spin(unsigned k) {
 }
 
 // rules: SLV-16
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 unsigned spin_do(unsigned k) {
   do {
     // expect-warning: the condition has no effect
@@ -28,7 +28,7 @@ unsigned spin_do(unsigned k) {
 }
 
 // rules: SLV-16
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 unsigned spin_for(unsigned k) {
   // expect-warning: the condition has no effect
   for (; k != 0;) {

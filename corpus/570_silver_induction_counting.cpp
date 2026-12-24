@@ -6,7 +6,7 @@
 // itself, the loop invariant also has f == f0 + C * rounds, f0 its value
 // before the loop. A precondition that bounds f (a fill level) then
 // follows from the position. With --unwind=3 an unrolled loop over up to
-// 16 elements stops at `loop may need more than 3 iterations`.
+// 16 elements stops at `loop proof reached the unrolling limit of 3 steps`.
 
 // std-trust: builtin
 #include <array>

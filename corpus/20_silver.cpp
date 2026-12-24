@@ -166,7 +166,7 @@ int direction(Side s) { switch (s) { case Side::home: return 1; case Side::away:
 int sum_to(int n) { PORK_PRE(n >= 0 && n <= 10); int s = 0; for (int i = 0; i < n; ++i) s += i; return s; }
 
 // rules: SLV-16
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 int count_up(int n) { PORK_PRE(n >= 0); int s = 0; for (int i = 0; i < n; ++i) s = s + 1; return s; }
 
 // Skalär utan initierare som tilldelas före läsning (Stone har kontrollerat

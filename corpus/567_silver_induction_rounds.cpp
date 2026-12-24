@@ -7,8 +7,8 @@
 // after the loop the state is the one of the last round.
 //
 // With --unwind=3 and chunks of 4, a loop over up to 16 elements would need
-// 4 rounds unrolled: an unrolled loop is the finding `loop may need more than
-// 3 iterations`, a loop proved by induction needs no rounds. (The loops
+// 4 rounds unrolled: an unrolled loop is the finding `loop proof reached the unrolling limit of
+// 3 steps`, a loop proved by induction needs no rounds. (The loops
 // inside the steps have a fixed count, SLV-81.)
 
 // std-trust: builtin

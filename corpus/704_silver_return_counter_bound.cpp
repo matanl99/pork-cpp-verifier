@@ -28,7 +28,7 @@ unsigned value_at(const Table& t, unsigned key) {
 // The counter is written in the body: the count is not known, and the loop
 // keeps --unwind (it may still need all 100 rounds).
 // rules: SLV-81
-// expect: stone: not silver (model limit): loop may need more than 64 iterations (raise --unwind) at 704_silver_return_counter_bound.cpp:33
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps (raise --unwind) at 704_silver_return_counter_bound.cpp:33
 std::size_t find_skipping_slot(const Table& t, unsigned key) {
   for (std::size_t i = 0; i < slots; ++i) {
     if (t[i] == key) return i;

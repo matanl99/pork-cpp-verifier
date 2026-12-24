@@ -119,7 +119,7 @@ void lower_to(std::size_t& n, std::size_t k) {
 
 // The round writes the bound.
 // rules: SLV-125, SLV-16
-// expect: stone: not silver (model limit): loop may need more than
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of
 std::size_t shrink(std::size_t n) {
     for (std::size_t k = 0; k < n; ++k) lower_to(n, k);
     return n;
@@ -147,7 +147,7 @@ std::size_t count_all() {
 
 // k is an int, not a std::size_t.
 // rules: SLV-125, SLV-16
-// expect: stone: not silver (model limit): loop may need more than
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of
 std::size_t count_signed() {
     Count c{0};
     for (int k = 0; k < 4096; ++k) c = bump(c, static_cast<std::size_t>(k));

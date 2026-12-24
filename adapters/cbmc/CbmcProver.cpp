@@ -609,7 +609,8 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       if (d.consume_front("no body for callee ")) {
         f.missingFunction = d.str();
       } else if (d.contains("unwinding assertion")) {
-        f.description = std::string(kLoopBoundFailure) + unwind + " iterations (raise --unwind)";
+        f.proverUnwind = true;
+        f.description = std::string(kLoopBoundFailure) + unwind + " steps (raise --unwind)";
       } else if (options.counterexample) {
         f.modelInputs = modelInputs(*prop, f.description == "different observable results" || f.description == kUniqueMarker);
       }

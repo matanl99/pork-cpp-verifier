@@ -390,13 +390,24 @@ std::erase_if(v, [](int x) { return x < 0; });         // simpler, the same
   the induction form in section 5. For a large `std::array`, see the next
   section.
 
+### Loop budgets in Silver
+
+With the default `--unwind=64`, a `for` or `while` loop has room for 63
+body executions and a final condition check. A limit message reports the
+proof budget. It does not tell you how many times the source loop runs.
+
+For `for (int i = 0; i < n; ++i)`, a leading `PORK_PRE(n <= 64)` lets
+Silver try 65 steps automatically. The bound can also come from a field
+or a constant capacity in a precondition. Silver still checks the bound
+at the loop. The maximum derived count is set by `--max-array-unwind`.
+
 ### Large arrays in Silver
 
 A `std::array` of 64 KiB (an image, a sample buffer, a table) is proved only
 when each loop over it is in induction form: the body is one call of a step
 function that gets the array and `k`. Any other loop is unrolled and stops at
-`--unwind`: `stone: not silver (model limit): loop may need more than 64
-iterations`. All the forms below are Silver for 65536 bytes; the verdicts
+`--unwind`: `stone: not silver (model limit): loop proof reached the unrolling limit of 64
+steps`. All the forms below are Silver for 65536 bytes; the verdicts
 are kept in `corpus/666_silver_large_arrays.cpp`.
 
 ```cpp

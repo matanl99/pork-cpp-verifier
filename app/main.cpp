@@ -81,11 +81,11 @@ llvm::cl::list<std::string> contractFiles(
     "contracts", llvm::cl::desc("C file with contracts for trusted functions (Silver)"),
     llvm::cl::value_desc("file.c"), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> unwind(
-    "unwind", llvm::cl::desc("Loop iterations CBMC explores before giving up (default 64)"),
+    "unwind", llvm::cl::desc("Loop unrolling steps, including the final test of a for or while loop (default 64)"),
     llvm::cl::init(64), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> maxArrayUnwind(
     "max-array-unwind",
-    llvm::cl::desc("Largest constant iteration count a loop over an array may have instead of --unwind (default 1024)"),
+    llvm::cl::desc("Largest derived loop count allowed to exceed --unwind (default 1024)"),
     llvm::cl::init(1024), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> vectorBound(
     "vector-bound", llvm::cl::desc("Largest std::vector size Silver considers (default 16)"),

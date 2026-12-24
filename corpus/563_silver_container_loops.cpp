@@ -49,7 +49,7 @@ int copy_into_twenty(const std::vector<int>& v) {
 
 // Walking the container twice needs more rounds than the limit.
 // rules: SLV-124
-// expect: stone: not silver: loop may need more than 25 iterations (a loop over a container; raise --vector-growth)
+// expect: stone: not silver: loop proof reached the unrolling limit of 25 steps (a loop over a container; raise --vector-growth)
 int walk_twice(const std::vector<int>& v) {
   int s = 0;
   bool again = false;

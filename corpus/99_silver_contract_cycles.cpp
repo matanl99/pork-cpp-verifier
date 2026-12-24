@@ -81,7 +81,7 @@ int top(int n) {
 int through(int n);
 
 // rules: SLV-16, SLV-18
-// expect: stone: not silver: loop may need more than 64 iterations (raise --unwind) at 99_silver_contract_cycles.cpp:88
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps (raise --unwind) at 99_silver_contract_cycles.cpp:88
 // expect[esbmc]: stone: not silver: postcondition of 'with_post' at 99_silver_contract_cycles.cpp:88
 int with_post(int n) {
   PORK_POST(int r, r == 1);

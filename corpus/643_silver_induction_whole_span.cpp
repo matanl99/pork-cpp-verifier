@@ -82,7 +82,7 @@ bool copy_if_room(std::size_t k, std::span<const Byte> from, std::span<Byte> to)
 
 // The loop runs over from, the step writes to whole: not the form.
 // rules: SLV-125
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: stone: not silver: loop proof reached the unrolling limit of 3 steps
 bool copy_by_source(std::span<const Byte> from, std::span<Byte> to) {
     for (std::size_t k = 0; k < from.size(); ++k)
         // expect-note: the loop is unrolled, not proved by induction (SLV-125): 'to', a std::span whose elements 'wholespan::copy_if_room' may write, is passed whole

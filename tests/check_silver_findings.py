@@ -28,6 +28,18 @@ def main():
     listed = run(pork, source, "--silver-findings=all")
     if len(listed) != 4 or not listed[0].endswith("(+2 more)") or sorted(listed[1:]) != sorted(EXPECTED):
         errors.append(f"--silver-findings=all: expected the verdict and {EXPECTED}, got {listed}")
+    # SLV-81: make the prover reach its unwinding assertion too. The
+    # fallback --unwind=4 must not duplicate the local seven-step limit.
+    root = Path(__file__).resolve().parents[1]
+    loop = root / "corpus" / "959_silver_contract_rounds.cpp"
+    lines = run(pork, loop, "--silver-findings=all", "--silver-function=grown",
+                "--unwind=4", "--max-array-unwind=8", "--vector-bound=2", "--vector-growth=0",
+                "--silver-eva=false", "--silver-hunt=0", f"--extra-arg=-I{root / 'include'}")
+    verdict = [line for line in lines if ": grown: " in line]
+    findings = [line for line in lines if line.startswith("  finding: ")]
+    if (len(verdict) != 1 or "(+" in verdict[0] or len(findings) != 1
+            or "unrolling limit of 7 steps" not in findings[0]):
+        errors.append(f"expected only the local seven-step limit, got {lines}")
     for e in errors:
         print("FAIL", e)
     print("silver_findings: ok" if not errors else f"silver_findings: {len(errors)} failed")

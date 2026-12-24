@@ -4,7 +4,7 @@
 
 - `note: the loop is unrolled, not proved by induction (SLV-125): 'put_slice' gets 'out', the container of the loop's condition, by reference, and its contract does not keep the size; add 'PORK_UNCHANGED(out.size());' to 'put_slice'`
 
-Often together with `loop may need more than 64 iterations (raise --unwind)`, or a verdict that
+Often together with `loop proof reached the unrolling limit of 64 steps (raise --unwind)`, or a verdict that
 holds only up to `--vector-bound` elements.
 
 **Why:** a loop in the form of SLV-125 is proved by induction over the step's contract: a round

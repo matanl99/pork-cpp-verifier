@@ -34,9 +34,9 @@ class IFactsSource {
 // Början på texten för ett fynd om loopgränsen (--unwind): bevisarnas unwinding
 // assertions och varvräknaren i C (SLV-81). Sådana fynd redovisas efter de
 // andra (reasonFor), som när de bara kom från bevisarens kontroll efter loopen.
-inline constexpr std::string_view kLoopBoundFailure = "loop may need more than ";
+inline constexpr std::string_view kLoopBoundFailure = "loop proof reached the unrolling limit of ";
 inline std::string loopBoundFailure(unsigned unwind) {
-  return std::string(kLoopBoundFailure) + std::to_string(unwind) + " iterations (raise --unwind)";
+  return std::string(kLoopBoundFailure) + std::to_string(unwind) + " steps (raise --unwind)";
 }
 
 // A finding about the model rather than the program: a loop bound, a
@@ -103,6 +103,7 @@ struct ProofFailure {
   std::string missingFunction;  // C-namn på en funktion utan kropp (= kontrakt saknas)
 
   std::string modelInputs{};
+  bool proverUnwind = false;  // Prover fallback, not the source loop's checked counter.
 
   bool operator==(const ProofFailure&) const = default;
 };

@@ -467,8 +467,8 @@ Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLo
                                                : std::string(kRoundsMarker) + std::to_string(capacity() + 2) + " */\n";
     std::string cond = n + " < " + bound() + " + 1ul";
     std::string msg = std::string(kLoopBoundFailure) + std::to_string(capacity() + 1) +
-                      (container ? " iterations (a loop over a container; raise --vector-growth)"
-                                 : " iterations (a loop over a span; raise --vector-bound)");
+                      (container ? " steps (a loop over a container; raise --vector-growth)"
+                                 : " steps (a loop over a span; raise --vector-bound)");
     std::string assume = container ? " __CPROVER_assume(" + cond + ");" : std::string();
     return {marker + "unsigned long " + n + " = 0;\n",
             at + "__CPROVER_assert(" + cond + ", " + quoted(msg) + ");" + assume + " " + n + " = " + n + " + 1;\n"};
@@ -478,14 +478,14 @@ Translator::LoopCounter Translator::loopCounter(const std::string& at, bool doLo
   if (trips && *trips > body) {
     if (*trips <= options_.maxArrayUnwind) {
       body = *trips;
-      msg = loopBoundFailure(static_cast<unsigned>(*trips));
+      msg = loopBoundFailure(static_cast<unsigned>(*trips + 1));
       marker = std::string(kRoundsMarker) + std::to_string(*trips + 1) + " */\n";
       unsigned line = loc.isValid() ? sm_.getPresumedLineNumber(sm_.getExpansionLoc(loc)) : 0;
       out_.assumptions.insert("loop at line " + std::to_string(line) + ": " + (atMost ? "at most " : "") +
                               std::to_string(*trips) + " iterations");
     } else {
       msg = std::string(kLoopBoundFailure) + std::to_string(options_.unwind) +
-            " iterations (raise --unwind or --max-array-unwind)";
+            " steps (raise --unwind or --max-array-unwind)";
     }
   }
   // SLV-16: a loop over a container or a span ends within the model's

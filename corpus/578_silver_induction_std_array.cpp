@@ -5,8 +5,8 @@
 // size is in the type and cannot change. Before, such a loop was unrolled:
 // a 4096-byte block timed out and a 65536-byte block crashed the solver.
 //
-// With --unwind=3, a loop that is unrolled is the finding `loop may need
-// more than 3 iterations`; a loop proved by induction needs no rounds.
+// With --unwind=3, a loop that is unrolled is the finding `loop proof reached
+// the unrolling limit of 3 steps`; a loop proved by induction needs no rounds.
 // Where a round starts by a jump, the array is havocked, so a round cannot
 // rely on what earlier rounds left in it.
 

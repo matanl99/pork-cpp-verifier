@@ -186,11 +186,18 @@ bool divisionFailure(const std::string& d) {
 // om loopgränsen (samma rad): ett fynd.
 std::vector<ProofFailure> distinctFailures(const std::vector<ProofFailure>& all) {
   std::vector<ProofFailure> failures;
-  for (const ProofFailure& f : all)
+  for (const ProofFailure& f : all) {
+    // The local counter knows the actual budget. The prover only names
+    // the default, and may report it before or after the counter.
+    if (f.proverUnwind && f.line && std::ranges::any_of(all, [&](const ProofFailure& g) {
+          return !g.proverUnwind && g.description.starts_with(kLoopBoundFailure) && g.file == f.file && g.line == f.line;
+        }))
+      continue;
     if (!f.description.starts_with(kLoopBoundFailure) || std::ranges::none_of(failures, [&](const ProofFailure& g) {
           return g.description == f.description && g.file == f.file && g.line == f.line;
         }))
       failures.push_back(f);
+  }
   return failures;
 }
 

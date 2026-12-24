@@ -47,7 +47,7 @@ int ticks() {
 }
 
 // rules: SLV-16, SLV-18
-// expect: stone: not silver: loop may need more than 100 iterations (raise --unwind) at 175_silver_loop_bodies.cpp:54
+// expect: stone: not silver: loop proof reached the unrolling limit of 100 steps (raise --unwind) at 175_silver_loop_bodies.cpp:54
 int count_by_call(int n) {
   PORK_PRE(n >= 0 && n <= 10);
   int s = n;

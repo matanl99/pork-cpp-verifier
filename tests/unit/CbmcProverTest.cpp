@@ -360,7 +360,7 @@ std::string loopProgram(unsigned most, const char* body) {
          "void pork_harness(void) {\n  unsigned n = __VERIFIER_nondet_unsigned();\n  __CPROVER_assume(n <= " +
          std::to_string(most) +
          "u);\n  int x = __VERIFIER_nondet_int();\n  unsigned long pork_ln1 = 0;\n  for (unsigned i = 0; i < n; ++i) {\n"
-         "    __CPROVER_assert(pork_ln1 < 63ul, \"loop may need more than 64 iterations (raise --unwind)\");\n"
+         "    __CPROVER_assert(pork_ln1 < 63ul, \"loop proof reached the unrolling limit of 64 steps (raise --unwind)\");\n"
          "    pork_ln1 = pork_ln1 + 1;\n    " +
          body + "\n  }\n}\n";
 }

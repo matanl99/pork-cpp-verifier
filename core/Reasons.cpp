@@ -155,8 +155,8 @@ std::string notSilverKind(const std::string& reason) {
 
 namespace {
 
-// The number right before ` <unit>` in r (`after 10 s`, `more than 64
-// iterations`), 0 when there is none.
+// The number right before ` <unit>` in r (`after 10 s`, `limit of 64
+// steps`), 0 when there is none.
 std::uint64_t numberBefore(std::string_view r, std::string_view unit) {
   for (std::size_t at = r.find(unit); at != std::string_view::npos; at = r.find(unit, at + 1)) {
     if (at < 2 || r[at - 1] != ' ' || !std::isdigit(static_cast<unsigned char>(r[at - 2]))) continue;
@@ -244,18 +244,18 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     return l;
   }
   // A model limit.
-  if (r.contains("loop may need more than ")) {
+  if (r.contains(kLoopBoundFailure)) {
     l.phase = "proof";
-    std::uint64_t n = numberBefore(r, "iterations");
+    std::uint64_t n = numberBefore(r, "steps");
     if (r.contains("(raise --unwind or --max-array-unwind)"))
-      return withValue("iterations", "iterations", "--max-array-unwind", "");
+      return withValue("iterations", "steps", "--max-array-unwind", "");
     // The count is the model's size: twice it as the growth (or the bound)
     // goes past it whatever the other is.
     if (r.contains("a loop over a container; raise --vector-growth"))
-      return withValue("iterations", "iterations", "--vector-growth", "--vector-growth=" + std::to_string(2 * n));
+      return withValue("iterations", "steps", "--vector-growth", "--vector-growth=" + std::to_string(2 * n));
     if (r.contains("a loop over a span; raise --vector-bound"))
-      return withValue("iterations", "iterations", "--vector-bound", "--vector-bound=" + std::to_string(2 * n));
-    return withValue("iterations", "iterations", "--unwind", "--unwind=" + std::to_string(2 * n));
+      return withValue("iterations", "steps", "--vector-bound", "--vector-bound=" + std::to_string(2 * n));
+    return withValue("iterations", "steps", "--unwind", "--unwind=" + std::to_string(2 * n));
   }
   if (r.contains(" may grow beyond ")) {
     l.phase = "proof";
@@ -299,7 +299,8 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
 std::string limitText(const Limit& l) {
   std::string out = l.phase + " (" + l.tool + "): ";
   if (l.value == 0) out += l.kind;
-  else if (l.kind == l.unit) out += std::to_string(l.value) + " " + l.unit;
+  else if (l.kind == l.unit || (l.kind == "iterations" && l.unit == "steps"))
+    out += std::to_string(l.value) + " " + l.unit;
   else out += l.kind + " " + std::to_string(l.value) + " " + l.unit;
   if (l.kind == "tool error") out += ", not a limit of the model";
   if (!l.rerun.empty()) out += "; rerun with " + l.rerun;

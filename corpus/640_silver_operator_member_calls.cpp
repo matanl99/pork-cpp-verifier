@@ -46,7 +46,7 @@ int pick(const Flag& f, const Flag& g) {
 
 // a conversion function as the bound of a loop; the bound is not known
 // rules: SLV-16
-// expect: stone: not silver: loop may need more than 64 iterations
+// expect: stone: not silver: loop proof reached the unrolling limit of 64 steps
 std::size_t count_to(const Count& c) {
     std::size_t s = 0;
     for (std::size_t i = 0; i < c; ++i) s += 1;

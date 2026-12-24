@@ -6,7 +6,7 @@
   elements … may write, is passed whole; pass the container of the loop's condition by value,
   or a part of it`
 
-Often together with `loop may need more than 64 iterations (raise --unwind)` on the function.
+Often together with `loop proof reached the unrolling limit of 64 steps (raise --unwind)` on the function.
 
 **Why:** a loop in the form of SLV-125 is proved by induction over the step's contract: a round
 starts from any position, with what earlier rounds wrote given new values. For a std::span<T>

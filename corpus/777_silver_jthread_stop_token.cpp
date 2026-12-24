@@ -26,7 +26,7 @@ void steps(std::stop_token token, int& last) {
 }
 
 // rules: SLV-158, SLV-159
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 void until_stopped(std::stop_token token, int& state) {
   while (!token.stop_requested()) state = 3;
 }
@@ -74,7 +74,7 @@ int some_steps() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 int stopped() {
   int state = 0;
   std::jthread worker(until_stopped, std::ref(state));

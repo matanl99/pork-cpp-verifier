@@ -73,13 +73,13 @@ TEST(TextReport, UncheckedUnderTheVerdict) {
             "a.cpp:3:5: ns::f: stone: not silver (no answer): prover failed: cbmc timed out after 10 s [HLP-TIMEOUT-1]\n"
             "  unchecked: index (line 5), overflow (lines 7, 9)\n"
             "  limit: proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough\n");
-  v.reason = "loop may need more than 64 iterations (raise --unwind) at x.cpp:7";
+  v.reason = "loop proof reached the unrolling limit of 64 steps (raise --unwind) at x.cpp:7";
   v.unchecked = {"overflow (line 7)"};
   EXPECT_EQ(functionLine(v).out,
-            "a.cpp:3:5: ns::f: stone: not silver (model limit): loop may need more than 64 iterations (raise "
+            "a.cpp:3:5: ns::f: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps (raise "
             "--unwind) at x.cpp:7\n"
             "  unchecked beyond the model: overflow (line 7)\n"
-            "  limit: proof (cbmc): 64 iterations; rerun with --silver-function=ns::f --unwind=128\n");
+            "  limit: proof (cbmc): 64 steps; rerun with --silver-function=ns::f --unwind=128\n");
 }
 
 TEST(TextReport, Trusted) {
@@ -241,7 +241,7 @@ TEST(TextReport, NotSilverKindFromTheReason) {
                           "inputs (raise --vector-bound), or contradict each other"),
             "model limit");
   EXPECT_EQ(notSilverKind("std::vector may grow beyond 24 elements (raise --vector-growth) at a.cpp:21"), "model limit");
-  EXPECT_EQ(notSilverKind("loop may need more than 64 iterations (raise --unwind) at a.cpp:5"), "model limit");
+  EXPECT_EQ(notSilverKind("loop proof reached the unrolling limit of 64 steps (raise --unwind) at a.cpp:5"), "model limit");
   EXPECT_EQ(notSilverKind("line 7 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "
                           "--unwind) or is dead code"),
             "model limit");
@@ -901,8 +901,8 @@ TEST(TextReport, ToolErrorIsNoTimeout) {
 TEST(TextReport, LimitOfTheModel) {
   EXPECT_EQ(limitLine("pork model limit: PORK_EQUIVALENT: reference sum_ptr is not Stone: unsupported expression"),
             "selection (pork): not run");
-  EXPECT_EQ(limitLine("loop may need more than 64 iterations (raise --unwind or --max-array-unwind) at x.cpp:5"),
-            "proof (cbmc): 64 iterations; raise --max-array-unwind");
+  EXPECT_EQ(limitLine("loop proof reached the unrolling limit of 64 steps (raise --unwind or --max-array-unwind) at x.cpp:5"),
+            "proof (cbmc): 64 steps; raise --max-array-unwind");
   EXPECT_EQ(limitLine("std::string may grow beyond 24 characters (raise --vector-growth) at x.cpp:3"),
             "proof (cbmc): 24 characters; rerun with --silver-function=ns::f --vector-growth=48");
   EXPECT_EQ(limitLine("line 5 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "

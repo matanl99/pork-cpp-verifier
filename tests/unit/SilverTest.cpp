@@ -1002,7 +1002,7 @@ TEST(Silver, ModelBErrorTakesSilverBack) {
 }
 
 TEST(Silver, ModelBFindingOfTheModelLeavesTheVerdict) {
-  for (const std::string& d : {std::string(pork::kLoopBoundFailure) + "64 iterations (raise --unwind)",
+  for (const std::string& d : {std::string(pork::kLoopBoundFailure) + "64 steps (raise --unwind)",
                                std::string("pork: an operation of model A in model B")}) {
     auto r = runModelB(std::vector<ProofFailure>{{d, "x.cpp", 4, ""}});
     const Verdict& v = r.verdicts.at("usr:a");
@@ -1022,7 +1022,7 @@ class BoundedCalleeProver : public pork::IProver {
   std::string configuration() const override { return "bounded callee"; }
   pork::ProofResult prove(const std::string& p) override {
     if (p.starts_with("#define PORK_VECTOR_B\n") && p.find("<entry b>") != std::string::npos)
-      return std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 iterations (raise --unwind)", "x.cpp", 3, ""}};
+      return std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 steps (raise --unwind)", "x.cpp", 3, ""}};
     return std::vector<ProofFailure>{};
   }
 };
@@ -1352,4 +1352,28 @@ TEST(Silver, UncheckedItemsNameTheCalleesPrecondition) {
   EXPECT_EQ(pork::uncheckedItems(checks, "c_f", "f"),
             (std::vector<std::string>{"precondition of 'std::span::operator[]' (line 4)", "conversion (line 6)",
                                       "exception (line 8)", "assertion (line 9)"}));
+}
+
+// SLV-81: either prover can report its default before the local counter.
+TEST(Silver, LocalLoopCounterWinsInEitherOrder) {
+  for (bool reverse : {false, true}) {
+    Fixture r;
+    std::vector<ProofFailure> limits{{pork::loopBoundFailure(4), "/src/x.cpp", 9, "", "", true},
+                                     {pork::loopBoundFailure(7), "/src/x.cpp", 9, ""}};
+    if (reverse) std::reverse(limits.begin(), limits.end());
+    r.prover.answer = limits;
+    run(r, {fn("a")});
+    const auto& v = r.verdicts.at("usr:a");
+    EXPECT_EQ(v.reason, pork::loopBoundFailure(7) + " at x.cpp:9");
+    EXPECT_EQ(v.findings, (std::vector<std::string>{"x.cpp:9: " + pork::loopBoundFailure(7)}));
+
+    Fixture mixed;
+    limits.push_back({"division by zero", "/src/x.cpp", 9, ""});
+    limits.push_back({pork::loopBoundFailure(4), "/src/x.cpp", 10, "", "", true});
+    mixed.prover.answer = limits;
+    run(mixed, {fn("a")});
+    EXPECT_EQ(mixed.verdicts.at("usr:a").findings,
+              (std::vector<std::string>{"x.cpp:9: " + pork::loopBoundFailure(7), "x.cpp:9: division by zero",
+                                        "x.cpp:10: " + pork::loopBoundFailure(4)}));
+  }
 }

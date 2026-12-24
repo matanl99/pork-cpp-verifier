@@ -7,7 +7,7 @@
 // runs up to the same size. The usual shape: filling out[k] for every k.
 //
 // With --unwind=3, a loop that is unrolled over a vector is the finding
-// `loop may need more than 3 iterations`; a loop proved by induction needs
+// `loop proof reached the unrolling limit of 3 steps`; a loop proved by induction needs
 // no rounds.
 
 // std-trust: builtin
@@ -92,7 +92,7 @@ bool mark_at(std::size_t k, std::vector<std::uint8_t>& flags) {
 }
 
 // rules: SLV-125
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: stone: not silver: loop proof reached the unrolling limit of 3 steps
 bool mark_all(std::vector<std::uint8_t>& flags) {
     for (std::size_t k = 0; k < flags.size(); ++k) {
         // expect-note: 'fill::mark_at' gets 'flags', the container of the loop's condition, by reference, and its contract does not keep the size; add 'PORK_UNCHANGED(flags.size());'

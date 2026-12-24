@@ -5,7 +5,7 @@
 // is declared with a constant right before it and the body is the round
 // followed by the step of k. k lives on after a while loop with the value
 // it ends with. With --unwind=3 a loop over up to 16 elements that is
-// unrolled stops at `loop may need more than 3 iterations`.
+// unrolled stops at `loop proof reached the unrolling limit of 3 steps`.
 
 // std-trust: builtin
 #include <cassert>
@@ -61,7 +61,7 @@ std::size_t stir_count(const std::vector<std::uint8_t>& cells) {
 // A statement stands between the declaration of probe and the loop: not the
 // counted form, the loop is unrolled.
 // rules: SLV-125
-// expect: stone: not silver: loop may need more than 3 iterations
+// expect: stone: not silver: loop proof reached the unrolling limit of 3 steps
 std::uint32_t stir_shifted(const std::vector<std::uint8_t>& cells) {
     std::uint32_t churn = 0x811C9DC5u;
     std::size_t probe = 0;

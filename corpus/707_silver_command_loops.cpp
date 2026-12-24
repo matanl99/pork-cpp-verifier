@@ -134,7 +134,7 @@ int advance(int n) { return n < 1000 ? n + 1 : n; }
 // No step: the state goes only to a function without a contract, and the
 // loop is unrolled.
 // rules: SLV-156
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 int count_without_contract(std::istream& in) {
   int n = 0;
   char c = ' ';
@@ -155,7 +155,7 @@ int add_at_most(int n, int limit) {
 
 // A precondition that reads a variable of the round: the loop is unrolled.
 // rules: SLV-156
-// expect: stone: not silver: loop may need more than
+// expect: stone: not silver: loop proof reached the unrolling limit of
 int count_to_read_limit(std::istream& in) {
   int n = 0;
   char c = ' ';

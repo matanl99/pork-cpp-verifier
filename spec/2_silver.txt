@@ -1252,7 +1252,7 @@ with its own iteration counter, reset each time the loop is entered and
 checked first in the body, so that continue does not skip it. The body may
 run as many times as cbmc allows with --unwinding-assertions and --unwind=K:
 K - 1 times for while, for and range-for, K times for do. Exceeding it is the
-finding "loop may need more than K iterations (raise --unwind)" at the line
+finding "loop proof reached the unrolling limit of K steps (raise --unwind)" at the line
 of the loop (of the condition for do), the same verdict as the provers'
 unwinding assertions, which remain. The bound is thereby a check in the
 program, visible to a prover that does not show termination (SLV-16).
@@ -1273,12 +1273,21 @@ conjuncts only read i, K (the smallest such count) is an upper bound: the
 loop may stop earlier, never later. The counter's limit is K as above, and
 the derived count reads `loop at line L: at most K iterations`. A constant
 in a || chain bounds nothing.
-Exceeding the counter is the finding "loop may need more than K iterations
+For a zero-based incrementing for loop with < or <=, a leading PORK_PRE
+may supply an upper bound on the end parameter or field, or a lower bound
+when its signed negation is the end. Use only a comparison with an integer
+constant, alone or in a conjunction. The same upper bound applies as a
+candidate to while (n > 0) with an optional further conjunct and a single
+decrement of n. A candidate may raise the budget up to --max-array-unwind.
+It is never an assumption at the loop. The original condition, counter
+assertion and prover unwinding checks stay in place even if the limit
+changes between function entry and the loop.
+Exceeding that counter gives "loop proof reached the unrolling limit of K+1 steps
 (raise --unwind)". The count is derived from the code and checked by the
 counter, so it is no assumption: the verdict does not list it, and
 --verdicts-out lists it under `derived` as `loop at line L: K iterations`. K may be at most --max-array-unwind
-(default 1024); a larger K keeps --unwind, with the finding "loop may need
-more than --unwind iterations (raise --unwind or --max-array-unwind)". The
+(default 1024); a larger K keeps --unwind, with the finding "loop proof reached the unrolling limit of
+--unwind steps (raise --unwind or --max-array-unwind)". The
 counter stays: if K is counted wrong and the loop runs longer, that is the
 finding, never a proof.
 A loop over a container or a span ends within the model's sizes, at most
@@ -1365,8 +1374,8 @@ a loop of constant K iterations (SLV-81), the largest such K in the program
 comparisons, fills of sequences) run at most N + G times and are unrolled in
 full. Loops from the source keep their own counters (SLV-81), so their limit
 and the finding's text stay --unwind. A recursion has no counter: a chain of
-calls deeper than the prover's rounds is the finding `loop may need more
-than --unwind iterations`, so recursion may go up to max(--unwind, N + G)
+calls deeper than the prover's rounds is the finding `loop proof reached the
+unrolling limit of --unwind steps`, so recursion may go up to max(--unwind, N + G)
 calls deep before that finding (SLV-16).
 
 SLV-87  Frama-C/Eva as a first pass (--silver-eva)
@@ -1948,8 +1957,8 @@ shall have the limit N + G + 1 rounds instead of --unwind - 1 when that is
 smaller, followed by an assumption, so that the prover stops there instead
 of unwinding to --unwind. Such a loop sees at most N + G elements in the
 model. The check stays: a loop that needs more rounds (one that walks the
-container twice) is the finding `loop may need more than N + G + 1
-iterations (a loop over a container; raise --vector-growth)`, never a
+container twice) is the finding `loop proof reached the unrolling limit of N + G + 1
+steps (a loop over a container; raise --vector-growth)`, never a
 proof. With the second proof (SLV-119) the limit follows its bound.
 The init-statement of a range-for ([stmt.ranged]/1) shall be translated once,
 in a block around the loop, as for a for statement; this holds for every

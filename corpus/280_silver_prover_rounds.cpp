@@ -38,7 +38,7 @@ int four() {
 
 // Fyra varv som inte står i koden: räknaren slår till vid --unwind som förut.
 // rules: SLV-86, SLV-81
-// expect: stone: not silver: loop may need more than 4 iterations (raise --unwind)
+// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind)
 int four_open() {
   int s = 0;
   int i = 0;

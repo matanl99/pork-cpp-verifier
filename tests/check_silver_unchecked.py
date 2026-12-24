@@ -19,7 +19,7 @@ def main():
     pork, data = sys.argv[1], Path(sys.argv[2])
     include = Path(__file__).resolve().parent.parent / "include"
     proc = subprocess.run([pork, "--silver", "--no-silver-cache", "--summary=no", "--silver-timeout=1",
-                           "--silver-hunt=0", "--vector-bound=128", str(data / "unchecked.cpp"), "--",
+                           "--silver-hunt=0", "--max-array-unwind=64", "--vector-bound=128", str(data / "unchecked.cpp"), "--",
                            "-std=c++23", f"-I{include}"], capture_output=True, text=True)
     lines = proc.stdout.splitlines()
     got = {}

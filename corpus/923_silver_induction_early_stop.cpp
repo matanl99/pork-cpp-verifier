@@ -59,7 +59,7 @@ int too_far(std::size_t stop) {
 
 // A conjunct that is not `k < F` leaves the loop unrolled.
 // rules: SLV-125
-// expect: stone: not silver (model limit): loop may need more than 64 iterations
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 int flag(bool go) {
   int n = 0;
   for (std::size_t i = 0; i < 10000 && go; ++i) n = next(n, i);
@@ -76,7 +76,7 @@ std::size_t shrink(std::size_t stop, std::size_t i) {
 
 // F that the round writes leaves the loop unrolled.
 // rules: SLV-125
-// expect: stone: not silver (model limit): loop may need more than 64 iterations
+// expect: stone: not silver (model limit): loop proof reached the unrolling limit of 64 steps
 std::size_t moving(std::size_t stop) {
   for (std::size_t i = 0; i < 10000 && i < stop; ++i) stop = shrink(stop, i);
   return stop;
