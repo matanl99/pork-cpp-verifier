@@ -103,6 +103,7 @@ configure_file(adapters/clang/KnownAttributes.cpp.in ${CMAKE_CURRENT_BINARY_DIR}
 add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
+  adapters/clang/PorkHeader.cpp
   adapters/clang/ContractFiles.cpp
   adapters/clang/Attributes.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp
@@ -171,7 +172,7 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/contracts/pork_string.h PORK_STRING_H)
 configure_file(adapters/clang/PorkStringText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/PorkStringText.inc @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS contracts/pork_string.h)
 # STN-128: pork's annotation headers as this pork was built with them. Only a
-# file with exactly this text is pork's (ClangFactsSource.cpp, annotationHeader).
+# file with exactly this text is pork's (PorkHeader.cpp, annotationHeader).
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/include/pork/annotations.hpp PORK_ANNOTATIONS_HPP)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/include/pork/annotations.h PORK_ANNOTATIONS_H)
 configure_file(adapters/clang/PorkAnnotationsText.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/PorkAnnotationsText.inc @ONLY)

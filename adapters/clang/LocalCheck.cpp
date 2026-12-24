@@ -1,6 +1,7 @@
 #include "LibraryOrigin.hpp"
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
+#include "PorkHeader.hpp"
 #include "LockedStatic.hpp"
 #include "LockRegions.hpp"
 #include "LiveAfter.hpp"
@@ -116,10 +117,13 @@ std::string displayName(const FunctionDecl& fd) {
 }
 
 bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
+  // STN-256: a contract function's annotation counts only in pork's header.
+  bool marker = contractMarker(annotation);
+  const SourceManager& sm = fd.getASTContext().getSourceManager();
   auto annotated = [&](const FunctionDecl& d) {
     for (const FunctionDecl* r : d.redecls())
       for (const auto* a : r->specific_attrs<AnnotateAttr>())
-        if (std::string_view(a->getAnnotation()) == annotation) return true;
+        if (std::string_view(a->getAnnotation()) == annotation && (!marker || spelledByPork(*a, sm))) return true;
     return false;
   };
   if (annotated(fd)) return true;

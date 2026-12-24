@@ -1850,6 +1850,17 @@ to the same type. It may add const but cannot remove it. In STN-73
 the result denotes the receiver, including in an address comparison
 with this. A value parameter cannot express this identity.
 
+STN-256  Contract functions are pork's  [rejects]
+The contract functions (pork::pre, proved_for, proof_value, post,
+unchanged, old, depends, depends_result, loop_invariant, and the C header's
+pork_detail_pre and pork_detail_loop_invariant) are known by their
+annotation. The annotation shall count only where it is spelled in pork's
+own annotation header, known by its text (STN-128). A project function
+with the same annotation is an ordinary function: a call to it is checked
+as any call, its body included. The annotations meant for the project's
+own declarations (pork::trusted, stone, equivalent, invariant, queue,
+interface_contract) are unaffected.
+
 STN-44  Type invariants
 `PORK_INVARIANT(c)` in a struct shall be a const method that is Stone.
 
@@ -2810,8 +2821,9 @@ expressions of default arguments and default member initialisers (also in
 aggregates), which the CFG keeps as leaves and the check follows, temporary
 destructors included. A call with no known callee (through a function or
 member pointer) is rejected. Not followed: consteval functions, pork's
-contract functions (recognised by their annotation pork::pre/pork::post, not
-by namespace: other code in namespace pork is followed) and lambda bodies
+contract functions (recognised by their annotation pork::pre/pork::post in
+pork's own header (STN-256), not by namespace: other code in namespace pork
+is followed) and lambda bodies
 (checked where they are written, STN-40).
 
 STN-83  throw as leaving the function

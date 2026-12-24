@@ -120,7 +120,9 @@ Include `<pork/annotations.hpp>` (C: `<pork/annotations.h>`, [below](#in-c)). In
 compiles to nothing: conditions are type-checked but never run. When Pork
 analyses the code it defines `PORK_ANALYSIS`, and the annotations become
 calls Pork recognises. Contracts stand first in the function body, before
-any other statement.
+any other statement. Pork recognises only the contract functions that its
+own header declares: a project function annotated `"pork::pre"` or with
+another contract annotation is an ordinary function (STN-256).
 
 Put `PORK_STONE`, `PORK_TRUSTED`, `PORK_INTERFACE_CONTRACT` and
 `PORK_EQUIVALENT` on the first declaration or on the definition. For

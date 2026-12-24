@@ -1,4 +1,5 @@
 #include "DiamondBuffer.hpp"
+#include "PorkHeader.hpp"
 #include "Alignment.hpp"
 #include "ReservedNames.hpp"
 #include "FloatingMode.hpp"
@@ -69,25 +70,6 @@ namespace pork {
 bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::string&);
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
-
-#include "PorkAnnotationsText.inc"
-
-// A file named as one of pork's annotation headers (pork/annotations.hpp,
-// pork/annotations.h).
-bool annotationHeaderName(llvm::StringRef path) {
-  return path.ends_with("pork/annotations.hpp") || path.ends_with("pork/annotations.h");
-}
-
-// Pork's annotation headers: C++ (annotations.hpp) and C (annotations.h), as
-// this pork was built with them. Their compiler conditions are pork's, not
-// the project's (STN-128). A file of the same name with other text (the
-// project's own, an older copy) is project code: its conditions on
-// PORK_ANALYSIS could hide code from the analysis.
-bool annotationHeader(llvm::StringRef path, llvm::StringRef text) {
-  if (path.ends_with("pork/annotations.hpp")) return std::string_view(text) == kPorkAnnotationsHpp;
-  if (path.ends_with("pork/annotations.h")) return std::string_view(text) == kPorkAnnotationsH;
-  return false;
-}
 
 // STN-62: rounds of loan summaries over units (collect()): a chain of calls
 // through this many units gets the summaries of all of them.
