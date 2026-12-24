@@ -849,7 +849,9 @@ call of an own function returning a pointer (STN-11, unless STN-140) and a free
 std function returning a pointer (`std::get_if`, `std::strchr`) may be null;
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
 conversion], [ptr.launder]); a static member function (`std::char_traits::
-find`) is a free function. `data()` may be null, except on a std::string
+find`) is a free function, and so is a call of the function objects
+std::ranges::next and std::ranges::prev, a step like std::next and
+std::prev ([range.iter.op.next]). `data()` may be null, except on a std::string
 and on a std::array<T, N> with N > 0, whose elements are in the object,
 initialized or not ([vector.data], [string.view.cons], [span.cons],
 [string.accessors], [array.overview]), and on a local container declared

@@ -1304,6 +1304,14 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // STN-89). A static member function is a free function
     // (char_traits::find gives null when the character is missing).
     if (emptyArrayPosition(call)) return Null::maybe;
+    // std::ranges::next/prev are function objects, so their call is an
+    // operator() on an object, not a method of the iterator's object: the
+    // same step as std::next/prev, which the free-function rules below
+    // answer (an element of an array is non-null, anything else maybe null).
+    if (isa<CXXOperatorCallExpr>(call) && library::iteratorStep(call)) {
+      if (auto p = array_positions::position(call, fd_.getASTContext())) return p->readable() ? Null::no : Null::maybe;
+      return Null::maybe;
+    }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() is null for an empty vector, view or span ([vector.data],
       // [string.view.cons], [span.cons]); a string always has its NUL
