@@ -30,7 +30,8 @@ void *memset(void *d, int c, size_t n)
   __CPROVER_ensures(__CPROVER_return_value == d)
   __CPROVER_ensures(pork_j < n ==> ((unsigned char *)d)[pork_j] == (unsigned char)c);
 
-#define PORK_RT_PROOF 1
+/* The chain (app/contract_proof.py) defines PORK_RT_PROOF, so that the
+ * loop contracts of the source are seen. */
 #include "shield_runtime.c"
 
 /* The buffers: separate objects, or one object (memmove only: memcpy

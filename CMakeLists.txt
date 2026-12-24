@@ -369,6 +369,8 @@ add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURC
 # Proves the runtime with cbmc (twice: build and replay).
 add_test(NAME shield_runtime COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_runtime.py)
 set_tests_properties(shield_runtime PROPERTIES LABELS silver)
+add_test(NAME contract_proof COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contract_proof.py)
+set_tests_properties(contract_proof PROPERTIES LABELS silver)
 # The showcase files give the verdicts their comments describe.
 add_test(NAME showcase COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_showcase.py $<TARGET_FILE:pork>)
 add_test(NAME showcase_silver

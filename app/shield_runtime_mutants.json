@@ -1,0 +1,17 @@
+{
+  "memcpy": [
+    {"from": "o[k] = i[k];", "to": "o[k] = (unsigned char)(i[k] ^ 1);", "breaks": "a wrong byte"},
+    {"from": "k < n; ++k", "to": "k + 1 < n; ++k", "breaks": "the last byte is not copied"},
+    {"from": "return d;", "to": "return (void *)i;", "breaks": "the value returned"}
+  ],
+  "memmove": [
+    {"from": "if ((uintptr_t)o < (uintptr_t)i) {", "to": "if (1) {", "breaks": "copies forwards also when d is after s in one object"},
+    {"from": "o[k - 1] = i[k - 1];", "to": "o[k - 1] = i[k - 1]; o[0] = 0;", "breaks": "a byte written twice"},
+    {"from": "return d;", "to": "return (void *)i;", "breaks": "the value returned"}
+  ],
+  "memset": [
+    {"from": "o[k] = (unsigned char)c;", "to": "o[k] = (unsigned char)(c + 1);", "breaks": "a wrong byte"},
+    {"from": "k < n; ++k", "to": "k + 1 < n; ++k", "breaks": "the last byte is not set"},
+    {"from": "return d;", "to": "return o + 1;", "breaks": "the value returned"}
+  ]
+}

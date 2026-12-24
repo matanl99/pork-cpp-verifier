@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves out the script's directory
+import contract_proof  # noqa: E402
+
 
 def require(condition, reason):
     if not condition:
@@ -73,23 +76,28 @@ APP = Path(__file__).resolve().parent
 
 
 def runtime_unit(work, flags):
-    """Build app/shield_runtime.c freestanding and prove it for every length."""
+    """Build app/shield_runtime.c freestanding and prove it for every length.
+
+    The proofs follow contract_proof: each must hold, and each mutant in
+    shield_runtime_mutants.json, a broken body, must fail it."""
     source = APP / "shield_runtime.c"
     proof = APP / "shield_runtime_proof.c"
+    mutants = APP / "shield_runtime_mutants.json"
     rflags = [f for f in flags if not f.startswith("-std=")] + ["-std=c11", "-ffreestanding"]
     command = ["clang", *rflags, "-c", str(source), "-o", "runtime.o"]
     run(work, *command)
     require(symbols(work, "runtime.o") == sorted(RUNTIME), "unexpected pork runtime functions")
     prover = run(work, "cbmc", "--version").decode().split()[0]
-    for name in ("memcpy", "memmove", "memset"):
-        run(work, "goto-cc", "-I" + str(APP), "-DPORK_PROOF=pork_proof_" + name, str(proof), "-o", name + ".goto")
-        run(work, "goto-instrument", "--dfcc", "main", "--enforce-contract", name, "--apply-loop-contracts",
-            name + ".goto", name + ".proof.goto", timeout=600)
-        out = run(work, "cbmc", name + ".proof.goto", "--pointer-check", "--bounds-check", "--unsigned-overflow-check",
-                  "--signed-overflow-check", "--pointer-overflow-check", timeout=600).decode()
-        require("VERIFICATION SUCCESSFUL" in out, f"pork runtime proof of {name} failed")
+    broken = json.loads(mutants.read_text())
+    proved = ("memcpy", "memmove", "memset")
+    require(sorted(broken) == sorted(proved), "mutants for other functions than the proved ones")
+    for name in proved:
+        try:
+            contract_proof.prove(work / "proofs", proof, source, name, broken[name])
+        except contract_proof.ProofError as error:
+            raise ValueError(f"pork runtime proof of {name}: {error}")
     hashes = [digest(run(work, "clang", *rflags, "-E", str(source)))]
-    return command, prover, hashes, digest(source.read_bytes()), digest(proof.read_bytes())
+    return command, prover, hashes, digest(source.read_bytes()), digest(proof.read_bytes() + mutants.read_bytes())
 
 
 def check_runtime_calls(work):

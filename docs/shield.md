@@ -69,6 +69,20 @@ analysed as product code (it defines reserved names and takes `void*`,
 STN-248): it is listed with its proofs and counts as Silver, so it limits a
 Gold product. The analysis trusts exactly these names.
 
+The proofs follow `app/contract_proof.py`, a template for an unbounded
+proof of a C function with cbmc loop contracts. The proof file
+(`app/shield_runtime_proof.c`) gives each function its contract, a harness
+`pork_proof_f` that calls it, and a `main`; it includes the source, whose
+loop contracts stand under `#ifdef PORK_RT_PROOF` (the template defines
+it). "For every index" is written with an arbitrary index `pork_j`, not a
+quantifier. The template refuses a harness that does not call the
+function, a loop without a contract and a quantifier, all of which make a
+proof empty or endless. It then breaks each body in the ways
+`app/shield_runtime_mutants.json` lists (a wrong byte, one byte short, the
+wrong value returned, a copy in the wrong direction) and requires every
+broken body to fail its proof. A further runtime function (`strlen`,
+`memcmp`) is its body, its contract and harness, and its mutants.
+
 Run `python3 -I app/shield_build.py out --build plan.json` from the source
 tree with a fresh output directory. The executable is `out/product`.
 Run `python3 -I app/shield_build.py out` to reproduce the build in scratch
