@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- Silver translates `std::optional::emplace(v)` with a value of the
+  optional's type, and assignment, `reset` and `emplace` on an optional
+  inside an element of a `std::array` (`a[i].field = v`). Before, such a
+  function was `not silver: cannot translate to C: std::optional::operator=
+  is not supported`.
+
 - A pointer or reference to a moved local may be used again once the local
   is assigned as a whole (`const auto* p = &v; auto x = std::move(v);
   v = "new"; return *p;`). The assignment has to come before every later

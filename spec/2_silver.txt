@@ -276,6 +276,14 @@ std::optional<T> shall be `{has, v}`, its operations modelled exactly.
 `(*o).m(args)`: the check of SLV-14 at the call, then the member or the
 call on the value itself, also when T is a modelled std type (a view, a
 std::string, a std::vector, a std::span) and the call writes to it.
+`operator=`, `reset` and `emplace` are also modelled on an optional inside
+an element of a std::array (`a[i].f`, `a.at(i).f`). `o.emplace(v)` with v
+of type T shall be the assignment of v and give the new value. These
+three shall evaluate the object once, before the write: its index may
+read what the write changes (`a[a[0].has_value() ? 1 : 0].emplace(7)`
+writes a[0]). With other arguments emplace is
+not translated (`std::optional::emplace with an argument of another type
+(not translated yet)`).
 
 SLV-24  std::vector model
 std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =

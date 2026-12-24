@@ -440,7 +440,7 @@ bool thisPointerField(const Expr* e) {
 }
 // v[i] / *o / o-> på en väg): ett lvalue utan sidoeffekter, som kan
 // utvärderas två gånger. (Stone har redan underkänt sidoeffekter i index.)
-bool isPath(const Expr* e) {
+bool isPath(const Expr* e, bool arrayElements) {
   e = strip(e);
   if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c != nullptr && c->getCastKind() == CK_LValueToRValue)
     e = strip(c->getSubExpr());
@@ -448,7 +448,7 @@ bool isPath(const Expr* e) {
   if (const auto* u = dyn_cast<UnaryOperator>(e))
     return u->getOpcode() == UO_Deref && (isa<CXXThisExpr>(strip(u->getSubExpr())) || thisPointerField(u->getSubExpr()));
   if (const auto* m = dyn_cast<MemberExpr>(e)) {
-    if (!m->isArrow()) return isPath(withoutBaseCasts(m->getBase()));
+    if (!m->isArrow()) return isPath(withoutBaseCasts(m->getBase()), arrayElements);
     const Expr* base = strip(m->getBase());
     if (isa<CXXThisExpr>(base)) return true;
     if (thisPointerField(base)) return true;  // this->f->m, f ägande (SLV-75)
@@ -456,14 +456,18 @@ bool isPath(const Expr* e) {
                                                           isa<DeclRefExpr>(strip(c->getSubExpr())))
       return true;  // x->f, get_if-pekare
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(base);
-    return oc != nullptr && oc->getOperator() == OO_Arrow && isPath(oc->getArg(0));
+    return oc != nullptr && oc->getOperator() == OO_Arrow && isPath(oc->getArg(0), arrayElements);
   }
   if (const auto* c = dyn_cast<CallExpr>(e)) {  // element via accessor
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
     const auto* ps = md != nullptr ? dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()) : nullptr;
     bool unique = ps != nullptr && ps->getSpecializedTemplate()->getQualifiedNameAsString() == "std::unique_ptr";
+    // an element of a std::array, as of a std::vector: only where the
+    // caller evaluates the path once (arrayElements)
+    bool array = arrayElements && ps != nullptr &&
+                 ps->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
     if (md == nullptr || !objectMember(md) ||
-        !(optionalSpec(md->getParent()) || sequenceSpec(md->getParent()) || unique))
+        !(optionalSpec(md->getParent()) || sequenceSpec(md->getParent()) || unique || array))
       return false;
     std::string member = memberName(*md);
     if (unique) {  // *p, p-> (SLV-57)
@@ -475,7 +479,7 @@ bool isPath(const Expr* e) {
     }
     const Expr* object = isa<CXXMemberCallExpr>(c) ? llvm::cast<CXXMemberCallExpr>(c)->getImplicitObjectArgument()
                                                      : c->getArg(0);
-    return isPath(object);
+    return isPath(object, arrayElements);
   }
   return false;
 }

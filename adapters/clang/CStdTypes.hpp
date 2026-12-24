@@ -77,6 +77,9 @@ bool isOrdering(QualType t);
 bool isLiteralZero(QualType t);
 bool isNullopt(QualType t);
 bool thisPointerField(const Expr* e);
-bool isPath(const Expr* e);
+// arrayElements: also an element of a std::array reached through
+// operator[], at, front or back. Only for a caller that evaluates the path
+// once: a path may be read again after a write that changes its index.
+bool isPath(const Expr* e, bool arrayElements = false);
 
 }  // namespace pork::ctranslate

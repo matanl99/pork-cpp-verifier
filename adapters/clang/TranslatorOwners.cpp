@@ -2005,11 +2005,13 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
     TRY(d, optionalPayload(c.getArg(first), optionalValue(spec)));
     return helper + "__value_or(" + o + ", " + d + ")";
   }
-  if (member == "reset" && isPath(object)) {
+  // The three writes below evaluate the object once, so an element of a
+  // std::array may hold it too (`a[i].f = v`).
+  if (member == "reset" && isPath(object, true)) {
     TRY(o, objectValue());
     return "(" + o + " = (" + name + "){0})";
   }
-  if (member == "operator=" && c.getNumArgs() == first + 1 && isPath(object)) {
+  if (member == "operator=" && c.getNumArgs() == first + 1 && isPath(object, true)) {
     TRY(o, objectValue());
     if (isNullopt(c.getArg(first)->getType())) return "(" + o + " = (" + name + "){0})";
     if (optionalSpec(c.getArg(first)->getType())) {  // optional = optional
@@ -2023,6 +2025,20 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
     }
     TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
     return "(" + o + " = (" + name + "){1, " + v + "})";
+  }
+  // emplace(v) with a value of the type: the new value, as o = v. The
+  // result is the value, an lvalue ([optional.assign]).
+  if (member == "emplace" && c.getNumArgs() == first + 1 && isPath(object, true)) {
+    QualType vt = optionalValue(spec).getCanonicalType().getUnqualifiedType();
+    QualType at = c.getArg(first)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+    if (at != vt) return fail("std::optional::emplace with an argument of another type (not translated yet)");
+    TRY(o, objectValue());
+    TRY(v, optionalPayload(c.getArg(first), optionalValue(spec)));
+    // The object once, before the write: its index may read what the
+    // write changes (`a[a[0].has_value() ? 1 : 0].emplace(7)`).
+    std::string t = "pork_em" + std::to_string(++loops_);
+    return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = (" + name + "){1, " + v + "}; &" + t +
+           "->v; }))";
   }
   return fail("std::optional::" + member + " is not supported");
 }
