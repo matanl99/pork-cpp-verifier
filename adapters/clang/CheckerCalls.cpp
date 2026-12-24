@@ -1,5 +1,6 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
 #include "OwnerConsumption.hpp"
+#include "MovedOwner.hpp"
 #include "OwnerAssignment.hpp"
 #include "TaskThread.hpp"
 #include "ThreadFlow.hpp"
@@ -1835,6 +1836,10 @@ static bool mixedOwner(QualType t, OwningFields& owners, std::string& problem) {
   return moves;
 }
 
+bool trackedMovedOwner(QualType t, OwningFields& owners, std::string& problem) {
+  return isUniquePtrType(t) || isValuelessOwnerType(t) || owners.ownerOnly(t) || mixedOwner(t, owners, problem);
+}
+
 static const Stmt* fullMoveExpression(const Expr* call, const ASTContext& context) {
   auto& ctx = const_cast<ASTContext&>(context);
   const Stmt* top = call;
@@ -1876,8 +1881,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // följer tomheten genom klassens flyttkonstruktor och flyttilldelning.
   // STN-196, STN-197: a std::indirect or std::polymorphic moved from is
   // valueless, followed the same way.
-  if (p && (isUniquePtrType(arg->getType()) || isValuelessOwnerType(arg->getType()) ||
-            types_.owning().ownerOnly(arg->getType()) || mixedOwner(arg->getType(), types_.owning(), metadataProblem))) {
+  if (p && trackedMovedOwner(arg->getType(), types_.owning(), metadataProblem)) {
     noteWrite(*p);
     markWrite(arg);  // v[0], v.front(): skrivningen är flytten, som i `v[0] = x`
     if (auto r = sameExpression(call, *p, true)) return r;

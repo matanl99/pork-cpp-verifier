@@ -429,6 +429,14 @@ Changes since 0.15.0.
   calls are now rejected. `insert_or_assign` of a map also stored its
   arguments without any check of what they borrow, a view of a local
   included; it is now followed as the other inserting calls (STN-92).
+- **A read through a saved pointer after a move was accepted.** After
+  `std::move` of a local or a value parameter, a pointer or reference
+  saved before the move could still be read through, also when it was
+  saved in a local object, taken to an enclosing object or bound by a
+  structured binding. The move is now rejected while such a loan of the
+  moved value is live; a loan of a sibling field stays valid (STN-57).
+  The exemption for an object that reads a vector through a reference
+  field applies only to that reference field (STN-158).
 
 ## 0.15.0
 

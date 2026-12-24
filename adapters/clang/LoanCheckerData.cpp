@@ -6,6 +6,7 @@
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
 #include "Move.hpp"
+#include "MovedOwner.hpp"
 #include "PureExchange.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
@@ -13,6 +14,28 @@
 using namespace clang;
 
 namespace pork::loancheck {
+
+// STN-158: moving a vector leaves the vector object itself readable
+// through a reference field. An unrelated reference in a holder says
+// nothing about its pointers. For an unslotted constructor loan require
+// a single possible field, with no inherited storage.
+static bool vectorReader(const VarDecl* holder, QualType moved, const std::vector<const FieldDecl*>& slot) {
+  const auto* rd = moved->getAsCXXRecordDecl();
+  if (!rd || !inStd(*rd) || !hasName(rd, "vector")) return false;
+  const auto* reader = holder->getType()->getAsCXXRecordDecl();
+  if (!reader || !reader->hasDefinition() || reader->isAggregate()) return false;
+  const FieldDecl* field = nullptr;
+  if (slot.empty()) {
+    if (reader->getNumBases() || reader->field_empty()) return false;
+    auto it = reader->field_begin();
+    field = *it++;
+    if (it != reader->field_end()) return false;
+  } else if (slot.size() == 1) {
+    field = slot.front();
+  }
+  return field && field->getType()->isLValueReferenceType() &&
+         holder->getASTContext().hasSameUnqualifiedType(field->getType()->getPointeeType(), moved);
+}
 
 static bool optionalOwner(QualType t) {
   const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
@@ -940,25 +963,44 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr, resultatets tillstånd.
     const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
     const Summary* own = ownSummary(fd);
-    // STN-57: a pointer into an optional, or to the optional itself,
-    // can still read the moved value. Its address need not be invalidated.
+    // STN-57: a saved pointer can read the moved value even when its
+    // address stays valid. For optional, also check loans of the payload.
     if (const Expr* arg = moveArg(c); checking_ && arg) {
       const auto* access = dyn_cast<CallExpr>(arg->IgnoreParenImpCasts());
       const auto* method = access ? dyn_cast_or_null<CXXMethodDecl>(access->getDirectCallee()) : nullptr;
-      if (optionalOwner(arg->getType()) ||
+      const bool optional = optionalOwner(arg->getType()) ||
           (method && method->getParent()->isInStdNamespace() && method->getParent()->getNameAsString() == "optional" &&
-           (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"))) {
+           (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"));
+      std::string problem;
+      const bool tracked = localcheck::trackedMovedOwner(arg->getType(), types_.owningFields(), problem);
+      if (optional || !tracked) {
         const auto live = liveAt(c, s);
         for (const PlaceRef& source : places(arg, s)) {
-          if (source.place.root.kind != Root::object) continue;
+          const Place& p = source.place;
+          if (p.root.kind != Root::object) continue;
           for (const auto& [v, ids] : s) {
             if (!live.contains(v)) continue;
-            for (int id : ids)
-              // STN-90 permits testing the owner itself after a move.
-              if ((isUniquePtr(arg->getType()) ? invalidates : overlap)(source.place, loans_[id].place) &&
-                  !deadSlot(v, id, c, s, live))
-                return failChange(c, "moves '" + text(source.place) + "' while " + name(v) + " borrows '" +
-                                         text(loans_[id].place) + "' and is used later", v);
+            // Keep the existing checks for self-loans and concurrent tasks.
+            if (!optional && (v == rootVar(p) || futureLocal(v))) continue;
+            const bool pointer = v->getType()->isPointerType();
+            for (int id : ids) {
+              const Place& loan = loans_[id].place;
+              // Ordinary invalidation already handles loans into storage.
+              if (!optional && invalidates(p, loan)) continue;
+              if (!optional && loan.root == p.root && loan.path == p.path && loan.extra == p.extra &&
+                  vectorReader(v, arg->getType(), loans_[id].slot)) continue;
+              // Direct arrow accesses and reference bindings may read
+              // a sibling field without observing the moved field.
+              if (!optional && (pointer || isa<DecompositionDecl>(v)) && loan.path.empty() && !loan.extra && !p.path.empty() && p.path.front() &&
+                  fieldVars_.contains(v) && !p.path.front()->getParent()->isUnion() &&
+                  v->getType()->getPointeeType()->getAsRecordDecl() == p.path.front()->getParent()) {
+                auto it = fieldLiveAfter_.find(c);
+                if (it != fieldLiveAfter_.end() && !it->second.contains({v, p.path.front()})) continue;
+              }
+              if ((tracked ? invalidates : overlap)(p, loan) && !deadSlot(v, id, c, s, live))
+                return failChange(c, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
+                                         text(loan) + "' and is used later", v);
+            }
           }
         }
       }

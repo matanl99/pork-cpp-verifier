@@ -432,6 +432,7 @@ std::string LoanChecker::text(const Place& p) const {
 // Lokaler (inte referenser) som bara nämns som `v.f` (fält direkt i v, inte
 // genom en bas eller `->`), aldrig fångas av en lambda och vars varje sådan
 // användning är ett element i CFG:n: för dem följs livenessen per (v, f).
+// Även lokala pekare som bara används för direkta p->f följs per fält.
 // Allt annat (en kopia av v, ett anrop med v, `&v`, en metod på v) gör v
 // olämplig: dess lån lever då som hela objektets.
 void LoanChecker::fieldLiveness(const CFG& cfg) {
@@ -439,14 +440,21 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
     Uses() { ShouldVisitImplicitCode = true; }
     const FunctionDecl* fd;
     std::map<const DeclRefExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> viaField;
-    std::map<const MemberExpr*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> members;
+    std::map<const Stmt*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> members;
     std::vector<const DeclRefExpr*> refs;
     std::set<const VarDecl*, SrcLess> captured;
     bool VisitMemberExpr(MemberExpr* m) override {
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
-      const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParens());
-      if (f == nullptr || d == nullptr || m->isArrow()) return true;
+      const Expr* base = m->getBase()->IgnoreParens();
+      if (m->isArrow()) {
+        const auto* load = dyn_cast<ImplicitCastExpr>(base);
+        if (!load || load->getCastKind() != CK_LValueToRValue) return true;
+        base = load->getSubExpr()->IgnoreParens();
+      }
+      const auto* d = dyn_cast<DeclRefExpr>(base);
+      if (f == nullptr || d == nullptr) return true;
       if (const auto* v = dyn_cast<VarDecl>(d->getDecl())) {
+        if (isa<DecompositionDecl>(v)) return true;
         viaField[d] = {v, f};
         members[m] = {v, f};
       }
@@ -469,8 +477,21 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
   std::set<const VarDecl*, SrcLess> bad = uses.captured;
   std::set<const VarDecl*, SrcLess> seen;
   for (const DeclRefExpr* d : uses.refs) {
+    // A reference decomposition borrows the entire object, but each
+    // use of a direct field binding only reads that particular field.
+    if (const auto* b = dyn_cast<BindingDecl>(d->getDecl())) {
+      const auto* dd = dyn_cast_or_null<DecompositionDecl>(b->getDecomposedDecl());
+      if (!dd || !dd->getType()->isReferenceType()) continue;
+      const auto* m = dyn_cast_or_null<MemberExpr>(b->getBinding());
+      const auto* f = m ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+      if (!f || d->refersToEnclosingVariableOrCapture()) bad.insert(dd);
+      else uses.members[d] = {dd, f};
+      seen.insert(dd);
+      continue;
+    }
     const auto* v = dyn_cast<VarDecl>(d->getDecl());
     if (v == nullptr) continue;
+    if (isa<DecompositionDecl>(v)) continue;  // implicit base of the binding expressions
     seen.insert(v);
     if (!uses.viaField.contains(d) || d->refersToEnclosingVariableOrCapture()) bad.insert(v);
   }
@@ -479,15 +500,15 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
   for (const CFGBlock* b : cfg)
     for (const CFGElement& e : *b)
       if (auto cs = e.getAs<CFGStmt>())
-        if (const auto* m = dyn_cast<MemberExpr>(cs->getStmt()))
-          if (auto it = uses.members.find(m); it != uses.members.end()) gen[m] = it->second;
+        if (auto it = uses.members.find(cs->getStmt()); it != uses.members.end()) gen[it->first] = it->second;
   for (const auto& [m, vf] : uses.members)
     if (!gen.contains(m)) bad.insert(vf.first);
-  for (const VarDecl* v : seen)
-    if (!bad.contains(v) && !v->isImplicit() && !isa<DecompositionDecl>(v) && !isa<ParmVarDecl>(v) &&
-        !v->getType()->isReferenceType() && v->hasLocalStorage() && v->getParentFunctionOrMethod() == &fd_ &&
-        !destroyedByUserCode(*v))
+  for (const VarDecl* v : seen) {
+    if (bad.contains(v) || v->isImplicit() || isa<ParmVarDecl>(v) || !v->hasLocalStorage() ||
+        v->getParentFunctionOrMethod() != &fd_ || destroyedByUserCode(*v)) continue;
+    if (isa<DecompositionDecl>(v) ? v->getType()->isReferenceType() : !v->getType()->isReferenceType())
       fieldVars_.insert(v);
+  }
   if (fieldVars_.empty()) return;
   // Bakåt till fixpunkt: (v, f) lever efter ett element om v.f används på
   // någon väg efter det. Inget dödar (en tilldelning v.f = ... räknas som

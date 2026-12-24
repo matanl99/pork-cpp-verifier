@@ -253,3 +253,40 @@ PORK_RUN_CASES(
     {"holder_of_temporary", [] { return holder_of_temporary() == 1 ? 0 : 1; }},
     {"holder_outlives_target", [] { return holder_outlives_target() == 1 ? 0 : 1; }})
 #endif
+
+// An unrelated reference field does not turn a pointer into a vector reader.
+struct VectorParent { std::vector<int> data; int n; };
+
+struct VectorPointer {
+  const std::vector<int>* ptr;
+  const int& other;
+  // rules: STN-158
+  // expect: stone: assuming
+  VectorPointer(const std::vector<int>* p, const int& i) : ptr(p), other(i) {}
+};
+
+struct ParentPointer {
+  const VectorParent* ptr;
+  const int& other;
+  // rules: STN-158
+  // expect: stone: assuming
+  ParentPointer(const VectorParent* p, const int& i) : ptr(p), other(i) {}
+};
+
+// rules: STN-57, STN-158
+// expect: not-stone: borrows
+int vector_pointer_after_move(std::vector<int> v, int n) {
+  VectorPointer x(&v, n);
+  auto taken = std::move(v);
+  if (x.ptr) return x.ptr->size();
+  return 0;
+}
+
+// rules: STN-57, STN-96, STN-158
+// expect: not-stone: borrows
+int parent_pointer_after_move(VectorParent v, int n) {
+  ParentPointer x(&v, n);
+  auto taken = std::move(v.data);
+  if (x.ptr) return x.ptr->data.size();
+  return 0;
+}

@@ -441,3 +441,112 @@ struct OwnerField {
     return **p;
   }
 };
+
+// A saved address stays valid, but cannot be used to read a moved value.
+// rules: STN-57
+// expect: not-stone: borrows
+std::string saved_parameter(std::string v) {
+  const auto* p = &v;
+  auto x = std::move(v);
+  return *p;
+}
+
+// rules: STN-57
+// expect: not-stone: borrows
+std::string saved_local() {
+  std::string v = "local";
+  const auto* p = &v;
+  const auto* q = p;
+  auto x = std::move(v);
+  return *q;
+}
+
+// rules: STN-57
+// expect: not-stone: borrows
+std::string saved_parent(Person v) {
+  const auto* p = &v;
+  auto x = std::move(v.namn);
+  return p->namn;
+}
+
+// rules: STN-57
+// expect: stone: assuming
+std::string saved_sibling(Person v) {
+  const auto* p = &v.stad;
+  auto x = std::move(v.namn);
+  return *p;
+}
+
+// rules: STN-57
+// expect: stone: assuming
+std::string last_read_before_move(std::string v) {
+  const auto* p = &v;
+  if (p->empty()) return {};
+  return std::move(v);
+}
+
+// rules: STN-57, STN-96
+// expect: stone: assuming
+std::string saved_parent_sibling(Person v) {
+  const auto* p = &v;
+  auto x = std::move(v.namn);
+  return p->stad;
+}
+
+// rules: STN-57
+// expect: not-stone: borrows
+std::string saved_through_pointer(std::string v) {
+  const auto* p = &v;
+  const auto& r = *p;
+  auto x = std::move(v);
+  return r;
+}
+
+// rules: STN-57, STN-84, STN-96
+// expect: not-stone: borrows
+std::string saved_binding(Person v) {
+  const auto* p = &v;
+  const auto& [n, s, a] = *p;
+  auto x = std::move(v.namn);
+  return n;
+}
+
+// rules: STN-57, STN-84, STN-96
+// expect: stone: assuming
+std::string saved_binding_sibling(Person v) {
+  const auto* p = &v;
+  const auto& [n, s, a] = *p;
+  auto x = std::move(v.namn);
+  return s;
+}
+
+// rules: STN-57, STN-84
+// expect: not-stone: borrows
+std::string saved_binding_whole(Person v) {
+  const auto* p = &v;
+  const auto& [n, s, a] = *p;
+  auto x = std::move(v);
+  return s;
+}
+
+struct PointerHolder { const std::string* ptr; };
+struct SavedReference { const std::string& ref; };
+
+// rules: STN-57, STN-96
+// expect: not-stone: borrows
+std::string saved_pointer_field(std::string v) {
+  const auto* p = &v;
+  PointerHolder h{p};
+  auto x = std::move(v);
+  if (h.ptr) return *h.ptr;
+  return {};
+}
+
+// rules: STN-57, STN-96
+// expect: not-stone: borrows
+std::string saved_reference_field(std::string v) {
+  const auto* p = &v;
+  SavedReference h{*p};
+  auto x = std::move(v);
+  return h.ref;
+}
