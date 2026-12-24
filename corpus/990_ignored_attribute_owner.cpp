@@ -171,3 +171,14 @@ int middle_b(int x) { return x + 2; }
 // expect: stone
 int middle_c(int x) { return x + 3; }
 int middle_a(int), middle_b [[gnu::noipa]] (int), middle_c(int);
+
+// After a macro use that writes several declarators: which one it follows
+// is not known at the use, so each of them.
+#define PORK_CASE_TWO(a, b) int a(int), b(int)
+// rules: STN-251
+// expect: not-stone: that the compiler ignores
+int after_macro_a(int x) { return x + 1; }
+// rules: STN-251
+// expect: not-stone: that the compiler ignores
+int after_macro_b(int x) { return x + 2; }
+PORK_CASE_TWO(after_macro_a, after_macro_b) [[gnu::noipa]];

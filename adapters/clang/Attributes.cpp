@@ -409,7 +409,10 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
       }
     if (!used.empty()) return used;
     const Decl* inside = nullptr;
-    const Decl* after = nullptr;
+    // Those it follows, nearest last; several when one macro use wrote
+    // them all (their ends are the use's), as `TWO(f, g) [[x]];`, whose
+    // last one is not known at the use.
+    std::vector<const Decl*> after;
     std::vector<const Decl*> before;
     SourceLocation first;
     for (const Decl* d : candidates) {
@@ -431,7 +434,8 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
       } else if (!sm.isBeforeInTranslationUnit(p.at, from) && !sm.isBeforeInTranslationUnit(e, p.at)) {
         if (inside == nullptr || sm.isBeforeInTranslationUnit(range(*inside).first, b)) inside = d;
       } else if (sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at)) {
-        if (after == nullptr || sm.isBeforeInTranslationUnit(range(*after).second, e)) after = d;
+        if (after.empty() || sm.isBeforeInTranslationUnit(range(*after.front()).second, e)) after = {d};
+        else if (range(*after.front()).second == e) after.push_back(d);
       } else if (sm.isBeforeInTranslationUnit(p.at, b) && onlyAttribute(p.at, b)) {
         if (before.empty() || sm.isBeforeInTranslationUnit(b, first)) {
           before = {d};
@@ -452,10 +456,10 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
         if (c == dc) return true;
       return false;
     };
-    if (inside != nullptr && after != nullptr && !within(inside, after)) after = nullptr;
+    if (inside != nullptr) std::erase_if(after, [&](const Decl* d) { return !within(inside, d); });
     if (inside != nullptr)
       std::erase_if(before, [&](const Decl* d) { return !within(inside, d); });
-    if (after != nullptr) return std::vector<const Decl*>{after};
+    if (!after.empty()) return after;
     if (!before.empty()) return before;
     if (inside != nullptr) return std::vector<const Decl*>{inside};
     return std::vector<const Decl*>{};
