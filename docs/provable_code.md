@@ -373,6 +373,14 @@ SLV-125 in `spec/2_silver.txt`):
   `std::size_t k = E;`, with E of the same forms; E is read once.
 - **The round:** `st = step(args);`, `step(args);`, or
   `if (!step(args)) return e;` or `break;`. Nothing else in the body.
+  A counted `for` loop whose body is other statements is proved by induction
+  too, with nothing known of what earlier rounds wrote: a round starts from
+  any `k` and any value of the locals the body writes. That proves loops
+  whose safety does not depend on earlier rounds (`if (v[k] > best) best =
+  v[k];`); when it does, that proof fails and the function is proved with
+  the loop unrolled, as before, up to the size bound. The body may write only
+  locals of the function that hold no pointer, reference or view, and not
+  `k` or the bound; a constant number of rounds is unrolled whole.
 - **The step:** a free function with a `PORK_POST`, in the same file or
   another one (pork reads its contract there), or a
   method of the class called on `*this` (`halve_at(k)` in `halve()`). It

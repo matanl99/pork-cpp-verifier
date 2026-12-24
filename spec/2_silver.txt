@@ -1969,8 +1969,26 @@ when the loop goes on, the finding `loop invariant: 'f' counts the
 rounds`. With such a part
 and without k among the arguments the rule applies only when the
 precondition of step uses none of the state parameters: the invariant
-cannot follow the position then. A loop of another form is unrolled as
-before. When a counted loop that is not taken has a round that calls a
+cannot follow the position then. A counted for loop of the forms
+above (not a loop down, not the while form) whose round is not a call
+of a step with PORK_POST shall also be proved by induction, with the
+invariant true, when its bound is not a constant and not the size of a
+std::array (a constant number of rounds is unrolled whole, as before),
+and the round writes, on the paths that go on to the next round, only
+locals of the function that cannot reach other objects, as SLV-156
+collects them (not a reference, a static local or a variable of a type
+that holds a pointer, a reference or a view; no write through *this, a
+pointer, a reference or a view, no lambda, new or delete, and every call
+has a known callee), none of them k, data or a variable or field path of
+the bound. A round starts at K0 or, by a jump, from any k of the counter's
+sequence where the condition holds (k + C <= E as above) and any value of
+those locals; a round that goes on to the next (also by continue) ends the
+path, a round that leaves (the condition fails, break, return, throw)
+goes on after the loop with the state it leaves. A path that leaves runs
+only in the last round, so what only it writes has its value from before
+the loop. `loop counter wraps around` is checked as above. When the round
+cannot be translated so, the loop is unrolled. A loop of another form is
+unrolled as before. When a counted loop that is not taken has a round that calls a
 step of the program with a PORK_POST and passes it a std::span<T> whole (a
 variable, not a part), Silver shall write a note on stderr at that
 argument: `note: the loop is unrolled, not proved by induction (SLV-125):

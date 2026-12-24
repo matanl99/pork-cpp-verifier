@@ -999,6 +999,11 @@ class Translator {
     const Expr* otherOffset = nullptr;  // its position
     uint64_t otherCount = 0;            // and its number of elements
     const DeclRefExpr* spanWritten = nullptr;         // data, a std::span<T>, passed whole by value
+    // SLV-125: a for loop whose round is not a call of step: the locals of
+    // the function the round writes on a path that goes on to the next
+    // round. The invariant is true.
+    bool generic = false;
+    std::vector<const VarDecl*> roundState;
     bool selfStep = false;                            // step is a method called on *this
     bool selfWritten = false;                         // ... and not const: the round writes *this
     // SLV-154: `while (in >> x) <round>`: the read, and its targets (locals
@@ -1069,6 +1074,9 @@ class Translator {
   Text orUnrolled(const std::string& proof, const Stmt& loop, bool rootOnly = false);
   Text inductionHavoc(const Induction& ind);
   Text inductionLoop(const Induction& ind, const std::string& at);
+  bool genericRound(Induction& ind, const VarDecl& k) const;
+  bool stepShaped(const Stmt* round) const;
+  Text genericLoop(const Induction& ind, const std::string& at);
   Text inductionInput(const Induction& ind, const std::string& at);
   std::optional<Induction> inputInduction(const WhileStmt& w) const;
   // SLV-156: `while (<read>) <round>` whose round has several steps.

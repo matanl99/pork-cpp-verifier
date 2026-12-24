@@ -706,9 +706,16 @@ Text Translator::stmt(const Stmt* s) {
     if (positionIntervals && array_positions::intervalLoop(*f, ctx_))
       return fail("interval position loop (not translated yet)");
     if (!unrolling_) {
-      if (std::optional<Induction> ind = induction(*f)) {  // SLV-125
+      if (std::optional<Induction> ind = induction(*f); ind && !ind->generic) {  // SLV-125
         TRY(proof, inductionLoop(*ind, at));
         return orUnrolled(proof, *f);
+      } else if (ind) {
+        // a round of statements: what cannot be translated so is unrolled
+        CFunction saved = out_;
+        std::set<const VarDecl*> savedPointers = pointers_;
+        if (Text proof = inductionLoop(*ind, at)) return orUnrolled(*proof, *f);
+        out_ = std::move(saved);
+        pointers_ = std::move(savedPointers);
       }
       if (std::optional<SearchFor> sf = searchFor(*f)) {  // SLV-127
         TRY(proof, searchLoop(*f, *sf, at));

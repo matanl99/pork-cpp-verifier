@@ -4,8 +4,9 @@
 // reference and uses in place (size, empty, [], at, front, back, passed on by
 // reference or as a span) is proved in model B too, where its data is an
 // object of its own of exactly size elements: the proof then holds for every
-// size. A copy, a new vector, a change of size or a loop over the vector keeps
-// the bound of model A. An error found only in model B is an error.
+// size. A copy, a new vector, a change of size or a loop over the vector that
+// is unrolled keeps the bound of model A; a loop proved by induction
+// (SLV-125) does not. An error found only in model B is an error.
 
 // std-trust: builtin
 #include <cstddef>
@@ -106,9 +107,9 @@ int last_index(const Bytes& v) {
     return v.empty() ? -1 : static_cast<int>(v.size()) - 1;
 }
 
-// A loop over every element keeps the bound.
-// rules: SLV-130
-// expect: silver: assuming std::vector size <= 16
+// A loop over every element, proved by induction: no bound.
+// rules: SLV-130, SLV-125
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
 unsigned sum_of(const Bytes& v) {
     unsigned s = 0;
     for (std::size_t i = 0; i < v.size(); ++i) {
@@ -161,7 +162,7 @@ void reset_tuple(Bytes& out, std::tuple<Bytes, int>& other) {
 // in model B: the error there is found, and without one the function is
 // silver for every size.
 // rules: SLV-130, SLV-70
-// expect: stone: not silver: precondition of 'std::vector::operator[]': index < size() at 586_silver_vector_any_size.cpp:166 (prove it, or use at() to throw std::out_of_range instead) (+1 more) (with a std::vector of any size)
+// expect: stone: not silver: precondition of 'std::vector::operator[]': index < size() at 586_silver_vector_any_size.cpp:167 (prove it, or use at() to throw std::out_of_range instead) (+1 more) (with a std::vector of any size)
 int big_only(const Bytes& v) {
     if (v.size() >= 64) return v[64];
     return 0;
@@ -173,16 +174,17 @@ int big_last(const Bytes& v) {
     return 0;
 }
 // rules: SLV-130, SLV-70
-// expect: stone: not silver: division by zero in 7 / zero at 586_silver_vector_any_size.cpp:180 (with a std::vector of any size)
-// expect[esbmc]: stone: not silver: division by zero at 586_silver_vector_any_size.cpp:180 (with a std::vector of any size)
+// expect: stone: not silver: division by zero in 7 / zero at 586_silver_vector_any_size.cpp:181 (with a std::vector of any size)
+// expect[esbmc]: stone: not silver: division by zero at 586_silver_vector_any_size.cpp:181 (with a std::vector of any size)
 int exactly_300(const Bytes& v) {
     int zero = 0;
     if (v.size() == 300) return 7 / zero;
     return 1;
 }
-// A loop over the vector keeps model A: the reason stays.
-// rules: SLV-130, SLV-70
-// expect: stone: not silver: line 189 is never reached in the proof
+// The loop is proved by induction, in model B too: above 2^31 elements the
+// sum overflows.
+// rules: SLV-130, SLV-125
+// expect: stone: not silver (error): arithmetic overflow on signed + in s
 int big_sum(const Bytes& v) {
     int s = 0;
     if (v.size() < 64) return 0;

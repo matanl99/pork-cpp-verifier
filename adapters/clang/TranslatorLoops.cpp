@@ -266,6 +266,13 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<
         } else if (md != nullptr && isa<CXXOperatorCallExpr>(c) && objectMember(md)) {
           // a member operator: the object is the first argument
           first = 1;
+          // A call operator (a lambda that captures by reference, a
+          // std::function) or an operator of a class of the program may
+          // write through what its object holds, even when it is const.
+          if ((memberName(*md) == "operator()" || !md->getParent()->isInStdNamespace()) && c->getNumArgs() > 0 &&
+              !stream(c->getArg(0)) &&
+              !roundLocalType(c->getArg(0)->getType().getNonReferenceType().getUnqualifiedType()))
+            ok = false;
           if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
               c->getNumArgs() > 0 && !stream(c->getArg(0)) && !write(c->getArg(0)))
             ok = false;
