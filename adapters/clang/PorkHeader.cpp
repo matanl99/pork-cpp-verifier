@@ -5,9 +5,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Stmt.h>
 
-#include <algorithm>
 #include <functional>
-#include <array>
 
 namespace pork {
 namespace {
@@ -77,21 +75,58 @@ bool porkContractFunction(const clang::FunctionDecl& fd, const clang::FunctionDe
   return declarationByPork(def != nullptr ? *def : *code, sm);
 }
 
-bool contractMarker(std::string_view annotation) {
-  static constexpr std::array<std::string_view, 9> kMarkers = {
-      "pork::pre", "pork::proved_for", "pork::proof_value", "pork::post", "pork::unchanged",
-      "pork::old", "pork::depends", "pork::depends_result", "pork::loop_invariant"};
-  return std::ranges::find(kMarkers, annotation) != kMarkers.end();
+namespace {
+std::string_view text(Annotation a) {
+  switch (a) {
+    case Annotation::pre: return "pork::pre";
+    case Annotation::provedFor: return "pork::proved_for";
+    case Annotation::proofValue: return "pork::proof_value";
+    case Annotation::post: return "pork::post";
+    case Annotation::unchanged: return "pork::unchanged";
+    case Annotation::old: return "pork::old";
+    case Annotation::depends: return "pork::depends";
+    case Annotation::dependsResult: return "pork::depends_result";
+    case Annotation::loopInvariant: return "pork::loop_invariant";
+    case Annotation::trusted: return "pork::trusted";
+    case Annotation::stone: return "pork::stone";
+    case Annotation::invariant: return "pork::invariant";
+    case Annotation::interfaceContract: return "pork::interface_contract";
+    case Annotation::equivalent: return "pork::equivalent";
+    case Annotation::queue: return "pork::queue";
+  }
+  return {};
+}
+}  // namespace
+
+bool contractMarker(Annotation annotation) {
+  switch (annotation) {
+    case Annotation::pre:
+    case Annotation::provedFor:
+    case Annotation::proofValue:
+    case Annotation::post:
+    case Annotation::unchanged:
+    case Annotation::old:
+    case Annotation::depends:
+    case Annotation::dependsResult:
+    case Annotation::loopInvariant:
+      return true;
+    default:
+      return false;
+  }
 }
 
-bool hasAnnotation(const clang::FunctionDecl& fd, std::string_view annotation) {
+bool isAnnotation(const clang::AnnotateAttr& a, Annotation annotation) {
+  return std::string_view(a.getAnnotation()) == text(annotation);
+}
+
+bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation) {
   // STN-256: a contract function's annotation counts only in pork's header.
   bool marker = contractMarker(annotation);
   const clang::SourceManager& sm = fd.getASTContext().getSourceManager();
   auto annotated = [&](const clang::FunctionDecl& d) {
     for (const clang::FunctionDecl* r : d.redecls())
       for (const auto* a : r->specific_attrs<clang::AnnotateAttr>())
-        if (std::string_view(a->getAnnotation()) == annotation && (!marker || porkContractFunction(fd, *r, *a, sm)))
+        if (isAnnotation(*a, annotation) && (!marker || porkContractFunction(fd, *r, *a, sm)))
           return true;
     return false;
   };

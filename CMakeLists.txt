@@ -340,8 +340,8 @@ add_test(NAME corpus_silver
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
-# STN-256: the adapter knows pork's annotations on functions only through
-# hasAnnotation, never by a function's name.
+# STN-256: the adapter knows pork's annotations only as the enum Annotation;
+# their texts and the reading of attributes stay in PorkHeader.cpp.
 add_test(NAME annotation_queries
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_annotation_queries.py
           ${CMAKE_CURRENT_SOURCE_DIR}/adapters)

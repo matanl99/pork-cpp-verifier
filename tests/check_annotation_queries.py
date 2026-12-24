@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """The adapter knows pork's annotations one way (STN-256).
 
-A function is one of pork's contract functions, trusted, stone ... when
-hasAnnotation (adapters/clang/PorkHeader.cpp) says so: by the annotation,
-and for a contract marker only as written in pork's own header. A comparison
-of a function's name with pork's names or a direct read of an annotation
-elsewhere goes around that and is found by no other test.
-
-What it finds: a name compared with a string "pork::..." or "pork_detail_..."
-(==, != or starts_with, either side, also across lines), and getAnnotation()
-outside the reads listed below. What a text search cannot find: a name kept
-in a variable or a set and compared later, or a short name ("pre") compared
-together with a separate check of the namespace. Review those by hand.
+Pork's annotations are the enum Annotation (adapters/clang/PorkHeader.hpp);
+their texts stand only in PorkHeader.cpp, which alone reads an attribute's
+annotation (hasAnnotation, isAnnotation). A misspelled enum value does not
+compile; a string "pork::..." (or the C header's "pork_detail_...") or a
+direct read of an annotation elsewhere would go around both and is found by
+no other test. What a text search cannot find: such a name put together
+from pieces, or a short name ("pre") compared together with a separate
+check of the namespace. Review those by hand.
 
 Usage: check_annotation_queries.py <adapters directory>
        check_annotation_queries.py --self-test
@@ -21,52 +18,38 @@ import pathlib
 import re
 import sys
 
-PORK = r'"pork(?:::|_detail_)[a-z_]*"'
-NAME = re.compile(
-    r'(?:get(?:Qualified)?NameAsString\(\)|getName\(\))\s*(?:[!=]=\s*' + PORK + r'|\.\s*starts_with\s*\(\s*' + PORK + r')'
-    r'|' + PORK + r'\s*[!=]=\s*[\w>.-]*(?:get(?:Qualified)?NameAsString|getName)\(\)',
-    re.S)
+NAME = re.compile(r'"pork(?:::|_detail_)[a-z_]*"')
 ANNOTATION = re.compile(r'getAnnotation\(\)')
-
-# Direct reads of an annotation that are not about functions, with the reason.
-ALLOWED = {
-    ("clang/PorkHeader.cpp", 'std::string_view(a->getAnnotation()) == annotation'):
-        "hasAnnotation itself",
-    ("clang/QueuePorts.hpp", 'a->getAnnotation() == "pork::queue"'):
-        "PORK_QUEUE marks a class, not a function",
-    ("clang/ClangFactsSource.cpp", 'attr->getAnnotation() != "pork::equivalent"'):
-        "PORK_EQUIVALENT: reads the reference function's argument of the attribute",
-}
-
+HOME = "clang/PorkHeader.cpp"
 SUFFIXES = {".cpp", ".hpp", ".h", ".inc", ".in"}
 
 
 def problems(rel, text):
+    if rel == HOME:
+        return []
     out = []
-    for m in NAME.finditer(text):
-        n = text.count("\n", 0, m.start()) + 1
-        out.append(f"{rel}:{n}: compares a name with pork's; use hasAnnotation: {' '.join(m.group(0).split())}")
     for n, line in enumerate(text.splitlines(), 1):
-        if ANNOTATION.search(line) and not any(rel == f and s in line for f, s in ALLOWED):
-            out.append(f"{rel}:{n}: reads an annotation directly; use hasAnnotation: {line.strip()}")
+        if NAME.search(line):
+            out.append(f"{rel}:{n}: names a pork annotation by its text; use Annotation: {line.strip()}")
+        elif ANNOTATION.search(line):
+            out.append(f"{rel}:{n}: reads an annotation directly; use isAnnotation or hasAnnotation: {line.strip()}")
     return out
 
 
 def self_test():
     bad = [
         ('clang/X.cpp', 'if (f->getQualifiedNameAsString() == "pork::depends") return;'),
-        ('clang/X.cpp', 'if (f->getNameAsString() != "pork::pre") return;'),
-        ('clang/X.cpp', 'if (f->getQualifiedNameAsString() ==\n    "pork::depends_result") return;'),
-        ('clang/X.cpp', 'if ("pork::post" == f->getQualifiedNameAsString()) return;'),
-        ('clang/X.cpp', 'if (f->getQualifiedNameAsString().starts_with("pork::")) return;'),
+        ('clang/X.cpp', 'if (hasAnnotation(*f, "pork::post")) return;'),
+        ('clang/X.cpp', 'if (a->getAnnotation() == text) return true;'),
         ('clang/X.cpp', 'if (f->getName() == "pork_detail_pre") return;'),
-        ('clang/X.cpp', 'if (a->getAnnotation() == "pork::post") return true;'),
-        ('clang/QueuePorts.hpp', 'if (a->getAnnotation() == "pork::pre") return true;'),
+        ('clang/X.cpp', 'if (f->getQualifiedNameAsString().starts_with("pork::")) return;'),
+        ('clang/QueuePorts.hpp', 'if (a->getAnnotation() == "pork::queue") return true;'),
     ]
     good = [
-        ('clang/X.cpp', 'if (hasAnnotation(*f, "pork::depends")) return;'),
-        ('clang/QueuePorts.hpp', '      if (a->getAnnotation() == "pork::queue") return true;'),
+        ('clang/X.cpp', 'if (hasAnnotation(*f, Annotation::depends)) return;'),
+        ('clang/QueuePorts.hpp', '      if (isAnnotation(*a, Annotation::queue)) return true;'),
         ('clang/X.cpp', 'if (rd->getQualifiedNameAsString() == "std::unique_ptr") return;'),
+        (HOME, '    case Annotation::pre: return "pork::pre";'),
     ]
     ok = all(problems(f, t) for f, t in bad) and not any(problems(f, t) for f, t in good)
     print("self-test", "OK" if ok else "FAILED")

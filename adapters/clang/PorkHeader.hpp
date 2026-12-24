@@ -33,14 +33,41 @@ bool writtenByPork(clang::SourceLocation at, const clang::SourceManager& sm);
 bool porkContractFunction(const clang::FunctionDecl& fd, const clang::FunctionDecl& carrier,
                           const clang::Attr& a, const clang::SourceManager& sm);
 
-// Annotations that mark pork's contract functions (pork::pre, pork::post ...):
-// they count only on the functions pork's header declares (STN-256).
-bool contractMarker(std::string_view annotation);
+// Pork's annotations, [[clang::annotate("pork::...")]]. Their texts stand
+// only in PorkHeader.cpp, so a misspelled one does not compile
+// (tests/check_annotation_queries.py).
+enum class Annotation {
+  // Pork's contract functions: they count only on the functions pork's
+  // header declares (STN-256).
+  pre,            // pork::pre, PORK_PRE
+  provedFor,      // pork::proved_for, PORK_PROVED_FOR
+  proofValue,     // pork::proof_value
+  post,           // pork::post, PORK_POST
+  unchanged,      // pork::unchanged, PORK_UNCHANGED
+  old,            // pork::old, PORK_OLD
+  depends,        // pork::depends, PORK_DEPENDS
+  dependsResult,  // pork::depends_result, PORK_DEPENDS_RESULT
+  loopInvariant,  // pork::loop_invariant, PORK_LOOP_INVARIANT
+  // Marks on the project's own declarations.
+  trusted,            // PORK_TRUSTED
+  stone,              // PORK_STONE
+  invariant,          // PORK_INVARIANT (its generated method)
+  interfaceContract,  // PORK_INTERFACE_CONTRACT
+  equivalent,         // PORK_EQUIVALENT(reference)
+  queue,              // PORK_QUEUE (a class)
+};
+
+// One of pork's contract functions (STN-256).
+bool contractMarker(Annotation annotation);
+
+// The attribute is this annotation (for PORK_EQUIVALENT, its first
+// argument; the reference is the attribute's own).
+bool isAnnotation(const clang::AnnotateAttr& a, Annotation annotation);
 
 // Some declaration of the function (or of the template pattern it is an
-// instance of) has [[clang::annotate("<annotation>")]]; a contract marker
-// only as spelled in pork's header. The one way the adapter knows pork's
-// annotations on functions (tests/check_annotation_queries.py).
-bool hasAnnotation(const clang::FunctionDecl& fd, std::string_view annotation);
+// instance of) has the annotation; a contract marker only as written in
+// pork's header. The one way the adapter knows pork's annotations on
+// functions.
+bool hasAnnotation(const clang::FunctionDecl& fd, Annotation annotation);
 
 }  // namespace pork

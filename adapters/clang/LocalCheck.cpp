@@ -117,8 +117,8 @@ std::string displayName(const FunctionDecl& fd) {
 }
 
 bool isContractHelper(const FunctionDecl& fd) {
-  for (const char* a : {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
-                        "pork::loop_invariant"})
+  for (Annotation a : {Annotation::pre, Annotation::provedFor, Annotation::post, Annotation::unchanged, Annotation::old, Annotation::depends, Annotation::dependsResult,
+                        Annotation::loopInvariant})
     if (hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -134,8 +134,8 @@ const CallExpr* flowRequirement(const Stmt* s, bool* result) {
   if (callee == nullptr) return nullptr;
   // STN-256: the called function itself (an explicit specialization is not
   // pork's template); hasAnnotation looks at the template of an instance.
-  bool r = hasAnnotation(*callee, "pork::depends_result");
-  if (!r && !hasAnnotation(*callee, "pork::depends")) return nullptr;
+  bool r = hasAnnotation(*callee, Annotation::dependsResult);
+  if (!r && !hasAnnotation(*callee, Annotation::depends)) return nullptr;
   if (result != nullptr) *result = r;
   return c;
 }
@@ -199,9 +199,9 @@ const Expr* sharedOwnerObject(const Expr* e) {
 
 // Den anropade (eller, före instansiering, någon kandidat i uppslagningen)
 // bär en av annoteringarna.
-bool calls(const CallExpr& c, std::initializer_list<const char*> annotations) {
+bool calls(const CallExpr& c, std::initializer_list<Annotation> annotations) {
   auto annotated = [&](const FunctionDecl& fd) {
-    return std::ranges::any_of(annotations, [&](const char* a) { return hasAnnotation(fd, a); });
+    return std::ranges::any_of(annotations, [&](Annotation a) { return hasAnnotation(fd, a); });
   };
   if (const FunctionDecl* fd = c.getDirectCallee()) return annotated(*fd);
   const auto* u = dyn_cast<UnresolvedLookupExpr>(c.getCallee()->IgnoreParenImpCasts());
@@ -223,7 +223,7 @@ const CallExpr* statementCall(const Stmt* s) {
 }
 }  // namespace localcheck
 
-bool isRequirementCall(const CallExpr& c) { return calls(c, {"pork::depends", "pork::depends_result"}); }
+bool isRequirementCall(const CallExpr& c) { return calls(c, {Annotation::depends, Annotation::dependsResult}); }
 
 std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
   std::vector<const CallExpr*> out;
@@ -237,7 +237,7 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
       out.push_back(c);
       continue;
     }
-    if ((c != nullptr && calls(*c, {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged"})) ||
+    if ((c != nullptr && calls(*c, {Annotation::pre, Annotation::provedFor, Annotation::post, Annotation::unchanged})) ||
         assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         (fd.isTemplated() && wholeAssertExpansion(s, ctx.getSourceManager(), ctx.getLangOpts())))
@@ -277,7 +277,7 @@ std::vector<const CallExpr*> allRequirements(const FunctionDecl& fd) {
 }
 
 // PORK_PRE(c) när pork analyserar: ett anrop till pork::pre(bool).
-static const Expr* leadingCondition(const Stmt* s, const char* annotation) {
+static const Expr* leadingCondition(const Stmt* s, Annotation annotation) {
   const auto* e = dyn_cast_or_null<Expr>(s);
   if (e == nullptr) return nullptr;
   e = e->IgnoreParens();
@@ -289,12 +289,12 @@ static const Expr* leadingCondition(const Stmt* s, const char* annotation) {
   return c->getArg(0);
 }
 
-const Expr* preCondition(const Stmt* s) { return leadingCondition(s, "pork::pre"); }
+const Expr* preCondition(const Stmt* s) { return leadingCondition(s, Annotation::pre); }
 const Expr* proofCondition(const Stmt* s) {
-  const Expr* arg = leadingCondition(s, "pork::proved_for");
+  const Expr* arg = leadingCondition(s, Annotation::provedFor);
   const auto* size = dyn_cast_or_null<UnaryExprOrTypeTraitExpr>(arg);
   if (size && size->getKind() == UETT_SizeOf && !size->isArgumentType())
-    if (const Expr* bound = leadingCondition(size->getArgumentExpr(), "pork::proof_value")) return bound;
+    if (const Expr* bound = leadingCondition(size->getArgumentExpr(), Annotation::proofValue)) return bound;
   return arg;  // earlier annotation headers pass the condition directly
 }
 
@@ -307,7 +307,7 @@ std::optional<Postcondition> postCondition(const Stmt* s) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1) return std::nullopt;
   const FunctionDecl* callee = c->getDirectCallee();
-  if (callee == nullptr || !hasAnnotation(*callee, "pork::post")) return std::nullopt;
+  if (callee == nullptr || !hasAnnotation(*callee, Annotation::post)) return std::nullopt;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   const auto* le = dyn_cast<LambdaExpr>(arg);
@@ -332,7 +332,7 @@ const Expr* loopInvariant(const Stmt* s) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
-  if (callee == nullptr || !hasAnnotation(*callee, "pork::loop_invariant")) return nullptr;
+  if (callee == nullptr || !hasAnnotation(*callee, Annotation::loopInvariant)) return nullptr;
   return c->getArg(0);
 }
 
@@ -345,7 +345,7 @@ const Expr* unchangedValue(const Stmt* s) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
-  if (callee == nullptr || !hasAnnotation(*callee, "pork::unchanged")) return nullptr;
+  if (callee == nullptr || !hasAnnotation(*callee, Annotation::unchanged)) return nullptr;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;
@@ -357,7 +357,7 @@ const Expr* oldValue(const Expr* e) {
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
   if (callee == nullptr) return nullptr;
-  if (!hasAnnotation(*callee, "pork::old")) return nullptr;
+  if (!hasAnnotation(*callee, Annotation::old)) return nullptr;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;
@@ -610,7 +610,7 @@ bool returnsMemberRef(const FunctionDecl& fd) {
 
 bool returnsMemberRefChecked(const FunctionDecl& fd) {
   return returnsMemberRef(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
-         !hasAnnotation(fd, "pork::trusted");
+         !hasAnnotation(fd, Annotation::trusted);
 }
 
 // STN-10: a function of the program that is not a member function of an
@@ -620,7 +620,7 @@ bool returnsMemberRefChecked(const FunctionDecl& fd) {
 // those arguments, written when the result is written (as STN-76).
 std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd) {
   if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
-      hasAnnotation(fd, "pork::trusted"))
+      hasAnnotation(fd, Annotation::trusted))
     return {};
   const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
   if (ref == nullptr || ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
@@ -654,7 +654,7 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd) {
   for (const ParmVarDecl* p : md->parameters())
     if (p->getType()->isReferenceType() || p->getType()->isPointerType()) return false;
   return !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
-         !hasAnnotation(fd, "pork::trusted");
+         !hasAnnotation(fd, Annotation::trusted);
 }
 
 // STN-10: a function of the program, defined here, that is not a member
@@ -664,7 +664,7 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd) {
 // decides which, and whether it outlives the caller.
 bool returnsConstRefOfProgram(const FunctionDecl& fd) {
   if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
-      hasAnnotation(fd, "pork::trusted") || !fd.isDefined())
+      hasAnnotation(fd, Annotation::trusted) || !fd.isDefined())
     return false;
   const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
   if (ref == nullptr || !ref->getPointeeType().isConstQualified() || ref->getPointeeType().isVolatileQualified())
@@ -676,7 +676,7 @@ bool returnsConstRefOfProgram(const FunctionDecl& fd) {
 
 bool returnsThisChecked(const FunctionDecl& fd) {
   return returnsThis(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
-         !hasAnnotation(fd, "pork::trusted");
+         !hasAnnotation(fd, Annotation::trusted);
 }
 
 std::vector<Subobject> subobjects(const CXXRecordDecl& decl) {
@@ -755,7 +755,7 @@ namespace {
 
 }  // namespace
 
-bool isInterfaceContract(const FunctionDecl& fd) { return hasAnnotation(fd, "pork::interface_contract"); }
+bool isInterfaceContract(const FunctionDecl& fd) { return hasAnnotation(fd, Annotation::interfaceContract); }
 
 const CXXMethodDecl* contractedMethod(const FunctionDecl& fd, std::string* why) {
   auto no = [&](std::string w) -> const CXXMethodDecl* {
@@ -1479,7 +1479,7 @@ bool hasTrustedAccess(const CXXRecordDecl& rd, const TrustList& trust) {
     bool trusted(const FunctionDecl* fd) const {
       if (fd == nullptr) return false;
       for (const FunctionDecl* r : fd->redecls())
-        if (hasAnnotation(*r, "pork::trusted")) return true;
+        if (hasAnnotation(*r, Annotation::trusted)) return true;
       // The names the classification matches trust lines against: a member
       // of a class template is `lib::Table::get`, not `lib::Table<int>::get`.
       std::string alias = trustAlias(*fd);

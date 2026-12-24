@@ -551,7 +551,7 @@ Text Translator::pointerArgument(QualType param, const Expr* arg) {
 // Alltid kontrakt: pork::trusted och systemheaders. (Egna funktioner utan
 // definition här avgörs av Silver, se CFunction::externals.)
 bool Translator::isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm) {
-  return hasAnnotation(callee, "pork::trusted") || sm.isInSystemHeader(callee.getLocation());
+  return hasAnnotation(callee, Annotation::trusted) || sm.isInSystemHeader(callee.getLocation());
 }
 
 // std::hypot(float, float) -> std__hypot__float__float

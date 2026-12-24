@@ -130,7 +130,7 @@ bool LoanChecker::nothingRequiredOf(const Expr* call, const FunctionDecl* fd, co
   if (pointer ? !t->isPointerType() : !t->isLValueReferenceType()) return false;
   // Trusted code of the program's own (pork::trusted) is not analysed: it
   // keeps the cautious rule and its reason.
-  if (hasAnnotation(*fd, "pork::trusted")) return false;
+  if (hasAnnotation(*fd, Annotation::trusted)) return false;
   std::pair<const Expr*, unsigned> key{call, static_cast<unsigned>(index)};
   if (!kept_->all && !kept_->allowed.contains(key)) return false;
   kept_->used.emplace(key, KeptOwnerCall{fd, static_cast<unsigned>(index),

@@ -947,7 +947,7 @@ bool Translator::preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) 
   if (body == nullptr) return true;
   // SLV-19: an invariant of the parameter's type is part of the
   // precondition (assumed on entry, before PORK_PRE).
-  if (!hasAnnotation(fn, "pork::invariant") && invariantOnEntry(fn, p.getType())) return true;
+  if (!hasAnnotation(fn, Annotation::invariant) && invariantOnEntry(fn, p.getType())) return true;
   std::function<bool(const Stmt*)> uses = [&](const Stmt* s) {
     if (s == nullptr) return false;
     if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == &p) return true;

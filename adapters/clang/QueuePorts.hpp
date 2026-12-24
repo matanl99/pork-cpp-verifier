@@ -6,6 +6,7 @@
 #include <clang/AST/DeclCXX.h>
 
 #include "Facts.hpp"
+#include "PorkHeader.hpp"
 
 namespace pork {
 
@@ -13,7 +14,7 @@ inline bool queuePort(const clang::CXXRecordDecl& rd, const TrustList& trust) {
   const clang::CXXRecordDecl* def = rd.getDefinition() != nullptr ? rd.getDefinition() : &rd;
   for (const clang::Decl* d : def->redecls())
     for (const auto* a : d->specific_attrs<clang::AnnotateAttr>())
-      if (a->getAnnotation() == "pork::queue") return true;
+      if (isAnnotation(*a, Annotation::queue)) return true;
   return trust.queues.contains(def->getQualifiedNameAsString());
 }
 

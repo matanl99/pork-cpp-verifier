@@ -110,7 +110,7 @@ const CXXMethodDecl* invariantOf(QualType t) {
   const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
   if (rd == nullptr || rd->getDefinition() == nullptr) return nullptr;
   for (const CXXMethodDecl* m : rd->getDefinition()->methods())
-    if (hasAnnotation(*m, "pork::invariant")) return m;
+    if (hasAnnotation(*m, Annotation::invariant)) return m;
   return nullptr;
 }
 

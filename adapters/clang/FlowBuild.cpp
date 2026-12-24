@@ -1100,7 +1100,7 @@ class Builder {
         !f->getReturnType()->getPointeeType().isConstQualified())
       return false;
     const FunctionDecl* def = f->getDefinition();
-    if (def == nullptr || !def->hasBody() || hasAnnotation(*def, "pork::trusted") ||
+    if (def == nullptr || !def->hasBody() || hasAnnotation(*def, Annotation::trusted) ||
         def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
       return false;
     auto object = [&](const Expr* o) {

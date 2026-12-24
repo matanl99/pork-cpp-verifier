@@ -413,7 +413,7 @@ bool judgedOnItsOwn(const FunctionDecl* callee, const ASTContext& ctx) {
   if (callee == nullptr || callee->isDefaulted() || !callee->isUserProvided()) return false;
   // A body that is not analysed here (none in the unit, or pork::trusted) has
   // no owner types of its own.
-  if (!callee->hasBody() || hasAnnotation(*callee, "pork::trusted")) return false;
+  if (!callee->hasBody() || hasAnnotation(*callee, Annotation::trusted)) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
     return false;
   return !ctx.getSourceManager().isInSystemHeader(callee->getLocation());

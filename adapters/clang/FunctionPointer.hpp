@@ -290,7 +290,7 @@ inline std::optional<std::string> pointerUseProblem(
       }
       if (const auto* c = dyn_cast_or_null<CallExpr>(up))
         if (const FunctionDecl* f = c->getDirectCallee();
-            f != nullptr && (hasAnnotation(*f, "pork::depends") || hasAnnotation(*f, "pork::depends_result")))
+            f != nullptr && (hasAnnotation(*f, Annotation::depends) || hasAnnotation(*f, Annotation::dependsResult)))
           return;
       // `p = f;` as a statement
       if (const auto* a = dyn_cast_or_null<BinaryOperator>(p);

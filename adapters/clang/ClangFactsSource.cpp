@@ -1124,7 +1124,7 @@ std::string integerProof(const FunctionDecl& fd, unsigned& paths, bool& sizes) {
   std::string pre, post;
   if (owner && !cast<CXXMethodDecl>(&fd)->isConst()) {
     for (auto* method : owner->methods()) {
-      if (!hasAnnotation(*method, "pork::invariant")) continue;
+      if (!hasAnnotation(*method, Annotation::invariant)) continue;
       auto* block = dyn_cast_or_null<CompoundStmt>(method->getBody());
       if (!block || block->size() != 1 || !method->isConst() || !pre.empty()) return {};
       auto* ret = dyn_cast<ReturnStmt>(*block->body_begin());
@@ -1518,7 +1518,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       // CF7 (granskning 2026-12-04): samma fil med ett annat
       // kompileringskommando (-D) kan ge en annan definition (STN-94).
       if (bodyHash != seen->second.definitionHash && !seen->second.trusted &&
-          !hasAnnotation(*fd, "pork::trusted"))
+          !hasAnnotation(*fd, Annotation::trusted))
         seen->second.local = "defined differently by two compile commands for the same file (one definition rule)";
       return true;
     }
@@ -1582,9 +1582,9 @@ class Visitor : public DynamicRecursiveASTVisitor {
       f.signature = fd->getType().getAsString(pp);
       if (trust_.writingReceipt) f.receiptTypes = ReceiptTypes(ctx_).collect(*fd);
     }
-    f.required = hasAnnotation(*fd, "pork::stone");
+    f.required = hasAnnotation(*fd, Annotation::stone);
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
-    f.trusted = hasAnnotation(*fd, "pork::trusted");
+    f.trusted = hasAnnotation(*fd, Annotation::trusted);
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
     // STN-188: what the whole program checks about composition roots.
@@ -1991,7 +1991,7 @@ class Consumer : public SemaConsumer {
     auto* rd = dyn_cast<ClassTemplateSpecializationDecl>(d);
     if (sema_ == nullptr || rd == nullptr || rd->isDependentContext()) return;
     for (CXXMethodDecl* m : rd->methods())
-      if (!m->hasBody() && m->getTemplateInstantiationPattern() != nullptr && hasAnnotation(*m, "pork::invariant"))
+      if (!m->hasBody() && m->getTemplateInstantiationPattern() != nullptr && hasAnnotation(*m, Annotation::invariant))
         sema_->PendingInstantiations.emplace_back(m, m->getLocation());
   }
   void HandleTranslationUnit(ASTContext& ctx) override {
@@ -2022,7 +2022,7 @@ class Consumer : public SemaConsumer {
         }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
           for (const auto* attr : fd->specific_attrs<AnnotateAttr>()) {
-            if (attr->getAnnotation() != "pork::equivalent" || attr->isInherited()) continue;
+            if (!isAnnotation(*attr, Annotation::equivalent) || attr->isInherited()) continue;
             Replacement b;
             auto& ctx = fd->getASTContext();
             {
@@ -2074,11 +2074,11 @@ class Consumer : public SemaConsumer {
             named = fd->getDescribedFunctionTemplate();
             if (named == nullptr) return true;
           }
-          bool stone = hasAnnotation(*fd, "pork::stone");
-          bool trusted = hasAnnotation(*fd, "pork::trusted");
+          bool stone = hasAnnotation(*fd, Annotation::stone);
+          bool trusted = hasAnnotation(*fd, Annotation::trusted);
           if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) {
-            stone = stone || hasAnnotation(*pt->getTemplatedDecl(), "pork::stone");
-            trusted = trusted || hasAnnotation(*pt->getTemplatedDecl(), "pork::trusted");
+            stone = stone || hasAnnotation(*pt->getTemplatedDecl(), Annotation::stone);
+            trusted = trusted || hasAnnotation(*pt->getTemplatedDecl(), Annotation::trusted);
           }
           if (!stone && !trusted) return true;
           if (std::string u = usrOf(*named); !u.empty()) {

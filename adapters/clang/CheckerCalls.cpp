@@ -1268,7 +1268,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   // std::cout`), så att allt som skriver ut går att söka fram; trust-listan
   // matchar fortfarande det vanliga namnet (alias). format skriver inget.
   if (printsOutput(callee)) {
-    Callee called{displayName(callee), "output " + trustName(callee), hasAnnotation(callee, "pork::trusted"),
+    Callee called{displayName(callee), "output " + trustName(callee), hasAnnotation(callee, Annotation::trusted),
                   trustName(callee), inProject(callee)};
     called.at = callSite();
     callees_.emplace(usr, called);
@@ -1328,7 +1328,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
         if (auto bad = writingComparator(arg))
           return "calls " + trustName(callee) + " with " + *bad +
                  ", which may change the elements it is given (STN-189, [algorithms.requirements])";
-  Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, "pork::trusted"),
+  Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, Annotation::trusted),
                 trustAlias(callee), inProject(callee), assumptionGroup(callee)};
   called.at = callSite();
   // STN-206, STN-208: std::ref is not trusted, except as an argument of a
@@ -1363,7 +1363,7 @@ Reason Checker::recordUserCode(const FunctionDecl& f) {
     if (isContractHelper(*user)) continue;  // a misplaced requirement is not run (BRZ-4)
     std::string u = usrOf(*user);
     if (u.empty()) return "calls '" + user->getNameAsString() + "' (no USR)";
-    callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, "pork::trusted"),
+    callees_.emplace(u, Callee{displayName(*user), trustName(*user), hasAnnotation(*user, Annotation::trusted),
                                trustAlias(*user), inProject(*user)});
   }
   // STN-122: en implicit standardkonstruktor som std-koden kör granskas som
