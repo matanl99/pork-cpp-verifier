@@ -21,6 +21,7 @@ is arbitrary. It checks
     body shows.
 Exit 77 when cbmc is missing.
 """
+import hashlib
 import re
 import shutil
 import subprocess
@@ -68,13 +69,24 @@ def main():
         lib.write_bytes(b"!<arch>\nstand-in for the library file\n")
         receipt = d / "libdivide.receipt"
 
-        p, v = run(pork, [f"--receipt-out={receipt}", f"--receipt-library={lib}"], ["divide.cpp"], d, include)
+        extra = [d / "first file.c", d / "second.c"]
+        for path in extra:
+            path.write_text(f"/* {path.name} */\n")
+        args = [f"--receipt-out={receipt}", f"--receipt-library={lib}", *(f"--contracts={f}" for f in extra)]
+        p, v = run(pork, args, ["divide.cpp"], d, include)
         check(p.returncode == 0 and receipt.exists(), f"--receipt-out: exit {p.returncode}: {p.stderr}")
         expect(v, "divide::quotient", "silver")
         expect(v, "divide::halve", "silver")
         expect(v, "divide::bump", "stone: not silver")
         expect(v, "divide::decrement", "silver")
         text = receipt.read_text() if receipt.exists() else ""
+        std = Path(include).parent / "contracts" / "std.c"
+        expected = [f"# contract {f.name} sha256 {hashlib.sha256(f.read_bytes()).hexdigest()}"
+                    for f in [std, *extra]]
+        hashes = [line for line in text.splitlines() if line.startswith("# contract ")]
+        check(hashes == expected, f"receipt: expected {expected}, got {hashes}")
+        for path in extra:
+            path.unlink()
         entries = {}
         for block in re.split(r"^function ", text, flags=re.M)[1:]:
             entries[re.search(r"^  name (.*)$", block, re.M).group(1)] = block
@@ -95,6 +107,11 @@ def main():
                             "in the receipt of libdivide.a")
         expect(v, "decremented", "stone: not silver (not supported): calls 'divide::decrement', silver in the "
                                  "receipt of libdivide.a, but the receipt carries no contract for it")
+
+        # Receipts written before contract hashes carry the same verdicts.
+        receipt.write_text(re.sub(r"^# contract .*\n", "", text, flags=re.M))
+        old, legacy = run(pork, [f"--receipt={receipt}"], ["app.cpp"], d, include)
+        check(old.returncode == p.returncode and legacy == v, f"legacy receipt: {legacy}, {old.stderr}")
 
         p, w = run(pork, [], ["divide.cpp", "app.cpp"], d, include)
         for name in ["by_zero", "guarded", "halved"]:

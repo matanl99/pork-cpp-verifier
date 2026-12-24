@@ -48,6 +48,15 @@ Changes since 0.15.0.
   within one function, handed to and from functions whose ownership can be
   followed (STN-244). [Local ownership](docs/local-ownership.md)
 
+### Receipts for libraries
+
+- **A Silver receipt names the contract files it was proved with.** A
+  receipt written with `--silver` has a comment for `std.c` and for each
+  `--contracts` file, in order, with the file name and the SHA-256 of
+  its contents: `# contract std.c sha256 …`. The lines are information to
+  compare by hand: Pork does not check them when it reads a receipt, and
+  it reads older receipts without them (STN-228).
+
 ### Tools
 
 - **`tools/contract_mutations.py`.** Runs a hand-written plan of edits

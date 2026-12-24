@@ -82,6 +82,7 @@ def main():
                    ["tally.cpp"], d)
         check(p.returncode == 0 and receipt.exists(), f"--receipt-out: exit {p.returncode}: {p.stderr}")
         text = receipt.read_text() if receipt.exists() else ""
+        check("# contract " not in text, "receipt: contract hashes without Silver")
         check(text.startswith("pork-receipt 1\npork "), "receipt: no header")
         check(re.search(r"^library libtally\.a sha256 [0-9a-f]{64}$", text, re.M) is not None, "receipt: no library line")
         check(re.search(r"^header tally\.hpp sha256 [0-9a-f]{64}$", text, re.M) is not None, "receipt: no header line")

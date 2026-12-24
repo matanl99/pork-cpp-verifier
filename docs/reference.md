@@ -402,6 +402,12 @@ assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
 namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
+With `--silver`, the receipt lists `std.c` followed by each `--contracts`
+file in command-line order. Each comment gives the file name without its
+directory and the SHA-256 of its contents (`# contract std.c sha256 …`).
+You can compare these hashes by hand. Pork ignores them when reading a
+receipt and accepts older receipts without them.
+
 When a public header is named (`--receipt-header`), the receipt records its
 path relative to the receipt (`../include/geo.hpp`) and its SHA-256, so a
 copy of the tree is checked against its own headers. It also records

@@ -326,12 +326,12 @@ std::string receiptHeaderName(const std::string& header) {
 }
 
 // --receipt-out: written after the analysis, as --reasons-out.
-int writeReceiptFile(int rc, const pork::ReceiptOut* receipt) {
+int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef contractHashes = {}) {
   if (receipt == nullptr || rc == pork::analysisFailed) return rc;
   std::error_code ec;
   llvm::raw_fd_ostream file(receiptOut, ec);
   if (!ec) {
-    file << receipt->text;
+    file << receipt->text << contractHashes;
     file.close();
     ec = file.error();
     file.clear_error();  // reported here, not again (fatally) when the stream goes
@@ -858,6 +858,21 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::vector<std::string> contracts{contractsDir + "/std.c"};
   contracts.insert(contracts.end(), contractFiles.begin(), contractFiles.end());
+  // Record the inputs before adding temporary files from imported receipts.
+  // Comments keep the hashes informational even for older readers.
+  std::string contractHashes;
+  if (receiptPtr) {
+    llvm::raw_string_ostream out(contractHashes);
+    for (const auto& path : contracts) {
+      auto hash = sha256Of(path);
+      if (!hash) {
+        llvm::errs() << fatal << "--receipt-out: cannot read contract file " << path << "\n";
+        return pork::analysisFailed;
+      }
+      out << "# contract ";
+      out.write_escaped(llvm::sys::path::filename(path)) << " sha256 " << *hash << "\n";
+    }
+  }
   // STN-228: the receipts' contracts, a C file each, for the calls of their
   // silver functions; removed when pork ends.
   std::vector<std::unique_ptr<llvm::FileRemover>> receiptContracts;
@@ -1035,7 +1050,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                            silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr);
     evaSummary();
     report.finish();
-    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
+    return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
   }
 
   std::string dir = silverCache;
@@ -1057,6 +1072,6 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << "pork: silver: " << cached.hits() << " of " << cached.hits() + cached.misses()
                  << " from cache (" << dir << ")\n";
   report.finish();  // SLV-89: raden om funktionerna utan svar står sist
-  return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
+  return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes);
 }
 }  // namespace
