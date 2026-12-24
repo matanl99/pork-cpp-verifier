@@ -1,6 +1,7 @@
 // STN-210: `for (std::jthread& t : v) t.join();` over a local
 // std::vector<std::jthread>, with nothing else in the body.
 #pragma once
+#include "ThreadFlow.hpp"
 
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
@@ -32,7 +33,7 @@ inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf) {
     return nullptr;
   const clang::Stmt* body = rf.getBody();
   if (const auto* cs = llvm::dyn_cast<clang::CompoundStmt>(body)) {
-    if (cs->size() != 1) return nullptr;
+    if (cs->size() != 1) return threadFlow && extendedJoinLoop(rf) ? v : nullptr;
     body = cs->body_front();
   }
   const auto* e = llvm::dyn_cast<clang::Expr>(body);

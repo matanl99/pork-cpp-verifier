@@ -103,6 +103,7 @@ add_library(pork_clang STATIC
   adapters/clang/ClosedRegion.cpp
   adapters/clang/CStorage.cpp
   adapters/clang/CheckerCalls.cpp
+  adapters/clang/ThreadFlow.cpp
   adapters/clang/CheckerSharing.cpp
   adapters/clang/CheckerIterators.cpp
   adapters/clang/Initialization.cpp
@@ -307,6 +308,9 @@ add_test(NAME owner_methods
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_methods.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_review
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_review.py $<TARGET_FILE:pork>)
+add_test(NAME thread_flow
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_thread_flow.py $<TARGET_FILE:pork>)
+
 # STN-244: check local ownership with and without the option.
 add_test(NAME local_owners
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_local_owners.py $<TARGET_FILE:pork>)

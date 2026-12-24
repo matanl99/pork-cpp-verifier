@@ -4457,6 +4457,11 @@ use of v is one of
     normal way has joined every thread, so v's loans end there, without the
     stop that clear() and the destructor request first. A join() that
     throws leaves the loop with v's loans still held.
+With --thread-flow the body in (c) may also contain built-in arithmetic
+on scalar variables and scalar declarations. There must be exactly one
+unconditional join. No other call, vector access, early exit or potentially
+throwing work is allowed. All loans remain live throughout the loop,
+including on an exceptional exit from join.
 No lambda captures v, and nothing else names it: no index, element,
 iterator, reference, copy, move, argument or return (`is used other than by
 emplace_back(f, args...), size(), empty(), reserve(n), clear() or a loop
@@ -5948,6 +5953,28 @@ return or a throw), or `... is used other than by the join() right after
 its declaration` (a second join, a move, a reference). Silver translates t
 as a std::jthread (SLV-159). A std::jthread (STN-206) needs no such form,
 since its destructor joins.
+
+Experimental path check (--thread-flow). Successful construction of a
+local thread in its own declaration creates a join obligation. Before
+construction there is no obligation. Track the union of joinable and
+joined states at each control-flow merge. A join requires a joinable
+thread and changes it to joined on normal completion. An if condition
+testing t.joinable() or its negation filters the two branches. No other
+uses are allowed, including move, detach, capture or aliasing.
+
+No joinable state may reach destruction, whether by fallthrough, return,
+break, continue or exceptional escape. The valid-join assumption above
+still applies. A local handler cannot rely on a throwing join having
+completed. The worker's loans end only on successful join or a branch
+known to have already joined. The proof does not depend on the result
+of any other condition. Built-in scalar work, blocks, simple if and
+while statements and direct non-throwing free function calls with scalar
+arguments are supported. A potentially throwing direct call or a second
+thread start needs a local catch (...) that discharges the obligation on
+every exceptional path. The second thread requires its own proof.
+Unsupported work while joinable rejects the function. There is no
+fallback to the adjacent-statement rule. Receipt output is unavailable
+in this experimental mode.
 
 STN-250  Types that may change thread or be shared  [allows] [rejects]
 The rules for tasks and threads (STN-190 and the rules that extend it)

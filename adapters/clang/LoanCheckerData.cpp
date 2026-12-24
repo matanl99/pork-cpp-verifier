@@ -2,6 +2,7 @@
 #include "ArrayOwnerCache.hpp"
 #include "OwnerConsumption.hpp"
 #include "TaskThread.hpp"
+#include "ThreadFlow.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
@@ -660,7 +661,8 @@ void LoanChecker::refine(State& e, const CFGBlock& pred, const CFGBlock& b) {
                                                          mc->getMethodDecl()->getNameAsString() == "joinable")
       if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
         if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd != nullptr && futureLocal(vd) && !threadVector(vd) &&
-                                                               vd->getType()->getAsCXXRecordDecl()->getName() == "jthread")
+                                                               (vd->getType()->getAsCXXRecordDecl()->getName() == "jthread" ||
+                                                                (threadFlow && plainThreadRecord(vd->getType()->getAsCXXRecordDecl()))))
           e.erase(vd);
   }
   refineWith(e, cond, onTrue);

@@ -2,6 +2,7 @@
 #include "OwnerConsumption.hpp"
 #include "OwnerAssignment.hpp"
 #include "TaskThread.hpp"
+#include "ThreadFlow.hpp"
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
@@ -977,7 +978,10 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   // STN-249: `t.join();` as the statement right after t's declaration.
   const DeclRefExpr* directJoin = nullptr;
-  if (plain) {
+  if (plain && threadFlow) {
+    if (!proveThreadJoin(vd, *owner))
+      return head + " requires exactly one join on every path before destruction (STN-249)";
+  } else if (plain) {
     auto ds = ctx.getParents(vd);
     const auto* decl = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
     auto cs = decl != nullptr ? ctx.getParents(*decl) : DynTypedNodeList(DynTypedNode());
@@ -1018,7 +1022,7 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
     }
     for (const Stmt* c : st->children()) walk(c);
   };
-  walk(owner->getBody());
+  if (!plain || !threadFlow) walk(owner->getBody());
   if (bad) return bad;
   std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
   if (auto r = asyncCall(*ce, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), true, tasks)) return r;
@@ -1254,7 +1258,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
       m != nullptr && inSystemHeader(*m) && pork::plainThreadRecord(m->getParent())) {
     std::string n = m->getNameAsString();
     const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-    bool known = isa<CXXDestructorDecl>(m) || n == "join" ||
+    bool known = isa<CXXDestructorDecl>(m) || n == "join" || (threadFlow && n == "joinable") ||
                  (ctor != nullptr && jthreadInit_ != nullptr && jthreadInit_->getConstructor() == ctor);
     if (!known) return "calls std::thread::" + n + " (" + std::string(threadsNotSupported) + ")";
     callees_.emplace(usr, Callee{displayName(callee), "std::thread::" + n, true, ""});

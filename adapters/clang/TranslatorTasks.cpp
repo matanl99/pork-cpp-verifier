@@ -1,6 +1,8 @@
 // The translation to C: tasks of std::async and threads (SLV-159).
 #include "Translator.hpp"
 #include "Lookup.hpp"
+#include "ThreadFlow.hpp"
+#include "TaskThread.hpp"
 
 #include <functional>
 
@@ -345,6 +347,10 @@ std::optional<std::string> Translator::concurrentTask() {
         return;
       }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
+      if (threadFlow && extendedJoinLoop(*rf)) {
+        out = "extended thread join loop" + std::string(tail159);
+        return;
+      }
       taskElements_.insert(rf->getLoopVariable());
       walk(rf->getBody());
       return;
@@ -491,6 +497,8 @@ Text Translator::taskElement(const Task& task) {
 }
 
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
+  if (threadFlow && plainThreadRecord(vd.getType()->getAsCXXRecordDecl()) && !immediateThreadJoin(vd))
+    return fail("non-immediate thread join (STN-249, not translated yet)");
   const FunctionDecl& fn = *task.callee;
   TRY(call, taskCall(task));
   const std::string n = varName(vd);

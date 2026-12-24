@@ -21,6 +21,7 @@
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
+#include "ThreadFlow.hpp"
 #include "PositionMode.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
@@ -181,6 +182,8 @@ llvm::cl::opt<bool> silverCounterexample(
 llvm::cl::opt<bool> positionIntervalsOpt(
     "position-intervals", llvm::cl::desc("Use experimental Stone interval proofs for argv and array positions"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> threadFlowOpt(
+    "thread-flow", llvm::cl::desc("Prove local thread joins on each path (experimental)"), llvm::cl::cat(category));
 llvm::cl::opt<bool> localOwnersOpt(
     "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
@@ -567,6 +570,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::positionIntervals = positionIntervalsOpt;
   if (positionIntervalsOpt && !receiptOut.empty()) {
     llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
+    return pork::analysisFailed;
+  }
+  pork::threadFlow = threadFlowOpt;
+  if (threadFlowOpt && !receiptOut.empty()) {
+    llvm::errs() << "pork: --thread-flow cannot be combined with receipt output\n";
     return pork::analysisFailed;
   }
   if (localOwnersOpt && !receiptOut.empty()) {
