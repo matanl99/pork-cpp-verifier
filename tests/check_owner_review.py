@@ -53,8 +53,9 @@ if shutil.which("cbmc"):
         with tempfile.TemporaryDirectory() as kept:
             output = analyze(fixture, "--silver", "--silver-jobs=1", "--no-silver-cache",
                              "--silver-eva=false", "--keep-c", kept)
+            # They build their own storage: no size bound applies (SLV-128).
             for function in ("last", "direct_last"):
-                expect(output, function, "silver (up to")
+                expect(output, function, "silver: assuming")
             for function in ("end", "direct_end"):
                 expect(output, function, "stone: not silver (error): precondition of 'Storage::at'")
             # Check the source in the translated operation, including hidden storage.
