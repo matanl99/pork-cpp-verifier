@@ -758,7 +758,7 @@ Reason Checker::throwOwn(const CXXConstructExpr& ce, const CXXRecordDecl& rd) {
 
 Reason Checker::throwStmt(const CXXThrowExpr& te) {
   // The owner grammar admits only literal throws and cleanup rethrows.
-  if (ownership_ && ownership_->owner() &&
+  if (ownership_ && (ownership_->owner() || ownership_->consumes()) &&
       (!te.getSubExpr() || isa<IntegerLiteral>(te.getSubExpr()->IgnoreParens()))) return {};
   static const std::set<std::string> allowed = {
       "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",

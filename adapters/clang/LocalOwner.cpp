@@ -27,16 +27,27 @@ bool scalar(QualType t) {
   return t->isArithmeticType() && !t.isVolatileQualified();
 }
 
-// Infer consumption only from a complete, non-throwing definition.
+// Entry transfers the owner. Any exceptional exit must follow the release.
 const Stmt* consumer(const FunctionDecl& f, unsigned depth = 0) {
   if (depth == 16) return nullptr;
   const auto* def = f.getDefinition();
   if (!def || isa<CXXMethodDecl>(def) || def->isTemplated() || def->isVariadic() ||
-      !def->getReturnType()->isVoidType() || def->getNumParams() != 1) return nullptr;
+      !def->getReturnType()->isVoidType() || (def->getNumParams() != 1 && def->getNumParams() != 2)) return nullptr;
   const auto* p = def->getParamDecl(0);
   if (!p->getType()->isPointerType() || !scalar(p->getType()->getPointeeType())) return nullptr;
   const auto* body = dyn_cast_or_null<CompoundStmt>(def->getBody());
-  if (!body || body->size() != 1) return nullptr;
+  if (!body) return nullptr;
+  if (def->getNumParams() == 2) {
+    if (body->size() != 2 || !def->getParamDecl(1)->getType()->isBooleanType()) return nullptr;
+    const auto* d = dyn_cast<CXXDeleteExpr>(body->body_front());
+    const auto* test = dyn_cast<IfStmt>(body->body_back());
+    if (!d || d->isArrayForm() || variable(d->getArgument()) != p || !test ||
+        test->getInit() || test->getConditionVariable() || test->getElse() || test->isConsteval() ||
+        variable(test->getCond()) != def->getParamDecl(1)) return nullptr;
+    const auto* t = dyn_cast<CXXThrowExpr>(test->getThen());
+    return t && t->getSubExpr() && isa<IntegerLiteral>(t->getSubExpr()->IgnoreParens()) ? d : nullptr;
+  }
+  if (body->size() != 1) return nullptr;
   if (const auto* next = dyn_cast<CallExpr>(body->body_front())) {
     if (!next->getDirectCallee() || next->getNumArgs() != 1 || variable(next->getArg(0)) != p)
       return nullptr;
@@ -147,7 +158,7 @@ struct Check {
     }
     if (const auto* call = dyn_cast<CallExpr>(s)) {
       const auto* dest = call->getDirectCallee();
-      if (!dest || !consumer(*dest) || call->getNumArgs() != 1 ||
+      if (!dest || !consumer(*dest) || (call->getNumArgs() == 2 && !value(call->getArg(1))) ||
           variable(call->getArg(0)) != owner)
         return "call requires a verified transfer of the original owner at line " + line(s);
       transfers->insert(dest);
@@ -263,10 +274,15 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   }
   if (block->size() == 1) {
     const auto* call = dyn_cast<CallExpr>(block->body_front());
-    if (call && call->getDirectCallee() && consumer(*call->getDirectCallee()) && call->getNumArgs() == 1) {
+    if (call && call->getDirectCallee() && consumer(*call->getDirectCallee())) {
       const auto* argument = dyn_cast<CallExpr>(call->getArg(0)->IgnoreParenImpCasts());
       Check shape{fd, nullptr, nodes_};
       if (!argument || !argument->getDirectCallee() || !shape.factory(*argument->getDirectCallee())) return;
+      // A sibling may run after the factory but before the callee takes over.
+      if (call->getNumArgs() == 2 && !shape.value(call->getArg(1))) {
+        failure = "local ownership: argument may throw before transfer";
+        return;
+      }
       for (const auto* arg : argument->arguments())
         if (!shape.value(arg)) return;
       callees_.insert(call->getDirectCallee());

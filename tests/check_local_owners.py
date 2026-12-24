@@ -86,3 +86,6 @@ check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
                       "second": reject, "conditional": "not-stone",
                       "accidental": reject + "call to 'forward -> drop'",
                       "lost": reject + "call to 'factory -> make_int'"}, "--local-owners")
+check("entry.cpp", {"release": "stone", "early": "not-stone: throws something",
+                    "safe": "stone", "local": "stone", "unsafe": reject + "argument may throw",
+                    "before": reject + "call to"}, "--local-owners")
