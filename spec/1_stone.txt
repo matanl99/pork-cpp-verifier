@@ -5065,7 +5065,16 @@ a read that succeeded assigned it, so the path where the condition says the
 stream is good assigns it, the other one does not, and a read that is a
 statement assigns nothing. `int n; if (!(in >> n)) return 0; return n;`
 and `while (in >> x) sum += x;` are allowed; a use of n on the failure
-path or after such a loop is rejected. That a read that succeeded stores
+path or after such a loop is rejected. The same holds for reads that are
+statements followed right away (nothing between them in the same block)
+by an if whose whole condition tests the state of the same stream: `in`,
+`!in`, `in.good()`, `in.fail()` or `!in.fail()`. A failed read sets
+failbit, which stays set until clear() ([iostate.flags]), so the path
+where that test says the stream has not failed is one where every one of
+those reads succeeded: `int n; in >> n; if (!in) return 0; return n;`. A
+test of another stream, bad() or eof(), a statement between the reads and
+the if, or a condition with more in it (`!in || k > 0`) is not such a
+test. That a read that succeeded stores
 its value rests on std's std::num_get ([facet.num.get.virtuals]); a facet
 of the program's own in the stream's locale could do otherwise, so the
 verdict carries the assumption `std::num_get`. A char array, a pointer and

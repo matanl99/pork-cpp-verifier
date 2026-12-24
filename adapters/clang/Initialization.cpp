@@ -125,6 +125,60 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
   return found;
 }
 
+namespace {
+
+// The variable a stream expression names: std::cin, a local stream or a
+// std::istream& parameter.
+const VarDecl* streamVariable(const Expr* e) {
+  if (e == nullptr) return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  return dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+}
+
+const Expr* logicalCondition(const Expr* c) {
+  if (c == nullptr) return nullptr;
+  c = c->IgnoreParenImpCasts();
+  if (const auto* w = dyn_cast<ExprWithCleanups>(c)) c = w->getSubExpr()->IgnoreParenImpCasts();
+  return c;
+}
+
+// STN-171: a test of an input stream's state, `in` (the conversion to
+// bool), `in.good()` or `in.fail()`, with std's `!` already taken off by
+// the caller. goodWhenTrue: true means no read on it has failed since the
+// last clear() (failbit is set by a failed read and stays set).
+struct StateQuery {
+  const VarDecl* stream = nullptr;
+  bool goodWhenTrue = true;
+};
+
+std::optional<StateQuery> stateQuery(const Expr* c) {
+  c = c->IgnoreParenImpCasts();
+  const Expr* object = nullptr;
+  bool good = true;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && oc->getOperator() == OO_Exclaim) {
+    const auto* fd = oc->getDirectCallee();
+    if (fd == nullptr || !inSystem(*fd) || oc->getNumArgs() != 1) return std::nullopt;
+    object = oc->getArg(0);  // the caller counted the `!`
+  } else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    if (md == nullptr || !inSystem(*md) || mc->getNumArgs() != 0) return std::nullopt;
+    std::string owner = md->getParent()->getQualifiedNameAsString();
+    if (owner != "std::basic_ios" && owner != "std::ios_base") return std::nullopt;
+    if (isa<CXXConversionDecl>(md)) good = true;
+    else if (md->getNameAsString() == "good") good = true;
+    else if (md->getNameAsString() == "fail") good = false;
+    else return std::nullopt;
+    object = mc->getImplicitObjectArgument();
+  } else {
+    return std::nullopt;
+  }
+  const VarDecl* stream = streamVariable(object);
+  if (stream == nullptr) return std::nullopt;
+  return StateQuery{stream, good};
+}
+
+}  // namespace
+
 // STN-171: `int n; if (!(in >> n)) return 0; return n;`. clang's analysis
 // counts `in >> n` as an initialization (n is a T& argument), but a read
 // that fails may leave n as it was ([istream.formatted.arithmetic],
@@ -163,13 +217,35 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
   };
   scan(fd.getBody());
   if (targets.empty()) return targets;
+  using Set = std::set<const VarDecl*>;
+  ParentMap parents(fd.getBody());
+  // The scalar targets of the input statements right before `ifs` in its
+  // block of statements, all reading from `stream`; none if anything else
+  // stands between them and the if.
+  auto readsBefore = [&](const IfStmt* ifs, const VarDecl* stream) {
+    Set out;
+    const auto* block = dyn_cast_or_null<CompoundStmt>(parents.getParent(ifs));
+    if (block == nullptr) return out;
+    std::vector<const Stmt*> body(block->body_begin(), block->body_end());
+    auto at = std::ranges::find(body, ifs);
+    while (at != body.begin()) {
+      const auto* e = dyn_cast<Expr>(*--at);
+      if (e == nullptr) break;
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+      auto in = inputExpr(e);
+      if (!in || streamVariable(in->streamExpr) != stream) break;
+      if (!in->getline)
+        for (const Expr* t : in->targets)
+          if (const VarDecl* vd = local(t)) out.insert(vd);
+    }
+    return out;
+  };
   AnalysisDeclContextManager mgr(fd.getASTContext());
   mgr.getCFGBuildOptions().setAllAlwaysAdd();
   AnalysisDeclContext* ac = mgr.getContext(&fd);
   CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
   if (cfg == nullptr) return std::nullopt;
   prepareCfg(*cfg);
-  using Set = std::set<const VarDecl*>;
   // The targets a block's branch assigns, and the successor where they are
   // assigned (the stream converted to true).
   auto branchInput = [&](const CFGBlock& b) -> std::pair<Set, const CFGBlock*> {
@@ -188,11 +264,22 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
     // inputExpr takes std's `!` and the conversion to bool itself.
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && oc->getOperator() == OO_Exclaim)
       negated = !negated;
-    auto in = inputExpr(c);
-    if (!in || in->getline) return {};
     Set out;
-    for (const Expr* t : in->targets)
-      if (const VarDecl* vd = local(t)) out.insert(vd);
+    if (auto in = inputExpr(c); in && !in->getline) {
+      for (const Expr* t : in->targets)
+        if (const VarDecl* vd = local(t)) out.insert(vd);
+    } else if (auto q = stateQuery(c)) {
+      // `in >> a; if (!in) return 0;`: the state of the stream, tested in
+      // the whole condition of the if right after the reads, says whether
+      // they all succeeded (failbit stays set until clear()).
+      const auto* ifs = dyn_cast_or_null<IfStmt>(b.getTerminatorStmt());
+      if (ifs == nullptr || ifs->getConditionVariable() != nullptr || ifs->getInit() != nullptr ||
+          logicalCondition(ifs->getCond()) != logicalCondition(b.getLastCondition()))
+        return {};
+      out = readsBefore(ifs, q->stream);
+      if (!q->goodWhenTrue) negated = !negated;
+    }
+    if (out.empty()) return {};
     auto it = b.succ_begin();
     if (negated) ++it;
     return {out, it->getReachableBlock()};

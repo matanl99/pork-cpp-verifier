@@ -88,12 +88,21 @@ int used_after_failure(std::istream& in) {
   return 0;
 }
 
+// The read as a statement, tested right after: as the read in the condition.
 // rules: STN-171
-// expect: not-stone: local variable 'n' is read into before it is assigned, and used where the read may have failed
+// expect: stone: assuming input std::istream&
 int read_as_statement(std::istream& in) {
   int n;
   in >> n;
   if (in.fail()) return 0;
+  return n;
+}
+
+// rules: STN-171
+// expect: not-stone: local variable 'n' is read into before it is assigned, and used where the read may have failed
+int read_unchecked(std::istream& in) {
+  int n;
+  in >> n;
   return n;
 }
 
