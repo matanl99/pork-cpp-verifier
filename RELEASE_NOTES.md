@@ -209,6 +209,10 @@ Changes since 0.15.0.
   class.** When the first reason of more than half of a class's reported
   methods is the type of the same field, the summary says so once, with
   the count when it is not all of them.
+- **Returning a value field of a borrowed result.** A method that returns
+  `at_index(i).x`, where `at_index` returns a const reference into the
+  object it was called on, is accepted as `return at_index(i);` already
+  was. A local or a temporary as the source is still rejected (STN-10).
 
 ### Silver
 

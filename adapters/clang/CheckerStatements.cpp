@@ -1582,12 +1582,20 @@ Reason Checker::refReturnSource(const Expr* e) const {
     return refReturnSource(c->getFalseExpr());
   }
   if (isTemporary(e) || e->isPRValue()) return std::string("returns a reference to a temporary");
+  // STN-10: a value field of a borrowed result lives as long as that
+  // result's owner. Keep the original path for all other field accesses.
+  const Expr* owner = e;
+  while (const auto* member = dyn_cast<MemberExpr>(owner)) {
+    const auto* field = dyn_cast<FieldDecl>(member->getMemberDecl());
+    if (member->isArrow() || !field || field->getType()->isReferenceType() || field->isBitField()) break;
+    owner = stripNoOp(member->getBase());
+  }
   // `return at_index(i);`: en egen const-metod utan referensparametrar
   // pekar in i sitt objekt (bara här; som lokal referens är den ett lån, STN-33).
-  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(owner);
       mc != nullptr && mc->getMethodDecl() != nullptr && returnsConstRefIntoThis(*mc->getMethodDecl()))
     e = mc->getImplicitObjectArgument();
-  else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+  else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(owner);
            oc != nullptr && oc->getNumArgs() > 0 && oc->getDirectCallee() != nullptr &&
            returnsConstRefIntoThis(*oc->getDirectCallee()))
     e = oc->getArg(0);

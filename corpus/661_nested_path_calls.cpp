@@ -160,3 +160,21 @@ PORK_RUN_CASES({"trim", [] { std::string s = "  ab  "; return trim(s) == "ab" ? 
                   return v.size() == 2 ? 0 : 1;
                 }});
 #endif
+
+struct Point { int x; };
+struct Points {
+  Point point;
+  // rules: STN-10
+  // expect: stone
+  const Point& at(int) const { return point; }
+  // rules: STN-10
+  // expect: stone
+  const int& coordinate(int i) const { return at(i).x; }
+};
+
+// rules: STN-10
+// expect: not-stone: does not outlive the call
+const int& local_coordinate(int i) {
+  Points local{};
+  return local.at(i).x;
+}

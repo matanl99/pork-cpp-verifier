@@ -728,8 +728,9 @@ path into `*this` (const methods only) or into a reference parameter, const
 or not, or `c ? a : b` of such paths. The caller borrows the object or
 argument. A call of such a const method without reference or pointer
 parameters (not trusted, not std) may be returned in turn, as a path into the
-object it was called on (`return at_index(i);`). Bound to a local reference it
-is still a loan of the object (STN-62).
+object it was called on (`return at_index(i);`). The same holds for a
+path of non-reference value fields of the result (`return at_index(i).x;`).
+Bound to a local reference it is still a loan of the object (STN-62).
 A call of a function of the program, defined in the unit, that is not a
 member function of an object, returns `const T&` and has no pointer
 parameter may be returned in turn (`return id(x);`, `return pick(x, y);`,
