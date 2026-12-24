@@ -32,7 +32,17 @@ array, models = verify("silver_array.cpp")
 check(array, "Array::~Array Late::~Late last lateLast empty zero")
 check(array, "end lateEnd", "stone: not silver (error)", "precondition")
 check(array, "Late::Late", "stone: not silver (model limit)", "owning array")
-assert any(": Array::Array: silver" in line for line in array)
+# Resolve overloads by their source declarations, independent of line numbers.
+source = (root / "tests/unique_owner/silver_array.cpp").read_text().splitlines()
+for signature, verdict, reason in [
+    ("Array()", "silver", ""),
+    ("explicit Array(size_t n)", "stone: not silver (model limit)", "owning array"),
+    ("Array(Array&& o)", "silver", "up to"),
+]:
+    locations = [i for i, line in enumerate(source, 1) if line.strip().startswith(signature)]
+    assert len(locations) == 1, signature
+    check([line for line in array if f"silver_array.cpp:{locations[0]}:" in line.partition(": ")[0]],
+          "Array::Array", verdict, reason)
 check(array, "Array::clear Array::size cleared")
 check(array, "wrongClear", "stone: not silver (error)", "postcondition")
 check(array, "Array::resize", "stone: not silver (model limit)", "owning array")
