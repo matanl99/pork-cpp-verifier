@@ -1,6 +1,9 @@
 // STN-245: scalar loads and stores carry the field alignment. Escaping
 // an address or passing a receiver requires the full type alignment.
 #include "Alignment.hpp"
+#include <clang/AST/Attr.h>
+#include <clang/Basic/SourceManager.h>
+#include <llvm/ADT/SmallPtrSet.h>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
@@ -9,6 +12,60 @@
 using namespace clang;
 namespace pork {
 namespace {
+// STN-246: inspect aliases before canonicalization erases their promises.
+struct AlignmentPromises {
+  ASTContext& ctx;
+  llvm::SmallPtrSet<const Type*, 16> seen;
+  const char* problem = nullptr;
+
+  void type(QualType t) {
+    if (problem || t.isNull() || t->isDependentType() || !seen.insert(t.getTypePtr()).second) return;
+    if (const auto* alias = dyn_cast<TypedefType>(t.getTypePtr())) {
+      const auto* d = alias->getDecl();
+      if (d->hasAttr<AlignValueAttr>()) problem = "align_value";
+      if (d->hasAttr<AlignedAttr>() &&
+          d->getMaxAlignment() > ctx.getTypeAlignIfKnown(d->getUnderlyingType().getCanonicalType()))
+        problem = "aligned";
+      return type(d->getUnderlyingType());
+    }
+    if (const auto* ts = dyn_cast<TemplateSpecializationType>(t.getTypePtr()))
+      for (const auto& a : ts->template_arguments())
+        if (a.getKind() == TemplateArgument::Type) type(a.getAsType());
+    QualType next = t.getSingleStepDesugaredType(ctx);
+    if (next != t) return type(next);
+    if (t->isPointerType() || t->isReferenceType()) return type(t->getPointeeType());
+    if (const auto* a = ctx.getAsArrayType(t)) return type(a->getElementType());
+    if (const auto* fn = t->getAs<FunctionProtoType>()) {
+      type(fn->getReturnType());
+      for (QualType p : fn->param_types()) type(p);
+    }
+    const auto* rd = t->getAsCXXRecordDecl();
+    if (!rd || !rd->hasDefinition() || ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return;
+    for (const auto* f : rd->getDefinition()->fields()) decl(f);
+    for (const auto& b : rd->getDefinition()->bases()) type(b.getType());
+  }
+
+  void decl(const ValueDecl* d) {
+    if (d->hasAttr<AlignValueAttr>()) problem = "align_value";
+    type(d->getType());
+  }
+
+  void body(const Stmt* s) {
+    if (!s || problem) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const auto* d : ds->decls())
+        if (const auto* v = dyn_cast<ValueDecl>(d)) decl(v);
+    if (const auto* e = dyn_cast<Expr>(s)) type(e->getType());
+    if (const auto* c = dyn_cast<ExplicitCastExpr>(s)) type(c->getTypeAsWritten());
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
+      decl(d->getDecl());
+      for (const auto& a : d->template_arguments())
+        if (a.getArgument().getKind() == TemplateArgument::Type) type(a.getArgument().getAsType());
+    }
+    for (const auto* child : s->children()) body(child);
+  }
+};
+
 bool underaligned(const FieldDecl& f) {
   const auto* rd = f.getParent();
   if (!rd || !rd->isCompleteDefinition() || rd->isDependentContext() ||
@@ -58,6 +115,17 @@ const FieldDecl* packedUse(const Stmt* s) {
 }
 
 std::optional<std::string> alignmentProblem(const FunctionDecl& fd) {
+  AlignmentPromises promises{fd.getASTContext(), {}};
+  for (const auto* d : fd.redecls()) {
+    promises.type(d->getReturnType());
+    for (const auto* p : d->parameters()) promises.decl(p);
+  }
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&fd))
+    promises.type(fd.getASTContext().getCanonicalTagType(m->getParent()));
+  promises.body(fd.getBody());
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
+    for (const auto* init : ctor->inits()) promises.body(init->getInit());
+  if (promises.problem) return std::string("unsupported alignment promise '") + promises.problem + "' (STN-246)";
   const auto* bad = packedUse(fd.getBody());
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const auto* init : ctor->inits())

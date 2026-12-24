@@ -5685,3 +5685,9 @@ alignment. Its address shall not escape, including through a reference
 or a member call, unless both the enclosing record alignment and the
 field offset guarantee the natural alignment of its type. Use the actual
 target layout, including packing pragmas and compilation flags.
+
+STN-246  Alignment promises on aliases and pointers [allows] [rejects]
+A typedef or using alias may not raise the alignment of the underlying
+type with aligned. Reject align_value on pointer variables, parameters
+and aliases. An alignas declaration on a class or variable provides
+actual storage alignment and remains permitted.
