@@ -207,7 +207,7 @@ omit the restricted contract.
 
 ### Finding a proof bound
 
-`--silver-find-bound` enables an optional search after a Silver safety
+With CBMC, auto enables `--silver-find-bound`. It searches after a Silver safety
 query hits its time or conflict limit. The usual hunt, Eva and proof stages run first. A timeout gives no
 information about which input values the solver covered. Pork tries fresh
 queries. Each successful step requires both a legal input and a proof of
@@ -786,7 +786,10 @@ the name of a libc function the prover models itself. Without a contract:
 
 ### Combined Silver preset
 
-`--silver --silver-auto` enables these options together with CBMC.
+With CBMC, `--silver` and `--silver --silver-auto` enable the same
+options. This also applies to the Silver phase requested by Gold or
+Diamond. Use `--silver-auto=false` to restore the previous strategy.
+ESBMC retains its own defaults. Small witnesses remain opt-in.
 
 ```sh
 --silver-loop-generator=builtin --silver-accumulator-induction --silver-slice-induction --silver-solver=auto --silver-find-bound
@@ -813,7 +816,7 @@ that limit with `--silver-solver=auto` remains an error.
 `--silver-timeout` applies per attempt. A retry can consume another full
 timeout, including during bound search. Use `--silver-find-bound=false` to
 skip the extra search and `--silver-induction-stats=false` to hide the
-induction summary. Plain `--silver` keeps the existing defaults.
+induction summary. All Silver attempts share the [function budget](#time-memory-and-effort).
 
 ### Induction statistics
 
@@ -848,12 +851,12 @@ The loop may be only one of several costs in the query.
 |---|---|---|
 | `--silver-prover` | `cbmc` | `esbmc` proves the same C program with the same contracts. |
 | `--silver-induction-stats` | automatic | [Report loop matches and unrolled retries](#induction-statistics). Can be enabled without changing the proof strategy. |
-| `--silver-auto` | off | [Combined Silver preset](#combined-silver-preset) for CBMC. Explicit options take precedence. |
+| `--silver-auto` | on with CBMC | [Combined Silver preset](#combined-silver-preset) for CBMC. Explicit options take precedence. |
 | `--silver-small-witness` | off | Experimental CBMC option, separate from `--silver-auto`. Try one element per eligible input vector of records before ordinary precondition and reachability queries. Each probe gets up to two seconds of solver time or the shorter configured timeout. Missing witnesses or incomplete reachability trigger the full query and can increase total time. Safety and `PORK_PROVED_FOR` validation always keep the full input bounds. |
-| `--silver-accumulator-induction` | off | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
-| `--silver-slice-induction` | off | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
-| `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |
-| `--silver-solver` | `cadical` when installed, else CBMC's built-in MiniSAT | CBMC accepts `auto` for the sequential portfolio. `minisat-raw` runs built-in MiniSAT without SAT preprocessing (experimental), another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
+| `--silver-accumulator-induction` | on with CBMC | Experimental with CBMC. Check an inferred bound for an integer count or shifted sum in a fixed-trip loop. |
+| `--silver-slice-induction` | on with CBMC | Experimental with CBMC. Check guarded slices, prefixes, table fills and full-vector loops with prepared nested tables by induction. Allow independent byte loads in model B. |
+| `--silver-loop-generator` | `builtin` with CBMC | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |
+| `--silver-solver` | `auto` with CBMC unless a conflict limit is set | CBMC accepts `auto` for the sequential portfolio. `minisat-raw` runs built-in MiniSAT without SAT preprocessing (experimental), another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
 
 For Diamond equality queries, the default and `--silver-solver=auto` prefer
 Bitwuzla through CBMC when it is on PATH and either body uses integer
@@ -863,7 +866,7 @@ magnitude. This can avoid timeouts comparing expressions such as
 are unchanged. Explicit solver names and a nonzero conflict limit keep
 their usual behavior. Without Bitwuzla the normal SAT solver is used.
 
-The experimental `--silver-solver=auto` also prefers Bitwuzla for a
+The default CBMC portfolio (`--silver-solver=auto`) also prefers Bitwuzla for a
 Diamond equality check when either compared function has one of these
 integer operations, including the corresponding compound assignments.
 
@@ -892,15 +895,16 @@ The default order for an uncached query depends on what Pork is checking.
    Only the output comparison uses the arithmetic rules above.
 
 Loop generators are selected separately by `--silver-loop-generator`
-and supply candidates for checked induction. Auto does not start a
-loop generator. Solver selection preserves the generated assertions.
+and supply candidates for checked induction. The Silver preset selects
+`builtin`. The solver flag alone leaves the generator unchanged.
 
-With `--silver-solver=auto`, Silver starts with the solver selected above.
-On a timeout it retries the same generated C once with built-in MiniSAT
+For ordinary queries, `--silver-solver=auto` starts with CaDiCaL if
+installed and CBMC’s built-in MiniSAT otherwise.
+If time remains after a timeout, it retries the same generated C once with built-in MiniSAT
 and `--no-sat-preprocessor`. A timeout on the short pass goes directly to
 the full unwind for this retry. Each process has its own `--silver-timeout`
 and `--silver-memory` limit. A second attempt can therefore add another
-timeout interval. No additional parallel jobs are started.
+timeout interval if the function budget permits. No additional parallel jobs are started.
 
 The portfolio keeps every completed result, including failures and
 reachability markers. Two timeouts leave the query unanswered. The
@@ -922,18 +926,37 @@ killed when it ends, so no solver is left running.
 | Option | Default | |
 |---|---|---|
 | `--silver-effort` | `quick` | `quick`, `normal` or `thorough`: sets the timeout, Eva and the random reachability runs. An option given explicitly wins. |
-| `--silver-timeout` | from the effort (quick: 10 s) | Seconds per proof. |
+| `--silver-timeout` | from the effort (quick: 10 s) | Seconds per prover attempt. Zero removes this limit. |
+| `--silver-budget` | 30 s at quick effort with auto | Shared active seconds per Silver function. Zero disables the shared limit. |
 | `--silver-memory` | 4096 | MB per prover run, 0 = no limit. |
-| `--silver-jobs` | cores, at most 3/4 of RAM / `--silver-memory` | Prover runs in parallel. Verdicts do not depend on it. |
-| `--silver-find-bound` | off | [Suggest a verified input range](#finding-a-proof-bound) after a Silver timeout or conflict limit. |
+| `--silver-jobs` | cores, at most 3/4 of RAM / `--silver-memory` | Prover runs in parallel. Timing can affect which queries finish. |
+| `--silver-find-bound` | on with CBMC | [Suggest a verified input range](#finding-a-proof-bound) after a Silver timeout or conflict limit. |
 | `--silver-conflicts` | 0 (no limit) | Conflicts per solver call (cbmc with CaDiCaL only). Unlike a timeout, the result does not depend on machine load. |
 | `--silver-hunt`, `--silver-hunt-timeout` | 4 iterations, 3 s | A short search pass for errors before the proof. Finding nothing says nothing. 0 turns it off. |
 | `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See the [README](../README.md#silver-provers-and-solvers). |
+
+With auto, the shared limit is three times the per-attempt timeout, at
+least 30 seconds. Quick, normal and thorough therefore give 30, 90 and
+360 seconds. With `--silver-timeout=0` or `--silver-auto=false` there
+is no implicit shared limit. An explicit `--silver-budget` always wins.
+
+The clock runs while at least one worker handles a Silver query for this
+function, including checks of the generated C, early passes, preconditions,
+reachability, solver retries, model variants and range search. Overlapping
+queries count once. Time waiting in the queue between batches is free.
+Each root has its own budget. Translation, other roots and subsequent
+Gold and Diamond queries have separate costs. Process polling and cleanup
+can add a little time. This limit does not bound the whole command.
 
 A function that reaches a limit is `not silver (no answer)`: neither proved
 nor refuted. The report ends with the functions that had no answer and the
 command that proves one of them alone with more time or memory, for example
 `--silver-function=solve --silver-effort=thorough`.
+
+If the function budget expires, raise `--silver-budget` for a targeted
+run. A longer per-attempt timeout alone cannot extend an explicit budget.
+An optional search can run out of time after the main verdict is known.
+A completed proof retains its original scope.
 
 ### Cache
 
@@ -944,6 +967,7 @@ of the prover configuration (version, options, `--unwind`, the contents of
 contract files). Only what changed is proved again. Moving a function in its
 file changes its `#line`, so it is proved again.
 
+Pork never saves exhaustion of a shared function budget as a query timeout.
 Time and memory limits are not part of the key: an answer holds whatever the
 limit. A timeout, an out-of-memory result and a solver that gave up are
 saved with their limit and reused only while the new limit is not larger, so

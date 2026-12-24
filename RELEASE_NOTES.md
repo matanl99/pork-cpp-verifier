@@ -21,6 +21,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `part <= whole`), and the guard that makes it provable, with what was
   measured. New example `examples/guard_quotient.cpp`.
 
+- Silver with CBMC now defaults to `--silver-auto`. Use
+  `--silver-auto=false` for the previous strategy. Silver queries for
+  one function share an active time budget of 30 seconds at quick effort.
+  `--silver-budget=N` sets seconds and zero removes this shared limit.
+  `--silver-timeout` still limits each attempt.
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a

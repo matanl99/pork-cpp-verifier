@@ -66,7 +66,7 @@ on `PATH`.
 
 | Prover | Default solver | Optional solver selection |
 |---|---|---|
-| [CBMC](https://github.com/diffblue/cbmc) 6.x (default) | CaDiCaL when `cadical` is on `PATH`, otherwise CBMC's built-in MiniSAT, which requires no separate installation. | Use [`--silver-solver auto`](docs/reference.md#provers-and-solvers) for a second attempt after a timeout, or select `--silver-solver minisat`, `z3`, or `cvc5` with the corresponding executable on `PATH`. |
+| [CBMC](https://github.com/diffblue/cbmc) 6.x (default) | CaDiCaL when `cadical` is on `PATH`, otherwise CBMC's built-in MiniSAT, which requires no separate installation. | The default [solver portfolio](docs/reference.md#provers-and-solvers) retries eligible timeouts within the remaining budget. To select a solver directly, use `--silver-solver minisat`, `z3`, or `cvc5` with the corresponding executable on `PATH`. |
 | [ESBMC](https://github.com/esbmc/esbmc) (`--silver-prover=esbmc`) | Use an ESBMC build with Bitwuzla support. | Use `--silver-solver z3`, for example, with an ESBMC build that includes Z3 support. |
 
 Two more tools are used when they are on `PATH`. Silver works without
@@ -77,18 +77,24 @@ them; they save prover time.
 | [Frama-C](https://frama-c.com) with its Eva plug-in (`frama-c`) | Abstract interpretation, tried before the prover. Eva can only prove: what it cannot prove goes to the prover, and its alarms are never findings. `--silver-eva` sets it explicitly. |
 | A C compiler (`cc`) | Random reachability runs. Silver also checks that every statement can be reached under the model, so that no proof holds only because code is never entered. That check is compiled and run with random inputs first; when the runs reach every statement, the prover is not needed for it. The runs never look for errors and never show that something cannot be reached. `--silver-fuzz-reach` sets it explicitly. |
 
-### Try the combined Silver preset
+### Choose a Silver time budget
+
+With CBMC, `--silver` now uses [auto](docs/reference.md#combined-silver-preset).
+It keeps the early reachability, Hunt and Eva passes, adds induction rules,
+retries eligible timeouts with another solver and looks for verified input
+ranges. Try the default, give one function more time, or select the previous
+strategy.
 
 ```sh
-./build/release/pork --silver --silver-auto examples/find_bound.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver examples/find_bound.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-function=split_product --silver-budget=60 --silver-timeout=15 examples/find_bound.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-auto=false examples/find_bound.cpp -- -std=c++23 -Iinclude
 ```
 
-With CBMC, the experimental [Silver preset](docs/reference.md#combined-silver-preset)
-enables extra induction rules, automatic solver selection and a search for
-verified input ranges. It keeps the usual reachability, Hunt and Eva settings.
-Each attempt gets its own timeout, so the whole run can take longer. Use
-`--silver-auto --silver-find-bound=false` to skip the range search.
-Plain `--silver` keeps its existing defaults.
+By default a CBMC attempt has 10 seconds. All Silver attempts for one
+function share 30 seconds of active time. Parallel attempts share one
+clock. Use `--silver-budget=0` to remove the shared limit or
+`--silver-find-bound=false` to skip the search for input ranges.
 
 For vectors of records, try `--silver --silver-small-witness` with CBMC.
 This separate experiment looks for precondition and reachability witnesses
@@ -107,7 +113,7 @@ two levels and then select Bitwuzla explicitly if installed.
 
 Silver checks both functions and the declared equivalence. Diamond also
 reports the level for the proved relation. The last command selects
-Bitwuzla directly. For the equality check, the experimental
+Bitwuzla directly. For the equality check, the default
 `auto` mode selects Bitwuzla if `bitwuzla` is on PATH. The summary counts
 these selections on uncached queries. Without Bitwuzla, CBMC uses its
 usual SAT solver and the comparison may time out. See the
@@ -115,12 +121,12 @@ usual SAT solver and the comparison may time out. See the
 
 ### Check whether induction applies
 
-Run the same input with and without experimental induction. The first
-command reports the built-in forms. The second also tries accumulators.
+Run the same input with the previous strategy and with auto. The second
+command also tries accumulator and slice induction and the built-in generator.
 
 ```sh
-./build/release/pork --silver --silver-induction-stats examples/one_operation.cpp -- -std=c++23 -Iinclude
-./build/release/pork --silver --silver-accumulator-induction examples/one_operation.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-auto=false --silver-induction-stats examples/one_operation.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver examples/one_operation.cpp -- -std=c++23 -Iinclude
 ```
 
 A loop can reach Silver by unrolling even when no form matches. See
@@ -136,8 +142,8 @@ found). A proof that hits a limit is inconclusive, never Silver, and the
 report ends with the functions that had no answer and the command that
 proves one of them alone with more time or memory, for example
 `--silver-function=solve --silver-effort=thorough` (120 s) or a higher
-`--silver-timeout` or `--silver-memory`. The cache keeps every answer, so the
-other functions come from it.
+`--silver-timeout` or `--silver-memory`. Completed proofs and findings can be reused. A depleted
+function budget is never saved as a per-attempt timeout.
 
 Before Eva and the proof, Silver runs a short search pass with cbmc: 4
 iterations of every loop (also loops with a known count), 3 seconds per
@@ -480,7 +486,7 @@ copy of `pork/annotations.hpp`, update it with the Pork executable.
 
 ### Ask Pork to suggest a proof bound
 
-If a Silver safety proof hits a time or conflict limit, try the optional search on
+If a Silver safety proof hits a time or conflict limit, see how auto searches for a useful range on
 [an example with two integer parameters](examples/find_bound.cpp).
 
 ```sh
