@@ -414,6 +414,15 @@ Changes since 0.15.0.
   as a constant, also through a constexpr pointer to the function. The
   library may call what it is handed, so such a constant is now rejected
   as one built by the program is (STN-22).
+- **A view of an object's own storage stored by a std call was
+  accepted.** Storing a view of one field in another field of the same
+  object was rejected for an assignment but not through a call such as
+  `views_.push_back(v)`, `emplace_back`, `insert` or `assign`, with `v` a
+  view of `buffer_`. A copy of such an object holds views of the
+  original's storage, which dangle when the original is gone. These
+  calls are now rejected. `insert_or_assign` of a map also stored its
+  arguments without any check of what they borrow, a view of a local
+  included; it is now followed as the other inserting calls (STN-92).
 
 ## 0.15.0
 

@@ -1104,7 +1104,10 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     // STN-170, STN-171: std:s `<<`, `>>` och getline på en lokal ström
     // kopierar tecken och lagrar inget lån i strömmen
     // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
-    if ((effect == Effect::standard || effect == Effect::insert) && !localStreamCall(call)) {
+    // insert_or_assign is a writeAccess that also inserts its arguments.
+    if ((effect == Effect::standard || effect == Effect::insert ||
+         (effect == Effect::writeAccess && rule.insertsArguments)) &&
+        !localStreamCall(call)) {
       // emplace_back(args...) and the like construct the element
       // from args; an argument copied into it is not stored as a loan.
       std::vector<Operand> stored = ops;
@@ -1260,9 +1263,34 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       }
     }
     std::vector<PlaceRef> incoming;
+    // own[i]: incoming[i] comes from an iterator of a std container that
+    // points into the object the member function is called on
+    // (`v.insert(v.begin(), x)`, `v.insert(v.end(), v.begin(), v.end())`):
+    // a position in the object, or what its own elements already hold.
+    // Neither is a new loan of the object's storage (STN-92).
+    std::vector<bool> own;
+    auto intoObject = [&](const Operand& other) {
+      if (!o.object || md == nullptr || !inStd(*md)) return false;
+      const CXXRecordDecl* rd = other.e->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      if (rd == nullptr || !inStd(*rd) || rd->getNameAsString().find("iterator") == std::string::npos) return false;
+      std::vector<PlaceRef> at = values(other.e, s);
+      if (at.empty()) return false;
+      for (const PlaceRef& r : at) {
+        bool inside = false;
+        for (const PlaceRef& w : where)
+          inside = inside || (w.place.root == r.place.root && w.place.path.size() <= r.place.path.size() &&
+                              std::equal(w.place.path.begin(), w.place.path.end(), r.place.path.begin()));
+        if (!inside) return false;
+      }
+      return true;
+    };
+    bool fromOwn = false;  // of the operand whose loans are being added
     for (std::size_t j = 0; j < ops.size(); ++j) {
+      own.resize(incoming.size(), fromOwn);
+      fromOwn = false;
       if (j == k) continue;
       const Operand& other = ops[j];
+      fromOwn = intoObject(other);
       // STN-199, [func.wrap.func.con]: `f = callable` keeps a copy of a
       // callable that holds no loans (LocalCheck allows no other).
       if (o.object && md != nullptr && stdFunctionConversion(*md) != nullptr) continue;
@@ -1336,8 +1364,9 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
           incoming.push_back(r);
         }
     }
+    own.resize(incoming.size(), fromOwn);
     if (incoming.empty()) continue;
-    storeIn(where, incoming, call, s);
+    storeIn(where, incoming, call, s, own);
     if (error_) return;
   }
 }
@@ -1345,7 +1374,7 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
 // Lånen `incoming` kan ha lagrats i `where`: en lokal variabel får dem, en
 // parameter eller *this får inga lån av något som inte överlever funktionen.
 void LoanChecker::storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
-             State& s) {
+             State& s, const std::vector<bool>& own) {
   for (const PlaceRef& w : where) {
     const auto* vd = dyn_cast_or_null<VarDecl>(w.place.root.decl);
     if ((w.place.root.kind == Root::object && w.place.path.empty() && vd != nullptr && vd->hasLocalStorage() &&
@@ -1356,6 +1385,16 @@ void LoanChecker::storeIn(const std::vector<PlaceRef>& where, const std::vector<
     } else if (w.place.root.kind == Root::referent || w.place.root.kind == Root::self) {
       if (checking_) record_.known = false;
       escape(incoming, call, "may store");
+      // STN-92: also through a std call (`nodes_.push_back(n)` with n a view
+      // into `buffer_`) the object would hold a loan of its own storage.
+      for (std::size_t i = 0; i < incoming.size(); ++i) {
+        if (i < own.size() && own[i]) continue;
+        // What an object holds is not its own storage: views taken over
+        // from another object (`views_.insert(views_.end(), o.views_.begin(),
+        // o.views_.end())`), or the object's own views moved within it.
+        if (incoming[i].place.root.held) continue;
+        if (error_ || selfReference({w}, incoming[i], call, false)) return;
+      }
       if (!error_)
         for (int id : bind(incoming)) s.heldOutside[id] = w.place;  // STN-92
     } else {

@@ -372,7 +372,7 @@ class LoanChecker {
   void storedByCall(const std::vector<Operand>& ops, const CXXMethodDecl* md, bool exchanges, const Expr* call,
                     State& s, const std::map<const Expr*, QualType, SrcLess>& parts = {});
   void storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
-               State& s);
+               State& s, const std::vector<bool>& own = {});
   std::vector<PlaceRef> contextAtCaller(const Place& m, bool exclusive, const CXXRecordDecl& cls,
                                         const std::vector<Operand>& ops, const State& s);
   std::vector<PlaceRef> atCaller(const Place& m, bool exclusive, const FunctionDecl* fd,
@@ -573,6 +573,7 @@ class LoanChecker {
   bool heldScalars(const Root& r, const Root& target) const;
   bool holderOfViews(const Root& changed, const Root& loan) const;
   bool viewsOnly(const CXXRecordDecl& rd, int depth = 0) const;
+  bool selfReference(const std::vector<PlaceRef>& target, const PlaceRef& r, const Stmt* at, bool initializing);
   void storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
                     State& s, bool initializing = false);
   void initializer(const CXXCtorInitializer& init, State& s);

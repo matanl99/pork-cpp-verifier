@@ -2599,7 +2599,17 @@ object's own storage shall not be stored in the same object, nor in an
 object that may be it, where the object is outside the function (`x.v =
 x.t;` with x a reference parameter, `v = t;` in a method): a copy of the
 object would borrow the original, and moving or changing the object
-invalidates the loan. A held object whose class has only scalar fields
+invalidates the loan. That holds also where a std call stores the loan
+(`views_.push_back(text.substr(0, n))`, `by_key_.insert_or_assign(k, text)`
+with text a view of `buffer_`). An iterator of a std container that points
+into the object the member function is called on (`v.insert(v.begin(), x)`,
+`v.insert(v.end(), v.begin(), v.end())`) is a position in it, or a range of
+elements that already hold what they hold: it stores no new loan of the
+object. Nor does a std call that stores what an object holds
+(`views_.insert(views_.end(), o.views_.begin(), o.views_.end())`): that is
+not the object's own storage, and an argument that holds views of the object
+it is given to is rejected where the call is made (STN-62).
+A held object whose class has only scalar fields
 and loan fields that are pointers to, or std::spans of, scalars of a type
 that no object of the target's class contains (`const char* data_` in a
 view; `std::span<const int> items` in a struct without int) cannot point

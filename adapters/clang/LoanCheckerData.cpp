@@ -1534,6 +1534,21 @@ bool LoanChecker::viewsOnly(const CXXRecordDecl& rd, int depth) const {
   return true;
 }
 
+// STN-92: a loan of an object's own storage stored in that object, or in one
+// that may be it. A copy of the object would borrow the original, and moving
+// or changing the object invalidates the loan. Fails and returns true then.
+bool LoanChecker::selfReference(const std::vector<PlaceRef>& target, const PlaceRef& r, const Stmt* at,
+                                bool initializing) {
+  for (const PlaceRef& t : target)
+    if ((t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root, false))) &&
+        !heldScalars(r.place.root, t.place.root)) {
+      fail(at, "stores a loan of '" + text(r.place) + "' in '" + text(t.place) +
+                   "', which may be the same object (a copy would borrow the original)");
+      return true;
+    }
+  return false;
+}
+
 // `initializing`: en medlemsinitierare. Objektet finns inte före
 // konstruktorn, så bara lån rotade i *this kan vara självreferens.
 void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs, const Stmt* at,
@@ -1545,13 +1560,7 @@ void LoanChecker::storeOutside(const std::vector<PlaceRef>& target, const std::v
     if (r.place.root.kind != Root::referent && r.place.root.kind != Root::self &&
         r.place.root.kind != Root::staticStorage)
       return fail(at, "stores a loan of '" + text(r.place) + "' in '" + to + "'");
-    // STN-92: självreferens. En kopia av objektet skulle låna originalet,
-    // och en flytt eller ändring av objektet gör lånet ogiltigt.
-    for (const PlaceRef& t : target)
-      if ((t.place.root == r.place.root || (!initializing && mayAlias(t.place.root, r.place.root, false))) &&
-          !heldScalars(r.place.root, t.place.root))
-        return fail(at, "stores a loan of '" + text(r.place) + "' in '" + text(t.place) +
-                            "', which may be the same object (a copy would borrow the original)");
+    if (selfReference(target, r, at, initializing)) return;
   }
   // STN-92: lånet lever efter funktionen; en senare ändring av det lånade avvisas.
   for (int id : bind(refs)) s.heldOutside[id] = target.empty() ? Place{} : target.front().place;
