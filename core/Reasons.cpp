@@ -4,6 +4,7 @@
 #include "Ports.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <regex>
 #include <tuple>
 
@@ -149,6 +150,150 @@ std::string notSilverKind(const std::string& reason) {
   if (r.starts_with("relies on ") || r.starts_with("the interface contract '") || r.starts_with("the comparator "))
     return "callee";
   return "error";
+}
+
+namespace {
+
+// The number right before ` <unit>` in r (`after 10 s`, `more than 64
+// iterations`), 0 when there is none.
+std::uint64_t numberBefore(std::string_view r, std::string_view unit) {
+  for (std::size_t at = r.find(unit); at != std::string_view::npos; at = r.find(unit, at + 1)) {
+    if (at < 2 || r[at - 1] != ' ' || !std::isdigit(static_cast<unsigned char>(r[at - 2]))) continue;
+    if (at + unit.size() < r.size() && std::isalnum(static_cast<unsigned char>(r[at + unit.size()]))) continue;
+    std::size_t from = at - 1;
+    while (from > 0 && std::isdigit(static_cast<unsigned char>(r[from - 1]))) --from;
+    std::uint64_t n = 0;
+    for (std::size_t i = from; i < at - 1; ++i) n = n * 10 + static_cast<std::uint64_t>(r[i] - '0');
+    return n;
+  }
+  return 0;
+}
+
+std::string quotedName(const std::string& function) {
+  bool plain = std::ranges::all_of(function, [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == ':';
+  });
+  return plain ? function : "'" + function + "'";
+}
+
+}  // namespace
+
+std::optional<Limit> limitOf(const std::string& reason, const std::string& function, const std::string& prover,
+                             unsigned sizeBound, bool limitHit) {
+  const std::string kind = notSilverKind(reason);
+  if (kind != "no answer" && kind != "model limit" && kind != "not supported") return std::nullopt;
+  std::string_view r(reason);
+  const std::string chosen = "--silver-function=" + quotedName(function);
+  Limit l;
+  l.tool = prover;
+  auto withValue = [&](std::string k, std::string_view unit, std::string option, std::string rerun) {
+    l.kind = std::move(k);
+    l.value = numberBefore(r, unit);
+    l.unit = l.value != 0 ? std::string(unit) : std::string();
+    l.option = std::move(option);
+    l.rerun = rerun.empty() ? std::string() : chosen + " " + rerun;
+    return l;
+  };
+  if (r.starts_with("not proved in this run")) {
+    l.phase = "selection";
+    l.tool = "pork";
+    l.kind = "not run";
+    l.option = "--silver-function";
+    l.rerun = chosen;
+    return l;
+  }
+  if (kind == "no answer") {
+    l.phase = "proof";
+    for (std::string_view t : {"esbmc", "cbmc", "eva"})
+      if (r.contains(std::string(t) + " ")) {
+        l.tool = std::string(t);
+        break;
+      }
+    // Anything but a limit is a failure of the tool, not of the model: more
+    // time or memory is not the advice.
+    if (!limitHit) {
+      l.kind = "tool error";
+      return l;
+    }
+    if (std::uint64_t mb = numberBefore(r, "MB"); r.contains("out of memory") && mb != 0)
+      return withValue("memory", "MB", "--silver-memory", "--silver-memory=" + std::to_string(2 * mb));
+    if (std::uint64_t n = numberBefore(r, "conflicts"); r.contains(" gave up after ") && n != 0)
+      return withValue("conflicts", "conflicts", "--silver-conflicts", "--silver-conflicts=" + std::to_string(2 * n));
+    if (std::uint64_t s = numberBefore(r, "s"); s != 0)
+      return withValue("time", "s", "--silver-timeout",
+                       s < 120 ? "--silver-effort=thorough" : "--silver-timeout=" + std::to_string(2 * s));
+    // A limit the reason does not measure.
+    l.kind = "time";
+    l.option = "--silver-timeout";
+    l.rerun = chosen + " --silver-effort=thorough";
+    return l;
+  }
+  if (kind == "not supported") {
+    l.phase = "translation";
+    l.tool = "pork";
+    l.kind = "not translated";
+    return l;
+  }
+  // A model limit.
+  if (r.contains("loop may need more than ")) {
+    l.phase = "proof";
+    std::uint64_t n = numberBefore(r, "iterations");
+    if (r.contains("(raise --unwind or --max-array-unwind)"))
+      return withValue("iterations", "iterations", "--max-array-unwind", "");
+    if (r.contains("a loop over a container; raise --vector-growth"))
+      return withValue("iterations", "iterations", "--vector-growth", "--vector-growth=" + std::to_string(n));
+    if (r.contains("a loop over a span; raise --vector-bound"))
+      return withValue("iterations", "iterations", "--vector-bound", "--vector-bound=" + std::to_string(n));
+    return withValue("iterations", "iterations", "--unwind", "--unwind=" + std::to_string(2 * n));
+  }
+  if (r.contains(" may grow beyond ")) {
+    l.phase = "proof";
+    std::string_view unit = r.contains(" characters (raise") ? "characters" : "elements";
+    return withValue(std::string(unit), unit, "--vector-growth",
+                     "--vector-growth=" + std::to_string(numberBefore(r, unit)));
+  }
+  if (std::size_t at = r.find("; raise --vector-bound to "); at != std::string_view::npos) {
+    l.phase = "translation";
+    l.tool = "pork";
+    std::string to(r.substr(at + 26, r.find_first_not_of("0123456789", at + 26) - at - 26));
+    return withValue("elements", "elements", "--vector-bound", to.empty() ? "" : "--vector-bound=" + to);
+  }
+  if (r.contains("above --vector-bound + --vector-growth")) {
+    l.phase = "translation";
+    l.tool = "pork";
+    return withValue("elements", "elements", "--vector-bound",
+                     "--vector-bound=" + std::to_string(numberBefore(r, "elements")));
+  }
+  auto bounds = [&](std::string phase) {
+    l.phase = std::move(phase);
+    l.kind = "bounds";
+    l.value = sizeBound;
+    l.unit = sizeBound != 0 ? "elements" : "";
+    l.option = sizeBound != 0 ? "--vector-bound" : "--unwind";
+    l.rerun = sizeBound != 0 ? chosen + " --vector-bound=" + std::to_string(2 * sizeBound) : std::string();
+    return l;
+  };
+  if (r.contains(" is never reached in the proof")) return bounds("reachability");
+  if (r.starts_with("preconditions cannot hold within the model's bounds")) return bounds("self-test");
+  // Another limit of the model: the option it names, if any.
+  l.phase = "proof";
+  l.kind = "bounds";
+  if (std::size_t at = r.find("raise --"); at != std::string_view::npos) {
+    std::size_t end = r.find_first_of(" ;),", at + 6);
+    l.option = std::string(r.substr(at + 6, end == std::string_view::npos ? end : end - at - 6));
+  }
+  return l;
+}
+
+std::string limitText(const Limit& l) {
+  std::string out = l.phase + " (" + l.tool + "): ";
+  if (l.value == 0) out += l.kind;
+  else if (l.kind == l.unit) out += std::to_string(l.value) + " " + l.unit;
+  else out += l.kind + " " + std::to_string(l.value) + " " + l.unit;
+  if (l.kind == "tool error") out += ", not a limit of the model";
+  if (!l.rerun.empty()) out += "; rerun with " + l.rerun;
+  else if (!l.option.empty()) out += "; raise " + l.option;
+  return out;
 }
 
 std::vector<std::string> notSilverKinds() {

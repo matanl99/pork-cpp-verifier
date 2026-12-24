@@ -735,6 +735,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);
+  report.setProver(silverProver);
   report.setGold(goldOpt);
   report.setDiamond(diamondOpt);
   {

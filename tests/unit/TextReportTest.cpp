@@ -30,6 +30,9 @@ Printed functionLine(const pork::Verdict& v) {
   return {out.str(), err.str()};
 }
 
+// The verdict line alone, without the lines under it (unchecked:, limit:).
+std::string firstLine(const std::string& out) { return out.substr(0, out.find('\n') + 1); }
+
 }  // namespace
 
 TEST(TextReport, Stone) {
@@ -64,16 +67,19 @@ TEST(TextReport, AllFindingsUnderTheVerdictOnlyWhenAsked) {
 TEST(TextReport, UncheckedUnderTheVerdict) {
   auto v = pork::Verdict::stone();
   v.reason = "prover failed: cbmc timed out after 10 s";
+  v.limitHit = true;
   v.unchecked = {"index (line 5)", "overflow (lines 7, 9)"};
   EXPECT_EQ(functionLine(v).out,
             "a.cpp:3:5: ns::f: stone: not silver (no answer): prover failed: cbmc timed out after 10 s [HLP-TIMEOUT-1]\n"
-            "  unchecked: index (line 5), overflow (lines 7, 9)\n");
+            "  unchecked: index (line 5), overflow (lines 7, 9)\n"
+            "  limit: proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough\n");
   v.reason = "loop may need more than 64 iterations (raise --unwind) at x.cpp:7";
   v.unchecked = {"overflow (line 7)"};
   EXPECT_EQ(functionLine(v).out,
             "a.cpp:3:5: ns::f: stone: not silver (model limit): loop may need more than 64 iterations (raise "
             "--unwind) at x.cpp:7\n"
-            "  unchecked beyond the model: overflow (line 7)\n");
+            "  unchecked beyond the model: overflow (line 7)\n"
+            "  limit: proof (cbmc): 64 iterations; rerun with --silver-function=ns::f --unwind=128\n");
 }
 
 TEST(TextReport, Trusted) {
@@ -259,7 +265,7 @@ TEST(TextReport, NotSilverKindFromTheReason) {
 TEST(TextReport, NotSilverNamesItsKind) {
   auto v = pork::Verdict::stone();
   v.reason = "std::vector may grow beyond 24 elements (raise --vector-growth) at x.cpp:21";
-  EXPECT_EQ(functionLine(v).out,
+  EXPECT_EQ(firstLine(functionLine(v).out),
             "a.cpp:3:5: ns::f: stone: not silver (model limit): std::vector may grow beyond 24 elements (raise "
             "--vector-growth) at x.cpp:21\n");
 }
@@ -362,7 +368,7 @@ TEST(TextReportColor, RedAndYellowOnlyAroundNotStoneAndTrusted) {
 }
 
 TEST(TextReportColor, HourglassOnlyWhenTheProverGaveNoAnswer) {
-  EXPECT_EQ(coloured(notSilver("prover failed: timeout after 10 s")).out,
+  EXPECT_EQ(firstLine(coloured(notSilver("prover failed: timeout after 10 s")).out),
             third + " " + hourglass + " a.cpp:3:5: ns::f: " + green + "bronze" + reset + ": " + bold +
                 "not silver" + reset + " (no answer): prover failed: timeout after 10 s\n");
   EXPECT_EQ(coloured(notSilver("overflow")).out.find(hourglass), std::string::npos);
@@ -390,7 +396,7 @@ TEST(TextReportColor, VerdictEmojiLeavesOutTheWord) {
   EXPECT_EQ(coloured(notBronze(), S::emoji).out,
             moai + " a.cpp:3:5: ns::f: " + bold + "not bronze" + reset + ": depends on b\n");
   EXPECT_EQ(coloured(pork::Verdict::notStone("dereferences"), S::emoji).out, goblin + " a.cpp:3:5: ns::f: dereferences\n");
-  EXPECT_EQ(coloured(notSilver("prover failed: t"), S::emoji).out,
+  EXPECT_EQ(firstLine(coloured(notSilver("prover failed: t"), S::emoji).out),
             third + " " + hourglass + " a.cpp:3:5: ns::f: " + bold + "not silver" + reset + " (no answer): prover failed: t\n");
   std::ostringstream out, err;
   pork::TextReport(out, err, true, true, S::emoji).warning({"a.cpp", 7, 9, "the condition has no effect"});
@@ -794,7 +800,7 @@ TEST(TextReport, HelpEntryStandsLastOnTheLine) {
   v.bronze = "the result depends on k, which PORK_DEPENDS does not allow";
   v.reason = "prover failed: cbmc timed out after 10 s (raise --silver-timeout)";
   v.assumptions = {"std::vector"};
-  EXPECT_EQ(functionLine(v).out,
+  EXPECT_EQ(firstLine(functionLine(v).out),
             "a.cpp:3:5: ns::f: stone: not bronze: the result depends on k, which PORK_DEPENDS does not allow; "
             "not silver (no answer): prover failed: cbmc timed out after 10 s (raise --silver-timeout); assuming std::vector "
             "[HLP-DEPENDS-1, HLP-TIMEOUT-1]\n");
@@ -845,4 +851,85 @@ TEST(TextReport, SummaryListsDiamondAfterGold) {
   report.function(fact(), v);
   report.finish();
   EXPECT_TRUE(out.str().ends_with("pork: 1 function: 1 stone, 1 bronze, 1 silver, 1 gold, 1 diamond, 0 not-stone\n")) << out.str();
+}
+
+// SLV-188: the limit under a verdict that is not silver for want of an
+// answer, at a bound of the model, or for a form that is not translated.
+// The provers are not run: the reasons and limitHit stand in for a timeout,
+// a memory limit and a failed tool.
+namespace {
+std::string limitLine(const std::string& reason, bool limitHit = false, unsigned sizeBound = 0) {
+  auto v = pork::Verdict::stone();
+  v.reason = reason;
+  v.limitHit = limitHit;
+  v.sizeBound = sizeBound;
+  std::string out = functionLine(v).out;
+  std::size_t at = out.find("  limit: ");
+  return at == std::string::npos ? std::string() : out.substr(at + 9, out.find('\n', at) - at - 9);
+}
+}  // namespace
+
+TEST(TextReport, LimitOfATimeout) {
+  EXPECT_EQ(limitLine("prover failed: cbmc timed out after 10 s (raise --silver-timeout)", true),
+            "proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough");
+  EXPECT_EQ(limitLine("prover failed: esbmc timed out after 120 s (raise --silver-timeout)", true),
+            "proof (esbmc): time 120 s; rerun with --silver-function=ns::f --silver-timeout=240");
+}
+
+TEST(TextReport, LimitOfMemoryAndConflicts) {
+  EXPECT_EQ(limitLine("prover failed: cbmc ran out of memory at 4096 MB (raise --silver-memory)", true),
+            "proof (cbmc): memory 4096 MB; rerun with --silver-function=ns::f --silver-memory=8192");
+  EXPECT_EQ(limitLine("prover failed: solver gave up after 1000 conflicts (raise --silver-conflicts)", true),
+            "proof (cbmc): 1000 conflicts; rerun with --silver-function=ns::f --silver-conflicts=2000");
+}
+
+// A tool that failed is no limit: more time or memory is not the advice.
+TEST(TextReport, ToolErrorIsNoTimeout) {
+  EXPECT_EQ(limitLine("prover failed: cbmc failed (exit 139)"), "proof (cbmc): tool error, not a limit of the model");
+  EXPECT_EQ(limitLine("prover failed: cbmc not found"), "proof (cbmc): tool error, not a limit of the model");
+}
+
+TEST(TextReport, LimitOfTheModel) {
+  EXPECT_EQ(limitLine("loop may need more than 64 iterations (raise --unwind or --max-array-unwind) at x.cpp:5"),
+            "proof (cbmc): 64 iterations; raise --max-array-unwind");
+  EXPECT_EQ(limitLine("std::string may grow beyond 24 characters (raise --vector-growth) at x.cpp:3"),
+            "proof (cbmc): 24 characters; rerun with --silver-function=ns::f --vector-growth=24");
+  EXPECT_EQ(limitLine("line 5 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "
+                      "--unwind) or is dead code",
+                      false, 16),
+            "reachability (cbmc): bounds 16 elements; rerun with --silver-function=ns::f --vector-bound=32");
+  EXPECT_EQ(limitLine("cannot translate to C: std::span from an array of 64 elements above --vector-bound + "
+                      "--vector-growth"),
+            "translation (pork): 64 elements; rerun with --silver-function=ns::f --vector-bound=64");
+}
+
+TEST(TextReport, LimitOfAFormNotTranslatedAndOfAFunctionNotChosen) {
+  EXPECT_EQ(limitLine("cannot translate to C: std::unique_ptr to a polymorphic type (not translated yet)"),
+            "translation (pork): not translated");
+  EXPECT_EQ(limitLine("not proved in this run (not chosen by --silver-function)"),
+            "selection (pork): not run; rerun with --silver-function=ns::f");
+}
+
+// A finding is no limit: no line.
+TEST(TextReport, NoLimitForAFinding) {
+  EXPECT_EQ(limitLine("division by zero in a / b at x.cpp:4"), "");
+  EXPECT_EQ(limitLine("calls non-stone 'g'"), "");
+}
+
+// --verdicts-out carries the same limit as the line.
+TEST(TextReport, LimitInVerdictsOut) {
+  auto v = pork::Verdict::stone();
+  v.reason = "prover failed: cbmc timed out after 10 s (raise --silver-timeout)";
+  v.limitHit = true;
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.setVerdictsOut(&json);
+  report.function(fact(), v);
+  EXPECT_NE(json.str().find("\"limit\": {\"phase\": \"proof\", \"tool\": \"cbmc\", \"kind\": \"time\", \"value\": 10, "
+                            "\"unit\": \"s\", \"option\": \"--silver-timeout\", \"rerun\": \"--silver-function=ns::f "
+                            "--silver-effort=thorough\"}"),
+            std::string::npos)
+      << json.str();
+  EXPECT_NE(out.str().find("  limit: proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough\n"),
+            std::string::npos);
 }

@@ -58,6 +58,24 @@ file cannot be written: then pork says so and exits with 2, as for
     element size`, which no object can exceed);
   - `unknown`: a form pork does not classify yet. The corpus test fails on
     one, so a new form of assumption gets its kind (`core/Assumptions.cpp`).
+- **`limit`** appears only on a verdict that is not silver for want of an
+  answer, at a bound of the model, or for a form that is not translated
+  (SLV-188). It says what stopped Silver, as the `limit:` line under the
+  verdict does:
+  `{"phase": "proof", "tool": "cbmc", "kind": "time", "value": 10, "unit": "s",
+  "option": "--silver-timeout", "rerun": "--silver-function=f --silver-effort=thorough"}`.
+  - `phase`: `translation`, `proof`, `reachability`, `self-test` or
+    `selection` (not chosen by `--silver-function`);
+  - `tool`: `pork` or the prover (`cbmc`, `esbmc`);
+  - `kind`: `time`, `memory`, `conflicts`, `iterations`, `elements`,
+    `characters`, `bounds`, `not translated`, `not run`, or `tool error` (the
+    prover failed without reaching a limit: more time or memory is not the
+    advice);
+  - `value` and `unit`: the limit that was reached (`10` `s`, `64`
+    `iterations`), `0` and `""` when the reason does not give one;
+  - `option`: the option that moves the limit, `""` when none does;
+  - `rerun`: options that prove the function again past the limit, `""`
+    when pork has none to suggest.
 - **`derived`**: bounds the proof checks itself and that are therefore not
   assumptions: a loop whose constant count comes from the code
   (`loop at line 9: 64 iterations`, SLV-81). The counter in the proof

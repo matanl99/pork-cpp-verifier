@@ -3151,3 +3151,25 @@ such a list built at the call, and a list passed on by value to a function
 of the program shares its array, as in C++. A local copy of the list
 (which shares the array), a list as a result or a field, and any other use
 are not translated.
+
+SLV-188  The limit of a verdict  [test: TextReport.LimitOfATimeout, TextReport.LimitOfMemoryAndConflicts, TextReport.ToolErrorIsNoTimeout, TextReport.LimitOfTheModel, TextReport.LimitOfAFormNotTranslatedAndOfAFunctionNotChosen, TextReport.NoLimitForAFinding, TextReport.LimitInVerdictsOut]
+A verdict that is not silver for want of an answer, at a bound of the
+model, or for a form that is not translated (not for a finding, a
+contradiction or a called function) shall say what stopped Silver on a line
+under the verdict, after the unchecked line (SLV-150):
+`  limit: <phase> (<tool>): <kind> <value> <unit>; rerun with <options>`,
+for example `  limit: proof (cbmc): time 10 s; rerun with
+--silver-function=f --silver-effort=thorough` or `  limit: reachability
+(cbmc): bounds 16 elements; rerun with --silver-function=f
+--vector-bound=32`. The phase is translation, proof, reachability,
+self-test or selection; the tool is pork or the prover; the kind is time,
+memory, conflicts, iterations, elements, characters, bounds, not
+translated or not run. The options prove the function alone past the
+limit (twice the limit, or --silver-effort=thorough below its time); where
+pork has none to suggest the line names the option that moves the limit
+(`raise --max-array-unwind`), or nothing for a form that is not
+translated. A prover that failed without reaching a limit of time, memory
+or conflicts (SLV-89) is `tool error, not a limit of the model`, never a
+timeout. --verdicts-out shall give the same as an object `limit` with the
+fields phase, tool, kind, value, unit, option and rerun (docs/verdicts.md);
+the other fields are unchanged.

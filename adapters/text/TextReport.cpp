@@ -287,12 +287,16 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     else out_ << "ok";
     out_ << (f.rulesRejected ? "; local: rejected\n" : "; local: ok\n");
   }
+  // SLV-188: what stopped Silver, and how to prove the function past it.
+  const std::optional<Limit> limit =
+      v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit) : std::nullopt;
   if (!v.unchecked.empty()) {
     // SLV-150: what Silver did not check, beyond the model or at all.
     out_ << (notSilverKind(v.reason) == "model limit" ? "  unchecked beyond the model: " : "  unchecked: ");
     for (std::size_t i = 0; i < v.unchecked.size(); ++i) out_ << (i == 0 ? "" : ", ") << v.unchecked[i];
     out_ << '\n';
   }
+  if (limit) out_ << "  limit: " << limitText(*limit) << '\n';
   if (allFindings_ && v.kind == Verdict::Kind::stone)
     for (const std::string& line : v.findings) out_ << "  finding: " << line << '\n';
   for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';
@@ -346,6 +350,12 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         sep = ", ";
       }
       *json_ << "]}";
+    }
+    if (limit) {
+      *json_ << ", \"limit\": {\"phase\": " << jsonString(limit->phase) << ", \"tool\": " << jsonString(limit->tool)
+             << ", \"kind\": " << jsonString(limit->kind) << ", \"value\": " << limit->value
+             << ", \"unit\": " << jsonString(limit->unit) << ", \"option\": " << jsonString(limit->option)
+             << ", \"rerun\": " << jsonString(limit->rerun) << "}";
     }
     if (gold_) {
       const char* status = "not-run";

@@ -2,7 +2,9 @@
 
 #include "Facts.hpp"
 
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -62,6 +64,28 @@ std::string jsonString(const std::string& s);
 
 // The kinds in the order the summary counts them.
 std::vector<std::string> notSilverKinds();
+
+// SLV-188: what stopped Silver short of an answer, read from the reason of a
+// verdict that is not silver with no answer, a model limit or a form that is
+// not translated: where (phase), by what (tool), which limit with its value
+// and unit, the option that moves it and the options to prove the function
+// again past it. The text report and --verdicts-out show the same.
+struct Limit {
+  std::string phase;   // translation, proof, reachability, self-test, selection
+  std::string tool;    // pork, or the prover
+  std::string kind;    // time, memory, conflicts, iterations, elements,
+                       // characters, bounds, not translated, tool error, not run
+  std::uint64_t value = 0;
+  std::string unit;    // s, MB, conflicts, iterations, elements, characters; "" without a value
+  std::string option;  // the option that moves the limit, "" when none does
+  std::string rerun;   // options that prove the function again past it, "" when none
+};
+// limitHit: the prover stopped at a limit of time, memory or conflicts
+// (Verdict::limitHit); without it a prover that failed is a tool error.
+std::optional<Limit> limitOf(const std::string& reason, const std::string& function, const std::string& prover,
+                             unsigned sizeBound, bool limitHit);
+// `proof (cbmc): time 10 s; rerun with --silver-function=f --silver-effort=thorough`
+std::string limitText(const Limit& l);
 
 // A reason with its names left out, for counting alike reasons together:
 // every quoted name becomes '…' and the text ends before its first " (".

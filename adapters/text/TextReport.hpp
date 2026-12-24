@@ -76,6 +76,9 @@ class TextReport : public IReport {
   // --verdicts-out (docs/verdicts.md): one JSON object per function on
   // `json`, the verdict with every assumption and its kind.
   void setVerdictsOut(std::ostream* json) { json_ = json; }
+  // SLV-188: the prover that Silver runs (--silver-prover), named as the tool
+  // of a limit when the reason does not name one.
+  void setProver(std::string prover) { prover_ = std::move(prover); }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   // The classes and files that are wholly Stone, before the last line
@@ -110,6 +113,7 @@ class TextReport : public IReport {
   std::ostream& out_;
   std::ostream& err_;
   std::vector<std::string> noAnswer_;
+  std::string prover_ = "cbmc";
   bool colorOut_;
   bool colorErr_;
   VerdictStyle style_;
