@@ -1012,6 +1012,7 @@ class Translator {
     bool generic = false;
     std::vector<const VarDecl*> roundState;
     std::vector<const CallExpr*> roundSteps;  // their preconditions are the invariant
+    std::vector<const DeclRefExpr*> roundSpans;  // std::span<T> parameters whose elements the round writes
     bool selfStep = false;                            // step is a method called on *this
     bool selfWritten = false;                         // ... and not const: the round writes *this
     // SLV-154: `while (in >> x) <round>`: the read, and its targets (locals
@@ -1090,6 +1091,9 @@ class Translator {
   struct GenericRange {
     std::vector<const VarDecl*> state;
     std::vector<const CallExpr*> steps;
+    // the range, a std::span<T> parameter of integers, written through a
+    // T& element, and the spans the round writes `s[e] = ...`
+    std::vector<const DeclRefExpr*> spans;
   };
   std::optional<GenericRange> genericRange(const CXXForRangeStmt& rf) const;
   Text genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange& g, const std::string& at,
@@ -1154,8 +1158,16 @@ class Translator {
   // collected there instead of refused, when the variable is a local of
   // the function (not a reference, static or of a type that can reach
   // other objects), and a stream is not data (SLV-138, SLV-152).
-  bool searchRound(const Stmt* body, const VarDecl* element,
-                   std::set<const VarDecl*>* outerWrites = nullptr) const;
+  // SLV-125: with spanWrites, a write `s[e] = ...` to an element of a
+  // std::span<T> parameter s of integer elements is collected there (one
+  // reference per parameter) instead of refused: a later round starts from
+  // any values of its elements.
+  bool searchRound(const Stmt* body, const VarDecl* element, std::set<const VarDecl*>* outerWrites = nullptr,
+                   std::vector<const DeclRefExpr*>* spanWrites = nullptr) const;
+  // SLV-125: e, a std::span<T> parameter of the function, of dynamic
+  // extent, whose elements are integers (every bit pattern a value), or
+  // nullptr.
+  const DeclRefExpr* writableIntegerSpan(const Expr* e) const;
   Text searchRange(const CXXForRangeStmt& rf, const std::string& at, const std::string& i, const std::string& decl,
                    const std::string& n);
 

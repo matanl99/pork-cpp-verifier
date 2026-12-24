@@ -2022,7 +2022,15 @@ on to the next. A range-for over a sequence (not an owned array) whose
 round is statements is proved the same way, with a later round at any
 element below the size, when the loop variable is a value or a const
 reference (a reference that may write would write the sequence) and the
-round writes no variable the range starts from. PORK_LOOP_INVARIANT(c) as
+round writes no variable the range starts from. The round of such a loop,
+counted or a range-for, may in addition write elements of a std::span<T>
+parameter of the function of dynamic extent whose elements are integers
+(not bool, not an enum): `s[e] = v` (also as the argument to a T& parameter), or through
+the loop variable when it is a T& and the range is such a parameter
+(`for (int& x : s)`). A round that starts by a jump then starts from any
+values of those elements, as of the locals it writes, so the induction
+shows only what holds for any of them; a round that needs what an earlier
+one wrote there is unrolled as before. PORK_LOOP_INVARIANT(c) as
 the first statement of a loop body states that c holds at the start of
 every round; c shall have no side effect, and a range-for's invariant
 shall not read the loop variable. Silver checks c at the start of every

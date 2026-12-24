@@ -81,16 +81,18 @@ void clear_small(std::span<std::uint8_t> s) {
 // expect: stone: not silver: precondition of 'clear_small'
 void too_big(Image& img) { clear_small(img); }
 
-// rules: SLV-68
-// expect: silver: assuming std::span size <= 16
+// The loop writes the span's elements: by induction, any size (SLV-125).
+// rules: SLV-68, SLV-125
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void clear_first(std::span<std::uint8_t> s) {
   PORK_PRE(s.size() <= kPixels);
   PORK_POST(void, true);
   for (std::uint8_t& b : s) b = 0;
 }
 
+// clear_first holds for any size: the whole image goes by its contract.
 // rules: SLV-68
-// expect: stone: not silver: std::span from an array of 4096 elements above --vector-bound + --vector-growth to 'clear_first', which is silver only up to 16 elements
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void bounded_callee(Image& img) { clear_first(img); }
 
 // rules: SLV-68

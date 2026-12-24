@@ -1290,7 +1290,8 @@ bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
       return false;
   }
   std::set<const VarDecl*> written;
-  if (!searchRound(ind.round, nullptr, &written)) return false;
+  std::vector<const DeclRefExpr*> spans;
+  if (!searchRound(ind.round, nullptr, &written, &spans)) return false;
   for (const VarDecl* v : written) {
     if (v == &k || v == ind.data || v->isStaticLocal() || pointers_.contains(v) || ind.boundVars.contains(v))
       return false;
@@ -1298,6 +1299,7 @@ bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
       if (b.overlaps(PathKey{v, {}})) return false;
   }
   ind.generic = true;
+  ind.roundSpans = std::move(spans);
   ind.roundState.assign(written.begin(), written.end());
   std::ranges::sort(ind.roundState, [](const VarDecl* a, const VarDecl* b) {
     return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
@@ -1362,6 +1364,12 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
     TRY(h, havocInto(v->getType(), varName(*v), true));
     havoc += h;
   }
+  // earlier rounds wrote elements of these spans: any values
+  for (const DeclRefExpr* d : ind.roundSpans) {
+    TRY(target, expr(d));
+    TRY(h, havocSpan(*silverSpanSpec(d->getType().getNonReferenceType()), target));
+    havoc += h;
+  }
   std::string inv = "1", what;
   if (!ind.roundSteps.empty()) {
     TRY(x, roundInvariant(ind.roundSteps, &what));
@@ -1407,16 +1415,26 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
 // range starts from.
 std::optional<Translator::GenericRange> Translator::genericRange(const CXXForRangeStmt& rf) const {
   const VarDecl& var = *rf.getLoopVariable();
-  if (stepShaped(rf.getBody()) || taskElements_.contains(&var) || !roundLocalType(var.getType())) return std::nullopt;
-  if (const auto* ref = var.getType()->getAs<ReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstQualified())
+  // SLV-125: a T& element of a std::span<T> parameter of integers writes
+  // the span's elements; a later round starts from any values of them.
+  const DeclRefExpr* through = nullptr;
+  if (const auto* ref = var.getType()->getAs<ReferenceType>(); ref != nullptr && !ref->getPointeeType().isConstQualified()) {
+    through = writableIntegerSpan(rf.getRangeInit());
+    if (through == nullptr || !ref->getPointeeType()->isScalarType()) return std::nullopt;
+  }
+  if (stepShaped(rf.getBody()) || taskElements_.contains(&var) ||
+      (through == nullptr && !roundLocalType(var.getType())))
     return std::nullopt;
   std::set<const VarDecl*> written;
-  if (!searchRound(rf.getBody(), &var, &written)) return std::nullopt;
+  std::vector<const DeclRefExpr*> spans;
+  if (through != nullptr) spans.push_back(through);
+  if (!searchRound(rf.getBody(), &var, &written, &spans)) return std::nullopt;
   const VarDecl* root = nullptr;
   writeRoot(rf.getRangeInit(), {}, &root);
   for (const VarDecl* v : written)
     if (v == root || v->isStaticLocal() || pointers_.contains(v)) return std::nullopt;
   GenericRange g;
+  g.spans = std::move(spans);
   g.state.assign(written.begin(), written.end());
   std::ranges::sort(g.state, [](const VarDecl* a, const VarDecl* b) {
     return a->getLocation().getRawEncoding() < b->getLocation().getRawEncoding();
@@ -1433,6 +1451,11 @@ Text Translator::genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange&
   std::string havoc;
   for (const VarDecl* v : g.state) {
     TRY(h, havocInto(v->getType(), varName(*v), true));
+    havoc += h;
+  }
+  for (const DeclRefExpr* d : g.spans) {
+    TRY(target, expr(d));
+    TRY(h, havocSpan(*silverSpanSpec(d->getType().getNonReferenceType()), target));
     havoc += h;
   }
   std::string inv = "1", what;

@@ -113,7 +113,20 @@ bool Translator::roundLocalType(QualType t, unsigned depth) const {
 
 // The round (the body) of a search loop; element: the variable of a
 // range-for, declared anew in every round.
-bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<const VarDecl*>* outerWrites) const {
+const DeclRefExpr* Translator::writableIntegerSpan(const Expr* e) const {
+  const auto* d = dyn_cast_or_null<DeclRefExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+  const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+  if (p == nullptr || p->getDeclContext() != &fd_) return nullptr;
+  const auto* spec = silverSpanSpec(p->getType().getNonReferenceType());
+  // Dynamic extent: havocSpan then gives every element a new value, also
+  // beyond the model's capacity.
+  if (spec == nullptr || spanExtent(*spec) || spec->getTemplateArgs()[0].getAsType().isConstQualified())
+    return nullptr;
+  return everyBitPatternIsAValue(spanElement(*spec)) ? d : nullptr;
+}
+
+bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<const VarDecl*>* outerWrites,
+                             std::vector<const DeclRefExpr*>* spanWrites) const {
   std::set<const VarDecl*> local;
   if (element != nullptr) local.insert(element);
   bool ok = true;
@@ -137,6 +150,14 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<
   auto write = [&](const Expr* e) {
     const VarDecl* v = nullptr;
     if (writeRoot(e, local, &v) == Root::local) return true;
+    // SLV-125: an element of a std::span<T> parameter of integers
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+        spanWrites != nullptr && oc != nullptr && oc->getOperator() == OO_Subscript && oc->getNumArgs() == 2)
+      if (const DeclRefExpr* d = writableIntegerSpan(oc->getArg(0))) {
+        if (std::ranges::none_of(*spanWrites, [&](const DeclRefExpr* w) { return w->getDecl() == d->getDecl(); }))
+          spanWrites->push_back(d);
+        return true;
+      }
     if (outerWrites == nullptr || v == nullptr || !v->hasLocalStorage() || v->getType()->isReferenceType() ||
         !roundLocalType(v->getType()))
       return false;

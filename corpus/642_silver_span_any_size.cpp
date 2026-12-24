@@ -97,6 +97,34 @@ void write_past_end_when_long(std::span<int> s) {
     if (s.size() > 40) s[s.size()] = 0;
 }
 
+// A loop that writes the span's elements is proved by induction (SLV-125):
+// a later round starts from any values of them, so it holds for every size.
+// rules: SLV-125, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+void fill_ones(std::span<int> s) {
+    for (int& x : s) x = 1;
+}
+
+// rules: SLV-125, SLV-130
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
+void ramp(std::span<std::uint8_t> s) {
+    for (std::size_t i = 0; i < s.size(); ++i) s[i] = static_cast<std::uint8_t>(i);
+}
+
+// The round writes one past its position.
+// rules: SLV-125, SLV-130
+// expect: stone: not silver: precondition of 'std::span::operator[]': index < size()
+void shift_out(std::span<int> s) {
+    for (std::size_t i = 0; i < s.size(); ++i) s[i + 1] = 0;
+}
+
+// A round reads an element that may be zero, through the loop variable.
+// rules: SLV-125, SLV-130
+// expect: stone: not silver: division by zero
+void invert(std::span<int> s) {
+    for (int& x : s) x = 100 / x;
+}
+
 // bool elements need a valid value: a writable span of them keeps the bound.
 // rules: SLV-128
 // expect: silver: assuming std::span size <= 16
