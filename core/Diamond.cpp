@@ -95,7 +95,8 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   const auto& i = **f.c;
   const auto& r = **facts.at(d.binding.reference).c;
   const auto& a = i.comparison;
-  if (a.observations.empty()) return std::unexpected("no observable output");
+  if (a.observations != r.comparison.observations || a.result != r.comparison.result)
+    return std::unexpected("incompatible observable outputs");
   // Encode identities as numbers so paths cannot introduce C tokens.
   for (const auto& id : {f.usr, d.binding.reference}) {
     *program += "// binding";
@@ -106,9 +107,10 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" + a.inputs +
                "__CPROVER_assume(" + r.name + "__domain(" + a.copiedArguments + "));\n";
   auto covered = i.name + "__domain(" + a.arguments + ")";
-  auto compare = a.result + " pork_ra = " + i.name + "(" + a.arguments + ");\n" +
-                 a.result + " pork_rb = " + r.name + "(" + a.copiedArguments + ");\n" +
-                 "__CPROVER_input(\"implementation\", pork_ra);\n__CPROVER_input(\"reference\", pork_rb);\n" +
+  const bool value = a.result != "void";
+  auto compare = (value ? a.result + " pork_ra = " : "") + i.name + "(" + a.arguments + ");\n" +
+                 (value ? a.result + " pork_rb = " : "") + r.name + "(" + a.copiedArguments + ");\n" +
+                 a.copies +
                  "__CPROVER_assert(1" + a.observations + ", \"" + difference + "\");\n";
   return Query{f.usr, setup, covered, compare, pair->bounded, a.alternative};
 }

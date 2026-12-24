@@ -1532,8 +1532,11 @@ class Consumer : public SemaConsumer {
               e = op->getSubExpr()->IgnoreParenImpCasts();
             auto* d = dyn_cast_or_null<DeclRefExpr>(e);
             auto* ref = d ? dyn_cast<FunctionDecl>(d->getDecl()) : nullptr;
-            if (!ref || isa<CXXMethodDecl>(fd) || isa<CXXMethodDecl>(ref))
-              b.error = "expected a named free function";
+            auto* method = dyn_cast<CXXMethodDecl>(fd);
+            auto* other = dyn_cast_or_null<CXXMethodDecl>(ref);
+            if (!ref || (method != nullptr) != (other != nullptr) ||
+                (method && (method->getParent() != other->getParent() || method->isStatic() != other->isStatic())))
+              b.error = "expected a named function with the same receiver";
             else {
               b.reference = usrOf(*ref);
               b.name = ref->getQualifiedNameAsString();

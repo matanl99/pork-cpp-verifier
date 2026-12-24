@@ -796,25 +796,68 @@ std::expected<CFunction, std::string> Translator::run() {
   pair.result = ret;
   pair.arguments = args;
   pair.copiedArguments = renamedForB(args);
-  if (!out_.oracle || isa<CXXMethodDecl>(&fd_) || fd_.isVariadic() || !fd_.getReturnType()->isIntegerType())
+  auto plain = [](QualType t) {
+    if (t.isVolatileQualified()) return false;
+    if (t->isIntegerType()) return true;
+    const auto* rd = t->getAsCXXRecordDecl();
+    if (!rd || !rd->hasDefinition() || !rd->isAggregate() || !rd->isTrivial() || rd->isUnion() ||
+        rd->getNumBases() || rd->field_empty()) return false;
+    for (const auto* field : rd->getDefinition()->fields())
+      if (!field->getType()->isIntegerType() || field->isBitField() || field->isMutable() ||
+          field->getType().isVolatileQualified() || field->getType().isConstQualified()) return false;
+    return true;
+  };
+  if (!out_.oracle || fd_.isVariadic() || !(fd_.getReturnType()->isVoidType() || plain(fd_.getReturnType())))
     pair.unsupported = "unsupported replacement signature";
-  for (const auto* p : fd_.parameters())
-    if (!p->getType()->isIntegerType()) pair.unsupported = "unsupported replacement parameter";
+  unsigned places = 0;
+  if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md)) {
+    if (md->isVirtual() || !plain(selfTypeOf(*md)) || isa<CXXConstructorDecl, CXXDestructorDecl>(md))
+      pair.unsupported = "unsupported receiver";
+    ++places;
+  }
+  for (const auto* p : fd_.parameters()) {
+    if (!plain(p->getType().getNonReferenceType()) || p->getType()->isRValueReferenceType())
+      pair.unsupported = "unsupported replacement parameter";
+    if (p->getType()->isReferenceType()) ++places;
+  }
+  if (places > 1) pair.unsupported = "possible aliasing between input objects";
   if (out_.definition.contains("__CPROVER_assume(") || out_.definition.contains("PORK_ASSUMED(") ||
       out_.unrolled || out_.searchLoops)
     pair.unsupported = "normal return requires an assumption-free body";
   if (pair.unsupported.empty()) {
-    pair.alternative = true;
+    pair.alternative = !fd_.getReturnType()->isVoidType();
     pair.predicate = "_Bool " + out_.name + "__domain(" + params + ") {\n";
     for (const auto& c : pre) pair.predicate += c.line + "if (!(" + c.text + ")) return 0;\n";
     pair.predicate += "return 1;\n}\n";
     pair.inputs = out_.oracle->setup;
-    for (unsigned i = 0; i < fd_.getNumParams(); ++i)
-      pair.inputs += "__CPROVER_input(\"input " + std::to_string(i) + "\", pork_a" + std::to_string(i) + ");\n";
+    auto trace = [&](QualType t, std::string label, std::string a, std::string b, bool input, bool output) {
+      auto emit = [&](const std::string& field) {
+        auto record = [&](const std::string& role, const std::string& expr) {
+          return "__CPROVER_input(" + quoted(role + label + field) + ", " + expr + field + ");\n";
+        };
+        if (input) pair.inputs += record("input", a);
+        if (output) pair.copies += record("implementation", a) + record("reference", b);
+      };
+      if (auto* rd = t->getAsCXXRecordDecl()) {
+        for (auto* field : rd->getDefinition()->fields()) emit("." + field->getNameAsString());
+      } else emit("");
+    };
+    if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md))
+      trace(selfTypeOf(*md), " this", "self", "pork_bself", true, !md->isConst());
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      QualType t = fd_.getParamDecl(i)->getType();
+      auto k = std::to_string(i);
+      trace(t.getNonReferenceType(), " " + k, "pork_a" + k, "pork_b" + k, true,
+            t->isReferenceType() && !t->getPointeeType().isConstant(ctx_));
+    }
+    if (!fd_.getReturnType()->isVoidType()) trace(fd_.getReturnType(), "", "pork_ra", "pork_rb", false, true);
     for (const auto& leaf : out_.oracle->leaves) {
-      if (!leaf.path.starts_with("return"))
+      if (leaf.path != "return" && !leaf.path.starts_with("return."))
         pair.inputs += "__CPROVER_assume(" + leaf.assume + ");\n";
-      if (leaf.output) pair.observations += " && " + leaf.assume;
+      if (leaf.output) {
+        pair.alternative = true;
+        pair.observations += " && " + leaf.assume;
+      }
     }
   }
   // Words that are keywords in C but names in C++ (`int restrict`): in

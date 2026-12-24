@@ -57,3 +57,12 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     for k, outcome in enumerate(outcomes):
         assert rows[f"test{k}"]["level"] == ("diamond" if outcome == "1" else "stone"), text
     print(len(outcomes), "exhaustive byte comparisons agree")
+
+    state = root / "tests/data/diamond/state.cpp"
+    rows, text = check(folder, {"state.cpp": state.read_text()})
+    for name in ("reset", "Pair::third"):
+        assert rows[name]["level"] == "diamond", text
+    for name in ("skip", "both", "Pair::second"):
+        assert rows[name]["diamond"]["status"] == "different", text
+    assert "implementation this.a" in text and "reference this.b" in text, text
+    assert "aliasing" in rows["move_to"]["diamond"]["detail"], text
