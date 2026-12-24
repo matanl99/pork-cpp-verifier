@@ -1,6 +1,7 @@
 #include "LockedStatic.hpp"
 #include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
+#include "LibraryOrigin.hpp"
 #include "FlowTypeQueries.hpp"
 #include "ScalarOwner.hpp"
 #include "Assert.hpp"
@@ -1448,7 +1449,7 @@ class Builder {
       // (std::string(s, pos), std::bitset<N>(s)) or through code of the
       // program is a call that may throw, as a member call is.
       if (const CXXConstructorDecl* sc = c->getConstructor();
-          (sc->getParent()->isInStdNamespace() || fd_.getASTContext().getSourceManager().isInSystemHeader(sc->getLocation())) &&
+          library::checkConstructorThrows(*sc) &&
           stdThrows(*sc, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()))) {
         FlowCall fc;
         fc.id = nextCall_++;
@@ -2308,8 +2309,7 @@ class Builder {
     fc.id = nextCall_++;
     fc.usr = usrOf(*callee);
     fc.name = callee->getQualifiedNameAsString();
-    fc.library = callee->isInStdNamespace() ||
-                 (callee->getDeclContext()->isRecord() && cast<Decl>(callee->getDeclContext())->isInStdNamespace());
+    fc.library = library::flowLibraryCall(*callee);
     // [fs.op.funcs]: a free function in std::filesystem reads or changes the
     // file system, which is not a place of the function. What it returns and
     // writes depends on it, and the flow has no place to say so: a flow that
