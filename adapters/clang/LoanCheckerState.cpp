@@ -39,7 +39,8 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
         for (const Stmt* k : x->children()) part(k);
       };
       part(c->getArg(0));
-      // memcpy: källan är en typ utan pekare (memcpyStmt), läsningen bär inga lån.
+      // memcpy: the source is a type without pointers (memcpyStmt); reading it carries no
+      // loans.
       // STN-253: a span read as the source is a use of the span; the loan
       // model sees it.
       if (auto m = memcpyWhole(*c); m && !m->from && !m->fromVla) part(c->getArg(1));
@@ -72,10 +73,10 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
   };
   memsets(fd_.getBody());
   State entry = parameters();
-  // STN-89: i en konstruktor är fälten inte konstruerade än, i en destruktor
-  // kan objektet vara flyttat från: inget i *this antas inte tomt.
-  // En konstruktor: bara delarna som kan vara tomma (emptyParts), så att en
-  // sammanfattning inte säger att hela objektet kan vara tomt efteråt.
+  // STN-89: in a constructor the fields are not constructed yet; in a destructor the object
+  // may be moved from: nothing in *this is assumed non-empty. A constructor: only the parts
+  // that may be empty (emptyParts), so that a summary does not say the whole object may be
+  // empty afterwards.
   if (isa<CXXDestructorDecl>(&fd_)) entry.empty.insert(selfPlace());
   if (isa<CXXDestructorDecl>(&fd_)) entry.emptied.insert(selfPlace());
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
@@ -97,7 +98,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
           if (selfMoveEdge(*pb, *b)) continue;
           State e = it->second;
           refine(e, *pb, *b);
-          // STN-130: ut ur ett assert, eller in i ett.
+          // STN-130: out of an assert, or into one.
           std::optional<unsigned> kp = assertKey(*pb);
           if (kp && kp != kb) leaveAssert(e, *kp);
           if (kb && !touchesAssert(*pb, *kb)) {
@@ -142,11 +143,11 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
     }
     return s;
   };
-  // Överföringen är inte monoton (en flytt tömmer en variabel som en
-  // tilldelning fyller igen), så tillståndet kan svänga i en loop. Efter
-  // kJoinAfter varv slås det nya ihop med det gamla: fler lån och fler
-  // "kan vara tom", färre "säkert full". Det kan bara växa i en ändlig mängd
-  // (lånens platser är vidgade), så loopen tar slut, och det ger bara fler fel.
+  // The transfer is not monotone (a move empties a variable that an assignment fills again),
+  // so the state may oscillate in a loop. After kJoinAfter rounds the new state is joined with
+  // the old: more loans and more "may be empty", fewer "surely full". It can only grow in a
+  // finite set (the loans' places are widened), so the loop ends, and it only gives more
+  // errors.
   constexpr unsigned kJoinAfter = 8;
   unsigned round = 0;
   for (bool changed = true; changed; ++round) {
@@ -158,10 +159,10 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
       if (round >= kJoinAfter)
         if (auto it = out.find(b); it != out.end()) {
 #ifndef NDEBUG
-          // Överföringen ska vara monoton, och då ändrar sammanslagningen
-          // inget. Gör den det svänger fixpunkten: ett fel i en överföring
-          // (som en kontroll som avbröt den, korpus 168). Release-bygget
-          // slår ihop och blir klart; debug-bygget (och testsviten) stannar.
+          // The transfer should be monotone, and then the join changes nothing. If it
+          // does, the fixpoint oscillates: an error in a transfer (such as a check
+          // that aborted it, corpus 168). The release build joins and finishes; the
+          // debug build (and the test suite) stops.
           State before = s;
           join(s, it->second);
           if (s != before) {
@@ -178,7 +179,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
         changed = true;
       }
     }
-    if (thrownChanged_) changed = true;  // STN-175: ett try-block fick ett nytt tillstånd
+    if (thrownChanged_) changed = true;  // STN-175: a try block got a new state
   }
   checking_ = true;
   record_.known = true;
@@ -188,7 +189,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
     if (error_) break;
   }
   if (!error_) {
-    // Värdeparametrar förstörs efter funktionen: självlån kontrolleras här.
+    // Value parameters are destroyed after the function: self-loans are checked here.
     State exit = in(&cfg.getExit());
     if (ownership_.owner() && exit.ownerLive)
       fail(nullptr, "local ownership: live owner at end of function");
@@ -196,15 +197,14 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
       if (!error_) selfLoanOrder(*p, fd_.getBody(), exit);
   }
   if (!error_) recordExit(in(&cfg.getExit()));
-  if (error_) record_.known = false;  // efter första felet saknas effekter
+  if (error_) record_.known = false;  // after the first error there are no effects
   return error_;
 }
 
-// --- Tillstånd och lån -----------------------------------------------------
-// Varje lån i tillståndet passerar här: med vidgade platser är lånen
-// ändligt många, så fixpunkten nås också när en väg växer på ett ställe som
-// inte vidgar själv.
-// `s` blir minst lika försiktigt som `old`.
+// --- State and loans -----------------------------------------------------
+// Every loan in the state passes here: with widened places the loans are finitely many, so the
+// fixpoint is also reached when a path grows at a spot that does not widen itself.
+// `s` becomes at least as careful as `old`.
 // atEnd after a join: the end on one path and the end or an element on
 // every other (`for (it = a.end(); it != a.begin();) { --it; ... }`).
 // Call before full is joined.
@@ -260,7 +260,7 @@ State LoanChecker::parameters() {
     if (t->isReferenceType()) {
       s[p] = {issue({rootOf(p, Root::referent), {}}, !t->getPointeeType().isConstQualified())};
     } else if (types_.loanBearing(t)) {
-      // Det ett lånebärande värde pekar på finns utanför funktionen.
+      // What a loan-carrying value points to is outside the function.
       bool exclusive = !t->isPointerType() || !t->getPointeeType().isConstQualified();
       // iterator parameters of one type point into one object.
       const ParmVarDecl* holder = iteratorGroup(fd_, p);
@@ -272,7 +272,7 @@ State LoanChecker::parameters() {
 
 void LoanChecker::fail(const Stmt* at, std::string why) {
   if (!checking_ || error_) return;
-  // Implicita noder (en arrayfyllare i `{}`) saknar plats: då ingen rad.
+  // Implicit nodes (an array filler in `{}`) have no place: then no line.
   PresumedLoc loc = at ? sm_.getPresumedLoc(at->getBeginLoc()) : PresumedLoc();
   unsigned line = loc.isValid() ? loc.getLine() : 0;
   error_ = why + (line ? " (line " + std::to_string(line) + ")" : "");
@@ -390,7 +390,7 @@ void LoanChecker::unsupported(const Expr* e, const char* what) {
   fail(e, std::string("cannot follow the loans of ") + what + " (" + e->getStmtClassName() + ")");
 }
 
-// Den dolda variabeln i `auto [a, b] = e;` heter `[a, b]`.
+// The hidden variable in `auto [a, b] = e;` is named `[a, b]`.
 std::string LoanChecker::declName(const NamedDecl& d) {
   const auto* dd = dyn_cast<DecompositionDecl>(&d);
   if (dd == nullptr) return d.getNameAsString();
@@ -405,7 +405,7 @@ std::string LoanChecker::name(const VarDecl* v) const {
   return "'" + v->getNameAsString() + "'";
 }
 
-// Ett fält i ett closure-objekt saknar namn: den fångade variabelns namn.
+// A field in a closure object has no name: the captured variable's name.
 std::string LoanChecker::fieldName(const FieldDecl& f) {
   const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
   if (f.getDeclName().isEmpty() && rd != nullptr && rd->isLambda()) {
@@ -450,20 +450,19 @@ std::string LoanChecker::text(const Place& p) const {
       break;
   }
   for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
-  // Mättat: okänt hur många nivåer till.
+  // Saturated: unknown how many more levels.
   if (p.extra >= kMaxExtra) s += "[*]...";
   else
     for (unsigned i = 0; i < p.extra; ++i) s += "[*]";
   return s;
 }
 
-// --- liveness per fält -----------------------------------------------
-// Lokaler (inte referenser) som bara nämns som `v.f` (fält direkt i v, inte
-// genom en bas eller `->`), aldrig fångas av en lambda och vars varje sådan
-// användning är ett element i CFG:n: för dem följs livenessen per (v, f).
-// Även lokala pekare som bara används för direkta p->f följs per fält.
-// Allt annat (en kopia av v, ett anrop med v, `&v`, en metod på v) gör v
-// olämplig: dess lån lever då som hela objektets.
+// --- liveness per field -----------------------------------------------
+// Locals (not references) that are only mentioned as `v.f` (a field directly in v, not through a
+// base or `->`), are never captured by a lambda, and whose every such use is an element in the
+// CFG: for them liveness is followed per (v, f). Local pointers used only for direct p->f are
+// also followed per field. Everything else (a copy of v, a call with v, `&v`, a method on v)
+// makes v unsuitable: its loans then live as the whole object's.
 void LoanChecker::fieldLiveness(const CFG& cfg) {
   struct Uses : DynamicRecursiveASTVisitor {
     Uses() { ShouldVisitImplicitCode = true; }
@@ -524,7 +523,7 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
     seen.insert(v);
     if (!uses.viaField.contains(d) || d->refersToEnclosingVariableOrCapture()) bad.insert(v);
   }
-  // Användningarna som CFG:n har som element.
+  // The uses that the CFG has as elements.
   std::map<const Stmt*, std::pair<const VarDecl*, const FieldDecl*>, SrcLess> gen;
   for (const CFGBlock* b : cfg)
     for (const CFGElement& e : *b)
@@ -539,9 +538,8 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
       fieldVars_.insert(v);
   }
   if (fieldVars_.empty()) return;
-  // Bakåt till fixpunkt: (v, f) lever efter ett element om v.f används på
-  // någon väg efter det. Inget dödar (en tilldelning v.f = ... räknas som
-  // användning): bara fler levande, aldrig färre.
+  // Backwards to a fixpoint: (v, f) is live after an element if v.f is used on some path after
+  // it. Nothing kills (an assignment v.f = ... counts as a use): only more live, never fewer.
   using Set = std::set<std::pair<const VarDecl*, const FieldDecl*>, SrcLess>;
   std::map<const CFGBlock*, Set, SrcLess> in;
   for (bool changed = true; changed;) {
@@ -568,16 +566,16 @@ void LoanChecker::fieldLiveness(const CFG& cfg) {
   }
 }
 
-// lånet `id` som `v` håller ligger i ett fält som inte används efter
-// `at`, och inget annat levande håller v (en referens, en pekare in i v).
+// the loan `id` held by `v` lies in a field that is not used after `at`, and nothing else live
+// holds v (a reference, a pointer into v).
 bool LoanChecker::deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
               const std::set<const VarDecl*, SrcLess>& live) const {
   const std::vector<const FieldDecl*>& slot = loans_[id].slot;
   if (slot.empty() || at == nullptr || !fieldVars_.contains(v)) return false;
   auto it = fieldLiveAfter_.find(at);
   if (it == fieldLiveAfter_.end() || it->second.contains({v, slot.front()})) return false;
-  // LC10 (granskning 2026-12-04): också v självt: ett annat fält i v kan
-  // peka in i v (`s.sp = span(&s.sv, 1)`) och läsa det döda fältet.
+  // LC10 (review 2026-12-04): v itself too: another field in v may point into v (`s.sp =
+  // span(&s.sv, 1)`) and read the dead field.
   for (const VarDecl* w : live)
     if (auto st = s.find(w); st != s.end())
       for (int other : st->second)
@@ -616,20 +614,19 @@ std::set<const VarDecl*, SrcLess> LoanChecker::liveAtEndOf(const CFGBlock& b, co
   return live;
 }
 
-// Variabler som lever efter `at`, inklusive variabler som lånas av en
-// levande variabel (en referens till en iterator håller iteratorn vid liv).
+// Variables that are live after `at`, including variables borrowed by a live variable (a
+// reference to an iterator keeps the iterator alive).
 std::set<const VarDecl*, SrcLess> LoanChecker::liveAt(const Stmt* at, const State& s) const {
   std::set<const VarDecl*, SrcLess> live;
   auto it = at ? live_.find(at) : live_.end();
   if (it == live_.end()) {
-    for (const auto& [v, ids] : s) live.insert(v);  // okänt: allt lever
+    for (const auto& [v, ids] : s) live.insert(v);  // unknown: everything is live
     return live;
   }
   live.insert(it->second.begin(), it->second.end());
-  // Ett objekt vars förstörelse kör egen kod använder sina lån när det
-  // förstörs (en destruktor kan läsa dem): det lever tills det går ur
-  // räckvidd (tas bort ur s vid CFGLifetimeEnds), en värdeparameter till
-  // efter funktionens lokaler.
+  // An object whose destruction runs its own code uses its loans when it is destroyed (a
+  // destructor may read them): it is live until it goes out of scope (removed from s at
+  // CFGLifetimeEnds), a value parameter until after the function's locals.
   for (const auto& [v, ids] : s)
     if (!ids.empty() && destroyedByUserCode(*v)) live.insert(v);
   for (bool grew = true; grew;) {
@@ -729,12 +726,12 @@ bool LoanChecker::assignedBeforeUse(const Stmt* move, const Place& moved, const 
   return true;
 }
 
-// STN-68: vd lånar ur sig självt. Vem i vd som håller lånet är okänt, så
-// längs lånets väg räknas varje del som förstörs efter den lånade som en
-// möjlig läsare: på varje nivå fälten före steget (fält förstörs i omvänd
-// deklarationsordning) och baserna (sist). Vid ett [*]-steg (element,
-// optional, unique_ptr) är ordningen okänd: elementtypen får inte köra egen
-// kod vid förstörelse. Klassens egen destruktor körs före fälten.
+// STN-68: vd borrows from itself. Which part of vd holds the loan is unknown, so along the
+// loan's path every part that is destroyed after the borrowed one counts as a possible reader:
+// at each level the fields before the step (fields are destroyed in reverse declaration order)
+// and the bases (last). At a [*] step (element, optional, unique_ptr) the order is unknown: the
+// element type must not run its own code on destruction. The class's own destructor runs before
+// the fields.
 void LoanChecker::selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& s) {
   auto st = s.find(&vd);
   if (st == s.end() || vd.getType()->isReferenceType()) return;
@@ -771,10 +768,10 @@ void LoanChecker::selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& 
   }
 }
 
-// STN-68/83: ett kast lämnar funktionen. CFG:n har inga livstidsslut på den
-// vägen; lokalerna i räckvidd förstörs i omvänd deklarationsordning och
-// värdeparametrarna efter dem. Ett objekt vars förstörelse kör egen kod får
-// inte låna något som förstörs före det.
+// STN-68/83: a throw leaves the function. The CFG has no lifetime ends on that path; the locals
+// in scope are destroyed in reverse declaration order and the value parameters after them. An
+// object whose destruction runs its own code must not borrow anything that is destroyed before
+// it.
 void LoanChecker::unwinding(const Stmt* at, const State& s) {
   const SourceManager& sm = fd_.getASTContext().getSourceManager();
   for (const auto& [v, ids] : s) {
@@ -793,9 +790,9 @@ void LoanChecker::unwinding(const Stmt* at, const State& s) {
   }
 }
 
-// Temporären som referensen v förlänger livstiden för, eller nullptr.
-// Alla temporärer i v:s initierare som v förlänger livstiden för (också
-// inuti, `std::string_view(make_string())` i en range-for i C++23).
+// The temporary whose lifetime the reference v extends, or nullptr. All temporaries in v's
+// initializer whose lifetime v extends (also nested, `std::string_view(make_string())` in a
+// range-for in C++23).
 std::vector<Place> LoanChecker::extendedTemporaries(const VarDecl& v) {
   std::vector<Place> out;
   if (v.getInit() == nullptr) return out;
@@ -827,8 +824,8 @@ const MaterializeTemporaryExpr* LoanChecker::extendedBy(const VarDecl& v) {
   return nullptr;
 }
 
-// STN-68: kör förstörelsen av v egen kod? v är ett objekt (också en
-// värdeparameter) eller en referens som förlänger en temporärs livstid.
+// STN-68: does v's destruction run its own code? v is an object (also a value parameter) or a
+// reference that extends a temporary's lifetime.
 bool LoanChecker::destroyedByUserCode(const VarDecl& v) const {
   QualType t = v.getType();
   if (t->isReferenceType()) {
@@ -839,8 +836,8 @@ bool LoanChecker::destroyedByUserCode(const VarDecl& v) const {
   return userDestruction(t, seen);
 }
 
-// Egen destruktor i typen, i ett fält eller en bas, eller i ett typargument
-// till en std-mall (optional<W>, vector<W>, unique_ptr<W>).
+// Own destructor in the type, in a field or a base, or in a type argument to a std template
+// (optional<W>, vector<W>, unique_ptr<W>).
 bool LoanChecker::userDestruction(QualType t, std::set<const Type*>& seen) const {
   t = t.getCanonicalType();
   if (const ArrayType* a = t->getAsArrayTypeUnsafe()) return userDestruction(a->getElementType(), seen);
@@ -866,12 +863,11 @@ bool LoanChecker::userDestruction(QualType t, std::set<const Type*>& seen) const
   return false;
 }
 
-// --- Yttre objekt som kan vara samma ----------------------------------------
+// --- Outer objects that may be the same ----------------------------------
 //
-// Parametrarnas mål och *this antas vara skilda (anroparen har kontrollerat
-// G3). Målet för en referensmedlem (kontextreferens) har ingen kontrollerat:
-// det kan vara samma som, eller en del av, varje annat yttre objekt av en
-// typ som når det.
+// The targets of the parameters and *this are assumed distinct (the caller has checked G3). The
+// target of a reference member (context reference) has been checked by no one: it may be the
+// same as, or a part of, every other outer object of a type that reaches it.
 QualType LoanChecker::rootType(const Root& r) const {
   if (r.kind == Root::self) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_)) return md->getThisType()->getPointeeType();
@@ -881,7 +877,7 @@ QualType LoanChecker::rootType(const Root& r) const {
   if (const auto* f = dyn_cast_or_null<FieldDecl>(r.decl)) {
     if (QualType target = portArrayTarget(f->getType()); !target.isNull()) return target;  // STN-51
     QualType t = f->getType().getNonReferenceType();
-    return t->isPointerType() ? t->getPointeeType() : t;  // pekarfält: det det pekar på
+    return t->isPointerType() ? t->getPointeeType() : t;  // pointer field: what it points to
   }
   if (const auto* p = dyn_cast_or_null<ParmVarDecl>(r.decl)) {
     QualType t = p->getType();
@@ -891,15 +887,15 @@ QualType LoanChecker::rootType(const Root& r) const {
   return {};
 }
 
-// Målet för en referensmedlem/ett pekarfält, eller något okänt yttre: kan
-// vara samma objekt som en parameter eller *this.
+// The target of a reference member/pointer field, or something unknown outside: may be the same
+// object as a parameter or *this.
 bool LoanChecker::memberTarget(const Root& r) {
   return r.kind == Root::referent && (outsideUnknown(r) || isa_and_nonnull<FieldDecl>(r.decl));
 }
 
-// STN-155: variabeln som ett referensfält i den här lambdans closure
-// fångar med referens (fältets mål är den variabeln, eller det den är en
-// referens till, i den ram där lambdan skapades).
+// STN-155: the variable that a reference field in this lambda's closure captures by reference
+// (the field's target is that variable, or what it is a reference to, in the frame where the
+// lambda was created).
 const VarDecl* LoanChecker::capturedVar(const Root& r) const {
   if (r.kind != Root::referent || r.held) return nullptr;
   const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
@@ -914,10 +910,9 @@ const VarDecl* LoanChecker::capturedVar(const Root& r) const {
   return nullptr;
 }
 
-// Är två fångade variabler säkert olika objekt? Två variabler som inte är
-// referenser är olika om de är olika. En referensparameter kan inte vara en
-// variabel som skapas i dess funktion (eller i en lambda inuti den) efter
-// anropet: en lokal eller värdeparameter där.
+// Are two captured variables surely different objects? Two variables that are not references are
+// different if they are distinct. A reference parameter cannot be a variable created in its
+// function (or in a lambda inside it) after the call: a local or value parameter there.
 bool LoanChecker::distinctCaptures(const VarDecl& a, const VarDecl& b) {
   bool ra = a.getType()->isReferenceType(), rb = b.getType()->isReferenceType();
   if (!ra && !rb) return &a != &b;
@@ -930,20 +925,19 @@ bool LoanChecker::distinctCaptures(const VarDecl& a, const VarDecl& b) {
 bool LoanChecker::mayAlias(const Root& a, const Root& b, bool ownBody) {
   if (a == b) return true;
   if (!external(a) || !external(b) || (!memberTarget(a) && !memberTarget(b))) return false;
-  // Två referensfångster av variabler som säkert är olika objekt; en
-  // fångad variabel (inte en referens) ligger inte i closure-objektet (*this).
+  // Two reference captures of variables that are surely different objects; a captured variable
+  // (not a reference) does not lie in the closure object (*this).
   const VarDecl* ca = capturedVar(a);
   const VarDecl* cb = capturedVar(b);
   if (ca != nullptr && cb != nullptr && distinctCaptures(*ca, *cb)) return false;
   if ((ca != nullptr && !ca->getType()->isReferenceType() && b.kind == Root::self) ||
       (cb != nullptr && !cb->getType()->isReferenceType() && a.kind == Root::self))
     return false;
-  // STN-161: en kontextreferens (STN-53) och en egen parameter eller *this.
-  // Anroparen får inte ge ett argument som når T tillsammans med ett objekt
-  // vars kontextreferens når T (utom när båda bara läser, hiddenAlias): de
-  // är olika objekt, som två referensparametrar.
-  // Bara när parameterns typ når T: ett argument inuti ett T (`Player&` när
-  // Game innehåller Player) fångar anroparens regel inte.
+  // STN-161: a context reference (STN-53) and an own parameter or *this. The caller may not
+  // give an argument that reaches T together with an object whose context reference reaches T
+  // (except when both only read, hiddenAlias): they are different objects, like two reference
+  // parameters. Only when the parameter's type reaches T: an argument inside a T (`Player&`
+  // when Game contains Player) is not caught by the caller's rule.
   // what a closure parameter captures by reference, and a parameter
   // or *this (or the closure itself): the caller counts the captures as
   // arguments of the call (STN-79), and its aliasing rule keeps a written
@@ -1058,8 +1052,8 @@ bool LoanChecker::heldTypes(QualType t, std::set<const Type*>& out, std::set<con
   return true;
 }
 
-// Målet för en kontextreferens: ett referensfält i en klass (inte ett
-// lånefält, STN-158, och inte en lambdas fångst).
+// The target of a context reference: a reference field in a class (not a loan field, STN-158,
+// and not a lambda's capture).
 bool LoanChecker::contextReferent(const Root& r) {
   if (r.kind != Root::referent || r.held) return false;
   const auto* f = dyn_cast_or_null<FieldDecl>(r.decl);
@@ -1119,7 +1113,7 @@ bool LoanChecker::makesHolder(const CXXRecordDecl* c) {
   return finder.found;
 }
 
-// *this eller målet för en av den här funktionens parametrar.
+// *this or the target of one of this function's parameters: here,
 // the target of a reference capture of a lambda whose closure type
 // is the type of a parameter of this function (not the lambda's own call
 // operator).
@@ -1393,11 +1387,11 @@ bool LoanChecker::mayInvalidate(const Place& changed, const Place& loan) {
   return mayAlias(changed.root, loan.root) && owned(loan);
 }
 
-// Ett anrop som når ett polymorft objekt (en port, ett gränssnitt): den
-// okända implementationen kan hålla referenser till allt utanför
-// funktionen och ändra det. Lån i ägd lagring i yttre objekt dör.
+// A call that reaches a polymorphic object (a port, an interface): the unknown implementation
+// may hold references to everything outside the function and change it. Loans in owned storage
+// in outer objects die.
 void LoanChecker::changeOutside(const Stmt* at, const State& s, const std::string& callee) {
-  if (checking_) record_.known = false;  // okänt vad porten ändrar
+  if (checking_) record_.known = false;  // unknown what the port changes
   if (!checking_ || error_) return;
   for (const VarDecl* v : liveAt(at, s)) {
     auto st = s.find(v);
@@ -1413,9 +1407,9 @@ void LoanChecker::changeOutside(const Stmt* at, const State& s, const std::strin
   }
 }
 
-// --- Sammanfattningen av den här funktionen --------------------------------
-// Platsens plats i sammanfattningen: 0 = *this, i+1 = parameter i, -1 =
-// absolut, nullopt = lokal (ingen effekt utanför), -2 = okänd.
+// --- The summary of this function --------------------------------------
+// The place's slot in the summary: 0 = *this, i+1 = parameter i, -1 = absolute, nullopt = local
+// (no effect outside), -2 = unknown.
 std::optional<int> LoanChecker::slotOf(const Root& r) const {
   switch (r.kind) {
     case Root::self: return 0;
@@ -1430,8 +1424,8 @@ std::optional<int> LoanChecker::slotOf(const Root& r) const {
     case Root::temporary:
     case Root::extended: return std::nullopt;
     case Root::object:
-      // En egen lokal variabel eller värdeparameter; en fångad variabel
-      // från en omgivande funktion (lambdakropp) är okänd.
+      // An own local variable or value parameter; a captured variable from an enclosing
+      // function (lambda body) is unknown.
       if (const auto* vd = dyn_cast_or_null<VarDecl>(r.decl); vd && vd->getParentFunctionOrMethod() == &fd_)
         return std::nullopt;
       return -2;
@@ -1439,15 +1433,15 @@ std::optional<int> LoanChecker::slotOf(const Root& r) const {
   return -2;
 }
 
-// En väg som fortsätter genom ett pekarlikt fält beskriver det fältet
-// pekar på, inte något objektet äger: kan inte uttryckas i sammanfattningen.
+// A path that continues through a pointer-like field describes what that field points to, not
+// something the object owns: it cannot be expressed in the summary.
 bool LoanChecker::throughPointerField(const Path& path) const {
   for (std::size_t i = 0; i + 1 < path.size(); ++i) {
     const FieldDecl* f = path[i];
     if (f == nullptr) continue;
     QualType t = f->getType();
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    // STN-106: ett ägande fält pekar på lagring som objektet äger.
+    // STN-106: an owning field points to storage that the object owns.
     if ((t->isPointerType() && !types_.owning(f)) || (rd != nullptr && (isGslPointer(rd) || rd->isLambda())))
       return true;
   }
@@ -1476,23 +1470,22 @@ void LoanChecker::recordWrite(const Place& p, unsigned char keeps) {
   else record_.addWrite(static_cast<unsigned>(*slot), p.path, keeps);
 }
 
-// Ett lån i sammanfattningens form (relativt en plats, eller absolut).
+// A loan in the summary's form (relative to a place, or absolute).
 std::optional<Summary::Ret> LoanChecker::summaryRef(const PlaceRef& r) const {
   if (r.place.root.held) {
-    // Det plats `slot` håller: vägen börjar med [*] (det lånefälten pekar på).
+    // The place `slot` holds: the path starts with [*] (what the loan fields point to).
     std::optional<int> slot = holderSlot(r.place.root);
     if (!slot) return std::nullopt;
     return Summary::Ret{*slot, {{}, relPath(r.place)}, r.exclusive, true};
   }
   std::optional<int> slot = slotOf(r.place.root);
   if (!slot || *slot == -2 || throughPointerField(r.place.path)) return std::nullopt;
-  // Hopslagna nivåer (extra) sparas som [*]-steg: hos anroparen är det
-  // flera nivåer ägd lagring, och behållaren är okänd (STN-77).
+  // Merged levels (extra) are stored as [*] steps: at the caller they are several levels of
+  // owned storage, and the container is unknown (STN-77).
   Place rel{{}, r.place.path};
   for (unsigned i = 0; i < r.place.extra; ++i) rel.path.push_back(nullptr);
-  // LC12 (granskning 2026-12-04): en bindning genom den anropades lokala
-  // referens (`auto& r = game_.rows[i_]`) betyder inget hos anroparen: två
-  // anrop är inte samma bindning.
+  // LC12 (review 2026-12-04): a binding through the callee's local reference (`auto& r =
+  // game_.rows[i_]`) means nothing at the caller: two calls are not the same binding.
   Place whole = r.place;
   whole.via = nullptr;
   whole.viaDepth = 0;
@@ -1500,7 +1493,7 @@ std::optional<Summary::Ret> LoanChecker::summaryRef(const PlaceRef& r) const {
   return Summary::Ret{*slot, *slot == -1 ? whole : rel, r.exclusive};
 }
 
-// Platsen för objektet som håller lånen i en held-rot.
+// The place of the object that holds the loans in a held root.
 std::optional<int> LoanChecker::holderSlot(const Root& r) const {
   if (r.decl == &fd_) return 0;
   for (unsigned i = 0; i < fd_.getNumParams(); ++i)
@@ -1515,7 +1508,7 @@ void LoanChecker::recordReturns(const std::vector<PlaceRef>& refs) {
   }
 }
 
-// STN-93: ett lån lagras i en parameter eller i *this.
+// STN-93: a loan is stored in a parameter or in *this.
 void LoanChecker::recordStores(const std::vector<PlaceRef>& target, const std::vector<PlaceRef>& refs) {
   for (const PlaceRef& t : target) {
     std::optional<int> slot = slotOf(t.place.root);
@@ -1534,12 +1527,11 @@ void LoanChecker::recordStores(const std::vector<PlaceRef>& target, const std::v
   }
 }
 
-// Ett lån i det ett element äger (två nivåer ägd lagring under `p`:
-// v[*][*], det en unique_ptr i v pekar på).
-// `p` är behållaren (v) eller dess element (v[*], genom en iterator). Här
-// ska lånet säkert ligga under elementet (osäkerheten ger ett lån som inte
-// överlever): lånet når elementet utan tidigare [*], och nästa steg är en
-// [*] till eller en hopslagen nivå.
+// A loan in what an element owns (two levels of owned storage under `p`: v[*][*], what a
+// unique_ptr in v points to). `p` is the container (v) or its element (v[*], through an
+// iterator). Here the loan must surely lie under the element (uncertainty gives a loan that does
+// not survive): the loan reaches the element without an earlier [*], and the next step is
+// another [*] or a merged level.
 bool LoanChecker::belowElement(const Place& p, const Place& loan) {
   Place element = !p.path.empty() && p.path.back() == nullptr ? p : opened(p);
   std::size_t n = element.path.size();
@@ -1548,17 +1540,17 @@ bool LoanChecker::belowElement(const Place& p, const Place& loan) {
   for (std::size_t i = 0; i + 1 < n; ++i)
     if (loan.path[i] == nullptr) return false;
   if (loan.path.size() == n || loan.path[n] == nullptr) return loan.path.size() > n || loan.extra >= 1;
-  // Fält efter elementet (`v[0]->value`: v[*].value extra 1). En hopslagen
-  // nivå räknas bara upp när vägen slutar med [*] (opened), och steg läggs
-  // alltid till efter den, så när bara fält följer sitter den vid elementets
-  // [*]: lånet ligger i det elementet äger (v[*][*].value).
+  // Fields after the element (`v[0]->value`: v[*].value extra 1). A merged level is only
+  // counted up when the path ends with [*] (opened), and steps are always added after it, so
+  // when only fields follow it sits at the element's [*]: the loan lies in what the element
+  // owns (v[*][*].value).
   for (std::size_t i = n; i < loan.path.size(); ++i)
     if (loan.path[i] == nullptr) return false;
   return loan.extra >= 1;
 }
 
-// STN-95: en referens eller pekare till något som inte bär lån (ett element,
-// inte en iterator) håller en adress, inte en position.
+// STN-95: a reference or pointer to something that carries no loans (an element, not an
+// iterator) holds an address, not a position.
 bool LoanChecker::holdsAddress(const VarDecl* v) {
   QualType t = v->getType();
   if (!t->isReferenceType() && !t->isPointerType()) return false;
@@ -1570,21 +1562,19 @@ void LoanChecker::change(const Place& p, const Stmt* at, const State& s, bool ke
   changeKeeping(p, at, s, (keepsPointees ? kKeepsPointees : 0) | (keepsAddresses ? kKeepsAddresses : 0));
 }
 
-// G2: platsen ändras, the one way in for every write. `keeps` (bits):
-// kKeepsPointees: elementen (unique_ptr) behåller sina värden och kan bara
-// flyttas till ny lagring (STN-91), så det de äger lever. kKeepsAddresses
-// (STN-95): elementen flyttas inte alls, så lån som en lokal referens eller
-// pekare håller lever; lån som hålls utanför funktionen, eller av iteratorer
-// och objekt, dör. kKeepsPositions: no loan into the place ends
-// (std::set::insert). Whatever the bits, the place is written: the summary
-// records it, what knew it empty forgets it, and a task that may read it
-// (STN-192) or a lambda writing through shared ownership (STN-236) is
-// rejected; only the check of loans that end depends on them.
+// G2: the place is changed, the one way in for every write. `keeps` (bits): kKeepsPointees: the
+// elements (unique_ptr) keep their values and can only be moved to new storage (STN-91), so what
+// they own lives. kKeepsAddresses (STN-95): the elements are not moved at all, so loans that a
+// local reference or pointer holds live; loans held outside the function, or by iterators and
+// objects, die. kKeepsPositions: no loan into the place ends (std::set::insert). Whatever the
+// bits, the place is written: the summary records it, what knew it empty forgets it, and a task
+// that may read it (STN-192) or a lambda writing through shared ownership (STN-236) is rejected;
+// only the check of loans that end depends on them.
 void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, unsigned char keeps) {
   const bool keepsPointees = (keeps & kKeepsPointees) != 0;
   const bool keepsAddresses = (keeps & kKeepsAddresses) != 0;
   const bool endsLoans = (keeps & kKeepsPositions) == 0;
-  changed_.push_back(p);  // en ändring glömmer att platsen inte är tom
+  changed_.push_back(p);  // a change forgets that the place is not empty
   if (checking_) recordWrite(p, keeps);
   if (!checking_ || error_) return;
   // STN-236: a lambda's body does not write the object behind a
@@ -1602,7 +1592,7 @@ void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, 
                           text(loans_[id].place) + "', which outlives the function");
   std::set<const VarDecl*, SrcLess> live = liveAt(at, s);
   for (const VarDecl* v : live) {
-    if (v == consumed_) continue;  // skrivs över av anropets resultat
+    if (v == consumed_) continue;  // overwritten by the call's result
     if (keepsAddresses && holdsAddress(v)) continue;
     auto st = s.find(v);
     if (st == s.end()) continue;
@@ -1632,13 +1622,12 @@ void LoanChecker::change(const std::vector<PlaceRef>& refs, const Stmt* at, cons
   for (const PlaceRef& r : refs) change(r.place, at, s);
 }
 
-// STN-129: elementen i en std::array<T, N> eller T[N] lever lika länge som
-// arrayen, så en ändring av arrayen är en ändring av elementen (som
-// `a[0] = x`). Ändringen av `p` (av typen t) delas upp i det som faktiskt
-// kan ändras: elementen i arrayer, fälten i en klass utan baser som inte är
-// en union, ner till allt annat (ägare, skalärer, okänt), som ändras helt.
-// Bara där en array finns; annars, och när extra redan slagit ihop nivåer,
-// är det p själv.
+// STN-129: the elements of a std::array<T, N> or T[N] live as long as the array, so a change of
+// the array is a change of the elements (like `a[0] = x`). The change of `p` (of type t) is
+// split into what can actually change: the elements in arrays, the fields in a class without
+// bases that is not a union, down to everything else (owners, scalars, unknown), which changes
+// as a whole. Only where an array exists; otherwise, and when extra has already merged levels,
+// it is p itself.
 bool LoanChecker::fixedArray(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   if (isa<ConstantArrayType>(t.getTypePtr())) return true;
@@ -1689,7 +1678,7 @@ void LoanChecker::changedParts(const Place& p, QualType t, std::vector<Place>& o
   }
 }
 
-// Ändringen av ett uttryck av typen t (STN-129).
+// The change of an expression of type t (STN-129).
 void LoanChecker::changeParts(const Place& p, QualType t, const Stmt* at, const State& s) {
   std::vector<Place> parts;
   changedParts(p, t, parts);
