@@ -185,6 +185,7 @@ int exactly_300(const Bytes& v) {
 // sum overflows.
 // rules: SLV-130, SLV-125
 // expect: stone: not silver (error): arithmetic overflow on signed + in s
+// expect[esbmc]: stone: not silver (error): arithmetic overflow on signed + at 586_silver_vector_any_size.cpp:192 (with a std::vector of any size)
 int big_sum(const Bytes& v) {
     int s = 0;
     if (v.size() < 64) return 0;

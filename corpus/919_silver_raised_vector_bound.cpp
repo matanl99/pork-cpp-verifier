@@ -13,7 +13,7 @@
 // expect: silver: assuming std::vector size <= 64
 int wrap_sum(const std::vector<int>& v) {
   int s = 0;
-  for (int x : v) s = (s + x % 1000) % 1000;
+  for (int x : v) s = (s + x % 1024) % 1024;
   return s;
 }
 

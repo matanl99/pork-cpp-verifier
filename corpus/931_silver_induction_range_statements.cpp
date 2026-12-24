@@ -47,6 +47,7 @@ int signed_sum(std::span<const int> v) {
 
 // rules: SLV-125
 // expect: stone: not silver (error): division by zero in 100 / prev
+// expect[esbmc]: stone: not silver (error): division by zero at 931_silver_induction_range_statements.cpp:55
 int divide_by_previous(std::span<const int> v) {
   int prev = 1;
   int r = 0;

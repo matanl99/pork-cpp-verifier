@@ -74,6 +74,7 @@ int signed_sum(std::span<const int> v) {
 // What an earlier round wrote has any value: prev may be zero.
 // rules: SLV-125
 // expect: stone: not silver (error): division by zero in 100 / prev
+// expect[esbmc]: stone: not silver (error): division by zero at 926_silver_induction_round_statements.cpp:82
 int divide_by_previous(std::span<const int> v) {
   int prev = 1;
   int r = 0;

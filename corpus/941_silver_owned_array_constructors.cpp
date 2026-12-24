@@ -89,10 +89,11 @@ int use_table() {
 // An element past the end: an error.
 // rules: SLV-44
 // expect: stone: not silver (error): array index out of bounds
+// expect[esbmc]: stone: not silver (error): array bounds violated: array upper bound at 941_silver_owned_array_constructors.cpp:96
 int past_end() {
   Row r;
   int s = 0;
-  for (std::size_t i = 0; i <= 8; ++i) s += r.c[i].v;
+  for (std::size_t i = 0; i <= 8; ++i) s = r.c[i].v;
   return s;
 }
 
