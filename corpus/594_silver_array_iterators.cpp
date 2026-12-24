@@ -152,10 +152,19 @@ void sort_tail(std::array<int, 4>& a) {
   std::sort(first, last);
 }
 
-// rules: SLV-134, SLV-131
-// expect: stone: not silver: precondition of 'std::accumulate': [first, last) is a valid range
+// A reversed range of known positions: Stone sees it.
+// rules: SLV-134, SLV-131, STN-191
+// expect: not-stone: calls std::accumulate with a range of 'a' from element 4 to element 0
 int sum_reversed_range(const std::array<int, 4>& a) {
   return std::accumulate(a.cend(), a.cbegin(), 0) % 1000;
+}
+
+// A step Stone does not know: the reversed range is Silver's.
+// rules: SLV-134, SLV-131
+// expect: stone: not silver: precondition of 'std::accumulate': [first, last) is a valid range
+int sum_reversed_at(const std::array<int, 4>& a, int k) {
+  PORK_PRE(k == 3);
+  return std::accumulate(a.cbegin() + k, a.cbegin() + 1, 0) % 1000;
 }
 
 // Positions of two arrays are not compared in the model.

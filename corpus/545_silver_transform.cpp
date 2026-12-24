@@ -204,11 +204,24 @@ int shifted_too_far() {
   return b[0];
 }
 
-// rules: SLV-112
-// expect: stone: not silver: precondition of 'std::transform': [first, last) is a valid range
+// A reversed range of a std::array of known length: Stone sees it.
+// rules: SLV-112, STN-191
+// expect: not-stone: calls std::transform with a range of 'a' from element 3 to element 1
 int reversed_range() {
   std::array<int, 8> a{};
   std::array<int, 8> b{};
+  auto first = a.begin() + 3;
+  auto last = a.begin() + 1;
+  std::transform(first, last, b.begin(), [](int x) { return x; });
+  return b[0];
+}
+
+// The same on a std::vector: the range is a value question, Silver's.
+// rules: SLV-112
+// expect: stone: not silver: precondition of 'std::transform': [first, last) is a valid range
+int reversed_vector_range(std::vector<int> a) {
+  PORK_PRE(a.size() == 8);
+  std::vector<int> b(8);
   auto first = a.begin() + 3;
   auto last = a.begin() + 1;
   std::transform(first, last, b.begin(), [](int x) { return x; });
