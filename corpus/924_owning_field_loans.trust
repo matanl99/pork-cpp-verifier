@@ -1,0 +1,7 @@
+operator new
+operator delete
+std::move
+std::exchange
+type std::basic_string
+type std::basic_string_view
+type std::span

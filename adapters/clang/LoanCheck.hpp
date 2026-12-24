@@ -41,6 +41,9 @@ struct LoanOptions {
 // Okända uttryck som bär lån ger nej, aldrig ja.
 Reason checkLoans(const clang::FunctionDecl& fd);
 
+// STN-106: new does not propagate loans from the initializer to the owner.
+bool carriesLoans(clang::QualType type);
+
 // En niebloid i std::ranges (`std::ranges::sort` är ett objekt vars
 // operator() är algoritmen, av typen `__sort_fn`): algoritmens namn ("sort"),
 // annars tomt. Ett anrop av den är ett anrop av en fri funktion, för både

@@ -1401,6 +1401,8 @@ class TypeRules {
     }
     QualType pointee = f.getType()->getPointeeType();
     if (auto w = whyNotValue(pointee.getUnqualifiedType())) return " (owns " + typeName(pointee) + *w + ")";
+    if (carriesLoans(pointee))
+      return " (owns " + typeName(pointee) + " which can carry a loan, STN-106)";
     return std::nullopt;
   }
 

@@ -75,6 +75,8 @@ namespace pork {
 
 using namespace loancheck;
 
+bool carriesLoans(clang::QualType type) { return loancheck::Types{}.loanBearing(type); }
+
 LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return libraryRuleImpl(lib, fd); }
 
 // libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av

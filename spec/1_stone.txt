@@ -453,7 +453,12 @@ A field `T* f` (or `const T* f`) of a class C shall be an owning field, and
 C a value type with it (STN-4), when C acquires the object in its
 constructors, releases it in its destructor and does everything else with it
 inside C:
-  a. T is a value type (STN-4) and not an array;
+  a. T is a non-array value type (STN-4) that carries no loans. This
+     excludes references, observing pointers and views such as std::span
+     and std::string_view, including those held through fields, bases,
+     array elements or container elements. An owning pointer carries the
+     loans of its pointee. The allocation does not extend the lifetime
+     of objects borrowed by its initializer;
   b. f is private, not mutable, and has no default member initializer other
      than `nullptr`; C is not a template specialization and has no friends
      and no nested or local classes; every member function of C that is not
