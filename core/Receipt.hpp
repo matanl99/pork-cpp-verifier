@@ -26,7 +26,7 @@ namespace pork {
 // The text, one line per fact, a function's facts indented under it:
 //
 //   pork-receipt 1
-//   pork 0.15.0
+//   pork 0.16.0
 //   library libgeo.a sha256 12c1...
 //   header geo.hpp sha256 34ab...
 //   header-bodies 1
