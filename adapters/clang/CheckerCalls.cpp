@@ -1156,12 +1156,118 @@ const Expr* readOnlyInit(const Expr* e, ASTContext& ctx) {
   return vd->getInit();
 }
 
+// A local pointer variable that the function writes only by assignment
+// statements `v = x;` standing directly in a block (not in a lambda, a
+// condition or a larger expression), and otherwise only reads, in a
+// function without goto: the value that reaches a read `e` is that of the
+// last such assignment, or of the declaration, before it in straight-line
+// code. A read in a switch body (a case label is a jump past the
+// statements before it), a loop or try around the read that also assigns
+// v, or a statement before it that holds an assignment to v deeper down
+// (`if (c) v = x;`), gives none: more than one value may reach.
+const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
+  const auto* dr = dyn_cast<DeclRefExpr>(e);
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || !vd->getType()->isPointerType())
+    return nullptr;
+  const auto* fn = dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
+  if (fn == nullptr || !fn->hasBody()) return nullptr;
+  struct Uses : DynamicRecursiveASTVisitor {
+    const VarDecl* v;
+    std::vector<const DeclRefExpr*> found;
+    bool jumps = false;
+    explicit Uses(const VarDecl* v) : v(v) { ShouldVisitLambdaBody = true; }
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      if (d->getDecl() == v) found.push_back(d);
+      return true;
+    }
+    bool VisitGotoStmt(GotoStmt*) override { return !(jumps = true); }
+    bool VisitIndirectGotoStmt(IndirectGotoStmt*) override { return !(jumps = true); }
+  } uses(vd);
+  uses.TraverseStmt(const_cast<Stmt*>(fn->getBody()));
+  if (uses.jumps) return nullptr;
+  ParentMapContext& parents = ctx.getParentMapContext();
+  auto parentOf = [&](const DynTypedNode& n) -> std::optional<DynTypedNode> {
+    DynTypedNodeList up = parents.getParents(n);
+    if (up.empty()) return std::nullopt;
+    return up[0];
+  };
+  // Every ancestor up to the body, none of them a lambda.
+  auto inBody = [&](const Stmt* s) {
+    for (std::optional<DynTypedNode> n = DynTypedNode::create(*s); n; n = parentOf(*n)) {
+      if (n->get<LambdaExpr>() != nullptr) return false;
+      if (n->get<Stmt>() == fn->getBody()) return true;
+    }
+    return false;
+  };
+  // An assignment statement as it stands in its block: `v = x;`, or with
+  // the temporaries of x (`v = std::find(v, e, 1);`, the 1 bound to a
+  // const T&) in an ExprWithCleanups around it.
+  auto statement = [](const Stmt* s) -> const BinaryOperator* {
+    if (const auto* w = dyn_cast_or_null<ExprWithCleanups>(s)) s = w->getSubExpr();
+    return dyn_cast_or_null<BinaryOperator>(s);
+  };
+  std::vector<const BinaryOperator*> assignments;
+  for (const DeclRefExpr* d : uses.found) {
+    std::optional<DynTypedNode> up = parentOf(DynTypedNode::create(*d));
+    // `return v;` reads v as an xvalue (the implicit move, [class.copy.elision]):
+    // a NoOp cast before the read.
+    if (const auto* x = up ? up->get<ImplicitCastExpr>() : nullptr; x != nullptr && x->getCastKind() == CK_NoOp)
+      up = parentOf(*up);
+    if (!up) return nullptr;
+    if (const auto* read = up->get<ImplicitCastExpr>(); read != nullptr && read->getCastKind() == CK_LValueToRValue)
+      continue;
+    const auto* a = up->get<BinaryOperator>();
+    if (a == nullptr || a->getOpcode() != BO_Assign || a->getLHS()->IgnoreParens() != d) return nullptr;
+    std::optional<DynTypedNode> block = parentOf(*up);
+    if (block && block->get<ExprWithCleanups>() != nullptr) block = parentOf(*block);
+    if (!block || block->get<CompoundStmt>() == nullptr || !inBody(a)) return nullptr;
+    assignments.push_back(a);
+  }
+  if (assignments.empty() || !inBody(e)) return nullptr;
+  auto holdsAssignment = [&](const Stmt* outer) {
+    for (const BinaryOperator* a : assignments)
+      for (std::optional<DynTypedNode> n = DynTypedNode::create(*a); n; n = parentOf(*n)) {
+        if (n->get<Stmt>() == outer) return true;
+        if (n->get<Stmt>() == fn->getBody()) break;
+      }
+    return false;
+  };
+  const Stmt* node = e;
+  while (node != fn->getBody()) {
+    std::optional<DynTypedNode> up = parentOf(DynTypedNode::create(*node));
+    // A read in an initialiser (`long n = std::count(lo, hi, 1);`): on
+    // from the variable to its declaration statement.
+    while (up && up->get<Stmt>() == nullptr && up->get<VarDecl>() != nullptr) up = parentOf(*up);
+    const Stmt* p = up ? up->get<Stmt>() : nullptr;
+    if (p == nullptr || isa<SwitchStmt, SwitchCase, LabelStmt>(p)) return nullptr;
+    if (const auto* block = dyn_cast<CompoundStmt>(p)) {
+      const Stmt* const* at = std::find(block->body_begin(), block->body_end(), node);
+      while (at != block->body_begin()) {
+        const Stmt* before = *--at;
+        if (const BinaryOperator* a = statement(before);
+            a != nullptr && std::find(assignments.begin(), assignments.end(), a) != assignments.end())
+          return a->getRHS();
+        if (const auto* ds = dyn_cast<DeclStmt>(before))
+          for (const Decl* d : ds->decls())
+            if (d == vd) return vd->getInit();
+        if (holdsAssignment(before)) return nullptr;
+      }
+    } else if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt, CXXTryStmt>(p) && holdsAssignment(p)) {
+      return nullptr;
+    }
+    node = p;
+  }
+  return nullptr;
+}
+
 // The positions a bound of the range check below may have:
 // array_positions::position, and the spellings that need no permission
 // there: the address of `a[k]` (also `m[1][k]`) or of `*p` (`&*(a + 3)`),
 // std::next/std::prev of a position with a constant count (1 without one),
 // a local pointer that is only read (readOnlyInit, followed through any
-// number of copies), and each arm of `c ? x : y`, on its own. A spelling
+// number of copies) or whose value at the read is that of one assignment
+// before it (reachingAssignment), and each arm of `c ? x : y`, on its own. A spelling
 // outside these, or a position outside [0, N], gives none for that path;
 // the others still count. Each position found is one the bound may have,
 // so when the budget of nodes or positions runs out, those found so far
@@ -1257,6 +1363,17 @@ class BoundWalk {
       walk(init, b);
       following_.erase(init);
       memo_.emplace(init, b);
+      return merge(b, out);
+    }
+    // `lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)` (STN-191): the value
+    // of the one assignment (or declaration) that reaches the read.
+    if (const Expr* value = reachingAssignment(e, ctx_)) {
+      if (auto m = memo_.find(value); m != memo_.end()) return merge(m->second, out);
+      if (!following_.insert(value).second) return;
+      Bound b;
+      walk(value, b);
+      following_.erase(value);
+      memo_.emplace(value, b);
       return merge(b, out);
     }
     // `c ? &a[3] : &a[0]`: either arm may be the bound.
