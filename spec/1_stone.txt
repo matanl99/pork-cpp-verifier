@@ -3088,7 +3088,13 @@ separately). The loan model shall reject a function
     STN-167): `==` and `!=` between pointers to different objects are
     defined ([expr.eq]) and allowed (STN-39), as in `this != &o`;
   - when a call reaches a polymorphic object while a live variable borrows
-    owned storage in an object outside the function;
+    owned storage in an object outside the function. A call whose body is
+    analysed in the unit and runs whatever the object's dynamic type (a
+    qualified call `b.Base::h(v)`, [class.virtual]/16, or a member that is
+    not virtual) uses that body's summary instead, when the summary is
+    known: the body itself reaches no polymorphic object (a virtual call on
+    *this in it makes the call reach one again), as a declared effect
+    (STN-258) does;
   - when an expression that carries loans is not understood, or a node in
     the control-flow graph is neither handled nor known to have no effect on
     loans (allowlist, design decision: asm, new/delete, throw,

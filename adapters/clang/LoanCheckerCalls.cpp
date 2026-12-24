@@ -575,6 +575,13 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   std::vector<PlaceRef> through;  // written through loans that the operands hold
   std::vector<std::vector<PlaceRef>> compared;  // operands of a comparison
   bool port = false;
+  // The summary is all the call does, also through a polymorphic object it
+  // is given: a declared effect (STN-258), or the summary of the body that
+  // runs, analysed here (a qualified call `b.Base::f(v)`, [class.virtual]/16,
+  // or a member that is not virtual). Such a summary is known only if the
+  // body itself reached no polymorphic object (changeOutside).
+  const bool wholeEffect = known.source == CalleeSource::declared ||
+                           (known.source == CalleeSource::analysed && known.summary != nullptr && known.summary->known);
   for (std::size_t k = 0; k < ops.size(); ++k) {
     const Operand& o = ops[k];
     bool loanBearing = operandLoanBearing(o);
@@ -594,12 +601,12 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     // it reaches through the object (a call that runs that function, not
     // an override: CalleeSource::dispatched has no declared effect).
     if (const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
-        known.source != CalleeSource::declared && rd && rd->hasDefinition() && rd->isPolymorphic() &&
+        !wholeEffect && rd && rd->hasDefinition() && rd->isPolymorphic() &&
         !rd->getDefinition()->hasAttr<FinalAttr>() && localAnyStream(o.e).empty() && !ownedPolymorphic(o.e))
       port = true;
     for (const PlaceRef& r : held)
       if (const auto* f = dyn_cast_or_null<FieldDecl>(r.place.root.decl);
-          f && r.place.root.kind == Root::referent && known.source != CalleeSource::declared)
+          f && r.place.root.kind == Root::referent && !wholeEffect)
         if (const CXXRecordDecl* rd = f->getType()->getPointeeCXXRecordDecl(); rd && rd->hasDefinition() && rd->isPolymorphic())
           port = true;
     if (own != nullptr) {
