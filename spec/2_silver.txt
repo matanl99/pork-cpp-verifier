@@ -1828,9 +1828,12 @@ denorm_min(), ...) is a constant expression ([numeric.limits.members]) and
 shall be translated as its value, as clang evaluates it: an integer, or a
 finite float or double. An overflow check written with them
 (`a <= std::numeric_limits<int>::max() - b`) is then proved as with a
-literal. A value without such a constant (infinity(), quiet_NaN(),
-signaling_NaN(), a long double) stays a call of a trusted function
-without a contract. The static data members (digits, is_signed, ...) are
+literal. infinity() of float or double shall be translated as the
+compiler's constant for it (`__builtin_inf()`, `__builtin_inff()`), and so
+shall the calls the macros INFINITY and HUGE_VAL stand for; a prover that
+does not know the constant gives no proof of that program. A value without
+such a constant (quiet_NaN(), signaling_NaN(), a long double) stays a call
+of a trusted function without a contract. The static data members (digits, is_signed, ...) are
 constant variables already. The assumption `std::numeric_limits` stays.
 
 SLV-112  std::transform with one or two input sequences, std::tolower and std::toupper

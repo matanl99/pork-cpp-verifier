@@ -541,22 +541,28 @@ Text Translator::contractFor(const FunctionDecl& callee) {
 // SLV-137: a static member function of std::numeric_limits<T> for an
 // arithmetic T (max(), min(), lowest(), epsilon(), ...) is constexpr and
 // takes nothing: clang evaluates it, and C gets the value as a constant.
-// A value C has no literal for (infinity(), quiet_NaN()) stays a call.
+// infinity() is the compiler's constant for it. A NaN stays a call.
 std::optional<Text> Translator::limitsCall(const CallExpr& c, const FunctionDecl& callee) {
-  const auto* md = dyn_cast<CXXMethodDecl>(&callee);
-  if (md == nullptr || !md->isStatic() || c.getNumArgs() != 0) return std::nullopt;
-  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
-  if (spec == nullptr || spec->getQualifiedNameAsString() != "std::numeric_limits" ||
-      spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
-    return std::nullopt;
-  QualType t = spec->getTemplateArgs()[0].getAsType();
-  if (!t->isArithmeticType()) return std::nullopt;
+  // The compiler's infinity, as the macros INFINITY and HUGE_VAL spell it.
+  unsigned builtin = callee.getBuiltinID();
+  bool infinity = builtin == Builtin::BI__builtin_inf || builtin == Builtin::BI__builtin_inff ||
+                  builtin == Builtin::BI__builtin_huge_val || builtin == Builtin::BI__builtin_huge_valf;
+  if (!infinity) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+    if (md == nullptr || !md->isStatic() || c.getNumArgs() != 0) return std::nullopt;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+    if (spec == nullptr || spec->getQualifiedNameAsString() != "std::numeric_limits" ||
+        spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return std::nullopt;
+    QualType t = spec->getTemplateArgs()[0].getAsType();
+    if (!t->isArithmeticType()) return std::nullopt;
+  }
   Expr::EvalResult r;
   if (!c.EvaluateAsRValue(r, ctx_) || r.HasSideEffects) return std::nullopt;
   if (r.Val.isInt()) return intLiteral(r.Val.getInt(), c.getType());
   // float and double only: C has no literal pork writes for long double.
   const auto* bt = c.getType().getCanonicalType()->getAs<BuiltinType>();
-  if (r.Val.isFloat() && r.Val.getFloat().isFinite() && bt != nullptr &&
+  if (r.Val.isFloat() && !r.Val.getFloat().isNaN() && bt != nullptr &&
       (bt->getKind() == BuiltinType::Float || bt->getKind() == BuiltinType::Double))
     return floatLiteral(r.Val.getFloat(), c.getType());
   return std::nullopt;

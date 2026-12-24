@@ -79,6 +79,12 @@ Text Translator::intLiteral(const llvm::APSInt& v, QualType t) {
 Text Translator::floatLiteral(const llvm::APFloat& v, QualType t) {
   const auto* bt = t.getCanonicalType()->getAs<BuiltinType>();
   if (bt == nullptr) return fail("floating constant of type " + t.getAsString());
+  // SLV-137: an infinity is the compiler's own constant, which the provers
+  // read as the value; C has no literal for it.
+  if (v.isInfinity() && (bt->getKind() == BuiltinType::Float || bt->getKind() == BuiltinType::Double)) {
+    std::string inf = bt->getKind() == BuiltinType::Float ? "__builtin_inff()" : "__builtin_inf()";
+    return v.isNegative() ? "(-" + inf + ")" : inf;
+  }
   char buf[64];
   const char* suffix = "";
   if (bt->getKind() == BuiltinType::Float) {

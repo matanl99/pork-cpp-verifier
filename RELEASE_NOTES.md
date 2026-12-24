@@ -23,6 +23,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   for the arguments with `PORK_PRE`. Of the result Silver knows that it is
   finite and on which side of 1 it is, not its value.
 
+- `std::numeric_limits<T>::infinity()` for `float` and `double`, and the
+  macros `INFINITY` and `HUGE_VAL`, are translated for Silver as the value.
+  A function that started a search for the least value from infinity was
+  `not silver (not supported): no contract for
+  'std::numeric_limits::infinity'`.
+
 - A zero times an infinity is found in either order. With cbmc, `x * s`
   with `x` possibly zero and `s` an infinity (from `std::bit_cast`, say)
   was `silver` although the product is a NaN; only `s * x` was a finding.
