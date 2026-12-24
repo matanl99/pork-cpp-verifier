@@ -27,6 +27,7 @@ add_library(pork_core STATIC
   core/Analyse.cpp
   core/Bronze.cpp
   core/Silver.cpp
+  core/ProofBatch.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
   core/Assumptions.cpp

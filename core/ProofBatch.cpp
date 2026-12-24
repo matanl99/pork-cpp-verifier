@@ -1,0 +1,39 @@
+#include "ProofBatch.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <thread>
+
+namespace pork {
+
+std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
+                                     const std::vector<bool>& run, const ProofProgress& progress) {
+  std::vector<ProofResult> results(programs.size());
+  std::atomic<std::size_t> next{0};
+  std::atomic<std::size_t> done{0};
+  const std::size_t total = run.empty() ? programs.size() : static_cast<std::size_t>(std::ranges::count(run, true));
+  auto worker = [&] {
+    for (std::size_t i = next++; i < programs.size(); i = next++) {
+      if (run.empty() || run[i]) {
+        results[i] = prover.prove(programs[i]);
+        if (progress) progress(++done, total);
+        continue;
+      }
+      ProverError none{"not proved in this run"};
+      none.notRun = true;
+      results[i] = prover.saved(programs[i]).value_or(std::unexpected(none));
+    }
+  };
+  std::size_t n = std::min<std::size_t>(std::max(jobs, 1u), programs.size());
+  {
+    // Egen scope: trådarna är inväntade innan results flyttas ut. Vid return
+    // initieras returvärdet (en flytt, om den inte elideras) innan lokala
+    // variabler förstörs, så jthread i samma scope väntade in för sent.
+    std::vector<std::jthread> threads;
+    for (std::size_t t = 1; t < n; ++t) threads.emplace_back(worker);
+    worker();
+  }
+  return results;
+}
+
+}  // namespace pork

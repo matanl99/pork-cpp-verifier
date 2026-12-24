@@ -1,4 +1,5 @@
 #include "Silver.hpp"
+#include "ProofBatch.hpp"
 
 #include "Reasons.hpp"
 
@@ -235,9 +236,6 @@ std::string failedText(const ProverError& e, const std::string& where = "") {
   return e.notRun ? std::string(kNotProvedInThisRun) : "prover failed" + where + ": " + e.message;
 }
 
-// Kör prove() för alla program, upp till `jobs` åt gången. Ett program med
-// run[i] == false bevisas inte: det får ett sparat svar eller notRun (SLV-100).
-// progress: after each program (done of the programs that are proved here).
 // The translation renames C++ names that are keywords in C (`restrict` is
 // `restrict_pork` in the program): a finding says the C++ name again.
 // Replaces the word c (not part of a longer name) by w everywhere in d.
@@ -258,31 +256,7 @@ std::string cxxNames(std::string d) {
 std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
                                   const std::vector<bool>& run = {},
                                   const std::function<void(std::size_t, std::size_t)>& progress = {}) {
-  std::vector<ProofResult> results(programs.size());
-  std::atomic<std::size_t> next{0};
-  std::atomic<std::size_t> done{0};
-  const std::size_t total = run.empty() ? programs.size() : static_cast<std::size_t>(std::ranges::count(run, true));
-  auto worker = [&] {
-    for (std::size_t i = next++; i < programs.size(); i = next++) {
-      if (run.empty() || run[i]) {
-        results[i] = prover.prove(programs[i]);
-        if (progress) progress(++done, total);
-        continue;
-      }
-      ProverError none{"not proved in this run"};
-      none.notRun = true;
-      results[i] = prover.saved(programs[i]).value_or(std::unexpected(none));
-    }
-  };
-  std::size_t n = std::min<std::size_t>(std::max(jobs, 1u), programs.size());
-  {
-    // Egen scope: trådarna är inväntade innan results flyttas ut. Vid return
-    // initieras returvärdet (en flytt, om den inte elideras) innan lokala
-    // variabler förstörs, så jthread i samma scope väntade in för sent.
-    std::vector<std::jthread> threads;
-    for (std::size_t t = 1; t < n; ++t) threads.emplace_back(worker);
-    worker();
-  }
+  auto results = runPrograms(programs, prover, jobs, run, progress);
   for (ProofResult& r : results)
     if (r)
       for (ProofFailure& f : *r) f.description = cxxNames(std::move(f.description));
