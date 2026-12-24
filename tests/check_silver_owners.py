@@ -1,5 +1,6 @@
 """Check owner translation with both reachable errors and successful callers."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -54,7 +55,12 @@ check(array, "Array::operator= constructed assigned")
 check(array, "assignedEnd", "stone: not silver (error)", "precondition")
 check(array, "SwapMove::operator= oldTarget")
 check(array, "shortTarget", "stone: not silver (error)", "precondition")
-assert any("self == &(*o)" in model and "? &self : &pork_a0" in model for model in models)
+# Each peer method must exercise both aliases, regardless of local names.
+for method in ("Array__swap", "Array__operator_", "SwapMove__operator_"):
+    entry = re.compile(rf"f_{method}_\w+__entry\((&\w+), \([^?]+\? \1 : (&\w+)\)\);")
+    calls = [match.groups() for model in models for match in entry.finditer(model)]
+    assert calls and all(receiver != peer for receiver, peer in calls), (method, calls)
+assert any("self == &(*o)" in model for model in models)
 
 box, _ = verify("silver_box.cpp")
 check(box, "Box<int>::read Box<int>::set Box<double>::read guarded assigned emptyMove readDouble resetValue")

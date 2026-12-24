@@ -874,9 +874,14 @@ std::expected<CFunction, std::string> Translator::run() {
   // on self assignment as well as the transfer between distinct objects.
   std::string entryArgs = args;
   if (const auto* effects = owning_.transitions(&fd_); effects && effects->size() == 1 &&
-      effects->front().hasPeer && arrayLength(*effects->front().field) &&
-      harnessArgs.size() == 2 && harnessArgs[0] == "&self" && harnessArgs[1] == "&pork_a0")
-    entryArgs = "&self, (" + nondet("_Bool") + " ? &self : &pork_a0)";
+      effects->front().hasPeer && arrayLength(*effects->front().field)) {
+    if (harnessArgs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
+        !pointers_.contains(fd_.getParamDecl(0)))
+      return fail("array owner peer requires two pointer arguments");
+    const auto& receiver = harnessArgs[0];
+    const auto& peer = harnessArgs[1];
+    entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
+  }
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
