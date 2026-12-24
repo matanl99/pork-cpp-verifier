@@ -90,8 +90,10 @@ def main() -> int:
         for case, flag, check, what in (
                 # the contract says 1: 12 / (1 - 1)
                 ("receipt signed", "-fsigned-char", lambda v: "division by zero" in v, "a division by zero"),
-                ("receipt unsigned", "-funsigned-char", lambda v: MIX in v and "receipt" in v,
-                 "a plain char mix with the receipt")):
+                # the receipt's target layout records the plain char (STN-228)
+                ("receipt unsigned", "-funsigned-char",
+                 lambda v: v.startswith("not-stone:") and "receipt mismatch for 'target'" in v,
+                 "a target mismatch with the receipt")):
             out = subprocess.run([*base, f"--receipt={receipt}", "app.cpp", "--", "-std=c++23", flag],
                                  cwd=work, capture_output=True, text=True)
             m = re.search(r"^\S+: twelve: (.*)$", out.stdout + out.stderr, re.M)
