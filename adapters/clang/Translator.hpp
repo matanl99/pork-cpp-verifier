@@ -749,6 +749,8 @@ class Translator {
     std::string o{}, size{};
   };
   std::optional<std::expected<Scan, std::string>> scan(const CallExpr& c);
+  const Expr* throughIterConversions(const Expr* e) const;
+  std::optional<std::expected<std::pair<const Expr*, std::string>, std::string>> eraseRemove(const CallExpr& c);
   std::string scanText(const Scan& sc, const std::string& body);
   std::string scanFirst(const Scan& sc, const std::string& hit);
   std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c);

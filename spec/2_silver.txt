@@ -835,7 +835,10 @@ beyond N + G elements`), read x before the move (x may be an element of a), and
 give the iterator to the new element. `std::erase(c, x)` (scalar
 elements) and `std::erase_if(c, pred)` with a lambda shall keep the other
 elements in order, call pred once per element in order and give the number
-removed. `std::min_element(i, j)` and `std::max_element(i, j)` without a
+removed. The erase-remove idiom (STN-85) as a statement,
+`a.erase(std::remove(a.begin(), a.end(), x), a.end());` and with
+std::remove_if, shall be `std::erase(a, x)` and `std::erase_if(a, pred)`;
+where its result is used it is not translated yet. `std::min_element(i, j)` and `std::max_element(i, j)` without a
 comparator, for numbers and enumerations, shall give the first smallest or
 largest element, and j when the range is empty. On a std::string,
 `s.erase(pos, n)` (also `s.erase(pos)` and `s.erase()`) and

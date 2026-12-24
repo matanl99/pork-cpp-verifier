@@ -2270,6 +2270,75 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::iterStep
   return std::nullopt;
 }
 
+// Through implicit wrappers and std's iterator conversions
+// (iterator -> const_iterator).
+const Expr* Translator::throughIterConversions(const Expr* e) const {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+    else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+             ce != nullptr && ce->getNumArgs() == 1 &&
+             ctx_.getSourceManager().isInSystemHeader(ce->getConstructor()->getLocation()))
+      e = ce->getArg(0);
+    else
+      return e;
+  }
+}
+
+// STN-85 as a statement: `v.erase(std::remove(v.begin(), v.end(), x),
+// v.end())` or with std::remove_if, v a sequence on a stable path, every
+// begin() and end() on v itself, and the erase's result unused. Gives v and
+// "erase" or "erase_if"; nullopt when it is not the form.
+std::optional<std::expected<std::pair<const Expr*, std::string>, std::string>> Translator::eraseRemove(
+    const CallExpr& c) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
+  const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || md->getNameAsString() != "erase" || mc->getNumArgs() != 2 ||
+      !ctx_.getSourceManager().isInSystemHeader(md->getLocation()))
+    return std::nullopt;
+  const auto* alg = dyn_cast<CallExpr>(throughIterConversions(mc->getArg(0)));
+  const FunctionDecl* af = alg != nullptr ? alg->getDirectCallee() : nullptr;
+  if (af == nullptr || isa<CXXMethodDecl>(af) || alg->getNumArgs() != 3) return std::nullopt;
+  std::string an = af->getQualifiedNameAsString();
+  if (an != "std::remove" && an != "std::remove_if") return std::nullopt;
+  const Expr* object = mc->getImplicitObjectArgument();
+  if (sequenceSpec(object->getType()) == nullptr) return std::nullopt;
+  auto on = [&](const Expr* e, const char* name) -> std::optional<std::string> {
+    const auto* call = dyn_cast<CXXMemberCallExpr>(throughIterConversions(e));
+    if (call == nullptr || call->getNumArgs() != 0 || call->getMethodDecl()->getNameAsString() != name) return std::nullopt;
+    const auto* m = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens());
+    if (m == nullptr || m->isArrow()) return std::nullopt;
+    auto t = expr(call->getImplicitObjectArgument());
+    if (!t) return std::nullopt;
+    return *t;
+  };
+  auto self = expr(object);
+  if (!self) return std::nullopt;
+  auto b = on(alg->getArg(0), "begin");
+  auto e1 = on(alg->getArg(1), "end");
+  auto e2 = on(mc->getArg(1), "end");
+  if (!b || !e1 || !e2 || *b != *self || *e1 != *self || *e2 != *self) return std::nullopt;
+  if (!stablePath(object)) return std::expected<std::pair<const Expr*, std::string>, std::string>(
+      std::unexpected("erase-remove on a container that is not a variable or field"));
+  // Only as a statement: the result is an iterator, not the count.
+  const Stmt* at = &c;
+  for (;;) {
+    auto ps = ctx_.getParents(*at);
+    if (ps.size() != 1) return std::nullopt;
+    const Stmt* up = ps[0].get<Stmt>();
+    if (up == nullptr) return std::nullopt;
+    if (isa<ExprWithCleanups>(up)) {
+      at = up;
+      continue;
+    }
+    if (isa<Expr>(up)) return std::nullopt;
+    break;
+  }
+  return std::pair<const Expr*, std::string>{object, an == "std::remove" ? "erase" : "erase_if"};
+}
+
 std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(const CallExpr& c) {
   static const std::set<std::string> algos{"find", "find_if", "find_if_not", "any_of",
                                            "all_of", "none_of", "count", "count_if"};
@@ -2294,6 +2363,19 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     if (!stablePath(range)) return fail("iterator into a container that is not a variable or field (not translated yet)");
     out.container = range;
     auto o = expr(range);
+    if (!o) return std::unexpected(o.error());
+    out.start = "0ul";
+    out.end = "(" + *o + ").size";
+  } else if (auto er = eraseRemove(c)) {
+    // SLV-55, STN-85: `v.erase(std::remove(v.begin(), v.end(), x), v.end());`
+    // as a statement is std::erase(v, x), and with std::remove_if
+    // std::erase_if(v, pred) ([vector.erasure], [string.erasure] define those
+    // as this form).
+    if (!*er) return std::unexpected(er->error());
+    out.algo = (*er)->second;
+    out.container = (*er)->first;
+    what = cast<CallExpr>(throughIterConversions(cast<CXXMemberCallExpr>(c).getArg(0)))->getArg(2);
+    auto o = expr(out.container);
     if (!o) return std::unexpected(o.error());
     out.start = "0ul";
     out.end = "(" + *o + ").size";
