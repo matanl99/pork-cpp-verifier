@@ -78,6 +78,11 @@ int first_number(const std::string& text) {
   return x;
 }
 
+Feeder::Feeder(Sink& s) : sink_(s) {}
+void Feeder::feed(int x) { sink_.put(x); }
+Starter::Starter(Sink& s) : sink_(s) { s.put(0); }
+void Starter::feed(int x) { sink_.put(x); }
+
 static const int* kept = nullptr;
 int remember(const int& x) {
   kept = &x;

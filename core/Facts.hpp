@@ -531,6 +531,9 @@ struct FunctionFacts {
   // with composition roots whose constructor is defined in another unit, the
   // usrs of those constructors (the whole program checks them).
   std::string rootBinding;
+  // STN-188, STN-228: a constructor with a body here that only binds them
+  // (rootBinding empty); its receipt says so, for a root in a program.
+  bool rootBinds = false;
   std::set<std::string> rootConstructors;
   std::vector<DispatchCall> dispatchCalls;  // dispatchande anrop med referensargument
   // STN-109: kan funktionen själv skriva genom en dold referens (ett referens-

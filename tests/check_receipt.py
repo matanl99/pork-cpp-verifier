@@ -22,6 +22,9 @@ header. It checks
     std::vector, not its members,
   - a receipt does not widen the trust of the run: with --no-std-trust,
     a call of a function whose receipt assumes std::array is not Stone,
+  - a composition root whose constructor is in the library (STN-188): the
+    receipt says whether it only binds its reference parameters, and the
+    root has the level it has with the library's sources,
   - a local std::istringstream in the library (STN-171) carries pork's own
     `type std::basic_istringstream`, which every run accepts,
   - that without the receipt the calls have no definition,
@@ -91,7 +94,8 @@ def main():
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
                                "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to",
                                "tally::apply", "tally::halve", "tally::checked", "tally::square_area",
-                               "tally::first_number"},
+                               "tally::first_number", "tally::Feeder::Feeder", "tally::Feeder::feed",
+                               "tally::Starter::Starter", "tally::Starter::feed"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -114,6 +118,9 @@ def main():
               "receipt: the flow of tally::split")
         check("  flow-dep\treturn\ta\n" in entries.get("tally::first_of", ""), "receipt: the flow of tally::first_of")
         check("\n  loans " in entries.get("tally::Box::Box", ""), "receipt: no loan summary of tally::Box::Box")
+        check("\n  root-binds\n" in entries.get("tally::Feeder::Feeder", ""), "receipt: Feeder::Feeder only binds")
+        check("\n  root-binding the constructor of Starter uses 's' other than to bind a reference field\n"
+              in entries.get("tally::Starter::Starter", ""), "receipt: why Starter::Starter does more")
         check("\n  requires 'op' is a Stone function that does not throw\n" in entries.get("tally::apply", ""),
               "receipt: the requirement of tally::apply (STN-234)")
 
@@ -130,6 +137,11 @@ def main():
         # STN-171: a local string stream's assumption is pork's own rule, not
         # a trust line, so the program accepts it as the library's run did.
         expect(v, "parse_first", "stone: assuming receipt libtally.a, std::basic_istringstream, std::string")
+        # STN-188: a composition root whose constructor the receipt says only
+        # binds the port is Stone; the other has the reason the sources give.
+        expect(v, "feed_root", "stone:", "receipt libtally.a")
+        expect(v, "start_root", "not-stone: local variable of a composition root: the constructor of Starter uses 's' "
+               "other than to bind a reference field (receipt libtally.a, STN-188)")
         check("std::vector::" not in v.get("drain_other", "") and "std::vector" in v.get("drain_other", ""),
               f"drain_other: the short form names members: {v.get('drain_other')!r}")
         expect(v, "read_null", "not-stone: loans: passes nullptr, which may be null, to 'tally::read_at', which dereferences it")
@@ -154,6 +166,7 @@ def main():
 
         p, v = run(pork, [], ["app.cpp"], d)
         expect(v, "sum_pair", "not-stone: calls 'tally::add' with no definition in the analysed sources")
+        expect(v, "feed_root", "not-stone: the constructor of a composition root has no definition in the analysed sources")
 
         # STN-234: the same levels as with the library's sources.
         p, v = run(pork, [], ["tally.cpp", "app.cpp"], d)

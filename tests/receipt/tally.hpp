@@ -36,4 +36,26 @@ struct Box {
   int first() const;
 };
 
+// STN-188: services a program makes as composition roots over a Sink.
+// Feeder's constructor only binds the port; Starter's also calls it.
+struct Service {
+  virtual ~Service() = default;
+};
+class Feeder final : public Service {
+ public:
+  explicit Feeder(Sink& s);
+  void feed(int x);
+
+ private:
+  Sink& sink_;
+};
+class Starter final : public Service {
+ public:
+  explicit Starter(Sink& s);
+  void feed(int x);
+
+ private:
+  Sink& sink_;
+};
+
 }  // namespace tally

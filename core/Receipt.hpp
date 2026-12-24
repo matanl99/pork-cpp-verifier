@@ -90,6 +90,12 @@ struct ReceiptEntry {
   // the library proved silver. Empty: none (the caller's proof has no
   // contract for it).
   std::string contract;
+  // STN-188: a constructor that only binds its reference parameters to
+  // reference fields, so a program may make a composition root with it;
+  // rootBinding: why a constructor does more ("" with rootBinds, or for a
+  // function that is no constructor with a body).
+  bool rootBinds = false;
+  std::string rootBinding;
   bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
 };
 

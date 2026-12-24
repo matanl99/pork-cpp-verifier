@@ -1120,8 +1120,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
     // STN-188: what the whole program checks about composition roots.
-    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fd); ctor != nullptr && fd->hasBody())
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fd); ctor != nullptr && fd->hasBody()) {
       f.rootBinding = rootConstructorProblem(*ctor).value_or("");
+      f.rootBinds = f.rootBinding.empty();
+    }
     if (fd->hasBody()) {
       struct Vars : DynamicRecursiveASTVisitor {
         std::vector<const VarDecl*> vars;

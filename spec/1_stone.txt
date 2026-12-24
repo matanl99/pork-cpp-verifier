@@ -369,7 +369,10 @@ roots themselves (a chain: `Driver driver(service);`). The constructor
 binds its reference parameters to reference fields and uses them nowhere
 else (`reader_(r)`); when it is defined in another unit, the whole program
 checks it, and a root whose constructor has no definition in the analysed
-sources is rejected. A local is lent to at most one port through a
+sources is rejected, unless a receipt the run reads names the constructor
+(STN-228): the receipt says whether it only binds its reference parameters
+(`root-binds`) or why it does more, and the root is judged as with the
+library's sources. A local is lent to at most one port through a
 reference to non-const, and then not also through a reference to const
 (`Service s(x, x)` is rejected). While the root
 lives (from its declaration to the end of its block, where it is destroyed

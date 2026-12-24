@@ -314,12 +314,25 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
 
 // STN-188: a composition root whose constructor is defined in another unit:
 // the constructor shall be in the analysed sources and only bind its
-// reference parameters to reference fields.
-static Reason rootConstructorProblem(const FactsMap& facts, const FunctionFacts& f) {
+// reference parameters to reference fields. STN-228: or a receipt the run
+// reads says that it does (its call is checked against the receipt as any
+// call).
+static Reason rootConstructorProblem(const FactsMap& facts, const TrustList& trust, const FunctionFacts& f) {
   for (const std::string& c : f.rootConstructors) {
     auto it = facts.find(c);
-    if (it == facts.end())
+    if (it == facts.end()) {
+      std::string library;
+      const ReceiptEntry* received = trust.receipts != nullptr ? trust.receipts->find(c, &library) : nullptr;
+      if (received != nullptr && received->rootBinds) continue;
+      if (received != nullptr && !received->rootBinding.empty())
+        return "local variable of a composition root: " + received->rootBinding + " (receipt " + library +
+               ", STN-188)";
+      if (received != nullptr)
+        return "the receipt of " + library + " does not say that '" + received->name +
+               "', the constructor of a composition root, only binds its reference parameters to reference fields "
+               "(STN-188, STN-228)";
       return std::string("the constructor of a composition root has no definition in the analysed sources (STN-188)");
+    }
     if (!it->second.rootBinding.empty())
       return "local variable of a composition root: " + it->second.rootBinding + " (STN-188)";
   }
@@ -554,7 +567,7 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
         changed = true;
         continue;
       }
-      if (Reason r = rootConstructorProblem(facts, f)) {
+      if (Reason r = rootConstructorProblem(facts, trust, f)) {
         v[usr] = Verdict::notStone(*r);
         changed = true;
         continue;

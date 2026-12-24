@@ -114,6 +114,10 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     for (const std::string& d : dispatchesOf(facts, read, overriders, usr))
       if (!internalLinkage(d)) os << "  dispatch " << d << "\n";
     for (const std::string& r : f.requirements) os << "  requires " << r << "\n";
+    // STN-188: what a composition root in a program needs of the constructor
+    if (f.rootBinds) os << "  root-binds\n";
+    else if (!f.rootBinding.empty() && f.rootBinding.find('\n') == std::string::npos)
+      os << "  root-binding " << f.rootBinding << "\n";
     // a summary on one line (its tokens carry their lengths, so a USR may
     // hold anything; one with a line break is left out: the default)
     if (f.loanSummary && f.loanSummary->find('\n') == std::string::npos &&
@@ -243,6 +247,8 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     }
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);
+    else if (key == "root-binds") e->rootBinds = true;
+    else if (key == "root-binding") e->rootBinding = value;
     else if (key == "c") {
       // the line as written: only "  c " before it is not part of it
       e->contract += std::string(raw.size() > 4 ? raw.substr(4) : std::string_view()) + "\n";

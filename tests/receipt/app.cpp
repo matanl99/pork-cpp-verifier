@@ -28,6 +28,18 @@ int send_counted() {
   return tally::send_first(c, v);
 }
 
+// STN-188: composition roots whose constructors are in the library.
+void feed_root() {
+  Count c;
+  tally::Feeder f(c);
+  f.feed(1);
+}
+void start_root() {
+  Count c;
+  tally::Starter s(c);
+  s.feed(1);
+}
+
 // The flow of split from the receipt: it overwrites hi and lo, so their
 // initialisations have no effect (a warning, BRZ-7).
 int split_sum(int x) {
