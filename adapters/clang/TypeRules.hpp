@@ -1587,6 +1587,18 @@ class TypeRules {
       if (auto w = whyNotValue(t.getNonReferenceType())) return head + *w;
       return std::nullopt;
     }
+    // STN-72: any other T&& (a sink `set(std::string&& s)`, a forwarding
+    // reference once instantiated) is a writable reference as T& is: the
+    // caller gives a temporary or an object it gave up (std::move(x)), and
+    // aliasing between reference parameters is checked at the calls (G3).
+    if (const auto* rref = t->getAs<RValueReferenceType>()) {
+      if (rref->getPointeeType()->isConstantArrayType()) {
+        if (auto w = whyNotOwnedArray(rref->getPointeeType())) return head + *w;
+        return std::nullopt;
+      }
+      if (auto w = whyNotObject(rref->getPointeeType())) return head + *w;
+      return std::nullopt;
+    }
     // STN-112: en observerande pekare till en värde- eller (icke-polymorf)
     // objekttyp; lånen och null följer lånemodellen.
     // a pointer to a polymorphic type is a reference that may be null;

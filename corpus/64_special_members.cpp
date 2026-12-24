@@ -151,9 +151,9 @@ struct ReturnsOther {
   ReturnsOther& pick(ReturnsOther& o) { return o; }
 };
 
-// T&& är bara tillåten som källa i flyttfunktioner.
+// T&& utanför flyttfunktionerna analyseras som T& (STN-72).
 // rules: STN-12, STN-72
-// expect: not-stone: parameter 'v' has type std::vector<int> &&
+// expect: stone: assuming
 int takes_rvalue(std::vector<int>&& v) { return static_cast<int>(v.size()); }
 
 // rules: STN-72, STN-57

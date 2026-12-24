@@ -77,8 +77,9 @@ const Vec2& returns_ref(const Vec2& v) { return v; }
 // expect: stone
 int local_ref(Vec2 v) { const Vec2& r = v; return r.x; }
 
-// rules: STN-12
-// expect: not-stone: parameter 'v' has type Vec2 &&
+// T&& is analysed as T& (STN-72).
+// rules: STN-12, STN-72
+// expect: stone
 int rvalue_ref(Vec2&& v) { return v.x; }
 
 // --- Underkända: typen är ingen värdetyp ---

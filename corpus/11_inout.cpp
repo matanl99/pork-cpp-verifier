@@ -157,8 +157,9 @@ int effect_in_for(int x) { for (; step_one(x);) {} return x; }
 // expect: stone
 int& returns_ref(int& a) { return a; }
 
-// rules: STN-12
-// expect: not-stone: parameter 'v' has type Vec2 &&
+// T&& is analysed as T& (STN-72).
+// rules: STN-12, STN-72
+// expect: stone
 int rvalue_ref(Vec2&& v) { return v.x; }
 
 // --- *this som argument -------------------------------------------------------

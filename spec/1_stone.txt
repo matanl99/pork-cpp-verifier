@@ -689,6 +689,15 @@ loop shall be rejected, and so shall an overlapping path anywhere else in the
 same full-expression as the move (the order inside it is unspecified, see
 STN-57); a path that does not overlap may occur there (`n = o.n +
 count(std::move(o.a))`). Silver: SLV-40.
+Every other parameter of type `T&&` (not const), as a sink `void
+set(std::string&& s)` or a forwarding reference in its instantiation, is
+analysed the same way: as a `T&` parameter whose type is an object type,
+from which `std::move` (and `std::forward<T>` with T not a reference,
+which is a move, [forward]) is allowed under the same rules. The caller
+gives a temporary or an object it gave up (STN-57), and aliasing between
+reference parameters is checked at the calls (G3). `std::forward<T&>(x)`
+is `x` as an lvalue: the call changes nothing itself, and what is done
+with its result is the outer expression's.
 
 STN-73  Returning *this
 A non-const member function of C returning `C&` (operator=, operator+=)
@@ -802,11 +811,10 @@ checks what the pointer borrows, as for `const T*`, and the caller holds a
 writable loan of it, as for `T&` (STN-10). Silver does not translate these
 functions yet (SLV-41).
 STN-12  Parameters
-Every parameter shall be a value type, a `const T&` (in) or a `T&` (in out)
-to a value type, an object type (STN-50) or an owned array (STN-75), a
-`std::span` (STN-41), or an observing pointer (STN-112). The
-analysis shall reject `T&&` and other pointer parameters, except the `T&&`
-source of a move constructor or move assignment (STN-72).
+Every parameter shall be a value type, a `const T&` (in) or a `T&` or
+`T&&` (in out, STN-72) to a value type, an object type (STN-50) or an owned
+array (STN-75), a `std::span` (STN-41), or an observing pointer (STN-112).
+The analysis shall reject other pointer parameters.
 
 STN-112  Observing pointer parameters  [allows]
 A parameter of type `T*` or `const T*` (also with a top-level const), where T

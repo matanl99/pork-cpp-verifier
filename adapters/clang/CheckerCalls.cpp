@@ -1456,6 +1456,13 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   const auto* ref = callee.getParamDecl(i)->getType()->getAs<ReferenceType>();
   if (ref == nullptr) return Mode::value;
   if (ref->getPointeeType().isConstQualified()) return Mode::constRef;
+  // STN-72, [forward]: std::forward<T&>(x) is x as an lvalue
+  // (static_cast<T&>(x)); the call itself changes nothing, and what is done
+  // with its result is the outer expression's. std::forward<T>(x) with T
+  // not a reference is a move (moveArg) and does not come here.
+  if (callee.getQualifiedNameAsString() == "std::forward" &&
+      callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+    return Mode::constRef;
   // P-d: en std-konstruktor bygger *this av sitt forwarding-argument (en
   // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
   // Användarkod som konstruktorn når (T(U&), U::operator T()) kan skriva
@@ -1923,7 +1930,11 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     return expr(arg);
   }
   const auto* parm = dyn_cast_or_null<ParmVarDecl>(root);
-  bool moveSource = parm != nullptr && TypeRules::isMoveSource(*parm);  // STN-72: rhs.x i T(T&& rhs)
+  // STN-72: rhs.x i T(T&& rhs), and any other non-const T&& parameter: the
+  // caller gave the object up (a temporary or std::move(x)).
+  bool moveSource = parm != nullptr && (TypeRules::isMoveSource(*parm) ||
+                                        (parm->getType()->isRValueReferenceType() &&
+                                         !parm->getType().getNonReferenceType().isConstQualified()));
   if (root == nullptr || (root->getType()->isReferenceType() && !moveSource) || !root->hasLocalStorage())
     return std::string("std::move of something other than a local variable or value parameter");
   noteWrite(*p);

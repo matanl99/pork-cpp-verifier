@@ -19,9 +19,17 @@ inline const clang::Expr* moveArg(const clang::Expr* e) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1 || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(c)) return nullptr;
   const FunctionDecl* fd = c->getDirectCallee();
-  if (fd == nullptr || !library::inStdNamespace(*fd) || fd->getIdentifier() == nullptr || fd->getName() != "move")
-    return nullptr;
-  return c->getArg(0);
+  if (fd == nullptr || !library::inStdNamespace(*fd) || fd->getIdentifier() == nullptr) return nullptr;
+  if (fd->getName() == "move") return c->getArg(0);
+  // [forward]: std::forward<T>(x) with T not a reference is
+  // static_cast<T&&>(x), a move as std::move(x) is (STN-72).
+  if (fd->getName() == "forward") {
+    const TemplateArgumentList* args = fd->getTemplateSpecializationArgs();
+    if (args != nullptr && args->size() == 1 && args->get(0).getKind() == TemplateArgument::Type &&
+        !args->get(0).getAsType()->isReferenceType())
+      return c->getArg(0);
+  }
+  return nullptr;
 }
 
 }  // namespace pork
