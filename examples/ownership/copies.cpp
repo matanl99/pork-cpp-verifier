@@ -98,3 +98,51 @@ int assign_empty_read() {
   y = x;
   return y.value();
 }
+int copy_read() {
+  Box x;
+  x.allocate(1);
+  Box y(x);
+  x.clear();
+  return y.value();
+}
+int assign_read() {
+  Box x;
+  x.allocate(1);
+  Box y;
+  y = x;
+  x.clear();
+  return y.value();
+}
+int maybe_copy(bool fill) {
+  Box x;
+  if (fill) x.allocate(1);
+  Box y(x);
+  return y.value();
+}
+int maybe_assign(bool fill) {
+  Box x;
+  if (fill) x.allocate(1);
+  Box y;
+  y.allocate(2);
+  y = x;
+  return y.value();
+}
+int copy_handler() {
+  Box x;
+  x.allocate(2);
+  Box y;
+  try { y = x; } catch (...) { return y.value(); }
+  return 0;
+}
+int after_handler() {
+  Box x;
+  x.allocate(2);
+  Box y;
+  try { y = x; } catch (...) {}
+  return y.value();
+}
+int empty_self() {
+  Box x;
+  x = x;
+  return x.value();
+}

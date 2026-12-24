@@ -108,6 +108,10 @@ check("moves.cpp", {"filled": "stone", "construct": "stone", "target": "stone",
                     "lost": "not-stone: local variable", "shared": "not-stone: local variable"},
       "--local-owners")
 check("copies.cpp", {"copy_empty": "stone", "independent": "stone", "assign": "stone",
+                     "copy_handler": reject + "handler may observe", "after_handler": reject + "handler may observe",
+                     "empty_self": "not-stone: loans: passes",
+                     "copy_read": "stone", "assign_read": "stone",
+                     "maybe_copy": "not-stone: loans: passes", "maybe_assign": "not-stone: loans: passes",
                      "self_copy": "stone", "shallow": "not-stone: local variable",
                      "unsafe_copy": "not-stone: local variable"}, "--local-owners")
 check("copies.cpp", {"copy_empty_read": "not-stone: loans: passes",

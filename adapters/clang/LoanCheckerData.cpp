@@ -24,9 +24,14 @@ static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
   const auto* f = *rd->field_begin();
   if (!fields.owning(f)) return false;
   const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-  if (!(ctor ? ctor->isMoveConstructor() : m->isMoveAssignmentOperator())) return false;
+  const bool move = ctor ? ctor->isMoveConstructor() : m->isMoveAssignmentOperator();
+  const bool copy = ctor ? ctor->isCopyConstructor() : m->isCopyAssignmentOperator();
+  if (!move && !copy) return false;
   OwningUses uses;
+  // Only the checked deep copy allocates exactly when the source is full.
+  // The caller clears the source only for a move.
   if (fields.allowReset && resetField(*f, uses)) return true;
+  if (copy) return false;
   const auto* body = dyn_cast_or_null<CompoundStmt>(m->getBody());
   if (!body) return false;
   if (ctor) {
