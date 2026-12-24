@@ -107,7 +107,8 @@ struct Walk {
       }
     if (auto it = ignoredOn.find(d.getCanonicalDecl()); it != ignoredOn.end()) {
       std::string on;
-      if (const auto* nd = dyn_cast<NamedDecl>(&d); nd != nullptr && !nd->getName().empty())
+      if (const auto* nd = dyn_cast<NamedDecl>(&d);
+          nd != nullptr && nd->getDeclName().isIdentifier() && !nd->getName().empty())
         on = " on '" + nd->getNameAsString() + "'";
       found = "an attribute at " + it->second + that + on + " (STN-251)";
     }
@@ -125,7 +126,8 @@ struct Walk {
       std::string name = attributeName(*a);
       if (knownAttribute(name)) continue;
       std::string on = what;
-      if (const auto* nd = dyn_cast<NamedDecl>(&d); nd != nullptr && !nd->getName().empty())
+      if (const auto* nd = dyn_cast<NamedDecl>(&d);
+          nd != nullptr && nd->getDeclName().isIdentifier() && !nd->getName().empty())
         on += " '" + nd->getNameAsString() + "'";
       found = "attribute '" + name + "' on " + on + " is not one Stone knows (STN-251)";
       return;
