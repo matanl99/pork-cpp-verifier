@@ -263,6 +263,9 @@ Changes since 0.15.0.
   empty.** The exchange hands over whether the optional had a value
   without reading the value, so it no longer requires a non-empty
   optional. The optional is empty afterwards (STN-175).
+- **An exception class of your own may initialize `std::exception`.**
+  The constructors and the destructor of the `std::exception` base are in
+  the built-in trust list, so no trust file is needed for them (STN-83).
 
 ### Silver
 

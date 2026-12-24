@@ -739,6 +739,8 @@ std::numeric_limits::denorm_min
 
 # --- Undantag (STN-83) ----------------------------------------------------
 type std::exception
+std::exception::exception
+std::exception::~exception
 type std::logic_error
 type std::runtime_error
 std::runtime_error::*

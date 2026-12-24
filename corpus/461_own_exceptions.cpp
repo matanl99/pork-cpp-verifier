@@ -159,3 +159,19 @@ PORK_RUN_CASES(
        return 1;
      }});
 #endif
+
+struct DirectError : std::exception {
+  int code;
+  // rules: STN-83
+  // expect: stone: assuming
+  explicit DirectError(int n) : code(n) {}
+  // rules: STN-83
+  // expect: stone: assuming
+  DirectError(const DirectError& other, int n) : std::exception(other), code(n) {}
+};
+
+// rules: STN-83
+// expect: stone: assuming
+void throw_direct(int code) {
+  if (code) throw DirectError(code);
+}
