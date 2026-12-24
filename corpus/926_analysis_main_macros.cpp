@@ -7,7 +7,7 @@
 // expect: stone
 int twice(int x) { return x * 2; }
 
-#if !defined(PORK_ANALYSIS) && !defined(PORK_RUN)
+#if !defined(PORK_ANALYSIS)
 int main(int argc, char** argv) {
 #if defined(VERBOSE)
 #define ARG 2
