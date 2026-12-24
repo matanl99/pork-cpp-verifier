@@ -205,6 +205,10 @@ Changes since 0.15.0.
   two spans with `std::copy_n`, the form with named subspans and
   `std::ranges::copy` that Silver proves, and what to write for a move
   inside one buffer. The verdicts are the same (STN-17).
+- **`--summary=units` names the field that blocks most methods of a
+  class.** When the first reason of more than half of a class's reported
+  methods is the type of the same field, the summary says so once, with
+  the count when it is not all of them.
 
 ### Silver
 

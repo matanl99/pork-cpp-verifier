@@ -504,6 +504,22 @@ pork::FunctionFacts member(const std::string& record, const std::string& name, c
   return f;
 }
 
+TEST(TextReport, UnitsCountMethodsBlockedByTheSameField) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err, false, false);
+  r.setUnits(true);
+  auto blocked = pork::Verdict::notStone("member of non-object type Base (field 'p' of Base has type int *)");
+  r.function(member("Base", "Base::a", "a.cpp"), blocked);
+  r.function(member("Base", "Base::b", "a.cpp"), blocked);
+  r.function(member("Mixed", "Mixed::a", "a.cpp"), blocked);
+  r.function(member("Mixed", "Mixed::b", "a.cpp"), pork::Verdict::notStone("reads 'g'"));
+  r.function(member("Mixed", "Mixed::c", "a.cpp"), blocked);
+  r.finish();
+  EXPECT_NE(out.str().find("0/2  Base; all blocked by field Base::p (STN-7)"), std::string::npos);
+  EXPECT_NE(out.str().find("0/3  Mixed; 2 blocked by field Base::p (STN-7)"), std::string::npos);
+  EXPECT_EQ(out.str().find("a.cpp; "), std::string::npos);
+}
+
 std::string unitsSummary(bool units, bool color = false) {
   std::ostringstream out, err;
   pork::TextReport r(out, err, color, false);

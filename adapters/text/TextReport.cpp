@@ -284,6 +284,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     add(files_[displayPath(f.file)]);
     if (v.kind == Verdict::Kind::notStone && !demotedByCallee(v.reason)) {
       ReasonInfo info = describeReason(v.reason);
+      if (!f.record.empty() && info.kind == "field-type" && !info.innerField.empty())
+        ++classes_[f.record].fields[info.innerClass + "::" + info.innerField + " (" + info.rule + ")"];
       std::string shape = reasonShape(v.reason);
       // A reason of no known kind is counted with those of the same text.
       ReasonCount& r = reasons_[info.kind == "other" ? "other: " + shape : info.kind];
@@ -520,6 +522,12 @@ void TextReport::units(const char* what, const std::map<std::string, Unit>& unit
         out_ << sep << a;
         sep = ", ";
       }
+    } else if (auto field = std::find_if(u.fields.begin(), u.fields.end(),
+                                         [&](const auto& f) { return f.second > u.total / 2; });
+               field != u.fields.end()) {
+      // Only a strict majority can be unique without breaking ties.
+      out_ << "; " << (field->second == u.total ? "all" : std::to_string(field->second))
+           << " blocked by field " << field->first;
     } else if (u.others.size() == 1) {
       out_ << "; all but " << u.others.front();
     }

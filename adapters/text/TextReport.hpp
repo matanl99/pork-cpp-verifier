@@ -141,6 +141,7 @@ class TextReport : public IReport {
     unsigned total = 0;
     std::set<std::string> assumptions;
     std::vector<std::string> others;
+    std::map<std::string, unsigned> fields;
   };
   std::map<std::string, Unit> classes_;
   std::map<std::string, Unit> files_;

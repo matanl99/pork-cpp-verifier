@@ -47,7 +47,10 @@ functions per highest level
 `--gold` also `0 gold` or more, with `--diamond` also `0 diamond` or
 more).
 `--summary=no` leaves it out, and `--summary=units` also lists the classes
-and files whose functions all reached Stone. `--reasons-out=<file>` writes
+and files with their Stone counts. When the same field is the first reason
+for rejection for more than half the methods of a class, its line names
+the field, the rule and the number of methods affected.
+`--reasons-out=<file>` writes
 every reason per function as JSON ([reasons.md](reasons.md)), and
 `--verdicts-out=<file>` every verdict with its assumptions and their kinds
 (trusted, input/output, model bound, derived; [verdicts.md](verdicts.md)).
