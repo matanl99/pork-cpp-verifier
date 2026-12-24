@@ -65,3 +65,16 @@ for name, reason in {
 }.items():
     row = rows['Counter::' + name]
     assert row.startswith('no ') and reason in row, (name, row)
+
+rows = compare('tests/lock_regions/closures.cpp')
+for name in 'read length simpleLambda outside readCapture'.split():
+    row = rows['Counter::' + name]
+    assert row.startswith('yes '), (name, row)
+for names, reason in [
+    ('viaLambda nestedCapture caughtCapture', 'borrows from the receiver after unlocking'),
+    ('wrapped emplaced vectorCase lateCall', 'thread operation under lock'),
+    ('pass forwarded', 'indirect call under lock'),
+]:
+    for name in names.split():
+        row = rows['Counter::' + name]
+        assert row.startswith('no ') and reason in row, (name, row)

@@ -1721,11 +1721,32 @@ void LoanChecker::lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std
     auto fromReceiver = [&](int id) { return loans_[id].place.root.kind == Root::self; };
     for (const auto& [id, target] : s.heldOutside)
       if (fromReceiver(id)) fail(nullptr, "receiver loan stored outside the lock");
-    for (const auto* v : live)
+    // A reference capture observes the current binding, not the loans
+    // stored in the closure at construction. Follow nested live closures
+    // on normal block exits and on the edge to a handler.
+    auto reachable = live;
+    std::vector<const VarDecl*> todo(live.begin(), live.end());
+    while (!todo.empty()) {
+      const auto* v = todo.back();
+      todo.pop_back();
+      const auto* rd = v->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      if (rd && rd->isLambda()) {
+        for (const auto& capture : rd->captures()) {
+          if (!capture.capturesVariable()) continue;
+          const auto* ref = dyn_cast<VarDecl>(capture.getCapturedVar());
+          if (!ref) continue;
+          // Copying a closure copies its references. Copying an ordinary
+          // view, in contrast, does not see later rebindings of that view.
+          const auto* nested = ref->getType().getNonReferenceType()->getAsCXXRecordDecl();
+          if ((capture.getCaptureKind() == LCK_ByRef || (nested && nested->isLambda())) &&
+              reachable.insert(ref).second) todo.push_back(ref);
+        }
+      }
       if (const auto it = s.find(v); it != s.end())
         for (int id : it->second)
-          if (fromReceiver(id) && !deadSlot(v, id, last, s, live))
+          if (fromReceiver(id) && (!live.contains(v) || !deadSlot(v, id, last, s, live)))
             fail(nullptr, name(v) + " borrows from the receiver after unlocking");
+    }
   }
   Place dead{rootOf(&vd, Root::object), {}};
   // Temporärer som vd förlänger livstiden för dör med vd (en referens

@@ -1,5 +1,6 @@
 #include "LockRegions.hpp"
 #include "TypeRules.hpp"
+#include "Checker.hpp"
 #include "LoanChecker.hpp"
 
 #include <llvm/Support/raw_ostream.h>
@@ -8,6 +9,16 @@ namespace pork {
 namespace {
 using namespace clang;
 using namespace localcheck;
+
+// A conditional Stone verdict for a callback does not establish that
+// the callback is lock-free. Preserve indirect calls in ordinary helpers
+// even when their targets have no entry in the ordinary call graph.
+class IndirectCalls : public DynamicRecursiveASTVisitor {
+ public:
+  bool VisitCallExpr(CallExpr* call) override {
+    return call->getDirectCallee() != nullptr;
+  }
+};
 
 // A guard has exactly one lexical owner. Returning or unwinding past its
 // block destroys it. A private helper borrows its caller's lock on both exits.
@@ -73,9 +84,9 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
       if (isa<ParmVarDecl>(v)) {
         const auto value = type.getNonReferenceType();
         // Top-level const cannot protect an indirect store or a mutable
-        // field. A read-only view passed by value owns its local binding.
+        // field. A read-only view may be passed by value or const reference.
         const auto* rd = value->getAsCXXRecordDecl();
-        const bool inputView = !type->isReferenceType() &&
+        const bool inputView = (!type->isReferenceType() || value.isConstQualified()) &&
             (constSpanSpec(value) || (rd && view_detail::viewName(*rd) == "std::basic_string_view"));
         if (!inputView && borrowed(value) && !value->isFunctionPointerType())
           return fail("potential output loan");
@@ -122,6 +133,15 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     if (m && ((m->isVirtual() && !m->hasAttr<FinalAttr>() && !m->getParent()->hasAttr<FinalAttr>()) ||
               m->getParent()->getQualifiedNameAsString() == "std::function"))
       return hazard("indirect call under lock");
+    // A local closure need not have its own entry in the ordinary call
+    // graph. Check its body in the lock state at the call site as well.
+    if (m && m->getParent()->isLambda() && m->getOverloadedOperator() == OO_Call) {
+      if (!m->hasBody() || !activeLambdas_.insert(m).second)
+        return hazard("unknown lambda under lock");
+      const bool ok = TraverseStmt(m->getBody());
+      activeLambdas_.erase(m);
+      return ok;
+    }
     record(*f);
     return true;
   }
@@ -154,13 +174,19 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     return false;
   }
   void record(const FunctionDecl& f) {
-    if (f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return;
-    (held() ? result_.heldCalls : result_.otherCalls).insert(usrOf(f));
+    // STN-67/68: library wrappers may destroy user-defined elements.
+    // Use separate scans so an earlier unlocked call cannot hide a locked one.
+    auto& calls = held() ? result_.heldCalls : result_.otherCalls;
+    auto& scan = held() ? lockedCode_ : unlockedCode_;
+    for (const auto* user : scan.from(f)) calls.insert(usrOf(*user));
   }
   const CXXMethodDecl& method_;
   const FieldDecl& mutex_;
   TypeRules& types_;
   LockRegion& result_;
+  UserCodeScan lockedCode_{method_.getASTContext().getSourceManager()};
+  UserCodeScan unlockedCode_{method_.getASTContext().getSourceManager()};
+  std::set<const CXXMethodDecl*> activeLambdas_;
   const CompoundStmt* scope_ = nullptr;
   std::map<const Stmt*, std::pair<const VarDecl*, const CompoundStmt*>> guards_;
   std::set<const CXXThisExpr*> receivers_;
@@ -171,9 +197,14 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
 
 void inspectLocks(const FunctionDecl& fd, const TrustList& trust, const LoanOptions& options, LockRegions& regions) {
   const auto* m = dyn_cast<CXXMethodDecl>(&fd);
-  if (!m || !m->hasBody() || isa<CXXConstructorDecl, CXXDestructorDecl>(m)) return;
-  const auto* mutex = selfLockingMutexOf(*m->getParent());
-  if (!mutex) return;
+  if (!fd.hasBody()) return;
+  const auto* mutex = m ? selfLockingMutexOf(*m->getParent()) : nullptr;
+  if (!mutex || isa<CXXConstructorDecl, CXXDestructorDecl>(m)) {
+    IndirectCalls calls;
+    if (!calls.TraverseStmt(fd.getBody()))
+      regions[usrOf(fd)].failureWhenHeld = "indirect call under lock";
+    return;
+  }
   auto& r = regions[usrOf(fd)];
   r.name = m->getQualifiedNameAsString();
   r.requiresLock = !m->isStatic() && m->getAccess() == AS_private;
@@ -190,14 +221,19 @@ void inspectLocks(const FunctionDecl& fd, const TrustList& trust, const LoanOpti
 
 void reportLocks(const LockRegions& regions, const FactsMap& facts) {
   for (const auto& [id, r] : regions) {
+    if (r.name.empty()) continue;  // auxiliary summary for an ordinary function
     std::string failure = r.failure;
     std::set<std::pair<std::string, bool>> seen;
     auto visit = [&](auto&& recurse, const std::string& key, bool held) -> void {
       if (!failure.empty() || !seen.emplace(key, held).second) return;
-      if (auto it = regions.find(key); it != regions.end()) {
-        const auto& target = it->second;
+      const auto region = regions.find(key);
+      if (held && region != regions.end() && !region->second.failureWhenHeld.empty()) {
+        failure = region->second.failureWhenHeld;
+        return;
+      }
+      if (region != regions.end() && !region->second.name.empty()) {
+        const auto& target = region->second;
         if (held && target.acquires) failure = "nested acquisition";
-        else if (held && !target.failureWhenHeld.empty()) failure = target.failureWhenHeld;
         else if (!held && target.requiresLock) failure = "missing caller lock";
         else if (!target.failure.empty()) failure = "unproved method " + target.name;
         for (const auto& call : target.heldCalls) recurse(recurse, call, true);
