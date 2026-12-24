@@ -152,3 +152,49 @@ bool not_moved(int& pos, std::vector<int> v) { return !put_vector(pos, std::move
 // rules: STN-21
 // expect: not-stone: two calls with side effects in one expression
 int both(int& pos, const Code& c) { return put_code(pos, c) + put_code(pos, c); }
+
+// Reading a value through an optional does not modify the optional.
+// rules: STN-21
+// expect: stone: assuming
+bool put_present(int& pos, std::optional<Code> c) {
+  if (!c.has_value()) return false;
+  return !put_code(pos, *c);
+}
+
+// rules: STN-21
+// expect: stone: assuming
+bool put_value(int& pos, std::optional<Code> c) {
+  if (!c) return false;
+  return !put_code(pos, c.value());
+}
+
+// rules: STN-21
+// expect: stone
+Code next_code(int& pos) {
+  ++pos;
+  return Code{0, pos};
+}
+
+// rules: STN-21
+// expect: stone: assuming
+std::optional<Code> next_optional(int& pos) { return next_code(pos); }
+
+// rules: STN-21
+// expect: stone
+bool put_length(int& pos, int length) {
+  pos += length;
+  return true;
+}
+
+// rules: STN-21
+// expect: stone: assuming
+bool put_arrow(int& pos, std::optional<Code> c) {
+  if (!c) return false;
+  return !put_length(pos, c->length);
+}
+
+// rules: STN-21
+// expect: not-stone: side effect inside expression
+std::optional<Code> two_updates(int& pos) {
+  return next_code(pos = 2);
+}

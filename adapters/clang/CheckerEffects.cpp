@@ -407,6 +407,12 @@ bool Checker::accessorCall(const FunctionDecl* fd) const {
   return types_.libraryReads(*fd);
 }
 
+static bool stdOptional(const CXXRecordDecl* rd) {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  return spec && spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation()) &&
+         spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::optional";
+}
+
 // an accessor call whose result is only read: the element is read
 // (lvalue-to-rvalue), or the iterator is compared, subtracted or handed to
 // a std function that only reads its range (std.txt `reads`/`access`:
@@ -416,6 +422,8 @@ bool Checker::accessorCall(const FunctionDecl* fd) const {
 bool Checker::readAccess(const CallExpr& c) {
   if (!accessorCall(c.getDirectCallee())) return false;
   ASTContext& ctx = c.getDirectCallee()->getASTContext();
+  const auto* method = dyn_cast<CXXMethodDecl>(c.getDirectCallee());
+  bool optional = method && stdOptional(method->getParent());
   const Stmt* child = &c;
   for (;;) {
     auto parents = ctx.getParents(*child);
@@ -426,8 +434,17 @@ bool Checker::readAccess(const CallExpr& c) {
       if (ic->getCastKind() == CK_LValueToRValue) return true;
       if (ic->getCastKind() != CK_NoOp) return false;
     } else if (const auto* ce = dyn_cast<CXXConstructExpr>(p)) {
+      // A trivial copy from *opt or opt.value() reads the stored value.
+      if (optional && ce->getConstructor()->isTrivial() && plainCopy(ce->getConstructor()))
+        return true;
       // A copy of the iterator into a by-value parameter.
       if (!ce->getConstructor()->isCopyOrMoveConstructor()) return false;
+    } else if (const auto* member = dyn_cast<MemberExpr>(p); optional && member) {
+      // Follow opt->field only to a read, never to a write through it.
+      if (!isa<FieldDecl>(member->getMemberDecl())) return false;
+      auto uses = ctx.getParents(*member);
+      const auto* read = uses.size() == 1 ? uses[0].get<ImplicitCastExpr>() : nullptr;
+      return read && read->getCastKind() == CK_LValueToRValue;
     } else if (const auto* bo = dyn_cast<BinaryOperator>(p)) {
       return bo->isComparisonOp() || bo->getOpcode() == BO_Sub;
     } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
@@ -649,6 +666,18 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
              u != nullptr && u->getOpcode() == UO_AddrOf && isa<CallExpr>(u->getSubExpr()->IgnoreParens()))
       top = u->getSubExpr(), address = true;
     else break;
+  }
+  // Wrapping a fresh T in optional<T> performs no user conversion or
+  // write to an existing object when T is trivially copyable.
+  if (const auto* ctor = dyn_cast<CXXConstructExpr>(top->IgnoreParenImpCasts());
+      ctor && ctor->getNumArgs() == 1 && stdOptional(ctor->getConstructor()->getParent())) {
+    const auto* spec = cast<ClassTemplateSpecializationDecl>(ctor->getConstructor()->getParent());
+    ASTContext& ctx = spec->getASTContext();
+    QualType value = spec->getTemplateArgs()[0].getAsType();
+    const Expr* arg = ctor->getArg(0)->IgnoreImplicit()->IgnoreParens();
+    if (isa<CallExpr>(arg) && arg->isPRValue() && ctx.hasSameUnqualifiedType(value, arg->getType()) &&
+        value.isTriviallyCopyableType(ctx))
+      return {arg, ""};
   }
   std::vector<const Expr*> calls;
   std::vector<const Expr*> access;

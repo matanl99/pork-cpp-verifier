@@ -218,6 +218,11 @@ Changes since 0.15.0.
   temporary, the reason no longer speaks of a temporary and shows how to
   bind the result before the loop. The loop is rejected as before
   (STN-98).
+- **Reading a `std::optional` beside a call with an effect.** A trivial
+  copy of `*opt` or `opt.value()` and a read of `opt->field` count as
+  reads of the optional, and constructing a `std::optional<T>` directly
+  from a call that returns a fresh, trivially copyable `T` keeps the call
+  whole. Conversions and writes are checked as before (STN-21).
 
 ### Silver
 

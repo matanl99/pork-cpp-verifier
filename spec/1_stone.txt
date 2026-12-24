@@ -1302,7 +1302,10 @@ while (evaluated in full before each iteration). In
 the whole initialiser and the whole return value, a copy of the call's
 result (`return r.error();`, `std::string s = b.get();`: a copy constructor
 taking `const T&`) is still the whole: the call runs to completion before
-the copy, which only reads the result.
+the copy, which only reads the result. Constructing `std::optional<T>`
+directly from a call returning a fresh, trivially copyable `T` also
+keeps the call whole. Reading an optional includes a trivial copy of
+`*opt` or `opt.value()` and reading the value of `opt->field`.
 
 Such a call, or one that reaches a port (STN-54), may also stand at another
 place in one of these full expressions when it is the only call in
