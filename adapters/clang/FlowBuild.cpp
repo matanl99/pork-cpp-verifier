@@ -10,7 +10,7 @@
 
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
-#include "AggregateFields.hpp"
+#include "FlowAggregates.hpp"
 #include "FieldId.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunctionLocals.hpp"
@@ -378,81 +378,8 @@ class Builder {
     return copyParameter(dst, copy->getArg(0), initNote(dst));
   }
 
-  // Wide flat records retain their precision. Only nested expansion is capped.
-  static auto copyLeaves(QualType type) {
-    return aggregateFields(type, [](QualType t, std::size_t depth, std::size_t count) {
-      if (depth > 4 || (depth > 1 && count >= 64) || t.isVolatileQualified()) return FieldVisit::reject;
-      if (t->isArithmeticType()) return FieldVisit::leaf;
-      const auto* rd = t->getAsCXXRecordDecl();
-      if (!rd || !rd->isAggregate() || !rd->isTriviallyCopyable() ||
-          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return FieldVisit::reject;
-      return FieldVisit::descend;
-    });
-  }
-
-  static std::string flowSuffix(const FieldPath& path) {
-    std::string suffix;
-    for (const auto* field : path) suffix += "." + flowFieldId(*field);
-    return suffix;
-  }
-
-  struct ParameterChoice {
-    std::string condition, yes, no;
-    FlowValues read(const std::string& suffix) const {
-      return {FlowValue::read(condition), FlowValue::read(yes + suffix), FlowValue::read(no + suffix)};
-    }
-  };
-
-  // Only direct parameters: no conversion, call, index or reference
-  // binding whose evaluation could add further dependencies.
-  std::optional<ParameterChoice> parameterChoice(const ConditionalOperator& choice) {
-    auto direct = [&](const Expr* arg, QualType type) -> std::optional<std::string> {
-      const auto* ref = dyn_cast<DeclRefExpr>(arg->IgnoreParenImpCasts());
-      const auto* p = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
-      if (!p || p->getDeclContext() != &fd_ || ref->getType().isVolatileQualified() ||
-          !fd_.getASTContext().hasSameUnqualifiedType(ref->getType(), type)) return std::nullopt;
-      return place(ref);
-    };
-    auto condition = direct(choice.getCond(), fd_.getASTContext().BoolTy);
-    auto yes = direct(choice.getTrueExpr(), choice.getType());
-    auto no = direct(choice.getFalseExpr(), choice.getType());
-    if (!condition || !yes || !no) return std::nullopt;
-    return ParameterChoice{*condition, *yes, *no};
-  }
-
   bool parameterFields(const std::string& target, QualType type, const Expr* rhs, std::vector<FlowStmt>& out) {
-    const Expr* source = rhs->IgnoreParenImpCasts();
-    if (!fd_.getASTContext().hasSameUnqualifiedType(source->getType(), type)) return false;
-    if (const auto* c = dyn_cast<ConditionalOperator>(source)) {
-      auto choice = parameterChoice(*c);
-      if (!choice) return false;
-      auto leaves = copyLeaves(type);
-      if (!leaves) return false;
-      for (const auto& leaf : *leaves) {
-        const auto suffix = flowSuffix(leaf);
-        out.push_back({FlowStmt::Kind::assign, target + suffix, choice->read(suffix), {}, {}, false, true});
-      }
-      return true;
-    }
-    const Expr* root = source;
-    while (const auto* m = dyn_cast<MemberExpr>(root)) {
-      const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
-      if (!f || m->isArrow() || f->getType()->isReferenceType() || f->getParent()->isUnion()) return false;
-      root = m->getBase()->IgnoreParenImpCasts();
-    }
-    const auto* ref = dyn_cast<DeclRefExpr>(root);
-    const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
-    if (!src || src->getDeclContext() != &fd_) return false;
-    auto from = place(source);
-    if (!from) return false;
-    auto leaves = copyLeaves(type);
-    if (!leaves) return false;
-    for (const auto& leaf : *leaves) {
-      const auto suffix = flowSuffix(leaf);
-      out.push_back({FlowStmt::Kind::assign, target + suffix,
-                     {FlowValue::read(*from + suffix)}, {}, {}, false, true});
-    }
-    return true;
+    return aggregates::parameterFields(fd_, [this](const Expr* e) { return place(e); }, target, type, rhs, out);
   }
 
   bool copyParameter(const VarDecl& dst, const Expr* rhs, const FlowNote& note) {
@@ -475,34 +402,18 @@ class Builder {
   // Läser något element målet (`s = S{s.y, s.x}`) skulle fältsatserna läsa
   // redan skrivna fält: då som förut.
   bool fieldwiseList(const std::string& target, const Expr* init, const FlowNote& note, bool local = false) {
-    const InitListExpr* list = recordList(init);
+    auto plan = aggregates::planList(fd_.getASTContext(), target, init, local);
+    if (!plan) return false;
     std::vector<FlowStmt> parts;
-    if (list && listFields(*list)) {
-      collectFields(target, *list, parts);
-    } else {
-      // Only local arrays have precise index places. Cap the number
-      // of statements by explicit elements, never by declared size.
-      if (!local) return false;
-      const auto* a = dyn_cast<InitListExpr>(init->IgnoreParenImpCasts());
-      if (!a) return false;
-      if (const auto* rd = a->getType()->getAsCXXRecordDecl()) {
-        // std::array with a single backing C array, not arbitrary records.
-        if (a->getNumInits() != 1 || rd->getQualifiedNameAsString() != "std::array" ||
-            !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
-        a = dyn_cast_or_null<InitListExpr>(a->getInit(0));
+    for (const auto& [name, e, field] : *plan) {
+      if (field && e) {
+        const auto* c = dyn_cast<CXXConstructExpr>(e->IgnoreParenImpCasts());
+        if (c && c->getNumArgs() == 1 && c->getConstructor()->isCopyConstructor() &&
+            c->getConstructor()->isTrivial() && parameterFields(name, field->getType(), c->getArg(0), parts))
+          continue;
       }
-      if (!a || !a->getType()->isConstantArrayType() || a->getNumInits() > 32 || a->getNumInits() == 0)
-        return false;
-      const auto* type = fd_.getASTContext().getAsConstantArrayType(a->getType());
-      if (!type->getElementType()->isArithmeticType()) return false;
-      if (a->hasArrayFiller()) {
-        if (!isa<ImplicitValueInitExpr>(a->getArrayFiller())) return false;
-      } else if (type->getSize() != a->getNumInits()) return false;
-      for (const Expr* e : a->inits())
-        if (!e || !e->getType()->isArithmeticType()) return false;
-      for (unsigned i = 0; i < a->getNumInits(); ++i)
-        parts.push_back({FlowStmt::Kind::assign, target + "[" + std::to_string(i) + "]",
-                         eval(a->getInit(i)), {}, {}, false, true});
+      parts.push_back({FlowStmt::Kind::assign, name, e ? eval(e) : FlowValues{}, {}, {},
+                       field && e && partwise(field->getType()), true});
     }
     auto overlaps = [&](const std::string& q) {
       auto in = [](const std::string& a, const std::string& b) {
@@ -522,85 +433,6 @@ class Builder {
     block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, note, false});
     for (FlowStmt& st : parts) block_->stmts.push_back(std::move(st));
     return true;
-  }
-
-  // Listan, om init är en klammerlista som initierar ett aggregat (inte en
-  // kopia genom en genomskinlig lista, `S s{t}`).
-  static const InitListExpr* recordList(const Expr* init) {
-    if (init == nullptr) return nullptr;
-    const Expr* e = init;
-    while (true) {
-      e = e->IgnoreParenImpCasts();
-      if (const auto* fe = dyn_cast<FullExpr>(e)) e = fe->getSubExpr();
-      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
-      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
-      else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e)) e = f->getSubExpr();
-      else break;
-    }
-    const auto* list = dyn_cast<InitListExpr>(e);
-    if (list == nullptr || list->isTransparent() || list->getType()->getAsRecordDecl() == nullptr) return nullptr;
-    return list;
-  }
-
-  // Baserna (icke-virtuella, i ordning) och de namngivna fälten, ett element
-  // var, och varje del går att skriva för sig: inte en union, inga
-  // referensfält, inga namnlösa medlemmar, ingen standardinitierare som läser
-  // objektet (`int y = x + 1;`, STN-104). Nästlade listor av samma slag.
-  bool listFields(const InitListExpr& list) {
-    const auto* rd = dyn_cast_or_null<CXXRecordDecl>(list.getType()->getAsRecordDecl());
-    if (rd == nullptr || rd->isUnion() || !rd->isAggregate()) return false;
-    // En std-typ (`std::array<int, 2>{a, s}`): fälten är interna (`_M_elems`)
-    // och läses genom sina metoder (`arr[1]`, platsen `arr[*]`), inte som
-    // fält. Listan är ett värde, som förut.
-    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
-    std::vector<const FieldDecl*> fields;
-    for (const FieldDecl* f : rd->fields()) {
-      if (f->isUnnamedBitField()) continue;
-      if (f->isAnonymousStructOrUnion() || f->getName().empty() || f->getType()->isReferenceType()) return false;
-      fields.push_back(f);
-    }
-    if (list.getNumInits() != rd->getNumBases() + fields.size()) return false;
-    unsigned i = 0;
-    for (const CXXBaseSpecifier& b : rd->bases()) {
-      const InitListExpr* sub = b.isVirtual() ? nullptr : recordList(list.getInit(i++));
-      if (sub == nullptr || !listFields(*sub)) return false;
-    }
-    for (std::size_t k = 0; k < fields.size(); ++k, ++i) {
-      const Expr* e = list.getInit(i);
-      if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e); d != nullptr && readsThis(d->getExpr())) return false;
-      if (const InitListExpr* sub = recordList(e); sub != nullptr && !listFields(*sub)) return false;
-    }
-    return true;
-  }
-
-  static bool readsThis(const Stmt* s) {
-    if (s == nullptr) return false;
-    if (isa<CXXThisExpr>(s)) return true;
-    for (const Stmt* c : s->children())
-      if (readsThis(c)) return true;
-    return false;
-  }
-
-  void collectFields(const std::string& target, const InitListExpr& list, std::vector<FlowStmt>& out) {
-    const auto* rd = cast<CXXRecordDecl>(list.getType()->getAsRecordDecl());
-    unsigned i = 0;
-    for ([[maybe_unused]] const CXXBaseSpecifier& b : rd->bases())
-      collectFields(target, *recordList(list.getInit(i++)), out);
-    for (const FieldDecl* f : rd->fields()) {
-      if (f->isUnnamedBitField()) continue;
-      const Expr* e = list.getInit(i++);
-      std::string place = target + "." + fieldId(*f);
-      if (const InitListExpr* sub = recordList(e)) {
-        out.push_back({FlowStmt::Kind::assign, place, {}, {}, {}, false, true});
-        collectFields(place, *sub, out);
-        continue;
-      }
-      if (const auto* c = dyn_cast<CXXConstructExpr>(e->IgnoreParenImpCasts());
-          c && c->getNumArgs() == 1 && c->getConstructor()->isCopyConstructor() &&
-          c->getConstructor()->isTrivial() && parameterFields(place, f->getType(), c->getArg(0), out))
-        continue;
-      out.push_back({FlowStmt::Kind::assign, place, eval(e), {}, {}, partwise(f->getType()), true});
-    }
   }
 
   FlowGraph fail(std::string why) {
@@ -1464,14 +1296,14 @@ class Builder {
       const auto* c = dyn_cast<ConditionalOperator>(m->getBase()->IgnoreParenImpCasts());
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
       if (c && f && f->getType()->isArithmeticType() && c->getType()->getAsCXXRecordDecl() == f->getParent()) {
-        if (auto choice = parameterChoice(*c); choice && copyLeaves(c->getType()))
-          return choice->read("." + fieldId(*f));
+        if (auto values = aggregates::choiceRead(fd_, [this](const Expr* arg) { return place(arg); }, *c, *f))
+          return std::move(*values);
       }
     }
     // Ett fält i en klammerinitierad temporär (`S{a, b}.y`) är sitt
     // element. De andra elementen beräknas ändå (anrop i dem är satser).
     if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow())
-      if (const InitListExpr* list = recordList(m->getBase()); list != nullptr && listFields(*list))
+      if (const InitListExpr* list = aggregates::splittableList(m->getBase()))
         if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
             f != nullptr && f->getParent() == list->getType()->getAsRecordDecl()) {
           const auto* rd = cast<CXXRecordDecl>(f->getParent());
