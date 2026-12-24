@@ -1716,24 +1716,44 @@ std::vector<ContractProbe> silver(
     if (witness.empty() || root.entry.empty() || !program.ends_with(root.entry)) continue;
     const auto sat = program.substr(0, program.size() - root.entry.size()) + witness;
     unsigned tried = 0;
-    for (const auto& condition : root.boundCandidates) {
-      if (!budget || tried++ == 6) break;
+    enum class Probe { proved, inconclusive, stop, finding };
+    auto probe = [&](const std::string& condition) {
+      ++tried;
       --budget;
       const auto define = "#define PORK_TRY_PRE (" + condition + ")\n";
-      if (!hasWitness(prover.prove(define + sat))) continue;
+      if (!hasWitness(prover.prove(define + sat))) return Probe::inconclusive;
       auto check = prover.prove(define + program);
       if (!check) {
-        if (!check.error().outOfMemoryAt && (check.error().timedOut || check.error().gaveUpAt)) continue;
-        break;
+        if (!check.error().outOfMemoryAt && (check.error().timedOut || check.error().gaveUpAt))
+          return Probe::inconclusive;
+        return Probe::stop;
       }
-      if (!check->empty()) {
-        v.reason = reasonFor(*check, job.contracts);
-        v.findings = findingsFor(*check, job.contracts);
-        v.modelInputs = reportedFailure(*check).modelInputs;
-        v.limitHit = false;
-        break;
+      if (check->empty()) return Probe::proved;
+      v.reason = reasonFor(*check, job.contracts);
+      v.findings = findingsFor(*check, job.contracts);
+      v.modelInputs = reportedFailure(*check).modelInputs;
+      v.limitHit = false;
+      return Probe::finding;
+    };
+    for (const auto& condition : root.boundCandidates) {
+      if (!budget || tried == 6) break;
+      auto answer = probe(condition);
+      if (answer == Probe::inconclusive) continue;
+      if (answer != Probe::proved) break;
+      std::string best = condition, unresolved;
+      if (auto it = root.widerBounds.find(condition); it != root.widerBounds.end()) {
+        for (const auto& wider : it->second) {
+          if (!budget || tried == 6) break;
+          answer = probe(wider);
+          if (answer != Probe::proved) {
+            unresolved = " (larger range unconfirmed for " + wider + ")";
+            break;
+          }
+          best = wider;
+        }
       }
-      v.reason += " (with PORK_PROVED_FOR(" + condition + ") the Silver proof holds)";
+      if (answer != Probe::finding)
+        v.reason += " (with PORK_PROVED_FOR(" + best + ") the Silver proof holds)" + unresolved;
       break;
     }
   }

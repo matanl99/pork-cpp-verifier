@@ -189,17 +189,22 @@ omit the restricted contract.
 `--silver-find-bound` enables an optional search after a Silver safety
 query hits its time or conflict limit. The usual hunt, Eva and proof stages run first. A timeout gives no
 information about which input values the solver covered. Pork tries fresh
-queries and reports the first condition for which it can both exhibit a
-legal input and prove the restricted safety query. A suggestion leaves the
+queries. Each successful step requires both a legal input and a proof of
+the restricted safety query. Pork widens the first successful 1024 candidate
+within the remaining budget and reports the largest verified step for that
+candidate. A suggestion leaves the
 verdict, `no_answer` and `proved_for` unchanged. If a probe finds an error,
 Pork reports it as a finding and clears `no_answer`. Every input in the
 restricted query is also a legal input to the original function.
 
 The search considers named integer value parameters of free functions and
 direct arithmetic on two such parameters (`+`, `-`, `*`, `/`, `%`). It tries
-powers of two, starting at 1024 and then 16, with symmetric intervals for
-signed parameters. Arithmetic candidates include guards to keep the
-expression defined. A suggestion describes the complete printed condition.
+1024 first and falls back to 16, with symmetric intervals for signed
+parameters. After a successful 1024 probe Pork tries 4096 and 16384, then
+65536, 1048576 and 16777216 for individual parameters if their type permits.
+Arithmetic candidates stop at 16384 to keep even guarded products in range.
+Pork reports the largest verified step and the first larger step left
+unconfirmed, if any. An inconclusive query does not disprove that step. A suggestion describes the complete printed condition.
 A suggested range can exclude entire branches. For example, `x <= 1024`
 excludes any path requiring `x > 5000`. Check that the range covers the
 inputs you care about. It does not specify the largest provable range or

@@ -1237,10 +1237,18 @@ std::expected<CFunction, std::string> Translator::run() {
               if (lhs->getType()->isSignedIntegerType()) guard += x + " >= 0 && ";
               if (op == BO_Div || op == BO_Rem) guard += y + " > 0 && ";
               else if (rhs->getType()->isSignedIntegerType()) guard += y + " >= 0 && ";
-              if (op == BO_Add || op == BO_Mul)
-                guard += x + " <= " + n + " && " + y + " <= " + n + " && ";
               if (op == BO_Sub) guard += x + " >= " + y + " && ";
-              add(guard + x + " " + b->getOpcodeStr().str() + " " + y + " <= " + n);
+              auto expression = [&](const std::string& cap) {
+                auto bounds = guard;
+                if (op == BO_Add || op == BO_Mul)
+                  bounds += x + " <= " + cap + " && " + y + " <= " + cap + " && ";
+                return bounds + x + " " + b->getOpcodeStr().str() + " " + y + " <= " + cap;
+              };
+              auto condition = expression(n);
+              add(condition);
+              // Even the guarded product must fit in a signed 32-bit int.
+              if (limit == 1024 && b->getType()->isIntegerType() && ctx_.getIntWidth(b->getType()) >= 32)
+                out_.widerBounds[condition] = {expression("4096"), expression("16384")};
             }
           }
         }
@@ -1250,7 +1258,16 @@ std::expected<CFunction, std::string> Translator::run() {
       for (const auto* p : inputs) {
         const auto x = p->getNameAsString();
         if (ctx_.getIntWidth(p->getType()) <= (limit == 16 ? 5u : 11u)) continue;
-        add((p->getType()->isSignedIntegerType() ? x + " >= -" + n + " && " : "") + x + " <= " + n);
+        auto interval = [&](const std::string& cap) {
+          return (p->getType()->isSignedIntegerType() ? x + " >= -" + cap + " && " : "") + x + " <= " + cap;
+        };
+        auto condition = interval(n);
+        add(condition);
+        if (limit == 1024 && std::ranges::find(out_.boundCandidates, condition) != out_.boundCandidates.end()) {
+          unsigned bits = ctx_.getIntWidth(p->getType()) - p->getType()->isSignedIntegerType();
+          for (unsigned shift : {12u, 14u, 16u, 20u, 24u})
+            if (shift < bits) out_.widerBounds[condition].push_back(interval(std::to_string(1u << shift)));
+        }
       }
     }
   }

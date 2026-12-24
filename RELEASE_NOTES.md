@@ -14,6 +14,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 - `--silver-find-bound` can suggest a checked `PORK_PROVED_FOR` after a
   Silver timeout or conflict limit. Errors found during the search are reported.
+  After a range that holds, larger ranges are tried within the same budget;
+  the largest confirmed one is suggested and the first unconfirmed one is named.
 
 - `PORK_PROVED_FOR` lets Pork retry a proof within a specified input range
   after a resource limit. Restricted verdicts show the condition in text and

@@ -468,8 +468,10 @@ If a Silver safety proof hits a time or conflict limit, try the optional search 
 ./build/release/pork --silver --silver-find-bound --silver-timeout=2 examples/find_bound.cpp -- -std=c++23 -Iinclude
 ```
 
-A line such as `with PORK_PROVED_FOR(x <= 1024) the Silver proof holds`
-means Pork checked that condition separately. A suggestion leaves the original
+A line such as `with PORK_PROVED_FOR(x <= 16384) the Silver proof holds`
+means Pork checked that condition separately.
+After a successful first probe Pork tries larger ranges within the search budget.
+A suggestion leaves the original
 verdict in place. If the search finds an error, Pork reports the error.
 Review the range, add the annotation if useful and rerun. The search
 costs extra solver calls and may yield a different suggestion on another

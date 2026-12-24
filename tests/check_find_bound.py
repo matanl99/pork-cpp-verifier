@@ -36,9 +36,12 @@ with tempfile.TemporaryDirectory() as tmp:
     # candidate proof and counterexample is checked by the installed CBMC.
     shim.write_text(r"""#!/bin/sh
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
-if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|empty|hidden)_.*__entry[(]' "$1" &&
+if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|empty|hidden|wide|later|mid)_.*__entry[(]' "$1" &&
    ! grep -Eq '^#define (PORK_TRY_PRE|PORK_REACH_)' "$1"; then
     echo timeout >> "$LOG"
+    exec sleep 15
+fi
+if [ -f "$1" ] && grep -q " f_mid_.*__entry(" "$1" && grep -q "^#define PORK_TRY_PRE .*65536" "$1"; then
     exec sleep 15
 fi
 if [ -f "$1" ] && grep -q " f_small_.*__entry(" "$1" && grep -q "^#define PORK_TRY_PRE .*1024" "$1"; then
@@ -72,6 +75,7 @@ exec "$REAL_CBMC" "$@"
         cond = re.search(r"with PORK_PROVED_FOR\((.*?)\) the Silver proof holds", row["verdict"])[1]
         if name in ops:
             assert f"x {ops[name]} y" in cond, cond
+            assert cond.endswith(" <= 16384"), cond
         else:
             assert cond == "x >= -16 && x <= 16"
         pos = source.index("return", source.index(" "+name+"("))
@@ -86,3 +90,17 @@ exec "$REAL_CBMC" "$@"
     pasted = run(os.environ, "--no-silver-cache")
     for name in (*ops, "small"):
         assert pasted[name]["level"] == "silver", name
+
+    # Keep widening within the original budget. A later counterexample
+    # takes precedence over any smaller successful probe.
+    src.write_text("""
+int wide(int x) { return x; }
+unsigned mid(unsigned x) { return x; }
+unsigned later(unsigned x) { return 100u / (x - 3000u); }
+""")
+    widened = run(env, "--silver-find-bound")
+    assert "PORK_PROVED_FOR(x >= -16777216 && x <= 16777216)" in widened["wide"]["verdict"]
+    assert "PORK_PROVED_FOR(x <= 16384)" in widened["mid"]["verdict"]
+    assert "larger range unconfirmed for x <= 65536" in widened["mid"]["verdict"]
+    assert "division by zero" in widened["later"]["verdict"]
+    assert not widened["later"]["no_answer"] and "PORK_PROVED_FOR" not in widened["later"]["verdict"]
