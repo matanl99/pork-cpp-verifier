@@ -19,6 +19,7 @@ public:
     len = n;
     p = next;
   }
+  void swap(Array& o) { std::swap(p, o.p); std::swap(len, o.len); }
   void clear() { delete[] p; p = nullptr; len = 0; }
   size_t size() const { return len; }
   int& at(size_t i) { PORK_PRE(i < len); return p[i]; }
@@ -64,3 +65,14 @@ int replaced() {
 }
 int resizedEnd() { Array a(2); a.resize(1); return a.at(1); }
 int grown() { Array a; a.resize(3); return a.at(2); }
+
+int swapped() {
+  PORK_POST(int r, r == 7);
+  Array a(2);
+  Array b(1);
+  a.at(1) = 7;
+  a.swap(b);
+  return b.at(1);
+}
+int swappedEnd() { Array a(2); Array b(1); a.swap(b); return a.at(1); }
+int selfSwap() { Array a(1); a.swap(a); return a.at(0); }

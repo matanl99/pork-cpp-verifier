@@ -1,6 +1,5 @@
 // The translation to C: the harness, run, the flow oracle, C types, arrays, associative containers.
 #include "OwnerAssignment.hpp"
-#include "ArrayMethods.hpp"
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
@@ -147,13 +146,11 @@ std::expected<CFunction, std::string> Translator::run() {
     // This check limits Silver and cannot grant Stone.
     for (const auto* f : m->getParent()->fields()) {
       if (!f->getType()->isPointerType()) continue;
-      if (const auto* length = arrayLength(*f)) {
+      if (arrayLength(*f)) {
         const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-        if ((ctor && !ctor->isMoveConstructor()) || isa<CXXDestructorDecl>(m) ||
-            m->getNumParams() == 0 || arrayAccessor(*m, *f, *length) ||
-            (!ctor && !m->getParamDecl(0)->getType()->isReferenceType()))
-          continue;
-        return fail("array method proof (STN-106) has no Silver translation");
+        if ((ctor && ctor->isMoveConstructor()) || m->isMoveAssignmentOperator())
+          return fail("array move method has no Silver translation");
+        continue;
       }
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
@@ -1456,7 +1453,13 @@ Text Translator::swapPaths(const Expr* a, const Expr* b, const std::string& what
   QualType t = a->getType().getNonReferenceType().getUnqualifiedType();
   if (!ctx_.hasSameType(t, b->getType().getNonReferenceType().getUnqualifiedType()))
     return fail(what + " of two different types");
-  TRY(ct, cType(t));
+  // The pointer is a complete array value in the model. The explicit
+  // length field is swapped separately by the next source statement.
+  const auto* field = owningField(a);
+  const auto* other = owningField(b);
+  if ((field || other) && (!field || field != other || !arrayLength(*field)))
+    return fail(what + " on incompatible owner fields");
+  TRY(ct, field ? ownedStruct(*field) : cType(t));
   TRY(x, expr(a));
   TRY(y, expr(b));
   std::string k = "pork_sw" + std::to_string(++loops_);

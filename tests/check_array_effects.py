@@ -39,5 +39,4 @@ if shutil.which('cbmc'):
     expect(silver, 'Buffer::clear', 'silver')
     expect(silver, 'Buffer::resize', 'stone: not silver (model limit)', 'owning array')
     expect(silver, 'afterResize', 'silver')
-    expect(silver, 'Buffer::swap', 'stone: not silver', 'array method proof')
-    expect(silver, 'afterSwap swapTarget', 'stone: not silver')
+    expect(silver, 'Buffer::swap afterSwap swapTarget stillFull', 'silver')
