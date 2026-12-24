@@ -74,6 +74,29 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "unsupported replacement parameter" in rows["keep_too"]["diamond"]["detail"], text
     assert "unsupported receiver" in rows["Mixed::read"]["diamond"]["detail"], text
 
+    buffer = root / "tests/data/diamond/buffer.cpp"
+    rows, text = check(folder, {"buffer.cpp": buffer.read_text()})
+    assert rows["head"]["level"] == "diamond", text
+    for name in ("second", "ignores_empty_pointer"):
+        assert rows[name]["diamond"]["status"] == "different", text
+    for name in ("shorter", "cannot_represent"):
+        assert rows[name]["diamond"]["domain"] == "uncovered", text
+    for name in ("wrong_type", "writable", "fixed_extent", "wrong_count"):
+        assert "reference signature mismatch" in rows[name]["diamond"]["detail"], text
+    for name in ("capped", "still_pointer"):
+        assert rows[name]["level"] == "stone", text
+
+    assert rows["changed"]["diamond"]["status"] == "different", text
+    assert rows["excluded"]["diamond"]["domain"] == "uncovered", text
+    for name, entries in [("changed", ["input span[1] = 123", "input span[2] = 456"]),
+                          ("excluded", ["input span[2] = 777"])]:
+        detail = rows[name]["diamond"]["detail"]
+        for entry in entries:
+            assert entry in detail and entry in text, text
+        assert "input span[3]" not in detail, text
+    assert "input span[" not in rows["ignores_empty_pointer"]["diamond"]["detail"], text
+    assert "Diamond buffer exceeds model capacity" in rows["capped"]["diamond"]["detail"], text
+
     fp = root / "tests/data/diamond/float.cpp"
     rows, text = check(folder, {"float.cpp": fp.read_text()})
     assert rows["copy"]["level"] == "diamond", text

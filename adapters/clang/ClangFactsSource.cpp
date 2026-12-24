@@ -1,3 +1,4 @@
+#include "DiamondBuffer.hpp"
 #include "Alignment.hpp"
 #include "ReservedNames.hpp"
 #include "FloatingMode.hpp"
@@ -1548,7 +1549,9 @@ class Consumer : public SemaConsumer {
             else {
               b.reference = usrOf(*ref);
               b.name = ref->getQualifiedNameAsString();
-              if (b.reference.empty() || !ctx.hasSameType(fd->getType(), ref->getType()))
+              if (!b.reference.empty() && diamondBufferPair(*fd, *ref))
+                b.bufferReferenceSignature = ref->getType().getCanonicalType().getAsString();
+              else if (b.reference.empty() || !ctx.hasSameType(fd->getType(), ref->getType()))
                 b.error = "reference signature mismatch";
               if (b.reference == usrOf(*fd)) b.error = "self reference";
             }
@@ -2036,7 +2039,8 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
         return std::unexpected(b.location + ": PORK_EQUIVALENT requires an implementation body");
       auto& slot = it->second.replacement;
       if (!slot) slot = b;
-      else if (slot->reference != b.reference || slot->signature != b.signature || !b.error.empty())
+      else if (slot->reference != b.reference || slot->signature != b.signature ||
+               slot->bufferReferenceSignature != b.bufferReferenceSignature || !b.error.empty())
         slot->error = "conflicting declarations at " + b.location;
     }
     // An inline body may have been compiled with different options in

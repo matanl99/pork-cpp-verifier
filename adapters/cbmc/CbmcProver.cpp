@@ -60,14 +60,23 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
     const auto* location = step->getObject("sourceLocation");
     if (location == nullptr || str(*location, "function") != "pork_harness") continue;
     const auto* values = step->getArray("values");
-    if (values == nullptr || values->size() != 1) continue;
-    const auto* value = values->front().getAsObject();
-    if (value == nullptr) continue;
+    if (values == nullptr || values->empty()) continue;
     std::string name = str(*step, "inputID");
     if (name.starts_with("(inputs not shown: ")) {
       inputs += "    " + name + "\n";
       continue;
     }
+    if (name == "input span" && values->size() == 2) {
+      const auto* index = values->front().getAsObject();
+      if (!index) continue;
+      // CBMC prints the unsigned long index with a suffix, e.g. 2ul.
+      auto digits = str(*index, "data");
+      digits = digits.substr(0, digits.find_first_not_of("0123456789"));
+      if (digits.empty()) continue;
+      name += "[" + digits + "]";
+    } else if (values->size() != 1) continue;
+    const auto* value = values->back().getAsObject();
+    if (value == nullptr) continue;
     std::string data = inputValue(*value);
     if (bits && str(*value, "name") == "float") data += " [" + str(*value, "binary") + "]";
     if (!name.empty() && !data.empty()) inputs += "    " + name + " = " + data + "\n";

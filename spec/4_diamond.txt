@@ -9,6 +9,13 @@ If Clang discards PORK_EQUIVALENT on a redeclaration after the
 definition, stop analysis before issuing any verdicts.
 Ordinary compilation preserves the runtime behavior of I.
 
+For free functions, also allow I(std::span<const T>) against
+R(const T*, std::size_t) with exactly those parameters and identical
+integer return types. T must be the same non-volatile integer type.
+Only a dynamic span passed by value and an observing pointer (STN-112,
+SLV-50) qualify. Exclude C strings and variadic functions. Check each
+definition against its own declaration.
+
 DIA-2  Independent evidence
 Require actual translated bodies of both functions and their executable
 dependencies. R must independently reach Silver. Neither body may reach
@@ -25,6 +32,15 @@ For every such x, prove PRE_I is defined and true. Prove I safe and its
 other contracts valid on all of PRE_I, including inputs outside PRE_R.
 R has no obligation outside PRE_R except well-defined domain evaluation.
 A failed or undefined check cannot be discarded by an assumption.
+
+For the span replacement, start from R's pointer and count, before
+imposing any span size limit. Prove that every allowed count fits the
+comparison storage and that a positive count implies a non-null
+pointer. Otherwise decline the proof. At zero preserve both pointer
+cases allowed by R. At a positive count give I the pointee as the
+first element and arbitrary independent values in the remaining
+positions. R can observe just the pointee under STN-112. No output
+storage is shared. Check the return value as in DIA-4.
 
 DIA-4  Observations
 Run the bodies on separate copies of the same valid input, preserving all
@@ -73,5 +89,7 @@ No relation declared                  ordinary Silver and Gold rules only
 
 A timeout or an unsupported obligation is not a counterexample. A real
 difference identifies a common input and the two observed outcomes.
+For representable buffer inputs, report each remaining element with its
+index after the first value, also when the replacement excludes an input.
 A failed mandatory relation prevents using the function as Silver evidence
 for callers. Shield keeps its separate product inventory and coverage rules.

@@ -228,6 +228,8 @@ struct StepContract {
 
 struct Replacement {
   std::string reference, name, signature, location, error;
+  // Nonempty only for a checked span-to-pointer signature mapping.
+  std::string bufferReferenceSignature{};
   bool operator==(const Replacement&) const = default;
 };
 
@@ -235,6 +237,8 @@ struct Comparison {
   std::string predicate, inputs, arguments, result, signature, unsupported;
   std::string copies, copiedArguments, observations, model;
   bool alternative = false;
+  enum class Buffer { none, span, pointer };
+  Buffer buffer = Buffer::none;
   bool operator==(const Comparison&) const = default;
 };
 

@@ -41,6 +41,7 @@ the cap. A user PRE defines the allowed inputs.
 | Supported surface | Limits |
 | --- | --- |
 | Integer values | Matching canonical signatures |
+| Read-only buffer | One dynamic span in place of a const pointer and a size_t count, as below |
 | One lvalue reference or receiver | No other potentially aliasing place |
 | Method receivers | Also standard-layout, trivially copyable classes with flat integer fields, including private fields and user-defined constructors |
 | Trivial aggregates | Flat integer fields, no bases, unions or bit fields |
@@ -72,3 +73,40 @@ product inventory. A linked reference contributes its own level.
 Graph checks exclude delegation. Both functions can still share a faulty
 helper or implement the same mistaken requirement. Review the reference,
 shared helpers and allowed inputs independently. See spec/4_diamond.txt.
+
+## Replacing a pointer and count
+
+A free function taking a dynamic `std::span<const T>` by value may name
+a reference taking `const T*` and `std::size_t`. Both functions return the
+same integer type. The element type must also be an integer and must match.
+Include `<span>` and `<pork/annotations.hpp>`.
+
+```cpp
+int first(const int* p, std::size_t n) {
+  PORK_PRE(n <= 8);
+  PORK_PRE(n == 0 || p != nullptr);
+  return n == 0 || !p ? 0 : *p;
+}
+
+PORK_EQUIVALENT(first)
+int head(std::span<const int> s) {
+  PORK_PRE(s.size() <= 8);
+  return s.empty() ? 0 : s[0];
+}
+```
+
+The reference still follows the observing-pointer rules (STN-112).
+It may read the pointed-to value. Pointer indexing, pointer arithmetic
+and C-string models are outside this comparison. With a nonempty span,
+the first element equals that value and the remaining elements vary
+independently. Returning the second element instead can produce a
+counterexample. An empty span preserves whether the pointer was null.
+For a representable span, CBMC counterexamples show the pointer’s
+null status, the size, the first value when present and the remaining
+elements by index. This also applies to failed domain coverage.
+
+The reference contract must exclude null with a positive count and
+prove a count within `--vector-bound` (default 16). Diamond checks these
+conditions before the span preconditions. Raising the bound can help
+when the reference already has a finite limit. Adding a new precondition
+to the reference narrows the claim and requires justification at callers.

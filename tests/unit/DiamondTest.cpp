@@ -70,6 +70,33 @@ TEST(Diamond, ReferenceBoundCapsResultAtGold) {
   EXPECT_FALSE(v.diamond->proved);
 }
 
+TEST(Diamond, BufferCoverageOnlyDischargesTheSpanInputBound) {
+  for (int limit = 0; limit <= 4; ++limit) {
+    Fixture f;
+    auto& i = **f.facts["i"].c;
+    auto& r = **f.facts["r"].c;
+    f.facts["i"].replacement->bufferReferenceSignature = "pointer";
+    r.comparison.signature = "pointer";
+    r.comparison.buffer = Comparison::Buffer::pointer;
+    i.comparison.buffer = Comparison::Buffer::span;
+    i.bounded = i.harnessBounded = i.vectorB = true;
+    if (limit == 1) i.bodyBounded = true;
+    if (limit == 2) i.boundedB = true;
+    if (limit == 3) f.evidence["i"].sizeBound = 8;
+    if (limit == 4) r.harnessBounded = true;
+    EXPECT_EQ(f.run().diamond->proved, limit == 0) << limit;
+  }
+}
+
+TEST(Diamond, BufferReferenceMustMatchItsDeclaration) {
+  Fixture f;
+  f.facts["i"].replacement->bufferReferenceSignature = "pointer";
+  (**f.facts["i"].c).comparison.buffer = Comparison::Buffer::span;
+  (**f.facts["r"].c).comparison.buffer = Comparison::Buffer::pointer;
+  EXPECT_EQ(f.run().diamond->detail, "definition signature mismatch");
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+
 TEST(Diamond, NoMarkerNoQueries) {
   Fixture f;
   f.facts["i"].replacement.reset();

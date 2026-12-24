@@ -29,11 +29,22 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
       return "requires independent Silver evidence for " + f.name;
     const auto& c = **f.c;
     if (!c.comparison.unsupported.empty()) return f.name + ": " + c.comparison.unsupported;
-    if ((id == impl.usr || id == b.reference) && c.comparison.signature != b.signature)
+    const bool buffer = !b.bufferReferenceSignature.empty();
+    const auto role = buffer && id == impl.usr ? Comparison::Buffer::span
+                    : buffer && id == b.reference ? Comparison::Buffer::pointer
+                    : Comparison::Buffer::none;
+    if (c.comparison.buffer != role) return f.name + ": unsupported buffer signature";
+    if (id == impl.usr && c.comparison.signature != b.signature) return "definition signature mismatch";
+    if (id == b.reference && c.comparison.signature != (buffer ? b.bufferReferenceSignature : b.signature))
       return "definition signature mismatch";
     if (&seen == &right && left.contains(id)) report.shared.insert(f.name);
     else pair.bodies.push_back(&c);
-    pair.bounded |= verdicts.at(id).sizeBound != 0 || c.bounded || c.harnessBounded || c.bodyBounded;
+    // The span's model-A input bound is proved by coverage below. Only
+    // waive that harness limit when Silver also proved the unbounded
+    // model. Keep every body, dependency and reported size restriction.
+    const bool spanInput = role == Comparison::Buffer::span && c.vectorB && !c.boundedB;
+    pair.bounded |= verdicts.at(id).sizeBound != 0 || c.bodyBounded ||
+                    (!spanInput && (c.bounded || c.harnessBounded));
     active.insert(id);
     for (const auto& [target, callee] : f.callees)
       if (auto why = self(target, seen, forbidden); !why.empty()) return why;
@@ -104,12 +115,17 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
     *program += "\n";
   }
   for (const auto* body : pair->bodies) *program += "// model " + body->comparison.model + "\n";
-  auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" + a.inputs +
-               "__CPROVER_assume(" + r.name + "__domain(" + a.copiedArguments + "));\n";
+  // Start with the reference's independent pointer and count. Building
+  // inputs from the span harness would silently restrict reference sizes.
+  const bool buffer = a.buffer == Comparison::Buffer::span;
+  const auto& refArgs = buffer ? r.comparison.copiedArguments : a.copiedArguments;
+  auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" +
+               (buffer ? r.comparison.inputs : "") + a.inputs +
+               "__CPROVER_assume(" + r.name + "__domain(" + refArgs + "));\n";
   auto covered = i.name + "__domain(" + a.arguments + ")";
   const bool value = a.result != "void";
   auto compare = (value ? a.result + " pork_ra = " : "") + i.name + "(" + a.arguments + ");\n" +
-                 (value ? a.result + " pork_rb = " : "") + r.name + "(" + a.copiedArguments + ");\n" +
+                 (value ? a.result + " pork_rb = " : "") + r.name + "(" + refArgs + ");\n" +
                  a.copies +
                  "__CPROVER_assert(1" + a.observations + ", \"" + difference + "\");\n";
   return Query{f.usr, setup, covered, compare, pair->bounded, a.alternative};

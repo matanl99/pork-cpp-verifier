@@ -30,6 +30,14 @@ Changes since 0.15.0.
   `--diamond`, such a relation with a Gold witness and no size bound gives
   `diamond`. The detail line names where the relation was declared as
   `file:line:column`. [Pork Diamond](docs/diamond.md)
+- **Diamond for more receivers and for a buffer given two ways.** A
+  member function is compared with its reference when the class is
+  trivially copyable and standard-layout with only plain integer fields,
+  private ones too (DIA-4). A free function taking `const T*` and
+  `std::size_t` is compared with a reference taking a
+  `std::span<const T>` over the same integer elements, and a difference
+  names the index and value of each element (DIA-1, DIA-3).
+  [Pork Diamond](docs/diamond.md)
 - **Pork Shield (`--shield=DIR`).** The level of one built executable: a
   builder (`app/shield_build.py`) records every object and function the
   linker put into it, Pork analyses the reproduced build, and the

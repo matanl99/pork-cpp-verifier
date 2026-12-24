@@ -184,7 +184,8 @@ int clamp_byte_fast(int x) { /* without branches */ }
 ```
 
 - Put the marker on the first declaration or on the definition of the
-  replacement. It names a reference function with the same signature.
+  replacement. It names a reference function with the same signature,
+  except for the [read-only pointer and count form](diamond.md#replacing-a-pointer-and-count).
   If the reference body comes later, forward-declare the reference first
   (for example, `int clamp_byte(int);`). The marker adds no runtime call.
 - Silver proves that for every input the reference allows, the function

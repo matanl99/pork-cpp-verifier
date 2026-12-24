@@ -6,6 +6,7 @@
 #include "Lookup.hpp"
 #include "FloatingMode.hpp"
 #include "MainArgs.hpp"
+#include "DiamondBuffer.hpp"
 
 #include <functional>
 #include <string_view>
@@ -201,6 +202,8 @@ std::expected<CFunction, std::string> Translator::run() {
   std::string harness;
   std::string traceInputs, uniquenessInputs;
   std::set<unsigned> traced;
+  auto& pair = out_.comparison;
+  const bool buffer = !diamondBufferElement(fd_).isNull();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
@@ -267,7 +270,9 @@ std::expected<CFunction, std::string> Translator::run() {
       add(pt + name);
       observing_.insert(p);
       std::string h = "pork_a" + std::to_string(i);
-      if (cStringParameter(*p)) {
+      const bool cString = cStringParameter(*p);
+      if (buffer && !cString) pair.buffer = Comparison::Buffer::pointer;
+      if (cString) {
         // SLV-45: a C string of at most N characters in an object of its
         // own (the '\0' at index N at the latest), or null.
         std::string wrap = "struct pork_arr_char_" + bound();
@@ -353,6 +358,20 @@ std::expected<CFunction, std::string> Translator::run() {
         harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
       std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
       bool preBounded = false;
+      if (buffer) {
+        // DIA-1: the reference can observe only the pointee (STN-112).
+        // Keep all other elements arbitrary, including the last one.
+        pair.buffer = Comparison::Buffer::span;
+        pair.inputs = "  " + wrap + " pork_data = " + nondet(wrap) + ";\n"
+                      "  " + ct + " pork_a0;\n"
+                      "  pork_a0.size = pork_b1;\n"
+                      "  pork_a0.data = pork_b0 ? &pork_data.v[0] : 0;\n"
+                      "  if (pork_b0 && pork_b1) pork_data.v[0] = *pork_b0;\n"
+                      // Coverage has not run yet. Trace only a representable span.
+                      "  if (pork_b0 && pork_b1 <= PORK_BOUND)\n"
+                      "    for (unsigned long pork_j = 1; pork_j < pork_b1; ++pork_j)\n"
+                      "      __CPROVER_input(\"input span\", pork_j, +pork_data.v[pork_j]);\n";
+      }
       // SLV-125: a span whose elements the body never reads has any size.
       bool anySize = spanSpec != nullptr && !extent && sizeOnly(*p);
       // SLV-130: a span of integers used in place has model B as well.
@@ -945,7 +964,6 @@ std::expected<CFunction, std::string> Translator::run() {
                traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(harness, harnessArgs, ret);
-  auto& pair = out_.comparison;
   pair.signature = fd_.getType().getCanonicalType().getAsString();
   pair.result = ret;
   pair.arguments = args;
@@ -966,7 +984,8 @@ std::expected<CFunction, std::string> Translator::run() {
           field->getType().isVolatileQualified() || field->getType().isConstQualified()) return false;
     return true;
   };
-  if (!out_.oracle || fd_.isVariadic() || !(fd_.getReturnType()->isVoidType() || plain(fd_.getReturnType())))
+  if ((!out_.oracle && pair.buffer == Comparison::Buffer::none) || fd_.isVariadic() ||
+      !(fd_.getReturnType()->isVoidType() || plain(fd_.getReturnType())))
     pair.unsupported = "unsupported replacement signature";
   unsigned places = 0;
   if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md)) {
@@ -975,7 +994,8 @@ std::expected<CFunction, std::string> Translator::run() {
     ++places;
   }
   for (const auto* p : fd_.parameters()) {
-    if (!plain(p->getType().getNonReferenceType()) || p->getType()->isRValueReferenceType())
+    if (pair.buffer == Comparison::Buffer::none &&
+        (!plain(p->getType().getNonReferenceType()) || p->getType()->isRValueReferenceType()))
       pair.unsupported = "unsupported replacement parameter";
     if (p->getType()->isReferenceType()) ++places;
   }
@@ -1005,9 +1025,21 @@ std::expected<CFunction, std::string> Translator::run() {
   if (pair.unsupported.empty()) {
     pair.alternative = !fd_.getReturnType()->isVoidType();
     pair.predicate = "_Bool " + out_.name + "__domain(" + params + ") {\n";
+    if (pair.buffer == Comparison::Buffer::span) {
+      // Prove representability before evaluating the span's preconditions.
+      const auto name = varName(*fd_.getParamDecl(0), 0);
+      pair.predicate += "if (" + name + ".size && !" + name + ".data) return 0;\n"
+                        "if (" + name + ".size > PORK_BOUND) { "
+                        "__CPROVER_assert(0, \"Diamond buffer exceeds model capacity\"); return 0; }\n";
+    }
     for (const auto& c : pre) pair.predicate += c.line + "if (!(" + c.text + ")) return 0;\n";
     pair.predicate += "return 1;\n}\n";
-    pair.inputs = out_.oracle->setup;
+    if (pair.buffer == Comparison::Buffer::none) pair.inputs = out_.oracle->setup;
+    if (pair.buffer == Comparison::Buffer::pointer)
+      pair.inputs = renamedForB(harness) +
+          "__CPROVER_input(\"input size\", pork_b1);\n"
+          "__CPROVER_input(\"input null\", (int)(pork_b0 == 0));\n"
+          "if (pork_b0) __CPROVER_input(\"input first\", +*pork_b0);\n";
     auto trace = [&](QualType t, std::string label, std::string a, std::string b, bool input, bool output) {
       auto emit = [&](const std::string& field) {
         auto record = [&](const std::string& role, const std::string& expr) {
@@ -1025,16 +1057,21 @@ std::expected<CFunction, std::string> Translator::run() {
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       QualType t = fd_.getParamDecl(i)->getType();
       auto k = std::to_string(i);
+      if (pair.buffer != Comparison::Buffer::none) continue;
       trace(t.getNonReferenceType(), " " + k, "pork_a" + k, "pork_b" + k, true,
             t->isReferenceType() && !t->getPointeeType().isConstant(ctx_));
     }
     if (!fd_.getReturnType()->isVoidType()) trace(fd_.getReturnType(), "", "pork_ra", "pork_rb", false, true);
-    for (const auto& leaf : out_.oracle->leaves) {
-      if (leaf.path != "return" && !leaf.path.starts_with("return."))
-        pair.inputs += "__CPROVER_assume(" + leaf.assume + ");\n";
-      if (leaf.output) {
-        pair.alternative = true;
-        pair.observations += " && " + leaf.assume;
+    if (pair.buffer != Comparison::Buffer::none) {
+      pair.observations = " && (pork_ra == pork_rb)";
+    } else {
+      for (const auto& leaf : out_.oracle->leaves) {
+        if (leaf.path != "return" && !leaf.path.starts_with("return."))
+          pair.inputs += "__CPROVER_assume(" + leaf.assume + ");\n";
+        if (leaf.output) {
+          pair.alternative = true;
+          pair.observations += " && " + leaf.assume;
+        }
       }
     }
   }
