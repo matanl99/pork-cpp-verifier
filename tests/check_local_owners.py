@@ -82,3 +82,7 @@ check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory
 check("consume.cpp", {"dispose": "stone", "nested": "stone", "transfer": "stone",
                       "stack": "not-stone", "observe": "not-stone",
                       "repeated": "not-stone", "expired": reject + "released"}, "--local-owners")
+check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
+                      "second": reject, "conditional": "not-stone",
+                      "accidental": reject + "call to 'forward -> drop'",
+                      "lost": reject + "call to 'factory -> make_int'"}, "--local-owners")

@@ -5537,3 +5537,5 @@ on successful return. A borrowed return never gives release permission.
 Check the recorded call obligations after merging translation units.
 
 A visible non-template void function with one scalar pointer parameter, noexcept and a single delete of that parameter requires exclusive ownership. A checked factory result can be consumed immediately. A named owner can be read before transfer. Transfer invalidates every outstanding loan.
+
+A single direct return of a producer or a single noexcept forwarding call of a consumer inherits its obligation. Each link needs a visible definition. Inference stops after sixteen functions and rejects unresolved chains. Diagnostics follow the direct contract path.

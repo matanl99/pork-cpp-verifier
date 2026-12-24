@@ -43,7 +43,15 @@ std::map<std::string, Verdict> stone(FactsMap& facts, const TrustList& trust,
       auto callee = facts.find(target);
       if (callee == facts.end() || callee->second.ownershipContract.empty()) continue;
       if (!f.ownershipCalls.contains(target)) {
-        f.local = "local ownership: call to '" + call.name + "' " + callee->second.ownershipContract;
+        std::string path = call.name;
+        const FunctionFacts* next = &callee->second;
+        for (unsigned depth = 0; depth < 16 && next->ownershipCalls.size() == 1; ++depth) {
+          auto child = facts.find(*next->ownershipCalls.begin());
+          if (child == facts.end() || child->second.ownershipContract.empty()) break;
+          path += " -> " + child->second.name;
+          next = &child->second;
+        }
+        f.local = "local ownership: call to '" + path + "' " + callee->second.ownershipContract;
         break;
       }
     }

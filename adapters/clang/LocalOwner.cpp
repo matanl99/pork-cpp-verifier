@@ -28,7 +28,8 @@ bool scalar(QualType t) {
 }
 
 // Infer consumption only from a complete, non-throwing definition.
-const Stmt* consumer(const FunctionDecl& f) {
+const Stmt* consumer(const FunctionDecl& f, unsigned depth = 0) {
+  if (depth == 16) return nullptr;
   const auto* def = f.getDefinition();
   if (!def || isa<CXXMethodDecl>(def) || def->isTemplated() || def->isVariadic() ||
       !def->getReturnType()->isVoidType() || def->getNumParams() != 1) return nullptr;
@@ -36,6 +37,11 @@ const Stmt* consumer(const FunctionDecl& f) {
   if (!p->getType()->isPointerType() || !scalar(p->getType()->getPointeeType())) return nullptr;
   const auto* body = dyn_cast_or_null<CompoundStmt>(def->getBody());
   if (!body || body->size() != 1) return nullptr;
+  if (const auto* next = dyn_cast<CallExpr>(body->body_front())) {
+    if (!next->getDirectCallee() || next->getNumArgs() != 1 || variable(next->getArg(0)) != p)
+      return nullptr;
+    return consumer(*next->getDirectCallee(), depth + 1) ? next : nullptr;
+  }
   const auto* d = dyn_cast<CXXDeleteExpr>(body->body_front());
   if (!d || d->isArrayForm() || variable(d->getArgument()) != p) return nullptr;
   return def->getType()->castAs<FunctionProtoType>()->isNothrow() ? d : nullptr;
@@ -203,7 +209,8 @@ struct Check {
            n->getOperatorNew() && n->getOperatorNew()->isReplaceableGlobalAllocationFunction();
   }
 
-  const Expr* factory(const FunctionDecl& f) const {
+  const Expr* factory(const FunctionDecl& f, unsigned depth = 0) const {
+    if (depth == 16) return nullptr;
     if (isa<CXXMethodDecl>(f) || f.isTemplated() || f.isVariadic() || !f.getReturnType()->isPointerType())
       return nullptr;
     for (const auto* p : f.parameters())
@@ -213,6 +220,13 @@ struct Check {
     const auto* ret = dyn_cast<ReturnStmt>(block->body_front());
     if (!ret || !ret->getRetValue()) return nullptr;
     const auto* result = ret->getRetValue()->IgnoreParenImpCasts();
+    if (const auto* next = dyn_cast<CallExpr>(result)) {
+      if (!next->getDirectCallee() ||
+          !fd.getASTContext().hasSameType(next->getType(), f.getReturnType())) return nullptr;
+      for (const auto* arg : next->arguments())
+        if (!value(arg)) return nullptr;
+      return factory(*next->getDirectCallee(), depth + 1) ? result : nullptr;
+    }
     return allocation(dyn_cast<CXXNewExpr>(result), f.getReturnType()) ? result : nullptr;
   }
 
@@ -231,6 +245,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (fd.getReturnType()->isPointerType()) {
     Check shape{fd, nullptr, nodes_};
     if (const auto* result = shape.factory(fd)) {
+      if (const auto* call = dyn_cast<CallExpr>(result)) callees_.insert(call->getDirectCallee());
       produces_ = true;
       acquisition_ = result;
       nodes_.insert(result);
@@ -241,6 +256,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!block || block->body_empty()) return;
   if (const auto* release = consumer(fd)) {
+    if (const auto* call = dyn_cast<CallExpr>(release)) callees_.insert(call->getDirectCallee());
     consumes_ = true;
     nodes_.insert(release);
     return;
