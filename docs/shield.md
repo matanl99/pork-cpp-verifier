@@ -127,3 +127,8 @@ that their result must be zero. The first line reads `Pork Shield: gold`.
 python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
 build/pork --shield=shield-demo --gold --silver-jobs=1
 ```
+
+Shield rejects project conditionals controlled by `PORK_ANALYSIS`,
+including whole functions that ordinary analysis can leave outside its
+scope. The annotation header and system headers are exempt. A conditional
+can change behavior without changing the product symbol list.

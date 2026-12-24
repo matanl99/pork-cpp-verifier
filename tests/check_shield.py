@@ -95,3 +95,22 @@ int main() { return 0; }
     assert rejected["level"] is None
     assert {row["name"] for row in rejected["functions"] if "STN-248" in row["reason"]} == {
         "memcpy", "memset", "__stack_chk_fail"}
+
+    for name, body in (("conditional", """int div(int a, int b) {
+#ifndef PORK_ANALYSIS
+  return a / b;
+#else
+  return b == 0 ? 0 : a / (b == -1 ? 1 : b);
+#endif
+}
+int main() { return div(1, 0); }
+"""), ("whole", """#ifndef PORK_ANALYSIS
+int hidden() { return 7; }
+#endif
+int main() { return 0; }
+""")):
+        (root / "main.cpp").write_text(body)
+        build(name, sources=["main.cpp"])
+        report = json.loads(command(pork, "--shield=" + name, "--shield-json", expected=1))
+        assert report["level"] is None and (report["gaps"] or any(
+            "PORK_ANALYSIS" in row["reason"] for row in report["functions"])), report

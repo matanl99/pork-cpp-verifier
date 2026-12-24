@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 
+#include "AnalysisBlock.hpp"
 #include "CTranslate.hpp"
 #include "LoanCheck.hpp"
 #include "Ports.hpp"
@@ -23,6 +24,8 @@ namespace pork {
 struct ReceiptOut;
 struct UnitNotes {
   std::map<std::string, std::string> definitionFiles;
+  std::vector<AnalysisBlock> analysisBlocks;
+  std::map<std::string, std::string> analysisFailures;
   bool forDelivery = false;
   std::map<std::string, std::set<std::string>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;

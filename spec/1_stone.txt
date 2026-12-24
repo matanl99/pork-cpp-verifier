@@ -3045,8 +3045,15 @@ skipped code, the trust file shall not apply to functions declared in the
 project: a call to one is rejected (`calls 'ext', declared in the project,
 while code is hidden from the analysis with PORK_ANALYSIS (file:line); the
 trust file does not cover it then`). `pork::trusted` and functions declared
-in system headers are unaffected; skipped code that nothing trusted stands in
-for (a `main` for the build) changes no verdict.
+in system headers are unaffected by this trust rule.
+
+A project conditional depending on PORK_ANALYSIS can change an analyzed
+body, type, constant or macro. Reject functions in that translation unit
+with the location of the conditional. This includes indirect expansions
+and elif branches. Only a branch without an alternative that is verified
+to enclose whole file-scope function definitions may leave independent
+verdicts unchanged. Shield requires agreement even for those definitions.
+The annotation header and system headers are exempt.
 
 STN-124  Destruction uses loans  [rejects]
 An object whose destruction runs user code (a user-provided destructor in its

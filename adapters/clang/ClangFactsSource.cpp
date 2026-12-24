@@ -34,6 +34,7 @@
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/ASTUnit.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <clang/Lex/Lexer.h>
@@ -1549,6 +1550,7 @@ class Consumer : public SemaConsumer {
       marks.TraverseDecl(ctx.getTranslationUnitDecl());
       if (ctx.getDiagnostics().hasErrorOccurred()) return;
     }
+    checkWholeDefinitions(ctx, names_.analysisBlocks);
     ArrayOwnerCache arrays(ctx);
     Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
@@ -1599,39 +1601,47 @@ class Consumer : public SemaConsumer {
 // (`pork/annotations.hpp`) och systemheaders räknas inte.
 class HiddenCode : public PPCallbacks {
  public:
-  HiddenCode(const SourceManager& sm, std::vector<std::string>& out) : sm_(sm), out_(out) {}
-  void Ifdef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
-  void Ifndef(SourceLocation, const Token& name, const MacroDefinition&) override { open_.push_back(mine(name)); }
-  void Defined(const Token& name, const MacroDefinition&, SourceRange) override { pending_ = pending_ || mine(name); }
-  // CF1 (granskning 2026-12-04): också `#if !PORK_ANALYSIS` och
-  // `#if PORK_ANALYSIS == 0` (makrot expanderat i villkoret).
-  void If(SourceLocation, SourceRange cond, ConditionValueKind) override {
-    open_.push_back(pending_ || mentions(cond));
-    pending_ = false;
+  HiddenCode(const SourceManager& sm, std::vector<std::string>& out, UnitNotes& notes)
+      : sm_(sm), out_(out), notes_(notes) {}
+  void Ifdef(SourceLocation loc, const Token& name, const MacroDefinition&) override { enter(loc, mine(name)); }
+  void Ifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { enter(loc, mine(name)); }
+  void Defined(const Token& name, const MacroDefinition&, SourceRange) override { pending_ |= mine(name); }
+  void MacroExpands(const Token& name, const MacroDefinition&, SourceRange range, const MacroArgs*) override {
+    if (mine(name)) expansion_ = sm_.getExpansionLoc(range.getBegin());
   }
-  // Ett överhoppat block före #elif hör till villkoren före det (`#if 0`
-  // nämner inte makrot), så last_ sätts innan villkoret läggs till.
-  void Elif(SourceLocation, SourceRange cond, ConditionValueKind, SourceLocation) override {
-    if (!open_.empty()) {
-      last_ = open_.back();
-      open_.back() = open_.back() || pending_ || mentions(cond);
-    }
-    pending_ = false;
+  bool depends(SourceRange cond) {
+    auto loc = expansion_;
+    expansion_ = {};
+    bool expanded = loc.isValid() && cond.isValid() &&
+                    sm_.isPointWithin(loc, sm_.getExpansionLoc(cond.getBegin()), sm_.getExpansionLoc(cond.getEnd()));
+    return std::exchange(pending_, false) || expanded || mentions(cond);
   }
-  // CF2: #elifdef/#elifndef, utvärderade (token) och överhoppade (intervall).
-  void Elifdef(SourceLocation, const Token& name, const MacroDefinition&) override { elif(mine(name)); }
-  void Elifndef(SourceLocation, const Token& name, const MacroDefinition&) override { elif(mine(name)); }
-  void Elifdef(SourceLocation, SourceRange cond, SourceLocation) override { elif(mentions(cond)); }
-  void Elifndef(SourceLocation, SourceRange cond, SourceLocation) override { elif(mentions(cond)); }
-  void Else(SourceLocation, SourceLocation) override {
-    if (!open_.empty()) last_ = open_.back();
+  void If(SourceLocation loc, SourceRange cond, ConditionValueKind) override { enter(loc, depends(cond)); }
+  void Elif(SourceLocation loc, SourceRange cond, ConditionValueKind, SourceLocation) override {
+    branch(loc, depends(cond));
   }
-  // clang anropar Else/Elif/Endif för direktivet som avslutar ett överhoppat
-  // block innan SourceRangeSkipped: `last_` är det villkoret.
-  void Endif(SourceLocation, SourceLocation) override {
+  void Elifdef(SourceLocation loc, const Token& name, const MacroDefinition&) override { branch(loc, mine(name)); }
+  void Elifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { branch(loc, mine(name)); }
+  void Elifdef(SourceLocation loc, SourceRange cond, SourceLocation) override { branch(loc, depends(cond)); }
+  void Elifndef(SourceLocation loc, SourceRange cond, SourceLocation) override { branch(loc, depends(cond)); }
+  void Else(SourceLocation loc, SourceLocation) override { branch(loc, false); }
+  void Endif(SourceLocation loc, SourceLocation) override {
     if (open_.empty()) return;
-    last_ = open_.back();
+    auto group = open_.back();
     open_.pop_back();
+    last_ = group.at.isValid();
+    if (!last_ || sm_.isInSystemHeader(group.at)) return;
+    const auto path = sm_.getFilename(group.at);
+    if (path.ends_with("pork/annotations.hpp")) return;
+    auto buf = sm_.getBufferData(sm_.getFileID(group.at));
+    unsigned begin = sm_.getFileOffset(group.at);
+    auto first = buf.find('\n', begin);
+    auto last = buf.rfind('#', sm_.getFileOffset(loc));
+    bool uncertain = first == llvm::StringRef::npos || last == llvm::StringRef::npos || first >= last ||
+                     buf.slice(first + 1, last).contains('#');
+    auto where = path.str() + ":" + std::to_string(sm_.getSpellingLineNumber(group.at));
+    notes_.analysisBlocks.push_back({path.str(), where, unsigned(first + 1), unsigned(last),
+                                     group.alternatives || uncertain});
   }
   void SourceRangeSkipped(SourceRange range, SourceLocation) override {
     if (!last_) return;
@@ -1645,12 +1655,17 @@ class HiddenCode : public PPCallbacks {
   }
 
  private:
-  void elif(bool m) {
-    if (open_.empty()) return;
-    last_ = open_.back();
-    open_.back() = open_.back() || m;
+  struct Group { SourceLocation at; bool alternatives = false; };
+  void enter(SourceLocation loc, bool relevant) {
+    open_.push_back({relevant ? loc : SourceLocation{}});
   }
-  // Nämner villkorets text PORK_ANALYSIS som ett eget ord?
+  void branch(SourceLocation loc, bool relevant) {
+    if (open_.empty()) return;
+    auto& group = open_.back();
+    last_ = group.at.isValid();
+    if (last_) group.alternatives = true;
+    else if (relevant) group.at = loc;
+  }
   bool mentions(SourceRange cond) const {
     if (cond.isInvalid()) return false;
     llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getTokenRange(cond), sm_, LangOptions());
@@ -1668,9 +1683,11 @@ class HiddenCode : public PPCallbacks {
   }
   const SourceManager& sm_;
   std::vector<std::string>& out_;
-  std::vector<bool> open_;  // per öppet villkor: nämner det PORK_ANALYSIS?
-  bool pending_ = false;    // `defined(PORK_ANALYSIS)` i villkoret som utvärderas
-  bool last_ = false;       // villkoret som senast nåddes av ett direktiv
+  UnitNotes& notes_;
+  SourceLocation expansion_;
+  std::vector<Group> open_;
+  bool pending_ = false;
+  bool last_ = false;
 };
 
 // Before the unit is parsed: clang's diagnostics and its "N warnings
@@ -1703,7 +1720,7 @@ class Action : public ASTFrontendAction {
     return true;
   }
   bool BeginSourceFileAction(CompilerInstance& ci) override {
-    ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_));
+    ci.getPreprocessor().addPPCallbacks(std::make_unique<HiddenCode>(ci.getSourceManager(), hidden_, names_));
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
     return true;
   }
@@ -1968,6 +1985,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     for (const auto& [key, reason] : n.proofLimits)
       if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
     names.receiptProblems.insert(n.receiptProblems.begin(), n.receiptProblems.end());
+    names.analysisFailures.insert(n.analysisFailures.begin(), n.analysisFailures.end());
     names.reservedDefinitions.insert(n.reservedDefinitions.begin(), n.reservedDefinitions.end());
     names.asmLabels.insert(n.asmLabels.begin(), n.asmLabels.end());
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
@@ -2013,6 +2031,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           it->second.trusted = false;
           it->second.local = "header definition differs from receipt of " + receipt.library;
         }
+  for (const auto& [usr, where] : names.analysisFailures)
+    if (auto it = facts.find(usr); it != facts.end()) {
+      it->second.trusted = false;
+      it->second.local = "PORK_ANALYSIS changes project code at " + where + " (STN-128)";
+    }
   for (const auto& usr : names.reservedDefinitions)
     if (auto it = facts.find(usr); it != facts.end()) {
       it->second.trusted = false;
@@ -2141,6 +2164,29 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));
 
+  auto checked = [&](Factory& factory) {
+    if (tool.run(&factory) != 0) return false;
+    auto& blocks = names.analysisBlocks;
+    if (blocks.empty()) return true;
+    // A skipped definition has no AST in the analysis configuration.
+    // Parse the build view only when it could establish the exception.
+    if (!forDelivery && std::ranges::any_of(blocks, [](const auto& b) { return !b.whole && !b.alternatives; })) {
+      tool.appendArgumentsAdjuster(getInsertArgumentAdjuster("-UPORK_ANALYSIS", ArgumentInsertPosition::END));
+      IgnoringDiagConsumer ignore;
+      tool.setDiagnosticConsumer(&ignore);
+      tool.setPrintErrorMessage(false);
+      std::vector<std::unique_ptr<ASTUnit>> units;
+      if (tool.buildASTs(units) == 0 && units.size() == 1)
+        checkWholeDefinitions(units.front()->getASTContext(), blocks);
+    }
+    for (const auto& block : blocks) {
+      if (!forDelivery && block.whole) continue;
+      for (const auto& [usr, f] : facts) names.analysisFailures.emplace(usr, block.where);
+      break;
+    }
+    return true;
+  };
+
   // A unit run again (STN-62) has shown its warnings already.
   if (quiet) {
     std::string text;
@@ -2148,11 +2194,11 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
     DiagnosticsTo to{os, false, nullptr};
     Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
     tool.setPrintErrorMessage(false);
-    return tool.run(&factory) == 0;
+    return checked(factory);
   }
   if (!diagnostics_) {
     Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, nullptr);
-    return tool.run(&factory) == 0;
+    return checked(factory);
   }
   std::string text;
   llvm::raw_string_ostream os(text);
@@ -2162,7 +2208,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
     Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
     // ClangTool's own line for a unit that fails, in the same place.
     tool.setPrintErrorMessage(false);
-    ok = tool.run(&factory) == 0;
+    ok = checked(factory);
   }
   if (!ok) {
     llvm::SmallString<256> path(file);
