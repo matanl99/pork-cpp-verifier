@@ -20,13 +20,19 @@ def compiles_as_cxx23(p):
     for a later standard (c++26) does not compile there and is left out."""
     m = re.fullmatch(r"-std=c\+\+(\d+)", std_flag([p]))
     return m is None or int(m.group(1)) <= 23
+def has_error_case(p):
+    """A file with an `// expect-error:` line may hold an error that stops the
+    compilation of the whole run, which then has no verdicts for any file."""
+    return "// expect-error:" in pathlib.Path(p).read_text(encoding="utf-8", errors="replace")
+def usable(p):
+    return compiles_as_cxx23(p) and not has_error_case(p)
 
 if "--all" in sys.argv:
-    files = sorted(str(p) for p in corpus.rglob("*.cpp") if compiles_as_cxx23(p))
+    files = sorted(str(p) for p in corpus.rglob("*.cpp") if usable(p))
     least = 500
 else:
     multi = sorted(str(p) for d in sorted(corpus.iterdir()) if d.is_dir() for p in d.rglob("*.cpp"))
-    files = [f for f in multi + sorted(str(p) for p in corpus.glob("*.cpp"))[::8] if compiles_as_cxx23(pathlib.Path(f))]
+    files = [f for f in multi + sorted(str(p) for p in corpus.glob("*.cpp"))[::8] if usable(pathlib.Path(f))]
     least = 300
 def run(jobs):
     args = ["--", "-std=c++23", f"-I{corpus.parent / 'include'}"]
