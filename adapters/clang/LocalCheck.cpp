@@ -838,7 +838,7 @@ const CXXMethodDecl* contractedMethod(const FunctionDecl& fd, std::string* why) 
 }
 
 void classShape(const CXXMethodDecl& md, const TrustList& trust, FunctionFacts& f) {
-  std::set<std::string> ignored;
+  Assumptions ignored;
   TypeRules types(md.getASTContext(), trust, ignored);
   const CXXRecordDecl* rd = md.getParent()->getDefinition();
   if (rd == nullptr) return;
@@ -1882,7 +1882,7 @@ bool waitsForThread(const Expr& e) {
 
 Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
-                     std::set<std::string>& assumedTypes,
+                     Assumptions& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls, const LoanSummaries* summaries,
                      bool* writesHidden, std::map<std::string, std::string>* readOnlyCalls,
                      std::vector<FunctionFacts::OutCall>* outCalls, std::vector<std::string>* all,

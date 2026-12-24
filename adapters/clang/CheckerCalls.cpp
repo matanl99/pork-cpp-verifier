@@ -1335,8 +1335,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   called.at = callSite();
   // STN-258: what a trusted function declares is part of what is assumed.
   if (called.trusted)
-    if (auto effect = declaredEffect(callee); effect && *effect)
-      called.qualifiedName += " (" + effectText(**effect) + ")";
+    if (auto effect = declaredEffect(callee); effect && *effect) called.claim = effectText(**effect);
   // STN-206, STN-208: std::ref is not trusted, except as an argument of a
   // std::async call or a std::jthread, which the loan model follows: under
   // its own key, so that another std::ref elsewhere is not covered.

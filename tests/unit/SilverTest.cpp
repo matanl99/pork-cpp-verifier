@@ -268,7 +268,7 @@ TEST(Silver, ModelAssumptionsOfAllPartsAreAddedWhenProved) {
   FunctionFacts b = fn("b");
   b.c->value().assumptions = {"std::vector size <= 16"};
   run(r, {a, b});
-  EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (std::set<std::string>{"std::vector size <= 16"}));
+  EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (pork::Assumptions{"std::vector size <= 16"}));
 }
 
 // SLV-128: a bounded type with no input of a bounded size (a vector the
@@ -282,7 +282,7 @@ TEST(Silver, BoundedTypeWithoutBoundedInputsIsNoBound) {
   run(r, {a});
   EXPECT_EQ(r.verdicts.at("usr:a").kind, Verdict::Kind::silver);
   EXPECT_EQ(r.verdicts.at("usr:a").sizeBound, 0u);
-  EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (std::set<std::string>{"std::vector::push_back"}));
+  EXPECT_EQ(r.verdicts.at("usr:a").assumptions, (pork::Assumptions{"std::vector::push_back"}));
 }
 
 // SLV-18, SLV-128: a caller that takes a called function by its contract,

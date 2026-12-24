@@ -67,7 +67,7 @@ TEST(Receipt, ParsesTheFunctions) {
   EXPECT_EQ(r.sha256, "00ff");
   ASSERT_EQ(r.entries.size(), 3u);
   EXPECT_EQ(r.entries.at("usr:lib_ok").name, "x::ok");
-  EXPECT_EQ(r.entries.at("usr:lib_ok").assumptions, std::set<std::string>{"type std::vector"});
+  EXPECT_EQ(r.entries.at("usr:lib_ok").assumptions, pork::Assumptions{"type std::vector"});
   EXPECT_EQ(r.entries.at("usr:lib_bad").reason, "uses variable 'g' with static storage");
   EXPECT_EQ(r.entries.at("usr:lib_send").dispatches, std::set<std::string>{"usr:put"});
 }
@@ -90,7 +90,7 @@ TEST(Receipt, StoneFunctionIsAcceptedWithTheReceiptAsAssumption) {
   trust.types.insert("std::vector");
   Verdict v = run({caller("a", "lib_ok")}, receipts, trust).at("usr:a");
   EXPECT_EQ(v.kind, Verdict::Kind::stone);
-  EXPECT_EQ(v.assumptions, (std::set<std::string>{"receipt libx.a", "type std::vector"}));
+  EXPECT_EQ(v.assumptions, (pork::Assumptions{"receipt libx.a", "type std::vector"}));
 }
 
 TEST(Receipt, DoesNotWidenTheTrustOfTheRun) {
@@ -98,6 +98,25 @@ TEST(Receipt, DoesNotWidenTheTrustOfTheRun) {
   Verdict v = run({caller("a", "lib_ok")}, receipts).at("usr:a");
   EXPECT_EQ(v, Verdict::notStone("calls 'lib_ok', whose receipt from libx.a assumes 'type std::vector', which is not "
                                  "trusted here (STN-228)"));
+}
+
+// STN-228, STN-258: a trusted function's declared claim does not hide its
+// name from the check: the name shall be trusted here, with or without it.
+TEST(Receipt, ADeclaredClaimIsCheckedByTheName) {
+  auto r = pork::parseReceipt(
+      "pork-receipt 1\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
+      "function usr:lib_report\n  name x::report\n  signature int ()\n  level stone\n"
+      "  assuming Channel::send\t\treads its arguments, keeps no loan\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  Receipts receipts{{*r}};
+  Verdict v = run({caller("a", "lib_report")}, receipts).at("usr:a");
+  EXPECT_EQ(v, Verdict::notStone("calls 'lib_report', whose receipt from libx.a assumes 'Channel::send', which is not "
+                                 "trusted here (STN-228)"));
+  TrustList trust;
+  trust.names.insert("Channel::send");
+  Verdict ok = run({caller("a", "lib_report")}, receipts, trust).at("usr:a");
+  EXPECT_EQ(ok.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(ok.assumptions.contains(pork::Assumption("Channel::send", "", "reads its arguments, keeps no loan")));
 }
 
 TEST(Receipt, NotStoneFunctionIsAReasonEvenWhenTrusted) {
@@ -132,7 +151,7 @@ TEST(Receipt, StoneOverrideAddsItsAssumptions) {
   trust.names.insert("std::abs");
   Verdict v = run({caller("a", "lib_send"), impl}, receipts, trust).at("usr:a");
   EXPECT_EQ(v.kind, Verdict::Kind::stone);
-  EXPECT_EQ(v.assumptions, (std::set<std::string>{"dispatch x::Sink::put", "receipt libx.a", "std::abs"}));
+  EXPECT_EQ(v.assumptions, (pork::Assumptions{"dispatch x::Sink::put", "receipt libx.a", "std::abs"}));
 }
 
 TEST(Receipt, WritesTheExportedFunctions) {
@@ -220,13 +239,15 @@ TEST(Receipt, KeepsHeadersAndTheClassOfAnAssumption) {
   f.signature = "int (int)";
   facts.emplace(f.usr, f);
   Verdict stone = Verdict::stone();
-  stone.assumptions.insert(pork::withGroup("std::vector::size", "std::vector"));
+  stone.assumptions.insert(pork::Assumption("std::vector::size", "std::vector"));
+  stone.assumptions.insert(pork::Assumption("Channel::send", "", "reads its arguments, keeps no loan"));
   std::map<std::string, Verdict> v{{"usr:count", stone}};
   std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab",
                                         {{"include/a.hpp", "cd"}}, [](const FunctionFacts&) { return true; },
                                         {{"usr:inline", 17}});
   EXPECT_NE(text.find("\nheader include/a.hpp sha256 cd\n"), std::string::npos) << text;
   EXPECT_NE(text.find("  assuming std::vector::size\tstd::vector\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("  assuming Channel::send\t\treads its arguments, keeps no loan\n"), std::string::npos) << text;
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value()) << back.error();
   ASSERT_EQ(back->headers.size(), 1u);

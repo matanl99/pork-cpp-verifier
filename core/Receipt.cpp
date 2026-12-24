@@ -103,13 +103,14 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
       os << "  reason " << v.reason << "\n";
       continue;
     }
-    // Each assumption with the class it belongs to after a tab (its group,
-    // kGroupMark in the verdict), so the client's short form names the
-    // class as with the library's sources (`std::vector`).
-    for (const std::string& a : v.assumptions) {
-      std::string line = a;
-      std::replace(line.begin(), line.end(), kGroupMark, '\t');
-      os << "  assuming " << line << "\n";
+    // Each assumption with the class it belongs to after a tab (its group),
+    // so the client's short form names the class as with the library's
+    // sources (`std::vector`), and a declared claim in a third field.
+    for (const Assumption& a : v.assumptions) {
+      os << "  assuming " << a.text;
+      if (!a.group.empty() || !a.claim.empty()) os << '\t' << a.group;
+      if (!a.claim.empty()) os << '\t' << a.claim;
+      os << "\n";
     }
     // A method with internal linkage (a class in an unnamed namespace) has
     // no override in a program that links the library, which is all a
@@ -244,9 +245,10 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     else if (key == "level") e->level = value;
     else if (key == "reason") e->reason = value;
     else if (key == "assuming") {
-      std::string a(value);
-      std::replace(a.begin(), a.end(), '\t', kGroupMark);
-      e->assumptions.insert(std::move(a));
+      auto parts = fields();
+      if (parts.empty() || parts.size() > 3 || parts[0].empty()) return bad("invalid assumption");
+      e->assumptions.insert(Assumption(std::string(parts[0]), parts.size() > 1 ? std::string(parts[1]) : "",
+                                       parts.size() > 2 ? std::string(parts[2]) : ""));
     }
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);

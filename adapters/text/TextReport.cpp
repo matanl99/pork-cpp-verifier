@@ -251,8 +251,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case U::multiple: uniqueness = "multiple"; break;
     case U::unknown: uniqueness = "unknown"; break;
   }
-  for (const std::string& a : v.assumptions)
-    if (a.starts_with("trusted field ")) trustedFields_.insert(a);
+  for (const Assumption& a : v.assumptions)
+    if (trustedField(a)) trustedFields_.insert(a.text);
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::diamond:
       ++diamondCount_;
@@ -377,9 +377,15 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
            << ", \"declared_proved_for\": " << jsonString(f.c && *f.c ? (*f.c)->proofDomain : "")
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
-    for (const std::string& a : fullAssumptions(v.assumptions)) {
-      *json_ << sep << "{\"text\": " << jsonString(a) << ", \"kind\": \"" << kindName(assumptionKind(a)) << "\"}";
+    // Each text once, as the full form shows it; the kind from the text,
+    // not from what a trusted function declares after it.
+    std::string last;
+    for (const Assumption& a : v.assumptions) {
+      std::string shown = a.shown();
+      if (shown == last) continue;
+      *json_ << sep << "{\"text\": " << jsonString(shown) << ", \"kind\": \"" << kindName(assumptionKind(a.text)) << "\"}";
       sep = ", ";
+      last = std::move(shown);
     }
     *json_ << "], \"derived\": [";
     sep = "";

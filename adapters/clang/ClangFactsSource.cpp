@@ -1794,7 +1794,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       // The preprocessor rejected it: the rules run only for the list, with
       // their own maps, so that no fact the verdicts use changes.
       std::vector<std::string> rules;
-      std::set<std::string> types;
+      Assumptions types;
       (void)checkFunction(*fd, trust_, f.laterCallees, types, nullptr, &loans_.summaries, nullptr, nullptr, nullptr,
                           &rules, selfUse);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());

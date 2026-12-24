@@ -464,6 +464,10 @@ def is_name(entry):
     prints could pass (in_text_order)."""
     if entry.startswith("type "):
         return True
+    # STN-258: a trusted function's declared claim after its name
+    # (`Channel::send (reads its arguments, keeps no loan)`) stays a name.
+    if entry.endswith(")") and " (" in entry:
+        entry = entry[:entry.index(" (")]
     depth = 0
     for i, c in enumerate(entry):
         if c == "<":

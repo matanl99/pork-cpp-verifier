@@ -266,9 +266,9 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
     // A receipt does not widen the trust of the run: what the library's
     // verdict trusts (a std function or type, a trust file's line) shall be
     // trusted here too (--no-std-trust, another trust file).
-    for (const std::string& a : received->assumptions)
-      if (std::string_view t = assumptionText(a); !trustedHere(t, trust))
-        return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + std::string(t) +
+    for (const Assumption& a : received->assumptions)
+      if (const std::string& t = a.text; !trustedHere(t, trust))
+        return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + t +
                      "', which is not trusted here (STN-228)",
                  ""}};
     for (const std::string& d : received->dispatches)
@@ -439,9 +439,9 @@ Reason throwsAt(const FactsMap& facts, const TrustList& trust, const std::string
       std::string library;
       const ReceiptEntry* received = trust.receipts != nullptr ? trust.receipts->find(u, &library) : nullptr;
       if (received != nullptr) {
-        for (const std::string& a : received->assumptions)
-          if (std::string_view t = assumptionText(a); t.starts_with("throws "))
-            return "'" + received->name + "' of " + library + " " + std::string(t);
+        for (const Assumption& a : received->assumptions)
+          if (const std::string& t = a.text; t.starts_with("throws "))
+            return "'" + received->name + "' of " + library + " " + t;
         if (!received->dispatches.empty())
           return "'" + received->name + "' of " + library + " dispatches to '" + *received->dispatches.begin() + "'";
         continue;
@@ -609,7 +609,7 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
     changed = false;
     for (const auto& [usr, f] : facts) {
       if (v.at(usr).kind != Kind::stone) continue;
-      std::set<std::string> found = f.assumedTypes;
+      Assumptions found = f.assumedTypes;
       for (const auto& [calleeUsr, callee] : f.callees) {
         // STN-190, STN-204: the task is also an ordinary callee
         if (calleeUsr.starts_with(kAsyncPrefix) || calleeUsr.starts_with(kParallelPrefix)) {
@@ -617,8 +617,8 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
           // is reached by the function that starts it.
           std::string task(calleeUsr.substr((calleeUsr.starts_with(kAsyncPrefix) ? kAsyncPrefix : kParallelPrefix).size()));
           if (auto t = v.find(task); t != v.end())
-            for (const std::string& a : t->second.assumptions)
-              if (a.starts_with("shared state ")) found.insert(a);
+            for (const Assumption& a : t->second.assumptions)
+              if (a.text.starts_with("shared state ")) found.insert(a);
           continue;
         }
         for (const std::string& target : dispatchTargets(impl, calleeUsr)) {
@@ -644,10 +644,11 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
             }
         } else if (it == v.end())
           // betrodd utan definition: namnet som betros (STN-152: med "arguments")
-          found.insert(argumentsOnly(callee, trust) ? "arguments " + callee.qualifiedName
-                                                    : withGroup(callee.qualifiedName, callee.group));
+          found.insert(argumentsOnly(callee, trust)
+                           ? Assumption("arguments " + callee.qualifiedName)
+                           : Assumption(callee.qualifiedName, callee.group, callee.claim));
         else if (it->second.kind == Kind::trusted)
-          found.insert(callee.name);  // betrodd definition (pork::trusted)
+          found.insert(Assumption(callee.name, {}, callee.claim));  // betrodd definition (pork::trusted)
         else
           found.insert(it->second.assumptions.begin(), it->second.assumptions.end());
       }

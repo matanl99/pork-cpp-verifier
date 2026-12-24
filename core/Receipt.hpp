@@ -51,7 +51,9 @@ namespace pork {
 // `level` is silver, bronze, stone, trusted or not-stone, as in the report;
 // `reason` only for not-stone. An `assuming` line may end in a tab and the
 // class the assumption belongs to (`std::vector::clear<TAB>std::vector`),
-// for the short form. `assuming` lines are the verdict's
+// for the short form, and in another tab what a trusted function declares
+// (STN-258, `Channel::send<TAB><TAB>reads its arguments, keeps no loan`).
+// `assuming` lines are the verdict's
 // assumptions in their full form. `dispatch` names a virtual method the
 // function may call through a dispatching call, directly or through what
 // it calls (STN-52): the program that links the library may define
@@ -74,7 +76,7 @@ struct ReceiptEntry {
   std::map<std::string, std::string> receiptTypes;
   std::string level;
   std::string reason;
-  std::set<std::string> assumptions;
+  Assumptions assumptions;
   std::set<std::string> dispatches;
   std::vector<std::string> requirements;
   // BRZ-2, BRZ-7: the function's derived flow, for the flow of its callers

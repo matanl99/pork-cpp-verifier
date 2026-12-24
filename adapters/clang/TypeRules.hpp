@@ -258,9 +258,9 @@ class TypeRules {
   const TrustList& trust() const { return trust_; }
   void assume(const std::string& what) { assumed_.insert(what); }
   // `type X`, med klassens alias som etikett när det finns ett (std::string).
-  static std::string typeAssumption(const CXXRecordDecl& rd, const std::string& tmpl) {
+  static Assumption typeAssumption(const CXXRecordDecl& rd, const std::string& tmpl) {
     std::string cls = assumptionClass(rd, tmpl);
-    return pork::withGroup("type " + tmpl, cls == tmpl ? "" : cls);
+    return Assumption("type " + tmpl, cls == tmpl ? "" : cls);
   }
   // STN-79: summaries/std.txt markerar funktionen med `calls`.
   bool callsNow(const std::string& qualified) const {
@@ -274,7 +274,7 @@ class TypeRules {
   bool readsThrough(const std::string& qualified) const {
     return summaries_ != nullptr && summaries_->readsThrough(qualified);
   }
-  TypeRules(const ASTContext& ctx, const TrustList& trust, std::set<std::string>& assumed,
+  TypeRules(const ASTContext& ctx, const TrustList& trust, Assumptions& assumed,
             const LoanSummaries* summaries = nullptr)
       : ctx_(ctx), policy_(ctx.getPrintingPolicy()), trust_(trust), assumed_(assumed), summaries_(summaries) {
     policy_.SuppressTagKeyword = true;  // "Holder", inte "struct Holder"
@@ -325,7 +325,7 @@ class TypeRules {
     if (!inSystemHeader(rd)) return std::nullopt;
     std::vector<std::string> path;
     std::set<const CXXRecordDecl*> seen;
-    std::set<std::string> assumed = assumed_;  // the walk assumes nothing
+    Assumptions assumed = assumed_;  // the walk assumes nothing
     innerWalk_ = true;
     bool found = unionInside(rd, path, seen);
     innerWalk_ = false;
@@ -2061,7 +2061,7 @@ class TypeRules {
   const ASTContext& ctx_;
   PrintingPolicy policy_;
   const TrustList& trust_;
-  std::set<std::string>& assumed_;
+  Assumptions& assumed_;
   const LoanSummaries* summaries_;
   std::set<const CXXRecordDecl*> inProgress_;  // recordReason på väg ner (STN-63)
   std::set<const CXXRecordDecl*> objectInProgress_;  // objectReason on the way down

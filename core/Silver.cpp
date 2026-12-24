@@ -912,7 +912,7 @@ std::vector<ContractProbe> silver(
   }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
-  std::map<const Verdict*, std::set<std::string>> stoneAssumed;
+  std::map<const Verdict*, Assumptions> stoneAssumed;
   for (const Job& job : work) stoneAssumed.emplace(job.verdict, job.verdict->assumptions);
 
   // SLV-52, SLV-70: a statement in a called function X that the caller's
@@ -1050,9 +1050,9 @@ std::vector<ContractProbe> silver(
     // SLV-128: a size assumption the root names by its parameters
     // (`std::span size <= 16 for 'src'`) stands for the same one without
     // names that a called function brings.
-    std::erase_if(v.assumptions, [&](const std::string& a) {
-      auto named = v.assumptions.lower_bound(a + " for '");
-      return named != v.assumptions.end() && named->starts_with(a + " for '");
+    std::erase_if(v.assumptions, [&](const Assumption& a) {
+      auto named = v.assumptions.lower_bound(a.text + " for '");
+      return named != v.assumptions.end() && named->text.starts_with(a.text + " for '");
     });
   };
   const std::string neverHold =
@@ -1152,7 +1152,7 @@ std::vector<ContractProbe> silver(
       // SLV-70: with no input of a bounded size the size bounds of the types
       // are not assumptions of the proof.
       if (!boundedInputs(work[i]))
-        std::erase_if(v.assumptions, [](const std::string& a) { return assumptionKind(a) == AssumptionKind::bound; });
+        std::erase_if(v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::bound; });
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
@@ -1323,7 +1323,7 @@ std::vector<ContractProbe> silver(
   // relies on; one that is itself silver only up to N elements gives the
   // bound back below (the fixpoint).
   struct SilverInA {
-    std::set<std::string> assumptions;
+    Assumptions assumptions;
     unsigned sizeBound;
     bool silver;
     std::string provedFor;
@@ -1469,12 +1469,12 @@ std::vector<ContractProbe> silver(
         v.kind = Verdict::Kind::silver;
         v.reason.clear();
       }
-      std::set<std::string> kept;
-      for (const std::string& a : v.assumptions)
-        kept.insert(a.starts_with("std::vector size <= ")  ? "std::vector size <= PTRDIFF_MAX / element size"
-                    : a.starts_with("std::deque size <= ") ? "std::deque size <= PTRDIFF_MAX / element size"
-                    : a.starts_with("std::span size <= ")  ? "std::span size <= PTRDIFF_MAX / element size"
-                                                            : a);
+      Assumptions kept;
+      for (const Assumption& a : v.assumptions)
+        kept.insert(a.text.starts_with("std::vector size <= ")  ? Assumption("std::vector size <= PTRDIFF_MAX / element size")
+                    : a.text.starts_with("std::deque size <= ") ? Assumption("std::deque size <= PTRDIFF_MAX / element size")
+                    : a.text.starts_with("std::span size <= ")  ? Assumption("std::span size <= PTRDIFF_MAX / element size")
+                                                                 : a);
       v.assumptions = std::move(kept);
       v.sizeBound = 0;
       unboundedByB.insert(b.job);
@@ -1888,15 +1888,15 @@ std::vector<ContractProbe> silver(
   // funktionen kan kasta gäller inte längre.
   for (const Job& job : work)
     if (job.verdict->kind == Verdict::Kind::silver)
-      std::erase_if(job.verdict->assumptions, [](const std::string& a) { return a.starts_with("throws "); });
+      std::erase_if(job.verdict->assumptions, [](const Assumption& a) { return a.text.starts_with("throws "); });
 
   // SLV-81: a loop's constant count from the code is checked by its counter
   // in the proof, so it is no assumption; it moves to `derived`.
   for (const Job& job : work) {
     Verdict& v = *job.verdict;
-    std::erase_if(v.assumptions, [&](const std::string& a) {
-      if (!a.starts_with("loop at line ")) return false;
-      v.derived.insert(a);
+    std::erase_if(v.assumptions, [&](const Assumption& a) {
+      if (!a.text.starts_with("loop at line ")) return false;
+      v.derived.insert(a.text);
       return true;
     });
   }

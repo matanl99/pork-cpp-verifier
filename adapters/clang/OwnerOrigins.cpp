@@ -521,7 +521,7 @@ using namespace localcheck;
 void staticOwnerOrigins(const VarDecl& v, const TrustList& trust, FunctionFacts& f) {
   if (v.getInit() == nullptr) return;
   const ASTContext& ctx = v.getASTContext();
-  std::set<std::string> assumed;
+  Assumptions assumed;
   TypeRules types(ctx, trust, assumed);
   OwnerOriginFinder finder(ctx, types, f);
   finder.TraverseStmt(const_cast<Expr*>(v.getInit()));
@@ -542,7 +542,7 @@ void ownerOrigins(const FunctionDecl& fd, const TrustList& trust, FunctionFacts&
         collectOwnerTypes(p->getType(), ctx, f.ownerTypes, seen);
     TouchedOwners(fd, ctx, f.ownerTypes).TraverseStmt(const_cast<Stmt*>(fd.getBody()));
   }
-  std::set<std::string> assumed;
+  Assumptions assumed;
   TypeRules types(ctx, trust, assumed);
   OwnerOriginFinder finder(ctx, types, f);
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))

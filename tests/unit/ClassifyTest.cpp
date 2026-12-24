@@ -41,7 +41,7 @@ std::map<std::string, Verdict> run(std::initializer_list<FunctionFacts> fs, Trus
   return classify(facts, trust);
 }
 
-Verdict stoneAssuming(std::set<std::string> assumptions) {
+Verdict stoneAssuming(pork::Assumptions assumptions) {
   Verdict v = Verdict::stone();
   v.assumptions = std::move(assumptions);
   return v;

@@ -84,15 +84,6 @@ bool isName(std::string_view a) {
 
 }  // namespace
 
-std::string withGroup(std::string text, const std::string& group) {
-  if (!group.empty()) text += kGroupMark + group;
-  return text;
-}
-
-std::string_view assumptionText(std::string_view assumption) {
-  return assumption.substr(0, assumption.find(kGroupMark));
-}
-
 std::string standardAlias(std::string_view classTemplate, std::string_view charType) {
   for (const Family& f : kFamilies) {
     if (f.classTemplate != classTemplate) continue;
@@ -103,23 +94,24 @@ std::string standardAlias(std::string_view classTemplate, std::string_view charT
   return "";
 }
 
-std::vector<std::string> fullAssumptions(const std::set<std::string>& assumptions) {
-  // Etiketten står efter ett tecken som sorterar före allt skrivbart, så
-  // ordningen utan etiketter är densamma; lika namn hamnar intill varandra.
+std::vector<std::string> fullAssumptions(const Assumptions& assumptions) {
+  // The set is ordered by text first: equal texts (one per group) lie next
+  // to each other, and the order is that of the texts.
   std::vector<std::string> out;
-  for (const std::string& a : assumptions)
-    if (std::string_view t = assumptionText(a); out.empty() || out.back() != t) out.emplace_back(t);
+  for (const Assumption& a : assumptions)
+    if (std::string t = a.shown(); out.empty() || out.back() != t) out.push_back(std::move(t));
   return out;
 }
 
-std::vector<std::string> shortAssumptions(const std::set<std::string>& assumptions) {
+std::vector<std::string> shortAssumptions(const Assumptions& assumptions) {
   std::set<std::string> others, names;
-  for (const std::string& a : assumptions) {
-    std::string_view text = assumptionText(a);
-    if (text.size() < a.size()) names.insert(a.substr(text.size() + 1));
-    else if (text.starts_with("type ")) names.emplace(text.substr(5));
-    else if (isName(text)) names.emplace(text);
-    else others.emplace(text);
+  for (const Assumption& a : assumptions) {
+    // A declared claim stays with its own name, not under a class.
+    if (!a.claim.empty()) names.insert(a.shown());
+    else if (!a.group.empty()) names.insert(a.group);
+    else if (a.text.starts_with("type ")) names.emplace(a.text.substr(5));
+    else if (isName(a.text)) names.emplace(a.text);
+    else others.emplace(a.text);
   }
   bool allocatorOwner = false, traitsOwner = false;
   for (const std::string& n : names) {
@@ -135,8 +127,7 @@ std::vector<std::string> shortAssumptions(const std::set<std::string>& assumptio
   return out;
 }
 
-AssumptionKind assumptionKind(std::string_view assumption) {
-  std::string_view a = assumptionText(assumption);
+AssumptionKind assumptionKind(std::string_view a) {
   if (a.starts_with("input ") || a.starts_with("output ") || a.starts_with("filesystem: ")) return AssumptionKind::io;
   if (a.starts_with("loop at line ") && a.ends_with(" iterations")) return AssumptionKind::derived;
   if (std::size_t p = a.find(" size <= "); p != std::string_view::npos) {

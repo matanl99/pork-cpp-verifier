@@ -139,7 +139,7 @@ class TextReport : public IReport {
   struct Unit {
     unsigned stone = 0;
     unsigned total = 0;
-    std::set<std::string> assumptions;
+    Assumptions assumptions;
     std::vector<std::string> others;
     std::map<std::string, unsigned> fields;
   };

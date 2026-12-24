@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Assumptions.hpp"
 #include "Flow.hpp"
 
 #include <cstdint>
@@ -70,6 +71,7 @@ struct Callee {
   std::string group{};        // en medlem i en betrodd klass: klassen i den korta formen
                               // av antagandena, med standardens alias ("std::string")
   std::string at{};           // första anropets plats, "fil:rad", för meddelanden ("" = okänd)
+  std::string claim{};        // STN-258: what the trusted function declares (PORK_EFFECT)
 };
 
 // STN-190: std functions that read or write state shared by every thread
@@ -530,7 +532,7 @@ struct FunctionFacts {
   // inledningen: rapporterar funktionen ett kravbrott släpps mallmönstrets fel
   // för samma förekomst.
   std::set<std::string> misplacedAt{};
-  std::set<std::string> assumedTypes;    // betrodda typer som används ("type std::optional")
+  Assumptions assumedTypes;              // betrodda typer som används ("type std::optional")
   std::set<std::string> overrides;       // virtuella metoder som denna överskuggar (usr, transitivt)
   // STN-199: the std::function<Sig>::operator() (usr) of every conversion
   // to a std::function in this function: it is a target of their calls.
@@ -788,7 +790,7 @@ struct Verdict {
 
   Kind kind = Kind::stone;
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
-  std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
+  Assumptions assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
   std::string provedFor{};  // nonempty only when evidence needed the restricted domain
   // Selected root queries only. A match describes the generated program,
   // not a successful proof of the whole function.

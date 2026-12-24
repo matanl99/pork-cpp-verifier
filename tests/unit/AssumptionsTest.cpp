@@ -6,23 +6,37 @@
 
 namespace {
 
-using pork::withGroup;
+using pork::Assumption;
+using pork::Assumptions;
 using Names = std::vector<std::string>;
 
 TEST(Assumptions, MembersOfOneClassBecomeOneEntry) {
-  std::set<std::string> a{withGroup("std::vector::back", "std::vector"), withGroup("std::vector::empty", "std::vector"),
+  Assumptions a{Assumption("std::vector::back", "std::vector"), Assumption("std::vector::empty", "std::vector"),
                           "type std::vector"};
   EXPECT_EQ(pork::shortAssumptions(a), (Names{"std::vector"}));
   EXPECT_EQ(pork::fullAssumptions(a), (Names{"std::vector::back", "std::vector::empty", "type std::vector"}));
 }
 
 TEST(Assumptions, AliasesForStringAndWideString) {
-  std::set<std::string> a{withGroup("std::basic_string::size", "std::string"),
-                          withGroup("std::basic_string::size", "std::wstring"),
-                          withGroup("type std::basic_string", "std::string")};
+  Assumptions a{Assumption("std::basic_string::size", "std::string"),
+                          Assumption("std::basic_string::size", "std::wstring"),
+                          Assumption("type std::basic_string", "std::string")};
   EXPECT_EQ(pork::shortAssumptions(a), (Names{"std::string", "std::wstring"}));
   // Den fullständiga formen som i trust-filerna, varje namn en gång.
   EXPECT_EQ(pork::fullAssumptions(a), (Names{"std::basic_string::size", "type std::basic_string"}));
+}
+
+// STN-258: what a trusted function declares follows its name in both forms,
+// and keeps it out of a class in the short form.
+TEST(Assumptions, ADeclaredClaimFollowsTheName) {
+  Assumptions a{Assumption("Channel::send", "", "reads its arguments, keeps no loan"),
+                "trusted field Channel::handle_"};
+  EXPECT_EQ(pork::fullAssumptions(a),
+            (Names{"Channel::send (reads its arguments, keeps no loan)", "trusted field Channel::handle_"}));
+  EXPECT_EQ(pork::shortAssumptions(a),
+            (Names{"trusted field Channel::handle_", "Channel::send (reads its arguments, keeps no loan)"}));
+  EXPECT_TRUE(a.contains("Channel::send"));
+  EXPECT_TRUE(pork::trustedField(*a.find("trusted field Channel::handle_")));
 }
 
 TEST(Assumptions, StandardAliasTable) {
@@ -47,19 +61,19 @@ TEST(Assumptions, AllocatorAndTraitsOnlyLeaveWithAnOwner) {
   EXPECT_EQ(pork::shortAssumptions({"type std::allocator", "type std::char_traits", "type std::vector"}),
             (Names{"std::char_traits", "std::vector"}));
   // En sträng äger båda; std::allocator::allocator är en medlem av allokatorn.
-  EXPECT_EQ(pork::shortAssumptions({withGroup("std::allocator::allocator", "std::allocator"), "type std::char_traits",
-                                    withGroup("type std::basic_string", "std::string")}),
+  EXPECT_EQ(pork::shortAssumptions({Assumption("std::allocator::allocator", "std::allocator"), "type std::char_traits",
+                                    Assumption("type std::basic_string", "std::string")}),
             (Names{"std::string"}));
   // En vy äger teckendragen men ingen allokator.
   EXPECT_EQ(pork::shortAssumptions({"type std::allocator", "type std::char_traits",
-                                    withGroup("type std::basic_string_view", "std::string_view")}),
+                                    Assumption("type std::basic_string_view", "std::string_view")}),
             (Names{"std::allocator", "std::string_view"}));
   // Mallnamnet utan alias räknas också (std::pmr::string m.fl.).
   EXPECT_EQ(pork::shortAssumptions({"type std::allocator", "type std::basic_string"}), (Names{"std::basic_string"}));
 }
 
 TEST(Assumptions, OtherKindsFirstAndUnchanged) {
-  std::set<std::string> a{"output std::cout",
+  Assumptions a{"output std::cout",
                           "throws std::out_of_range",
                           "iec559 float",
                           "filesystem: no race",
@@ -67,7 +81,7 @@ TEST(Assumptions, OtherKindsFirstAndUnchanged) {
                           "arguments std::vector::push_back",
                           "std::vector size <= 16",
                           "std::operator+",
-                          withGroup("std::vector::size", "std::vector"),
+                          Assumption("std::vector::size", "std::vector"),
                           "operator new"};
   EXPECT_EQ(pork::shortAssumptions(a),
             (Names{"arguments std::vector::push_back", "dispatch Shape::area", "filesystem: no race", "iec559 float",
@@ -76,7 +90,7 @@ TEST(Assumptions, OtherKindsFirstAndUnchanged) {
 }
 
 TEST(Assumptions, FreeFunctionsKeepTheirNames) {
-  EXPECT_EQ(pork::shortAssumptions({"std::sort", "std::operator+", "hypot", withGroup("std::array::operator[]", "std::array")}),
+  EXPECT_EQ(pork::shortAssumptions({"std::sort", "std::operator+", "hypot", Assumption("std::array::operator[]", "std::array")}),
             (Names{"hypot", "std::array", "std::operator+", "std::sort"}));
 }
 
@@ -86,7 +100,7 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   using pork::AssumptionKind;
   using pork::assumptionKind;
   EXPECT_EQ(assumptionKind("std::vector::at"), AssumptionKind::trusted);
-  EXPECT_EQ(assumptionKind(withGroup("type std::basic_string", "std::string")), AssumptionKind::trusted);
+  EXPECT_EQ(assumptionKind(Assumption("type std::basic_string", "std::string").text), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("operator new"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("std::chrono::day::operator unsigned int"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("dispatch Sink::put"), AssumptionKind::trusted);

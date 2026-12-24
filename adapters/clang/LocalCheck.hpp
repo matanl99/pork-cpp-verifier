@@ -30,7 +30,7 @@ enum class SelfUse { unknown, writesOnly, readsOnly };
 
 Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::map<std::string, Callee>& callees,
-                     std::set<std::string>& assumedTypes,
+                     Assumptions& assumedTypes,
                      std::vector<DispatchCall>* dispatchCalls = nullptr,
                      const LoanSummaries* summaries = nullptr,
                      bool* writesHidden = nullptr,
