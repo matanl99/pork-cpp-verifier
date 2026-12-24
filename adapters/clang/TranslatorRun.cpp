@@ -237,7 +237,7 @@ std::expected<CFunction, std::string> Translator::run() {
     const ParmVarDecl* p = fd_.getParamDecl(i);
     std::string name = varName(*p, i);
     QualType t = p->getType();
-    if (!t->isReferenceType() && destroys(t))
+    if (!t->isReferenceType() && destroys(t) && !calleeDestroys(t))
       return fail("parameter '" + name + "' of type " + t.getAsString() +
                   " by value, whose destruction runs a user-provided destructor (not translated yet)");
     // SLV-173: a function pointer parameter (STN-223) is the index of its
@@ -653,6 +653,14 @@ std::expected<CFunction, std::string> Translator::run() {
     rest += inits;
   }
   scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
+  // SLV-74: the function destroys its parameters by value (calleeDestroys),
+  // after its locals.
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i)
+    if (const ParmVarDecl* p = fd_.getParamDecl(i); calleeDestroys(p->getType())) {
+      std::string n = varName(*p, i);
+      if (auto ov = overrides_.find(p); ov != overrides_.end()) return fail("parameter '" + n + "' by value with a user-provided destructor, rebound");
+      scopes_.back().push_back(destructorCall(*directDestructor(p->getType()), pointers_.contains(p) ? n : "&" + n));
+    }
   for (; it != stmts.end(); ++it) {
     directChild_ = withoutHints(*it);
     TRY(s, stmt(*it));

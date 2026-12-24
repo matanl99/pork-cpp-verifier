@@ -2,7 +2,8 @@
 // i ett block förstörs: vid blockets slut, vid return (efter värdet, före
 // eftervillkoret) och vid break/continue, i omvänd deklarationsordning. Allt
 // annat som kör den (temporärer, värdeparametrar, std-typer över klassen,
-// klasser som förstör den som fält eller bas) översätts inte än.
+// klasser som förstör den som bas) översätts inte än; en lokal vars fält
+// kör den förstörs fält för fält.
 // pork-args: --silver
 #include <optional>
 #include <pork/annotations.hpp>
@@ -160,9 +161,18 @@ struct Holds {
   Div g;
 };
 
+// A field's destructor runs when the local holding it is destroyed.
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: local 'h' whose destruction runs a user-provided destructor of a member or base
+// expect: stone: not silver: division by zero
 int member(int x) {
+  Holds h{{x}};
+  return h.g.d;
+}
+
+// rules: SLV-74
+// expect: silver
+int member_ok(int x) {
+  PORK_PRE(x != 0);
   Holds h{{x}};
   return h.g.d;
 }
@@ -188,5 +198,6 @@ PORK_RUN_CASES(
     {"by_value", [] { return by_value(Div{0}) == 0 ? 0 : 1; }},
     {"returned", [] { return returned(1).d == 1 ? 0 : 1; }},
     {"member", [] { return member(0) == 0 ? 0 : 1; }},
+    {"member_ok", [] { return member_ok(2) == 2 ? 0 : 1; }},
     {"optional_reset", [] { std::optional<Div> o{Div{0}}; optional_reset(o); return 0; }})
 #endif

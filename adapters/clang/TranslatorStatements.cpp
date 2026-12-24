@@ -616,11 +616,14 @@ Text Translator::stmt(const Stmt* s) {
         std::string n = varName(*vd);
         const CXXDestructorDecl* dd = directDestructor(vd->getType());
         const auto* uspec = uniqueSpec(vd->getType());
-        if (dd == nullptr && uspec == nullptr)
+        std::optional<std::string> members;
+        if (dd == nullptr && uspec == nullptr && !(members = memberDestruction(vd->getType(), n)))
           return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
         if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
           return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
-        if (dd != nullptr) {
+        if (members) {
+          scopes_.back().push_back(*members);
+        } else if (dd != nullptr) {
           scopes_.back().push_back(destructorCall(*dd, "&" + n));
         } else {  // SLV-77: en unique_ptr förstör det den äger
           TRY(destroy, ownedDestruction(uspec->getTemplateArgs()[0].getAsType(), n));

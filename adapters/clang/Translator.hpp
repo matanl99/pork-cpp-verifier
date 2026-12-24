@@ -332,6 +332,9 @@ class Translator {
   bool userMove(QualType t, int depth = 0);
   bool userAssign(QualType t, int depth = 0);
   const CXXDestructorDecl* directDestructor(QualType t);
+  bool calleeDestroys(QualType t);
+  std::optional<std::string> memberDestruction(QualType t, const std::string& self, int depth = 0);
+  bool calleeDestroysArgument(const Expr* call, unsigned i);
   const Expr* elidedTemporary(const Expr* init, QualType target);
   void throwOnlyCallees(const Stmt* body);
   std::optional<std::string> unsupportedDestruction(const Stmt* s);

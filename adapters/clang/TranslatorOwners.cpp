@@ -100,6 +100,63 @@ const CXXDestructorDecl* Translator::directDestructor(QualType t) {
   return d;
 }
 
+// SLV-74: a parameter by value of a class whose fields are all owning
+// fields (STN-108) and whose destructor is direct is destroyed by the
+// called function at its end. When a parameter's lifetime ends is
+// implementation-defined ([expr.call]/7: at the return or at the end of the
+// caller's full-expression); the destructor touches only what the
+// parameter owns, which nothing else reaches, so the two are one program.
+bool Translator::calleeDestroys(QualType t) {
+  if (t->isReferenceType() || !destroys(t) || directDestructor(t) == nullptr) return false;
+  return owning_.ownerOnly(t);
+}
+
+// SLV-74: the destruction of an object of a class without a user-provided
+// destructor whose fields run user-provided ones: each such field, in
+// reverse order of declaration ([class.dtor]/13), by its direct destructor
+// or, for a field of such a class again, member by member. nullopt when
+// some part has no such translation (a base, an array, a std type).
+std::optional<std::string> Translator::memberDestruction(QualType t, const std::string& self, int depth) {
+  const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || rd->isUnion() ||
+      sm_.isInSystemHeader(rd->getLocation()))
+    return std::nullopt;
+  const CXXDestructorDecl* d = rd->getDestructor();
+  if (d != nullptr && (d->isUserProvided() || d->isVirtual())) return std::nullopt;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (destroys(b.getType())) return std::nullopt;
+  std::vector<const FieldDecl*> fields(rd->field_begin(), rd->field_end());
+  std::string out;
+  for (auto it = fields.rbegin(); it != fields.rend(); ++it) {
+    QualType ft = (*it)->getType();
+    if (ft->isReferenceType() || !destroys(ft)) continue;
+    if ((*it)->getName().empty()) return std::nullopt;
+    std::string path = self + "." + (*it)->getNameAsString();
+    if (const CXXDestructorDecl* fd = directDestructor(ft)) {
+      out += destructorCall(*fd, "&" + path);
+      continue;
+    }
+    std::optional<std::string> inner = memberDestruction(ft, path, depth + 1);
+    if (!inner) return std::nullopt;
+    out += *inner;
+  }
+  return out;
+}
+
+// The i-th argument of a call or construction initializes a parameter by
+// value that the callee, user code with a body, destroys (calleeDestroys).
+bool Translator::calleeDestroysArgument(const Expr* call, unsigned i) {
+  const FunctionDecl* fd = nullptr;
+  if (const auto* c = dyn_cast<CallExpr>(call); c != nullptr && !isa<CXXOperatorCallExpr>(c))
+    fd = c->getDirectCallee();
+  else if (const auto* k = dyn_cast<CXXConstructExpr>(call))
+    fd = k->getConstructor();
+  if (fd == nullptr || i >= fd->getNumParams() || !fd->hasBody() || sm_.isInSystemHeader(fd->getLocation()))
+    return false;
+  if (const auto* m = dyn_cast<CXXMethodDecl>(fd); m != nullptr && m->isVirtual()) return false;
+  return calleeDestroys(fd->getParamDecl(i)->getType());
+}
+
 // Temporärer och uttryckliga destruktoranrop som skulle köra en egen
 // destruktor: förhandsgenomgång av kroppen (översättningen skalar på många
 // ställen bort CXXBindTemporaryExpr, så kontrollen kan inte ligga i expr()).
@@ -178,6 +235,44 @@ std::optional<std::string> Translator::unsupportedDestruction(const Stmt* s) {
       a = b->getSubExpr();
     if (auto r = unsupportedDestruction(oc->getArg(0))) return r;
     return unsupportedDestruction(a);
+  }
+  // SLV-74: `H h{P(x)}`: a prvalue element of an aggregate initializes the
+  // element itself ([dcl.init.aggr]/4.2, guaranteed elision), which is
+  // destroyed with the aggregate.
+  if (const auto* il = dyn_cast<InitListExpr>(s)) {
+    for (const Expr* e : il->inits()) {
+      if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e);
+          f && (f->getCastKind() == CK_ConstructorConversion || f->getCastKind() == CK_NoOp))
+        e = f->getSubExpr();  // `P(x)`, `H{...}` (SLV-77)
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      if (auto r = unsupportedDestruction(e)) return r;
+    }
+    return std::nullopt;
+  }
+  // SLV-74: an argument for a parameter by value that the callee destroys.
+  if (isa<CallExpr, CXXConstructExpr>(s) && !isa<CXXOperatorCallExpr>(s)) {
+    const auto* call = cast<Expr>(s);
+    auto args = isa<CallExpr>(s) ? cast<CallExpr>(s)->arguments() : cast<CXXConstructExpr>(s)->arguments();
+    unsigned i = 0;
+    for (const Expr* a : args) {
+      const Expr* x = a;
+      // `f(T(v))`: the functional cast around the construction (SLV-77).
+      if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(x);
+          f && (f->getCastKind() == CK_ConstructorConversion || f->getCastKind() == CK_NoOp))
+        x = f->getSubExpr();
+      const auto* b = dyn_cast<CXXBindTemporaryExpr>(x);
+      if (b != nullptr && calleeDestroysArgument(call, i)) {
+        if (auto r = unsupportedDestruction(b->getSubExpr())) return r;
+      } else if (auto r = unsupportedDestruction(a)) {
+        return r;
+      }
+      ++i;
+    }
+    if (const auto* c = dyn_cast<CallExpr>(s))
+      if (auto r = unsupportedDestruction(c->getCallee())) return r;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(s); mc != nullptr && isa_and_nonnull<CXXDestructorDecl>(mc->getMethodDecl()))
+      return std::string("explicit destructor call");
+    return std::nullopt;
   }
   if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(s); b != nullptr && destroys(b->getType()))
     return "temporary of type " + b->getType().getAsString() +

@@ -1093,10 +1093,22 @@ of such a class declared directly in a block shall be destroyed by a call of
 it at the end of the block, at a return (after the returned value is
 computed and before the postcondition is checked) and at a break or
 continue that leaves the block, in reverse declaration order; a lambda body
-does not destroy the enclosing function's locals. Everything else that runs
-a user-provided destructor shall not be translated yet: temporaries,
-parameters passed by value, returning such a local (elision makes the
-destruction depend on the compiler), locals whose members or bases run one,
+does not destroy the enclosing function's locals. A local of a class
+without a user-provided destructor or bases that run one, whose fields run
+one, is destroyed field by field in reverse declaration order, each field
+by its destructor or, for such a class again, field by field; a prvalue
+element of its aggregate initialization (`H h{P(x)};`) is the field itself
+([dcl.init.aggr], guaranteed elision), not a temporary. A parameter by
+value of a class whose fields are all owning fields (STN-108) with such a
+destructor is destroyed by the called function after its locals; the
+argument for it, in a direct call of a non-virtual function or a
+construction with a body in the program, is not a temporary of the caller.
+When a parameter's lifetime ends is implementation-defined
+([expr.call]/7); its destructor reaches only what it owns, so the choice
+does not change the program. Everything else that runs a user-provided
+destructor shall not be translated yet: temporaries, other parameters
+passed by value, returning such a local or parameter (elision makes the
+destruction depend on the compiler), locals whose bases run one,
 declarations outside a block, range-for variables, explicit destructor
 calls, non-const std operations on objects (or arguments not bound to a
 const reference) whose type runs one, and memberwise assignment of a class
