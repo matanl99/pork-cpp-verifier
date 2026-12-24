@@ -96,11 +96,11 @@ int sum_walk(const int* b, const int* e) {
 
 std::string moods[] = {"calm", "busy"};
 
-// An element of an array with static storage is not a pointer's: no entry
-// rather than the wrong one.
-// help: none
+// An element of an array with static storage is not a pointer's: the
+// entry is the one for the global.
+// help: HLP-GLOBAL-1
 // rules: STN-22
-// expect: not-stone: unsupported expression: ArraySubscriptExpr
+// expect: not-stone: uses variable 'moods' with static storage
 std::string mood(int i) { return moods[i]; }
 
 int counter = 0;

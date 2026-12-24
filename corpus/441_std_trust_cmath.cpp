@@ -27,9 +27,10 @@ double integer_argument(int x) { return std::sqrt(x) + std::pow(x, 3); }
 // expect: stone: assuming std::isinf, std::isnan, std::signbit
 bool classify(double x) { return std::isnan(x) || std::isinf(x) || std::signbit(x); }
 
-// frexp writes through a pointer: not trusted.
-// rules: STN-4
-// expect: not-stone: calls 'frexp' with no definition
+// frexp writes through a pointer: not trusted, and the write stands next
+// to a read of what it may change.
+// rules: STN-4, STN-21
+// expect: not-stone: side effect inside expression: call to 'frexp' modifies its arguments
 double mantissa(double x) {
   int e = 0;
   return std::frexp(x, &e) + e;

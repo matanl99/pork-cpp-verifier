@@ -32,10 +32,19 @@ int middle(int a, int b) { return std::midpoint(a, b); }
 int parse(const std::string& s) { return std::stoi(s) + static_cast<int>(std::stod(s)); }
 
 // stoi writes the position through the pointer to a local (STN-17: n is
-// assigned before).
+// assigned before). The call is a statement of its own: next to a read of
+// n the order of the two is not fixed.
 // rules: STN-4, STN-17
 // expect: stone: assuming std::stoi
 int parse_with_position(const std::string& s) {
+  std::size_t n = 0;
+  const int value = std::stoi(s, &n);
+  return value + static_cast<int>(n);
+}
+
+// rules: STN-21
+// expect: not-stone: side effect inside expression: call to 'std::stoi' modifies its arguments
+int parse_and_read_position(const std::string& s) {
   std::size_t n = 0;
   return std::stoi(s, &n) + static_cast<int>(n);
 }

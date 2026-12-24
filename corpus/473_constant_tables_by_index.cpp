@@ -20,7 +20,7 @@ std::string moods[] = {"calm", "busy"};
 
 // A table that may change is still a global with static storage.
 // rules: STN-22
-// expect: not-stone: unsupported expression: ArraySubscriptExpr
+// expect: not-stone: uses variable 'moods' with static storage
 std::string mood(int i) { return moods[i]; }
 
 // rules: STN-4
@@ -31,7 +31,7 @@ const std::string labels[] = {make_label(1), make_label(2)};
 // A table built by a function of the program's own: its order of
 // initialization is not the library's.
 // rules: STN-22
-// expect: not-stone: unsupported expression: ArraySubscriptExpr
+// expect: not-stone: uses variable 'labels' with static storage
 std::string label(int i) { return labels[i]; }
 
 int tick = 0;

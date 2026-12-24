@@ -215,8 +215,8 @@ struct Sorter {
 // En algoritm utan rad i std.txt: rollerna är okända.
 // rules: STN-77
 // expect: not-stone: have no roles in summaries/std.txt
-bool unknown_roles(const std::vector<int>& v, const std::vector<int>& w) {
-  return std::includes(v.begin(), v.end(), w.begin(), w.end());
+void unknown_roles(const std::vector<int>& v, std::vector<int>& w) {
+  std::partial_sort_copy(v.begin(), v.end(), w.begin(), w.end());
 }
 
 // rotate(first, middle, last): tre iteratorer i samma intervall.
