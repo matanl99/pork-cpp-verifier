@@ -1,3 +1,4 @@
 malloc
 free
 calloc
+realloc

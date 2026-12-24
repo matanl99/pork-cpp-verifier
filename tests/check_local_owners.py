@@ -148,3 +148,9 @@ check("calloc.cpp", {"both": "stone", "dynamic_count": "stone", "zero_size": "st
                      "zero_read": reject + "unsupported C storage", "wrong_type": reject + "requires int",
                      "wrong_size": reject + "requires int", "interior_free": reject + "free requires",
                      "conditional": reject + "conditional free"}, *storage_flags)
+check("realloc.cpp", {"grow": "stone", "overwrite": reject + "realloc must use a temporary",
+                      "stale": reject + "retired allocation", "zero": reject + "realloc requires a positive",
+                      "lost_failure": reject + "realloc failure", "uninitialized_tail": reject + "read before"},
+      *storage_flags)
+check("realloc.cpp", {"wrong_failure": reject + "realloc failure retains",
+                      "shrink_and_grow": reject + "read before", "shrink_initialized": "stone"}, *storage_flags)

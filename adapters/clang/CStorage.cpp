@@ -3,6 +3,8 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <algorithm>
+#include <optional>
 #include <set>
 
 using namespace clang;
@@ -60,7 +62,9 @@ struct Storage {
   Calls& calls;
   const VarDecl* owner;
   bool live = true;
-  bool initialized = false;
+  uint64_t prefix = 0;
+  std::set<uint64_t> written{};
+  std::set<const VarDecl*> retired{};
   std::set<const VarDecl*> loans{};
 
   // A dynamic count proves only the first element, under a positive
@@ -68,16 +72,60 @@ struct Storage {
   const ParmVarDecl* dynamicCount = nullptr;
   uint64_t count = 1;
 
-  bool deref(const Expr* e) const {
+  // A positive literal multiple of sizeof(int) cannot wrap size_t.
+  uint64_t length(const Expr* e) const {
+    if (intSize(e, ctx)) return 1;
+    const auto* b = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+    if (!b || b->getOpcode() != BO_Mul || !ctx.hasSameType(b->getType(), ctx.getSizeType())) return 0;
+    const Expr* factor = intSize(b->getRHS(), ctx) ? b->getLHS() :
+                         intSize(b->getLHS(), ctx) ? b->getRHS() : nullptr;
+    if (!factor) return 0;
+    const auto* n = dyn_cast<IntegerLiteral>(factor->IgnoreParenImpCasts());
+    if (!n || n->getValue().getActiveBits() > 63) return 0;
+    const auto bytes = ctx.getTypeSizeInChars(ctx.IntTy).getQuantity();
+    const auto max = llvm::APInt::getMaxValue(ctx.getTypeSize(ctx.getSizeType())).getLimitedValue();
+    const auto size = n->getValue().getZExtValue();
+    return size <= max / bytes ? size : 0;
+  }
+
+  std::string resize(const VarDecl* fresh, const CallExpr* call, const Stmt* guard) {
+    if (!live || !ctx.hasSameType(fresh->getType(), owner->getType()) ||
+        var(call->getArg(0)) != owner || dynamicCount || !count)
+      return "realloc requires a live base with known positive length";
+    const auto n = length(call->getArg(1));
+    if (!n) return "realloc requires a positive size without overflow";
+    const auto* failure = dyn_cast_or_null<CompoundStmt>(failed(guard, fresh));
+    if (!failure || failure->size() != 2 || !exits(failure->body_back()))
+      return "realloc failure must release the original owner and return";
+    const auto* cleanup = dyn_cast<CallExpr>(failure->body_front());
+    if (!library(cleanup, "free", 1) || var(cleanup->getArg(0)) != owner)
+      return "realloc failure retains the original owner";
+    calls.push_back(call->getDirectCallee());
+    calls.push_back(cleanup->getDirectCallee());
+    // Success ends the old identity even when both addresses compare equal.
+    retired.insert(owner);
+    retired.insert(loans.begin(), loans.end());
+    loans.clear();
+    owner = fresh;
+    count = n;
+    prefix = std::min(prefix, n);
+    std::erase_if(written, [n](uint64_t i) { return i >= n; });
+    return {};
+  }
+
+  std::optional<uint64_t> element(const Expr* e) const {
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts())) {
       const auto* i = dyn_cast<IntegerLiteral>(a->getIdx()->IgnoreParenImpCasts());
-      return i && i->getValue().getLimitedValue() < count && var(a->getBase()) == owner;
+      if (i && i->getValue().getLimitedValue() < count && var(a->getBase()) == owner)
+        return i->getValue().getLimitedValue();
+      return {};
     }
-    if (!count) return false;
+    if (!count) return {};
     const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
-    if (!u || u->getOpcode() != UO_Deref) return false;
+    if (!u || u->getOpcode() != UO_Deref) return {};
     const auto* v = var(u->getSubExpr());
-    return v == owner || loans.contains(v);
+    if (v == owner || loans.contains(v)) return 0;
+    return {};
   }
 
   std::string step(const Stmt* s) {
@@ -106,8 +154,10 @@ struct Storage {
     }
     if (isa<CXXDeleteExpr>(s)) return "delete cannot release C storage";
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
-        deref(b->getLHS()) && isa<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts())) {
-      initialized = true;
+        var(b->getLHS()) == owner) return "realloc must use a temporary owner";
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
+        element(b->getLHS()) && isa<IntegerLiteral>(b->getRHS()->IgnoreParenImpCasts())) {
+      written.insert(*element(b->getLHS()));
       return {};
     }
     if (const auto* v = localVar(s)) {
@@ -116,8 +166,12 @@ struct Storage {
         loans.insert(v);
         return {};
       }
-      if (ctx.hasSameType(v->getType(), ctx.IntTy) && deref(v->getInit()))
-        return initialized ? "" : "read before initialization";
+      if (const auto* u = dyn_cast<UnaryOperator>(v->getInit()->IgnoreParenImpCasts());
+          u && u->getOpcode() == UO_Deref && retired.contains(var(u->getSubExpr())))
+        return "retired allocation used after realloc";
+      if (ctx.hasSameType(v->getType(), ctx.IntTy))
+        if (auto i = element(v->getInit()))
+          return *i < prefix || written.contains(*i) ? "" : "read before initialization";
     }
     return "unsupported C storage operation";
   }
@@ -157,7 +211,7 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
   Storage state{ctx, calls, owner};
   if (zeroed) {
     const auto* n = call->getArg(0)->IgnoreParenImpCasts();
-    state.initialized = true;
+    state.prefix = UINT64_MAX;
     if (const auto* literal = dyn_cast<IntegerLiteral>(n);
         literal && literal->getValue().getActiveBits() <= ctx.getTypeSize(ctx.getSizeType())) {
       state.count = literal->getValue().getLimitedValue();
@@ -170,7 +224,17 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
     }
   }
   for (auto it = body->body_begin() + 2; it != body->body_end(); ++it) {
-    reason = state.step(*it);
+    const auto* candidate = localVar(*it);
+    if (const auto* resize = allocation(candidate); library(resize, "realloc", 2)) {
+      if (++it == body->body_end()) {
+        reason = "realloc failure requires cleanup";
+        return true;
+      }
+      state.prefix = std::min(state.prefix, state.count);
+      reason = state.resize(candidate, resize, *it);
+    } else {
+      reason = state.step(*it);
+    }
     if (!reason.empty()) return true;
   }
   if (state.live) reason = "live C allocation at exit";

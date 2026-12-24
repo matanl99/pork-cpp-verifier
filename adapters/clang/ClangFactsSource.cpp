@@ -1159,6 +1159,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (cStorage(*fd, direct, reason) || closedRegion(*fd, direct)) {
         if (!reason.empty()) {
           f.local = "local ownership: " + reason;
+          if (loans_.mode == LoanMode::report) f.rulesRejected = true;
           if (loans_.allReasons) f.reasons.push_back(*f.local);
         }
         for (const auto* target : direct) {

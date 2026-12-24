@@ -5656,3 +5656,10 @@ access. A non-null zero-size result must be freed without dereferencing.
 A literal index must be smaller than the literal count. For a size_t
 parameter only index zero inside a nonzero guard is admitted. No general
 product or object size proof is implied. Silver declines these bodies.
+
+Resizing C storage [test: local_owners]
+Use a fresh temporary and a positive, representable literal multiple of
+sizeof(int) on an allocation of known positive length. The null arm frees
+the old allocation and returns. Success invalidates all old aliases and
+transfers the preserved initialized prefix to a distinct identity, even
+if the address has not changed. Initialize new elements before reading.
