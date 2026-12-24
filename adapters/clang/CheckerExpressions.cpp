@@ -1272,21 +1272,34 @@ bool Checker::libraryInitializedConstant(const VarDecl& vd) const {
   const VarDecl* def = nullptr;
   const Expr* init = vd.getAnyInitializer(def);
   if (init == nullptr) return false;
+  const auto inLibrary = [&](const FunctionDecl* fd) {
+    return fd != nullptr && vd.getASTContext().getSourceManager().isInSystemHeader(fd->getLocation());
+  };
+  std::set<const VarDecl*> scanned;
   bool ok = true;
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || !ok) return;
     // A parameter, a local or *this in the initializer of a static local:
     // the value of the first call, kept for every later one (hidden state).
     if (isa<LambdaExpr, CXXNewExpr, CXXThrowExpr, StmtExpr, CXXThisExpr>(s)) ok = false;
-    const FunctionDecl* fd = nullptr;
-    if (const auto* c = dyn_cast<CallExpr>(s)) fd = c->getDirectCallee();
-    if (const auto* c = dyn_cast<CXXConstructExpr>(s)) fd = c->getConstructor();
-    if ((isa<CallExpr>(s) || isa<CXXConstructExpr>(s)) &&
-        (fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())))
-      ok = false;
-    if (const auto* dr = dyn_cast<DeclRefExpr>(s))
-      if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && !v->isConstexpr())
-        ok = false;  // another global (its order is not known), or a parameter or local
+    if (const auto* c = dyn_cast<CallExpr>(s)) ok &= inLibrary(c->getDirectCallee());
+    if (const auto* c = dyn_cast<CXXConstructExpr>(s)) ok &= inLibrary(c->getConstructor());
+    if (const auto* dr = dyn_cast<DeclRefExpr>(s)) {
+      // The library may call a function passed to it, as in std::invoke(make).
+      if (const auto* f = dyn_cast<FunctionDecl>(dr->getDecl())) ok &= inLibrary(f);
+      if (const auto* v = dyn_cast<VarDecl>(dr->getDecl())) {
+        if (!v->isConstexpr())
+          ok = false;  // another global (its order is not known), or a parameter or local
+        else if (!v->getType()->isArithmeticType() && !v->getType()->isEnumeralType() &&
+                 scanned.insert(v->getCanonicalDecl()).second) {
+          // A constexpr alias can hide the callback, even through other aliases.
+          if (const Expr* value = v->getAnyInitializer())
+            scan(value);
+          else
+            ok = false;
+        }
+      }
+    }
     for (const Stmt* k : s->children()) scan(k);
   };
   scan(init);

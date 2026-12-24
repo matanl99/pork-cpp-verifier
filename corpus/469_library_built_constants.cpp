@@ -7,6 +7,7 @@
 // static local is built on first use, once.
 // std-trust: builtin
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -45,6 +46,9 @@ int weekday_length(int day) {
 // expect: stone: assuming
 std::vector<int> make_table() { return {1, 2}; }
 const std::vector<int> built_by_program = make_table();
+const std::vector<int> invoked_by_library = std::invoke(make_table);
+constexpr auto maker = &make_table;
+const std::vector<int> invoked_by_pointer = std::invoke(maker);
 const std::vector<int> copied_global = small_primes;
 std::vector<int> changing = {1, 2};
 
@@ -52,6 +56,15 @@ std::vector<int> changing = {1, 2};
 // rules: STN-22
 // expect: not-stone: with static storage
 int built_size() { return static_cast<int>(built_by_program.size()); }
+
+// A library call can run a program function passed as an argument.
+// rules: STN-22
+// expect: not-stone: with static storage
+int invoked_size() { return static_cast<int>(invoked_by_library.size()); }
+
+// rules: STN-22
+// expect: not-stone: with static storage
+int pointer_size() { return static_cast<int>(invoked_by_pointer.size()); }
 
 // The initializer reads another global: their order is not known.
 // rules: STN-22

@@ -51,6 +51,12 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A hole in Stone.** A constant with static storage built by a library
+  call that was handed a function of the program, as in
+  `const std::vector<int> table = std::invoke(make_table);`, was accepted
+  as a constant, also through a constexpr pointer to the function. The
+  library may call what it is handed, so such a constant is now rejected
+  as one built by the program is (STN-22).
 
 ## 0.15.0
 
