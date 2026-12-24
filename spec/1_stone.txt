@@ -5522,3 +5522,10 @@ The owner grammar additionally admits an integer literal throw and a try
 containing a guarded literal throw with a single catch-all consisting of
 delete followed by rethrow. The same discharge requirement holds on every
 escaping edge. Failure before completion of new creates no obligation.
+
+Local value objects [test: local_owners]
+The owner may hold a non-polymorphic class without bases, with arithmetic
+fields only and a non-throwing destructor. Apply the usual constructor and
+destructor checks. Member loans have the lifetime of the whole object.
+Successful construction begins that lifetime. Failure of ordinary new
+during construction leaves storage cleanup to the allocation expression.

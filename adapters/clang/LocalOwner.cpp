@@ -55,6 +55,9 @@ struct Check {
 
   bool borrowedValue(const Expr* e) const {
     const auto* operand = e->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MemberExpr>(operand))
+      return m->isArrow() && pointer(m->getBase()) && isa<FieldDecl>(m->getMemberDecl()) &&
+             scalar(m->getType());
     if (const auto* u = dyn_cast<UnaryOperator>(operand))
       return u->getOpcode() == UO_Deref && pointer(u->getSubExpr());
     const auto* v = variable(operand);
@@ -144,11 +147,37 @@ struct Check {
     return "unsupported statement at line " + line(s);
   }
 
+  bool object(QualType t, const Expr* init) const {
+    const auto* record = t->getAsCXXRecordDecl();
+    if (!record || !record->hasDefinition() || record->isUnion() || record->getNumBases() ||
+        record->isPolymorphic() || t.isVolatileQualified()) return false;
+    for (const FieldDecl* field : record->fields())
+      if (!scalar(field->getType())) return false;
+    if (const auto* dtor = record->getDestructor()) {
+      const auto* proto = dtor->getType()->getAs<FunctionProtoType>();
+      if (!proto || !proto->isNothrow() || dtor->isDeleted()) return false;
+    }
+    if (const auto* ctor = dyn_cast_or_null<CXXConstructExpr>(init)) {
+      for (const auto* arg : ctor->arguments())
+        if (!value(arg)) return false;
+      return true;
+    }
+    if (const auto* list = dyn_cast_or_null<InitListExpr>(init)) {
+      for (const auto* arg : list->inits())
+        if (!value(arg)) return false;
+      return true;
+    }
+    return false;
+  }
+
   std::optional<std::string> body(const CompoundStmt* block, const CXXNewExpr* n) {
-    if (!owner->getType()->isPointerType() || !scalar(n->getAllocatedType()) ||
-        n->isArray() || n->getNumPlacementArgs() || !value(n->getInitializer()) ||
+    const QualType t = n->getAllocatedType();
+    if (!owner->getType()->isPointerType() ||
+        !fd.getASTContext().hasSameUnqualifiedType(owner->getType()->getPointeeType(), t) ||
+        n->isArray() || n->getNumPlacementArgs() ||
+        !(scalar(t) ? value(n->getInitializer()) : object(t, n->getInitializer())) ||
         !n->getOperatorNew() || !n->getOperatorNew()->isReplaceableGlobalAllocationFunction())
-      return "requires initialized scalar and ordinary global new";
+      return "requires initialized scalar or simple value object and ordinary global new";
     nodes.insert(n);
     bool fallsThrough = true;
     for (auto it = block->body_begin() + 1; it != block->body_end(); ++it)

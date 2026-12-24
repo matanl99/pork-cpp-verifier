@@ -74,3 +74,6 @@ check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live 
 check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"}, "--local-owners")
 check("unwind.cpp", {"released_throw": "stone", "handler_missing": reject,
                      "handler_both": reject + "live owner"}, "--local-owners")
+check("objects.cpp", {"object_read": "stone", "object_expired": reject + "released",
+                      "unsafe_destructor": reject, "constructor_failure": "stone"}, "--local-owners")
+check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"}, "--local-owners")
