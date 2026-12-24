@@ -4938,7 +4938,12 @@ return only `out`, itself or as the leftmost operand of a chain
 (`return out << x.value;`). A standard `<<` returns its left operand and
 holds nothing of what it writes, so the returned stream is no loan of a
 local value written into it (`return out << text;` with a local
-std::string).
+std::string). The rule on what is returned holds also for a function of
+any name (also a member function) that returns `std::ostream&` and has
+exactly one
+`std::ostream&` parameter: it may return only that parameter, as an
+inserter does. A call of it is allowed as a statement whose result is
+not used (`print(std::cout, p);`); its result is not kept or chained.
 
 A local variable of type std::ofstream or std::ostringstream (of char; not
 a parameter, a field, a reference, const or volatile) is an output stream

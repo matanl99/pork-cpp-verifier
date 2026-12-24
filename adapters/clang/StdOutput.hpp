@@ -133,6 +133,29 @@ inline bool userInserter(const clang::FunctionDecl& fd) {
   return isOutputStreamRef(fd.getParamDecl(0)->getType()) && isOutputStreamRef(fd.getReturnType());
 }
 
+// STN-170: a function (no operator: those follow userInserter) that
+// returns `std::ostream&` and has exactly one `std::ostream&` parameter,
+// the stream it may return; null otherwise.
+inline const clang::ParmVarDecl* returnedStreamParameter(const clang::FunctionDecl& fd) {
+  if (!isOutputStreamRef(fd.getReturnType()) || fd.isOverloadedOperator() ||
+      fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()))
+    return nullptr;
+  const clang::ParmVarDecl* found = nullptr;
+  for (const clang::ParmVarDecl* p : fd.parameters()) {
+    if (!isOutputStreamRef(p->getType())) continue;
+    if (found != nullptr) return nullptr;
+    found = p;
+  }
+  return found;
+}
+
+// A call of such a function (returnedStreamParameter).
+inline bool returnsStreamArgument(const clang::Expr* e) {
+  const auto* c = clang::dyn_cast<clang::CallExpr>(e->IgnoreParens());
+  const clang::FunctionDecl* fd = c != nullptr ? c->getDirectCallee() : nullptr;
+  return fd != nullptr && !clang::isa<clang::CXXOperatorCallExpr>(c) && returnedStreamParameter(*fd) != nullptr;
+}
+
 // STN-171 del 3: `std::iostream&`, en icke-const lvalue-referens till
 // std::basic_iostream<char>.
 inline bool isIOStreamRef(clang::QualType t) {

@@ -349,6 +349,9 @@ Reason Checker::expr(const Expr* e) {
   if (valarrayExpression(e->getType())) return std::nullopt;
   if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
       !(isVectorBoolEmplaceBack(e) && discardedCall(e)) &&
+      // STN-170: `print(std::cout, p);`, a call of a function that returns
+      // the stream it was given, as a statement.
+      !(discardedCall(e) && returnsStreamArgument(e)) &&
       !returnsLambdaArgument(e) && !returnsFunctionArgument(e) && !testedTryInsert(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
       !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
       !isOwnedArrayName(e) &&

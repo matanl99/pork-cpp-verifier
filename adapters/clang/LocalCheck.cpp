@@ -1930,6 +1930,8 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     thisReturn = true;  // STN-73: bara `return *this;`, se Checker
   } else if (userInserter(fd)) {
     streamReturn = fd.getParamDecl(0);  // STN-170, se Checker::streamReturnSource
+  } else if (const ParmVarDecl* os = returnedStreamParameter(fd)) {
+    streamReturn = os;  // STN-170: the same, whatever the function's name
   } else if (returnsMemberRef(fd)) {
     if (auto w = types.whyNotValue(pointee.getUnqualifiedType()))  // STN-76
       if (stop("return type " + types.typeName(ret) + *w)) return first;
