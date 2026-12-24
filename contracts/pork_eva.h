@@ -31,6 +31,12 @@ void pork_eva_check(int c);
  * en spec ger Eva en egen och varnar; EvaProver räknar det som en saknad kropp. */
 /*@ assigns \result \from \nothing; */ float nondet_float(void);
 /*@ assigns \result \from \nothing; */ double nondet_double(void);
+/* PORK_NONDET_FINITE_F/D (pork_contracts.h): a finite value, which the
+ * contract assumes right after; Eva would otherwise stop at a non-finite one. */
+/*@ ensures \is_finite(\result); assigns \result \from \nothing; */ float pork_nondet_finite_float(void);
+/*@ ensures \is_finite(\result); assigns \result \from \nothing; */ double pork_nondet_finite_double(void);
+#define PORK_NONDET_FINITE_F() pork_nondet_finite_float()
+#define PORK_NONDET_FINITE_D() pork_nondet_finite_double()
 /*@ assigns \result \from \nothing; */ int nondet_int(void);
 /*@ assigns \result \from \nothing; */ long nondet_long(void);
 /*@ assigns \result \from \nothing; */ unsigned long nondet_ulong(void);

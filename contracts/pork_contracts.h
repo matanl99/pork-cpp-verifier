@@ -16,6 +16,14 @@
 
 float nondet_float(void);
 double nondet_double(void);
+// A value the contract assumes finite right after taking it: to CBMC (and the
+// fuzzer) the same as nondet_float()/nondet_double(); Eva (pork_eva.h) is told
+// it is finite, so it does not stop at a non-finite value before the
+// assumption. Only where the next statement assumes PORK_FINITE_F/D of it.
+#ifndef PORK_NONDET_FINITE_F
+#define PORK_NONDET_FINITE_F() nondet_float()
+#define PORK_NONDET_FINITE_D() nondet_double()
+#endif
 int nondet_int(void);
 long nondet_long(void);
 unsigned long nondet_ulong(void);

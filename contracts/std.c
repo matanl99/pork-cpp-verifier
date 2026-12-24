@@ -34,7 +34,7 @@ float std__hypot__float__float(float x, float y) {
   double ax = x < 0.0f ? -(double)x : (double)x;
   double ay = y < 0.0f ? -(double)y : (double)y;
   __CPROVER_assert(ax + ay <= 0x1.fffffep127, "precondition of 'std::hypot': |x| + |y| does not overflow");
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume((double)r >= ax && (double)r >= ay && (double)r <= ax + ay);
   __CPROVER_assume(ax == 0.0 && ay == 0.0 ? r == 0.0f : r > 0.0f);
@@ -49,7 +49,7 @@ double std__hypot__double__double(double x, double y) {
   long double ax = x < 0.0 ? -(long double)x : (long double)x;
   long double ay = y < 0.0 ? -(long double)y : (long double)y;
   __CPROVER_assert(ax + ay <= 0x1.fffffffffffffp1023L, "precondition of 'std::hypot': |x| + |y| does not overflow");
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume((long double)r >= ax && (long double)r >= ay && (long double)r <= ax + ay);
   __CPROVER_assume(ax == 0.0L && ay == 0.0L ? r == 0.0 : r > 0.0);
@@ -86,7 +86,7 @@ float std__cyl_bessel_jf__float__float(float nu, float x) {
 float std__sqrt__float(float x) {
   __CPROVER_assert(x >= 0.0f, "precondition of 'std::sqrt': x >= 0");
   if (!PORK_FINITE_F(x)) return x;  // Annex F: sqrt(+inf) = +inf
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   __CPROVER_assume(PORK_FINITE_F(r) && r >= 0.0f);
   __CPROVER_assume(x == 0.0f ? r == 0.0f : r > 0.0f);
   __CPROVER_assume(x >= 1.0f ? r <= x : (r >= x && r <= 1.0f));
@@ -96,7 +96,7 @@ float std__sqrt__float(float x) {
 double std__sqrt__double(double x) {
   __CPROVER_assert(x >= 0.0, "precondition of 'std::sqrt': x >= 0");
   if (!PORK_FINITE_D(x)) return x;  // Annex F: sqrt(+inf) = +inf
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   __CPROVER_assume(PORK_FINITE_D(r) && r >= 0.0);
   __CPROVER_assume(x == 0.0 ? r == 0.0 : r > 0.0);
   __CPROVER_assume(x >= 1.0 ? r <= x : (r >= x && r <= 1.0));
@@ -109,14 +109,14 @@ double std__sqrt__double(double x) {
 
 float std__ceil__float(float x) {
   if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   __CPROVER_assume(PORK_FINITE_F(r) && r >= x && (r == x || r - 1.0f < x));
   return r;
 }
 
 double std__ceil__double(double x) {
   if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   __CPROVER_assume(PORK_FINITE_D(r) && r >= x && (r == x || r - 1.0 < x));
   return r;
 }
@@ -128,14 +128,14 @@ double std__ceil__double(double x) {
 
 float std__floor__float(float x) {
   if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   __CPROVER_assume(PORK_FINITE_F(r) && r <= x && (r == x || r + 1.0f > x));
   return r;
 }
 
 double std__floor__double(double x) {
   if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   __CPROVER_assume(PORK_FINITE_D(r) && r <= x && (r == x || r + 1.0 > x));
   return r;
 }
@@ -143,7 +143,7 @@ double std__floor__double(double x) {
 // Mot noll: floor för x >= 0, ceil för x < 0.
 float std__trunc__float(float x) {
   if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume(x >= 0.0f ? r >= 0.0f && r <= x && (r == x || r + 1.0f > x)
                              : r <= 0.0f && r >= x && (r == x || r - 1.0f < x));
@@ -152,7 +152,7 @@ float std__trunc__float(float x) {
 
 double std__trunc__double(double x) {
   if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume(x >= 0.0 ? r >= 0.0 && r <= x && (r == x || r + 1.0 > x)
                             : r <= 0.0 && r >= x && (r == x || r - 1.0 < x));
@@ -162,7 +162,7 @@ double std__trunc__double(double x) {
 // Närmaste heltal, halvvägs bort från noll: |r - x| <= 0.5, samma tecken.
 float std__round__float(float x) {
   if (!PORK_FINITE_F(x)) return x;  // Annex F: NaN och ±inf ger x
-  float r = nondet_float();
+  float r = PORK_NONDET_FINITE_F();
   // Tecknet först: med samma tecken kan r - x inte svämma över.
   __CPROVER_assume(PORK_FINITE_F(r));
   __CPROVER_assume(x >= 0.0f ? r >= 0.0f : r <= 0.0f);
@@ -172,7 +172,7 @@ float std__round__float(float x) {
 
 double std__round__double(double x) {
   if (!PORK_FINITE_D(x)) return x;  // Annex F: NaN och ±inf ger x
-  double r = nondet_double();
+  double r = PORK_NONDET_FINITE_D();
   // Tecknet först: med samma tecken kan r - x inte svämma över.
   __CPROVER_assume(PORK_FINITE_D(r));
   __CPROVER_assume(x >= 0.0 ? r >= 0.0 : r <= 0.0);
