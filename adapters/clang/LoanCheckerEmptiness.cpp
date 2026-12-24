@@ -10,14 +10,14 @@ using namespace clang;
 
 namespace pork::loancheck {
 
-// --- Satser och element ----------------------------------------------------
+// --- Statements and elements -----------------------------------------------
 void LoanChecker::assignOrigin(const VarDecl* vd, const Expr* init, const Stmt* at, State& s) {
   QualType t = vd->getType();
   std::vector<PlaceRef> refs;
   if (t->isReferenceType()) {
     refs = places(init, s);
     rebinding(vd, s);
-    // Ett okänt element (m[*]): bindningen bestämmer ett objekt.
+    // An unknown element (m[*]): the binding decides an object.
     for (PlaceRef& r : refs) {
       bool unknown = r.place.extra > 0;
       for (const FieldDecl* f : r.place.path) unknown = unknown || f == nullptr;
@@ -27,10 +27,10 @@ void LoanChecker::assignOrigin(const VarDecl* vd, const Expr* init, const Stmt* 
       r.place.viaExtra = r.place.extra;
       r.loan = -1;
     }
-    // En temporär som referensen förlänger livstiden för lever lika länge
-    // som referensen, och lånen den bär med den: `const std::span<const T>& r
-    // = std::span<const T>(make_vector());` lånar vektorn, som dör vid slutet
-    // av det fullständiga uttrycket.
+    // A temporary whose lifetime a reference extends lives as long
+    // as the reference, and so do the loans it carries: `const std::span<const T>& r
+    // = std::span<const T>(make_vector());` borrows the vector, which dies at the end
+    // of the full expression.
     if (const MaterializeTemporaryExpr* m = extendedBy(*vd);
         m != nullptr && types_.loanBearing(m->getType())) {
       std::vector<PlaceRef> held = values(m->getSubExpr(), s);
@@ -56,8 +56,8 @@ void LoanChecker::assignOrigin(const VarDecl* vd, const Expr* init, const Stmt* 
                           temporaryText(loans_[id].place));
 }
 
-// Referensen `vd` binds på nytt (nästa varv i en loop): lån som togs
-// genom den förra bindningen gäller inte längre samma objekt.
+// The reference `vd` is bound anew (next round in a loop): loans taken
+// through the previous binding no longer refer to the same object.
 void LoanChecker::rebinding(const VarDecl* vd, State& s) {
   for (auto& [v, ids] : s) {
     std::set<int> next;
@@ -75,8 +75,8 @@ void LoanChecker::rebinding(const VarDecl* vd, State& s) {
   }
 }
 
-// Ett lån av något som inte överlever funktionen: lokal variabel,
-// värdeparameter eller temporär.
+// A loan of something that does not outlive the function: a local variable,
+// a by-value parameter or a temporary.
 void LoanChecker::escape(const std::vector<PlaceRef>& refs, const Stmt* at, const char* how) {
   for (const PlaceRef& r : refs) {
     Root::Kind k = r.place.root.kind;
@@ -85,13 +85,13 @@ void LoanChecker::escape(const std::vector<PlaceRef>& refs, const Stmt* at, cons
   }
 }
 
-// --- Tomhet (STN-89) -------------------------------------------------------
+// --- Emptiness (STN-89) ----------------------------------------------------
 //
-// Platser av typen std::unique_ptr (och lokala pekare från get()) som kan
-// vara tomma. Parametrar och *this antas inte tomma vid ingången; det
-// funktionen förlitar sig på blir ett krav i sammanfattningen, som anroparen
-// kontrolleras mot. Lokala variabler och temporärer är inte tomma om inget
-// har gjort dem tomma (konstruktionen sätter tillståndet).
+// Places of type std::unique_ptr (and local pointers from get()) that may
+// be empty. Parameters and *this are assumed non-empty on entry; what the
+// function relies on becomes a requirement in the summary, which the caller
+// is checked against. Local variables and temporaries are non-empty unless something
+// has emptied them (the construction sets the state).
 namespace {
 // A function of the program's own that this call runs and that is defined
 // in another unit: its summary there decides (the core checks the
@@ -102,7 +102,7 @@ bool otherUnit(const LoanChecker::CalleeKnowledge& k, const FunctionDecl& fd) {
 }
 }  // namespace
 
-// Över enheter: får (och gör) körläget antagandet för argument `index`?
+// Over units: may (and does) the mode assume it for argument `index`?
 bool LoanChecker::keptAssumption(const Expr* call, const FunctionDecl* fd, const Operand& o, std::size_t index,
                     const std::vector<PlaceRef>& places) {
   if (kept_ == nullptr || fd == nullptr || o.object || !isa<CallExpr>(call) || places.empty()) return false;
@@ -172,8 +172,8 @@ bool LoanChecker::isValuelessOwner(QualType t) {
   return n == "std::indirect" || n == "std::polymorphic";
 }
 
-// Typen kan innehålla en unique_ptr som den äger (fält, baser, element i en
-// std-behållare, det en unique_ptr äger).
+// The type may contain a unique_ptr that it owns (fields, bases, elements in a
+// std container, what a unique_ptr owns).
 bool LoanChecker::containsUnique(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return containsUnique(a->getElementType());
@@ -181,7 +181,7 @@ bool LoanChecker::containsUnique(QualType t) {
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
   if (auto it = uniqueMemo_.find(rd); it != uniqueMemo_.end()) return it->second;
-  uniqueMemo_[rd] = false;  // rekursiva typer: antagandet
+  uniqueMemo_[rd] = false;  // recursive types: the assumption
   bool r = isUniquePtr(t);
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && inStd(*rd))
     for (QualType a : typeArguments(*spec)) r = r || (!a->isPointerType() && containsUnique(a));
@@ -193,9 +193,9 @@ bool LoanChecker::containsUnique(QualType t) {
   return uniqueMemo_[rd] = r;
 }
 
-// Elementtypen i en std-behållare (första typargumentet).
-// Typen byggs bara av inbyggda typer, enums, pekare och std-mallar av sådana
-// (ingen användarkod kan konstrueras ur ett argument), utom
+// The element type in a std container (the first type argument).
+// The type is built only from builtin types, enums, pointers and std templates of such
+// (no user code can be constructed from an argument), except
 // std::reference_wrapper.
 bool LoanChecker::stdOnly(QualType t) {
   if (t.isNull()) return false;
@@ -204,22 +204,22 @@ bool LoanChecker::stdOnly(QualType t) {
   if (t->isBuiltinType() || t->isEnumeralType() || t->isPointerType()) return true;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   if (spec == nullptr || !inStd(*spec)) return false;
-  // reference_wrapper<T> byggs av ett lvärde T& genom att spara adressen.
+  // reference_wrapper<T> is built from an lvalue T& by saving the address.
   if (spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::reference_wrapper") return false;
   for (QualType a : typeArguments(*spec))
     if (!stdOnly(a)) return false;
   return true;
 }
 
-// en tom std-klass (std::allocator) har inget tillstånd att låna; en
-// std-konstruktor tar den som kopia.
+// an empty std class (std::allocator) has no state to borrow; a
+// std constructor takes it as a copy.
 bool LoanChecker::emptyStdClass(QualType t) {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   return rd != nullptr && rd->hasDefinition() && rd->getDefinition()->isEmpty() && inStd(*rd);
 }
 
-// elementet som argument i bygger i en std::pair eller std::tuple med
-// lika många argument som element ([pairs.pair], [tuple.cnstr]); annars null.
+// The element that argument `i` builds in a std::pair or std::tuple with
+// as many arguments as elements ([pairs.pair], [tuple.cnstr]); otherwise null.
 QualType LoanChecker::elementFor(const CXXConstructExpr* c, unsigned i) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(c->getType()->getAsCXXRecordDecl());
   if (spec == nullptr) return {};
@@ -230,8 +230,8 @@ QualType LoanChecker::elementFor(const CXXConstructExpr* c, unsigned i) {
   return elements[i];
 }
 
-// Ett tal, en enum, nullptr (STN-148) eller en tom std-klass (std::allocator
-// som defaultargument) som argument till något som bygger `built`: en kopia.
+// A number, an enum, nullptr (STN-148) or an empty std class (std::allocator
+// as a default argument) as an argument to something that builds `built`: a copy.
 bool LoanChecker::scalarCopiedInto(QualType arg, QualType built) {
   QualType a = arg.getNonReferenceType();
   const CXXRecordDecl* rd = a->getAsCXXRecordDecl();
@@ -239,13 +239,13 @@ bool LoanChecker::scalarCopiedInto(QualType arg, QualType built) {
   return (a->isArithmeticType() || a->isEnumeralType() || a->isNullPtrType() || emptyStd) && stdOnly(built);
 }
 
-// Kopiering, flytt och destruktion av typen kör ingen användarkod: en
-// std-typ av sådana (stdOnly), eller trivialt kopierbar med trivial
-// destruktor.
-// Kör kopiering, flytt, tilldelning och destruktion av t bara kod som inte är
-// användarens? Skalärer och pekare; std-mallar med sådana typargument
-// (utom reference_wrapper); egna klasser utan egna specialmedlemmar vars
-// baser och fält uppfyller samma sak. En rekursiv typ räknas koinduktivt.
+// Copy, move and destruction of the type run no user code: a
+// std type of such (stdOnly), or trivially copyable with a trivial
+// destructor.
+// Do copy, move, assignment and destruction of t run only code that is not
+// the user's? Scalars and pointers; std templates with such type arguments
+// (except reference_wrapper); own classes without own special members whose
+// bases and fields satisfy the same. A recursive type is counted coinductively.
 bool LoanChecker::memberwiseRunsNoUserCode(QualType t, std::set<const CXXRecordDecl*, SrcLess>& seen) {
   if (t.isNull()) return false;
   t = t.getCanonicalType();
@@ -262,7 +262,7 @@ bool LoanChecker::memberwiseRunsNoUserCode(QualType t, std::set<const CXXRecordD
       if (!memberwiseRunsNoUserCode(a, seen)) return false;
     return true;
   }
-  if (inStd(*rd)) return false;  // annan std-klass: okänt
+  if (inStd(*rd)) return false;  // other std class: unknown
   for (const CXXMethodDecl* m : rd->methods())
     if (m->isUserProvided() && (isa<CXXDestructorDecl>(m) || m->isCopyAssignmentOperator() ||
                                 m->isMoveAssignmentOperator() ||
@@ -283,15 +283,15 @@ bool LoanChecker::elementsRunNoUserCode(QualType t) const {
   if (rd != nullptr && rd->hasDefinition() && c.isTriviallyCopyableType(fd_.getASTContext()) &&
       rd->getDefinition()->hasTrivialDestructor())
     return true;
-  // Också en klass vars kopiering, flytt och destruktion fält för fält bara
-  // kör std-kod (`struct Deep { std::vector<Deep> kids; std::string_view
-  // name; }`), samma villkor som för medlemsvis tilldelning (STN-105).
+  // Also a class whose copy, move and destruction field by field run only
+  // std code (`struct Deep { std::vector<Deep> kids; std::string_view
+  // name; }`), the same condition as for memberwise assignment (STN-105).
   std::set<const CXXRecordDecl*, SrcLess> seen;
   return memberwiseRunsNoUserCode(t, seen);
 }
 
-// Det en iterator eller pekare pekar på (pekarens mål, iteratorns
-// `reference` utan referens), eller null.
+// What an iterator or pointer points to (the pointer's target, the iterator's
+// `reference` without the reference), or null.
 QualType LoanChecker::iteratorReferent(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   if (t->isPointerType()) return t->getPointeeType();
@@ -305,7 +305,7 @@ QualType LoanChecker::iteratorReferent(QualType t) {
   return {};
 }
 
-// Som iteratorReferent, men bara ett lånebärande mål som kan skrivas.
+// Like iteratorReferent, but only a loan-carrying target that can be written.
 QualType LoanChecker::writableReferent(QualType t) {
   // STN-117, STN-134: an insert iterator has no reference to an
   // element. Assignment stores a value in the container it holds.
@@ -324,7 +324,7 @@ QualType LoanChecker::writableReferent(QualType t) {
   return r;
 }
 
-// `value_type` i en behållare (std::map: pair<const K, V>).
+// `value_type` in a container (std::map: pair<const K, V>).
 QualType LoanChecker::valueType(QualType t) {
   const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return {};
@@ -333,7 +333,7 @@ QualType LoanChecker::valueType(QualType t) {
   return {};
 }
 
-// Argumentet är ett element som kopieras eller flyttas in i behållaren.
+// The argument is an element that is copied or moved into the container.
 bool LoanChecker::copiesElement(QualType container, QualType arg) const {
   QualType v = valueType(container);
   if (v.isNull()) return false;
@@ -350,8 +350,8 @@ QualType LoanChecker::elementType(QualType t) {
   return spec->getTemplateArgs()[0].getAsType();
 }
 
-// Fältet i closure-objektet som fångar vd, när fd_ är en lambdas
-// anropsoperator och vd hör till en omslutande funktion.
+// The field in the closure object that captures vd, when fd_ is a lambda's
+// call operator and vd belongs to an enclosing function.
 const FieldDecl* LoanChecker::captureField(const VarDecl& vd) const {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
   if (md == nullptr || !md->getParent()->isLambda()) return nullptr;
@@ -392,8 +392,8 @@ bool LoanChecker::reachesUnique(QualType t) {
   }
   // A string view reaches characters, never an empty unique_ptr.
   if (singleTextView(rd)) return false;
-  // En egen klass med observerande pekarfält: lånen den håller är
-  // fältens mål (och det andra lånebärande fält håller), inget okänt element.
+  // An own class with observing pointer fields: the loans it holds are
+  // the fields' targets (and what the other loan-carrying fields hold), not an unknown element.
   if (!sm_.isInSystemHeader(rd->getLocation()) &&
       std::ranges::any_of(rd->fields(), [&](const FieldDecl* f) { return observingField(f) != nullptr; }) &&
       reachSeen_.insert(rd).second) {
@@ -414,7 +414,7 @@ bool LoanChecker::reachesUnique(QualType t) {
   return el.isNull() || containsUnique(el) || (el->isPointerType() && containsUnique(el->getPointeeType()));
 }
 
-// Uttrycket som skapar ett värde (konstruktion, lista, anrop), utan omslag.
+// The expression that creates a value (construction, list, call), without wrappers.
 const Expr* LoanChecker::creation(const Expr* e) {
   for (;;) {
     e = e->IgnoreParens();
@@ -432,14 +432,14 @@ const Expr* LoanChecker::creation(const Expr* e) {
   }
 }
 
-// Samma temporär oavsett vilket omslag lånemodellen såg.
+// The same temporary whichever wrapper the loan model saw.
 Place LoanChecker::norm(Place p) {
   if ((p.root.kind == Root::temporary || p.root.kind == Root::extended) && p.root.stmt != nullptr)
     if (const auto* e = dyn_cast<Expr>(p.root.stmt)) p.root = rootOf(creation(e), Root::temporary);
   return p;
 }
 
-// Platserna ett glvalue betecknar, eller temporären ett prvalue skapar.
+// The places a glvalue denotes, or the temporary a prvalue creates.
 std::vector<Place> LoanChecker::trackedPlaces(const Expr* e, const State& s) {
   std::vector<Place> out;
   if (!e->isGLValue()) return {tempPlace(e)};
@@ -447,7 +447,7 @@ std::vector<Place> LoanChecker::trackedPlaces(const Expr* e, const State& s) {
   return out;
 }
 
-// Ett bestämt objekt (inte ett av flera element m[*]).
+// A determinate object (not one of several elements m[*]).
 bool LoanChecker::strong(const Place& p) {
   if (p.via != nullptr) return true;
   if (p.extra != 0) return false;
@@ -458,10 +458,10 @@ bool LoanChecker::outsideRoot(const Place& p) {
   return p.root.kind == Root::referent && (outsideUnknown(p.root) || isa<FieldDecl>(p.root.decl));
 }
 
-// Platsen själv kan vara tom.
-// STN-99, STN-22: en const variabel med statisk lagring och konstant
-// initiering. En ägare i den (unique_ptr, vector, string) kan inte ha fått
-// lagring vid konstant initiering och kan inte ändras: den är tom, alltid.
+// The place itself may be empty.
+// STN-99, STN-22: a const variable with static storage and constant
+// initialization. An owner in it (unique_ptr, vector, string) cannot have been given
+// storage at constant initialization and cannot be changed: it is empty, always.
 bool LoanChecker::constantStatic(const Root& r) {
   const auto* vd = dyn_cast_or_null<VarDecl>(r.decl);
   return r.kind == Root::staticStorage && vd != nullptr && !vd->hasLocalStorage() &&
@@ -476,7 +476,7 @@ bool LoanChecker::maybeEmpty(const Place& p, const State& s) const {
   return (s.outsideEmpty && outsideRoot(p)) || (s.externalEmpty && external(p.root));
 }
 
-// Något i platsen (eller platsen) kan vara tomt.
+// Something in the place (or the place) may be empty.
 bool LoanChecker::anyEmpty(const Place& p, const State& s) const {
   if (s.full.contains(p)) return std::ranges::any_of(s.empty, [&](const Place& e) { return covers(p, e) && e != p; });
   if (constantStatic(p.root)) return true;
@@ -491,8 +491,8 @@ void LoanChecker::setEmpty(const Place& p, State& s) {
   s.emptied.insert(p);
 }
 
-// En kontroll säger att platsen är tom på grenen, men funktionen har
-// inte tömt den.
+// A check says the place is empty on the branch, but the function has
+// not emptied it.
 void LoanChecker::testedEmpty(const Place& p, State& s) {
   std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
   s.empty.insert(p);
@@ -510,7 +510,7 @@ void LoanChecker::clearUnder(const Place& p, State& s) {
   std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
 }
 
-// Platsen för tomhet: som slotOf, men en värdeparameter är också sin plats.
+// The place for emptiness: like slotOf, but a by-value parameter is also its own place.
 std::optional<int> LoanChecker::emptySlot(const Root& r) const {
   if (r.kind == Root::object)
     if (const auto* p = dyn_cast_or_null<ParmVarDecl>(r.decl))
@@ -525,8 +525,8 @@ Path LoanChecker::relPath(const Place& p) {
   return rel;
 }
 
-// Funktionen förlitar sig på att platsen (exakt, eller allt i den) inte är tom
-// vid ingången.
+// The function relies on the place (exactly, or everything in it) not being empty
+// on entry.
 void LoanChecker::recordRequire(const Place& p, bool all) {
   if (!checking_) return;
   std::optional<int> slot = emptySlot(p.root);
@@ -542,7 +542,7 @@ void LoanChecker::recordExit(const State& x, bool exceptional) {
   for (const Place& e : x.empty) {
     std::optional<int> slot = emptySlot(e.root);
     if (!slot || e.root.kind == Root::object) continue;
-    // Bara kontrollerad, inte tömd: platsen är som vid ingången.
+    // Only checked, not emptied: the place is as on entry.
     if (std::ranges::none_of(x.emptied, [&](const Place& d) { return overlap(d, e); })) continue;
     if (*slot >= 0) empty.insert({static_cast<unsigned>(*slot), relPath(e)});
     else if (*slot == -1) absoluteEmpty.insert(absolute(e));
@@ -560,7 +560,7 @@ void LoanChecker::recordExit(const State& x, bool exceptional) {
   record_.exitOutsideEmpty = x.outsideEmpty;
 }
 
-// Avreferering: platsen får inte vara tom.
+// Dereference: the place must not be empty.
 void LoanChecker::requireFull(const std::vector<Place>& ps, const Stmt* at, const State& s) {
   for (const Place& p : ps) {
     if (s.full.contains(p)) continue;
@@ -569,8 +569,8 @@ void LoanChecker::requireFull(const std::vector<Place>& ps, const Stmt* at, cons
   }
 }
 
-// Vägarna till unique_ptr i en typ, utan element i behållare ({} för en
-// unique_ptr själv).
+// The paths to unique_ptrs in a type, without elements in containers ({} for a
+// unique_ptr itself).
 std::vector<Path> LoanChecker::trackedFields(QualType t, unsigned depth) {
   t = t.getNonReferenceType().getCanonicalType();
   if (isUniquePtr(t)) return {{}};
@@ -578,7 +578,7 @@ std::vector<Path> LoanChecker::trackedFields(QualType t, unsigned depth) {
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (depth > 4 || rd == nullptr || !rd->hasDefinition() || inStd(*rd)) return out;
   for (const Subobject& o : subobjectsOf(*rd->getDefinition())) {
-    if (o.field != nullptr && types_.owning(o.field)) {  // STN-106: som en unique_ptr
+    if (o.field != nullptr && types_.owning(o.field)) {  // STN-106: like a unique_ptr
       out.push_back({o.field});
       continue;
     }
@@ -591,9 +591,9 @@ std::vector<Path> LoanChecker::trackedFields(QualType t, unsigned depth) {
   return out;
 }
 
-// delarna av ett objekt av typen `t` som någon av dess konstruktorer
-// (utom kopiering och flytt) kan lämna tomma, enligt deras sammanfattningar;
-// nullopt om någon saknar en sammanfattning eller når något utanför.
+// the parts of an object of type `t` that any of its constructors
+// (except copy and move) may leave empty, according to their summaries;
+// nullopt if any lacks a summary or reaches something outside.
 // With `via`, the std function that builds the object: only the
 // constructors its instantiated body can run (UserCodeScan, STN-67), when
 // every other constructor of the class is user-provided or the implicit
@@ -658,9 +658,9 @@ std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, 
   return std::vector<Path>(out.begin(), out.end());
 }
 
-// Delarna av ett objekt av typen `t` i `base` som kan vara tomma: varje
-// unique_ptr och ägande fält (STN-106), och hela fält som håller sådana på
-// annat sätt (behållare, std-typer). Hela objektet om typen inte går att dela.
+// The parts of an object of type `t` in `base` that may be empty: every
+// unique_ptr and owning field (STN-106), and whole fields that hold such in
+// some other way (containers, std types). The whole object if the type cannot be split.
 std::vector<Place> LoanChecker::emptyParts(const Place& base, QualType t, unsigned depth) {
   t = t.getNonReferenceType().getCanonicalType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
@@ -694,8 +694,8 @@ std::vector<LoanChecker::Subobject> LoanChecker::subobjectsOf(const CXXRecordDec
   return out;
 }
 
-// Tillståndet i `src` (av typen `t`) flyttas eller kopieras till `dst`. Ett
-// antaget värde (en parameter) blir ett krav: allt i det antas inte tomt.
+// The state in `src` (of type `t`) is moved or copied to `dst`. An
+// assumed value (a parameter) becomes a requirement: everything in it is assumed non-empty.
 void LoanChecker::copyStates(const Place& dst, const Place& src, QualType t, State& s) {
   auto rebase = [&](const Place& e) {
     Place r = dst;
@@ -721,8 +721,8 @@ void LoanChecker::copyStates(const Place& dst, const Place& src, QualType t, Sta
     if (covers(src, f))
       if (Place r = rebase(f); r.path.size() <= kMaxPath) fulls.push_back(r);
   if (s.outsideEmpty && outsideRoot(src)) empties.push_back(dst);
-  // LC13 (granskning 2026-12-04): efter ett portanrop kan det som når
-  // utanför vara tomt (`port_.poke(); auto q = std::move(u_); *q`).
+  // LC13 (review 2026-12-04): after a port call, what reaches
+  // outside may be empty (`port_.poke(); auto q = std::move(u_); *q`).
   if (s.externalEmpty && external(src.root)) empties.push_back(dst);
   for (const Path& q : trackedFields(t)) {
     Place sq = src;
@@ -747,7 +747,7 @@ void LoanChecker::copyStates(const Place& dst, const Place& src, QualType t, Sta
   if (assumed) recordRequire(src, true);
 }
 
-// Värdet av `e` (unique_ptr eller en typ som innehåller en) till `dst`.
+// The value of `e` (unique_ptr or a type that contains one) to `dst`.
 void LoanChecker::initFrom(const Place& dst, const Expr* e, State& s) {
   const Expr* c = creation(e);
   if (isa<ImplicitValueInitExpr, CXXScalarValueInitExpr>(c) || c->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
@@ -769,7 +769,7 @@ void LoanChecker::initFrom(const Place& dst, const Expr* e, State& s) {
   setEmpty(dst, s);
 }
 
-// Värdet kan vara tomt (eller innehålla något tomt).
+// The value may be empty (or contain something empty).
 bool LoanChecker::valueMaybeEmpty(const Expr* e, const State& s) {
   const Expr* c = creation(e);
   if (c->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return true;
@@ -781,11 +781,11 @@ bool LoanChecker::valueMaybeEmpty(const Expr* e, const State& s) {
   return false;
 }
 
-// En konstruktion av en typ som innehåller en unique_ptr (före anropets
-// effekter: källan till en flytt har kvar sitt tillstånd).
-// Ett anrop som lämnar ut en unique_ptrs pekare och tömmer den (en icke-const
-// metod med resultNullIfEmpty i std.txt: release): platsen där källans
-// tillstånd sparas.
+// A construction of a type that contains a unique_ptr (before the call's
+// effects: the source of a move keeps its state).
+// A call that hands out a unique_ptr's pointer and empties it (a non-const
+// method with resultNullIfEmpty in std.txt: release): the place where the source's
+// state is saved.
 std::optional<Place> LoanChecker::releaseKey(const Expr* e) {
   const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
   const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
@@ -795,7 +795,7 @@ std::optional<Place> LoanChecker::releaseKey(const Expr* e) {
   return Place{rootOf(mc, Root::temporary), {}};
 }
 
-// std::array<T, N> med N > 0.
+// std::array<T, N> with N > 0.
 bool LoanChecker::nonEmptyStdArray(const CXXRecordDecl& rd) {
   if (!fixedSize(rd)) return false;
   const auto* spec = cast<ClassTemplateSpecializationDecl>(&rd);
@@ -803,7 +803,7 @@ bool LoanChecker::nonEmptyStdArray(const CXXRecordDecl& rd) {
   return args.size() >= 2 && args[1].getKind() == TemplateArgument::Integral && args[1].getAsIntegral() > 0;
 }
 
-// std::array<T, N>: antalet element står i typen.
+// std::array<T, N>: the number of elements is in the type.
 bool LoanChecker::fixedSize(const CXXRecordDecl& rd) {
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
   return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && library::inStdNamespace(rd);
@@ -867,7 +867,7 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
     return;
   }
   if (isUniquePtr(c->getType())) {
-    // [unique.ptr.single.ctor]: standardkonstruktion och nullptr ger en tom.
+    // [unique.ptr.single.ctor]: default construction and nullptr give an empty one.
     if (c->getNumArgs() == 0 ||
         c->getArg(0)->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull))
       return setEmpty(t, s);
@@ -876,16 +876,16 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
       copyStates(t, *key, c->getType(), s);
       return clearUnder(*key, s);
     }
-    return setEmpty(t, s);  // från en rå pekare (STN-69)
+    return setEmpty(t, s);  // from a raw pointer (STN-69)
   }
   if (ctor->isCopyOrMoveConstructor() && c->getNumArgs() >= 1 && (!ctor->isUserProvided() || inStd(*ctor)))
     return initFrom(t, c->getArg(0), s);
   if (inStd(*ctor)) {
-    // vector(n): värdeinitierade element; standardkonstruktion av pair,
-    // tuple, variant värdeinitierar unique_ptr-delarna (tomma). En tom
-    // behållare har inga element att avreferera (STN-121), men bara om
-    // storleken inte är fast i typen: std::array<T, N> har alltid N
-    // element, som standardinitieras.
+    // vector(n): value-initialised elements; default construction of pair,
+    // tuple, variant value-initialises the unique_ptr parts (empty). An empty
+    // container has no elements to dereference (STN-121), but only if the
+    // size is not fixed in the type: std::array<T, N> always has N
+    // elements, which are default-initialised.
     const CXXRecordDecl* crd = c->getType()->getAsCXXRecordDecl();
     bool container = crd != nullptr && isGslOwner(crd) && !valueType(c->getType()).isNull() &&
                      !fixedSize(*crd);
@@ -893,7 +893,7 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
     return;
   }
   for (const Place& p : emptyParts(t, c->getType())) setEmpty(p, s);
-  // Implicit standardkonstruktor: fält med make_unique som standardinitierare.
+  // Implicit default constructor: fields with make_unique as default initializer.
   if (ctor->isDefaultConstructor() && !ctor->isUserProvided())
     for (const FieldDecl* f : ctor->getParent()->fields())
       if (isUniquePtr(f->getType()) && f->hasInClassInitializer())
@@ -906,7 +906,7 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
         }
 }
 
-// En aggregatinitiering: fält för fält.
+// An aggregate initialization: field by field.
 void LoanChecker::listEmptiness(const InitListExpr* il, State& s) {
   if (!containsUnique(il->getType())) return;
   Place t = tempPlace(il);
@@ -929,7 +929,7 @@ void LoanChecker::listEmptiness(const InitListExpr* il, State& s) {
   }
 }
 
-// Resultatet av ett anrop som ger en unique_ptr (eller en typ med en) som värde.
+// The result of a call that gives a unique_ptr (or a type with one) as a value.
 void LoanChecker::resultEmptiness(const CallExpr* c, const LoanRule& rule, const Summary* own, State& s) {
   QualType rt = c->getCallReturnType(fd_.getASTContext());
   if (rt->isReferenceType() || !containsUnique(rt)) return;
@@ -943,7 +943,7 @@ void LoanChecker::resultEmptiness(const CallExpr* c, const LoanRule& rule, const
   setEmpty(t, s);
 }
 
-// Platserna för plats `slot` + `path` i en egen anropad funktion, hos anroparen.
+// The places for place `slot` + `path` in an own callee, at the caller.
 std::vector<Place> LoanChecker::targetsFor(const Expr* call, const std::vector<Operand>& ops, unsigned slot, const Path& path,
                               const State& s) {
   std::vector<Place> out;
@@ -965,7 +965,7 @@ std::vector<Place> LoanChecker::targetsFor(const Expr* call, const std::vector<O
   return out;
 }
 
-// Kraven i en egen anropad funktions sammanfattning.
+// The requirements in an own callee's summary.
 void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own,
                      const State& s) {
   std::string name = calleeName(fd);
@@ -986,7 +986,7 @@ void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, cons
     if (all || !s.full.contains(m)) recordRequire(m, all);
   };
   for (const auto& [slot, path] : own.requiresFull) {
-    // STN-112: kravet gäller pekarvärdet, inte det pekaren pekar på.
+    // STN-112: the requirement applies to the pointer value, not to what the pointer points to.
     if (slot >= 1 && slot <= fd->getNumParams() && path.empty() &&
         fd->getParamDecl(slot - 1)->getType()->isPointerType()) {
       if (const Operand* o = operandFor(ops, slot)) requireNonNull(o->e, call, name, s);
@@ -1025,10 +1025,10 @@ void LoanChecker::ownExit(const Expr* call, const FunctionDecl* fd, const std::v
   if (own.exitOutsideEmpty) s.outsideEmpty = true;
 }
 
-// Kan std-kod som får ett värde av typen `t` nå användarkod med det? Bara
-// genom egna klasser i typen (deras kopiering, jämförelser, operator()).
-// Genom en unique_ptr når std-kod bara pekarvärdet och destruktorn, och en
-// destruktor antar ingenting om *this (STN-89).
+// Can std code that gets a value of type `t` reach user code with it? Only
+// through own classes in the type (their copy, comparisons, operator()).
+// Through a unique_ptr std code reaches only the pointer value and the destructor, and a
+// destructor assumes nothing about *this (STN-89).
 // STN-196, STN-197: a std::indirect or std::polymorphic is copied deeply,
 // through the copy of its object's class.
 bool LoanChecker::userCodeIn(QualType t, unsigned depth) {
@@ -1089,16 +1089,16 @@ bool LoanChecker::madeImplicitly(const CallExpr* call, QualType argument) {
   return (same || aggregate) && copiedImplicitly(made) && copiedImplicitly(a);
 }
 
-// Anrop utan egen sammanfattning: allt som kan nås ska vara icke-tomt (den
-// anropade antar det), och det anropet kan ändra kan vara tomt efteråt.
-// std-kod avrefererar aldrig själv en unique_ptr den får; den kan anropa
-// användarkod (en lambda, en jämförelse) med det en behållare innehåller.
+// A call without its own summary: everything that can be reached must be non-empty (the
+// callee assumes it), and what the call can change may be empty afterwards.
+// std code never dereferences a unique_ptr it gets itself; it may call
+// user code (a lambda, a comparison) with what a container holds.
 void LoanChecker::unknownRequirements(const Expr* call, const FunctionDecl* fd, const LoanRule& rule,
                          const std::vector<Operand>& ops, const State& s) {
   if (rule.effect == Effect::identity) return;
-  // STN-112: egen kod utan sammanfattning (en annan TU, betrodd egen kod,
-  // ett dispatchande anrop) antas avreferera varje pekarargument. std-kodens
-  // regler för pekare står i summaries/std.txt (reset(nullptr) är giltigt).
+  // STN-112: own code without a summary (another TU, trusted own code,
+  // a dispatching call) is assumed to dereference every pointer argument. The
+  // rules of std code for pointers are in summaries/std.txt (reset(nullptr) is valid).
   if (fd == nullptr || !library::usesLibraryLoanRules(*fd)) {
     std::string callee = calleeName(fd);
     const std::size_t first = !ops.empty() && ops.front().object ? 1 : 0;
@@ -1183,7 +1183,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     if (const auto* v = dyn_cast<VarDecl>(d->getDecl());
         v != nullptr && localFunctionPointer(*v) && (openFunctionPointer(*v) || pointerTargets(*v)))
       return Null::no;  // STN-234: every caller gives a function
-  // STN-39: `it + n` på en std-iterator som är en pekare: null som it.
+  // STN-39: `it + n` on a std iterator that is a pointer: null like it.
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
     const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
     const Expr* offset = pointer == b->getLHS() ? b->getRHS() : b->getLHS();
@@ -1201,8 +1201,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
     if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty) {
       if (backKnownFull(mc->getImplicitObjectArgument(), s)) return Null::no;
-      // Som requireFull: kanske tom = kanske null; varken känd full eller
-      // tom (en parameter) = antas inte tom vid ingången, ett krav.
+      // Like requireFull: maybe empty = maybe null; neither known full nor
+      // empty (a parameter) = assumed non-empty on entry, a requirement.
       Null out = Null::no;
       for (const Place& p : trackedPlaces(mc->getImplicitObjectArgument(), s)) {
         if (s.full.contains(p)) continue;
@@ -1214,8 +1214,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     }
   }
   if (const VarDecl* v = localPointer(e)) {
-    // Range-for över en array eller initializer_list: kompilatorns egna
-    // pekare in i den (__begin, __end), aldrig null.
+    // Range-for over an array or initializer_list: the compiler's own
+    // pointers into it (__begin, __end), never null.
     if (v->isImplicit() || v->getName().starts_with("__")) return Null::no;
     Place p{rootOf(v, Root::object), {}};
     if (s.full.contains(p)) return Null::no;
@@ -1234,8 +1234,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     }
     return out;
   }
-  // STN-172: ett observerande pekarfält: null tills ett test eller en
-  // tilldelning säger annat, också i en parameter och i *this (inget krav).
+  // STN-172: an observing pointer field: null until a test or an
+  // assignment says otherwise, also in a parameter and in *this (no requirement).
   if (const FieldDecl* of = observingMember(e); of != nullptr && e->isGLValue()) {
     if (neverNullField(*of)) return Null::no;
     std::vector<Place> at = trackedPlaces(e, s);
@@ -1244,14 +1244,14 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       if (!s.full.contains(p) || maybeEmpty(p, s)) return Null::maybe;
     return Null::no;
   }
-  // STN-120: ett pekarfält (i en std-typ: `pr.first`, ett tupelelement via
-  // ett fält) är kanske null, också i en parameter: inget krav vid ingången,
-  // eftersom anroparen inte kontrolleras mot ett sådant (förut gav
-  // `b_second(PP{&a, nullptr})` och `p.first = nullptr` efter ett test
-  // ett krav på anroparen). Ett test räknas inte: modellen följer inte
-  // fältets värde genom tilldelning av fältet eller hela objektet.
-  // Ett pekarfält i en egen typ avvisar typreglerna redan; där gäller
-  // det gamla (krav vid ingången), så att lånemodellens egna skäl syns.
+  // STN-120: a pointer field (in a std type: `pr.first`, a tuple element via
+  // a field) is maybe null, also in a parameter: no requirement on entry,
+  // since the caller is not checked against such (before, `b_second(PP{&a, nullptr})`
+  // and `p.first = nullptr` after a test gave a requirement on the caller).
+  // A test does not count: the model does not follow the field's value through
+  // assignment of the field or of the whole object.
+  // A pointer field in an own type is already rejected by the type rules; there the
+  // old rule applies (requirement on entry), so that the loan model's own reasons show.
   if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && e->isGLValue()) {
     std::vector<PlaceRef> at = places(e, s);
     if (at.empty()) return Null::maybe;
@@ -1270,15 +1270,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     }
     return out;
   }
-  // Ett anrop: egna funktioner som returnerar en pekare (STN-11) och fria
-  // std-funktioner kan ge null (std::get_if, strchr). std::addressof ger
-  // aldrig null; std::to_address och std::launder ger argumentet
-  // ([pointer.conversion], [ptr.launder]), null eller inte. En std-metod som
-  // ger en pekare (begin() på en initializer_list, data()) är en iterator: om
-  // den är giltig är en intervallfråga (Silver), som för std-iteratorer.
-  // STN-160: ett anrop som ger en referens till en lagrad pekare (`v[0]`,
-  // `*it` på en behållare av pekare): ett element, null som elementen
-  // (känt icke-null efter insättning av icke-null, annars kanske null).
+  // A call: own functions that return a pointer (STN-11) and free
+  // std functions can give null (std::get_if, strchr). std::addressof never
+  // gives null; std::to_address and std::launder give the argument
+  // ([pointer.conversion], [ptr.launder]), null or not. A std method that
+  // gives a pointer (begin() on an initializer_list, data()) is an iterator: whether
+  // it is valid is a range question (Silver), as for std iterators.
+  // STN-160: a call that gives a reference to a stored pointer (`v[0]`,
+  // `*it` on a container of pointers): an element, null like the elements
+  // (known non-null after insertion of non-null, otherwise maybe null).
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->isGLValue()) {
     std::vector<PlaceRef> at = places(e, s);
     if (at.empty()) return Null::maybe;
@@ -1294,24 +1294,24 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     if (callee == nullptr) return Null::maybe;
     bool stdCallee = library::usesLibraryLoanRules(*callee);
     if (!stdCallee) {
-      // STN-140: en egen funktion vars alla returer är kända icke-null
-      // (sammanfattningen; okänd, virtuell, utan definition, rekursion pågår:
-      // kanske null).
+      // STN-140: an own function whose returns are all known non-null
+      // (the summary; unknown, virtual, without definition, recursion in progress:
+      // maybe null).
       const Summary* own = ownSummary(callee, call);
       return own != nullptr && own->returnsNonNull ? Null::no : Null::maybe;
     }
-    // Också operatorer (unique_ptr::operator->: tomheten följs för sig,
-    // STN-89). En statisk medlemsfunktion är en fri funktion
-    // (char_traits::find ger null när tecknet saknas).
+    // Also operators (unique_ptr::operator->: the emptiness is followed separately,
+    // STN-89). A static member function is a free function
+    // (char_traits::find gives null when the character is missing).
     if (emptyArrayPosition(call)) return Null::maybe;
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
-      // data() är null för en tom vektor, vy eller span ([vector.data],
-      // [string.view.cons], [span.cons]); en sträng har alltid sin NUL
-      // ([string.accessors]). Raderna med resultNullIfEmpty följer
-      // tomheten och har redan svarat ovan; det här är reserven för ett
-      // data() som ingen rad täcker: kanske null.
-      // En std::array<T, N> med N > 0 har sina element i objektet: data() är
-      // deras adress ([array.overview], [array.members]), initierade eller inte.
+      // data() is null for an empty vector, view or span ([vector.data],
+      // [string.view.cons], [span.cons]); a string always has its NUL
+      // ([string.accessors]). The rows with resultNullIfEmpty follow the
+      // emptiness and have already answered above; this is the fallback for a
+      // data() that no row covers: maybe null.
+      // A std::array<T, N> with N > 0 has its elements in the object: data() is
+      // their address ([array.overview], [array.members]), initialised or not.
       if (m->getNameAsString() == "data" && m->getParent()->getName() != "basic_string" &&
           !nonEmptyStdArray(*m->getParent()))
         return Null::maybe;
@@ -1326,8 +1326,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     if ((name == "std::to_address" || name == "std::launder") && call->getNumArgs() == 1 &&
         call->getArg(0)->getType()->isPointerType())
       return pointerNull(call->getArg(0)->IgnoreParenImpCasts(), s, assumed);
-    // STN-141: exchange(p, v) ger p:s gamla värde, null som p före anropet
-    // (sparat vid anropet; inte sett än = kanske null).
+    // STN-141: exchange(p, v) gives p's old value, null like p before the call
+    // (saved at the call; not seen yet = maybe null).
     if (const LoanRule rule = libraryRuleImpl(ctx_.lib, callee);
         rule.exchanges && call->getNumArgs() == 2 && call->getArg(0)->getType()->isPointerType()) {
       auto it = exchangedOld_.find(call);
@@ -1335,10 +1335,10 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       if (assumed != nullptr) assumed->insert(assumed->end(), it->second.assumed.begin(), it->second.assumed.end());
       return it->second.null;
     }
-    // resultIn(i) (std::find, std::remove på pekare): en position i
-    // [first, last], null bara om first är det. Bara när (first, last) är
-    // ett intervall av två pekare: std::char_traits::find(p, n, c) (en
-    // statisk medlem, alltså fri) ger null när tecknet saknas.
+    // resultIn(i) (std::find, std::remove on pointers): a position in
+    // [first, last], null only if first is. Only when (first, last) is
+    // a range of two pointers: std::char_traits::find(p, n, c) (a
+    // static member, hence free) gives null when the character is missing.
     if (!isa<CXXMethodDecl>(callee))
       if (const LoanRule rule = libraryRuleImpl(ctx_.lib, callee); rule.resultIn)
         for (const auto& [i, j] : rule.intervals)
@@ -1368,8 +1368,8 @@ bool LoanChecker::ownedPolymorphic(const Expr* e) {
   return d != nullptr && d->isVirtual();
 }
 
-// Ett pekarargument till en funktion som avrefererar det (STN-112): kanske
-// null avvisas, en pekarparameter som antas inte vara null blir ett krav.
+// A pointer argument to a function that dereferences it (STN-112): maybe
+// null is rejected, a pointer parameter assumed not to be null becomes a requirement.
 std::string LoanChecker::pointerText(const Expr* arg) {
   const Expr* x = arg->IgnoreParenImpCasts();
   if (x->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) return "nullptr";
@@ -1385,10 +1385,10 @@ void LoanChecker::requireNonNull(const Expr* arg, const Expr* call, const std::s
   for (const Place& p : assumed) recordRequire(p, false);
 }
 
-// STN-172: ett observerande pekarfält `const T*` i en egen klass
-// (inte ägande, STN-106). Typreglerna har prövat resten. Det kan vara null
-// vid ingången och efter varje anrop som kan skriva det; bara ett test eller
-// en tilldelning av något som inte är null gör det känt icke-null.
+// STN-172: an observing pointer field `const T*` in an own class
+// (not owning, STN-106). The type rules have checked the rest. It may be null
+// on entry and after every call that can write it; only a test or
+// an assignment of something that is not null makes it known non-null.
 const FieldDecl* LoanChecker::observingField(const FieldDecl* f) {
   if (f == nullptr || !f->getType()->isPointerType()) return nullptr;
   const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
@@ -1402,8 +1402,8 @@ const FieldDecl* LoanChecker::observingMember(const Expr* e) {
   return m != nullptr ? observingField(dyn_cast<FieldDecl>(m->getMemberDecl())) : nullptr;
 }
 
-// `const T* const f` som varje konstruktor initierar med något som aldrig är
-// null (`&x`, `this`): aldrig null, som ett referensfält (STN-53).
+// `const T* const f` that every constructor initializes with something that is never
+// null (`&x`, `this`): never null, like a reference field (STN-53).
 bool LoanChecker::neverNullField(const FieldDecl& f) {
   if (!f.getType().isConstQualified()) return false;
   const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
@@ -1418,10 +1418,10 @@ bool LoanChecker::neverNullField(const FieldDecl& f) {
   bool any = false;
   for (const CXXConstructorDecl* c : rd->getDefinition()->ctors()) {
     if (c->isDeleted()) continue;
-    if (c->isCopyOrMoveConstructor() && !c->isUserProvided()) continue;  // kopierar fältet
+    if (c->isCopyOrMoveConstructor() && !c->isUserProvided()) continue;  // copies the field
     const CXXConstructorDecl* def = dyn_cast_or_null<CXXConstructorDecl>(c->getDefinition());
     if (def == nullptr) return false;
-    if (def->isDelegatingConstructor()) continue;  // den andra konstruktorn sätter fältet
+    if (def->isDelegatingConstructor()) continue;  // the other constructor sets the field
     bool set = false;
     for (const CXXCtorInitializer* i : def->inits())
       if (i->getMember() == &f && i->isWritten()) set = nonNull(i->getInit());
@@ -1433,8 +1433,8 @@ bool LoanChecker::neverNullField(const FieldDecl& f) {
   return any;
 }
 
-// Vägarna till de observerande pekarfälten i ett objekt av typen (fält och
-// baser; inte genom element eller referenser).
+// The paths to the observing pointer fields in an object of the type (fields and
+// bases; not through elements or references).
 void LoanChecker::observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
                     int depth) {
   const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
@@ -1457,7 +1457,7 @@ const VarDecl* LoanChecker::localPointer(const Expr* e) const {
   return v;
 }
 
-// Lokala pekarvariabler som ett lvalue kan beteckna: `p`, `(c ? p : q)`,
+// Local pointer variables that an lvalue can denote: `p`, `(c ? p : q)`,
 // `(x, p)`, `(p = q)`.
 std::vector<const VarDecl*> LoanChecker::assignedPointers(const Expr* e) const {
   e = e->IgnoreParens();
@@ -1493,8 +1493,8 @@ void LoanChecker::assignPointer(const VarDecl* v, const Expr* value, State& s) {
   if (null == Null::maybe) s.empty.insert(p), s.emptied.insert(p);
   if (null == Null::no) s.full.insert(p);
   if (endOfNonEmptyArray(value)) s.atEnd.insert(p);
-  // STN-112: en okontrollerad pekarparameter som kopieras: kravet gäller
-  // källan (försiktigt: också om kopian aldrig avrefereras).
+  // STN-112: an unchecked pointer parameter that is copied: the requirement applies to
+  // the source (cautiously: also if the copy is never dereferenced).
   if (null == Null::assumed) {
     for (const Place& a : assumed) recordRequire(a, false);
     s.full.insert(p);
@@ -1542,10 +1542,10 @@ void LoanChecker::stepPointer(const Expr* e, const Stmt* at, const State& s) {
     const VarDecl* v = localPointer(x);
     return fail(at, "steps " + (v != nullptr ? name(v) : std::string("a pointer")) + mayBeNull(x));
   }
-  for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
+  for (const Place& p : assumed) recordRequire(p, false);  // STN-112: requirement on entry
 }
 
-// *b, b->x: en lokal pekare som kan vara null; p.get()->x: p kan vara tom.
+// *b, b->x: a local pointer that may be null; p.get()->x: p may be empty.
 void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); viewData(mc)) {
@@ -1562,10 +1562,10 @@ void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
     requireFull(trackedPlaces(x, s), at, s);  // STN-106
     return;
   }
-  // STN-89/112: varje pekaruttryck, inte bara en variabel (`*(c ? nullptr : &x)`,
-  // `f()->v` med en egen funktion som kan ge null).
-  // Pekarfält och pekararitmetik avvisar typreglerna; aritmetiken
-  // följs till sin pekare.
+  // STN-89/112: every pointer expression, not just a variable (`*(c ? nullptr : &x)`,
+  // `f()->v` with an own function that may give null).
+  // Pointer fields and pointer arithmetic are rejected by the type rules; the arithmetic
+  // is followed to its pointer.
   while (const auto* b = dyn_cast<BinaryOperator>(x)) {
     if (!b->isAdditiveOp()) break;
     if (pointerNull(b, s) == Null::no) return;  // STN-191: an element of an owned array
@@ -1577,7 +1577,7 @@ void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
     const VarDecl* v = localPointer(x);
     return fail(at, "dereferences " + (v != nullptr ? name(v) : std::string("a pointer")) + mayBeNull(x));
   }
-  for (const Place& p : assumed) recordRequire(p, false);  // STN-112: krav vid ingången
+  for (const Place& p : assumed) recordRequire(p, false);  // STN-112: requirement on entry
 }
 
 }  // namespace pork::loancheck
