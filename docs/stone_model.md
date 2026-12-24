@@ -69,11 +69,19 @@ A non-null pointer alone gives no guarantee that an index is in range.
 ### Reading and moving a value
 
 Design a custom owner as a value container. Return a copy from a reader
-and write through a method such as `set(int)`. A pointer from `get()` or
-a reference from `operator*()` could outlive the allocation after a reset
-or destruction. Adopting a raw pointer in a constructor or `reset` could
-give two objects ownership of the same allocation. Stone also requires
-a checked consumer for a released allocation.
+and write through a method such as `set(int)`. A const reader may also
+return a const reference into the owned value,
+`const int& operator*() const { return *p; }`: the result borrows the
+owner, so a use of it after a reset, a move assignment or a move of the
+owner is rejected, as for `std::unique_ptr`. A pointer from `get()` could
+outlive the allocation after a reset or destruction. Adopting a raw
+pointer in a constructor or `reset` could give two objects ownership of
+the same allocation. Stone also requires a checked consumer for a
+released allocation.
+
+A reader may test presence in a branch: `return p ? *p : fallback;`
+reads the owned value, and with a const reference result hands out a
+loan of either the owned value or the fallback.
 
 A non-virtual `operator bool() const` whose only statement is
 `return p != nullptr;` lets callers write `if (u)` or `u ? *u : 0`.
@@ -159,6 +167,33 @@ Loops, out-of-class method definitions and arbitrary calls in a transfer
 are outside this subset. A method that passes the ownership proof
 can still receive `not silver` because its translation is unavailable.
 See [the owner tests](../tests/unique_owner/) for complete examples.
+
+### What Silver translates for a single owned value
+
+A class (or class template specialization) with one owning field of an
+arithmetic type, proved under STN-106, is translated with the field as a
+present flag and a value. The following forms are translated as written:
+
+- a destructor `delete p;`, also as `if (p) delete p;` or
+  `if (p != nullptr) delete p;`;
+- `reset()` as `delete p; p = nullptr;`;
+- a swap of the fields, `std::swap(p, o.p)`, also inside a move
+  assignment, and a move assignment with or without a self guard that
+  deletes and takes `std::exchange(o.p, nullptr)`; a self move keeps the
+  value when the statements do;
+- a factory `static T make(int v) { return T(v); }`: the returned prvalue
+  is the caller's object, not a temporary;
+- a const reference into the owned value, `return *p;`;
+- an owner passed by value, `int consume(T t)`: the called function
+  destroys the parameter after its locals;
+- an owner as a field of a local aggregate, `struct H { T t; }; H h{...};`:
+  the fields are destroyed in reverse order.
+
+Not translated: a non-const reference result (`int& operator*()`), a
+release to a raw pointer, a temporary of the owner type that is not one
+of the forms above, and standard containers over the owner
+(`std::vector<T>`, `std::optional<T>`). A `delete p; p = new int(v);`
+replacement is rejected already by Stone (see "Replacing a value").
 
 ## The guarantee
 
