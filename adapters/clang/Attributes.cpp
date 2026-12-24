@@ -375,56 +375,90 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
   auto range = [&](const Decl& d) {
     return std::pair{sm.getExpansionLoc(d.getBeginLoc()), sm.getExpansionLoc(d.getEndLoc())};
   };
-  // An attribute in a body that belongs to a local declaration of a
-  // function (inside it, or next to it with nothing but the attribute
-  // between) is also that function's.
-  for (UnknownPragma& p : ignored) {
-    if (!p.name.empty() || p.owner == nullptr) continue;
-    for (const FunctionDecl* fd : decls.all) {
-      if (!fd->isLocalExternDecl() || fd == p.owner) continue;
-      auto [b, e] = range(*fd);
-      if (b.isInvalid() || e.isInvalid()) continue;
-      bool inside = !sm.isBeforeInTranslationUnit(p.at, b) && !sm.isBeforeInTranslationUnit(e, p.at);
-      bool after = sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at);
-      bool before = sm.isBeforeInTranslationUnit(p.at, b) && onlyAttribute(p.at, b);
-      if (inside || after || before) {
-        p.declares = fd;
-        break;
-      }
-    }
-  }
-  for (UnknownPragma& p : ignored) {
-    if (!p.name.empty() || p.owner != nullptr) continue;
+  // The declarations an attribute belongs to: the innermost that holds
+  // it; else the one it directly follows (`A [[x]], B` is A's, as
+  // `int f(int) [[x]];` is f's, and `int f(int), g(int) [[x]];` is g's);
+  // else every one it directly precedes: one written first appertains to
+  // each entity of the declaration (`[[x]] int f(int), g(int);`,
+  // [dcl.pre]).
+  auto belongs = [&](const UnknownPragma& p, const std::vector<const Decl*>& candidates) {
     const Decl* inside = nullptr;
     const Decl* after = nullptr;
-    const Decl* before = nullptr;
-    auto consider = [&](const Decl* d) {
+    std::vector<const Decl*> before;
+    SourceLocation first;
+    for (const Decl* d : candidates) {
       auto [b, e] = range(*d);
-      if (b.isInvalid() || e.isInvalid()) return;
-      if (!sm.isBeforeInTranslationUnit(p.at, b) && !sm.isBeforeInTranslationUnit(e, p.at)) {
+      if (b.isInvalid() || e.isInvalid()) continue;
+      // A declarator holds what follows its name: in `int f(int) [[x]],
+      // g(int);` the attribute is f's, though g's text starts at `int`.
+      SourceLocation from = isa<DeclaratorDecl>(d) ? sm.getExpansionLoc(d->getLocation()) : b;
+      if (!sm.isBeforeInTranslationUnit(p.at, from) && !sm.isBeforeInTranslationUnit(e, p.at)) {
         if (inside == nullptr || sm.isBeforeInTranslationUnit(range(*inside).first, b)) inside = d;
       } else if (sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at)) {
         if (after == nullptr || sm.isBeforeInTranslationUnit(range(*after).second, e)) after = d;
       } else if (sm.isBeforeInTranslationUnit(p.at, b) && onlyAttribute(p.at, b)) {
-        if (before == nullptr || sm.isBeforeInTranslationUnit(b, range(*before).first)) before = d;
+        if (before.empty() || sm.isBeforeInTranslationUnit(b, first)) {
+          before = {d};
+          first = b;
+        } else if (b == first) {
+          before.push_back(d);
+        }
       }
-    };
-    for (const Decl* d : decls.others) consider(d);
-    for (const FunctionDecl* fd : decls.all) consider(fd);
-    // One it follows inside the one that holds it (`enum E { A [[x]], B }`)
-    // is the nearer.
+    }
+    // One it follows or precedes inside the one that holds it (`enum E {
+    // A [[x]], B }`) is the nearer.
+    // Nested in it, not next to it in one declaration (`int a = 1, b
+    // [[x]] = 2;`: a's text lies inside b's, but a is not in b).
     auto within = [&](const Decl* in, const Decl* d) {
-      auto [ib, ie] = range(*in);
-      auto [b, e] = range(*d);
-      return !sm.isBeforeInTranslationUnit(b, ib) && !sm.isBeforeInTranslationUnit(ie, e) && in != d;
+      const auto* dc = dyn_cast<DeclContext>(in);
+      if (dc == nullptr || in == d) return false;
+      for (const DeclContext* c = d->getDeclContext(); c != nullptr; c = c->getParent())
+        if (c == dc) return true;
+      return false;
     };
     if (inside != nullptr && after != nullptr && !within(inside, after)) after = nullptr;
-    if (inside != nullptr && before != nullptr && !within(inside, before)) before = nullptr;
-    const Decl* d = after != nullptr ? after : before != nullptr ? before : inside;
-    if (d == nullptr) continue;
-    if (const auto* fd = dyn_cast<FunctionDecl>(d)) p.owner = fd;
-    else p.on = d;
+    if (inside != nullptr)
+      std::erase_if(before, [&](const Decl* d) { return !within(inside, d); });
+    if (after != nullptr) return std::vector<const Decl*>{after};
+    if (!before.empty()) return before;
+    if (inside != nullptr) return std::vector<const Decl*>{inside};
+    return std::vector<const Decl*>{};
+  };
+  // An attribute in a body that belongs to a local declaration of a
+  // function is also that function's.
+  std::vector<const Decl*> locals;
+  for (const FunctionDecl* fd : decls.all)
+    if (fd->isLocalExternDecl()) locals.push_back(fd);
+  std::vector<UnknownPragma> more;
+  for (UnknownPragma& p : ignored) {
+    if (!p.name.empty() || p.owner == nullptr) continue;
+    std::vector<const Decl*> to = belongs(p, locals);
+    std::erase(to, static_cast<const Decl*>(p.owner));
+    for (std::size_t k = 0; k < to.size(); ++k) {
+      if (k == 0) {
+        p.declares = cast<FunctionDecl>(to[k]);
+      } else {
+        UnknownPragma q = p;
+        q.declares = cast<FunctionDecl>(to[k]);
+        more.push_back(q);
+      }
+    }
   }
+  std::vector<const Decl*> outside(decls.others.begin(), decls.others.end());
+  for (const FunctionDecl* fd : decls.all)
+    if (!fd->isLocalExternDecl()) outside.push_back(fd);
+  for (UnknownPragma& p : ignored) {
+    if (!p.name.empty() || p.owner != nullptr) continue;
+    std::vector<const Decl*> to = belongs(p, outside);
+    for (std::size_t k = 0; k < to.size(); ++k) {
+      UnknownPragma q = p;
+      if (const auto* fd = dyn_cast<FunctionDecl>(to[k])) q.owner = fd;
+      else q.on = to[k];
+      if (k == 0) p = q;
+      else more.push_back(q);
+    }
+  }
+  for (UnknownPragma& q : more) ignored.push_back(std::move(q));
 }
 
 std::string pragmaName(std::string_view text) {

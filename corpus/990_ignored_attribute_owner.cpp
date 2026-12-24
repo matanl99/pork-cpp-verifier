@@ -98,3 +98,41 @@ int declares_plain(int x) {
   int plain_local(int);
   return y + plain_local(x);
 }
+
+// An attribute written first belongs to every declarator of the
+// declaration; one after a declarator to that one.
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int group_first(int x) { return x + 4; }
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int group_second(int x) { return x + 5; }
+// rules: STN-251
+// expect: stone
+int group_plain(int x) { return x + 6; }
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int group_last(int x) { return x + 7; }
+// rules: STN-251
+// expect: not-stone: unsupported local declaration: Function
+int declares_groups(int x) {
+  [[gnu::noipa]] int group_first(int), group_second(int);
+  int group_plain(int), group_last(int) [[gnu::noipa]];
+  return x;
+}
+
+[[gnu::noipa]] int file_first(int), file_second(int);
+// rules: STN-251
+// expect: not-stone: that the compiler ignores
+int file_first(int x) { return x + 1; }
+// rules: STN-251
+// expect: not-stone: that the compiler ignores
+int file_second(int x) { return x + 2; }
+
+constexpr int plain_value = 1, marked_value [[gnu::noipa]] = 2;
+// rules: STN-251
+// expect: stone
+int use_plain_value(int x) { return x + plain_value; }
+// rules: STN-251
+// expect: not-stone: that the compiler ignores on 'marked_value'
+int use_marked_value(int x) { return x + marked_value; }

@@ -6302,7 +6302,9 @@ declaration or body holds it, and the functions that use the declaration
 outside a function that holds it (a type, alias, enumerator, field or
 variable; an instance of a template through its pattern). It belongs to
 the declaration that holds it, or else to the one it directly follows or
-precedes with nothing but attributes between them, so `[[gnu::weak]] int
+precedes with nothing but attributes between them (one written first in a
+declaration of several belongs to each of them, [dcl.pre]; one after a
+declarator to that declarator), so `[[gnu::weak]] int
 f(int);` and `int f(int) [[x]];` after the definition of f reject f and
 its callers. One on a local declaration of a function in a body
 (`void g() { [[gnu::noipa]] int f(int); }`) rejects both the function
