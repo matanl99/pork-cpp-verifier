@@ -67,6 +67,9 @@ llvm::cl::opt<std::string> assumeFields(
 llvm::cl::opt<bool> printStdTrust(
     "print-std-trust", llvm::cl::desc("Print the built-in std trust list and exit"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> diamondOpt(
+    "diamond", llvm::cl::desc("Prove replacement of a PORK_EQUIVALENT reference (implies --gold)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> goldOpt(
     "gold", llvm::cl::desc("Check whether a proved PORK_POST restricts outputs (implies --silver)"),
     llvm::cl::cat(category));
@@ -535,6 +538,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
   }
+  if (diamondOpt) goldOpt = true;
   if (goldOpt && silverProver != "cbmc") {
     llvm::errs() << "pork: --gold requires --silver-prover=cbmc\n";
     return pork::analysisFailed;
@@ -732,6 +736,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);
   report.setGold(goldOpt);
+  report.setDiamond(diamondOpt);
   {
     const char* term = std::getenv("TERM");
     bool dumb = term != nullptr && std::string_view(term) == "dumb";

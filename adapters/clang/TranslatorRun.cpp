@@ -809,6 +809,8 @@ std::expected<CFunction, std::string> Translator::run() {
     for (const auto& c : pre) pair.predicate += c.line + "if (!(" + c.text + ")) return 0;\n";
     pair.predicate += "return 1;\n}\n";
     pair.inputs = out_.oracle->setup;
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i)
+      pair.inputs += "__CPROVER_input(\"input " + std::to_string(i) + "\", pork_a" + std::to_string(i) + ");\n";
     for (const auto& leaf : out_.oracle->leaves) {
       if (!leaf.path.starts_with("return"))
         pair.inputs += "__CPROVER_assume(" + leaf.assume + ");\n";

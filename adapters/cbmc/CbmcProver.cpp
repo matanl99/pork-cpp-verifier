@@ -454,7 +454,9 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(d);
   }
   // SLV-52: a self-test's answer is which properties fail, not their traces.
-  bool plain = !options_.counterexample && !isProofProgram(program) && !program.contains(kGoldMarker);
+  auto queryOptions = options_;
+  if (program.starts_with("#define PORK_DIAMOND_QUERY ")) queryOptions.counterexample = true;
+  bool plain = !queryOptions.counterexample && !isProofProgram(program) && !program.contains(kGoldMarker);
   for (const char* a : kFlags) {
     if (plain && std::string_view(a) == "--json-ui") continue;
     args.push_back(a);
@@ -467,7 +469,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     args.push_back(bits);
   }
   if (options_.strict) args.push_back("--unsigned-overflow-check");
-  if (options_.counterexample) args.push_back("--trace");
+  if (queryOptions.counterexample) args.push_back("--trace");
   if (large) {
     args.push_back("--arrays-uf-always");
   } else if (wrapped) {
@@ -507,10 +509,10 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
     auto err = llvm::MemoryBuffer::getFile(errors.path);
     text = plainToJson((*buf)->getBuffer(), err ? (*err)->getBuffer() : llvm::StringRef());
   } else {
-    text = options_.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
+    text = queryOptions.counterexample ? (*buf)->getBuffer().str() : withoutTraces((*buf)->getBuffer());
   }
   buf->reset();
-  ProofResult r = interpret(text, rc, options_, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
+  ProofResult r = interpret(text, rc, queryOptions, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
   if (!r && !r.error().timedOut && r.error().gaveUpAt == 0)
     if (std::string tail = stderrTail(errors.path); !tail.empty()) r.error().message += " (stderr: " + tail + ")";
   return {std::move(r), ""};
