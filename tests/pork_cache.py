@@ -14,6 +14,7 @@ The key is everything the output depends on:
     summaries/, and every -I directory;
   - the environment variables that start with PORK_.
 
+Only commands with --no-config can be cached. Local TOML files are not in the key.
 Not cached: a run of Silver (`--silver`: the provers have time limits and
 their own cache) and a run that writes a file (`--reasons-out=`). Set
 PORK_TEST_CACHE=off to run every command, or to a directory to keep the cache
@@ -131,7 +132,9 @@ def proves(args):
 
 
 def cacheable(cmd):
-    return not (proves(cmd) or any(a.startswith(("--silver-", "--reasons-out")) for a in cmd))
+    args = cmd[:cmd.index("--")] if "--" in cmd else cmd
+    return "--no-config" in args and not (
+        proves(cmd) or any(a.startswith(("--silver-", "--reasons-out")) for a in cmd))
 
 
 def run(cmd):

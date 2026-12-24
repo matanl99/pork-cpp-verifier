@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "empty").mkdir()
     env = dict(os.environ, HOME=tmp, PATH=str(root / "empty"))
     env.pop("XDG_CONFIG_HOME", None)
+    env.pop("PORK_NO_CONFIG", None)
     plain = run()
     assert "identity: stone" in plain[0] and "pork: silver:" not in plain[1], plain
     assert run(f"--config={example}") == plain
@@ -105,3 +106,31 @@ hunt = 0
     assert "--no-config" in run("--help")[0]
     assert "missing.toml" in run("--config=missing.toml", expected=2)[1]
     assert "cannot be combined" in run("--config=ci.toml", "--no-config", expected=2)[1]
+
+    # An individual test run from a project and a CTest run must agree.
+    # The standalone corpus runner must also keep personal settings out
+    # of the shared test cache when it runs outside CTest.
+    project.unlink()
+    user.write_text('analysis.level = "silver"\n')
+    cases = root / "cases"
+    cases.mkdir()
+    (cases / "plain.cpp").write_text("// expect: stone\nint identity(int x) { return x; }\n")
+    cache = root / "test-cache"
+    env["PORK_TEST_CACHE"] = str(cache)
+
+    def corpus():
+        script = Path(__file__).resolve().with_name("check_corpus.py")
+        p = subprocess.run([sys.executable, "-I", script, pork, cases, "--part=plain"],
+                           cwd=root, env=env, text=True, capture_output=True, timeout=30)
+        assert p.returncode == 0 and "PASS plain.cpp" in p.stdout, p
+
+    corpus()
+    user.unlink()
+    corpus()
+    assert len(list(cache.glob("*.json"))) == 1
+    project.write_text("invalid TOML")
+    env["PORK_TEST_CACHE"] = "off"
+    corpus()
+    env["PORK_NO_CONFIG"] = "1"
+    assert run() == plain
+    assert "pork.toml" in run("--config=pork.toml", expected=2)[1]

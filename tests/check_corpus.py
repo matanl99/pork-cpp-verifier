@@ -418,7 +418,8 @@ def stone_command(pork, case, files, extra, summaries=None):
     in tests/check_short_output.py and AssumptionsTest."""
     include = Path(__file__).resolve().parent.parent / "include"
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
-    return [str(pork), "--assumptions=full", *extra, *trust_file(case), *sm, *contracts_file(case),
+    # Also isolate standalone runs. The flag is part of the shared cache key.
+    return [str(pork), "--no-config", "--assumptions=full", *extra, *trust_file(case), *sm, *contracts_file(case),
             *map(str, files), "--", std_flag(files), f"-I{include}"]
 
 

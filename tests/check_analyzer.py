@@ -78,7 +78,7 @@ def pork_functions(pork, f, flags):
     """[(rad, namn, dom)] för funktioner som pork rapporterar i filen f."""
     extra = extra_args([f])
     if flags or "--silver" in extra:
-        proc = subprocess.run([pork, *with_silver_level(extra), *trust_file(f), *summaries_file(f), str(f), "--",
+        proc = subprocess.run([pork, "--no-config", *with_silver_level(extra), *trust_file(f), *summaries_file(f), str(f), "--",
                                cxx_std(f), f"-I{INCLUDE}", *flags], capture_output=True, text=True)
     else:  # the corpus test's own command: the pass is shared (pork_cache)
         proc = pork_cache.run(stone_command(pork, f, [f], extra))
@@ -187,7 +187,7 @@ def in_repo(path, root):
 def repo_pork(pork, db, trust, root):
     entries = [e for e in json.loads(db.read_text()) if in_repo(Path(e["directory"], e["file"]), root)]
     sources = sorted({str(Path(e["directory"], e["file"]).resolve()) for e in entries})
-    proc = subprocess.run([pork, "-p", str(db.parent), *(["--trust", trust] if trust else []), *sources],
+    proc = subprocess.run([pork, "--no-config", "-p", str(db.parent), *(["--trust", trust] if trust else []), *sources],
                           capture_output=True, text=True)
     funcs = {}
     for line in proc.stdout.splitlines():

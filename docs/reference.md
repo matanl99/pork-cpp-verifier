@@ -40,7 +40,11 @@ pork --no-config file.cpp -- -std=c++23
 ```
 
 `--config=FILE` loads only the named file. `--no-config` skips both files.
-Choose at most one of these flags. Shield uses its own explicit options.
+Choose at most one of these flags. To run test scripts directly, set
+`PORK_NO_CONFIG=1` to skip automatic discovery. An explicit `--config=FILE`
+still works. CTest sets this variable for the suite. The corpus tests also
+pass `--no-config` so cached results are independent of local settings.
+Shield uses its own explicit options.
 An unreadable file, invalid TOML, unknown key or wrong value type stops
 analysis with exit code 2. See the [example file](../examples/pork.toml).
 

@@ -856,7 +856,7 @@ add_test(NAME silver_string_scan
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_string_scan.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_string_scan PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 240)
 
-# Keep personal Pork defaults out of the test suite. The config test supplies its own home.
+# Ignore both implicit files, even when a test runs from a project directory.
 get_property(pork_tests DIRECTORY PROPERTY TESTS)
 set_property(TEST ${pork_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
-  "XDG_CONFIG_HOME=set:${CMAKE_CURRENT_BINARY_DIR}/test-config")
+  "PORK_NO_CONFIG=set:1")

@@ -104,6 +104,8 @@ std::expected<AnalysisConfig, std::string> loadConfig(const std::optional<std::s
   if (path) {
     if (auto r = merge(config, *path, true); !r) return std::unexpected(r.error());
   } else {
+    if (const char* skip = std::getenv("PORK_NO_CONFIG"); skip && std::string_view(skip) == "1")
+      return config;
     if (auto user = userConfig())
       if (auto r = merge(config, *user, false); !r) return std::unexpected(r.error());
     if (auto r = merge(config, "pork.toml", false); !r) return std::unexpected(r.error());

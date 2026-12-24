@@ -94,7 +94,7 @@ def verdicts(pork, case, files, summaries):
     # Bronze är Stone med ett flöde: dess körningar prövas som Stones.
     passing = ("silver",) if "--silver" in args else ("stone", "bronze", "silver")
     if "--silver" in args:
-        proc = subprocess.run([pork, *with_silver_level(args), *trust_file(case), *sm, *map(str, files), "--",
+        proc = subprocess.run([pork, "--no-config", *with_silver_level(args), *trust_file(case), *sm, *map(str, files), "--",
                                "-std=c++23", f"-I{INCLUDE}"], capture_output=True, text=True)
     else:  # the corpus test's own command: the pass is shared (pork_cache)
         proc = pork_cache.run(stone_command(pork, case, files, args, summaries))
