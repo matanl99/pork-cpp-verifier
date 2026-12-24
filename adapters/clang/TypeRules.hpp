@@ -43,8 +43,8 @@ inline bool trustedField(const clang::FieldDecl& f) {
 }
 
 // STN-257: why the class cannot vouch for the trusted field f, or nothing:
-// f is private and named only in the bodies of PORK_TRUSTED member
-// functions (not in a lambda or a local class in them, not by a friend or
+// f is private and named (by a member access or a pointer to the member)
+// only in the bodies of PORK_TRUSTED member functions (not in a lambda or a local class in them, not by a friend or
 // by a member of a nested class that is not trusted); every constructor
 // that is not deleted is trusted, or f has an initializer; the copy and
 // move constructors and assignments are deleted or trusted, none of them
@@ -74,11 +74,17 @@ inline std::optional<std::string> whyNotTrustedField(const clang::FieldDecl& f, 
       --nested;
       return r;
     }
+    void named() {
+      found = true;
+      inNested = inNested || nested != 0;
+    }
     bool VisitMemberExpr(MemberExpr* m) override {
-      if (m->getMemberDecl() == field) {
-        found = true;
-        inNested = inNested || nested != 0;
-      }
+      if (m->getMemberDecl() == field) named();
+      return true;
+    }
+    // `&C::f`, a pointer to the member: `this->*(&C::f)` names it too.
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      if (d->getDecl() == field) named();
       return true;
     }
   };

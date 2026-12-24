@@ -68,6 +68,26 @@ class Peek {
   PORK_TRUSTED void* handle_ = nullptr;
 };
 
+// A pointer to the member names the field as well.
+class Pointed {
+ public:
+  PORK_TRUSTED Pointed();
+  PORK_TRUSTED ~Pointed();
+  Pointed(const Pointed&) = delete;
+  Pointed& operator=(const Pointed&) = delete;
+  PORK_TRUSTED int send(int v);
+  // rules: STN-257
+  // expect: not-stone: member of non-object type Pointed (field 'handle_' of Pointed is marked PORK_TRUSTED, but 'Pointed::reset' names it and is not PORK_TRUSTED (STN-257))
+  void reset() { this->*(&Pointed::handle_) = nullptr; }
+
+ private:
+  PORK_TRUSTED void* handle_ = nullptr;
+};
+
+// rules: STN-257
+// expect: not-stone: parameter 'p' has type Pointed & (field 'handle_' of Pointed is marked PORK_TRUSTED, but 'Pointed::reset' names it and is not PORK_TRUSTED (STN-257))
+int use_pointed(Pointed& p) { return p.send(1); }
+
 class Lambda {
  public:
   PORK_TRUSTED Lambda();
