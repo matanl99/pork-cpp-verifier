@@ -1,6 +1,8 @@
 // STN-17: which variables and T& parameters are written before they are
 // read, on every path (the initialization analysis of LocalCheck).
 #include "Initialization.hpp"
+
+#include "Dataflow.hpp"
 #include "Lookup.hpp"
 #include "Memset.hpp"
 #include "TryPaths.hpp"
@@ -65,7 +67,6 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
     return vd;
   };
   using Set = std::set<const VarDecl*>;
-  std::map<const CFGBlock*, Set> out;  // saknas = alla (topp)
   std::set<const UnaryOperator*> found;
   // STN-17: `&x` i memset över hela x läses inte (memset skriver x).
   std::set<const UnaryOperator*> memsetAddresses;
@@ -92,36 +93,15 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
     }
     return s;
   };
-  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
-    if (&b == &cfg->getEntry()) return Set{};
-    std::optional<Set> s;
-    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
-      const CFGBlock* pb = p.getReachableBlock();
-      if (pb == nullptr) continue;
-      auto it = out.find(pb);
-      if (it == out.end()) continue;  // topp
-      if (!s) s = it->second;
-      else std::erase_if(*s, [&](const VarDecl* v) { return !it->second.contains(v); });
-    }
-    return s;  // nullopt = ingen föregångare sedd än (topp)
-  };
   const auto* order = ac->getAnalysis<PostOrderCFGView>();
   if (order == nullptr) return std::nullopt;
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (const CFGBlock* b : *order) {
-      std::optional<Set> s = in(*b);
-      if (!s) continue;
-      Set o = transfer(*b, std::move(*s), false);
-      auto it = out.find(b);
-      if (it == out.end() || it->second != o) {
-        out[b] = std::move(o);
-        changed = true;
-      }
-    }
-  }
+  // Assigned: the intersection over the paths in (dataflow::mustEntries).
+  auto entry = dataflow::mustEntries<Set>(
+      *cfg, [&](const CFGBlock& b, const Set& s) { return transfer(b, s, false); },
+      [](const CFGBlock&, const CFGBlock&, Set&) {});
+  // Record in the order of the blocks, as before.
   for (const CFGBlock* b : *order)
-    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+    if (auto it = entry.find(b); it != entry.end()) transfer(*b, it->second, true);
   return found;
 }
 
@@ -284,7 +264,6 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
     if (negated) ++it;
     return {out, it->getReachableBlock()};
   };
-  std::map<const CFGBlock*, Set> out;  // missing = all (top)
   std::set<const VarDecl*> bad;
   auto transfer = [&](const CFGBlock& b, Set s, bool record) {
     for (const CFGElement& el : b) {
@@ -303,38 +282,17 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
     }
     return s;
   };
-  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
-    if (&b == &cfg->getEntry()) return Set{};
-    std::optional<Set> s;
-    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
-      const CFGBlock* pb = p.getReachableBlock();
-      if (pb == nullptr) continue;
-      auto it = out.find(pb);
-      if (it == out.end()) continue;  // top
-      Set edge = it->second;
-      if (auto [assigned, at] = branchInput(*pb); at == &b) edge.insert(assigned.begin(), assigned.end());
-      if (!s) s = std::move(edge);
-      else std::erase_if(*s, [&](const VarDecl* v) { return !edge.contains(v); });
-    }
-    return s;  // nullopt: no predecessor seen yet (top)
-  };
   const auto* order = ac->getAnalysis<PostOrderCFGView>();
   if (order == nullptr) return std::nullopt;
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (const CFGBlock* b : *order) {
-      std::optional<Set> s = in(*b);
-      if (!s) continue;
-      Set o = transfer(*b, std::move(*s), false);
-      auto it = out.find(b);
-      if (it == out.end() || it->second != o) {
-        out[b] = std::move(o);
-        changed = true;
-      }
-    }
-  }
+  // Assigned: the intersection over the paths in; the edge on which the
+  // reads succeeded assigns what they read.
+  auto entry = dataflow::mustEntries<Set>(
+      *cfg, [&](const CFGBlock& b, const Set& s) { return transfer(b, s, false); },
+      [&](const CFGBlock& from, const CFGBlock& to, Set& s) {
+        if (auto [assigned, at] = branchInput(from); at == &to) s.insert(assigned.begin(), assigned.end());
+      });
   for (const CFGBlock* b : *order)
-    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
+    if (auto it = entry.find(b); it != entry.end()) transfer(*b, it->second, true);
   for (const VarDecl* v : bad) targets.erase(v);
   return targets;
 }
@@ -739,7 +697,6 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   auto has = [&](const Set& s, const VarDecl* v) {
     return std::ranges::all_of(targets.at(v).parts, [&](const std::string& p) { return s.contains({v, p}); });
   };
-  std::map<const CFGBlock*, Set> out;
   auto transfer = [&](const CFGBlock& b, Set s, bool record) {
     for (const CFGElement& el : b) {
       auto cs = el.getAs<CFGStmt>();
@@ -864,37 +821,15 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     }
     return s;
   };
-  auto in = [&](const CFGBlock& b) -> std::optional<Set> {
-    if (&b == &cfg->getEntry()) return Set{};
-    std::optional<Set> s;
-    for (const CFGBlock::AdjacentBlock& p : b.preds()) {
-      const CFGBlock* pb = p.getReachableBlock();
-      if (pb == nullptr) continue;
-      auto it = out.find(pb);
-      if (it == out.end()) continue;
-      if (!s) s = it->second;
-      else std::erase_if(*s, [&](const Part& x) { return !it->second.contains(x); });
-    }
-    return s;
-  };
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (const CFGBlock* b : *order) {
-      std::optional<Set> s = in(*b);
-      if (!s) continue;
-      Set o = transfer(*b, std::move(*s), false);
-      auto it = out.find(b);
-      if (it == out.end() || it->second != o) {
-        out[b] = std::move(o);
-        changed = true;
-      }
-    }
-  }
+  // Written: the intersection over the paths in.
+  auto entry = dataflow::mustEntries<Set>(
+      *cfg, [&](const CFGBlock& b, const Set& s) { return transfer(b, s, false); },
+      [](const CFGBlock&, const CFGBlock&, Set&) {});
   for (const CFGBlock* b : *order)
-    if (std::optional<Set> s = in(*b)) transfer(*b, std::move(*s), true);
-  if (std::optional<Set> exit = in(cfg->getExit()))
+    if (auto it = entry.find(b); it != entry.end()) transfer(*b, it->second, true);
+  if (auto exit = entry.find(&cfg->getExit()); exit != entry.end())
     for (const auto& [v, t] : targets)
-      if (!has(*exit, v)) res.unwrittenAtExit.insert(v);
+      if (!has(exit->second, v)) res.unwrittenAtExit.insert(v);
   return res;
 }
 
