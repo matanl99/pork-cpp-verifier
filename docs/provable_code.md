@@ -15,7 +15,7 @@ advice comes from making the loops in the simulation core of a rugby game
 provable (an unpublished project):
 the game moves its players and the ball forward one tick at a time.
 
-The measurements on this page are made on a small example written in the same
+The opening measurements use a small example written in the same
 shape, [corpus/175_silver_loop_bodies.cpp](../corpus/175_silver_loop_bodies.cpp):
 a ball with a position `x` on the field and a speed `v`. `tick` advances it one
 tick; `run` plays 60 ticks.
@@ -132,6 +132,79 @@ Running the turn in chunks fixes it: a function `run_ticks` with the same
 contract as `advance` does 12 ticks, and the turn calls it 10 times. Each proof
 then carries 10 or 12 calls instead of 120, and simulating the turn becomes
 Silver (recording the players' paths on the way does not yet, see below).
+
+### One expensive operation per function
+
+When a proof times out, isolate the expensive step and give it a contract
+that states what the caller needs. The caller can then use the result
+range without repeating the calculation in its own proof. This often
+helps with floating-point division and `hypot`, integer division or
+remainder with a variable divisor, products of two input values and loops
+that accumulate a result. Counting operators alone cannot tell you which
+part of a proof is expensive.
+
+**Scaling two coordinates.** A velocity calculation computed the distance
+to a target, checked that it exceeded a small positive threshold, then
+returned both coordinates scaled by `speed / length`. Its postcondition
+bounded each result by twice the speed. With CBMC and a 10 s limit the
+combined proof timed out. In a scratch copy, removing just the
+postcondition let the run-time checks pass. That experiment asks a weaker
+question. Restore the postcondition before using the result.
+
+Keep the distance calculation and zero check in the caller. Replace
+`return {x * (speed / length), y * (speed / length)};` with two calls.
+
+```cpp
+float scaled_part(float x, float length, float speed) {
+  PORK_PRE(length > 0.001F && length <= 2.0e6F && x >= -length && x <= length &&
+           speed >= 0.0F && speed <= 20.0F);
+  PORK_POST(float r, r >= -2.0F * speed && r <= 2.0F * speed);
+  return x * (speed / length);
+}
+
+// In the caller, after establishing the helper's preconditions
+return {scaled_part(x, length, speed), scaled_part(y, length, speed)};
+```
+
+The helper and the original velocity calculation with both calls reached
+Silver at 10 s. In the same experiment a helper for both coordinates timed
+out. The important relation is that the magnitude of each coordinate is at
+most the distance. Check that the caller can establish it for the actual
+floating-point implementation.
+
+**Reading decimal digits.** A parser that looked up a field in a map,
+handled a sign, accumulated digits and built error messages in one
+function timed out. Move just the digit loop into a helper taking a
+`std::string_view`. Keep the lookup and error messages in the caller.
+
+```cpp
+// Before calling magnitude, strip any sign and reject more than 18 digits.
+const auto value = magnitude(digits);
+if (value < 0) return invalid_field(key);
+return negative ? -value : value;
+```
+
+The helper checks every character before computing
+`value = value * 10 + (c - '0');`. Even 18 nines fit in a signed 64-bit
+integer. The extracted loop with `PORK_PRE(s.size() <= 18)` reached
+`silver (up to 16 elements)` at the default size bound and Silver with
+`--vector-bound=18`. No loop invariant was required. This measurement
+covers the helper alone. The caller still needs its own proof.
+
+**Multiplying in halves.** A function that multiplies two 16-bit values in
+parts and checks the result against `static_cast<unsigned>(x) * y` timed
+out at 10 s. Keep the product check. If a partial proof is useful, add
+`PORK_PROVED_FOR(y <= 10)` to the function. The restricted check passed
+in the measured case. This leaves larger values unproved. Use
+`PORK_PRE(y <= 10)` only if that is a real requirement on callers.
+
+Try the [standalone examples](../examples/one_operation.cpp) from the
+repository root. Times and the ranges a solver can prove vary by machine.
+
+```sh
+./build/release/pork --silver examples/one_operation.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --vector-bound=18 examples/one_operation.cpp -- -std=c++23 -Iinclude
+```
 
 ## 3. Postconditions that can actually be proved
 

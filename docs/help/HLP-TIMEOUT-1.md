@@ -17,6 +17,13 @@ outside its range. The earlier full attempt can miss errors there.
 
 **Instead:** make the proof smaller before raising the limits.
 
+- If the safety proof with a postcondition times out, try the same function
+  without that postcondition in a scratch copy. If the run-time checks pass,
+  restore the postcondition and isolate the calculation it needs. Keep the
+  original contract when checking callers.
+- For floating-point scaling, try one coordinate per helper with a contract
+  on the result. See [one expensive operation per function](../provable_code.md#one-expensive-operation-per-function)
+  for measured examples with division, digit parsing and multiplication.
 - One loop per function, with the loop body in a function of its own with a contract.
 - A contract on every function that is called, so the caller does not prove its body again.
 - The induction form for long loops (SLV-125), so the loop is not unrolled.
