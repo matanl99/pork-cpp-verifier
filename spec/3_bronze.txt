@@ -72,7 +72,10 @@ and std::valarray, or of their `resize`, `reserve`, `assign`, `append`,
 within max_size(), an unsigned value of at most 32 bits within it, a default
 argument, or `size()` or `length()` of a std object whose elements, at most
 2^56 bytes of them (eight to a byte for std::vector<bool>), stay within
-max_size() (not `std::vector<Huge>` from a string's size); any other (`v.resize(n)` with an
+max_size() (not `std::vector<Huge>` from a string's size); for `insert`,
+`append` and `replace`, which add to the size the object has, the room
+above that size, at most 2^56 bytes of its elements, is what it must fit
+(`v.insert(v.end(), PTRDIFF_MAX, x)` does not); any other (`v.resize(n)` with an
 int or a size_t n, `std::vector<int> v(n)`, `s.size() + 1`) makes the call
 an exit that n decides. Those functions are data: the members of the
 containers, views, std::optional, std::variant, std::expected, std::pair,

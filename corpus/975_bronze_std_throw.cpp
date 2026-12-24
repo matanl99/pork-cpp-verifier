@@ -311,3 +311,24 @@ void huge_from_size(int& out, int a, std::vector<Huge>& v, const std::string& s)
   v.resize(s.size());
   out = a;
 }
+
+// insert, append and replace add to the size the object has: a count fits
+// only in the room above it.
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on out, which PORK_DEPENDS does not allow (+1 more)
+// expect-violation
+void insert_near_max(int& out, int a, std::vector<char>& v) {
+  PORK_DEPENDS(out, a);
+  v.insert(v.end(), 9223372036854775807ull, 'x');
+  out = a;
+}
+
+// rules: BRZ-2
+// expect: bronze: assuming
+void insert_small(int& out, int a, std::vector<char>& v, std::string& s, std::uint32_t n) {
+  PORK_DEPENDS(out, a);
+  v.insert(v.end(), 3, 'x');
+  v.insert(v.end(), s.size(), 'y');
+  s.append(n, 'z');
+  out = a;
+}

@@ -268,10 +268,15 @@ inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, l
           return bytes * 8;
     return bytes / e;
   };
+  // insert, append and replace add to the size the object has, which lies
+  // in the same memory: what fits is what is left above it.
+  const bool adds = !constructor && (m.getName() == "insert" || m.getName() == "append" || m.getName() == "replace");
+  const std::uint64_t existing = sizeBound(*m.getParent());
+  const std::uint64_t room = !adds ? limit : limit > existing ? limit - existing : 0;
   auto fits = [&](const Expr* a) {
     if (isa<CXXDefaultArgExpr>(a->IgnoreImplicit())) return true;
     if (Expr::EvalResult r; !a->isValueDependent() && a->EvaluateAsInt(r, ctx))
-      return r.Val.getInt().isNonNegative() && r.Val.getInt().getZExtValue() <= limit;
+      return r.Val.getInt().isNonNegative() && r.Val.getInt().getZExtValue() <= room;
     // Widenings that keep the value: an unsigned of fewer bits.
     const Expr* e = a->IgnoreParens();
     while (const auto* c = dyn_cast<CastExpr>(e)) {
@@ -286,13 +291,13 @@ inline bool sizeMayExceed(const clang::CXXMethodDecl& m, std::string_view cls, l
       e = c->getSubExpr()->IgnoreParens();
     }
     if (e->getType()->isUnsignedIntegerType() && !e->getType()->isEnumeralType() && ctx.getTypeSize(e->getType()) <= 32 &&
-        ctx.getTypeSize(e->getType()) < 64 && ((std::uint64_t{1} << ctx.getTypeSize(e->getType())) - 1) <= limit)
+        ctx.getTypeSize(e->getType()) < 64 && ((std::uint64_t{1} << ctx.getTypeSize(e->getType())) - 1) <= room)
       return true;
     if (const auto* call = dyn_cast<CXXMemberCallExpr>(e))
       if (const CXXMethodDecl* sm = call->getMethodDecl(); sm != nullptr && sm->getIdentifier() != nullptr &&
                                                          (sm->getName() == "size" || sm->getName() == "length") &&
                                                          sm->getNumParams() == 0 && sm->getParent()->isInStdNamespace())
-        return sizeBound(*sm->getParent()) <= limit;
+        return sizeBound(*sm->getParent()) <= room;
     return false;
   };
   const unsigned offset = constructor ? 0 : 1;
