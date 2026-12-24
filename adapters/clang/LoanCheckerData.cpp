@@ -2,6 +2,7 @@
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
+#include "PureExchange.hpp"
 #include "JoinLoop.hpp"
 #include "Lookup.hpp"
 
@@ -31,13 +32,17 @@ static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
   if (ctor) {
     if (!body->body_empty() || ctor->getNumCtorInitializers() != 1) return false;
     const auto* i = *ctor->init_begin();
-    return i->getMember() == f &&
+    return i->getMember() == f && owning_detail::literalExchange(i->getInit()) &&
            owning_detail::exchangeFrom(i->getInit(), *f, m->getParamDecl(0), m->getASTContext());
   }
   if (body->size() != 2 || owning_detail::moveAssignProblem(*m, *f, uses)) return false;
   const auto* test = dyn_cast<IfStmt>(body->body_front());
   const auto* block = test ? dyn_cast<CompoundStmt>(test->getThen()) : nullptr;
-  return block && block->size() == 2;
+  if (!block || block->size() != 2 || test->isConstexpr() || test->isConsteval() ||
+      test->getInit() || test->getConditionVariable() || test->getElse()) return false;
+  const auto* expr = dyn_cast<Expr>(block->body_back());
+  const auto* assign = expr ? dyn_cast<BinaryOperator>(owning_detail::skipParens(expr)) : nullptr;
+  return assign && owning_detail::literalExchange(assign->getRHS());
 }
 
 // --- data() på en vektor, span eller vy (STN-112) -------------------

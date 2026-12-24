@@ -1,5 +1,5 @@
 // A bounded array field and its length form one resource.
-#include "OwningField.hpp"
+#include "PureExchange.hpp"
 
 using namespace clang;
 
@@ -15,8 +15,8 @@ bool metadata(const Expr* e, const FieldDecl* size, const ParmVarDecl* other) {
   if (!call || call->getNumArgs() != 2 || !call->getDirectCallee() ||
       call->getDirectCallee()->getQualifiedNameAsString() != "std::exchange") return false;
   const auto* m = dyn_cast<MemberExpr>(call->getArg(0)->IgnoreParenImpCasts());
-  const auto* z = dyn_cast<IntegerLiteral>(call->getArg(1)->IgnoreUnlessSpelledInSource());
-  return m && m->getMemberDecl() == size && names(m->getBase(), other) && z && z->getValue().isZero();
+  if (!owning_detail::literalExchange(e, true)) return false;
+  return m && m->getMemberDecl() == size && names(m->getBase(), other);
 }
 
 // Only an explicit index contract may precede the returned element.
@@ -88,6 +88,7 @@ const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
         } else if (i->getMember() != &f) {
           return nullptr;
         } else if (c->isMoveConstructor()) {
+          if (!literalExchange(e)) return nullptr;
           const auto* from = exchangeFrom(e, f, param, ctx);
           if (!from) return nullptr;
           uses.sanctioned.insert(from);
@@ -122,6 +123,7 @@ const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
       const auto* length = assignment(block->body_back());
       if (!take || !length || !isThisField(take->getLHS(), f) || !isThisField(length->getLHS(), *size) ||
           !metadata(length->getRHS(), size, other)) return nullptr;
+      if (!literalExchange(take->getRHS())) return nullptr;
       const auto* from = exchangeFrom(take->getRHS(), f, other, ctx);
       const auto* ret = dyn_cast<ReturnStmt>(body->body_back());
       const auto* u = ret && ret->getRetValue() ? dyn_cast<UnaryOperator>(ret->getRetValue()->IgnoreParenImpCasts()) : nullptr;
