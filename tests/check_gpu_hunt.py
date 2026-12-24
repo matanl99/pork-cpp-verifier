@@ -45,6 +45,13 @@ def expect(report, *phrases):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
+    if "--skip-without-device" in sys.argv[2:]:
+        # Under ctest: without an OpenCL device the test is skipped, not
+        # failed. Any other outcome of the first run is checked below.
+        probe = run(work / "probe", "integers", True)
+        if re.search(r"OpenCL hunt: 0 confirmed by CBMC, 0 candidates, 0 misses, 0 unsupported, [1-9]", probe):
+            print("No OpenCL device answered: skipped")
+            sys.exit(77)
     findings = ["offset: stone: not silver (error): postcondition",
                 "product: stone: not silver (error): arithmetic overflow",
                 "denominator: stone: not silver (error): division by zero",

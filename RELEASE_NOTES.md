@@ -260,6 +260,13 @@ Changes since 0.15.0.
   answers of functions that were not selected are read per model and
   participant without starting a solver. A function with
   `PORK_PROVED_FOR` keeps time in the second round for the bounded proof.
+- **`--silver-gpu=hunt`: a proof of concept of an OpenCL search for
+  counterexamples.** In a build configured with `PORK_OPENCL=ON`, a
+  helper program searches for failing inputs on a graphics card, and
+  CBMC checks every candidate before it is reported. With
+  `--silver-racers` the search is a shared precheck of the race. Off by
+  default; a build without the option, or a machine without a device,
+  uses the ordinary search.
 
 ### Receipts for libraries
 

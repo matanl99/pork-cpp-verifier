@@ -292,6 +292,15 @@ add_test(NAME corpus_rules
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
 add_test(NAME shield_cli COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield.py $<TARGET_FILE:pork>)
 set_tests_properties(shield_cli PROPERTIES LABELS silver)
+if(PORK_OPENCL)
+  # Needs an OpenCL device at run time and is skipped without one. Clear
+  # PORK_OPENCL_TEST_ARGS for a device without double precision.
+  set(PORK_OPENCL_TEST_ARGS "--fp64" CACHE STRING "Arguments of the OpenCL hardware check")
+  separate_arguments(PORK_OPENCL_TEST_ARGS_LIST NATIVE_COMMAND "${PORK_OPENCL_TEST_ARGS}")
+  add_test(NAME gpu_hunt COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gpu_hunt.py
+    $<TARGET_FILE:pork> --skip-without-device ${PORK_OPENCL_TEST_ARGS_LIST})
+  set_tests_properties(gpu_hunt PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 900 RUN_SERIAL TRUE)
+endif()
 add_test(NAME shield_archive COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_archive.py $<TARGET_FILE:pork>)
 add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_build.py)
 # The showcase files give the verdicts their comments describe.
