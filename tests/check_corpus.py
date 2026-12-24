@@ -27,6 +27,9 @@ fel men beskriver det olika:
     // expect: stone: assuming <...>     delsträng av antagandelistan
     // expect: trusted                   pork::trusted, kroppen analyseras inte
     // expect: silver[: assuming <...>]  bevisat fri från körtidsfel (--silver)
+    // expect: gold, expect: diamond     med --gold eller --diamond; en relation
+                                      som inte håller: `expect: stone: not silver
+                                      (error): PORK_EQUIVALENT: different observable results`
     // expect: stone: not silver: <...>  Stone, men inte bevisat Silver
     // expect-violation[: namn]          pork::stone- eller PORK_DEPENDS-krav som bryts (error, exit 1);
                                       för ett krav utanför en funktionskropp: raden före kravet
@@ -44,6 +47,7 @@ som beror på språkläget, t.ex. P2718).
 Extra argument till pork: `// pork-args: --silver` någonstans i filen. Fall
 med --silver hoppas över (SKIP) om bevisaren inte finns på PATH, fall med
 --silver-conflicts om bevisaren inte är cbmc eller cadical saknas.
+`--gold` och `--diamond` bevisar också (proves()): de räknas som Silver-fall.
 
 Argument efter korpuskatalogen läggs till i Silver-fallen, t.ex.
 `--silver-prover=esbmc` för att köra samma spec med ESBMC. Då körs bara
@@ -90,7 +94,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pork_cache  # noqa: E402
 
 EXPECT = re.compile(
-    r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
+    r"//\s*expect(?:\[(\w+)\])?:\s*(?:(?!(?:diamond|gold|silver|bronze|stone|not-stone|trusted)\b)(.+?):\s+)?(diamond|gold|silver|bronze|stone|not-stone|trusted)(?::\s*(.+?))?\s*$")
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
 EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
@@ -103,19 +107,24 @@ WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 # pork's own notes name a help entry; clang's notes (after its diagnostics) do not
 NOTE = re.compile(r"^(.*):(\d+):(\d+): note: (.+ \[HLP-[A-Z0-9-]+\])$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
+# A prover runs (--silver, --gold, --diamond): one definition, shared with
+# the cache, which keeps no prover's answers.
+proves = pork_cache.proves
+
+
 # Sammanfattningen sist på stdout (`pork: 4 functions: 1 silver, 3 stone`).
 SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
 # A verdict may carry a note in parentheses (SLV-119: "silver (no answer
 # with inputs of up to 32 elements, above --vector-bound)").
 NOT_SILVER_KIND = re.compile(r"not silver \((?:error|contradiction|model limit|no answer|not supported|callee)\): ")
-OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
+OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (diamond|gold|silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
 LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/check_loans.py
 # En rubrik har två blanksteg efter id:t; en brödtextrad som börjar med ett id
 # (radbrytning mitt i en mening) är ingen rubrik.
-RULE_ID = re.compile(r"^((?:STN|SLV|BRZ)-\d+)\s{2,}(\S.*)$")
+RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA)-\d+)\s{2,}(\S.*)$")
 VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
 
@@ -275,10 +284,13 @@ def check_rules(corpus, spec):
                 if rules[t].title == "(removed)":
                     errors.append(f"{f.name}:{n}: removed rule {t}")
                     continue
-                # Stone-regel: godtas = stone/bronze/silver/trusted. Silver-regel: godtas = silver.
-                # Bronze-regel: godtas = bronze/silver (kraven håller).
-                ok = (verdict == "silver" if t.startswith("SLV") else
-                      verdict in ("bronze", "silver") if t.startswith("BRZ") else verdict != "not-stone")
+                # Stone-regel: godtas = allt utom not-stone. Silver-regel: godtas = silver eller
+                # högre. Bronze-regel: godtas = bronze eller högre (kraven håller).
+                # Diamond-regel: godtas = diamond.
+                ok = (verdict == "diamond" if t.startswith("DIA") else
+                      verdict in ("silver", "gold", "diamond") if t.startswith("SLV") else
+                      verdict in ("bronze", "silver", "gold", "diamond") if t.startswith("BRZ") else
+                      verdict != "not-stone")
                 cover[t][0 if ok else 1] += 1
                 cover[t][2].add(case.name)
     tests = known_tests(spec.parent)
@@ -396,7 +408,7 @@ def with_silver_level(args):
     """args med SILVER_LEVEL tillagt när --silver finns och fallet inte sätter en gräns själv."""
     own_limits = ("--silver-effort", "--silver-timeout", "--silver-eva", "--silver-fuzz-reach")
     own = any(a.startswith(own_limits) for a in args)
-    return [*args, *SILVER_LEVEL] if "--silver" in args and not own else list(args)
+    return [*args, *SILVER_LEVEL] if proves(args) and not own else list(args)
 
 
 def stone_command(pork, case, files, extra, summaries=None):
@@ -413,7 +425,7 @@ def stone_command(pork, case, files, extra, summaries=None):
 
 def run_case(pork, case, files, extra, prover):
     cmd = stone_command(pork, case, files, with_silver_level(extra))
-    if "--silver" in extra:
+    if proves(extra):
         cmd = [*memory_cap(), *cmd]
     proc = pork_cache.run(cmd)
     want_errors = error_expectations([*files, *header_files(case)])
@@ -440,6 +452,7 @@ def run_case(pork, case, files, extra, prover):
     seen = set()
     counted = {}  # domord -> antal domrader, mot sammanfattningen
     summary = None
+    difference = False  # under a verdict whose reason is a PORK_EQUIVALENT difference
     for line in proc.stdout.splitlines():
         # Sammanfattningen sist (`pork: 4 functions: 1 stone, 3 not-stone`):
         # ingen dom, men dess tal ska stämma med domraderna.
@@ -464,10 +477,18 @@ def run_case(pork, case, files, extra, prover):
         # line: no verdict.
         if line.startswith("  induction: "):
             continue
+        # DIA-4: the relation under a verdict line (`  equivalent to ...`),
+        # and under a PORK_EQUIVALENT reason the input and the two results
+        # of a difference, ending in an empty line: no verdict.
+        if line.startswith("  equivalent to "):
+            continue
+        if difference and (line.startswith("    ") or not line):
+            continue
         m = OUTPUT.match(line)
         if not m:
             errors.append(f"unparsable output: {line}")
             continue
+        difference = "PORK_EQUIVALENT: " in (m.group(6) or "")
         counted[m.group(5)] = counted.get(m.group(5), 0) + 1
         where = (Path(m.group(1)).resolve(), int(m.group(2)))
         key = (*where, m.group(4))
@@ -485,14 +506,16 @@ def run_case(pork, case, files, extra, prover):
             actual = NOT_SILVER_KIND.sub("not silver: ", actual)
         if m.group(5) != verdict:
             errors.append(f"expected {verdict}: {line}")
-        elif verdict in ("stone", "bronze", "silver") and not reason and actual:
+        elif verdict in ("stone", "bronze", "silver", "gold", "diamond") and not reason and actual:
             errors.append(f"expected {verdict} without detail: {line}")
         elif reason and reason not in (actual or ""):
             errors.append(f"expected detail containing '{reason}': {line}")
     # the summary counts a level with every higher one (a silver function is
     # also bronze and stone); the verdict lines say the highest
     reached = dict(counted)
-    for level, higher in (("stone", ("bronze", "silver")), ("bronze", ("silver",))):
+    order = ("stone", "bronze", "silver", "gold", "diamond")
+    for i, level in enumerate(order[:-1]):
+        higher = order[i + 1:]
         n = counted.get(level, 0) + sum(counted.get(h, 0) for h in higher)
         if n:
             reached[level] = n
@@ -574,25 +597,28 @@ def main():
         if not files:
             continue
         extra = extra_args(files)
-        if silver_args and "--silver" not in extra:
+        if silver_args and not proves(extra):
             continue  # bara Silver beror på bevisaren; resten körs redan utan silver_args
-        if (part == "plain") == ("--silver" in extra) and part != "all":
+        if (part == "plain") == proves(extra) and part != "all":
             continue  # --part: den andra halvan är ett eget ctest
-        if "--silver" in extra and shutil.which(prover) is None:
+        if proves(extra) and shutil.which(prover) is None:
             print(f"SKIP {case.name} ({prover} not on PATH)")
+            continue
+        if prover != "cbmc" and any(a in ("--gold", "--diamond") for a in extra):
+            print(f"SKIP {case.name} (--gold and --diamond need cbmc)")
             continue
         if any(a.startswith("--silver-conflicts") for a in extra) and (prover != "cbmc" or shutil.which("cadical") is None):
             print(f"SKIP {case.name} (--silver-conflicts needs cbmc with cadical)")
             continue
-        if "--silver" in extra:
+        if proves(extra):
             # specen gäller bevisaren, inte cachen
             extra = extra + ["--no-silver-cache", *silver_args]
         jobs.append((case, files, extra))
     # Först fallen utan Silver parallellt; Silver-fallen sedan, --silver-cases
     # åt gången (förvalt ett) och först när poolen är klar, så att bevisaren
     # inte delar minnet med den.
-    plain = [j for j in jobs if "--silver" not in j[2]]
-    silver = [j for j in jobs if "--silver" in j[2]]
+    plain = [j for j in jobs if not proves(j[2])]
+    silver = [j for j in jobs if proves(j[2])]
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
         results = dict(zip((j[0] for j in plain), pool.map(lambda j: run_case(pork, *j, prover), plain)))
     with ThreadPoolExecutor(silver_cases) as pool:

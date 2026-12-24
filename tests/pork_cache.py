@@ -121,8 +121,16 @@ def _directory(cmd):
     return d
 
 
+# A prover runs: --silver, or --gold or --diamond, which run Silver first.
+PROVING = ("--silver", "--gold", "--diamond")
+
+
+def proves(args):
+    return any(a in PROVING for a in args)
+
+
 def cacheable(cmd):
-    return not any(a == "--silver" or a.startswith("--silver-") or a.startswith("--reasons-out") for a in cmd)
+    return not (proves(cmd) or any(a.startswith(("--silver-", "--reasons-out")) for a in cmd))
 
 
 def run(cmd):
