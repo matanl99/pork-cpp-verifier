@@ -197,7 +197,7 @@ std::string quotedName(const std::string& function) {
 }  // namespace
 
 std::optional<Limit> limitOf(const std::string& reason, const std::string& function, const std::string& prover,
-                             unsigned sizeBound, bool limitHit) {
+                             unsigned sizeBound, bool limitHit, const std::optional<ProverStop>& stop) {
   const std::string kind = notSilverKind(reason);
   if (kind != "no answer" && kind != "model limit" && kind != "not supported") return std::nullopt;
   std::string_view r(reason);
@@ -244,6 +244,42 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
         return l;
       }
       if (r.contains("timed out after ") || r.contains("budget exhausted after ")) limitHit = true;
+    } else if (stop && !stop->reason.empty() && r.starts_with(stop->reason)) {
+      // The stop as the prover and the query gave it: no wording is read.
+      l.phase = stop->phase;
+      if (!stop->tool.empty()) l.tool = stop->tool;
+      if (!stop->limit) {
+        l.kind = "tool error";
+        return l;
+      }
+      if (stop->budgetSeconds != 0) {
+        l.tool = "pork";
+        const std::uint64_t s = stop->budgetSeconds;
+        l.kind = "time";
+        l.value = s;
+        l.unit = "s";
+        l.option = "--silver-budget";
+        l.rerun = chosen + " --silver-budget=" + std::to_string(2 * s);
+        return l;
+      }
+      auto measured = [&](std::string k, std::uint64_t value, std::string unit, std::string option, std::string rerun) {
+        l.kind = std::move(k);
+        l.value = value;
+        l.unit = std::move(unit);
+        l.option = std::move(option);
+        l.rerun = chosen + " " + rerun;
+        return l;
+      };
+      if (stop->memoryMB != 0)
+        return measured("memory", stop->memoryMB, "MB", "--silver-memory",
+                        "--silver-memory=" + std::to_string(2ull * stop->memoryMB));
+      if (stop->conflicts != 0)
+        return measured("conflicts", stop->conflicts, "conflicts", "--silver-conflicts",
+                        "--silver-conflicts=" + std::to_string(2ull * stop->conflicts));
+      if (const std::uint64_t s = stop->timeoutSeconds; s != 0)
+        return measured("time", s, "s", "--silver-timeout",
+                        s < 120 ? "--silver-effort=thorough" : "--silver-timeout=" + std::to_string(2 * s));
+      // A limit the stop does not measure: read the reason as before.
     }
     for (std::string_view t : {"esbmc", "cbmc", "eva"})
       if (r.contains(std::string(t) + " ")) {

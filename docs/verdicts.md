@@ -79,8 +79,11 @@ file cannot be written: then pork says so and exits with 2, as for
   verdict does:
   `{"phase": "proof", "tool": "cbmc", "kind": "time", "value": 10, "unit": "s",
   "option": "--silver-timeout", "rerun": "--silver-function=f --silver-effort=thorough"}`.
-  - `phase`: `translation`, `proof`, `reachability`, `self-test` or
-    `selection` (not chosen by `--silver-function`);
+  - `phase`: `translation`, `proof`, `reachability`, `self-test` (the
+    precondition and `PORK_PROVED_FOR` self-tests) or `selection` (not
+    chosen by `--silver-function`). For a prover that stopped, the phase,
+    the tool and the limit come from the query and the prover, not from
+    the wording of the message;
   - `tool`: `pork` or the prover (`cbmc`, `esbmc`);
   - `kind`: `time`, `memory`, `conflicts`, `iterations`, `elements`,
     `characters`, `bounds`, `not translated`, `not run`, or `tool error` (the

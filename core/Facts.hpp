@@ -785,6 +785,21 @@ struct GoldResult {
 };
 
 // Slutligt besked för en funktion.
+// SLV-188: where a prover stopped without an answer, as data: the phase of
+// the query (proof, reachability, self-test), the tool, the limit it
+// stopped at, and the reason text the verdict got from it. The report
+// reads it only while the verdict's reason still starts with that text: a
+// later step that writes another reason leaves the stop behind, and the
+// reason is then read as before.
+struct ProverStop {
+  std::string phase;
+  std::string tool;
+  bool limit = false;  // at a limit (time, budget, memory, conflicts), not a failure of the tool
+  unsigned timeoutSeconds = 0, budgetSeconds = 0, memoryMB = 0, conflicts = 0;
+  std::string reason;
+  bool operator==(const ProverStop&) const = default;
+};
+
 struct Verdict {
   enum class Kind { silver, stone, trusted, notStone };
 
@@ -826,6 +841,7 @@ struct Verdict {
   // SLV-89: inte silver för att bevisaren inte svarade inom en gräns (tid,
   // minne, konflikter): inget fynd. Räknas i rapportens sista rad.
   bool limitHit = false;
+  std::optional<ProverStop> stop{};
   // silver whose proof covers inputs of at most this many elements
   // (--vector-bound): the report says `silver (up to N elements)`. 0: the
   // proof covers every input the types allow.

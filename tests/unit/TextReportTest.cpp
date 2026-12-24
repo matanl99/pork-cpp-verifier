@@ -917,6 +917,34 @@ TEST(TextReport, LimitOfMemoryAndConflicts) {
             "proof (cbmc): 1000 conflicts; rerun with --silver-function=ns::f --silver-conflicts=2000");
 }
 
+// SLV-188: the stop as data gives the line, whatever the message says; a
+// reason the stop no longer starts is read as before.
+TEST(TextReport, LimitFromTheStopNotTheWording) {
+  auto line = [](const std::string& reason, pork::ProverStop stop) {
+    auto v = pork::Verdict::stone();
+    v.reason = reason;
+    v.limitHit = stop.limit;
+    v.stop = std::move(stop);
+    std::string out = functionLine(v).out;
+    std::size_t at = out.find("  limit: ");
+    return at == std::string::npos ? std::string() : out.substr(at + 9, out.find('\n', at) - at - 9);
+  };
+  const std::string worded = "prover failed (reachability self-test): the run was stopped";
+  EXPECT_EQ(line(worded, {"reachability", "esbmc", true, 3, 0, 0, 0, worded}),
+            "reachability (esbmc): time 3 s; rerun with --silver-function=ns::f --silver-effort=thorough");
+  EXPECT_EQ(line(worded, {"reachability", "esbmc", true, 0, 3, 0, 0, worded}),
+            "reachability (pork): time 3 s; rerun with --silver-function=ns::f --silver-budget=6");
+  const std::string selfTest = "prover failed (precondition self-test): out of time";
+  EXPECT_EQ(line(selfTest, {"self-test", "cbmc", true, 0, 0, 4096, 0, selfTest}),
+            "self-test (cbmc): memory 4096 MB; rerun with --silver-function=ns::f --silver-memory=8192");
+  EXPECT_EQ(line("prover failed: something else", {"proof", "cbmc", false, 0, 0, 0, 0, "prover failed: something else"}),
+            "proof (cbmc): tool error, not a limit of the model");
+  // Another reason than the stop's: the wording is read.
+  EXPECT_EQ(line("prover failed: cbmc timed out after 10 s (raise --silver-timeout)",
+                 {"reachability", "esbmc", true, 3, 0, 0, 0, worded}),
+            "proof (cbmc): time 10 s; rerun with --silver-function=ns::f --silver-effort=thorough");
+}
+
 // A tool that failed is no limit: more time or memory is not the advice.
 TEST(TextReport, ToolErrorIsNoTimeout) {
   EXPECT_EQ(limitLine("prover failed: cbmc failed (exit 139)"), "proof (cbmc): tool error, not a limit of the model");

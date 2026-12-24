@@ -82,8 +82,10 @@ struct Limit {
 };
 // limitHit: the prover stopped at a limit of time, memory or conflicts
 // (Verdict::limitHit); without it a prover that failed is a tool error.
+// stop: where the prover stopped, as data (Verdict::stop); read when the
+// reason starts with its text, else the reason's wording is read.
 std::optional<Limit> limitOf(const std::string& reason, const std::string& function, const std::string& prover,
-                             unsigned sizeBound, bool limitHit);
+                             unsigned sizeBound, bool limitHit, const std::optional<ProverStop>& stop = std::nullopt);
 // `proof (cbmc): time 10 s; rerun with --silver-function=f --silver-effort=thorough`
 std::string limitText(const Limit& l);
 

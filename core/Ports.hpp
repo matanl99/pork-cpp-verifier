@@ -140,6 +140,13 @@ struct ProverError {
   // SLV-100: programmet hör till en funktion som --silver-function inte valde,
   // och inget sparat svar fanns. Inget svar, och inget försök.
   bool notRun = false;
+  // What ended the run, as data, so that no one reads it from `message`:
+  // the tool that ran, and with timedOut the limit it was stopped at, the
+  // prover's time limit (--silver-timeout) or the function's budget
+  // (--silver-budget), in seconds (0 = not known).
+  std::string tool{};
+  unsigned timeoutSeconds = 0;
+  unsigned budgetSeconds = 0;
 
   bool operator==(const ProverError&) const = default;
 };

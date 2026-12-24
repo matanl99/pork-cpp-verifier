@@ -326,7 +326,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   }
   // SLV-188: what stopped Silver, and how to prove the function past it.
   const std::optional<Limit> limit =
-      v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit) : std::nullopt;
+      v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit, v.stop) : std::nullopt;
   if (!v.unchecked.empty()) {
     // SLV-150: what Silver did not check, beyond the model or at all.
     out_ << (notSilverKind(v.reason) == "model limit" ? "  unchecked beyond the model: " : "  unchecked: ");

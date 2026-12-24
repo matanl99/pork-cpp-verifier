@@ -273,6 +273,17 @@ std::string failedText(const ProverError& e, const std::string& where = "") {
   return e.notRun ? std::string(kNotProvedInThisRun) : "prover failed" + where + ": " + e.message;
 }
 
+// SLV-188: the verdict's reason is the prover's failure in `phase`: what
+// stopped it, as data, for the report's limit line.
+void noteStop(Verdict& v, const ProverError& e, std::string phase, const std::string& reason) {
+  if (e.notRun) {
+    v.stop.reset();
+    return;
+  }
+  v.stop = ProverStop{std::move(phase), e.tool, hitLimit(e), e.timeoutSeconds, e.budgetSeconds,
+                      e.outOfMemoryAt, e.gaveUpAt, reason};
+}
+
 // The translation renames C++ names that are keywords in C (`restrict` is
 // `restrict_pork` in the program): a finding says the C++ name again.
 // Replaces the word c (not part of a longer name) by w everywhere in d.
@@ -1065,6 +1076,7 @@ std::vector<ContractProbe> silver(
       if (!sat) {
         v.reason = failedText(sat.error(), " (precondition self-test)");
         v.limitHit = hitLimit(sat.error());
+        noteStop(v, sat.error(), "self-test", v.reason);
         continue;
       }
       if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
@@ -1085,6 +1097,7 @@ std::vector<ContractProbe> silver(
       if (!sat) {
         v.reason = failedText(sat.error(), " (PORK_PROVED_FOR self-test)");
         v.limitHit = hitLimit(sat.error());
+        noteStop(v, sat.error(), "self-test", v.reason);
       } else if (sat->empty()) {
         v.reason = "PORK_PROVED_FOR has no witness under the preconditions";
         if (boundOf(work[i]) && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
@@ -1098,6 +1111,7 @@ std::vector<ContractProbe> silver(
     if (!failures) {
       v.reason = failedText(failures.error());
       v.limitHit = hitLimit(failures.error());
+      noteStop(v, failures.error(), "proof", v.reason);
       v.safetyTimedOut = failures.error().timedOut && !failures.error().notRun &&
                          (run.empty() || run[work[i].proof]);
       if (v.safetyTimedOut && v.loopsSeen == v.loopsMatched) {
@@ -1171,6 +1185,7 @@ std::vector<ContractProbe> silver(
       if (!r) {
         why = failedText(r.error(), " (reachability self-test)");
         v.limitHit = hitLimit(r.error());
+        noteStop(v, r.error(), "reachability", why);
       } else {
         std::set<std::size_t> hit;
         const std::string prefix = std::string(kReachMarker) + " " + root.name + " ";
@@ -1413,6 +1428,7 @@ std::vector<ContractProbe> silver(
           } else {
             v.reason = failedText(provedB.error());
             v.limitHit = hitLimit(provedB.error());
+            noteStop(v, provedB.error(), "proof", v.reason);
             v.safetyTimedOut = provedB.error().timedOut;
           }
         }

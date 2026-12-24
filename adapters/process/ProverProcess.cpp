@@ -522,10 +522,16 @@ Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef
 std::expected<int, ProverError> run(llvm::StringRef name, llvm::StringRef program,
                                     llvm::ArrayRef<llvm::StringRef> args,
                                     llvm::ArrayRef<std::optional<llvm::StringRef>> redirects, Limits limits) {
+  const unsigned timeout = limits.timeoutSeconds;
   Outcome outcome = runProcess(name, program, args, redirects, std::move(limits));
   if (outcome.ending == Ending::exited) return outcome.exitCode;
   const bool limit = outcome.ending == Ending::timedOut || outcome.ending == Ending::budgetExhausted;
-  return std::unexpected(ProverError{std::move(outcome.message), limit});
+  ProverError e{std::move(outcome.message), limit};
+  e.tool = name.str();
+  if (outcome.ending == Ending::timedOut) e.timeoutSeconds = timeout;
+  if (outcome.ending == Ending::budgetExhausted && ProofBudget::current() != nullptr)
+    e.budgetSeconds = ProofBudget::exhausted().budgetSeconds;
+  return std::unexpected(std::move(e));
 }
 
 }  // namespace pork::process

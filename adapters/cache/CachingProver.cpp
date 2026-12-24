@@ -57,6 +57,7 @@ llvm::json::Value toJson(const ProofResult& r, double seconds, unsigned timeoutL
     o["timeout"] = r.error().message;
     o["timeoutLimit"] = static_cast<int64_t>(timeoutLimit);
   }
+  if (!r && !r.error().tool.empty()) o["tool"] = r.error().tool;
   return o;
 }
 
@@ -70,21 +71,30 @@ std::optional<Entry> fromJson(llvm::StringRef text) {
   if (o == nullptr || o->getInteger("format") != kFormat) return std::nullopt;
   Entry e;
   e.seconds = o->getNumber("seconds").value_or(0);
+  // The tool, when the entry names it (entries written before have none).
+  std::string tool = o->getString("tool").value_or("").str();
   if (auto t = o->getString("timeout")) {
-    e.result = std::unexpected(ProverError{t->str(), true});
+    ProverError err{t->str(), true};
     e.timeoutLimit = static_cast<unsigned>(o->getInteger("timeoutLimit").value_or(0));
+    err.tool = tool;
+    err.timeoutSeconds = e.timeoutLimit;
+    e.result = std::unexpected(std::move(err));
     return e;
   }
   if (auto t = o->getString("outOfMemory")) {
     unsigned limit = static_cast<unsigned>(o->getInteger("memoryLimit").value_or(0));
     if (limit == 0) return std::nullopt;
-    e.result = std::unexpected(ProverError{t->str(), false, 0, limit});
+    ProverError err{t->str(), false, 0, limit};
+    err.tool = tool;
+    e.result = std::unexpected(std::move(err));
     return e;
   }
   if (auto t = o->getString("gaveUp")) {
     unsigned limit = static_cast<unsigned>(o->getInteger("conflictLimit").value_or(0));
     if (limit == 0) return std::nullopt;
-    e.result = std::unexpected(ProverError{t->str(), false, limit});
+    ProverError err{t->str(), false, limit};
+    err.tool = tool;
+    e.result = std::unexpected(std::move(err));
     return e;
   }
   const llvm::json::Array* failures = o->getArray("failures");
@@ -181,7 +191,9 @@ ProofResult CachingProver::prove(const std::string& program) {
       }
       if (!e->result) {
         ++timeouts_;
-        return std::unexpected(ProverError{e->result.error().message + " (cached)", true});
+        ProverError err = e->result.error();
+        err.message += " (cached)";
+        return std::unexpected(std::move(err));
       }
       return e->result;
     }

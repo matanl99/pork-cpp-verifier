@@ -212,7 +212,11 @@ ProofResult EvaProver::prove(const std::string& program) {
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path),
                                                 llvm::StringRef(errors.path)};
   auto run = process::run("frama-c", *framac, args, redirects, {options_.timeoutSeconds, options_.memoryLimitMB});
-  if (!run) return std::unexpected(run.error());
+  if (!run) {
+    ProverError e = run.error();
+    e.tool = "eva";  // the prover, as the report names it
+    return std::unexpected(std::move(e));
+  }
 
   auto out = process::readOutputs(output, errors);
   if (!out) return std::unexpected(ProverError{"cannot read frama-c output"});

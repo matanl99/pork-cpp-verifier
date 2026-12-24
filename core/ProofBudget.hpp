@@ -48,8 +48,10 @@ class ProofBudget {
   // The deadline is immutable while a scope is active.
   static bool expired() { return current_ && Clock::now() >= current_->deadline_; }
   static ProverError exhausted() {
-    return {"Silver function budget exhausted after " + std::to_string(current_->seconds_) +
-            " s (raise --silver-budget)", true};
+    ProverError e{"Silver function budget exhausted after " + std::to_string(current_->seconds_) +
+                  " s (raise --silver-budget)", true};
+    e.budgetSeconds = current_->seconds_;
+    return e;
   }
 };
 
