@@ -35,6 +35,15 @@ struct OwningUses {
   std::set<const clang::Expr*> sanctioned;  // new, delete, o.f i std::exchange
 };
 
+// A method effect belongs to a verified field, never to a method name.
+enum class OwnerEffect { none, swap, move, empty, replace, release };
+struct OwnerProof {
+  OwningUses uses;
+  std::map<const clang::CXXMethodDecl*, OwnerEffect> effects;
+};
+bool testOwnerFlow();
+std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl&);
+
 namespace owning_detail {
 
 // Uttrycket namnger fältet (som medlem eller som medlemspekare `&C::f`).
@@ -531,7 +540,29 @@ class OwningFields {
     if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
     if (arrayLength(f, &uses_)) return memo_[&f] = std::nullopt;
     if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
-    return memo_[&f] = ownedFieldProblem(f, uses_);
+    auto issue = ownedFieldProblem(f, uses_);
+    if (issue && testOwnerFlow()) {
+      if (auto proof = proveOwnerMethods(f)) {
+        uses_.sanctioned.merge(proof->uses.sanctioned);
+        effects_.merge(proof->effects);
+        inferred_.insert(&f);
+        issue.reset();
+      }
+    }
+    return memo_[&f] = issue;
+  }
+  bool inferred(const clang::CXXRecordDecl* rd) {
+    if (!testOwnerFlow() || !rd || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (rd->field_empty()) return false;
+    const auto* f = *rd->field_begin();
+    return owning(f) && inferred_.contains(f);
+  }
+  OwnerEffect effect(const clang::FunctionDecl* fd) {
+    const auto* m = clang::dyn_cast_or_null<clang::CXXMethodDecl>(fd);
+    if (!m || !inferred(m->getParent())) return OwnerEffect::none;
+    const auto it = effects_.find(m->getCanonicalDecl());
+    return it == effects_.end() ? OwnerEffect::none : it->second;
   }
   bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }
   // STN-108: en klass (utan baser) vars alla fält är ägande fält. Tillståndet
@@ -570,6 +601,8 @@ class OwningFields {
  private:
   std::map<const clang::FieldDecl*, std::optional<std::string>> memo_;
   OwningUses uses_;
+  std::set<const clang::FieldDecl*> inferred_;
+  std::map<const clang::CXXMethodDecl*, OwnerEffect> effects_;
 };
 
 }  // namespace pork

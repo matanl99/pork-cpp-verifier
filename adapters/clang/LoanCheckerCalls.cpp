@@ -753,6 +753,13 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // types: a self move assignment, and std may assume an rvalue
       // reference argument is unique ([res.on.arguments]/1.3).
       if (selfSwapDefined(fd, call, oi.e, oj.e)) continue;
+      if (types_.owningFields().effect(fd) == OwnerEffect::swap) {
+        const auto* lhs = dyn_cast<DeclRefExpr>(oi.e->IgnoreParens());
+        const auto* rhs = dyn_cast<DeclRefExpr>(oj.e->IgnoreParens());
+        const auto* local = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
+        if (local && rhs && local == rhs->getDecl() && local->hasLocalStorage() &&
+            !local->getType()->isReferenceType()) continue;
+      }
       if (selfAssignDefined(fd) || guardedSelfMove(call, types_.owningFields())) continue;
       for (const PlaceRef& a : refs[i].places)
         for (const PlaceRef& b : refs[j].places)

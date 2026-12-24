@@ -43,7 +43,9 @@ inline bool guardedSelfMove(const clang::Stmt* s, OwningFields& owners) {
   const auto* arg = moveArg(op->getArg(1));
   const auto* rhs = arg ? dyn_cast<DeclRefExpr>(arg->IgnoreParens()) : nullptr;
   const auto* v = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
-  return m && v && rhs && rhs->getDecl() == v && v->isLocalVarDecl() && v->hasLocalStorage() &&
-         !v->getType()->isReferenceType() && scalarAssignment(*m, owners);
+  if (!m || !v || !rhs || rhs->getDecl() != v || !v->isLocalVarDecl() || !v->hasLocalStorage() ||
+      v->getType()->isReferenceType()) return false;
+  const auto effect = owners.effect(m);
+  return effect == OwnerEffect::move || effect == OwnerEffect::swap || scalarAssignment(*m, owners);
 }
 }  // namespace pork

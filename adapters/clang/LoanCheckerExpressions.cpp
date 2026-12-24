@@ -452,6 +452,10 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
     return {{{rootOf(ownership_.owner(), Root::object), {nullptr}}, false}};
   // STN-244: a fresh scalar given straight to a consumer borrows nothing.
   if (isa<CXXNewExpr>(e) && ownership_.checked(e)) return {};
+  // The field proof tracks this allocation through a temporary until
+  // installation. Fresh storage has no loan on a pre-existing object.
+  if (isa<CXXNewExpr>(e) && types_.owningFields().effect(&fd_) == OwnerEffect::replace &&
+      types_.owningFields().sanctioned(e)) return {};
   if (const auto* c = dyn_cast<CallExpr>(e)) return callResult(c, s);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return constructResult(c, s);
   if (const auto* l = dyn_cast<InitListExpr>(e)) {

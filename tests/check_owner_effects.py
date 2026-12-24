@@ -1,0 +1,42 @@
+"""Check caller obligations in the isolated STN-106 integration mode."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+data = Path(__file__).resolve().parent / "unique_owner"
+command = [sys.argv[1], "--jobs=1", "--no-warnings", "--color=never", "--trust",
+           str(data / "unique_owner.trust"), str(data / "field_effects.cpp"), "--", "-std=c++23"]
+
+
+def run(mode, *flags):
+    p = subprocess.run([command[0], *flags, *command[1:]], env=dict(os.environ, PORK_TEST_OWNER_FLOW=mode),
+                       text=True, capture_output=True, timeout=20)
+    assert p.returncode in (0, 1), p
+    return p.stdout
+
+
+def expect(output, names, prefix, reason=""):
+    for name in names.split():
+        lines = [line for line in output.splitlines() if ": " + name + ": " in line]
+        assert len(lines) == 1 and ": " + name + ": " + prefix in lines[0] and reason in lines[0], (name, lines)
+
+
+expect(run("0"), "swapGood consumed resetGood", "not-stone")
+flow = run("1")
+expect(flow, "swapGood assignGood twiceGood beforeClear consumed named repeated consume flipBoth resetGood moveGood explicitGood",
+       "stone")
+expect(flow, "swapBad assignBad twiceBad viaAlias clearBad emptyAfterTake emptyAfterLocal emptyAfterCall "
+       "emptyAfterFlip moveBad moveEmpty defaultEmpty explicitBad explicitEmpty", "not-stone: loans", "may be empty")
+expect(flow, "staleClear staleSwap stalePeer staleAssign staleTake staleReset", "not-stone: loans", "borrows")
+expect(flow, "lost lostLocal mixed doubleDelete useAfterDelete", "not-stone: released ownership")
+expect(flow, "wrongDelete", "not-stone")
+expect(flow, "sameFlip sameAssign sameMove", "stone")
+expect(flow, "sameEmpty", "not-stone: loans", "may be empty")
+expect(flow, "sameViaRef", "not-stone")
+
+if shutil.which("cbmc"):
+    silver = run("1", "--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
+    expect(silver, "Box::take Temp::reset", "stone: not silver", "method-based ownership proof")
+    expect(silver, "consumed swapGood moveGood resetGood", "stone: not silver")

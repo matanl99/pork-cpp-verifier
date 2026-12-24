@@ -292,6 +292,8 @@ add_test(NAME local_owner_prefix
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_prefix.py ${CMAKE_CXX_COMPILER})
 add_test(NAME local_owner_paths
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_paths.py $<TARGET_FILE:pork>)
+add_test(NAME owner_effects
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_effects.py $<TARGET_FILE:pork>)
 add_test(NAME owner_comparison
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_comparison.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_review

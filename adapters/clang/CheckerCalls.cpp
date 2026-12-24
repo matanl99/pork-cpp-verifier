@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "OwnerConsumption.hpp"
 #include "OwnerAssignment.hpp"
 #include "TaskThread.hpp"
 #include "CompositionRoot.hpp"
@@ -2785,6 +2786,8 @@ bool Checker::releasedInto(const CXXRecordDecl& released, QualType to) {
 Reason Checker::ownershipTransfer(const CallParts& c) {
   const FunctionDecl& callee = *c.callee;
   const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+  if (types_.owning().effect(md) == OwnerEffect::release && !ownerConsumer(c.call, callee.getASTContext()))
+    return "released ownership requires scalar delete directly or through a single-use local";
   if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation())) return std::nullopt;
   if (md == nullptr || (md->getParent()->getQualifiedNameAsString() != "std::unique_ptr" &&
                         md->getParent()->getQualifiedNameAsString() != "std::shared_ptr" &&

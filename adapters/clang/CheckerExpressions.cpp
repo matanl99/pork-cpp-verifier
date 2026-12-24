@@ -1,4 +1,5 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
+#include "OwnerConsumption.hpp"
 #include "Checker.hpp"
 #include "PostIdentity.hpp"
 #include "LocalOwner.hpp"
@@ -860,9 +861,11 @@ Reason Checker::expr(const Expr* e) {
     return expr(n->getInitializer());
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {
-    if (!types_.owning().sanctioned(d) && !(ownership_ && ownership_->checked(d))) return std::string("delete-expression outside the destructor of an owning field (STN-106)");
+    bool consumed = consumesOwner(*d, types_.owning(), const_cast<ASTContext&>(types_.context()));
+    if (!consumed && !types_.owning().sanctioned(d) && !(ownership_ && ownership_->checked(d))) return std::string("delete-expression outside the destructor of an owning field (STN-106)");
     if (auto r = recordCallee(*d->getOperatorDelete())) return r;
     if (auto r = destroyed(d->getDestroyedType())) return r;
+    if (consumed) return effectAllowed(d->getArgument());
     return expr(d->getArgument());
   }
 

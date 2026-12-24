@@ -1,4 +1,5 @@
 // The loan model's checker: data() on a vector, span or view.
+#include "OwnerConsumption.hpp"
 #include "TaskThread.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
@@ -903,6 +904,11 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,
     // och sammanfattningen (räknad under kravet att källan är full) gäller inte.
     const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
+    const auto ownerEffect = types_.owningFields().effect(amd);
+    const bool ownerSwap = ownerEffect == OwnerEffect::swap;
+    const bool ownerMove = ownerEffect == OwnerEffect::move;
+    if ((ownerMove || ownerSwap) && ops.size() != 2)
+      return fail(c, "cannot resolve the two owner operands");
     bool transfer = assign != nullptr && amd != nullptr &&
                     (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
                     (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
@@ -911,11 +917,14 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
                               !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
       assign = nullptr;
     // Källan sparas före anropet (som tömmer det den flyttas från).
+    // The operator syntax and the explicit a.operator=(...) call have
+    // different AST nodes. Both have the same normalized operands.
+    const Expr* lhs = ownerMove ? ops[0].e : assign ? assign->getArg(0) : nullptr;
+    const Expr* rhs = ownerMove ? ops[1].e : assign ? assign->getArg(1) : nullptr;
     std::optional<Place> source;
-    if (assign != nullptr &&
-        !assign->getArg(1)->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
-      source = Place{rootOf(assign, Root::temporary), {}};
-      initFrom(*source, assign->getArg(1), s);
+    if (rhs && !rhs->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
+      source = Place{rootOf(c, Root::temporary), {}};
+      initFrom(*source, rhs, s);
     }
     // release(): pekaren är null precis när källan var tom; tillståndet sparas
     // före anropet (som tömmer källan) för den nya ägaren (STN-90).
@@ -932,7 +941,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // swap: tillstånden byter plats ([unique.ptr.single.modifiers], [utility.swap]).
     std::vector<Place> swapped;
     std::vector<std::vector<Place>> swapTargets;
-    if (lrule.swaps && ops.size() == 2) {
+    if ((lrule.swaps || ownerSwap) && ops.size() == 2) {
       for (unsigned k = 0; k < 2; ++k) {
         swapTargets.push_back(trackedPlaces(ops[k].e, s));
         Place key{rootOf(k == 0 ? static_cast<const Stmt*>(c) : c->getCallee(), Root::temporary), {}};
@@ -952,17 +961,28 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
     }
     if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-    if (own != nullptr && !transfer) ownRequirements(c, fd, ops, *own, s);
-    else if (own == nullptr && !transfer) unknownRequirements(c, fd, lrule, ops, s);
+    if (!transfer && ownerEffect == OwnerEffect::none) {
+      if (own) ownRequirements(c, fd, ops, *own, s);
+      else unknownRequirements(c, fd, lrule, ops, s);
+    }
     callEffects(c, fd, ops, s);
-    if (own != nullptr && !transfer) ownExit(c, fd, ops, *own, s);
-    if (transfer && amd->isMoveAssignmentOperator())
-      for (const Place& p : trackedPlaces(assign->getArg(1), s)) setEmpty(p, s);
-    if (assign != nullptr) {
-      std::vector<Place> target = trackedPlaces(assign->getArg(0), s);
+    if (own && !transfer && ownerEffect == OwnerEffect::none) ownExit(c, fd, ops, *own, s);
+    if ((ownerEffect == OwnerEffect::empty || ownerEffect == OwnerEffect::release ||
+         ownerEffect == OwnerEffect::replace) && !ops.empty()) {
+      auto targets = trackedPlaces(ops.front().e, s);
+      for (auto target : targets) {
+        target.path.push_back(*amd->getParent()->field_begin());
+        if (ownerEffect == OwnerEffect::replace && targets.size() == 1) setFull(target, s);
+        else setEmpty(target, s);
+      }
+    }
+    if (ownerMove || (transfer && amd->isMoveAssignmentOperator()))
+      for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
+    if (lhs) {
+      std::vector<Place> target = trackedPlaces(lhs, s);
       for (const Place& t : target) {
         if (!source) setEmpty(t, s);
-        else if (target.size() == 1) copyStates(t, *source, assign->getArg(0)->getType(), s);
+        else if (target.size() == 1) copyStates(t, *source, lhs->getType(), s);
         else if (anyEmpty(*source, s)) setEmpty(t, s);
       }
       if (source) clearUnder(*source, s);
@@ -1169,6 +1189,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // delete av ett ägande fält i destruktorn (fältet dinglar: som tomt).
   if (const auto* n = dyn_cast<CXXNewExpr>(st); n != nullptr && types_.owningFields().sanctioned(n)) return;
   if (const auto* d = dyn_cast<CXXDeleteExpr>(st)) {
+    if (consumesOwner(*d, types_.owningFields(), fd_.getASTContext())) return;
     if (types_.owningFields().owningMember(d->getArgument()) != nullptr && types_.owningFields().sanctioned(d)) {
       for (const Place& p : trackedPlaces(d->getArgument()->IgnoreParenImpCasts(), s)) setEmpty(p, s);
       return;

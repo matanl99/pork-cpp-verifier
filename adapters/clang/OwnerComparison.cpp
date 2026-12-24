@@ -47,6 +47,13 @@ class Method {
   const ParmVarDecl* peer;
   bool same;
   std::optional<std::string> failure;
+  OwningUses* evidence;
+  std::optional<Path> normal;
+  std::optional<OwnerSlot> returned;
+
+  void permit(const Expr* e) {
+    if (evidence) evidence->sanctioned.insert(e);
+  }
 
   bool fail(const Stmt* s, std::string why) {
     if (!failure)
@@ -74,7 +81,14 @@ class Method {
       return fail(at, "exceptional exit: " + state(p.receiver));
     }
     if (!p.temporary.canDiscard()) return fail(at, "temporary still owns an allocation");
-    if (destroying ? p.receiver.destructorExit() : p.receiver.valid()) return true;
+    if (destroying ? p.receiver.destructorExit() : p.receiver.valid()) {
+      if (!normal) normal = p;
+      else {
+        normal->receiver.join(p.receiver);
+        normal->argument.join(p.argument);
+      }
+      return true;
+    }
     return fail(at, "exit: " + state(p.receiver));
   }
 
@@ -85,10 +99,20 @@ class Method {
     if (const auto* n = plainNew(e, field.getType()->getPointeeType(), field.getASTContext())) {
       if (!exit(p, n, true)) return false;
       if (mentionsField(n, field)) return fail(n, "field in allocation expression");
+      if (evidence && !isa<CXXConstructorDecl>(method) && n->getInitializer() &&
+          n->getInitializer()->HasSideEffects(field.getASTContext()))
+        return fail(n, "allocation initializer with effects");
+      permit(n);
       return dest.acquire() || fail(e, "overwrite of " + state(dest));
     }
     OwnerSlot* source = nullptr;
-    if (literalExchange(e)) source = slot(p, cast<CallExpr>(e)->getArg(0));
+    if (literalExchange(e)) {
+      const auto* call = cast<CallExpr>(e);
+      if (evidence && !field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation()))
+        return fail(e, "non-library exchange");
+      source = slot(p, call->getArg(0));
+      permit(call->getArg(0)->IgnoreParenImpCasts());
+    }
     if (p.local && variable(e) == p.local) {
       source = &p.temporary;
       p.local = nullptr;
@@ -102,8 +126,10 @@ class Method {
     if (test.isConsteval() || test.isConstexpr() || test.getInit() || test.getConditionVariable())
       return fail(&test, "unsupported conditional");
     const auto* cond = test.getCond();
-    if (peer && selfGuard(cond, *peer))
+    if (peer && selfGuard(cond, *peer)) {
+      permit(cond->IgnoreParens());
       return walk(p, same ? test.getElse() : test.getThen());
+    }
     const Expr* operand = cond->IgnoreParenImpCasts();
     bool nonnull = true;
     if (const auto* op = dyn_cast<BinaryOperator>(operand); op && op->isEqualityOp()) {
@@ -161,6 +187,8 @@ class Method {
         if (literalExchange(e) && method.getReturnType()->isPointerType()) {
           OwnerSlot result;
           if (!transfer(p, result, e)) return false;
+          if (returned) returned->join(result);
+          else returned = result;
         } else {
           const auto* u = dyn_cast<UnaryOperator>(e);
           if (!u || u->getOpcode() != UO_Deref || !isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()) ||
@@ -192,16 +220,25 @@ class Method {
       auto* target = slot(p, d->getArgument());
       if (!target || d->isArrayForm() || !globalAllocation(d->getOperatorDelete()))
         return fail(d, "unsupported deletion");
+      permit(d);
       return target->erase() || fail(d, "delete of " + state(*target));
     }
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign)
-      if (auto* target = slot(p, b->getLHS())) return transfer(p, *target, b->getRHS());
+      if (auto* target = slot(p, b->getLHS())) {
+        if (evidence && target != &p.receiver) return fail(b, "write to peer");
+        permit(b);
+        return transfer(p, *target, b->getRHS());
+      }
     if (const auto* call = dyn_cast<CallExpr>(s); call && call->getNumArgs() == 2 &&
         call->getDirectCallee() && call->getDirectCallee()->getQualifiedNameAsString() == "std::swap" &&
         isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts())) {
       auto* a = slot(p, call->getArg(0));
       auto* b = slot(p, call->getArg(1));
-      if (a && b) return a->swapWith(*b) || fail(call, "swap of invalid fields");
+      if (a && b) {
+        if (evidence && !field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation()))
+          return fail(call, "non-library swap");
+        return a->swapWith(*b) || fail(call, "swap of invalid fields");
+      }
     }
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
         sibling(b->getLHS()) && b->getLHS()->getType()->isArithmeticType() &&
@@ -211,8 +248,20 @@ class Method {
   }
 
  public:
-  Method(const FieldDecl& f, const CXXMethodDecl& m, const ParmVarDecl* arg, bool alias)
-      : field(f), method(m), peer(arg), same(alias) {}
+  Method(const FieldDecl& f, const CXXMethodDecl& m, const ParmVarDecl* arg, bool alias, OwningUses* uses = nullptr)
+      : field(f), method(m), peer(arg), same(alias), evidence(uses) {}
+
+  // Determine occupancy on one concrete entry. No transition is inferred
+  // from a method name or just from the presence of a swap or exchange.
+  bool evaluate(OwnerSlot self, OwnerSlot arg, Path& out, std::optional<OwnerSlot>& result) {
+    Path p;
+    p.receiver = self;
+    p.argument = arg;
+    if (!walk(p, method.getBody()) || (p.live && !exit(p, method.getBody())) || !normal) return false;
+    out = *normal;
+    result = returned;
+    return true;
+  }
 
   std::optional<std::string> run() {
     Path p;
@@ -234,6 +283,7 @@ class Method {
           continue;
         }
         if (!nulledByHand(*ctor, init, field, peer, field.getASTContext()).empty()) {
+          if (evidence) return "manual move requires its original summary";
           if (!p.receiver.takeFrom(p.argument)) return "invalid constructor transfer";
         } else if (!transfer(p, p.receiver, init)) return failure;
       }
@@ -251,7 +301,50 @@ class Method {
   }
 };
 
-std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f) {
+OwnerEffect summarize(const FieldDecl& f, const CXXMethodDecl& m, const ParmVarDecl* peer) {
+  if (m.isStatic() || m.isConst() || m.isVirtual() || m.isTemplated()) return OwnerEffect::none;
+  if (peer && m.getNumParams() != 1) return OwnerEffect::none;
+  if (!peer)
+    for (const auto* param : m.parameters())
+      if (!param->getType()->isArithmeticType()) return OwnerEffect::none;
+  bool swaps = peer != nullptr;
+  bool moves = swaps && m.isMoveAssignmentOperator();
+  bool releases = !peer && !m.getNumParams() && f.getASTContext().hasSameType(m.getReturnType(), f.getType());
+  bool clears = !peer && m.getReturnType()->isVoidType();
+  bool replaces = clears;
+  for (bool full : {false, true}) {
+    for (bool other : {false, true}) {
+      auto a = OwnerSlot::entry(), b = OwnerSlot::entry();
+      if (a.refine(full) != OwnerSlot::Edge::reachable || b.refine(other) != OwnerSlot::Edge::reachable)
+        return OwnerEffect::none;
+      Path out;
+      std::optional<OwnerSlot> result;
+      if (!Method(f, m, peer, false).evaluate(a, b, out, result)) return OwnerEffect::none;
+      // A caller may use the same local twice only if the alias case
+      // preserves both possible input occupancies.
+      if (peer && full == other) {
+        Path self;
+        std::optional<OwnerSlot> ret;
+        if (!Method(f, m, peer, true).evaluate(a, a, self, ret) || ret || self.receiver != a)
+          return OwnerEffect::none;
+      }
+      swaps &= !result && out.receiver == b && out.argument == a;
+      moves &= !result && out.receiver == b && out.argument.canDiscard();
+      releases &= result == a && out.receiver.canDiscard();
+      clears &= !result && out.receiver.canDiscard();
+      replaces &= !result && out.receiver.canDereference();
+      if (!peer) break;
+    }
+  }
+  if (swaps) return OwnerEffect::swap;
+  if (moves) return OwnerEffect::move;
+  if (releases) return OwnerEffect::release;
+  if (clears) return OwnerEffect::empty;
+  if (replaces) return OwnerEffect::replace;
+  return OwnerEffect::none;
+}
+
+std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, OwnerProof* proof = nullptr) {
   if (auto why = ownerStructureProblem(f)) return why;
   if (rd.getNumBases()) return "unsupported base class";
   for (const auto* m : rd.methods()) {
@@ -274,13 +367,37 @@ std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f) 
         peer = arg;
       }
     }
-    if (auto why = Method(f, *m, peer, false).run()) return why;
+    auto* uses = proof ? &proof->uses : nullptr;
+    if (auto why = Method(f, *m, peer, false, uses).run()) return why;
     if (peer && !ctor)
-      if (auto why = Method(f, *m, peer, true).run()) return why;
+      if (auto why = Method(f, *m, peer, true, uses).run()) return why;
+    if (proof && !ctor && !isa<CXXDestructorDecl>(m)) {
+      const auto effect = summarize(f, *m, peer);
+      if (effect == OwnerEffect::none) return "unsupported owner effect";
+      proof->effects.emplace(m->getCanonicalDecl(), effect);
+    }
   }
   return std::nullopt;
 }
 }  // namespace
+
+bool testOwnerFlow() {
+  static const bool enabled = [] {
+    const char* mode = std::getenv("PORK_TEST_OWNER_FLOW");
+    return mode && std::string_view(mode) == "1";
+  }();
+  return enabled;
+}
+
+std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl& f) {
+  const auto* rd = clang::dyn_cast<clang::CXXRecordDecl>(f.getParent());
+  if (!rd || !rd->isCompleteDefinition() || rd->isPolymorphic() ||
+      std::distance(rd->field_begin(), rd->field_end()) != 1 ||
+      !f.getType()->getPointeeType()->isArithmeticType()) return std::nullopt;
+  OwnerProof proof;
+  if (analyze(*rd, f, &proof)) return std::nullopt;
+  return proof;
+}
 
 bool compareOwnersEnabled() {
   static const bool enabled = [] {
