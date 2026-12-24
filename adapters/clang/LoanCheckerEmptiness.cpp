@@ -1,4 +1,5 @@
 // The loan model's checker: statements and elements, emptiness.
+#include "LibraryOrigin.hpp"
 #include "FunctionPointer.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
@@ -342,7 +343,7 @@ const FieldDecl* LoanChecker::captureField(const VarDecl& vd) const {
 }
 
 const FieldDecl* LoanChecker::singleTextView(const CXXRecordDecl* rd) {
-  if (!rd || rd->isInStdNamespace() || rd->isUnion() || rd->isLambda() || rd->getNumBases() || rd->isPolymorphic())
+  if (!rd || library::inStdNamespace(*rd) || rd->isUnion() || rd->isLambda() || rd->getNumBases() || rd->isPolymorphic())
     return nullptr;
   const FieldDecl* view = nullptr;
   for (const FieldDecl* f : rd->fields()) {
@@ -785,7 +786,7 @@ bool LoanChecker::nonEmptyStdArray(const CXXRecordDecl& rd) {
 // std::array<T, N>: antalet element står i typen.
 bool LoanChecker::fixedSize(const CXXRecordDecl& rd) {
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
-  return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && rd.isInStdNamespace();
+  return spec != nullptr && spec->getSpecializedTemplate()->getName() == "array" && library::inStdNamespace(rd);
 }
 
 // STN-89: begin() and end() on a std::array<T, 0> are the same position,

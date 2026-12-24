@@ -1,4 +1,5 @@
 // Checker's rules for output, C strings, streams, input, memset and memcpy.
+#include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "PlainChar.hpp"
 #include "Lookup.hpp"
@@ -372,7 +373,7 @@ bool Checker::cStringDecay(const CastExpr& c) const {
       reads = integersAfter <= 1;  // the position in the string, not a count of s
   } else if (callee->getIdentifier() != nullptr && callee->getName() == "strlen") {
     reads = true;
-  } else if (callee->isOverloadedOperator() && callee->isInStdNamespace()) {
+  } else if (callee->isOverloadedOperator() && library::inStdNamespace(*callee)) {
     OverloadedOperatorKind o = callee->getOverloadedOperator();
     reads = o == OO_EqualEqual || o == OO_ExclaimEqual || o == OO_Less || o == OO_Greater || o == OO_LessEqual ||
             o == OO_GreaterEqual || o == OO_Spaceship || o == OO_Plus;
@@ -551,7 +552,7 @@ bool Checker::outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec
 bool Checker::isFlatMapIterator(const CXXRecordDecl* rd) {
   const auto* outer = dyn_cast<CXXRecordDecl>(rd->getDeclContext());
   return rd->getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
-         outer->isInStdNamespace() &&
+         library::inStdNamespace(*outer) &&
          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
 }
 

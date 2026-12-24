@@ -1,3 +1,4 @@
+#include "LibraryOrigin.hpp"
 #include "FlowTypeQueries.hpp"
 #include "Lookup.hpp"
 #include <clang/AST/ASTContext.h>
@@ -10,7 +11,7 @@ namespace pork::flowtypes {
 
 std::optional<std::string> ownershipQuery(const FunctionDecl& f) {
   const auto* md = dyn_cast<CXXMethodDecl>(&f);
-  if (md == nullptr || !md->getParent()->isInStdNamespace() || md->getIdentifier() == nullptr ||
+  if (md == nullptr || !library::inStdNamespace(*md->getParent()) || md->getIdentifier() == nullptr ||
       md->getParent()->getIdentifier() == nullptr)
     return std::nullopt;
   llvm::StringRef cls = md->getParent()->getName();

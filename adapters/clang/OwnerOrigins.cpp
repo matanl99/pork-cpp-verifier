@@ -1,4 +1,5 @@
 // STN-186: where the std::unique_ptr<T> of the program get their objects.
+#include "LibraryOrigin.hpp"
 #include "OwnerOrigins.hpp"
 #include "Lookup.hpp"
 #include "TypeRules.hpp"
@@ -58,7 +59,7 @@ QualType inPlaceType(QualType t) {
 void collectPolymorphicTypes(QualType t, std::vector<QualType>& out, std::set<const CXXRecordDecl*>& seen) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || !seen.insert(spec).second || !spec->isInStdNamespace()) return;
+  if (spec == nullptr || !seen.insert(spec).second || !library::inStdNamespace(*spec)) return;
   if (spec->getQualifiedNameAsString() == "std::polymorphic" && spec->getTemplateArgs().size() > 0 &&
       spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type) {
     out.push_back(uniquePtrElement(*spec));

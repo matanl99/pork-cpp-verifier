@@ -8,6 +8,7 @@
 // Allt annat med proxyn (spara den, flip(), skicka den vidare) känns inte igen
 // och ger not-stone som andra klasstyper.
 
+#include "LibraryOrigin.hpp"
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
@@ -44,7 +45,7 @@ inline bool isBitIteratorDeref(const clang::CXXOperatorCallExpr& oc) {
   if (md == nullptr || md->getReturnType()->isReferenceType() || md->getReturnType()->getAsCXXRecordDecl() == nullptr)
     return false;
   const CXXRecordDecl* rd = md->getParent();
-  return rd->getName() == "_Bit_iterator" && rd->isInStdNamespace() &&
+  return rd->getName() == "_Bit_iterator" && library::inStdNamespace(*rd) &&
          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
 }
 

@@ -1,4 +1,5 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "PlainChar.hpp"
 #include "FunctionPointer.hpp"
@@ -51,7 +52,7 @@ Translator::Root Translator::writeRoot(const Expr* e, const std::set<const VarDe
     }
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
       const CXXMethodDecl* md = mc->getMethodDecl();
-      if (md != nullptr && md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) {
+      if (md != nullptr && library::inStdNamespace(*md->getParent()) && accessorName(memberName(*md))) {
         e = mc->getImplicitObjectArgument();
         continue;
       }
@@ -78,7 +79,7 @@ bool Translator::roundLocalType(QualType t, unsigned depth) const {
   if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return roundLocalType(at->getElementType(), depth + 1);
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return false;
-  if (rd->isInStdNamespace()) {
+  if (library::inStdNamespace(*rd)) {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
     if (viewSpec(t) != nullptr) return true;
     if (silverSpanSpec(t) != nullptr)
@@ -98,7 +99,7 @@ bool Translator::roundLocalType(QualType t, unsigned depth) const {
       if (a.getKind() != TemplateArgument::Type) continue;
       QualType at = a.getAsType();
       // the allocator of a container
-      if (const CXXRecordDecl* ad = at->getAsCXXRecordDecl(); ad != nullptr && ad->isInStdNamespace() &&
+      if (const CXXRecordDecl* ad = at->getAsCXXRecordDecl(); ad != nullptr && library::inStdNamespace(*ad) &&
                                                                (ad->getName() == "allocator" || ad->getName() == "char_traits"))
         continue;
       if (!roundLocalType(at, depth + 1)) return false;
@@ -281,7 +282,7 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<
           if (!stream(object)) {
             if (!roundLocalType(ot.getNonReferenceType().getUnqualifiedType())) ok = false;
             if (md != nullptr && !md->isConst() && !md->isStatic() &&
-                !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+                !(library::inStdNamespace(*md->getParent()) && accessorName(memberName(*md))) &&
                 (object->getType()->isPointerType() || !write(object)))
               ok = false;
           }
@@ -291,11 +292,11 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<
           // A call operator (a lambda that captures by reference, a
           // std::function) or an operator of a class of the program may
           // write through what its object holds, even when it is const.
-          if ((memberName(*md) == "operator()" || !md->getParent()->isInStdNamespace()) && c->getNumArgs() > 0 &&
+          if ((memberName(*md) == "operator()" || !library::inStdNamespace(*md->getParent())) && c->getNumArgs() > 0 &&
               !stream(c->getArg(0)) &&
               !roundLocalType(c->getArg(0)->getType().getNonReferenceType().getUnqualifiedType()))
             ok = false;
-          if (!md->isConst() && !(md->getParent()->isInStdNamespace() && accessorName(memberName(*md))) &&
+          if (!md->isConst() && !(library::inStdNamespace(*md->getParent()) && accessorName(memberName(*md))) &&
               c->getNumArgs() > 0 && !stream(c->getArg(0)) && !write(c->getArg(0)))
             ok = false;
         }

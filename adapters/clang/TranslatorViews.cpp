@@ -1,4 +1,5 @@
 // The translation to C: std::string_view, vector elements, priority_queue, variant, lambdas.
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -1432,7 +1433,7 @@ std::optional<std::string> Translator::valarrayUse() {
         // an operand of a free operator of the standard library (`a + b`):
         // its result is translated only where a valarray is made from it
         if (const FunctionDecl* fn = oc->getDirectCallee();
-            fn != nullptr && !isa<CXXMethodDecl>(fn) && fn->isInStdNamespace() && oc->getNumArgs() == 2)
+            fn != nullptr && !isa<CXXMethodDecl>(fn) && library::inStdNamespace(*fn) && oc->getNumArgs() == 2)
           return true;
         const auto* m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
         return m != nullptr && isValarray(ctx_.getCanonicalTagType(m->getParent()));
@@ -1531,7 +1532,7 @@ Text Translator::valarrayExpr(const Expr* e, const ClassTemplateSpecializationDe
   }
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
   const FunctionDecl* fn = oc != nullptr ? oc->getDirectCallee() : nullptr;
-  if (fn == nullptr || isa<CXXMethodDecl>(fn) || !fn->isInStdNamespace() || oc->getNumArgs() != 2 ||
+  if (fn == nullptr || isa<CXXMethodDecl>(fn) || !library::inStdNamespace(*fn) || oc->getNumArgs() != 2 ||
       (oc->getOperator() != OO_Plus && oc->getOperator() != OO_Minus && oc->getOperator() != OO_Star))
     return fail(q + " expression other than +, - and * (not translated yet)");
   const char* op = oc->getOperator() == OO_Plus ? "+" : oc->getOperator() == OO_Minus ? "-" : "*";

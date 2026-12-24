@@ -1,4 +1,5 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
+#include "LibraryOrigin.hpp"
 #include "LoanChecker.hpp"
 #include "LockRegions.hpp"
 
@@ -1595,7 +1596,7 @@ bool LoanChecker::fixedArray(QualType t) {
 
 bool LoanChecker::splitsByFields(const CXXRecordDecl* rd) {
   return rd != nullptr && rd->hasDefinition() && !rd->isUnion() && !rd->isLambda() && rd->getNumBases() == 0 &&
-         rd->getNumVBases() == 0 && !rd->isInStdNamespace();
+         rd->getNumVBases() == 0 && !library::inStdNamespace(*rd);
 }
 
 bool LoanChecker::holdsFixedArray(QualType t, unsigned depth) {

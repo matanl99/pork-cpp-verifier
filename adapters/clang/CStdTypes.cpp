@@ -1,4 +1,5 @@
 // Silver: recognising std types and paths in the C translation.
+#include "LibraryOrigin.hpp"
 #include "CStdTypes.hpp"
 #include "Lookup.hpp"
 
@@ -141,7 +142,7 @@ const ClassTemplateSpecializationDecl* valarraySpec(QualType t) {
 // std::basic_string<char> (std::string): modelleras som en vektor av char.
 const ClassTemplateSpecializationDecl* stringSpec(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
-  if (spec == nullptr || spec->getName() != "basic_string" || !spec->isInStdNamespace()) return nullptr;
+  if (spec == nullptr || spec->getName() != "basic_string" || !library::inStdNamespace(*spec)) return nullptr;
   const TemplateArgumentList& args = spec->getTemplateArgs();
   if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type) return nullptr;
   QualType ch = args[0].getAsType();
@@ -156,7 +157,7 @@ const ClassTemplateSpecializationDecl* viewSpec(QualType t) {
   if (t.isNull()) return nullptr;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getName() != "basic_string_view" || !spec->isInStdNamespace()) return nullptr;
+  if (spec == nullptr || spec->getName() != "basic_string_view" || !library::inStdNamespace(*spec)) return nullptr;
   const TemplateArgumentList& args = spec->getTemplateArgs();
   if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type) return nullptr;
   QualType ch = args[0].getAsType();

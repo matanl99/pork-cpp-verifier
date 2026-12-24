@@ -1,4 +1,5 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
+#include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
 #include "Checker.hpp"
 #include "PostIdentity.hpp"
@@ -2030,7 +2031,7 @@ bool Checker::overwriteBufferAt(const ArraySubscriptExpr& a) const {
     if (const auto* mc = ps[0].get<CXXMemberCallExpr>()) {
       const CXXMethodDecl* md = mc->getMethodDecl();
       return md != nullptr && md->getIdentifier() != nullptr && md->getName() == "resize_and_overwrite" &&
-             md->getParent()->isInStdNamespace() && md->getParent()->getName() == "basic_string" &&
+             library::inStdNamespace(*md->getParent()) && md->getParent()->getName() == "basic_string" &&
              mc->getNumArgs() == 2 && mc->getArg(1)->IgnoreImplicit() == lambda;
     }
     if (ps[0].get<MaterializeTemporaryExpr>() == nullptr && ps[0].get<ImplicitCastExpr>() == nullptr &&

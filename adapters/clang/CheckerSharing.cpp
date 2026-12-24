@@ -1,4 +1,5 @@
 // Checker's rules for const, shared owners, read views, formatted output, dispatch, polymorphism.
+#include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "PlainChar.hpp"
 #include "Lookup.hpp"
@@ -165,7 +166,7 @@ bool Checker::holdsTrackedOwner(QualType t, unsigned depth) {
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd)) {
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     if (n == "std::unique_ptr" || n == "std::shared_ptr" || n == "std::__shared_ptr" || n == "std::weak_ptr" ||
         n == "std::__weak_ptr" || n == "std::indirect" || n == "std::polymorphic")
@@ -180,7 +181,7 @@ bool Checker::holdsTrackedOwner(QualType t, unsigned depth) {
     }
     return false;
   }
-  if (rd->isInStdNamespace()) return false;
+  if (library::inStdNamespace(*rd)) return false;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (holdsTrackedOwner(b.getType(), depth + 1)) return true;
   for (const FieldDecl* f : rd->fields())
@@ -196,7 +197,7 @@ void Checker::sharedTargets(QualType t, std::set<std::string>& out, std::set<con
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return;
   rd = rd->getDefinition();
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd)) {
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     const TemplateArgumentList& args = spec->getTemplateArgs();
     if ((n == "std::shared_ptr" || n == "std::weak_ptr" || n == "std::__shared_ptr" || n == "std::__weak_ptr") &&
@@ -515,7 +516,7 @@ bool Checker::readOnlyPointerUse(const Expr* e) {
       if (f == nullptr) return false;
       // The iterator pair of basic_string::append is a source range.
       const auto* method = dyn_cast<CXXMethodDecl>(f);
-      if (method && inSystemHeader(*method) && method->getParent()->isInStdNamespace() && hasName(method, "append") &&
+      if (method && inSystemHeader(*method) && library::inStdNamespace(*method->getParent()) && hasName(method, "append") &&
           hasName(method->getParent(), "basic_string") && types_.libraryInterval(*method, 0, 1) &&
           call->getNumArgs() == 2 && (call->getArg(0) == cur || call->getArg(1) == cur))
         return true;

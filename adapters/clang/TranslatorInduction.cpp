@@ -1,5 +1,6 @@
 // The translation to C: induction over loops (SLV-125), its step contracts
 // and the counting of parts and fields.
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
@@ -1319,7 +1320,7 @@ bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
   if (ind.bound->isIntegerConstantExpr(ctx_)) return false;
   if (ind.size != nullptr) {
     QualType dt = ind.size->getObjectType().getCanonicalType();
-    if (const auto* rd = dt->getAsCXXRecordDecl(); rd != nullptr && rd->isInStdNamespace() && rd->getName() == "array")
+    if (const auto* rd = dt->getAsCXXRecordDecl(); rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "array")
       return false;
   }
   std::set<const VarDecl*> written;

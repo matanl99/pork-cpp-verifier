@@ -1,4 +1,5 @@
 // Checker's rules for effects and their order, declarations, bindings.
+#include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -641,7 +642,7 @@ const CallExpr* asyncWaitedOn(const Expr* call) {
   }
   const auto* c = dyn_cast<CallExpr>(o);
   const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
-  return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
+  return f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
 }
 static bool waitOnAsync(const Expr* x) { return asyncWaitedOn(x) != nullptr; }
 

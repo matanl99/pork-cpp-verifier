@@ -9,6 +9,7 @@
 // Bara typnamnet avgör: clang behåller typedef-namnet `iterator` från
 // begin()/end() i deklarationer och uttryck (`auto it = v.begin()`).
 
+#include "LibraryOrigin.hpp"
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/Type.h>
@@ -26,7 +27,7 @@ inline bool isStdIteratorPointer(clang::QualType t) {
     std::string name = d->getNameAsString();
     if ((name == "iterator" || name == "const_iterator") && isa<CXXRecordDecl>(d->getDeclContext()) &&
         d->getASTContext().getSourceManager().isInSystemHeader(d->getLocation()) &&
-        cast<CXXRecordDecl>(d->getDeclContext())->isInStdNamespace())
+        library::inStdNamespace(*cast<CXXRecordDecl>(d->getDeclContext())))
       return true;
     QualType next = td->desugar();
     if (next == q) return false;

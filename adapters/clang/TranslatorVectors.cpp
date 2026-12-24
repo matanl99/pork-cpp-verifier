@@ -1,4 +1,5 @@
 // The translation to C: std::vector, strings, span.
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
@@ -68,7 +69,7 @@ bool Translator::mentionsVector(QualType t, int depth) const {
       if (mentionsVector(a, depth + 1)) return true;
   // a closure: a capture by copy is a copy expression of its own, which
   // modelBFits sees; one by reference holds no vector
-  if (rd->isLambda() || rd->isInStdNamespace() || !rd->hasDefinition()) return false;
+  if (rd->isLambda() || library::inStdNamespace(*rd) || !rd->hasDefinition()) return false;
   for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
     if (mentionsVector(b.getType(), depth + 1)) return true;
   for (const FieldDecl* f : rd->getDefinition()->fields())
@@ -127,7 +128,7 @@ std::vector<std::string> Translator::divisorParams() {
 bool Translator::modelBHolder(QualType t) const {
   t = t.getNonReferenceType().getCanonicalType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition() || rd->isLambda() || rd->isInStdNamespace() || rd->isUnion()) return false;
+  if (rd == nullptr || !rd->hasDefinition() || rd->isLambda() || library::inStdNamespace(*rd) || rd->isUnion()) return false;
   rd = rd->getDefinition();
   for (const CXXBaseSpecifier& b : rd->bases())
     if (mentionsVector(b.getType())) return false;

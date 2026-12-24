@@ -3,6 +3,7 @@
 // one file per group (the comments in the class name the file).
 #pragma once
 
+#include "LibraryOrigin.hpp"
 #include "CTranslate.hpp"
 #include "Lookup.hpp"
 #include "CStdTypes.hpp"
@@ -177,7 +178,7 @@ class InputReads : public DynamicRecursiveASTVisitor {
 
  private:
   bool system(const FunctionDecl& fd) const {
-    return fd.isInStdNamespace() || sm_.isInSystemHeader(fd.getLocation());
+    return library::inStdNamespace(fd) || sm_.isInSystemHeader(fd.getLocation());
   }
 
   // std-anrop som bara läser storleken, väljer ut ett element eller flyttar
@@ -934,7 +935,7 @@ class Translator {
   static bool isOutputStreamRecord(const CXXRecordDecl& rd);
   // std::allocator<T> in a system header (SLV-35).
   bool isStdAllocator(const CXXRecordDecl& rd) const {
-    return rd.isInStdNamespace() && rd.getIdentifier() != nullptr && rd.getName() == "allocator" &&
+    return library::inStdNamespace(rd) && rd.getIdentifier() != nullptr && rd.getName() == "allocator" &&
            sm_.isInSystemHeader(rd.getLocation());
   }
   Text streamStruct();

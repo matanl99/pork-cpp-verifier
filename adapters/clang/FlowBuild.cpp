@@ -521,7 +521,7 @@ class Builder {
   static const DeclRefExpr* getOnDecomposition(const Expr* e) {
     const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
     const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
-    if (callee == nullptr || !callee->isInStdNamespace() || callee->getIdentifier() == nullptr ||
+    if (callee == nullptr || !library::inStdNamespace(*callee) || callee->getIdentifier() == nullptr ||
         callee->getName() != "get" || call->getNumArgs() != 1)
       return nullptr;
     const auto* d = dyn_cast<DeclRefExpr>(call->getArg(0)->IgnoreParenImpCasts());
@@ -616,7 +616,7 @@ class Builder {
     if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1 &&
                                                    !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
       const FunctionDecl* callee = call->getDirectCallee();
-      if (callee == nullptr || !callee->isInStdNamespace() || callee->getIdentifier() == nullptr ||
+      if (callee == nullptr || !library::inStdNamespace(*callee) || callee->getIdentifier() == nullptr ||
           callee->getName() != "get" || !callee->getReturnType()->isLValueReferenceType())
         return std::nullopt;
       auto base = place(call->getArg(0), weak);
@@ -634,7 +634,7 @@ class Builder {
     const TemplateArgumentList* args = callee->getTemplateSpecializationArgs();
     const auto* rd = call.getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
     if (args == nullptr || args->size() == 0 || args->get(0).getKind() != TemplateArgument::Integral || rd == nullptr ||
-        rd->getName() != "pair" || !rd->isInStdNamespace())
+        rd->getName() != "pair" || !library::inStdNamespace(*rd))
       return nullptr;
     llvm::APSInt index = args->get(0).getAsIntegral();
     const char* name = index == 0 ? "first" : index == 1 ? "second" : nullptr;
@@ -687,7 +687,7 @@ class Builder {
   bool elementAccess(const CXXOperatorCallExpr* op) const {
     if (op == nullptr || op->getOperator() != OO_Subscript || op->getNumArgs() != 2) return false;
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
-    if (md == nullptr || !md->getParent()->isInStdNamespace() || lib_ == nullptr) return false;
+    if (md == nullptr || !library::inStdNamespace(*md->getParent()) || lib_ == nullptr) return false;
     LoanEffect effect = libraryRule(*lib_, md).effect;
     return effect == LoanEffect::access || effect == LoanEffect::reads;
   }
@@ -704,7 +704,7 @@ class Builder {
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
     if (oc == nullptr || oc->getOperator() != OO_Arrow || oc->getNumArgs() != 1) return false;
     const auto* rd = oc->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
-    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "optional";
+    return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "optional";
   }
 
   // `*p`, `p->f` or `p[i]` where p is a pointer (not this, not a named array
@@ -804,12 +804,12 @@ class Builder {
 
   static bool stringViewType(QualType t) {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view";
+    return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "basic_string_view";
   }
 
   static bool stringType(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string";
+    return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "basic_string";
   }
 
   // A local string view of the kind viewTargets follows.
@@ -830,7 +830,7 @@ class Builder {
   // view such as std::span, whose elements are elsewhere).
   static bool owningContainer(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-    if (rd == nullptr || !rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    if (rd == nullptr || !library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr) return false;
     static const std::set<std::string> names = {"vector", "basic_string", "array", "deque", "list",
                                                 "forward_list", "map", "set", "multimap", "multiset",
                                                 "unordered_map", "unordered_set", "unordered_multimap",
@@ -1023,7 +1023,7 @@ class Builder {
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
       // `v.substr(1)` of a followed view views what v views.
       if (const CXXMethodDecl* md = mc->getMethodDecl(); md != nullptr && md->getIdentifier() != nullptr &&
-                                                          md->getName() == "substr" && md->getParent()->isInStdNamespace() &&
+                                                          md->getName() == "substr" && library::inStdNamespace(*md->getParent()) &&
           md->getParent()->getName() == "basic_string_view")
         if (const VarDecl* w = trackedView(mc->getImplicitObjectArgument())) {
           auto t = viewTargets(w);
@@ -1227,7 +1227,7 @@ class Builder {
     const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
     if (md == nullptr || md->getIdentifier() == nullptr || mc->getNumArgs() != 0) return false;
     const CXXRecordDecl* rd = md->getParent();
-    if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    if (!library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr) return false;
     if (rd->getName() == "basic_string") return md->getName() == "data" || md->getName() == "c_str";
     return rd->getName() == "basic_string_view" && md->getName() == "data";
   }
@@ -1469,7 +1469,7 @@ class Builder {
       // så att det den gör utanför objektet (port, extern kod, kast) syns.
       // Objektets värde: alla argument (sund överskattning).
       const CXXConstructorDecl* ctor = c->getConstructor();
-      if (ctor->isUserProvided() && !ctor->getParent()->isInStdNamespace()) {
+      if (ctor->isUserProvided() && !library::inStdNamespace(*ctor->getParent())) {
         FlowCall fc;
         fc.id = nextCall_++;
         fc.usr = usrOf(*ctor);
@@ -1663,7 +1663,7 @@ class Builder {
       task = c->getConstructor()->getParent()->getQualifiedNameAsString() == "std::jthread";
     else if (const auto* c = dyn_cast<CallExpr>(ex))
       if (const FunctionDecl* f = c->getDirectCallee())
-        task = f->isInStdNamespace() && f->getIdentifier() != nullptr && f->getName() == "async";
+        task = library::inStdNamespace(*f) && f->getIdentifier() != nullptr && f->getName() == "async";
     if (!task) return false;
     const Stmt* up = pm_->getParent(ex);
     while (up != nullptr && isa<FullExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr>(up))
@@ -1690,7 +1690,7 @@ class Builder {
   static const Expr* referenceWrapped(const Expr* e, bool& onlyRead) {
     const auto* c = dyn_cast<CallExpr>(unwrapped(e));
     const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
-    if (f == nullptr || !f->isInStdNamespace() || f->getIdentifier() == nullptr || c->getNumArgs() != 1 ||
+    if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr || c->getNumArgs() != 1 ||
         (f->getName() != "ref" && f->getName() != "cref"))
       return nullptr;
     onlyRead = f->getName() == "cref";
@@ -1704,7 +1704,7 @@ class Builder {
       e = u->getSubExpr()->IgnoreParenImpCasts();
     const auto* d = dyn_cast<DeclRefExpr>(e);
     const auto* f = d != nullptr ? dyn_cast<FunctionDecl>(d->getDecl()) : nullptr;
-    if (f == nullptr || isa<CXXMethodDecl>(f) || f->isVariadic() || f->isInStdNamespace()) return nullptr;
+    if (f == nullptr || isa<CXXMethodDecl>(f) || f->isVariadic() || library::inStdNamespace(*f)) return nullptr;
     return f;
   }
 
@@ -1722,7 +1722,7 @@ class Builder {
     std::size_t k = 0;
     if (async && !args.empty())
       if (const auto* et = args[0]->getType().getCanonicalType()->getAs<EnumType>();
-          et != nullptr && et->getDecl()->isInStdNamespace() && et->getDecl()->getName() == "launch")
+          et != nullptr && library::inStdNamespace(*et->getDecl()) && et->getDecl()->getName() == "launch")
         k = 1;
     if (k >= args.size()) return std::nullopt;
     llvm::ArrayRef<const Expr*> rest = args.drop_front(k + 1);
@@ -1898,7 +1898,7 @@ class Builder {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return true;
     rd = rd->getDefinition();
-    if (rd->isInStdNamespace()) {
+    if (library::inStdNamespace(*rd)) {
       if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
         for (QualType a : typeArguments(*sp))  // a pack too: std::tuple<P, int>
           if (userCopyCode(a, depth + 1)) return true;
@@ -1921,7 +1921,7 @@ class Builder {
     if (lib_ == nullptr || md == nullptr || !objectMember(md) || md->isConst()) return std::nullopt;
     const LoanRule rule = libraryRule(*lib_, &callee);
     bool assignment = (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) &&
-                      md->getParent()->isInStdNamespace();
+                      library::inStdNamespace(*md->getParent());
     if (!(rule.resets && !rule.origin.empty()) && !assignment) return std::nullopt;
     if (userCopyCode(fd_.getASTContext().getCanonicalTagType(md->getParent()))) return std::nullopt;
     const Expr* object = nullptr;
@@ -2302,7 +2302,7 @@ class Builder {
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
-    if (callee->isInStdNamespace() && callee->getIdentifier() != nullptr && callee->getName() == "async")
+    if (library::inStdNamespace(*callee) && callee->getIdentifier() != nullptr && callee->getName() == "async")
       if (std::optional<FlowValues> r = taskCall(*c, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()), true, "std::async"))
         return *r;
     FlowCall fc;
@@ -2582,12 +2582,12 @@ class Builder {
     if (callee == nullptr || c->getNumArgs() == 0) return nullptr;
     QualType rt = callee->getReturnType();
     const CXXRecordDecl* rd = rt->isLValueReferenceType() ? rt.getNonReferenceType()->getAsCXXRecordDecl() : nullptr;
-    if (rd == nullptr || !rd->isInStdNamespace() || rd->getName() != "basic_istream") return nullptr;
+    if (rd == nullptr || !library::inStdNamespace(*rd) || rd->getName() != "basic_istream") return nullptr;
     bool getline = callee->getIdentifier() != nullptr && callee->getName() == "getline" &&
-                   !isa<CXXMethodDecl>(callee) && callee->isInStdNamespace();
+                   !isa<CXXMethodDecl>(callee) && library::inStdNamespace(*callee);
     bool extract = callee->getOverloadedOperator() == OO_GreaterGreater &&
-                   (callee->isInStdNamespace() ||
-                    (isa<CXXMethodDecl>(callee) && cast<CXXMethodDecl>(callee)->getParent()->isInStdNamespace()));
+                   (library::inStdNamespace(*callee) ||
+                    (isa<CXXMethodDecl>(callee) && library::inStdNamespace(*cast<CXXMethodDecl>(callee)->getParent())));
     if (!getline && !extract) return nullptr;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) return mc->getImplicitObjectArgument();
     return c->getArg(0);
@@ -2606,7 +2606,7 @@ class Builder {
   // __shared_ptr from __weak_ptr).
   static bool sharedFromWeak(const CXXConstructExpr& c) {
     auto stdClassNamed = [](const CXXRecordDecl* r, llvm::StringRef name) {
-      if (r == nullptr || !r->isInStdNamespace() || r->getIdentifier() == nullptr) return false;
+      if (r == nullptr || !library::inStdNamespace(*r) || r->getIdentifier() == nullptr) return false;
       llvm::StringRef n = r->getName();
       n.consume_front("__");
       return n == name;
@@ -2631,7 +2631,7 @@ class Builder {
   // A view or iterator the program declares as a local (not the compiler's
   // range-for variables: Stone does not let the range change in the loop).
   static bool isStdSpan(const CXXRecordDecl* rd) {
-    return rd != nullptr && rd->isInStdNamespace() && rd->getIdentifier() != nullptr && rd->getName() == "span";
+    return rd != nullptr && library::inStdNamespace(*rd) && rd->getIdentifier() != nullptr && rd->getName() == "span";
   }
 
   // BRZ-14: a local std::span built from a whole local container (a C
@@ -2718,7 +2718,7 @@ class Builder {
   // a view), and not a constructor of the program.
   static bool forwardedToValue(const CXXConstructorDecl& ctor, unsigned i) {
     const CXXRecordDecl* rd = ctor.getParent();
-    if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+    if (!library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr) return false;
     llvm::StringRef n = rd->getName();
     if (n != "pair" && n != "tuple" && n != "optional" && n != "variant" && n != "expected") return false;
     const FunctionTemplateDecl* tmpl = ctor.getPrimaryTemplate();
@@ -2742,7 +2742,7 @@ class Builder {
     if (isa<CXXMethodDecl>(f)) return false;
     const auto* ns = dyn_cast<NamespaceDecl>(f.getDeclContext()->getEnclosingNamespaceContext());
     while (ns != nullptr && ns->isInline()) ns = dyn_cast<NamespaceDecl>(ns->getParent());
-    return ns != nullptr && ns->getName() == "filesystem" && ns->isInStdNamespace();
+    return ns != nullptr && ns->getName() == "filesystem" && library::inStdNamespace(*ns);
   }
 
   // A std::string_view parameter only reads its characters
@@ -2752,7 +2752,7 @@ class Builder {
   // and the flow does not follow that.
   static bool stringViewParameter(QualType t) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-    return rd != nullptr && rd->isInStdNamespace() && rd->getName() == "basic_string_view" &&
+    return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "basic_string_view" &&
            (!t->isReferenceType() || t.getNonReferenceType().isConstQualified());
   }
 
@@ -2789,7 +2789,7 @@ class Builder {
     StringRef n = md->getName();
     if (n != "begin" && n != "end" && n != "cbegin" && n != "cend") return std::nullopt;
     const CXXRecordDecl* rd = md->getParent();
-    if (!rd->isInStdNamespace() ||
+    if (!library::inStdNamespace(*rd) ||
         (rd->getName() != "vector" && rd->getName() != "array" && rd->getName() != "deque" &&
          rd->getName() != "basic_string" && rd->getName() != "list" && rd->getName() != "forward_list"))
       return std::nullopt;
@@ -2809,7 +2809,7 @@ class Builder {
   std::optional<std::string> movedLocal(const Expr* e) {
     const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
     const FunctionDecl* callee = c != nullptr ? c->getDirectCallee() : nullptr;
-    if (callee == nullptr || !callee->isInStdNamespace() || callee->getIdentifier() == nullptr ||
+    if (callee == nullptr || !library::inStdNamespace(*callee) || callee->getIdentifier() == nullptr ||
         callee->getName() != "move" || c->getNumArgs() != 1)
       return std::nullopt;
     const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
@@ -2827,7 +2827,7 @@ class Builder {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || depth > 8) return false;
     if (rd->getQualifiedNameAsString() == "std::jthread") return true;
-    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace())
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
         if (a.getKind() == TemplateArgument::Type && joinsThreads(a.getAsType(), depth + 1)) return true;
     return false;

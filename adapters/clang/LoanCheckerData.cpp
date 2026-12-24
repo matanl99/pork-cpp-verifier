@@ -1,4 +1,5 @@
 // The loan model's checker: data() on a vector, span or view.
+#include "LibraryOrigin.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "OwnerConsumption.hpp"
 #include "TaskThread.hpp"
@@ -112,7 +113,7 @@ bool LoanChecker::fixedNonEmpty(QualType t) {
   if (rd == nullptr) return false;
   if (nonEmptyStdArray(*rd)) return true;
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
-  if (spec == nullptr || !rd->isInStdNamespace() || spec->getSpecializedTemplate()->getName() != "span" ||
+  if (spec == nullptr || !library::inStdNamespace(*rd) || spec->getSpecializedTemplate()->getName() != "span" ||
       spec->getTemplateArgs().size() < 2 || spec->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
     return false;
   llvm::APSInt n = spec->getTemplateArgs()[1].getAsIntegral();
@@ -969,7 +970,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       const auto* access = dyn_cast<CallExpr>(arg->IgnoreParenImpCasts());
       const auto* method = access ? dyn_cast_or_null<CXXMethodDecl>(access->getDirectCallee()) : nullptr;
       const bool optional = optionalOwner(arg->getType()) ||
-          (method && method->getParent()->isInStdNamespace() && method->getParent()->getNameAsString() == "optional" &&
+          (method && library::inStdNamespace(*method->getParent()) && method->getParent()->getNameAsString() == "optional" &&
            (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"));
       std::string problem;
       const bool tracked = localcheck::trackedMovedOwner(arg->getType(), types_.owningFields(), problem);
@@ -2015,7 +2016,7 @@ const CallExpr* LoanChecker::asyncInit(const Expr* init) {
   }
   const auto* c = dyn_cast<CallExpr>(init);
   const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
-  return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
+  return f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async" ? c : nullptr;
 }
 
 // `auto f = std::async(task, std::cref(v));`: f holds the task's loans of v

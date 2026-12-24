@@ -1,4 +1,5 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
+#include "LibraryOrigin.hpp"
 #include "OwnerAssignment.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
@@ -657,7 +658,7 @@ bool Translator::sharedSpec(QualType t) {
   if (t.isNull()) return false;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  return spec != nullptr && spec->getName() == "shared_ptr" && spec->isInStdNamespace();
+  return spec != nullptr && spec->getName() == "shared_ptr" && library::inStdNamespace(*spec);
 }
 
 // A type whose objects hold a std::shared_ptr: in a field, a base, or a
@@ -675,7 +676,7 @@ bool Translator::holdsShared(QualType t) {
   // fields do not show (std::vector<T>): its type arguments count, except
   // for templates that only refer to objects. The fields of any other
   // template show what it holds.
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && rd->isInStdNamespace()) {
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd)) {
     static const std::set<std::string> refers{"span", "basic_string_view", "reference_wrapper", "less",
                                               "greater", "equal_to", "hash", "allocator", "default_delete"};
     const std::string n = spec->getName().str();

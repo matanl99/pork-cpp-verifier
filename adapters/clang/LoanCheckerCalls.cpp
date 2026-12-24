@@ -1,4 +1,5 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
+#include "LibraryOrigin.hpp"
 #include "OwnerAssignment.hpp"
 #include "Move.hpp"
 #include "StdFunction.hpp"
@@ -126,7 +127,7 @@ bool LoanChecker::manyObjects(const Root& r) {
 bool LoanChecker::stringCopy(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
   const CXXRecordDecl* rd = md != nullptr ? md->getParent() : nullptr;
-  return rd != nullptr && rd->isInStdNamespace() && rd->getIdentifier() != nullptr && md->getIdentifier() != nullptr &&
+  return rd != nullptr && library::inStdNamespace(*rd) && rd->getIdentifier() != nullptr && md->getIdentifier() != nullptr &&
          md->getName() == "copy" && (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
 }
 
@@ -221,13 +222,13 @@ const Expr* LoanChecker::beginOperand(const Expr* e) {
   }
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() >= 1) {
     const FunctionDecl* f = call->getDirectCallee();
-    if (f != nullptr && f->getIdentifier() != nullptr && f->getName() == "begin" && f->isInStdNamespace())
+    if (f != nullptr && f->getIdentifier() != nullptr && f->getName() == "begin" && library::inStdNamespace(*f))
       return call->getArg(call->getNumArgs() - 1);
     // std::ranges::begin is a customization point object: operator() of it.
     if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call); oc != nullptr && oc->getOperator() == OO_Call &&
                                                              oc->getNumArgs() == 2) {
       const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
-      if (md != nullptr && md->getParent()->isInStdNamespace() &&
+      if (md != nullptr && library::inStdNamespace(*md->getParent()) &&
           md->getParent()->getQualifiedNameAsString().find("ranges::") != std::string::npos &&
           md->getParent()->getQualifiedNameAsString().find("_Begin") != std::string::npos)
         return oc->getArg(1);
@@ -274,7 +275,7 @@ bool LoanChecker::offsetOf(const Expr* e, const Expr* base, bool plus) const {
     // std::next(base) or std::next(base, k) (std::prev for minus): base
     // advanced by k, 1 when it is left out ([iterator.operations]).
     const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !f->isInStdNamespace() || f->getIdentifier() == nullptr ||
+    if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr ||
         f->getName() != (plus ? "next" : "prev"))
       return false;
     lhs = call->getArg(0);
@@ -356,7 +357,7 @@ static bool capturedByLambda(const Place& p) {
 // STN-239: the only loan in this object is a direct writable span. In
 // particular, the single held root cannot also stand for a nested loan.
 static bool singleSpan(const CXXRecordDecl* rd) {
-  if (rd == nullptr || !rd->hasDefinition() || rd->isInStdNamespace()) return false;
+  if (rd == nullptr || !rd->hasDefinition() || library::inStdNamespace(*rd)) return false;
   rd = rd->getDefinition();
   if (rd->isUnion() || rd->getNumBases() || rd->isPolymorphic() || rd->isLambda()) return false;
   bool found = false;
@@ -377,7 +378,7 @@ static bool singleSpan(const CXXRecordDecl* rd) {
 // caller and provide it in the body, even without a write summary.
 static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl& f, Types& types) {
   std::vector<std::pair<unsigned, unsigned>> pairs;
-  if (f.getNumParams() == 0 || f.isVariadic() || isa<CXXConstructorDecl>(f) || f.isInStdNamespace()) return pairs;
+  if (f.getNumParams() == 0 || f.isVariadic() || isa<CXXConstructorDecl>(f) || library::inStdNamespace(f)) return pairs;
   const auto* md = dyn_cast<CXXMethodDecl>(&f);
   auto slotType = [&](unsigned slot) -> QualType {
     if (slot == 0) {

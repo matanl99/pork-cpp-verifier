@@ -1,4 +1,5 @@
 // The loan model's checker: expressions, operands, the results of calls.
+#include "LibraryOrigin.hpp"
 #include "TaskThread.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
@@ -806,7 +807,7 @@ QualType LoanChecker::operandType(const Operand& o) {
 // egen destruktor: fälten pekar in i lagring som objektet äger.
 bool LoanChecker::internalStorage(QualType t) {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->isInStdNamespace() || isGslPointer(rd) || isGslOwner(rd)) return false;
+  if (rd == nullptr || !library::inStdNamespace(*rd) || isGslPointer(rd) || isGslOwner(rd)) return false;
   // En ägare frigör lagringen i sin destruktor; en vy (std::initializer_list,
   // STN-71) har en trivial destruktor och äger inget.
   if (!rd->hasDefinition() || rd->getDefinition()->hasTrivialDestructor()) return false;
@@ -1273,7 +1274,7 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
     if (x == nullptr) break;
     if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && !isa<CXXMemberCallExpr>(x)) {
       const FunctionDecl* f = c->getDirectCallee();
-      if (f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async") return;
+      if (f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async") return;
       break;
     }
     // STN-206: the same for a std::jthread's arguments; std::ref(a) is a

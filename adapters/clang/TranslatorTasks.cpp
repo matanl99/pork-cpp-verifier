@@ -1,4 +1,5 @@
 // The translation to C: tasks of std::async and threads (SLV-159).
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 #include "ThreadFlow.hpp"
@@ -16,7 +17,7 @@ namespace {
 // arguments of std templates (std::vector<std::jthread>), or "".
 std::string taskType(QualType t, int depth = 0) {
   const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
-  if (rd == nullptr || depth > 3 || !rd->isInStdNamespace()) return "";
+  if (rd == nullptr || depth > 3 || !library::inStdNamespace(*rd)) return "";
   const std::string n = rd->getName().str();
   if (n == "future" || n == "shared_future" || n == "thread" || n == "jthread") return "std::" + n;
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
@@ -33,7 +34,7 @@ std::string notTranslated(const std::string& what) {
 }
 
 bool stdFunction(const FunctionDecl* f, const char* name) {
-  return f != nullptr && f->isInStdNamespace() && f->getIdentifier() != nullptr && f->getName() == name;
+  return f != nullptr && library::inStdNamespace(*f) && f->getIdentifier() != nullptr && f->getName() == name;
 }
 
 // The expression under the temporaries and casts an argument of std::async
@@ -118,7 +119,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
   task.first = 0;
   if (!task.thread && !args.empty())
     if (const auto* et = args[0]->getType()->getAs<EnumType>();
-        et != nullptr && et->getDecl()->isInStdNamespace() && et->getDecl()->getName() == "launch")
+        et != nullptr && library::inStdNamespace(*et->getDecl()) && et->getDecl()->getName() == "launch")
       task.first = 1;
   if (task.first == 1 && !args[0]->isCXX11ConstantExpr(ctx_)) return head + "a policy that is not a constant" + tail;
   // [futures.async]/3: std::launch::async runs the task; with
@@ -161,7 +162,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
   const unsigned given = args.size() - task.first - 1;
   if (fn->getNumParams() > 0)
     if (const auto* rd = fn->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
-        rd != nullptr && rd->isInStdNamespace() && rd->getName() == "stop_token") {
+        rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "stop_token") {
       QualType p0 = fn->getParamDecl(0)->getType();
       if (!task.thread || fn->getNumParams() != given + 1 ||
           (p0->isReferenceType() && !p0.getNonReferenceType().isConstQualified()))
@@ -189,7 +190,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
     bool same = at.getCanonicalType().getUnqualifiedType() == target.getCanonicalType().getUnqualifiedType();
     // STN-205: a part of an array as a std::span, copied as the view it is.
     if (const auto* rd = target->getAsCXXRecordDecl();
-        same && !pt->isReferenceType() && rd != nullptr && rd->isInStdNamespace() && rd->getName() == "span")
+        same && !pt->isReferenceType() && rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "span")
       continue;
     // A copy of a plain value: the call at the start passes it as it was there.
     if (same && (!pt->isReferenceType() || target.isConstQualified()) && target->isRecordType() &&
@@ -220,7 +221,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
 // constructor, else nullptr.
 const CXXConstructExpr* Translator::threadStart(const VarDecl& vd) const {
   const auto* rd = vd.getType()->getAsCXXRecordDecl();
-  if (!vd.isLocalVarDecl() || vd.isStaticLocal() || rd == nullptr || !rd->isInStdNamespace() ||
+  if (!vd.isLocalVarDecl() || vd.isStaticLocal() || rd == nullptr || !library::inStdNamespace(*rd) ||
       (rd->getName() != "jthread" && rd->getName() != "thread") || vd.getInit() == nullptr)
     return nullptr;
   const auto* ce = dyn_cast<CXXConstructExpr>(argumentPeel(vd.getInit()));
@@ -259,9 +260,9 @@ const CXXMemberCallExpr* Translator::taskQuery(const Stmt* s) const {
 const ClassTemplateSpecializationDecl* Translator::taskVectorSpec(QualType t) const {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || !spec->isInStdNamespace() || spec->getName() != "vector") return nullptr;
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getName() != "vector") return nullptr;
   const auto* el = spec->getTemplateArgs()[0].getAsType().getCanonicalType()->getAsCXXRecordDecl();
-  if (el == nullptr || !el->isInStdNamespace() || (el->getName() != "future" && el->getName() != "jthread")) return nullptr;
+  if (el == nullptr || !library::inStdNamespace(*el) || (el->getName() != "future" && el->getName() != "jthread")) return nullptr;
   return spec;
 }
 
@@ -373,7 +374,7 @@ std::optional<std::string> Translator::concurrentTask() {
         Task task{};
         if (const auto* rd = vd->getType()->getAsCXXRecordDecl();
             ds->isSingleDecl() && vd->isLocalVarDecl() && !vd->isStaticLocal() && rd != nullptr &&
-            rd->isInStdNamespace() && rd->getName() == "future")
+            library::inStdNamespace(*rd) && rd->getName() == "future")
           if (const CallExpr* c = asyncCall(vd->getInit())) {
             task.start = c;
             task.args.assign(c->arg_begin(), c->arg_end());

@@ -1,4 +1,5 @@
 // The translation to C: statements, try, loop trips (induction: TranslatorInduction.cpp).
+#include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "LoopCandidates.hpp"
 #include "Lookup.hpp"
@@ -1439,7 +1440,7 @@ bool Translator::quietArgument(const Expr* x) {
   }
   const auto* call = dyn_cast<CallExpr>(x);
   const FunctionDecl* fn = call != nullptr ? call->getDirectCallee() : nullptr;
-  if (fn == nullptr || !fn->isInStdNamespace()) return false;
+  if (fn == nullptr || !library::inStdNamespace(*fn)) return false;
   std::string name = fn->getNameAsString();
   bool plus = fn->getOverloadedOperator() == OO_Plus;
   if (name != "to_string" && !plus) return false;
@@ -1626,7 +1627,7 @@ Text Translator::sliceStep(const ForStmt& f, std::uint64_t trips, const std::str
   };
   auto stateRecord = [](QualType t) {
     auto* rd = t->getAsCXXRecordDecl();
-    if (!rd || !(rd = rd->getDefinition()) || rd->isInStdNamespace() || !rd->isAggregate() ||
+    if (!rd || !(rd = rd->getDefinition()) || library::inStdNamespace(*rd) || !rd->isAggregate() ||
         !rd->isTriviallyCopyable() || rd->isUnion() || rd->getNumBases() || rd->field_empty()) return false;
     for (const FieldDecl* field : rd->fields()) {
       QualType ft = field->getType();
@@ -1649,7 +1650,7 @@ Text Translator::sliceStep(const ForStmt& f, std::uint64_t trips, const std::str
     if (t->isIntegerType()) return true;
     if (const auto* a = stdArraySpec(t)) return self(self, optionalValue(*a), depth + 1);
     auto* rd = t->getAsCXXRecordDecl();
-    if (!rd || !(rd = rd->getDefinition()) || rd->isInStdNamespace() || !rd->isAggregate() ||
+    if (!rd || !(rd = rd->getDefinition()) || library::inStdNamespace(*rd) || !rd->isAggregate() ||
         !rd->isTriviallyCopyable() || rd->isUnion() || rd->getNumBases() || rd->field_empty()) return false;
     for (const auto* field : rd->fields())
       if (field->isMutable() || field->isBitField() || !self(self, field->getType(), depth + 1)) return false;

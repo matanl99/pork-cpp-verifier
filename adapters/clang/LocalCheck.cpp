@@ -1,3 +1,4 @@
+#include "LibraryOrigin.hpp"
 #include "FunctionPointer.hpp"
 #include "LocalCheck.hpp"
 #include "LockedStatic.hpp"
@@ -486,7 +487,7 @@ std::string nestedStdClassName(const CXXRecordDecl& rd) {
   std::vector<const CXXRecordDecl*> chain;
   for (const DeclContext* dc = &rd; const auto* r = dyn_cast<CXXRecordDecl>(dc); dc = r->getDeclContext())
     chain.push_back(r);
-  if (chain.size() < 2 || !chain.back()->isInStdNamespace()) return {};
+  if (chain.size() < 2 || !library::inStdNamespace(*chain.back())) return {};
   bool templated = false;
   for (const CXXRecordDecl* r : chain) templated = templated || isa<ClassTemplateSpecializationDecl>(r);
   if (!templated) return {};

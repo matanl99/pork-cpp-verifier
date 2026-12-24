@@ -1,4 +1,5 @@
 // The translation to C: literals, expressions, casts, conversions, from_chars, format.
+#include "LibraryOrigin.hpp"
 #include "OwnerAssignment.hpp"
 #include "PostIdentity.hpp"
 #include "Translator.hpp"
@@ -1234,16 +1235,16 @@ Text Translator::constantVar(const VarDecl& vd) {
 bool Translator::fromCharsResult(QualType t) {
   const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   return rd != nullptr && (rd->getName() == "from_chars_result" || rd->getName() == "to_chars_result") &&
-         rd->isInStdNamespace();
+         library::inStdNamespace(*rd);
 }
 
 bool Translator::toCharsResult(QualType t) {
   const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
-  return rd != nullptr && rd->getName() == "to_chars_result" && rd->isInStdNamespace();
+  return rd != nullptr && rd->getName() == "to_chars_result" && library::inStdNamespace(*rd);
 }
 
 bool Translator::isToChars(const FunctionDecl& f) {
-  return f.getIdentifier() != nullptr && f.getName() == "to_chars" && f.isInStdNamespace();
+  return f.getIdentifier() != nullptr && f.getName() == "to_chars" && library::inStdNamespace(f);
 }
 
 // `b.data()` of a local std::array<char, N> (not a reference): b and N.
@@ -1253,7 +1254,7 @@ std::optional<std::pair<const VarDecl*, std::uint64_t>> Translator::charArrayDat
     return std::nullopt;
   QualType ot = mc->getImplicitObjectArgument()->getType().getNonReferenceType().getCanonicalType();
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(ot->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getName() != "array" || !spec->isInStdNamespace()) return std::nullopt;
+  if (spec == nullptr || spec->getName() != "array" || !library::inStdNamespace(*spec)) return std::nullopt;
   const TemplateArgumentList& args = spec->getTemplateArgs();
   if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type ||
       args[1].getKind() != TemplateArgument::Integral)
@@ -1430,7 +1431,7 @@ std::optional<Text> Translator::toCharsString(const CXXConstructExpr& c) {
 }
 
 bool Translator::isFromChars(const FunctionDecl& f) {
-  return f.getIdentifier() != nullptr && f.getName() == "from_chars" && f.isInStdNamespace();
+  return f.getIdentifier() != nullptr && f.getName() == "from_chars" && library::inStdNamespace(f);
 }
 
 // `S.data()`: S, a variable of type std::string or std::string_view (const

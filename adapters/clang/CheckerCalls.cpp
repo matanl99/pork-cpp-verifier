@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
 #include "MovedOwner.hpp"
 #include "OwnerAssignment.hpp"
@@ -29,7 +30,7 @@ QualType Checker::readOnlyLoanTarget(QualType t) const {
     return p.isConstQualified() && !p->isFunctionType() ? p.getUnqualifiedType() : QualType();
   }
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
-  if (spec == nullptr || !spec->isInStdNamespace() || spec->getTemplateArgs().size() < 1 ||
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getTemplateArgs().size() < 1 ||
       spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
       !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()))
     return QualType();
@@ -153,7 +154,7 @@ static bool toAsyncArgument(ASTContext& ctx, const Stmt* e) {
     if (x == nullptr) return false;
     if (const auto* c = dyn_cast<CallExpr>(x); c != nullptr && !isa<CXXMemberCallExpr>(x)) {
       const FunctionDecl* f = c->getDirectCallee();
-      return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
+      return f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async";
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(x); ce != nullptr && taskThreadType(ce->getType()))
       return true;  // STN-206, STN-249
@@ -459,7 +460,7 @@ Reason Checker::recordArrayPart(ArrayPart p) {
 // wrappers): it may hold a std::shared_ptr of anything, its type says
 // nothing of it. Its name and why, or nullopt.
 static std::optional<std::string> hidesWhatItHolds(const CXXRecordDecl* rd) {
-  if (rd == nullptr || !rd->isInStdNamespace()) return std::nullopt;
+  if (rd == nullptr || !library::inStdNamespace(*rd)) return std::nullopt;
   std::string n = rd->getQualifiedNameAsString();
   if (n == "std::any") return n + ", which may hold a std::shared_ptr that both sides may write";
   if (n == "std::function" || n == "std::move_only_function" || n == "std::copyable_function" ||
@@ -480,7 +481,7 @@ static std::optional<std::string> sharedWritable(QualType t, std::set<const Type
   if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
   rd = rd->getDefinition();
   if (auto h = hidesWhatItHolds(rd)) return "a " + *h;
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && spec->isInStdNamespace()) {
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*spec)) {
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     const TemplateArgumentList& args = spec->getTemplateArgs();
     if ((n == "std::shared_ptr" || n == "std::weak_ptr") && args.size() >= 1 &&
@@ -525,7 +526,7 @@ std::optional<std::string> Checker::queueTypeProblem(QualType t, bool result) {
   u = u.getCanonicalType().getUnqualifiedType();
   if (u->isPointerType() || u->isMemberPointerType()) return std::string("a pointer the port may keep");
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(u->getAsCXXRecordDecl());
-  std::string n = spec != nullptr && spec->isInStdNamespace() ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
+  std::string n = spec != nullptr && library::inStdNamespace(*spec) ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
   QualType arg = spec != nullptr && spec->getTemplateArgs().size() >= 1 &&
                          spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type
                      ? spec->getTemplateArgs()[0].getAsType()
@@ -1044,7 +1045,7 @@ bool Checker::onlyTaskRefs(const Expr* e) const {
   std::set<const CallExpr*> refs, args;
   auto isRef = [](const CallExpr* c) {
     const FunctionDecl* f = c->getDirectCallee();
-    return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::ref";
+    return f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::ref";
   };
   auto strip = [](const Expr* x) {
     for (;;) {
@@ -1062,7 +1063,7 @@ bool Checker::onlyTaskRefs(const Expr* e) const {
     if (const auto* c = dyn_cast<CallExpr>(st)) {
       if (isRef(c)) refs.insert(c);
       const FunctionDecl* f = c->getDirectCallee();
-      if (f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async")
+      if (f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async")
         for (const Expr* a : c->arguments())
           if (const auto* r = dyn_cast<CallExpr>(strip(a)); r != nullptr && isRef(r)) args.insert(r);
     }
@@ -1088,7 +1089,7 @@ bool Checker::taskArgument(const Expr* e) const {
     if (up == nullptr) return false;
     if (const auto* c = dyn_cast<CallExpr>(up)) {
       const FunctionDecl* f = c->getDirectCallee();
-      return f != nullptr && f->isInStdNamespace() && f->getQualifiedNameAsString() == "std::async";
+      return f != nullptr && library::inStdNamespace(*f) && f->getQualifiedNameAsString() == "std::async";
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up); ce != nullptr && isTaskThread(ce->getType())) return true;
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up);
@@ -1624,12 +1625,12 @@ bool Checker::literalArg(const CallParts& c, unsigned i) {
   // view operand.
   if (typedStringLiteralArg(c.args[i], c.callee->getParamDecl(i)->getType()) != nullptr && inSystemHeader(*c.callee)) {
     auto stringClass = [](const CXXRecordDecl* rd) {
-      return rd != nullptr && rd->isInStdNamespace() &&
+      return rd != nullptr && library::inStdNamespace(*rd) &&
              (rd->getName() == "basic_string" || rd->getName() == "basic_string_view");
     };
     if (const auto* md = dyn_cast<CXXMethodDecl>(c.callee); md != nullptr && stringClass(md->getParent()))
       return true;
-    if (!isa<CXXMethodDecl>(c.callee) && c.callee->isInStdNamespace() && c.callee->isOverloadedOperator())
+    if (!isa<CXXMethodDecl>(c.callee) && library::inStdNamespace(*c.callee) && c.callee->isOverloadedOperator())
       for (const ParmVarDecl* p : c.callee->parameters())
         if (stringClass(p->getType().getNonReferenceType()->getAsCXXRecordDecl())) return true;
   }
@@ -1896,7 +1897,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     if (p->open) {
       const Expr* obj = accessorObject(arg);
       const auto* rd = obj ? obj->getType()->getAsCXXRecordDecl() : nullptr;
-      if (!rd || !rd->isInStdNamespace() || rd->getNameAsString() != "optional")
+      if (!rd || !library::inStdNamespace(*rd) || rd->getNameAsString() != "optional")
         return std::string("std::move of something other than a local variable or value parameter");
       markWrite(arg);
     }
@@ -1936,7 +1937,7 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   // optional is part of that path, not another modifying call.
   if (const Expr* obj = accessorObject(arg)) {
     const auto* rd = obj->getType()->getAsCXXRecordDecl();
-    if (rd && rd->isInStdNamespace() && rd->getNameAsString() == "optional") markWrite(arg);
+    if (rd && library::inStdNamespace(*rd) && rd->getNameAsString() == "optional") markWrite(arg);
   }
   // STN-100: för en väg (bara fält) räcker att inget överlappande förekommer.
   bool pathMove = !p->fields.empty() && !p->open;

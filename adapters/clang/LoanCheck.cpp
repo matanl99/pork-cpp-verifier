@@ -23,6 +23,7 @@
 // lagring i alla referensoperander. Det är sunt men oprecist; precision
 // kommer från sammanfattningar, inte från fler regler här.
 
+#include "LibraryOrigin.hpp"
 #include "LoanCheck.hpp"
 #include "LoanLiveness.hpp"
 #include "LoanModel.hpp"
@@ -102,7 +103,7 @@ bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   // STN-242, [vector.bool]: the iterators of std::vector<bool> (libstdc++:
   // _Bit_iterator, _Bit_const_iterator and their base _Bit_iterator_base)
   // point to a bit in the vector's storage.
-  if ((n == "_Bit_iterator" || n == "_Bit_const_iterator" || n == "_Bit_iterator_base") && rd.isInStdNamespace() &&
+  if ((n == "_Bit_iterator" || n == "_Bit_const_iterator" || n == "_Bit_iterator_base") && library::inStdNamespace(rd) &&
       rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
     return true;
   const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());

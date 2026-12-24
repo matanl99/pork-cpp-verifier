@@ -2,6 +2,7 @@
 // `std::vector<std::string> args(argv, argv + argc);`. Shared by the rules
 // (LocalCheck) and the loan model (LoanCheck), so both see the same form.
 #pragma once
+#include "LibraryOrigin.hpp"
 #include "PositionMode.hpp"
 
 #include <clang/AST/Decl.h>
@@ -38,12 +39,12 @@ inline bool isMainWithArgv(const FunctionDecl& fd) {
 // std::vector<std::string> with std's default allocators.
 inline bool vectorOfStrings(QualType t) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getName() != "vector" || !spec->isInStdNamespace() ||
+  if (spec == nullptr || spec->getName() != "vector" || !library::inStdNamespace(*spec) ||
       spec->getTemplateArgs().size() != 2)
     return false;
   const auto* elem = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       spec->getTemplateArgs()[0].getAsType().getCanonicalType()->getAsCXXRecordDecl());
-  if (elem == nullptr || elem->getName() != "basic_string" || !elem->isInStdNamespace() ||
+  if (elem == nullptr || elem->getName() != "basic_string" || !library::inStdNamespace(*elem) ||
       elem->getTemplateArgs().size() != 3)
     return false;
   if (!elem->getTemplateArgs()[0].getAsType()->isSpecificBuiltinType(BuiltinType::Char_S) &&
@@ -51,7 +52,7 @@ inline bool vectorOfStrings(QualType t) {
     return false;
   auto stdNamed = [](QualType q, llvm::StringRef name) {
     const auto* r = q.getCanonicalType()->getAsCXXRecordDecl();
-    return r != nullptr && r->getName() == name && r->isInStdNamespace();
+    return r != nullptr && r->getName() == name && library::inStdNamespace(*r);
   };
   return stdNamed(elem->getTemplateArgs()[1].getAsType(), "char_traits") &&
          stdNamed(elem->getTemplateArgs()[2].getAsType(), "allocator") &&
@@ -193,7 +194,7 @@ inline bool argvTextCopied(const ArraySubscriptExpr& read, ASTContext& ctx) {
           !pt->getPointeeType()->isCharType())
         return false;
       const auto* cls = dyn_cast<CXXMethodDecl>(f) != nullptr ? cast<CXXMethodDecl>(f)->getParent() : nullptr;
-      if (cls == nullptr || !cls->isInStdNamespace()) return false;
+      if (cls == nullptr || !library::inStdNamespace(*cls)) return false;
       llvm::StringRef name = cls->getName();
       bool stream = name == "basic_ifstream" || name == "basic_ofstream" || name == "basic_fstream";
       if (name != "basic_string" && !stream) return false;

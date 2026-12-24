@@ -3,6 +3,7 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include "LibraryOrigin.hpp"
 #include <set>
 
 #include "FunctionPointer.hpp"
@@ -708,7 +709,7 @@ class TypeRules {
     // libstdc++'s flat_map iterator, as in the loan model.
     if (const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
         rd.getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
-        outer->isInStdNamespace() && rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
+        library::inStdNamespace(*outer) && rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
       return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
     return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();

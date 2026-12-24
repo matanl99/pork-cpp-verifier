@@ -1,4 +1,5 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "LibraryOrigin.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
@@ -270,7 +271,7 @@ std::optional<Path> Checker::pathOfUse(const Use& u) const {
   if (u.e && u.e->isXValue()) {
     const auto* call = dyn_cast<CallExpr>(stripNoOp(u.e));
     const auto* md = call ? dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee()) : nullptr;
-    if (md && md->getRefQualifier() == RQ_RValue && md->getParent()->isInStdNamespace() &&
+    if (md && md->getRefQualifier() == RQ_RValue && library::inStdNamespace(*md->getParent()) &&
         md->getParent()->getNameAsString() == "optional" &&
         (md->getOverloadedOperator() == OO_Star || md->getNameAsString() == "value")) {
       const auto* member = dyn_cast<CXXMemberCallExpr>(call);
@@ -1224,7 +1225,7 @@ bool Checker::discardedCall(const Expr* call) const {
 Reason Checker::overwriteOperation(const CallParts& c) {
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.callee);
   if (md == nullptr || md->getIdentifier() == nullptr || md->getName() != "resize_and_overwrite" ||
-      !md->getParent()->isInStdNamespace() || md->getParent()->getName() != "basic_string" || c.args.size() != 2)
+      !library::inStdNamespace(*md->getParent()) || md->getParent()->getName() != "basic_string" || c.args.size() != 2)
     return std::nullopt;
   const std::string rule = " ([string.capacity]: op shall not throw or modify its parameters)";
   const auto* le = dyn_cast<LambdaExpr>(c.args[1]->IgnoreImplicit());

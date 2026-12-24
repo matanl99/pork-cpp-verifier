@@ -4,6 +4,7 @@
 // ska vara en lokal variabel eller värdeparameter som inte används efteråt,
 // STN-57) och CTranslate (Silver: en kopia av x; x används aldrig igen).
 
+#include "LibraryOrigin.hpp"
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
 
@@ -18,7 +19,7 @@ inline const clang::Expr* moveArg(const clang::Expr* e) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1 || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(c)) return nullptr;
   const FunctionDecl* fd = c->getDirectCallee();
-  if (fd == nullptr || !fd->isInStdNamespace() || fd->getIdentifier() == nullptr || fd->getName() != "move")
+  if (fd == nullptr || !library::inStdNamespace(*fd) || fd->getIdentifier() == nullptr || fd->getName() != "move")
     return nullptr;
   return c->getArg(0);
 }

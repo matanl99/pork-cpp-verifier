@@ -23,6 +23,7 @@
 // (`a + k`, `++p`) of these forms, and LocalCheck lets exactly those nodes
 // through. Any other decay or arithmetic is rejected as before (STN-39).
 
+#include "LibraryOrigin.hpp"
 #include "PositionMode.hpp"
 
 #include <clang/AST/ASTContext.h>
@@ -129,7 +130,7 @@ inline const Expr* dataObject(const Expr* e, const char* method) {
   const CXXMethodDecl* m = mc != nullptr ? mc->getMethodDecl() : nullptr;
   if (m == nullptr || m->getNameAsString() != method || mc->getNumArgs() != 0) return nullptr;
   const CXXRecordDecl* rd = m->getParent();
-  if (rd == nullptr || !rd->isInStdNamespace()) return nullptr;
+  if (rd == nullptr || !library::inStdNamespace(*rd)) return nullptr;
   std::string n = rd->getNameAsString();
   if (n != "vector" && n != "basic_string" && n != "span" && n != "array") return nullptr;
   return mc->getImplicitObjectArgument();
@@ -184,7 +185,7 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
   if (auto d = dataStart(e, ctx)) return d;
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !f->isInStdNamespace()) return std::nullopt;
+    if (f == nullptr || !library::inStdNamespace(*f)) return std::nullopt;
     std::string name = f->getNameAsString();
     if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return std::nullopt;
     auto p = arrayOf(call->getArg(0), ctx);
@@ -234,7 +235,7 @@ inline bool intoArray(const Expr* e, const ASTContext& ctx) {
     return intoArray(b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS(), ctx);
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
-    return f != nullptr && f->isInStdNamespace() && ctx.getAsConstantArrayType(call->getArg(0)->getType()) &&
+    return f != nullptr && library::inStdNamespace(*f) && ctx.getAsConstantArrayType(call->getArg(0)->getType()) &&
            (hasName(f, "begin") || hasName(f, "end") || hasName(f, "cbegin") || hasName(f, "cend"));
   }
   return false;
@@ -309,7 +310,7 @@ class Finder : public DynamicRecursiveASTVisitor {
       stringCopy(*mc);
       return true;
     }
-    if (!f->isInStdNamespace()) return true;
+    if (!library::inStdNamespace(*f)) return true;
     std::vector<unsigned> pointers;
     for (unsigned i = 0; i < call->getNumArgs(); ++i)
       if (call->getArg(i)->getType()->isPointerType()) pointers.push_back(i);
@@ -373,7 +374,7 @@ class Finder : public DynamicRecursiveASTVisitor {
   void stringCopy(const CXXMemberCallExpr& mc) {
     const CXXMethodDecl* md = mc.getMethodDecl();
     const CXXRecordDecl* rd = md != nullptr ? md->getParent() : nullptr;
-    if (rd == nullptr || !rd->isInStdNamespace() || md->getIdentifier() == nullptr || md->getName() != "copy" ||
+    if (rd == nullptr || !library::inStdNamespace(*rd) || md->getIdentifier() == nullptr || md->getName() != "copy" ||
         rd->getIdentifier() == nullptr ||
         (rd->getName() != "basic_string" && rd->getName() != "basic_string_view") || mc.getNumArgs() < 2)
       return;
