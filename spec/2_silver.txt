@@ -850,7 +850,11 @@ valid as [associative.reqmts] and [unord.req] say (`int& r = m[1]; m[2] =
 5;` leaves r on key 1). An iterator is the slot, end() is N. For std::map
 and std::set, begin() is the slot with the smallest key and ++/-- move to
 the next larger or smaller key, so a range-for and an iterator loop visit
-the keys in ascending order. For the unordered containers the order is
+the keys in ascending order. An ordered container with std::greater<K> as
+its comparison, K its key (an integer, an enumeration or std::string, not
+the transparent std::greater<>), is the same with the order reversed:
+begin() is the largest key, and lower_bound and upper_bound follow that
+order. For the unordered containers the order is
 unspecified: a range-for shall take, in each round, any element not visited
 yet, until every element was visited once, so the proof holds for every
 order (a sum is proved, a result that depends on the order is not, and an

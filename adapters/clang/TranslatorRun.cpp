@@ -1760,15 +1760,29 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
     return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == name;
   };
   unsigned extra = assocIsMap(spec) ? 2 : 1;
-  if (assocOrdered(spec) ? !isStd(extra, "std::less") : (!isStd(extra, "std::hash") || !isStd(extra + 1, "std::equal_to")))
+  // SLV-58: std::greater<K> for an integer, enum or std::string key K is
+  // the reverse of std::less<K>: a < b in its order is b < a.
+  bool reversed = false;
+  if (assocOrdered(spec) && isStd(extra, "std::greater")) {
+    const auto* g = cast<ClassTemplateSpecializationDecl>(args[extra].getAsType()->getAsCXXRecordDecl());
+    QualType gk = g->getTemplateArgs()[0].getKind() == TemplateArgument::Type ? g->getTemplateArgs()[0].getAsType()
+                                                                               : QualType();
+    QualType ck = k.getCanonicalType().getUnqualifiedType();
+    reversed = !gk.isNull() && ctx_.hasSameType(gk.getCanonicalType(), ck) &&
+              (ck->isIntegralOrEnumerationType() || stringSpec(ck) != nullptr);
+  }
+  if (assocOrdered(spec) ? !isStd(extra, "std::less") && !reversed
+                         : (!isStd(extra, "std::hash") || !isStd(extra + 1, "std::equal_to")))
     return fail(n + " with a custom comparison or hash (not translated yet)");
+  // a before b in the container's order
+  auto less = [&](const std::string& a, const std::string& b) { return reversed ? keyLess(k, b, a) : keyLess(k, a, b); };
   std::string name = "struct a_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
   if (types_.contains(name)) return name;
   QualType vt = assocValue(spec);
   if (vt.isNull()) return fail("value type of " + n);
   TRY(et, cType(vt));
   if (assocOrdered(spec)) {
-    TRY(lt, keyLess(k, "a", "b"));
+    TRY(lt, less("a", "b"));
   }
   TRY(eq, keyEq(k, "a", "b"));
   TRY(kt, cType(k));
@@ -1826,8 +1840,8 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
     for (bool up : {true, false}) {
       std::string fn = h + (up ? "__after" : "__before");
       // x på rätt sida om pivoten p, och bättre än nuvarande y.
-      TRY(side, up ? keyLess(k, "p", "x") : keyLess(k, "x", "p"));
-      TRY(better, up ? keyLess(k, "x", "y") : keyLess(k, "y", "x"));
+      TRY(side, up ? less("p", "x") : less("x", "p"));
+      TRY(better, up ? less("x", "y") : less("y", "x"));
       if (multi) {  // equal keys: by seq
         TRY(px, keyEq(k, "p", "x"));
         TRY(xy, keyEq(k, "x", "y"));
@@ -1846,9 +1860,9 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
     // not less than b (strict: greater than b), N if none
     // ([associative.reqmts.general]: lower_bound, upper_bound).
     {
-      TRY(notLess, keyLess(k, "x", "b"));
-      TRY(greater, keyLess(k, "b", "x"));
-      TRY(better, keyLess(k, "x", "y"));
+      TRY(notLess, less("x", "b"));
+      TRY(greater, less("b", "x"));
+      TRY(better, less("x", "y"));
       if (multi) {
         TRY(xy, keyEq(k, "x", "y"));
         better = "(" + better + " || (" + xy + " && o.seq[i] < o.seq[r]))";
