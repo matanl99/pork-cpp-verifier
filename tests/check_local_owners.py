@@ -79,3 +79,6 @@ check("objects.cpp", {"object_read": "stone", "object_expired": reject + "releas
 check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"}, "--local-owners")
 check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory": "not-stone",
                       "borrowed_delete": "not-stone", "mixed": "not-stone"}, "--local-owners")
+check("consume.cpp", {"dispose": "stone", "nested": "stone", "transfer": "stone",
+                      "stack": "not-stone", "observe": "not-stone",
+                      "repeated": "not-stone", "expired": reject + "released"}, "--local-owners")

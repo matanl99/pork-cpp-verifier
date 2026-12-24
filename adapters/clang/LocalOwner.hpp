@@ -20,7 +20,8 @@ class OwnershipFacts {
   const clang::VarDecl* owner() const { return owner_; }
   bool deleteOperand(const clang::Stmt* node) const { return deleteOperands_.contains(node); }
   bool produces() const { return produces_; }
-  bool transfers() const { return produces_ || owner_; }
+  bool consumes() const { return consumes_; }
+  bool transfers() const { return produces_ || consumes_ || owner_ || !callees_.empty(); }
   bool acquire(const clang::Stmt* node) const { return node == acquisition_; }
   const auto& callees() const { return callees_; }
   bool checked(const clang::Stmt* node) const { return nodes_.contains(node); }
@@ -28,6 +29,7 @@ class OwnershipFacts {
 
  private:
   bool produces_ = false;
+  bool consumes_ = false;
   const clang::Stmt* acquisition_ = nullptr;
   std::set<const clang::FunctionDecl*> callees_;
   const clang::VarDecl* owner_ = nullptr;

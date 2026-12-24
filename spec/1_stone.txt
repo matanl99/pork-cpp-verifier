@@ -5535,3 +5535,5 @@ A direct free function returning a single ordinary new-expression with
 scalar arguments may produce a fresh owner. The caller must take ownership
 on successful return. A borrowed return never gives release permission.
 Check the recorded call obligations after merging translation units.
+
+A visible non-template void function with one scalar pointer parameter, noexcept and a single delete of that parameter requires exclusive ownership. A checked factory result can be consumed immediately. A named owner can be read before transfer. Transfer invalidates every outstanding loan.

@@ -27,11 +27,26 @@ bool scalar(QualType t) {
   return t->isArithmeticType() && !t.isVolatileQualified();
 }
 
+// Infer consumption only from a complete, non-throwing definition.
+const Stmt* consumer(const FunctionDecl& f) {
+  const auto* def = f.getDefinition();
+  if (!def || isa<CXXMethodDecl>(def) || def->isTemplated() || def->isVariadic() ||
+      !def->getReturnType()->isVoidType() || def->getNumParams() != 1) return nullptr;
+  const auto* p = def->getParamDecl(0);
+  if (!p->getType()->isPointerType() || !scalar(p->getType()->getPointeeType())) return nullptr;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(def->getBody());
+  if (!body || body->size() != 1) return nullptr;
+  const auto* d = dyn_cast<CXXDeleteExpr>(body->body_front());
+  if (!d || d->isArrayForm() || variable(d->getArgument()) != p) return nullptr;
+  return def->getType()->castAs<FunctionProtoType>()->isNothrow() ? d : nullptr;
+}
+
 struct Check {
   const FunctionDecl& fd;
   const VarDecl* owner;
   std::set<const Stmt*>& nodes;
   bool loop = false;
+  std::set<const FunctionDecl*>* transfers = nullptr;
 
   bool loopHeader(const Stmt* s) const {
     if (const auto* w = dyn_cast<WhileStmt>(s))
@@ -122,6 +137,15 @@ struct Check {
     }
     if (loop && isa<BreakStmt, ContinueStmt>(s)) {
       fallsThrough = false;
+      return {};
+    }
+    if (const auto* call = dyn_cast<CallExpr>(s)) {
+      const auto* dest = call->getDirectCallee();
+      if (!dest || !consumer(*dest) || call->getNumArgs() != 1 ||
+          variable(call->getArg(0)) != owner)
+        return "call requires a verified transfer of the original owner at line " + line(s);
+      transfers->insert(dest);
+      nodes.insert(s);
       return {};
     }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
@@ -216,6 +240,24 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   if (!fd.getReturnType()->isVoidType() && !scalar(fd.getReturnType())) return;
   const auto* block = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!block || block->body_empty()) return;
+  if (const auto* release = consumer(fd)) {
+    consumes_ = true;
+    nodes_.insert(release);
+    return;
+  }
+  if (block->size() == 1) {
+    const auto* call = dyn_cast<CallExpr>(block->body_front());
+    if (call && call->getDirectCallee() && consumer(*call->getDirectCallee()) && call->getNumArgs() == 1) {
+      const auto* argument = dyn_cast<CallExpr>(call->getArg(0)->IgnoreParenImpCasts());
+      Check shape{fd, nullptr, nodes_};
+      if (!argument || !argument->getDirectCallee() || !shape.factory(*argument->getDirectCallee())) return;
+      for (const auto* arg : argument->arguments())
+        if (!shape.value(arg)) return;
+      callees_.insert(call->getDirectCallee());
+      callees_.insert(argument->getDirectCallee());
+      return;
+    }
+  }
   const auto* first = block->body_front();
   const bool loop = isa<ForStmt, WhileStmt>(first);
   if (loop) {
@@ -227,7 +269,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   const auto* owner = declaration(block->body_front());
   if (!owner) return;
   const auto* init = owner->getInit()->IgnoreParenImpCasts();
-  Check check{fd, owner, nodes_, loop};
+  Check check{fd, owner, nodes_, loop, &callees_};
   if (loop && !check.loopHeader(first)) return;
   if (const auto* n = dyn_cast<CXXNewExpr>(init)) {
     if (!check.allocation(n, owner->getType())) {

@@ -1158,6 +1158,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
                                                : SelfUse::unknown;
     const auto& owners = loanContext_.ownership(*fd);
     if (!f.trusted && owners.transfers()) {
+      if (owners.consumes()) f.ownershipContract = "requires exclusive ownership of the first argument";
       if (owners.produces()) f.ownershipContract = "requires an owner for the returned allocation";
       for (const auto* target : owners.callees()) f.ownershipCalls.insert(usrOf(*target));
     }
@@ -1214,6 +1215,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
                                    "' after the call: a message of the queue port '" + q->getQualifiedNameAsString() +
                                    "' is valid only during the call (STN-207)";
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
+      if (!f.local && owners.consumes())
+        f.requirements.push_back("exclusive ownership of the first argument");
       // STN-234: what the callers give a function pointer parameter whose
       // targets are not known.
       if (!f.local)
