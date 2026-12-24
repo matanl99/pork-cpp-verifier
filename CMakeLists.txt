@@ -288,7 +288,7 @@ target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 # Exercise the adapter without pulling Clang into the core unit tests.
-add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp)
+add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
 gtest_discover_tests(pork_clang_tests)
 
