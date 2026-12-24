@@ -62,3 +62,13 @@ The control-flow state carries a possible live obligation and a release
 witness. At a join both can be present. Check the return before leaving its
 block and check fallthrough at the exit. A released path rules out another
 delete or a later use of a loan. Keep both arms even for constant conditions.
+
+## Composed array storage
+
+The owner buffer case combines a move-only array resource with an outer
+copyable buffer. Assignment constructs the replacement before changing
+the target. A loan into the old array must end before replacement.
+The checks follow the fields and calls independently of class names.
+Stone establishes lifetime and ownership. Silver uses a bounded array
+and needs an index contract. Arbitrary allocator policies, uninitialized
+storage and unrestricted pointer arithmetic remain outside this model.
