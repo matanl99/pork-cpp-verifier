@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # candidate proof and counterexample is checked by the installed CBMC.
     shim.write_text(r"""#!/bin/sh
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
-if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|flag|empty|hidden|wide|later|mid)_.*__entry[(]' "$1" &&
+if [ -f "$1" ] && grep -Eq ' f_(add|sub|mul|div|rem|small|flag|empty|hidden|wide|later|mid|Bag__read_size|Bag__edit_size)_.*__entry[(]' "$1" &&
    ! grep -Eq '^#define (PORK_TRY_PRE|PORK_REACH_)' "$1"; then
     echo timeout >> "$LOG"
     exec sleep 15
@@ -113,3 +113,20 @@ unsigned later(unsigned x) { return 100u / (x - 3000u); }
     assert "larger range unconfirmed for x <= 65536" in widened["mid"]["verdict"]
     assert "division by zero" in widened["later"]["verdict"]
     assert not widened["later"]["no_answer"] and "PORK_PROVED_FOR" not in widened["later"]["verdict"]
+
+    # Only the unbounded attempt times out. CBMC checks the receiver
+    # condition in both the witness and the safety harness.
+    src.write_text("""
+#include <vector>
+struct Bag {
+  std::vector<int> items;
+  bool read_size() const { return items.empty(); }
+  bool edit_size() { return items.empty(); }
+};
+""")
+    methods = run(env, "--silver-find-bound", "--vector-bound=6")
+    for name in ("Bag::read_size", "Bag::edit_size"):
+        row = methods[name]
+        assert row["no_answer"] and not row["proved_for"], row
+        assert "PORK_PROVED_FOR(this->items.size() <= 4)" in row["verdict"], row
+        assert "up to 6 elements" in row["verdict"], row

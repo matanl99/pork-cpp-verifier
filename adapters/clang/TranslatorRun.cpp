@@ -525,7 +525,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (const Expr* bound = proofCondition(*it)) {
       if (!proofConditionText.empty()) return fail("only one PORK_PROVED_FOR per function");
       if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
-      if (!validProofCondition(bound, ctx_))
+      if (!validProofCondition(bound, ctx_, !ctor))
         return fail("PORK_PROVED_FOR requires a pure expression over parameters");
       inContract_ = true;
       auto condition = expr(bound);
@@ -1201,7 +1201,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // om kontraktet finns: CFunction::inheritsOnly).
   out_.inheritsOnly = std::ranges::all_of(pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
   if (options_.findBound && gated.empty() && !contractOf_ && !fd_.isTemplated() &&
-      !fd_.isTemplateInstantiation() && !isa<CXXMethodDecl>(fd_)) {
+      !fd_.isTemplateInstantiation() && !ctor && !isa<CXXDestructorDecl>(fd_)) {
     // Use only named integer values whose spelling survives translation.
     // Avoid templates, packs, references and expressions involving locals.
     std::vector<const ParmVarDecl*> inputs;
@@ -1224,6 +1224,25 @@ std::expected<CFunction, std::string> Translator::run() {
       if (list.size() < 6 && std::ranges::find(list, condition) == list.end())
         list.push_back(std::move(condition));
     };
+    // The witness and the entry function have the same self parameter.
+    // Use direct fields only, with the size representation of modeled sequences.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md) &&
+        !md->getParent()->isLambda() && !md->getParent()->isUnion() &&
+        selfTypeOf(*md)->getAsCXXRecordDecl() == md->getParent()) {
+      for (unsigned cap : {4u, 1u}) {
+        if (cap >= options_.vectorBound) continue;
+        for (const auto* field : md->getParent()->fields()) {
+          QualType t = field->getType();
+          if (!field->getIdentifier() || t->isReferenceType() || t.isVolatileQualified() || !sequenceSpec(t))
+            continue;
+          std::string name = field->getNameAsString();
+          std::string limit = " <= " + std::to_string(cap);
+          std::string c = (selfIsPointer() ? "self->" : "self.") + name + ".size" + limit;
+          add(c);
+          out_.receiverBounds[c] = "this->" + name + ".size()" + limit;
+        }
+      }
+    }
     for (int limit : {1024, 16}) {
       std::string n = std::to_string(limit);
       // The guards keep arithmetic defined even for signed inputs.
@@ -1278,7 +1297,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if (!gated.empty()) out_.boundSkip = "explicit proof range";
     else if (contractOf_) out_.boundSkip = "contract definition";
     else if (fd_.isTemplated() || fd_.isTemplateInstantiation()) out_.boundSkip = "function template";
-    else if (isa<CXXMethodDecl>(fd_)) out_.boundSkip = "member function";
+    else if (ctor || isa<CXXDestructorDecl>(fd_)) out_.boundSkip = "object construction or destruction";
     else out_.boundSkip = "no eligible integer expression";
   }
   if (!pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {

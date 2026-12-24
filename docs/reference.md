@@ -153,11 +153,13 @@ PORK_PROVED_FOR(x <= 4000 && y <= 4000 && x * y <= 160000);
 
 Write a pure expression on entry parameters. You can read `.size()` on
 a modeled standard container or view passed as a parameter or reached
-through its fields. For example, use `PORK_PROVED_FOR(line.size() <= 4)`
+through its fields. In an ordinary method the same size read can start
+at a field of the receiver, as in `PORK_PROVED_FOR(items_.size() <= 4)`
+or `PORK_PROVED_FOR(this->team.players.size() <= 8)`. For example, use `PORK_PROVED_FOR(line.size() <= 4)`
 for a `std::string_view` or `PORK_PROVED_FOR(world.players.size() <= 8)`
 for a vector field. This condition applies only to the fallback proof.
 It does not change the model capacity or impose a size limit on callers.
-Other calls, including a user-defined `size()`, local variables, `this`
+Other calls, including a user-defined `size()`, local variables, other uses of `this`
 and side effects are unsupported. The return value is available only in
 `PORK_POST`.
 You can combine `+`, `-`, `*`, `/` and `%` with comparisons and Boolean operators.
@@ -212,7 +214,7 @@ verdict, `no_answer` and `proved_for` unchanged. If a probe finds an error,
 Pork reports it as a finding and clears `no_answer`. Every input in the
 restricted query is also a legal input to the original function.
 
-The search considers named integer value parameters of free functions and
+The search considers named integer value parameters of free functions and methods, and
 direct arithmetic on two such parameters (`+`, `-`, `*`, `/`, `%`). It tries
 1024 first and falls back to 16, with symmetric intervals for signed
 parameters. After a successful 1024 probe Pork tries 4096 and 16384, then
@@ -232,7 +234,11 @@ Budget for up to 48 extra queries, each with its own timeout. To reduce
 variation from machine load, use `--silver-solver=cadical` with
 `--silver-conflicts`. The same conflict limit applies to each search query.
 No search runs on a finding or memory limit, or for a function with an explicit
-`PORK_PROVED_FOR`. The search skips templates, methods, size-bounded inputs,
+`PORK_PROVED_FOR`. For ordinary methods it can also try
+`this->items.size() <= 4` and `<= 1` on direct sequence fields below
+the model capacity. In size-bounded models only these receiver suggestions
+are tried and the reported proof retains the model bound.
+The search skips templates, constructors, destructors,
 unconfirmed reachability and proofs relying on other call contracts.
 With the flag enabled, a Silver proof timeout or conflict limit shows
 `bound search skipped` and the reason if no candidate could be tried.

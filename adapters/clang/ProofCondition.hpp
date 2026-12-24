@@ -10,7 +10,7 @@ namespace pork::ctranslate {
 
 // A modeled size read uses only the entry object. Reject arbitrary methods,
 // indirect receivers and user specializations, even if spelled size().
-inline bool proofSizeRead(const clang::CXXMemberCallExpr& call, const clang::SourceManager& sm) {
+inline bool proofSizeRead(const clang::CXXMemberCallExpr& call, const clang::SourceManager& sm, bool allowThis) {
   using namespace clang;
   const auto* method = call.getMethodDecl();
   if (!method || !method->getIdentifier() || method->getName() != "size" || !method->isConst() ||
@@ -24,21 +24,23 @@ inline bool proofSizeRead(const clang::CXXMemberCallExpr& call, const clang::Sou
       !(sequenceSpec(t) || stdArraySpec(t) || silverSpanSpec(t) || viewSpec(t) || assocSpec(t)))
     return false;
   while (const auto* member = dyn_cast<MemberExpr>(object)) {
-    if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return false;
+    if (!isa<FieldDecl>(member->getMemberDecl())) return false;
+    // Only the implicit object may start a path with an arrow.
+    if (member->isArrow()) return allowThis && isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts());
     object = member->getBase()->IgnoreParenImpCasts();
   }
   const auto* ref = dyn_cast<DeclRefExpr>(object);
   return ref && isa<ParmVarDecl>(ref->getDecl());
 }
 
-inline bool validProofCondition(const clang::Expr* bound, const clang::ASTContext& ctx) {
+inline bool validProofCondition(const clang::Expr* bound, const clang::ASTContext& ctx, bool allowThis = true) {
   using namespace clang;
   // A domain is evaluated on entry. Do not let a local, global or
   // callback supply a hidden input to the fallback proof.
   auto valid = [&](this auto&& self, const Stmt* s) -> bool {
     if (const auto* ref = dyn_cast<DeclRefExpr>(s))
       return isa<ParmVarDecl, EnumConstantDecl>(ref->getDecl());
-    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s)) return proofSizeRead(*call, ctx.getSourceManager());
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s)) return proofSizeRead(*call, ctx.getSourceManager(), allowThis);
     if (isa<CallExpr, LambdaExpr, StmtExpr, CXXThisExpr>(s)) return false;
     // Clang conservatively flags calls and the expressions enclosing
     // them. Only let ordinary arithmetic wrappers propagate a size read.

@@ -371,6 +371,11 @@ Changes since 0.15.0.
   standard container or view that is a parameter, as in
   `PORK_PROVED_FOR(v.size() <= 8)`. A caller is still checked with the
   body outside the range.
+- **`PORK_PROVED_FOR` on the fields of the receiver.** In a method, the
+  condition may read the size of a field of the object, also through
+  nested fields, as in `PORK_PROVED_FOR(items_.size() <= 4)`.
+  `--silver-find-bound` tries such bounds on sequence fields of the
+  receiver and suggests one only when it has a witness and a proof.
 
 ### Fixes
 

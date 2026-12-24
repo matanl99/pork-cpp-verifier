@@ -267,8 +267,9 @@ struct CFunction {
   std::string prototype;
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
-  // Optional advice after a timeout. These expressions have identical C
-  // and C++ spelling and are never part of a verdict or a call contract.
+  // Optional advice after a timeout. Receiver sizes have separate
+  // C expressions for the solver and C++ spellings for the user.
+  std::map<std::string, std::string> receiverBounds{};
   std::vector<std::string> boundCandidates{};
   // Wider alternatives for the same expression, in increasing order.
   std::map<std::string, std::vector<std::string>> widerBounds{};

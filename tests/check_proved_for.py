@@ -193,7 +193,23 @@ exec "$REAL_CBMC" "$@"
 #include <string_view>
 #include <map>
 struct Team { std::vector<int> players; };
+struct Bag {
+  std::vector<int> items;
+  Team team;
+  int count() const { PORK_PROVED_FOR(items.size() <= 4); return 42; }
+  int nested() { PORK_PROVED_FOR(this->team.players.size() <= 4); return 42; }
+  int outside() const {
+    PORK_PROVED_FOR(items.size() <= 4);
+    return 42 / (items.size() == 5 ? 0 : 1);
+  }
+  int impossible_size() const {
+    PORK_PRE(items.size() > 4);
+    PORK_PROVED_FOR(items.size() <= 4);
+    return 42;
+  }
+};
 static_assert(sizeof(std::map<int,int>::value_type) > 0);
+int via_bag(const Bag& b) { return b.outside(); }
 int vsize(const Team& t) { PORK_PROVED_FOR(t.players.size() <= 8); return 42; }
 int view(std::string_view s) { PORK_PROVED_FOR(s.size() <= 4); return 0; }
 int span_size(std::span<const int> s) { PORK_PROVED_FOR(s.size() <= 4); return 0; }
@@ -213,7 +229,7 @@ int hidden_size(int x) { PORK_PROVED_FOR(global.size() <= 4); return x; }
 """)
     shim.write_text(r"""#!/bin/sh
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
-if [ -f "$1" ] && grep -q ' f_vsize_.*__entry(' "$1" &&
+if [ -f "$1" ] && grep -Eq ' f_(vsize|Bag__count|Bag__nested)_.*__entry[(]' "$1" &&
    ! grep -Eq '^#define (PORK_APPLY_PROOF_BOUND|PORK_REACH_)' "$1"; then
     exec sleep 15
 fi
@@ -222,12 +238,16 @@ exec "$REAL_CBMC" "$@"
     cmd.remove("--silver-solver=auto")
     cmd.insert(1, "--vector-bound=6")
     rows, _ = run(env)
+    for method, field in (("count", "items"), ("nested", "team.players")):
+        row = rows["Bag::" + method]
+        assert row["level"] == "silver" and row["proved_for"].endswith(field + ".size() <= 4"), row
+    assert "no witness" in rows["Bag::impossible_size"]["verdict"]
     assert rows["vsize"]["level"] == "silver"
     assert rows["vsize"]["proved_for"] == "t.players.size() <= 8"
     for name in ("view", "span_size", "text_size", "map_size"):
         assert rows[name]["level"] == "silver" and not rows[name]["proved_for"], name
         assert rows[name]["declared_proved_for"], name
-    for name in ("outside_size", "caller_size"):
+    for name in ("outside_size", "caller_size", "Bag::outside", "via_bag"):
         assert "division by zero" in rows[name]["verdict"], name
     assert "no witness" in rows["impossible"]["verdict"]
     for name in ("fake_size", "mutating", "hidden_size"):

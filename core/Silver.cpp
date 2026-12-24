@@ -1829,7 +1829,7 @@ std::vector<ContractProbe> silver(
         return "no safety proof timeout or conflict limit";
       if (result.error().outOfMemoryAt) return "memory limit";
       if (!result.error().timedOut && !result.error().gaveUpAt) return "solver failure";
-      if (boundOf(job)) return "size-bounded model";
+      if (boundOf(job) && root.receiverBounds.empty()) return "size-bounded model";
       if (!job.relies.empty()) return "relies on call contracts";
       if (!job.implementations.empty() || !job.lsp.empty() || job.orderProof)
         return "additional proof obligations";
@@ -1853,9 +1853,13 @@ std::vector<ContractProbe> silver(
     unsigned tried = 0;
     std::string attempts;
     enum class Probe { proved, inconclusive, stop, finding };
+    auto display = [&](const std::string& condition) {
+      auto it = root.receiverBounds.find(condition);
+      return it == root.receiverBounds.end() ? condition : it->second;
+    };
     auto probe = [&](const std::string& condition) {
       if (!attempts.empty()) attempts += ", ";
-      attempts += condition;
+      attempts += display(condition);
       ++tried;
       --budget;
       const auto define = "#define PORK_TRY_PRE (" + condition + ")\n";
@@ -1875,6 +1879,7 @@ std::vector<ContractProbe> silver(
     };
     for (const auto& condition : root.boundCandidates) {
       if (!budget || tried == 6) break;
+      if (boundOf(job) && !root.receiverBounds.contains(condition)) continue;
       auto answer = probe(condition);
       if (answer == Probe::inconclusive) continue;
       if (answer != Probe::proved) break;
@@ -1890,8 +1895,11 @@ std::vector<ContractProbe> silver(
           best = wider;
         }
       }
-      if (answer != Probe::finding)
-        v.reason += " (with PORK_PROVED_FOR(" + best + ") the Silver proof holds)" + unresolved;
+      if (answer != Probe::finding) {
+        v.reason += " (with PORK_PROVED_FOR(" + display(best) + ") the Silver proof holds";
+        if (auto bound = boundOf(job)) v.reason += " up to " + std::to_string(bound) + " elements";
+        v.reason += ")" + unresolved;
+      }
       attempts.clear();
       break;
     }
