@@ -390,7 +390,18 @@ class UseScan {
         if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl())) return constCall(*md, up + 1);
         return false;
       }
-      if (const auto* c = dyn_cast<ImplicitCastExpr>(p)) return c->getCastKind() == CK_LValueToRValue;
+      if (const auto* c = dyn_cast<ImplicitCastExpr>(p)) {
+        if (c->getCastKind() == CK_LValueToRValue) return true;
+        // A trivial copy can bind its source to const T& without
+        // exporting a reference or running a user-defined constructor.
+        if (c->getCastKind() != CK_NoOp) return false;
+        p = parent(up + 1);
+      }
+      if (const auto* copy = dyn_cast_or_null<CXXConstructExpr>(p)) {
+        const auto* ctor = copy->getConstructor();
+        return ctor->isCopyConstructor() && ctor->isTrivial() && copy->getNumArgs() == 1 &&
+               ctx_.hasSameUnqualifiedType(copy->getType(), x->getType());
+      }
       return false;
     }
   }

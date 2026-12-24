@@ -18,8 +18,9 @@ public:
     return *this;
   }
   explicit operator bool() const { return p != nullptr; }
-  T read() const { return *p; }
+  T read() const { const T v = *p; return v; }
   void set(T v) { *p = v; }
+  void reset(T v) { T* next = new T(v); delete p; p = next; }
 };
 
 template class Box<int>;
@@ -81,3 +82,22 @@ public:
   ~Static() { delete p; }
 };
 void statics() { Static<int> a; }
+
+struct Point { int x, y; };
+template class Box<Point>;
+int pointCopy() {
+  Box<Point> a(Point{1, 2});
+  const Point v = a.read();
+  a.set(Point{3, 4});
+  a.reset(Point{5, 6});
+  return v.x;
+}
+int emptyPoint() { Box<Point> a; return a.read().x; }
+
+struct Custom {
+  int x;
+  Custom(int v) : x(v) {}
+  Custom(const Custom& o) : x(o.x) {}
+};
+template class Box<Custom>;
+int customCopy() { Box<Custom> a(Custom(1)); return a.read().x; }

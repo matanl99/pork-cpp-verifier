@@ -357,7 +357,13 @@ std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m,
   if (peer && m.getNumParams() != 1) return "extra parameters beside owner";
   if (!peer)
     for (const auto* param : m.parameters())
-      if (!param->getType()->isArithmeticType()) return "non-scalar owner method parameter";
+      if (!param->getType()->isArithmeticType()) {
+        // A by-value copy of the loan-free pointee cannot alias the slot.
+        const auto t = param->getType();
+        if (!t->isRecordType() || !f.getASTContext().hasSameUnqualifiedType(t, f.getType()->getPointeeType()) ||
+            !t.isTriviallyCopyableType(f.getASTContext()))
+          return "non-scalar owner method parameter";
+      }
   // Only disjoint move operations can be composed. The walk checks
   // every sibling operation, including the same-object path.
   for (const auto* sibling : m.getParent()->fields())
@@ -406,7 +412,18 @@ std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, 
     if (m->isCopyAssignmentOperator() || (ctor && ctor->isCopyConstructor())) return "copyable class";
     if (ctor && ctor->isDefaultConstructor() && ctor->isExplicitlyDefaulted() &&
         !ctor->isOutOfLine() && f.getInClassInitializer()) continue;
-    if (!m->isUserProvided() || !m->doesThisDeclarationHaveABody()) return "missing method body";
+    if (!m->isUserProvided() || !m->doesThisDeclarationHaveABody()) {
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd)) {
+        std::string why = "missing method body for " + m->getQualifiedNameAsString();
+        const auto* pattern = m->getTemplateInstantiationPattern();
+        if (spec->getSpecializationKind() == TSK_ImplicitInstantiation && pattern &&
+            pattern->doesThisDeclarationHaveABody())
+          why += ". Try an explicit instantiation after the class definition, e.g. `template " +
+                 std::string(rd.isStruct() ? "struct " : "class ") + recordName(rd) + ";`";
+        return why;
+      }
+      return "missing method body";
+    }
     if (!ctor && !isa<CXXDestructorDecl>(m) && !m->isMoveAssignmentOperator()) {
       OwningUses uses;
       UseScan scan(f, f.getASTContext(), uses);

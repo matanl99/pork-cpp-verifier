@@ -62,6 +62,12 @@ to make those bodies available. A declaration with `extern template`
 does not supply the bodies. A proof for `Box<int>` says nothing about
 `Box<long>`.
 
+A scalar allocation means `new T` for one object. That object can be a
+record such as `struct Point { int x, y; };`. A const reader may copy
+the whole value with `const T v = *p;` when the selected copy constructor
+is trivial and the record carries no loans. A user-defined copy constructor
+could retain a reference to the source.
+
 The usual owner rules still apply. Stone also excludes static data
 members and default arguments in owner specializations because their
 initializers and expressions can be instantiated later. Silver retains

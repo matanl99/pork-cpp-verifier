@@ -92,3 +92,7 @@ if shutil.which("cbmc"):
                  source="template_owner.cpp")
     expect(silver, "Box<int>::read", "stone: not silver", "method-based ownership proof")
     expect(silver, "guarded emptyMove assigned", "stone: not silver")
+expect(specializations, "partial", "not-stone", "template class Box<long>;")
+expect(specializations, "pointCopy", "stone")
+expect(specializations, "emptyPoint", "not-stone: loans", "may be empty")
+expect(specializations, "customCopy", "not-stone", "unsupported operation")
