@@ -1669,6 +1669,10 @@ expression over parameters and `*this`.
 STN-43  Postconditions
 `PORK_POST(R r, c)` shall only appear first in a body (after PORK_PRE), R
 shall be the return type, and c shall be a pure expression.
+For a result of type T&, the parameter must be an lvalue reference
+to the same type. It may add const but cannot remove it. In STN-73
+the result denotes the receiver, including in an address comparison
+with this. A value parameter cannot express this identity.
 
 STN-44  Type invariants
 `PORK_INVARIANT(c)` in a struct shall be a const method that is Stone.

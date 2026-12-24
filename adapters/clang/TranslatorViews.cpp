@@ -976,7 +976,12 @@ Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std
   std::string all;
   for (const LambdaExpr* le : posts) {
     const CXXMethodDecl* op = le->getCallOperator();
-    if (op->getNumParams() == 1) overrides_[op->getParamDecl(0)] = result;
+    if (op->getNumParams() == 1) {
+      // STN-73 checks every return before the postcondition is translated.
+      const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
+                            returnsOwnClass(fd_);
+      overrides_[op->getParamDecl(0)] = receiver ? selfValue() : result;
+    }
     const Expr* cond = postConditionExpr(*le);
     if (cond == nullptr) return fail("unsupported PORK_POST");
     inContract_ = true;

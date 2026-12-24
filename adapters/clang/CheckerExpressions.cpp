@@ -1,5 +1,6 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
 #include "Checker.hpp"
+#include "PostIdentity.hpp"
 #include "LocalOwner.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
@@ -688,6 +689,12 @@ Reason Checker::expr(const Expr* e) {
     }
     // STN-106: `this != &o`, vakten i en godkänd flyttilldelning (formen
     // prövades med klassens typ). Annars är this inget uttryck i Stone.
+    if (postFunction_ && thisReturn_) {
+      const auto* p = postIdentityOperand(*b);
+      const auto* method = dyn_cast<CXXMethodDecl>(postFunction_);
+      if (p && (p == postResult_ || (method && method->isMoveAssignmentOperator() &&
+                                    p == method->getParamDecl(0)))) return std::nullopt;
+    }
     if (types_.owning().sanctioned(b))
       return expr(isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS());
     // STN-74: `it != v.end()` där iteratorn är en pekare (std::array): som

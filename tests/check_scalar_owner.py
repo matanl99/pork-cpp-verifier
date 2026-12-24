@@ -36,3 +36,13 @@ for function in ("expired", "empty_self"):
     assert f": {function}: not-stone: loans:" in assignment, assignment
 assert ": through_alias: not-stone:" in assignment, assignment
 assert ": wrong_source: stone: not bronze: the result depends on y" in assignment, assignment
+
+post = analyze("post_ref.cpp", *proof)
+for function in ("bump", "readonly"):
+    level = "gold" if proof else "stone"
+    assert f": Counter::{function}: {level}" in post, post
+for function in ("wrong_type", "by_value"):
+    assert f": Counter::{function}: not-stone: PORK_POST result must have the return type" in post, post
+assert ": Counter::wrong_return: not-stone: a method returning its own class" in post, post
+if proof:
+    assert ": Counter::wrong_identity: stone: not silver (error): postcondition" in post, post

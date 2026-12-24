@@ -503,8 +503,12 @@ Reason Checker::postReason(const FunctionDecl& fd, const LambdaExpr& le) {
   std::string want = ret->isVoidType() ? "void" : types_.typeName(ret);
   if (ret->isVoidType() ? op->getNumParams() != 0
                         : op->getNumParams() != 1 ||
+                              (ret->isLValueReferenceType() &&
+                               (!op->getParamDecl(0)->getType()->isLValueReferenceType() ||
+                                (ret.getNonReferenceType().isConstQualified() &&
+                                 !op->getParamDecl(0)->getType().getNonReferenceType().isConstQualified()))) ||
                               !fd.getASTContext().hasSameUnqualifiedType(
-                                  op->getParamDecl(0)->getType().getNonReferenceType(), ret))
+                                  op->getParamDecl(0)->getType().getNonReferenceType(), ret.getNonReferenceType()))
     return "PORK_POST result must have the return type " + want;
   for (const LambdaCapture& c : le.captures())
     if (!c.capturesThis() && !(c.capturesVariable() && isa<ParmVarDecl>(c.getCapturedVar())))

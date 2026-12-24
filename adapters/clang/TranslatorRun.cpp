@@ -676,7 +676,9 @@ std::expected<CFunction, std::string> Translator::run() {
       c += h;
     }
     if (!fd_.getReturnType()->isVoidType()) {
-      c += "  " + ret + " pork_result = " + nondet(ret) + ";\n";  // aldrig oinitierat (nondet)
+      const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
+                            returnsOwnClass(fd_);
+      c += "  " + ret + " pork_result = " + (receiver ? selfValue() : nondet(ret)) + ";\n";
       if (!fd_.getReturnType()->isPointerType())
         c += assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
     }

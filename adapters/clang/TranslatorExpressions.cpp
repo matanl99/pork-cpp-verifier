@@ -1,5 +1,6 @@
 // The translation to C: literals, expressions, casts, conversions, from_chars, format.
 #include "OwnerAssignment.hpp"
+#include "PostIdentity.hpp"
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
@@ -479,6 +480,14 @@ Text Translator::unmarkedExpr(const Expr* e) {
     }
     if (b->isEqualityOp())  // from_chars_result::ptr against S.data() + k
       if (auto r = fromCharsPtrCompare(*b)) return *r;
+    if (inContract_ && self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
+        returnsOwnClass(fd_)) {
+      if (const auto* p = postIdentityOperand(*b); p && (overrides_.contains(p) || pointers_.contains(p))) {
+        const auto* arg = isa<CXXThisExpr>(b->getLHS()->IgnoreParenImpCasts()) ? b->getRHS() : b->getLHS();
+        TRY(source, expr(arg->IgnoreParenImpCasts()));
+        return "(" + selfPointer() + (b->getOpcode() == BO_EQ ? " == " : " != ") + source + ")";
+      }
+    }
     // Preserve the validated self-move guard using the actual C addresses.
     if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); b->getOpcode() == BO_NE &&
         m && m->isMoveAssignmentOperator() && owning_detail::selfGuard(b, *m->getParamDecl(0)) &&
