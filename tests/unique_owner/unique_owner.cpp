@@ -35,6 +35,20 @@ class UniqueInt {
     const int v = *p_;
     return v;
   }
+  // expect: silver
+  void reset() {
+    delete p_;
+    p_ = nullptr;
+  }
+  // expect: silver
+  const int& operator*() const {
+    PORK_PRE(has_value());
+    return *p_;
+  }
+  // expect: silver
+  static UniqueInt make(int v) { return UniqueInt(v); }
+  // expect: silver
+  static int consume(UniqueInt u) { return u.value_or(0); }
   // expect: gold
   int value_or(int fallback) const {
     PORK_POST(int r, has_value() ? r == value() : r == fallback);
@@ -94,7 +108,49 @@ bool empty_by_default() {
   return u.has_value();
 }
 
+// expect: gold
+bool reset_is_empty(int x) {
+  PORK_DEPENDS_RESULT();
+  PORK_POST(bool r, !r);
+  UniqueInt a(x);
+  a.reset();
+  return a.has_value();
+}
+
+// expect: gold
+int read_through_reference(int x) {
+  PORK_DEPENDS_RESULT(x);
+  PORK_POST(int r, r == x);
+  const UniqueInt a(x);
+  return *a;
+}
+
+// expect: gold
+int made(int x) {
+  PORK_DEPENDS_RESULT(x);
+  PORK_POST(int r, r == x);
+  const UniqueInt a = UniqueInt::make(x);
+  return a.value_or(0);
+}
+
+// Bronze does not yet follow an owner moved into a parameter by value.
+// expect: stone: not bronze: flow not computed: call of 'UniqueInt::consume'
+int consumed(int x) {
+  PORK_DEPENDS_RESULT(x);
+  PORK_POST(int r, r == x);
+  UniqueInt a(x);
+  return UniqueInt::consume(std::move(a));
+}
+
 // Negative cases: these shall be rejected.
+
+// expect: not-stone: loans
+int reference_after_reset(int x) {
+  UniqueInt a(x);
+  const int& v = *a;
+  a.reset();
+  return v;
+}
 
 // expect: not-stone: loans
 int read_after_move(int x) {

@@ -167,6 +167,8 @@ const Expr* Translator::elidedTemporary(const Expr* init, QualType target) {
   if (init == nullptr || target->isReferenceType()) return nullptr;
   const Expr* e = init;
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
+  // `const T a = make();`: a qualification conversion of the same object.
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e); c && c->getCastKind() == CK_NoOp) e = c->getSubExpr();
   // `T(v)` with one argument is a functional cast around the construction;
   // as a prvalue that initializes the object it is the object too.
   if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(e);
