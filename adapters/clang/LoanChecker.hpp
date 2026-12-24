@@ -430,7 +430,7 @@ class LoanChecker {
   std::optional<int> emptySlot(const Root& r) const;
   static Path relPath(const Place& p);
   void recordRequire(const Place& p, bool all);
-  void recordExit(const State& x);
+  void recordExit(const State& x, bool exceptional = false);
   void requireFull(const std::vector<Place>& ps, const Stmt* at, const State& s);
   std::vector<Path> trackedFields(QualType t, unsigned depth = 0);
   std::optional<std::vector<Path>> constructorEmptyParts(QualType t, const FunctionDecl* via = nullptr);
@@ -581,6 +581,7 @@ class LoanChecker {
   void failChange(const Stmt* at, const std::string& why, const VarDecl* v);
   unsigned lineOf(SourceLocation l) const;
   void leaveTry(const CFGBlock& d, State& s);
+  void exceptionEdge(const Stmt* st, const State& s);
   void toHandler(const CFGBlock& d, const State& s);
   bool inArgvCopy(const Stmt* st);
   std::optional<std::set<const Stmt*>> argvParts_;

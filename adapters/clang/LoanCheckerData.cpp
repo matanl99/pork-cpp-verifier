@@ -15,6 +15,11 @@ const clang::VarDecl* selfLockGuardOf(const clang::FunctionDecl& fd);  // STN-23
 
 namespace pork::loancheck {
 
+static bool optionalOwner(QualType t) {
+  const auto* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  return rd && inStd(*rd) && hasName(rd, "optional");
+}
+
 // At a visible, pure slot transfer the destination inherits the entry
 // state of the source. Never relax requirements of arbitrary move bodies.
 static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
@@ -427,6 +432,10 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
       mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
       isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
     return NullTest{mc->getImplicitObjectArgument(), true};
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
+      mc && (hasName(mc->getMethodDecl(), "has_value") || isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl())) &&
+      optionalOwner(mc->getImplicitObjectArgument()->getType()))
+    return NullTest{mc->getImplicitObjectArgument(), true};
   // STN-196, STN-197: `p.valueless_after_move()` holds exactly when p is empty.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
       mc != nullptr && hasName(mc->getMethodDecl(), "valueless_after_move") &&
@@ -460,7 +469,7 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
 
 std::vector<Place> LoanChecker::testedPlaces(const Expr* e, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
-  if (isUniquePtr(x->getType()) && x->isGLValue()) return trackedPlaces(x, s);
+  if (x->isGLValue() && (isUniquePtr(x->getType()) || optionalOwner(x->getType()))) return trackedPlaces(x, s);
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x))
     if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty && !viewData(mc))
       return trackedPlaces(mc->getImplicitObjectArgument(), s);
@@ -978,6 +987,38 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (to.size() == 1) setFull(to.front(), s);
       if (*exchangedNull == Null::assumed)
         for (const Place& a : exchangedAssumed) recordRequire(a, false);
+    }
+    // STN-175 tracks explicit engagement changes. General optional
+    // value preconditions still belong to Silver (STN-198).
+    if (amd && !ops.empty() && ops.front().object && optionalOwner(ops.front().e->getType())) {
+      auto targets = trackedPlaces(ops.front().e, s);
+      auto op = amd->getOverloadedOperator();
+      if (op == OO_Star || op == OO_Arrow) {
+        for (const auto& p : targets)
+          if (s.emptied.contains(p) || p.root.kind == Root::referent || p.root.kind == Root::self)
+            requireFull({p}, c, s);
+      } else if (hasName(amd, "reset")) {
+        for (const auto& p : targets) setEmpty(p, s);
+      } else if (hasName(amd, "emplace")) {
+        // Construction can fail after destroying the old value.
+        State edge = s;
+        for (const auto& p : targets) setEmpty(p, edge);
+        exceptionEdge(c, edge);
+        if (targets.size() == 1) setFull(targets.front(), s);
+      } else if (op == OO_Equal && c->getNumArgs() == 2) {
+        // Scalar assignment can select move assignment through a
+        // converting optional temporary. Its value constructor engages it.
+        const Expr* value = strip(c->getArg(1));
+        if (const auto* tmp = dyn_cast<MaterializeTemporaryExpr>(value)) value = strip(tmp->getSubExpr());
+        const auto* ctor = dyn_cast<CXXConstructExpr>(value);
+        const bool temporary = ctor && optionalOwner(ctor->getType());
+        if (temporary && ctor->getNumArgs() == 1) value = ctor->getArg(0);
+        QualType rhs = value->getType();
+        const auto* rd = rhs->getAsCXXRecordDecl();
+        if ((temporary && ctor->getNumArgs() == 0) || (rd && inStd(*rd) && hasName(rd, "nullopt_t"))) {
+          for (const auto& p : targets) setEmpty(p, s);
+        } else if (!optionalOwner(rhs) && targets.size() == 1) setFull(targets.front(), s);
+      }
     }
     resultEmptiness(c, lrule, own, s);
     // Tilldelning till en lånebärande lokal variabel: it = m.find(k). Till
@@ -1521,13 +1562,10 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       std::optional<unsigned> k = assertKey(cs->getStmt()->getBeginLoc());
       if (k && last != nullptr && assertKey(last->getBeginLoc()) != k) assertEntry_[*k] = AssertEntry{s.full, s.empty, s.nonEmpty};
       changed_.clear();
-      const auto* tries = tries_.dispatches(cs->getStmt());  // STN-175: före och efter satsen
-      if (tries != nullptr)
-        for (const CFGBlock* d : *tries) toHandler(*d, s);
+      exceptionEdge(cs->getStmt(), s);
       stmt(cs->getStmt(), s);
       afterStmt(cs->getStmt(), s);
-      if (tries != nullptr)
-        for (const CFGBlock* d : *tries) toHandler(*d, s);
+      exceptionEdge(cs->getStmt(), s);
       if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
       last = cs->getStmt();
     } else if (auto ci = e.getAs<CFGInitializer>()) {
@@ -1593,6 +1631,14 @@ void LoanChecker::leaveTry(const CFGBlock& d, State& s) {
 }
 
 // STN-175: tillståndet vid en punkt i try-blocket d slås ihop in i d.
+void LoanChecker::exceptionEdge(const Stmt* st, const State& s) {
+  // Export the same losses a local handler would see, even in a wrapper
+  // with no try block. Only the final pass contributes to the summary.
+  if (checking_ && (!s.empty.empty() || s.outsideEmpty)) recordExit(s, true);
+  if (const auto* handlers = tries_.dispatches(st))
+    for (const CFGBlock* d : *handlers) toHandler(*d, s);
+}
+
 void LoanChecker::toHandler(const CFGBlock& d, const State& s) {
   auto [it, fresh] = thrown_.try_emplace(&d, s);
   if (fresh) {

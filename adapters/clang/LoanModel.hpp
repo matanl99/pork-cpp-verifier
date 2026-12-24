@@ -703,6 +703,10 @@ struct Summary {
   std::set<std::pair<unsigned, Path>, SrcLess> requiresFull, requiresAll, exitEmpty, exitFull;
   std::set<Place> requiresFullAbs, requiresAllAbs, exitEmptyAbs;
   bool exitOutsideEmpty = false;
+  // Possible losses of fullness on exceptional exits, relative to entry.
+  decltype(exitEmpty) throwEmpty;
+  decltype(exitEmptyAbs) throwEmptyAbs;
+  bool throwOutsideEmpty = false;
   bool returnsMaybeEmpty = false;
   // STN-140: varje retur av en pekare är känd icke-null (`&x`, ...).
   bool returnsNonNull = true;

@@ -29,7 +29,7 @@ using namespace loancheck;
 
 namespace {
 
-constexpr std::string_view kVersion = "loans-2";
+constexpr std::string_view kVersion = "loans-3";
 constexpr std::string_view kOwned = "*";  // a [*] step: owned storage, or what a slot holds
 
 // Tokens as <length>:<bytes>, so that a USR may hold any character.
@@ -133,7 +133,7 @@ struct Reader {
 
 std::optional<std::string> encode(const Summary& s) {
   if (!s.known || !s.absoluteWrites.empty() || !s.requiresFullAbs.empty() || !s.requiresAllAbs.empty() ||
-      !s.exitEmptyAbs.empty())
+      !s.exitEmptyAbs.empty() || !s.throwEmptyAbs.empty())
     return std::nullopt;
   Writer w;
   w.token(kVersion);
@@ -157,6 +157,8 @@ std::optional<std::string> encode(const Summary& s) {
   w.slotPaths(s.requiresAll);
   w.slotPaths(s.exitEmpty);
   w.slotPaths(s.exitFull);
+  w.slotPaths(s.throwEmpty);
+  w.number(s.throwOutsideEmpty ? 1 : 0);
   w.number(s.exitOutsideEmpty ? 1 : 0);
   w.number(s.returnsMaybeEmpty ? 1 : 0);
   w.number(s.returnsNonNull ? 1 : 0);
@@ -197,6 +199,8 @@ std::optional<Summary> decode(std::string_view text, const std::map<std::string,
   s.requiresAll = r.slotPaths();
   s.exitEmpty = r.slotPaths();
   s.exitFull = r.slotPaths();
+  s.throwEmpty = r.slotPaths();
+  s.throwOutsideEmpty = r.number() != 0;
   s.exitOutsideEmpty = r.number() != 0;
   s.returnsMaybeEmpty = r.number() != 0;
   s.returnsNonNull = r.number() != 0;
@@ -219,7 +223,7 @@ std::optional<Summary> decode(std::string_view text, const std::map<std::string,
 // Every field of Summary is written and read above: a summary that lost one
 // in another unit would say less than the body does. A new field changes the
 // size; add it to encode and decode, then the size here.
-static_assert(sizeof(Summary) == 688, "a new field of Summary must be exported and imported here");
+static_assert(sizeof(Summary) == 792, "a new field of Summary must be exported and imported here");
 
 }  // namespace
 

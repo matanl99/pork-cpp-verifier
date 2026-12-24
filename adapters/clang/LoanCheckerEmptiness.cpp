@@ -497,15 +497,21 @@ void LoanChecker::recordRequire(const Place& p, bool all) {
   else record_.known = false;
 }
 
-void LoanChecker::recordExit(const State& x) {
+void LoanChecker::recordExit(const State& x, bool exceptional) {
+  auto& empty = exceptional ? record_.throwEmpty : record_.exitEmpty;
+  auto& absoluteEmpty = exceptional ? record_.throwEmptyAbs : record_.exitEmptyAbs;
   for (const Place& e : x.empty) {
     std::optional<int> slot = emptySlot(e.root);
     if (!slot || e.root.kind == Root::object) continue;
     // Bara kontrollerad, inte tömd: platsen är som vid ingången.
     if (std::ranges::none_of(x.emptied, [&](const Place& d) { return overlap(d, e); })) continue;
-    if (*slot >= 0) record_.exitEmpty.insert({static_cast<unsigned>(*slot), relPath(e)});
-    else if (*slot == -1) record_.exitEmptyAbs.insert(absolute(e));
+    if (*slot >= 0) empty.insert({static_cast<unsigned>(*slot), relPath(e)});
+    else if (*slot == -1) absoluteEmpty.insert(absolute(e));
     else record_.known = false;
+  }
+  if (exceptional) {
+    record_.throwOutsideEmpty |= x.outsideEmpty;
+    return;
   }
   for (const Place& f : x.full) {
     std::optional<int> slot = emptySlot(f.root);
@@ -948,6 +954,17 @@ void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, cons
 }
 
 void LoanChecker::ownExit(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, const Summary& own, State& s) {
+  // Map the callee's intermediate states before applying normal exit
+  // guarantees. Forward them through wrappers even without a local catch.
+  if (!own.throwEmpty.empty() || !own.throwEmptyAbs.empty() || own.throwOutsideEmpty) {
+    State edge = s;
+    for (const auto& [slot, path] : own.throwEmpty)
+      for (const Place& m : targetsFor(call, ops, slot, path, s)) setEmpty(m, edge);
+    for (const Place& a : own.throwEmptyAbs)
+      for (const Place& m : atCaller(a, fd, ops, call, s)) setEmpty(m, edge);
+    edge.outsideEmpty |= own.throwOutsideEmpty;
+    exceptionEdge(call, edge);
+  }
   for (const auto& [slot, path] : own.exitEmpty)
     for (const Place& m : targetsFor(call, ops, slot, path, s)) setEmpty(m, s);
   for (const auto& [slot, path] : own.exitFull) {

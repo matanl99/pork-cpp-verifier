@@ -5074,6 +5074,20 @@ destructor rethrows when its handler ends, and is rejected.
   of STN-171), and what a handler uses is live at every point of the try
   block. The locals of the try block are destroyed before the handler runs:
   nothing used in a handler may borrow them.
+- Calls. The handler also sees losses of fullness inside a callee, even
+  when the argument is full on entry and on normal return. A function
+  summarizes the places it may have emptied at any statement boundary,
+  including exceptional effects of nested calls. Map these places back
+  to the caller's arguments and receiver on the exceptional edge only.
+  A reset followed by an allocation may leave an empty owner. Allocating
+  a replacement before changing a full owner preserves its fullness if
+  the allocation throws. Changes to a container also invalidate facts
+  about its elements and non-emptiness as for other writes.
+  For std::optional, track explicit reset and nullopt assignment, and the
+  interval between destruction and construction in emplace. Dereferencing
+  after such a loss requires a successful engagement test or a known
+  replacement. This rule does not establish engagement of arbitrary
+  optional values (STN-198).
 - Locals without a value. A local declared without an initializer outside
   the try block and assigned in it may be read unassigned in a handler or
   after the try statement (an exception may come before the assignment); a
@@ -5107,8 +5121,9 @@ STN-198  What Stone leaves to Silver  [test: TextReport.StoneSaysWhatItLeavesToS
 Stone checks lifetimes, loans, aliasing and ownership, and the emptiness of
 std::unique_ptr (STN-89). It does not check values: an index out of range,
 arithmetic overflow, division by zero, a shift too far, `*o` on an empty
-std::optional, an integer conversion out of range and the preconditions of
-std calls are Silver's (SLV-5..16 and the rules they name). When the run is
+std::optional apart from tracked losses of engagement (STN-175), an
+integer conversion out of range and the preconditions of std calls are
+Silver's (SLV-5..16 and the rules they name). When the run is
 not a Silver run (no --silver) and at least one function is Stone, the
 report shall say so once, on stderr after the summary: `pork: stone checks
 lifetimes, loans and ownership, not values: index bounds, overflow,
