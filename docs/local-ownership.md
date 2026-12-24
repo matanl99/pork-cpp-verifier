@@ -72,3 +72,37 @@ The checks follow the fields and calls independently of class names.
 Stone establishes lifetime and ownership. Silver uses a bounded array
 and needs an index contract. Arbitrary allocator policies, uninitialized
 storage and unrestricted pointer arithmetic remain outside this model.
+
+## Exclusive chains
+
+Write E for an empty root and N for an owned head and a disjoint
+chain. A complete chain is the least fixed point of E or N. The least
+fixed point excludes cycles. Each allocated node is in exactly one
+region. At an operation boundary each region has exactly one incoming
+owning edge, including the root. A borrow never counts as that edge.
+
+| Operation | Input | Output |
+|---|---|---|
+| construct | no root | E |
+| prepend | E or N | N with the old region as its tail |
+| failed allocation | E or N | unchanged |
+| remove first | E | E |
+| remove first | N | old head retired, tail becomes root |
+| clear | E or N | E |
+
+Opening N exposes a distinct head and a possibly empty tail. Save the
+tail before retiring the head. No observation, escaping borrow, early
+exit or throwing operation is allowed while an edge is being transferred.
+Closing requires a fresh head or a detached node outside the tail.
+
+Join by union of the two states. A loop header admits E and N. The
+nonempty edge opens exactly one node and the back edge must reestablish
+the invariant without a detached live node or loan. Removing one node
+strictly decreases the finite chain length. Only E reaches the exit.
+A local empty chain and an arbitrary nonempty chain therefore use the
+same finite summary regardless of the number of allocations.
+
+Reject self links, linking a tail to an ancestor, assigning an already
+owned suffix to a second root, an escaping node pointer, recursive
+node cleanup, and a loan spanning removal. For example, a.next = a
+cannot close N and two roots with next = b cannot both own b.

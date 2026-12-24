@@ -264,6 +264,8 @@ add_test(NAME corpus_rules
 # STN-244: check local ownership with and without the option.
 add_test(NAME local_owner_array_field
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_field.py $<TARGET_FILE:pork>)
+add_test(NAME local_owner_chain_model
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_chain_model.py)
 add_test(NAME local_owner_prefix
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_prefix.py ${CMAKE_CXX_COMPILER})
 add_test(NAME local_owner_paths
