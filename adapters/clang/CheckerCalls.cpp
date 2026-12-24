@@ -14,6 +14,8 @@
 #include "PureExchange.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/Analysis/AnalysisDeclContext.h>
+#include <clang/Analysis/CFG.h>
 #include <clang/Lex/Lexer.h>
 #include <limits>
 #include "QueuePorts.hpp"
@@ -1159,19 +1161,23 @@ const Expr* readOnlyInit(const Expr* e, ASTContext& ctx) {
 // A local pointer variable that the function writes only by assignment
 // statements `v = x;` standing directly in a block (not in a lambda, a
 // condition or a larger expression), and otherwise only reads, in a
-// function without goto: the value that reaches a read `e` is that of the
-// last such assignment, or of the declaration, before it in straight-line
-// code. A read in a switch body (a case label is a jump past the
-// statements before it), a loop or try around the read that also assigns
-// v, or a statement before it that holds an assignment to v deeper down
-// (`if (c) v = x;`), gives none: more than one value may reach.
-const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
+// function without goto: the values that may reach a read `e`. In
+// straight-line code that is the last such assignment, or the declaration,
+// before it. Where more than one may reach (a statement before the read that
+// assigns v deeper down, `if (c) v = x;`, a loop around the read that
+// assigns v, a read in a switch body), the definitions that reach the read
+// in the function's CFG (reachingInCfg). A try around the read that assigns
+// v gives none, as an uninitialised declaration does.
+std::vector<const Expr*> reachingInCfg(const DeclRefExpr& read, const VarDecl& vd, const FunctionDecl& fn,
+                                       const std::vector<const BinaryOperator*>& assignments);
+
+std::vector<const Expr*> reachingAssignment(const Expr* e, ASTContext& ctx) {
   const auto* dr = dyn_cast<DeclRefExpr>(e);
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || !vd->getType()->isPointerType())
-    return nullptr;
+    return {};
   const auto* fn = dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
-  if (fn == nullptr || !fn->hasBody()) return nullptr;
+  if (fn == nullptr || !fn->hasBody()) return {};
   struct Uses : DynamicRecursiveASTVisitor {
     const VarDecl* v;
     std::vector<const DeclRefExpr*> found;
@@ -1185,7 +1191,7 @@ const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
     bool VisitIndirectGotoStmt(IndirectGotoStmt*) override { return !(jumps = true); }
   } uses(vd);
   uses.TraverseStmt(const_cast<Stmt*>(fn->getBody()));
-  if (uses.jumps) return nullptr;
+  if (uses.jumps) return {};
   ParentMapContext& parents = ctx.getParentMapContext();
   auto parentOf = [&](const DynTypedNode& n) -> std::optional<DynTypedNode> {
     DynTypedNodeList up = parents.getParents(n);
@@ -1214,17 +1220,33 @@ const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
     // a NoOp cast before the read.
     if (const auto* x = up ? up->get<ImplicitCastExpr>() : nullptr; x != nullptr && x->getCastKind() == CK_NoOp)
       up = parentOf(*up);
-    if (!up) return nullptr;
+    if (!up) return {};
     if (const auto* read = up->get<ImplicitCastExpr>(); read != nullptr && read->getCastKind() == CK_LValueToRValue)
       continue;
     const auto* a = up->get<BinaryOperator>();
-    if (a == nullptr || a->getOpcode() != BO_Assign || a->getLHS()->IgnoreParens() != d) return nullptr;
+    if (a == nullptr || a->getOpcode() != BO_Assign || a->getLHS()->IgnoreParens() != d) return {};
+    // The statement `v = x;` (with its temporaries) and where it stands: in
+    // a block, or as the whole body of an if, else, loop or case label.
+    const Stmt* stmt = a;
     std::optional<DynTypedNode> block = parentOf(*up);
-    if (block && block->get<ExprWithCleanups>() != nullptr) block = parentOf(*block);
-    if (!block || block->get<CompoundStmt>() == nullptr || !inBody(a)) return nullptr;
+    if (block && block->get<ExprWithCleanups>() != nullptr) {
+      stmt = block->get<ExprWithCleanups>();
+      block = parentOf(*block);
+    }
+    const Stmt* holder = block ? block->get<Stmt>() : nullptr;
+    bool body = false;
+    if (holder == nullptr) body = false;
+    else if (isa<CompoundStmt>(holder)) body = true;
+    else if (const auto* i = dyn_cast<IfStmt>(holder)) body = i->getThen() == stmt || i->getElse() == stmt;
+    else if (const auto* f = dyn_cast<ForStmt>(holder)) body = f->getBody() == stmt;
+    else if (const auto* w = dyn_cast<WhileStmt>(holder)) body = w->getBody() == stmt;
+    else if (const auto* d = dyn_cast<DoStmt>(holder)) body = d->getBody() == stmt;
+    else if (const auto* r = dyn_cast<CXXForRangeStmt>(holder)) body = r->getBody() == stmt;
+    else if (const auto* c = dyn_cast<SwitchCase>(holder)) body = c->getSubStmt() == stmt;
+    if (!body || !inBody(a)) return {};
     assignments.push_back(a);
   }
-  if (assignments.empty() || !inBody(e)) return nullptr;
+  if (assignments.empty() || !inBody(e)) return {};
   auto holdsAssignment = [&](const Stmt* outer) {
     for (const BinaryOperator* a : assignments)
       for (std::optional<DynTypedNode> n = DynTypedNode::create(*a); n; n = parentOf(*n)) {
@@ -1240,25 +1262,100 @@ const Expr* reachingAssignment(const Expr* e, ASTContext& ctx) {
     // from the variable to its declaration statement.
     while (up && up->get<Stmt>() == nullptr && up->get<VarDecl>() != nullptr) up = parentOf(*up);
     const Stmt* p = up ? up->get<Stmt>() : nullptr;
-    if (p == nullptr || isa<SwitchStmt, SwitchCase, LabelStmt>(p)) return nullptr;
+    if (p == nullptr) return {};
+    if (isa<SwitchStmt, SwitchCase, LabelStmt>(p)) return reachingInCfg(*dr, *vd, *fn, assignments);
     if (const auto* block = dyn_cast<CompoundStmt>(p)) {
       const Stmt* const* at = std::find(block->body_begin(), block->body_end(), node);
       while (at != block->body_begin()) {
         const Stmt* before = *--at;
         if (const BinaryOperator* a = statement(before);
             a != nullptr && std::find(assignments.begin(), assignments.end(), a) != assignments.end())
-          return a->getRHS();
+          return {a->getRHS()};
         if (const auto* ds = dyn_cast<DeclStmt>(before))
           for (const Decl* d : ds->decls())
-            if (d == vd) return vd->getInit();
-        if (holdsAssignment(before)) return nullptr;
+            if (d == vd) return vd->getInit() != nullptr ? std::vector<const Expr*>{vd->getInit()} : std::vector<const Expr*>{};
+        if (holdsAssignment(before)) return reachingInCfg(*dr, *vd, *fn, assignments);
       }
-    } else if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt, CXXTryStmt>(p) && holdsAssignment(p)) {
-      return nullptr;
+    } else if (isa<CXXTryStmt>(p) && holdsAssignment(p)) {
+      return {};
+    } else if (isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(p) && holdsAssignment(p)) {
+      return reachingInCfg(*dr, *vd, *fn, assignments);
     }
     node = p;
   }
-  return nullptr;
+  return {};
+}
+
+// Reaching definitions of vd over fn's CFG, for one read: the declaration
+// (definition 0) and the assignment statements (1..n) are the only writes
+// (reachingAssignment checked that). A definition reaches the read when a
+// path from it to the read assigns vd nowhere else. The values: the
+// initialiser and the right-hand sides; none when the uninitialised
+// declaration reaches, the read is not in the CFG, or a try holds an
+// assignment (its exception edges).
+std::vector<const Expr*> reachingInCfg(const DeclRefExpr& read, const VarDecl& vd, const FunctionDecl& fn,
+                                       const std::vector<const BinaryOperator*>& assignments) {
+  struct Tries : DynamicRecursiveASTVisitor {
+    bool any = false;
+    bool VisitCXXTryStmt(CXXTryStmt*) override { return !(any = true); }
+  } tries;
+  tries.TraverseStmt(const_cast<Stmt*>(fn.getBody()));
+  if (tries.any) return {};
+  AnalysisDeclContextManager mgr(fn.getASTContext());
+  mgr.getCFGBuildOptions().setAllAlwaysAdd();
+  AnalysisDeclContext* ac = mgr.getContext(&fn);
+  const CFG* cfg = ac != nullptr ? ac->getCFG() : nullptr;
+  if (cfg == nullptr) return {};
+  auto definition = [&](const Stmt* s) -> int {
+    if (const auto* ds = dyn_cast<DeclStmt>(s))
+      for (const Decl* d : ds->decls())
+        if (d == &vd) return 0;
+    for (std::size_t i = 0; i < assignments.size(); ++i)
+      if (s == assignments[i]) return static_cast<int>(i) + 1;
+    return -1;
+  };
+  using Defs = std::set<int>;
+  std::vector<Defs> out(cfg->getNumBlockIDs());
+  auto in = [&](const CFGBlock& b) {
+    Defs d;
+    for (const CFGBlock::AdjacentBlock& p : b.preds())
+      if (const CFGBlock* pb = p.getReachableBlock()) d.insert(out[pb->getBlockID()].begin(), out[pb->getBlockID()].end());
+    return d;
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *cfg) {
+      Defs cur = in(*b);
+      for (const CFGElement& el : *b)
+        if (auto cs = el.getAs<CFGStmt>())
+          if (int d = definition(cs->getStmt()); d >= 0) cur = {d};
+      if (cur != out[b->getBlockID()]) {
+        out[b->getBlockID()] = std::move(cur);
+        changed = true;
+      }
+    }
+  }
+  Defs reaching;
+  bool found = false;
+  for (const CFGBlock* b : *cfg) {
+    Defs cur = in(*b);
+    for (const CFGElement& el : *b)
+      if (auto cs = el.getAs<CFGStmt>()) {
+        if (cs->getStmt() == &read) {
+          found = true;
+          reaching.insert(cur.begin(), cur.end());
+        }
+        if (int d = definition(cs->getStmt()); d >= 0) cur = {d};
+      }
+  }
+  if (!found) return {};
+  std::vector<const Expr*> values;
+  for (int d : reaching) {
+    const Expr* v = d == 0 ? vd.getInit() : assignments[static_cast<std::size_t>(d) - 1]->getRHS();
+    if (v == nullptr) return {};
+    values.push_back(v);
+  }
+  return values;
 }
 
 // The positions a bound of the range check below may have:
@@ -1431,16 +1528,24 @@ class BoundWalk {
       memo_.emplace(init, b);
       return merge(b, out);
     }
-    // `lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)` (STN-191): the value
-    // of the one assignment (or declaration) that reaches the read.
-    if (const Expr* value = reachingAssignment(e, ctx_)) {
-      if (auto m = memo_.find(value); m != memo_.end()) return merge(m->second, out);
-      if (!following_.insert(value).second) return;
-      Bound b;
-      walk(value, b);
-      following_.erase(value);
-      memo_.emplace(value, b);
-      return merge(b, out);
+    // `lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)` (STN-191): the values
+    // of the assignments (or the declaration) that may reach the read; more
+    // than one (`if (c) lo = &a[3];`, a loop) is a choice at run time.
+    if (std::vector<const Expr*> values = reachingAssignment(e, ctx_); !values.empty()) {
+      if (values.size() > 1) out.chosen = true;
+      for (const Expr* value : values) {
+        if (auto m = memo_.find(value); m != memo_.end()) {
+          merge(m->second, out);
+          continue;
+        }
+        if (!following_.insert(value).second) continue;
+        Bound b;
+        walk(value, b);
+        following_.erase(value);
+        memo_.emplace(value, b);
+        merge(b, out);
+      }
+      return;
     }
     // `c ? &a[3] : &a[0]`: either arm may be the bound.
     if (const auto* c = dyn_cast<AbstractConditionalOperator>(e)) {

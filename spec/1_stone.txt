@@ -1008,14 +1008,17 @@ within [0, N]:
     local pointer initialised with one of these that the function only
     reads (`const int* e = std::end(a); ... std::find(e, b, x)`, through
     any number of copies), or that it otherwise writes only by assignment
-    statements `p = x;` standing in a block: then the value that reaches
-    the call, the last such assignment (or the declaration) before it in
-    straight-line code (`lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)`);
-    one that is stepped, bound to a reference, has its address taken, is
-    written in a lambda or in a function with goto, or is read in a switch
-    body (a case label jumps past the statements before it), or is assigned
-    in a branch, loop or try around the call or in a statement between (`if
-    (c) lo = x;`) is not followed, and either arm of
+    statements `p = x;` standing in a block or as the whole body of an
+    if, else, loop or case label: then the values that may reach the call,
+    the last such assignment (or the declaration) before it in
+    straight-line code (`lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)`),
+    and where a branch, loop or switch lets more than one reach (`if (c)
+    lo = &a[3];`, an assignment after the call in a loop, a case label that
+    jumps past one), each assignment that reaches it in the function's
+    control flow, as a choice at run time (`may run from`); one that is
+    stepped, bound to a reference, has its address taken, is written in a
+    lambda or in a function with goto, or where more than one value may
+    reach in a function with a try, is not followed, and either arm of
     a conditional (`c ? &a[3] : &a[0], &a[1]`: `a range of 'a' that may run
     from element 3 to element 1`); the arms of each bound are taken one by
     one, not together with the other bound's (`c ? &a[0] : &a[2], c ? &a[1]
