@@ -25,6 +25,8 @@ class OwnershipFacts {
   bool transfers() const { return reset_ || produces_ || consumes_ || owner_ || !callees_.empty(); }
   bool acquire(const clang::Stmt* node) const { return node == acquisition_; }
   const auto& callees() const { return callees_; }
+  // STN-244: calls the owner is lent to; each callee shall not throw.
+  const auto& lends() const { return lends_; }
   bool checked(const clang::Stmt* node) const { return nodes_.contains(node); }
   std::optional<std::string> failure;
 
@@ -33,7 +35,7 @@ class OwnershipFacts {
   bool produces_ = false;
   bool consumes_ = false;
   const clang::Stmt* acquisition_ = nullptr;
-  std::set<const clang::FunctionDecl*> callees_;
+  std::set<const clang::FunctionDecl*> callees_, lends_;
   const clang::VarDecl* owner_ = nullptr;
   std::set<const clang::Stmt*> nodes_, deleteOperands_;
 };

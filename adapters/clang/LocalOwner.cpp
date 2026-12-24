@@ -65,6 +65,7 @@ struct Check {
   std::set<const Stmt*>& nodes;
   bool loop = false;
   std::set<const FunctionDecl*>* transfers = nullptr;
+  std::set<const FunctionDecl*>* lends = nullptr;
 
   bool arrayOwner() const {
     if (!owner) return false;
@@ -129,6 +130,35 @@ struct Check {
     return v && v->hasLocalStorage() && scalar(v->getType());
   }
 
+  // STN-244: a call of a free function that only borrows: it gets the
+  // owner (or a local pointer) and scalar values, takes pointers to
+  // scalars, and returns a scalar, a pointer to a scalar or nothing. It is
+  // not a transfer; the loan model follows what it returns, and the core
+  // requires it not to throw.
+  bool lend(const Expr* e) const {
+    const auto* call = e ? dyn_cast<CallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    if (!call || !lends || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) return false;
+    const auto* dest = call->getDirectCallee();
+    if (!dest || isa<CXXMethodDecl>(dest) || dest->isTemplated() || dest->isVariadic() || consumer(*dest) ||
+        dest->getNumParams() != call->getNumArgs())
+      return false;
+    QualType r = dest->getReturnType();
+    if (!r->isVoidType() && !scalar(r) && !(r->isPointerType() && scalar(r->getPointeeType()))) return false;
+    bool lent = false;
+    for (unsigned i = 0; i < call->getNumArgs(); ++i) {
+      QualType p = dest->getParamDecl(i)->getType();
+      const Expr* a = call->getArg(i);
+      if (scalar(p) && value(a)) continue;
+      if (!p->isPointerType() || !scalar(p->getPointeeType()) || p.isVolatileQualified() ||
+          (!pointer(a) && !elementAddress(a)))
+        return false;
+      lent = true;
+    }
+    if (!lent) return false;
+    lends->insert(dest);
+    return true;
+  }
+
   std::optional<std::string> statement(const Stmt* s, bool& fallsThrough) {
     if (!fallsThrough) return "unreachable statement at line " + line(s);
     if (const auto* block = dyn_cast<CompoundStmt>(s)) {
@@ -174,6 +204,7 @@ struct Check {
       fallsThrough = false;
       return {};
     }
+    if (const auto* e = dyn_cast<Expr>(s); e && lend(e)) return {};
     if (const auto* call = dyn_cast<CallExpr>(s)) {
       const auto* dest = call->getDirectCallee();
       if (arrayOwner() || !dest || !consumer(*dest) || (call->getNumArgs() == 2 && !value(call->getArg(1))) ||
@@ -195,10 +226,13 @@ struct Check {
       if ((t->isPointerType() && (pointer(init) || elementAddress(init))) ||
           (t->isLValueReferenceType() && borrowedValue(init)) ||
           (scalar(t) && value(init))) return {};
+      if ((scalar(t) || (t->isPointerType() && scalar(t->getPointeeType()))) && lend(init)) return {};
     }
     if (const auto* ret = dyn_cast<ReturnStmt>(s)) {
       fallsThrough = false;
-      if (!ret->getRetValue() || value(ret->getRetValue())) return {};
+      if (!ret->getRetValue() || value(ret->getRetValue()) ||
+          (scalar(ret->getRetValue()->getType()) && lend(ret->getRetValue())))
+        return {};
     }
     if (const auto* op = dyn_cast<BinaryOperator>(s);
         op && op->isAssignmentOp() && variable(op->getLHS()) == owner)
@@ -368,7 +402,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   const auto* owner = declaration(block->body_front());
   if (!owner) return;
   const auto* init = owner->getInit()->IgnoreParenImpCasts();
-  Check check{fd, owner, nodes_, loop, &callees_};
+  Check check{fd, owner, nodes_, loop, &callees_, &lends_};
   if (loop && !check.loopHeader(first)) return;
   if (const auto* n = dyn_cast<CXXNewExpr>(init)) {
     if (!check.allocation(n, owner->getType())) {
@@ -404,6 +438,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
   }
   if (auto why = check.body(block, init)) {
     nodes_.clear();
+    lends_.clear();
     failure = "local ownership: " + *why;
   } else {
     acquisition_ = init;

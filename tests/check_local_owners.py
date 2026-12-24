@@ -87,6 +87,13 @@ check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory
 check("consume.cpp", {"dispose": "stone", "nested": "stone", "transfer": "stone",
                       "stack": "not-stone", "observe": "not-stone",
                       "repeated": "not-stone", "expired": reject + "released"}, "--local-owners")
+check("lend.cpp", {"transfer": "stone", "local": "stone",
+                   "returned": reject + "released at line 28, used at line 29",
+                   "late": reject + "released at line 34, used at line 35",
+                   "live": reject + "live owner at return on line 40",
+                   "throws": reject + "lends the owner to 'checked_read', which may throw",
+                   "freed_inside": "not-stone: calls non-stone 'sneaky'",
+                   "undefined": reject + "lends the owner to 'declared_only', which may throw"}, "--local-owners")
 check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
                       "second": reject, "conditional": "not-stone",
                       "accidental": reject + "call to 'forward -> drop'",

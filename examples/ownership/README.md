@@ -11,6 +11,11 @@ The missing_path function leaves an owner live on one path. Unrestricted loops a
 general exception handlers remain outside the supported subset even where both
 paths would release the object. The ordinary_loan case needs no option.
 
+In [lend.cpp](lend.cpp), the owner is lent to calls that only read or
+write through it (transfer, local). A pointer the callee returns may not
+be used after the release (returned), and a callee that may throw would
+leave the owner unreleased (throws, undefined).
+
 ## Running the experimental ownership check
 
 From the repository root, run

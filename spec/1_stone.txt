@@ -5597,6 +5597,18 @@ an integer literal. The sibling argument must be a checked scalar read or
 literal so no permitted argument order can leave a completed allocation
 unclaimed. After entry the consumer releases before either exit.
 
+Lending to a call [test: local_owners]
+The owner, or a local pointer that borrows it, may be passed to a direct
+free function that is not a consumer: in a scalar or pointer declaration
+(`int r = read(p);`, `const int* q = echo(p);`), as a statement, or as a
+returned scalar. Its parameters are scalars, given checked scalar values,
+or pointers to non-volatile scalars, given such a pointer; it returns a
+scalar, a pointer to a scalar or nothing. The loan lasts for the call and
+lives on in a returned pointer. The callee shall not throw, at any depth,
+and needs a visible definition: an exception would leave the owner
+unreleased. A callee that releases its parameter is a consumer or is
+rejected itself.
+
 Resettable fields [test: local_owners]
 With the option, STN-106 also accepts a single private arithmetic pointer
 initialized to nullptr in a closed class with an empty constructor and deleted

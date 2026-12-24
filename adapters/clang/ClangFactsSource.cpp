@@ -1231,6 +1231,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (owners.consumes()) f.ownershipContract = "requires exclusive ownership of the first argument";
       if (owners.produces()) f.ownershipContract = "requires an owner for the returned allocation";
       for (const auto* target : owners.callees()) f.ownershipCalls.insert(usrOf(*target));
+      for (const auto* target : owners.lends()) f.lendCalls.emplace(usrOf(*target), target->getQualifiedNameAsString());
     }
     if (!f.trusted && !f.local && owners.failure) f.local = owners.failure;
     if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras

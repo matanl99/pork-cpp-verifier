@@ -800,6 +800,14 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
                                      " (STN-234)");
           break;
         }
+    // STN-244: a call the local owner is lent to shall not throw, at any
+    // depth; the owner would not be released.
+    if (v.at(usr).kind == Kind::stone)
+      for (const auto& [lu, name] : f.lendCalls)
+        if (Reason r = throwsAt(facts, trust, lu)) {
+          v[usr] = Verdict::notStone("local ownership: lends the owner to '" + name + "', which may throw: " + *r);
+          break;
+        }
     // STN-115 across units.
     if (v.at(usr).kind == Kind::stone && !f.cdtorCalls.empty())
       if (Reason r = objectUnderConstruction(facts, f)) v[usr] = Verdict::notStone(*r);

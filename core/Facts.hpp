@@ -416,6 +416,9 @@ struct FunctionFacts {
   // Transfer is allowed only at calls verified by the closed owner grammar.
   std::string ownershipContract{};
   std::set<std::string> ownershipCalls{};
+  // STN-244: the functions a local owner is lent to (usr -> name). None
+  // may throw, at any depth: the owner would leak.
+  std::map<std::string, std::string> lendCalls{};
   std::vector<std::string> requirements;
   bool rulesRejected = false;
   std::map<std::string, Callee> callees;  // usr -> anropad funktion, direkta anrop
