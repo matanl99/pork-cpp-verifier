@@ -251,6 +251,12 @@ class Checker {
 
   // Funktionen returnerar `const T&` (se checkFunction och refReturnSource).
   void allowRefReturn() { refReturn_ = true; }
+  // STN-206: the call operator whose body this checker checks.
+  void setLambdaOperator(const CXXMethodDecl& op) { lambdaOperator_ = &op; }
+  // STN-57, STN-190: the body that decides whether root is used after a
+  // move or get(): the function's, or for a local of the lambda being
+  // checked, the lambda's. nullptr: none (a capture, in a lambda).
+  const FunctionDecl* moveBody(const VarDecl* root) const;
 
   // Funktionen returnerar `const T*` (se checkFunction och pointerReturnSource).
   void allowPointerReturn() { pointerReturn_ = true; }
@@ -1009,6 +1015,9 @@ class Checker {
 
   // se setLiveness
   const FunctionDecl* moveFunction_ = nullptr;
+  // STN-206: the lambda whose body this checker checks (checkLambdaBody).
+  const CXXMethodDecl* lambdaOperator_ = nullptr;
+  bool lambdaLiveness_ = false;  // liveAfter_ holds the lambda's liveness
 
                    // STN-96: funktionen vars CFG söks
   std::unique_ptr<AnalysisDeclContextManager> moveCfgManager_;

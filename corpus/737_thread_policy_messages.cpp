@@ -1,6 +1,7 @@
 // STN-204 and STN-206 with the execution policies: the message for seq and
 // unseq says that their calls run in the calling thread and are checked as
-// under par; a std::jthread in a lambda is rejected with a reason of its own;
+// under par; a std::jthread in a lambda's body is checked there, as a local of
+// that body;
 // a function of the program given to a parallel algorithm may start a
 // std::jthread on its own element (as it may start a std::async task).
 // No runs: the parallel algorithms need a backend library to link.
@@ -40,7 +41,7 @@ int unseq_writes(std::vector<int>& v) {
 }
 
 // rules: STN-206
-// expect: not-stone: a std::jthread is allowed as a local of a function, not of a lambda (STN-206)
+// expect: stone: assuming type std::jthread
 int thread_in_lambda() {
   int a = 0;
   auto go = [&a] { std::jthread t(bump, std::ref(a)); };

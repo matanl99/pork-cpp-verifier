@@ -1870,7 +1870,11 @@ STN-57  std::move
 For `std::unique_ptr` see STN-90. `std::move(x)` shall be allowed where x is a path rooted in a local
 variable or value parameter (not a reference; for the source of a move
 constructor or assignment see STN-72) that is not used after the call before
-it is assigned again (STN-96) and whose root does not occur anywhere else in the same full-expression,
+it is assigned again (STN-96). In a lambda's body, which is checked as a
+function of its own, that holds for a local or value parameter of the
+lambda, followed through the lambda's body; a variable the lambda captures
+lives on in the function around it, so it is not moved there (`cannot tell
+whether 'x' is used after std::move`) and whose root does not occur anywhere else in the same full-expression,
 directly or through a local reference: after a move, the value is valid but
 unspecified, and the order of operands and arguments is unspecified, so
 neither source order nor the CFG tells whether another occurrence runs before
@@ -4208,8 +4212,17 @@ when:
     or from another jthread (`does not start a thread of its own`);
     `auto t = std::jthread(f, args...);` is that constructor too, since the
     temporary is t itself ([dcl.init]: no move). t is a
-    local of a function, not of a lambda (`a std::jthread is allowed as a
-    local of a function, not of a lambda`). A
+    local of a function or of a lambda's body. A lambda's body is checked
+    as a function of its own, its loans too (STN-125): the uses of (b)
+    are those in that body, and the thread ends before the call of the
+    lambda returns, so a thread started in the task of another thread or
+    task ends within it (`std::jthread outer([&x] { std::jthread
+    inner(write_value, std::ref(x)); });`), and what the inner thread
+    borrows is part of what the outer task borrows. A local std::future of
+    a lambda's body is checked the same way (STN-190: not used after
+    get()). Silver translates the form with named functions (a function
+    that starts the inner thread, given to the outer one); a std::jthread
+    whose task is a lambda is not translated yet (SLV-159). A
     std::jthread anywhere else (a field, an element other than of the
     vector of STN-210, a return type) stays rejected (STN-169), and so does std::thread, whose destructor calls
     std::terminate on a thread that was not joined ([thread.thread.destr]).

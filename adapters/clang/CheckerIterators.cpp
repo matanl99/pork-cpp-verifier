@@ -821,6 +821,7 @@ const Checker::LambdaBody& Checker::checkLambdaBody(const CXXMethodDecl& op) {
     inner.activeLambdas_ = activeLambdas_;
     inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once
     if (refReturn) inner.allowRefReturn();
+    inner.setLambdaOperator(op);
     out.reason = inner.body(op.getBody());
   }
   return lambdaBodies_->emplace(&op, std::move(out)).first->second;

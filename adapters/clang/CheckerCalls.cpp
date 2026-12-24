@@ -3,6 +3,7 @@
 #include "CompositionRoot.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
+#include "LiveAfter.hpp"
 #include "PureExchange.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
@@ -958,11 +959,14 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
   if (ce == nullptr || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor())
     return head + " does not start a thread of its own: only `std::jthread t(f, args...);` (STN-206)";
-  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) {
-    // In a lambda's body the checks of the function around it do not
-    // follow the thread's uses (join, joinable, request_stop).
+  // The body t is a local of: the function's, or a lambda's, which is
+  // checked as a function of its own (its loans too, STN-125). A thread
+  // started in a lambda's body ends before the call of the lambda returns.
+  const FunctionDecl* owner = moveFunction_;
+  if (lambdaOperator_ != nullptr && vd.getDeclContext() == lambdaOperator_) owner = lambdaOperator_;
+  if (owner == nullptr || !owner->hasBody()) {
     if (const auto* m = dyn_cast<CXXMethodDecl>(vd.getDeclContext()); m != nullptr && m->getParent()->isLambda())
-      return head + ": a std::jthread is allowed as a local of a function, not of a lambda (STN-206)";
+      return head + ": a std::jthread is allowed as a local of a function or of the lambda being checked (STN-206)";
     return head + ": cannot see the function's body (STN-206)";
   }
   // Every use: t.join(), t.joinable(), t.request_stop().
@@ -985,7 +989,7 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
     }
     for (const Stmt* c : st->children()) walk(c);
   };
-  walk(moveFunction_->getBody());
+  walk(owner->getBody());
   if (bad) return bad;
   std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
   if (auto r = asyncCall(*ce, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), true, tasks)) return r;
@@ -1850,6 +1854,16 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   }
   // STN-102: destruktorerna som körs när roten dör ser det flyttade fältet.
   if (auto r = destructorsMayRead(*p, root->getType())) return r;
+  if (moveFunction_ == nullptr) {
+    // In a lambda's body only a local of the lambda: a capture lives on in
+    // the function around it.
+    if (moveBody(root) == nullptr)
+      return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
+    if (!lambdaLiveness_) {
+      liveAfter_ = liveAfterStatements(*lambdaOperator_);
+      lambdaLiveness_ = true;
+    }
+  }
   auto it = liveAfter_.find(call);
   if (it == liveAfter_.end())
     return "cannot tell whether '" + root->getNameAsString() + "' is used after std::move";
@@ -1872,8 +1886,15 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
 }
 
 // STN-96: finns en lokal lambda som fångar v med referens?
+const FunctionDecl* Checker::moveBody(const VarDecl* root) const {
+  if (moveFunction_ != nullptr) return moveFunction_;
+  if (lambdaOperator_ != nullptr && root != nullptr && root->getDeclContext() == lambdaOperator_) return lambdaOperator_;
+  return nullptr;
+}
+
 bool Checker::capturedByReference(const VarDecl* v) const {
-  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+  const FunctionDecl* body = moveBody(v);
+  if (body == nullptr || !body->hasBody()) return false;
   bool found = false;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
     if (s == nullptr || found) return;
@@ -1882,7 +1903,7 @@ bool Checker::capturedByReference(const VarDecl* v) const {
         if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == v) found = true;
     for (const Stmt* c : s->children()) walk(c);
   };
-  walk(moveFunction_->getBody());
+  walk(body->getBody());
   return found;
 }
 
@@ -1898,11 +1919,13 @@ bool Checker::closureOf(const ValueDecl* d, const Decl* root) const {
 }
 
 const CFG* Checker::moveCfg() {
-  if (moveCfg_ != nullptr || moveFunction_ == nullptr || !moveFunction_->hasBody()) return moveCfg_;
+  // In a lambda's body: reached only for a local of the lambda (moveBody).
+  const FunctionDecl* fn = moveFunction_ != nullptr ? moveFunction_ : lambdaOperator_;
+  if (moveCfg_ != nullptr || fn == nullptr || !fn->hasBody()) return moveCfg_;
   moveCfgManager_ = std::make_unique<AnalysisDeclContextManager>(const_cast<ASTContext&>(types_.context()));
   moveCfgManager_->getCFGBuildOptions().setAllAlwaysAdd();
   moveCfgManager_->getCFGBuildOptions().AddInitializers = true;
-  AnalysisDeclContext* ac = moveCfgManager_->getContext(moveFunction_);
+  AnalysisDeclContext* ac = moveCfgManager_->getContext(fn);
   if (ac == nullptr || ac->getCFG() == nullptr) return nullptr;
   prepareCfg(*ac->getCFG());
   moveCfg_ = ac->getCFG();
