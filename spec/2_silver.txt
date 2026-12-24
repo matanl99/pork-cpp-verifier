@@ -751,6 +751,22 @@ bounds the function's inputs, or arbitrary state in the proof: `line <n> of
 (`return 100 / helper(s);` where helper returns 0 only for s.size() > 20).
 Without such bounds the proof covers every input, and a statement of the
 called function that is not reached is not reached from this caller.
+When the unreached statement is in a function whose proof assumes the
+invariants of objects inside its inputs (SLV-19) and the model is bounded,
+pork shall run the reachability program once more without those
+invariants. If every unreached statement is reached there, the reason
+shall say what that shows and no more: `line <n> is never reached in the
+proof: within the model's bounds only inputs that break the invariant of
+'T' inside 'p' reach it; if the check only repeats an invariant it can be
+removed, otherwise more elements (--vector-bound) may reach it`
+(`if (!p.sane()) return false;` in a loop over a std::vector of a type with
+PORK_INVARIANT(sane()); also `if (ps.size() > 40 || !p.sane())`, which
+more elements do reach). Several invariants are left out together and
+named with `or`. A caller whose proof holds the body points there: `line
+<n> of 'helper' is never reached in the proof of this caller: within the
+model's bounds only inputs that break the invariant of 'T' inside 'p'
+reach it in 'helper' itself; see the reason there`. The verdict and the
+advice on the bound are unchanged: nothing is proved beyond the bound.
 A statement of a called function X that this proof does not reach shall
 not count when it is dead one level up: every function in the proof that
 calls X directly (or in its contracts) is not the function itself, and has a

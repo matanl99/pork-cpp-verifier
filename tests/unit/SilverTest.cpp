@@ -1231,6 +1231,69 @@ Verdict runUnreachedInA(UnreachedInAProver& prover, bool fits = true) {
 
 }  // namespace
 
+namespace {
+
+// SLV-52: a line that an invariant inside an input rules out is reached
+// when the reachability program leaves that invariant out.
+class FreeInsideProver : public pork::IProver {
+ public:
+  std::vector<std::size_t> reachedFree = {0, 1};
+  unsigned freeRuns = 0;
+  std::string configuration() const override { return "free inside"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (!p.starts_with("#define PORK_REACH_")) return std::vector<ProofFailure>{};
+    if (p.find("#define PORK_FREE_INSIDE 1\n") == std::string::npos) return markers({0});
+    ++freeRuns;
+    return markers(reachedFree);
+  }
+  static std::vector<ProofFailure> markers(const std::vector<std::size_t>& ids) {
+    std::vector<ProofFailure> out;
+    for (std::size_t k : ids) out.push_back({std::string(pork::kReachMarker) + " c_a " + std::to_string(k), "x.cpp", 3, ""});
+    return out;
+  }
+};
+
+Verdict runFreeInside(FreeInsideProver& prover, bool inside = true) {
+  FunctionFacts a = fn("a");
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = true;
+  a.c->value().bounded = true;
+  a.c->value().sizeBound = 16;
+  a.c->value().reach = {{2, 1, false}, {3, 1, false}};
+  if (inside) {
+    a.c->value().insideInvariants = {"the invariant of 'P' inside 'ps'"};
+    a.c->value().entry = "#ifndef PORK_FREE_INSIDE\n<assume>\n#endif\n<entry a>";
+  }
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(a.usr);
+}
+
+}  // namespace
+
+TEST(Silver, AnInvariantInsideThatRulesALineOutIsNamed) {
+  FreeInsideProver p;
+  Verdict v = runFreeInside(p);
+  EXPECT_EQ(p.freeRuns, 1u);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason,
+            "line 3 is never reached in the proof: within the model's bounds only inputs that break the invariant of "
+            "'P' inside 'ps' reach it; if the check only repeats an invariant it can be removed, otherwise more "
+            "elements (--vector-bound) may reach it (SLV-52)");
+  // not reached without the invariant either: the bound may be the reason
+  FreeInsideProver q;
+  q.reachedFree = {0};
+  v = runFreeInside(q);
+  EXPECT_EQ(q.freeRuns, 1u);
+  EXPECT_TRUE(v.reason.ends_with("(--vector-bound, --unwind) or is dead code")) << v.reason;
+  // no invariant inside the inputs: no second run
+  FreeInsideProver n;
+  v = runFreeInside(n, false);
+  EXPECT_EQ(n.freeRuns, 0u);
+  EXPECT_TRUE(v.reason.ends_with("(--vector-bound, --unwind) or is dead code")) << v.reason;
+}
+
 TEST(Silver, ModelBDecidesALineModelANeverReaches) {
   // reached and proved in model B: silver for every size
   UnreachedInAProver p;

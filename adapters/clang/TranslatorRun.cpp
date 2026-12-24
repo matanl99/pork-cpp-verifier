@@ -496,6 +496,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // pragma Precondition först i en kropp), sedan resten.
   struct Cond {
     std::string line, text, what;
+    bool inside = false;  // an invariant of the objects inside an input (SLV-19)
   };
   std::vector<Cond> pre;
   std::string proofConditionText;
@@ -584,9 +585,11 @@ std::expected<CFunction, std::string> Translator::run() {
       std::string which;
       for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
       std::string what = "invariant of " + which + " inside '" + name + "'";
-      if (before)
+      if (before) {
         pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
-                   {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'"});
+                   {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'", true});
+        out_.insideInvariants.push_back("the " + what);
+      }
       if (after || nested != owned) invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
     }
     const CXXMethodDecl* inv = invariantOf(t);
@@ -778,9 +781,15 @@ std::expected<CFunction, std::string> Translator::run() {
     gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + proofConditionText + ");\n#endif\n";
   auto define = [&](const std::string& name, bool assume) {
     std::string text = where + ret + " " + name + "(" + params + ")\n{\n";
-    for (const Cond& c : pre)
+    for (const Cond& c : pre) {
+      // SLV-52: a second reachability run leaves these out, to tell a line
+      // that they rule out from one beyond the model's bounds.
+      const bool optional = assume && c.inside;
+      if (optional) text += "#ifndef PORK_FREE_INSIDE\n";
       text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
                                : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
+      if (optional) text += "#endif\n";
+    }
     if (assume) text += gated;
     // SLV-133: a precondition that Silver tries for a tip.
     if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";

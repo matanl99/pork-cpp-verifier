@@ -11,6 +11,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Proofs of functions that take such an object with a `std::array` or
   `std::vector` inside are several times smaller: the invariants inside a
   const object are no longer checked again at every return.
+- When a line is never reached under a size bound and only inputs that
+  break an invariant would reach it within the bound, the reason now says
+  so and names the invariant. For a check like `if (!p.sane()) return
+  false;` over a `std::vector` of a type with `PORK_INVARIANT(sane())` it
+  adds that a check that only repeats the invariant can be removed. The
+  verdict and the advice on `--vector-bound` are unchanged.
 
 - `--silver-induction-stats` shows loop matches and retries by unrolling.
   The experimental induction options enable this report automatically.

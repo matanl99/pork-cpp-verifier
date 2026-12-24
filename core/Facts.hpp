@@ -298,6 +298,10 @@ struct CFunction {
   // eller en dispatch) har det. En inlinad funktions egen testram är inte med
   // i anroparens bevis.
   bool harnessBounded = false;
+  // SLV-52: the invariants of objects inside the inputs that the root's
+  // proof assumes on entry (`the invariant of 'T' inside 'p'`). The
+  // reachability program leaves them out under PORK_FREE_INSIDE.
+  std::vector<std::string> insideInvariants;
   // One entry per source loop in this translation. Rebuilding the
   // unrolled branch must not count the same statement twice.
   std::map<unsigned, bool> inductionForms{};

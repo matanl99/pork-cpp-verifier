@@ -879,6 +879,17 @@ std::vector<ContractProbe> silver(
   // of a function whose body is in the proof) that its bounded inputs never
   // reach, when model B could take it: model B decides below.
   std::set<std::size_t> unreachedInA;
+  // SLV-52: jobs with an unreached statement of the root under a bounded
+  // model, and those with one in a called function (the function, the
+  // statement, its line and the name shown).
+  std::map<std::size_t, std::set<std::size_t>> unreachedRoot;
+  struct UnreachedCallee {
+    const CFunction* callee;
+    std::size_t statement;
+    unsigned line;
+    std::string name;
+  };
+  std::map<std::size_t, UnreachedCallee> unreachedCallee;
   // SLV-52: jobs whose only unreached statements are in lambdas with a
   // harness of their own, and those statements.
   std::map<std::size_t, std::set<std::size_t>> lambdaUnreached;
@@ -1069,6 +1080,7 @@ std::vector<ContractProbe> silver(
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
                 "or is dead code";
+          if (bounded) unreachedRoot.emplace(i, deadIds);
           if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
           // SLV-52: only statements of lambdas that a harness of their own
           // can prove for every argument (lambdaEntry): tried below.
@@ -1090,6 +1102,11 @@ std::vector<ContractProbe> silver(
               if (!got.contains(k) && !deadAbove(work[i], *c, k) && (!at || c->reach[k].line < *at))
                 at = c->reach[k].line;
             if (!at) continue;
+            for (std::size_t k = 0; k < c->reach.size(); ++k)
+              if (!got.contains(k) && c->reach[k].line == *at && !deadAbove(work[i], *c, k)) {
+                unreachedCallee.emplace(i, UnreachedCallee{c, k, *at, cname});
+                break;
+              }
             why = "line " + std::to_string(*at) + " of '" + cname + "' is never reached in the proof of this caller: " +
                   "it needs more than the model's bounds (--vector-bound, --unwind)";
             if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
@@ -1114,6 +1131,52 @@ std::vector<ContractProbe> silver(
       v.kind = Verdict::Kind::stone;
       v.reason = !r && r.error().notRun ? why : "does not satisfy the contract of '" + l.method + "': " + why;
       break;
+    }
+  }
+
+  // SLV-52: is it only the bound, or also an invariant of the objects
+  // inside the inputs? The reachability program runs once more without
+  // those invariants. A statement reached there is one that, within the
+  // bound, only inputs that break an invariant reach: the reason says so.
+  // More elements may still reach it, so the advice on the bound and the
+  // verdict stay.
+  {
+    std::vector<std::string> freed;
+    std::vector<std::size_t> who;
+    for (const auto& [i, ids] : unreachedRoot) {
+      const CFunction& root = *work[i].parts.front();
+      const std::string& source = programs[*work[i].reachTest];
+      if (root.insideInvariants.empty() || !source.contains("#ifndef PORK_FREE_INSIDE")) continue;
+      freed.push_back(withDefines("#define PORK_FREE_INSIDE 1\n", source));
+      who.push_back(i);
+    }
+    // the statements an invariant inside rules out, and the invariants
+    std::map<std::pair<const CFunction*, std::size_t>, std::string> ruledOut;
+    auto answers = proveAll(freed, prover, jobs);
+    for (std::size_t n = 0; n < who.size(); ++n) {
+      if (!answers[n]) continue;
+      const Job& job = work[who[n]];
+      const CFunction& root = *job.parts.front();
+      std::set<std::size_t> got = reachedIn(answers[n], root);
+      const std::set<std::size_t>& ids = unreachedRoot.at(who[n]);
+      if (!std::ranges::all_of(ids, [&](std::size_t k) { return got.contains(k); })) continue;
+      // all were left out together: which of them it is, is not known
+      std::string which;
+      for (const std::string& inv : root.insideInvariants) which += (which.empty() ? "" : " or ") + inv;
+      for (std::size_t k : ids) ruledOut.emplace(std::pair{&root, k}, which);
+      Verdict& v = *job.verdict;
+      if (std::size_t at = v.reason.find(" is never reached in the proof: "); at != std::string::npos)
+        v.reason = v.reason.substr(0, at) + " is never reached in the proof: within the model's bounds only inputs "
+                   "that break " + which + " reach it; if the check only repeats an invariant it can be removed, "
+                   "otherwise more elements (--vector-bound) may reach it (SLV-52)";
+    }
+    for (const auto& [i, u] : unreachedCallee) {
+      auto it = ruledOut.find({u.callee, u.statement});
+      if (it == ruledOut.end()) continue;
+      work[i].verdict->reason = "line " + std::to_string(u.line) + " of '" + u.name +
+                                "' is never reached in the proof of this caller: within the model's bounds only "
+                                "inputs that break " + it->second + " reach it in '" + u.name +
+                                "' itself; see the reason there (SLV-52)";
     }
   }
 
