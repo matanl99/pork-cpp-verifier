@@ -99,11 +99,13 @@
 // Compilers other than clang see empty attribute macros.
 
 #if defined(__clang__)
+#define PORK_EQUIVALENT(...) [[clang::annotate("pork::equivalent", __VA_ARGS__)]]
 #define PORK_STONE [[clang::annotate("pork::stone")]]
 #define PORK_TRUSTED [[clang::annotate("pork::trusted")]]
 #define PORK_INTERFACE_CONTRACT [[clang::annotate("pork::interface_contract")]]
 #define PORK_QUEUE [[clang::annotate("pork::queue")]]
 #else
+#define PORK_EQUIVALENT(...)
 #define PORK_STONE
 #define PORK_TRUSTED
 #define PORK_INTERFACE_CONTRACT

@@ -219,6 +219,26 @@ struct StepContract {
   bool operator==(const StepContract&) const = default;
 };
 
+struct Replacement {
+  std::string reference, name, signature, location, error;
+  bool operator==(const Replacement&) const = default;
+};
+
+struct Comparison {
+  std::string predicate, inputs, arguments, result, signature, unsupported;
+  std::string copies, copiedArguments, observations, model;
+  bool alternative = false;
+  bool operator==(const Comparison&) const = default;
+};
+
+struct DiamondResult {
+  Replacement binding;
+  std::set<std::string> shared{};
+  std::string domain = "unchecked", status = "unchecked", detail{};
+  bool proved = false;
+  bool operator==(const DiamondResult&) const = default;
+};
+
 struct CFunction {
   std::string name;  // C-namnet
   // Typer och kontraktsprototyper som definitionen behöver, i beroendeordning.
@@ -276,6 +296,7 @@ struct CFunction {
   // uppfyller eftervillkoret (T&-parametrar och *this får godtyckliga nya
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
+  Comparison comparison{};
   std::string goldEntry{};  // Optional witness query, with the same arbitrary outputs as contract.
   // STN-228: the contract version for a caller outside the library, in a
   // receipt: as `contract`, also without a postcondition (the precondition
@@ -362,6 +383,7 @@ struct Warning {
 // Om funktionen är Stone avgörs först när alla översättningsenheter är lästa
 // (se Classify.hpp), eftersom det beror på vad den anropar.
 struct FunctionFacts {
+  std::optional<Replacement> replacement{};
   std::string usr;   // Unified Symbol Resolution: samma nyckel i alla TU:er
   // STN-62, over units: the loan model's summary of the function as text,
   // for units that call it without its definition; and the USRs of the
@@ -737,6 +759,7 @@ struct Verdict {
   std::map<std::string, std::string> contractUsrs{};
 
   GoldResult gold{};
+  std::optional<DiamondResult> diamond{};
 
   static Verdict stone() { return {}; }
   static Verdict trust() { return {Kind::trusted, {}, {}}; }

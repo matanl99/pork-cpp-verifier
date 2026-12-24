@@ -23,6 +23,7 @@ namespace pork {
 // What a unit tells the whole program beyond its functions' facts.
 struct ReceiptOut;
 struct UnitNotes {
+  std::vector<std::pair<std::string, Replacement>> replacements{};
   std::map<std::string, std::string> definitionFiles;
   std::vector<AnalysisBlock> analysisBlocks;
   std::map<std::string, std::string> analysisFailures;

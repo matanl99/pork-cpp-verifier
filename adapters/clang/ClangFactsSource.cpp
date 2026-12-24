@@ -1516,6 +1516,31 @@ class Consumer : public SemaConsumer {
           return true;
         }
         bool VisitFunctionDecl(FunctionDecl* fd) override {
+          for (const auto* attr : fd->specific_attrs<AnnotateAttr>()) {
+            if (attr->getAnnotation() != "pork::equivalent" || attr->isInherited()) continue;
+            Replacement b;
+            auto& ctx = fd->getASTContext();
+            b.location = attr->getLocation().printToString(ctx.getSourceManager());
+            b.signature = fd->getType().getCanonicalType().getAsString();
+            const Expr* e = attr->args_size() == 1 ? *attr->args_begin() : nullptr;
+            if (auto* ce = dyn_cast_or_null<ConstantExpr>(e)) e = ce->getSubExpr();
+            if (e) e = e->IgnoreParenImpCasts();
+            if (auto* cast = dyn_cast_or_null<CXXStaticCastExpr>(e)) e = cast->getSubExpr()->IgnoreParenImpCasts();
+            if (auto* op = dyn_cast_or_null<UnaryOperator>(e); op && op->getOpcode() == UO_AddrOf)
+              e = op->getSubExpr()->IgnoreParenImpCasts();
+            auto* d = dyn_cast_or_null<DeclRefExpr>(e);
+            auto* ref = d ? dyn_cast<FunctionDecl>(d->getDecl()) : nullptr;
+            if (!ref || isa<CXXMethodDecl>(fd) || isa<CXXMethodDecl>(ref))
+              b.error = "expected a named free function";
+            else {
+              b.reference = usrOf(*ref);
+              b.name = ref->getQualifiedNameAsString();
+              if (b.reference.empty() || !ctx.hasSameType(fd->getType(), ref->getType()))
+                b.error = "reference signature mismatch";
+              if (b.reference == usrOf(*fd)) b.error = "self reference";
+            }
+            names.replacements.emplace_back(usrOf(*fd), std::move(b));
+          }
           if (const auto* label = fd->getAttr<AsmLabelAttr>(); label &&
               !fd->getASTContext().getSourceManager().isInSystemHeader(label->getLocation()))
             if (auto key = usrOf(*fd); !key.empty()) names.asmLabels.insert(key);
@@ -1980,6 +2005,16 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // STN-4: en `type X` som ingen TU visar som bibliotekstyp gör ingenting.
   UnitNotes names;
   for (const UnitNotes& n : namesPerFile) {
+    for (const auto& [key, b] : n.replacements) {
+      auto it = facts.find(key);
+      if (key.empty() || it == facts.end())
+        return std::unexpected(b.location + ": PORK_EQUIVALENT requires an implementation body");
+      auto& slot = it->second.replacement;
+      if (!slot) slot = b;
+      else if (slot->reference != b.reference || slot->signature != b.signature || !b.error.empty())
+        slot->error = "conflicting declarations at " + b.location;
+      if (translate_) it->second.c = std::unexpected(std::string(kModelLimit) + "unproved PORK_EQUIVALENT");
+    }
     // An inline body may have been compiled with different options in
     // different units. Preserve the limit regardless of merge order.
     for (const auto& [key, reason] : n.proofLimits)
