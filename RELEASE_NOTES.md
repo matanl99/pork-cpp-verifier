@@ -33,6 +33,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the stream, gave three identical `finding:` lines with
   `--silver-findings=all` and was counted three times in `(+n more)`.
 
+- `--silver-counterexample` shows the size of a `std::string`,
+  `std::vector`, `std::string_view` or `std::span` input
+  (`a.size() = 0`) and names the inputs it has no value for on a last
+  line, `(inputs not shown: this, b)`. A finding whose inputs were all
+  objects showed nothing, as if the option had no effect.
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a

@@ -203,6 +203,16 @@ std::expected<CFunction, std::string> Translator::run() {
   std::string harness;
   std::string traceInputs, uniquenessInputs;
   std::set<unsigned> traced;
+  // --silver-counterexample: the parameters whose value, or whose size, is
+  // in the trace. The others are named on a line of their own.
+  std::set<unsigned> shown;
+  auto traceSize = [&](unsigned i, const ParmVarDecl& p, const std::string& h) {
+    if (!options_.counterexample) return;
+    std::string label = p.getNameAsString();
+    if (label.empty()) label = "argument " + std::to_string(i + 1);
+    traceInputs += "  __CPROVER_input(" + quoted(label + ".size()") + ", " + h + ".size);\n";
+    shown.insert(i);
+  };
   auto& pair = out_.comparison;
   const bool buffer = !diamondBufferElement(fd_).isNull();
   const bool singleInput = !isa<CXXMethodDecl>(fd_) && fd_.getNumParams() == 1 &&
@@ -443,6 +453,9 @@ std::expected<CFunction, std::string> Translator::run() {
         out_.bounded = true;
         if (!modelB) otherBound_ = true;
       }
+      // The size of the model's input; model B and a size-only span have
+      // another meaning of the field.
+      if (!modelB && !anySize) traceSize(i, *p, h);
       harnessArgs.push_back(h);
       continue;
     }
@@ -473,13 +486,29 @@ std::expected<CFunction, std::string> Translator::run() {
       std::string label = p->getNameAsString();
       if (label.empty()) label = "argument " + std::to_string(i + 1);
       std::string trace = "  __CPROVER_input(" + quoted(label) + ", " + h + ");\n";
-      if (options_.counterexample) traceInputs += trace;
+      if (options_.counterexample) {
+        traceInputs += trace;
+        shown.insert(i);
+      }
       if (options_.gold) {
         uniquenessInputs += trace;
         traced.insert(i);
       }
     }
+    if (vectorSpec(t) != nullptr || stringSpec(t) != nullptr) traceSize(i, *p, h);
     harnessArgs.push_back((pointer ? "&" : "") + h);
+  }
+  // A finding whose inputs are objects would otherwise show nothing, as if
+  // the option had no effect: name the inputs that have no value here.
+  if (options_.counterexample) {
+    std::string omitted = self_ == Self::none ? "" : "this";
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      if (shown.contains(i)) continue;
+      if (!omitted.empty()) omitted += ", ";
+      const std::string name = fd_.getParamDecl(i)->getNameAsString();
+      omitted += name.empty() ? "argument " + std::to_string(i + 1) : name;
+    }
+    if (!omitted.empty()) traceInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
   }
   reads_ = nullptr;
   if (params.empty()) params = "void";

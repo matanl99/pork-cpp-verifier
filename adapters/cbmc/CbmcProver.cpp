@@ -79,6 +79,8 @@ std::string modelInputs(const llvm::json::Object& property, bool bits) {
     const auto* value = values->back().getAsObject();
     if (value == nullptr) continue;
     std::string data = inputValue(*value);
+    // A size is an unsigned long, which CBMC writes with a suffix (16ul).
+    if (name.ends_with(".size()")) data = data.substr(0, data.find_first_not_of("0123456789"));
     if (bits && str(*value, "name") == "float") data += " [" + str(*value, "binary") + "]";
     if (!name.empty() && !data.empty()) inputs += "    " + name + " = " + data + "\n";
   }

@@ -989,8 +989,12 @@ saved results untouched, give `--silver-cache` an empty directory.
 - `--silver-findings=all` writes each finding of a proof on a line of its
   own under the verdict, instead of the first one and `(+2 more)`.
 - `--silver-counterexample` shows the scalar inputs of the first finding
-  (cbmc), with the C++ parameter names. Object parameters, `this` and values
-  chosen inside contracts are not shown.
+  (cbmc), with the C++ parameter names. A `std::string`, `std::vector`,
+  `std::string_view` or `std::span` parameter is shown with its size in the
+  model (`a.size() = 0`), not its elements. Other object parameters and
+  `this` have no value and are named on a last line,
+  `(inputs not shown: this, b)`. Values chosen inside contracts are not
+  shown.
 - `--keep-c <dir>` keeps the generated C programs.
 
 When Silver cannot prove an index to `operator[]` on a container that has

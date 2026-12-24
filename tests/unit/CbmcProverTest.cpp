@@ -670,6 +670,24 @@ TEST(CbmcPortfolio, TwoTimeoutsStayUnknown) {
   EXPECT_EQ(p.retryAnswers(), 0u);
 }
 
+// SLV-193: a size is written as a number, without the suffix CBMC gives an
+// unsigned long, and the line that names the inputs without a value is kept.
+TEST(CbmcProver, CounterexampleShowsASizeAsANumberAndKeepsTheOmittedLine) {
+  if (!haveCbmc()) GTEST_SKIP();
+  CbmcProver::Options o;
+  o.counterexample = true;
+  CbmcProver p(o);
+  auto r = p.prove("int __VERIFIER_nondet_int(void);\nunsigned long __VERIFIER_nondet_ulong(void);\n"
+                   "void pork_harness(void) {\n"
+                   "  unsigned long n = __VERIFIER_nondet_ulong();\n  __CPROVER_assume(n == 16);\n"
+                   "  int d = __VERIFIER_nondet_int();\n  __CPROVER_assume(d == 0);\n"
+                   "  __CPROVER_input(\"a.size()\", n);\n  __CPROVER_input(\"d\", d);\n"
+                   "  __CPROVER_input(\"(inputs not shown: this)\", 0);\n"
+                   "  (void)(5 / d);\n}\n");
+  ASSERT_TRUE(r && !r->empty());
+  EXPECT_EQ(r->front().modelInputs, "    a.size() = 16\n    d = 0\n    (inputs not shown: this)\n");
+}
+
 TEST(CbmcPortfolio, MalformedOutputIsNotATimeout) {
   Script tool("echo invalid\n");
   CbmcProver::Options o;

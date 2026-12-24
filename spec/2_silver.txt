@@ -3448,3 +3448,25 @@ question that times out is the one that runs the two bodies (`domain
 covered, timeout`). A timeout in the questions about the domain before it,
 which hold only the preconditions, names no product. The verdict and the
 level do not change.
+
+SLV-193  The inputs of a finding: --silver-counterexample  [test: CbmcProver.CounterexampleShowsASizeAsANumberAndKeepsTheOmittedLine, silver_counterexample]
+With --silver-counterexample (cbmc), the lines under a verdict that is
+not silver show the inputs of the model for the first finding, with the
+names of the C++ parameters:
+
+  a.cpp:7:7: Box::pick: stone: not silver (error): precondition of 'std::vector::operator[]': index < size() at a.cpp:7
+    counterexample (scalar inputs in Silver's model):
+      v.size() = 0
+      i = 0
+      (inputs not shown: this)
+
+A parameter of integer, enumeration or floating-point type is shown with
+its value. A `std::string`, `std::vector`, `std::string_view` or
+`std::span` parameter is shown with its size, `name.size() = n`, a plain
+number; its elements are not shown. The size is the size of the model's
+input, at most the model's bound. A span whose proof also runs in model B
+(SLV-130) or whose elements the body never reads (SLV-125) has no size
+line. Every other parameter, and `this`, has no value here and is named
+on one last line, `(inputs not shown: this, b)`, so that a finding whose
+inputs are objects does not look like an option without effect. A
+function whose inputs are all shown has no such line.

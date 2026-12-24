@@ -746,7 +746,10 @@ fields.cpp:12:43: take: stone: not silver: precondition of 'std::span::subspan':
      assuming std::optional, std::span
   counterexample (scalar inputs in Silver's model):
     len = -2147483648
+    (inputs not shown: c)
 ```
+
+The cursor is an object, so it has no value here; the last line names it.
 
 Check both ends, and the function is Silver (up to the model's size of the
 span):
