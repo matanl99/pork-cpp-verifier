@@ -1522,7 +1522,13 @@ class Consumer : public SemaConsumer {
             if (attr->getAnnotation() != "pork::equivalent" || attr->isInherited()) continue;
             Replacement b;
             auto& ctx = fd->getASTContext();
-            b.location = attr->getLocation().printToString(ctx.getSourceManager());
+            {
+              const SourceManager& sm = ctx.getSourceManager();
+              PresumedLoc at = sm.getPresumedLoc(sm.getExpansionLoc(attr->getLocation()));
+              b.location = at.isValid() ? std::string(at.getFilename()) + ":" + std::to_string(at.getLine()) + ":" +
+                                              std::to_string(at.getColumn())
+                                        : std::string("<unknown>");
+            }
             b.signature = fd->getType().getCanonicalType().getAsString();
             const Expr* e = attr->args_size() == 1 ? *attr->args_begin() : nullptr;
             if (auto* ce = dyn_cast_or_null<ConstantExpr>(e)) e = ce->getSubExpr();

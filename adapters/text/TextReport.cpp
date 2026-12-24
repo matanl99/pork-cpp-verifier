@@ -185,6 +185,14 @@ std::string TextReport::displayPath(const std::string& file) const {
   return file;
 }
 
+std::string TextReport::displayLocation(const std::string& location) const {
+  const auto column = location.rfind(':');
+  if (column == std::string::npos || column == 0) return location;
+  const auto line = location.rfind(':', column - 1);
+  if (line == std::string::npos) return location;
+  return displayPath(location.substr(0, line)) + location.substr(line);
+}
+
 void TextReport::where(std::ostream& os, const std::string& file, unsigned line, unsigned column) const {
   os << displayPath(file) << ':' << line << ':' << column << ": ";
 }
@@ -292,7 +300,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   if (v.diamond) {
     const auto& d = *v.diamond;
     out_ << "  equivalent to " << d.binding.name << " [" << d.binding.reference << "] at "
-         << d.binding.location << ", domain " << d.domain << ", " << d.status << '\n';
+         << displayLocation(d.binding.location) << ", domain " << d.domain << ", " << d.status << '\n';
     for (const auto& h : d.shared) out_ << "  shared helper " << h << '\n';
     if (!d.detail.empty() && !v.reason.contains(d.detail)) out_ << "  " << d.detail << '\n';
   }
@@ -328,7 +336,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     if (v.diamond) {
       const auto& d = *v.diamond;
       *json_ << ", \"diamond\": {\"reference\": " << jsonString(d.binding.name)
-             << ", \"usr\": " << jsonString(d.binding.reference) << ", \"location\": " << jsonString(d.binding.location)
+             << ", \"usr\": " << jsonString(d.binding.reference) << ", \"location\": " << jsonString(displayLocation(d.binding.location))
              << ", \"domain\": " << jsonString(d.domain) << ", \"status\": " << jsonString(d.status)
              << ", \"proved\": " << (d.proved ? "true" : "false") << ", \"detail\": " << jsonString(d.detail)
              << ", \"shared\": [";

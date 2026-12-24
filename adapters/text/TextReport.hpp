@@ -63,6 +63,8 @@ class TextReport : public IReport {
     given_ = std::move(given);
   }
   std::string displayPath(const std::string& file) const;
+  // "file:line:column" with the file as displayPath shows it.
+  std::string displayLocation(const std::string& location) const;
   // Antagandena namn för namn som i trust-filerna (--assumptions=full), i
   // stället för den korta formen per klass (core/Assumptions.hpp).
   void setFullAssumptions(bool on) { fullAssumptions_ = on; }
