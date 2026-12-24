@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -56,6 +57,9 @@ struct TranslationHarness {
     }
   };
 
+  std::string params, ret;
+  std::string traceInputs, uniquenessInputs;
+  std::set<unsigned> traced;
   std::vector<Input> inputs;
   std::size_t firstParameter = 0;
   Input& receiver() {

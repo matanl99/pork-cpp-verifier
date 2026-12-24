@@ -137,6 +137,11 @@ add_library(pork_clang STATIC
   adapters/clang/LoanLiveness.cpp
   adapters/clang/CTranslate.cpp
   adapters/clang/TranslatorRun.cpp
+  adapters/clang/TranslatorArrays.cpp
+  adapters/clang/TranslatorComparison.cpp
+  adapters/clang/TranslatorContainers.cpp
+  adapters/clang/TranslatorHarness.cpp
+  adapters/clang/TranslatorOracle.cpp
   adapters/clang/TranslatorOwners.cpp
   adapters/clang/TranslatorVectors.cpp
   adapters/clang/TranslatorViews.cpp

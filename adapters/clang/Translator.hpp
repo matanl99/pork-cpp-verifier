@@ -277,7 +277,7 @@ class Translator {
       : fd_(fd), ctx_(fd.getASTContext()), sm_(ctx_.getSourceManager()), options_(options),
         nonNullParams_(nonNullParams) {}
 
-  // In TranslatorRun.cpp: the harness, run, the flow oracle, C types, arrays, associative containers.
+  // Coordinates translation of one function.
   std::expected<CFunction, std::string> run();
 
  private:
@@ -291,7 +291,15 @@ class Translator {
   bool oracleLeaves(QualType t, const std::string& path, const std::string& a, const std::string& b, bool output,
                     std::vector<OracleLeaf>& out);
   std::string orderHarness(const TranslationHarness& frame);
-  void buildOracle(const TranslationSignature& signature, const TranslationHarness& frame, const std::string& ret);
+  struct Cond {
+    std::string line, text, what;
+    bool inside = false;  // an invariant of the objects inside an input (SLV-19)
+  };
+  bool binaryFloat(QualType t) const;
+  std::expected<void, std::string> buildHarness(const TranslationSignature&, TranslationHarness&);
+  void buildOracle(const TranslationSignature&, const TranslationHarness&);
+  void buildComparison(const TranslationSignature&, const TranslationHarness&, const std::vector<Cond>&,
+                       const std::string& proofConditionText);
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");
