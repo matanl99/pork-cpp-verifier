@@ -163,7 +163,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Utgående adapter: CBMC (Silver), extern process ---
-add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/Prepass.cpp)
+add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirstProver.cpp adapters/cbmc/Prepass.cpp adapters/cbmc/FloatInterval.cpp)
 target_include_directories(pork_cbmc PUBLIC adapters/cbmc)
 target_include_directories(pork_cbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cbmc PUBLIC pork_core PRIVATE pork_process LLVM)
@@ -713,3 +713,7 @@ set_tests_properties(pork_diamond PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME silver_prepass
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepass.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_prepass PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)
+
+add_test(NAME silver_float_interval
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_float_interval.py $<TARGET_FILE:pork>)
+set_tests_properties(silver_float_interval PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)

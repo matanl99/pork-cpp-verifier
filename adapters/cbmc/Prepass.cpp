@@ -1,4 +1,5 @@
 #include "Prepass.hpp"
+#include "FloatInterval.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -97,6 +98,10 @@ ProofResult Prepass::prove(const std::string& p) {
       ++probes;
       sample = probe_->prove(input);
     }
+  }
+  if (mode_ != "samples" && (!sample || !*sample || (*sample)->empty()) && intervalProof(p)) {
+    ++proved;
+    return std::vector<ProofFailure>{};
   }
   auto original = rest_.prove(p);
   if (sample && confirmedSite(*sample, original)) ++confirmed;

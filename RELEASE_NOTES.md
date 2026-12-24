@@ -159,6 +159,12 @@ Changes since 0.15.0.
   finite extremes, subnormal numbers, and the numeric literals of the
   program with their nearest neighbours. The selection is limited and
   can miss a case, which the ordinary chain then decides.
+- **`--silver-prepass=interval` proves closed floating-point
+  arithmetic by intervals.** A proof program that is one pure expression
+  over a finite `float` or `double` range is proved with directed
+  rounding in the source type. Anything else, including a possible
+  division by zero or overflow, goes on to the ordinary chain.
+  `quick` tries samples and then intervals.
 
 ### Receipts for libraries
 

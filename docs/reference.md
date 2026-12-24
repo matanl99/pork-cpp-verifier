@@ -1083,3 +1083,13 @@ small integers, tenths, the smallest subnormals, finite extremes and
 neighbours of numeric literals in the entry. The solver chooses among
 them subject to the original preconditions. A bounded list can miss a
 value. There is no arithmetic rounding pass.
+
+Interval recognizes a single finite float or double argument with an
+inclusive literal range (`x >= lo && x <= hi`), a pure return expression
+in that type using +, -, *, / and simple conditional expressions guarded
+by `x > k` or `x >= k`. It matches the entire generated program. LLVM
+APFloat rounds each endpoint outward in the source type, retaining
+subnormals. Both signed zeros block division. Non-finite results, extra
+checks (including postconditions), uncertain dependencies or unfamiliar
+translations go to the usual chain. Domain witnesses and reachability
+remain mandatory. Quick skips interval after a candidate failure.
