@@ -63,3 +63,20 @@ if shutil.which("cbmc"):
             assert any(all(fragment in model for fragment in
                            (guard, "(*o).data_.has = 0", "(*o).data_.size = 0", "(*o).n_ = 0"))
                        for model in models), output
+
+# Distinct translation units use the same field names in valid and invalid owners.
+def parallel_arrays(jobs):
+    cmd = [sys.argv[1], "--color=never", "--jobs=" + str(jobs), "--no-warnings",
+           "--trust", str(data / "assign.trust"), str(data / "assign.cpp"),
+           str(root / "examples/ownership/array_field.cpp"), "--", "-std=c++23",
+           "-Wno-mismatched-new-delete", "-I" + str(root / "include")]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=40).stdout
+
+
+serial = parallel_arrays(1)
+parallel = parallel_arrays(4)
+assert serial == parallel, (serial, parallel)
+expect(serial, "last", "stone")
+expect(serial, "use", "stone")
+for name in ("mismatch", "changed"):
+    expect(serial, name, "not-stone: local variable")

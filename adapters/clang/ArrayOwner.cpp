@@ -1,4 +1,5 @@
 // A bounded array field and its length form one resource.
+#include "ArrayOwnerCache.hpp"
 #include "PureExchange.hpp"
 
 using namespace clang;
@@ -43,7 +44,7 @@ bool accessor(const CompoundStmt* body, const CXXMethodDecl* m,
 }
 }  // namespace
 
-const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
+static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted) {
   using namespace owning_detail;
   if (!f.getType()->isPointerType() || f.getAccess() != AS_private || f.isMutable() ||
       f.hasInClassInitializer() || f.getType().isVolatileQualified() ||
@@ -146,5 +147,19 @@ const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
   if (!copy || !assign || !init || !cleanup) return nullptr;
   if (accepted) accepted->sanctioned.insert(uses.sanctioned.begin(), uses.sanctioned.end());
   return size;
+}
+
+const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted) {
+  if (!f.getType()->isPointerType()) return nullptr;
+  auto* cache = ArrayOwnerCache::current_;
+  if (!cache || &cache->context_ != &f.getASTContext() || !f.getParent()->isCompleteDefinition())
+    return checkArray(f, accepted);
+  auto [it, fresh] = cache->fields_.try_emplace(&f);
+  auto& result = it->second;
+  if (fresh) result.length = checkArray(f, &result.uses);
+  // A length-only lookup can precede a request for the sanctioned expressions.
+  if (accepted && result.length)
+    accepted->sanctioned.insert(result.uses.sanctioned.begin(), result.uses.sanctioned.end());
+  return result.length;
 }
 }  // namespace pork

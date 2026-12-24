@@ -1,3 +1,4 @@
+#include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
 #include "StdFunction.hpp"
@@ -1457,6 +1458,7 @@ class Consumer : public SemaConsumer {
       } marks(names_);
       marks.TraverseDecl(ctx.getTranslationUnitDecl());
     }
+    ArrayOwnerCache arrays(ctx);
     Visitor v(ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
