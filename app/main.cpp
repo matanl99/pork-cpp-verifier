@@ -81,6 +81,9 @@ llvm::cl::opt<bool> printStdTrust(
 llvm::cl::opt<bool> diamondOpt(
     "diamond", llvm::cl::desc("Prove replacement of a PORK_EQUIVALENT reference (implies --gold)"),
     llvm::cl::cat(category));
+llvm::cl::alias allOpt(
+    "all", llvm::cl::aliasopt(diamondOpt), llvm::cl::NotHidden,
+    llvm::cl::desc("Try every applicable level per function up to Diamond (alias for --diamond, needs cbmc)"));
 llvm::cl::opt<bool> goldOpt(
     "gold", llvm::cl::desc("Check whether a proved PORK_POST restricts outputs (implies --silver)"),
     llvm::cl::cat(category));
@@ -552,7 +555,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                                             : pork::VerdictStyle::both);
   }
   const std::string brand = pig.empty() ? "pork" : pig + " pork";
-  const std::string overview = brand + ": proves C++ functions safe at Stone, Bronze and Silver\n"
+  const std::string overview = brand + ": proves properties of C++ functions from Stone through Diamond\n"
+      "       pork file.cpp checks Stone and declared Bronze dependencies without a prover\n"
+      "       pork --all file.cpp also tries Silver, Gold and Diamond where applicable\n"
       "       pork --shield=DIR [--shield-json] [--silver or --gold] checks a Shield delivery\n";
   const ContractsDir contractsDirs = findContractsDir(argc > 0 ? argv[0] : "pork");
   const std::string& contractsDir = contractsDirs.found;

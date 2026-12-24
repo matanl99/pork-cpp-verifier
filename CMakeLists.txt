@@ -809,6 +809,12 @@ add_test(NAME position_intervals
 add_test(NAME late_annotations
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_late_annotations.py $<TARGET_FILE:pork>)
 
+add_test(NAME default_levels
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_levels.py $<TARGET_FILE:pork>)
+add_test(NAME all_levels
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_levels.py $<TARGET_FILE:pork> --all)
+set_tests_properties(all_levels PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+
 add_test(NAME pork_diamond
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_diamond.py $<TARGET_FILE:pork>)
 set_tests_properties(pork_diamond PROPERTIES LABELS silver SKIP_RETURN_CODE 77)

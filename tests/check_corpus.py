@@ -47,7 +47,7 @@ som beror på språkläget, t.ex. P2718).
 Extra argument till pork: `// pork-args: --silver` någonstans i filen. Fall
 med --silver hoppas över (SKIP) om bevisaren inte finns på PATH, fall med
 --silver-conflicts om bevisaren inte är cbmc eller cadical saknas.
-`--gold` och `--diamond` bevisar också (proves()): de räknas som Silver-fall.
+`--gold`, `--diamond` och `--all` räknas också som Silver-fall.
 
 Argument efter korpuskatalogen läggs till i Silver-fallen, t.ex.
 `--silver-prover=esbmc` för att köra samma spec med ESBMC. Då körs bara
@@ -107,8 +107,7 @@ WARNING = re.compile(r"^(.*):(\d+):(\d+): warning: (.+?)$")
 # pork's own notes name a help entry; clang's notes (after its diagnostics) do not
 NOTE = re.compile(r"^(.*):(\d+):(\d+): note: (.+ \[HLP-[A-Z0-9-]+\])$")
 CLANG_WARNING = re.compile(r"\[-W[^\]]*\]$")
-# A prover runs (--silver, --gold, --diamond): one definition, shared with
-# the cache, which keeps no prover's answers.
+# Share the definition with the cache, which keeps no prover's answers.
 proves = pork_cache.proves
 
 
@@ -604,8 +603,8 @@ def main():
         if proves(extra) and shutil.which(prover) is None:
             print(f"SKIP {case.name} ({prover} not on PATH)")
             continue
-        if prover != "cbmc" and any(a in ("--gold", "--diamond") for a in extra):
-            print(f"SKIP {case.name} (--gold and --diamond need cbmc)")
+        if prover != "cbmc" and any(a in pork_cache.CBMC_ONLY for a in extra):
+            print(f"SKIP {case.name} (--gold, --diamond and --all need cbmc)")
             continue
         if any(a.startswith("--silver-conflicts") for a in extra) and (prover != "cbmc" or shutil.which("cadical") is None):
             print(f"SKIP {case.name} (--silver-conflicts needs cbmc with cadical)")

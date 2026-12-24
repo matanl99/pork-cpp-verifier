@@ -9,6 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pork_cache import proves  # noqa: E402
+
 root = Path(__file__).resolve().parents[1] / "examples/showcase"
 
 # file -> {function: start of its verdict}
@@ -46,8 +49,7 @@ def main():
     errors = []
     for name, want in EXPECTED.items():
         args = command(root / name)
-        needs = any(a in ("--silver", "--gold", "--diamond") for a in args)
-        if needs != prover:
+        if proves(args) != prover:
             continue
         p = subprocess.run([pork, "--color=never", "--hints=no", "--silver-jobs=1", *args], cwd=root,
                            text=True, capture_output=True, timeout=600)

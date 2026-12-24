@@ -121,8 +121,9 @@ def _directory(cmd):
     return d
 
 
-# A prover runs: --silver, or --gold or --diamond, which run Silver first.
-PROVING = ("--silver", "--gold", "--diamond")
+# These levels include Silver and require CBMC.
+CBMC_ONLY = ("--gold", "--diamond", "--all")
+PROVING = ("--silver", *CBMC_ONLY)
 
 
 def proves(args):

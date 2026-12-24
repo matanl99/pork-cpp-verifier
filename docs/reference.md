@@ -39,10 +39,9 @@ A reason may end with a help entry such as `[HLP-SPAN-1]`.
 `pork --explain=HLP-SPAN-1` prints it (see the [help entries](help/README.md)).
 `--hints=no` leaves them out.
 
-Gold lines appear only with `--gold`; see [Gold](#gold).
-Diamond lines appear only with `--diamond`; see
-[Diamond](#diamond). The last line on stdout counts the
-functions per highest level
+Use `--gold` for [Gold](#gold) or `--diamond` (also spelled `--all`) for
+both Gold and [Diamond](#diamond). The last line on stdout counts the
+functions reaching each level or higher
 (`pork: 5 functions: 4 stone, 1 bronze, 1 silver, 1 not-stone`; with
 `--gold` also `0 gold` or more, with `--diamond` also `0 diamond` or
 more).
@@ -1428,7 +1427,12 @@ result, not that it is the contract callers need: that is for a reviewer.
 
 ## Diamond
 
-`--diamond` runs Gold and checks each `PORK_EQUIVALENT` relation: the
+`--all` is an alias for `--diamond`. Both enable Silver and Gold and require
+`--silver-prover=cbmc` (the default). If CBMC is missing, a check that
+needs it reports a prover failure. Use the per-function verdicts to see
+which levels were proved.
+
+`--diamond` checks each `PORK_EQUIVALENT` relation. The
 function and its reference run on copies of the same input, and their
 results are compared. A relation that holds on every input the reference
 allows, with no size bound, and a Gold witness give `diamond`.

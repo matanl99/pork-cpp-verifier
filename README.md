@@ -25,6 +25,17 @@ holds only up to a size bound says so in the verdict. Gold inherits that
 bound and uses the same input domain for its witness query. Gold may
 never introduce a narrower bound.
 
+By default, Pork checks Stone and verifies any declared Bronze dependencies
+without a prover. Use `--all` to try every applicable level for each function.
+It is an alias for `--diamond` and needs CBMC. The same run can report Silver
+for an ordinary function, Gold for one with a restrictive postcondition,
+and Diamond for a verified replacement.
+
+```sh
+pork file.cpp -- -std=c++23 -Iinclude
+pork --all file.cpp -- -std=c++23 -Iinclude
+```
+
 For examples of errors caught by Stone, Bronze, Silver, Gold and Diamond,
 run the five short files in [examples/showcase](examples/showcase/).
 
@@ -381,7 +392,7 @@ not-stone are counted apart, so stone, trusted and not-stone add up to all
 the functions. The words are coloured as in the verdicts. A level no
 function reached is left out, except not-stone, which always stands there:
 `0 not-stone` is the news, gold with `--gold` and diamond with
-`--diamond`, which asked for them. A silver proof that holds only for inputs up to
+`--diamond` or `--all`. A silver proof that holds only for inputs up to
 `--vector-bound` elements says `silver (up to 16 elements)`, and the summary
 says how many of the silver ones that is: `2 silver (1 of them only up to a
 size bound)` (SLV-128). A
