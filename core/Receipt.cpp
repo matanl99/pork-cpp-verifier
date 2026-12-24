@@ -327,6 +327,24 @@ std::string receiptOwnClash(std::string_view text, const std::map<std::string, s
   return "";
 }
 
+namespace {
+// A contract without its `#line` lines: they only place the prover's
+// messages in the library's source, whose path differs between two
+// directories the same library was analysed in.
+std::string withoutLines(const std::string& contract) {
+  std::string out;
+  std::size_t at = 0;
+  while (at < contract.size()) {
+    std::size_t end = contract.find('\n', at);
+    end = end == std::string::npos ? contract.size() : end + 1;
+    std::string_view line(contract.data() + at, end - at);
+    if (!line.starts_with("#line ")) out += line;
+    at = end;
+  }
+  return out;
+}
+}  // namespace
+
 std::string Receipts::contractClash() const {
   struct Seen {
     const ReceiptEntry* entry;
@@ -339,7 +357,7 @@ std::string Receipts::contractClash() const {
       if (e.contract.empty() || e.level != "silver") continue;
       auto [it, fresh] = byUsr.try_emplace(usr, Seen{&e, r.library});
       if (!fresh) {
-        if (it->second.entry->contract != e.contract)
+        if (withoutLines(it->second.entry->contract) != withoutLines(e.contract))
           return "'" + e.name + "' has different contracts in the receipts of " + it->second.library + " and " +
                  r.library + ": a function has one contract, use one of the receipts";
         continue;

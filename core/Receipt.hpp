@@ -147,7 +147,8 @@ struct Receipts {
   // would use the first without saying so), or two functions whose
   // contracts have one C name (the prover uses one of the two
   // definitions). Empty: none. The same contract in two receipts (one
-  // library reached two ways) is no clash.
+  // library reached two ways, or analysed in two directories: the
+  // `#line` lines are not compared) is no clash.
   std::string contractClash() const;
   // SLV-2: whether the unit of each contract above (by usr) took plain char
   // as unsigned (the line the translation starts with; without it, signed).

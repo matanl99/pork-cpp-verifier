@@ -259,7 +259,9 @@ defines too`), since every client would stop on it.
 So shall two receipts in which one function has different contracts
 (`--receipt: 'f' has different contracts in the receipts of A and B`), or
 whose contracts give two functions one C name (`a::b__c(int)` and
-`a__b::c(int)`); the same contract in two receipts is no clash.
+`a__b::c(int)`); the same contract in two receipts is no clash, also
+when only its #line lines differ (one library analysed in two
+directories: they only place the prover's messages).
 A definition counts in any spelling a prover would use: inline, inside a
 conditional that holds for the prover only (#ifdef __CPROVER__, #ifndef
 __clang__) or with plain char unsigned only (#ifdef __CHAR_UNSIGNED__: a

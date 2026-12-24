@@ -18,7 +18,8 @@
   - two receipts stop --silver when one function has different contracts
     in them (two versions of a library), or when the contracts of two
     functions have one C name (`a::b__c(int)` and `a__b::c(int)` are both
-    a__b__c__int); the same receipt twice does not,
+    a__b__c__int); the same receipt twice does not, nor the receipts of one
+    library analysed in two directories (#line paths differ),
   - a saved reading is not used once a header only cbmc or Frama-C
     includes (#if __STDC_VERSION__, #ifdef __FRAMAC__) changes,
   - a library run whose receipt would carry a contract under a name
@@ -252,17 +253,20 @@ def main():
             d.mkdir()
             (d / "lib.hpp").write_text(header)
             (d / "lib.cpp").write_text(source)
-            subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(d), "-c", "lib.cpp", "-o", "lib.o"],
-                           cwd=d, check=True, timeout=60)
+            include = str(Path(__file__).resolve().parent.parent / "include")
+            subprocess.run([shutil.which("clang++") or "c++", "-std=c++23", "-I", str(d), "-I", include, "-c",
+                            "lib.cpp", "-o", "lib.o"], cwd=d, check=True, timeout=60)
             subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", archive, "lib.o"], cwd=d, check=True, timeout=60)
             subprocess.run([*base, f"--receipt-out={d / 'r.receipt'}", f"--receipt-library={d / archive}",
-                            str(d / "lib.cpp"), "--", "-std=c++23", "-I", str(d)],
+                            str(d / "lib.cpp"), "--", "-std=c++23", "-I", str(d), "-I", include],
                            capture_output=True, text=True, timeout=300)
             return d / "r.receipt"
 
         half = "namespace lib { int half(int x); }\n"
         v1 = library("v1", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n', "libhalf.a")
-        v2 = library("v2", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 4; }\n', "libhalf.a")
+        # v2's contract differs from v1's (a precondition), not only by #line.
+        v2 = library("v2", half, '#include "lib.hpp"\n#include <pork/annotations.hpp>\n'
+                     'int lib::half(int x) { PORK_PRE(x != 3); return x / 4; }\n', "libhalf.a")
         n1 = library("n1", "namespace a { int b__c(int x); }\n",
                      '#include "lib.hpp"\nint a::b__c(int x) { return x / 2; }\n', "liba.a")
         n2 = library("n2", "namespace a__b { int c(int x); }\n",
@@ -276,6 +280,13 @@ def main():
 
         same = with_receipts([v1, v1], work / "v1" / "use.cpp")
         check(same.returncode == 0 and "use: silver" in same.stdout, f"one receipt twice: {same.stdout}{same.stderr}")
+        # The same library analysed in another directory: its contract
+        # differs only by the path in #line.
+        moved = library("moved", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n', "libhalf.a")
+        check(moved.exists() and moved.read_text() != v1.read_text(), "a moved library's receipt differs")
+        two = with_receipts([v1, moved], work / "v1" / "use.cpp")
+        check(two.returncode == 0 and "use: silver" in two.stdout,
+              f"one library in two directories: {two.stdout}{two.stderr}")
         versions = with_receipts([v1, v2], work / "v1" / "use.cpp")
         check(versions.returncode != 0 and "--receipt: 'lib::half' has different contracts in the receipts of "
               in versions.stderr and "use:" not in versions.stdout,

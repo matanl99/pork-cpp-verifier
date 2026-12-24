@@ -338,6 +338,26 @@ TEST(Receipt, TwoReceiptsWithOneContractNameClash) {
                 .contractClash()
                 .find("have one C name, 'lib__half__int'"),
             std::string::npos);
+  // One library analysed in two directories: only the #line paths differ.
+  const std::string here = "#line 2 \"/a/src/half.cpp\"\n" + three;
+  const std::string there = "#line 2 \"/b/src/half.cpp\"\n" + three;
+  EXPECT_EQ((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", here),
+                       receipt("liba.a", "c:@F@half", "lib::half", there)}})
+                .contractClash(),
+            "");
+  // Anything else still counts, the #define line included.
+  const std::string renamed = "#line 2 \"/b/src/half.cpp\"\n#define f_lib__half_1 lib__half2__int\n"
+                              "int f_lib__half_1(int a) { return 3; }\n";
+  EXPECT_NE((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", here),
+                       receipt("liba.a", "c:@F@half", "lib::half", renamed)}})
+                .contractClash()
+                .find("has different contracts"),
+            std::string::npos);
+  EXPECT_NE((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", here),
+                       receipt("libb.a", "c:@F@half", "lib::half", "#line 2 \"/b/src/half.cpp\"\n" + five)}})
+                .contractClash()
+                .find("has different contracts"),
+            std::string::npos);
   // Not silver: no contract is used, no clash.
   pork::Receipt stone = receipt("libb.a", "c:@F@half", "lib::half", five);
   stone.entries.begin()->second.level = "stone";
