@@ -222,6 +222,7 @@ find_package(GTest REQUIRED)
 add_executable(pork_unit_tests
   tests/unit/ClassifyTest.cpp
   tests/unit/StoneTest.cpp
+  tests/unit/OwnerSlotTest.cpp
   tests/unit/ReceiptTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp
