@@ -1,27 +1,27 @@
-// Lånemodellen för Stone (docs/stone_model.md), steg 1: en funktion i taget.
+// The loan model for Stone (docs/stone_model.md), step 1: one function at a time.
 //
-// Platser: en rot (lokal variabel, det en parameter refererar till, *this,
-// en temporär) och en väg av fält. Ett steg nullptr är ägd lagring (element i
-// en behållare, alternativet i en variant, det en referensmedlem pekar på):
-// den kan försvinna när ägaren ändras. Fält ligger inline och överlever.
+// Places: a root (local variable, what a parameter refers to, *this,
+// a temporary) and a path of fields. A step of nullptr is owned storage (an element in
+// a container, the alternative in a variant, what a reference member points to):
+// it can disappear when the owner changes. Fields are inline and survive.
 //
-// Ett lån är en plats. Lånebärande värden (referenser, pekare, iteratorer,
-// span, lambdor med referensfångst, structar som innehåller sådana) håller
-// lån; för lokala variabler följs vilka lån de håller genom CFG:n.
+// A loan is a place. Loan-carrying values (references, pointers, iterators,
+// spans, lambdas with reference capture, structs containing such) hold
+// loans; for local variables, which loans they hold is followed through the CFG.
 //
-// Kontrollerna:
-//  G2  en ändring av plats P ogiltigförklarar lån som ligger i ägd lagring
-//      under P. Lever en variabel som håller ett sådant lån (clangs
-//      LiveVariables) är det ett fel. Samma när P dör (scope, temporär).
-//  G3  två referensoperander till samma anrop överlappar inte om en av dem
-//      skrivs.
-//  En funktion returnerar eller lagrar aldrig ett lån av något lokalt.
+// The checks:
+//  G2  a change to place P invalidates loans that lie in owned storage
+//      under P. If a variable that holds such a loan is live (clang's
+//      LiveVariables) it is an error. Same when P dies (scope, temporary).
+//  G3  two reference operands of the same call do not overlap if one of them
+//      is written.
+//  A function never returns or stores a loan of anything local.
 //
-// Effekter av anrop kommer från sammanfattningar (summaryOf). Utan
-// sammanfattning: icke-const metod skriver objektet, T&-argument skrivs,
-// lånebärande argument kan skriva genom sina lån, resultatet lånar ägd
-// lagring i alla referensoperander. Det är sunt men oprecist; precision
-// kommer från sammanfattningar, inte från fler regler här.
+// Effects of calls come from summaries (summaryOf). Without a
+// summary: a non-const method writes the object, T& arguments are written,
+// loan-carrying arguments may write through their loans, the result borrows owned
+// storage in all reference operands. That is sound but imprecise; precision
+// comes from summaries, not from more rules here.
 
 #include "LibraryOrigin.hpp"
 #include "LoanCheck.hpp"
@@ -81,9 +81,9 @@ bool carriesLoans(clang::QualType type) { return loancheck::Types{}.loanBearing(
 
 LoanRule libraryRule(const LoanSummaries& lib, const FunctionDecl* fd) { return libraryRuleImpl(lib, fd); }
 
-// libstdc++:s iteratoromslag (vector, string, span) får gsl::Pointer av
-// clang först när en behållarheader är inkluderad; samma typ ska inte bero på
-// vilka headers som finns.
+// libstdc++'s iterator wrappers (vector, string, span) only get gsl::Pointer from
+// clang once a container header is included; the same type should not depend on
+// which headers are present.
 // the iterators and sentinels of the views in std::ranges
 // (`filter_view<V, P>::_Iterator`), classes nested in the view, which point
 // into the range the view goes over.
@@ -118,8 +118,8 @@ std::string niebloid(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
   if (md == nullptr || md->getOverloadedOperator() != OO_Call || !inStd(*md)) return {};
   llvm::StringRef name = md->getParent()->getName();
-  // libstdc++:s anpassningspunkter (CPO) i std::ranges, som
-  // `std::ranges::__access::_Size` för std::ranges::size.
+  // libstdc++'s customization point objects (CPO) in std::ranges, such as
+  // `std::ranges::__access::_Size` for std::ranges::size.
   if (const auto* ns = dyn_cast<NamespaceDecl>(md->getParent()->getDeclContext()->getRedeclContext());
       ns != nullptr && (ns->getName() == "__access" || ns->getName() == "__cust_access") && name.consume_front("_") &&
       !name.empty() && !name.starts_with("_"))
@@ -130,13 +130,13 @@ std::string niebloid(const FunctionDecl& fd) {
 
 namespace {
 
-// STN-125: lambdorna som skrivs i en funktionskropp (inte i nästlade lambdor,
-// de prövas med sin egen omslutande lambda). Varje instans av en generisk
-// lambdas anropsoperator.
+// STN-125: the lambdas written in a function body (not in nested lambdas,
+// those are checked with their own enclosing lambda). Each instance of a generic
+// lambda's call operator.
 struct LambdaOperators : DynamicRecursiveASTVisitor {
   LambdaOperators() { ShouldVisitTemplateInstantiations = true; ShouldVisitImplicitCode = true; }
   std::vector<std::pair<const LambdaExpr*, const CXXMethodDecl*>> found;
-  // En initieringslistas semantiska form (där CXXDefaultInitExpr står).
+  // The semantic form of an initializer list (where CXXDefaultInitExpr appears).
   bool TraverseLambdaExpr(LambdaExpr* le) override {
     const CXXMethodDecl* op = le->getCallOperator();
     if (const FunctionTemplateDecl* t = op->getDescribedFunctionTemplate()) {
@@ -145,14 +145,14 @@ struct LambdaOperators : DynamicRecursiveASTVisitor {
     } else {
       found.emplace_back(le, op);
     }
-    // Fångsternas initierare hör till den omslutande funktionen.
+    // The initializers of the captures belong to the enclosing function.
     for (Expr* init : le->capture_inits())
       if (init != nullptr && !TraverseStmt(init)) return false;
     return true;
   }
-  // En standardmedlemsinitierare eller ett standardargument körs där
-  // det används; uttrycket är inget barn i AST:n. En gång per deklaration
-  // (ett standardargument kan anropa sin egen funktion).
+  // A default member initializer or a default argument runs where
+  // it is used; the expression is not a child in the AST. Once per declaration
+  // (a default argument may call its own function).
   std::set<const Decl*, SrcLess> defaults;
   bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) override {
     if (defaults.insert(e->getField()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
@@ -162,9 +162,9 @@ struct LambdaOperators : DynamicRecursiveASTVisitor {
     if (defaults.insert(e->getParam()).second && e->getExpr() != nullptr) return TraverseStmt(e->getExpr());
     return true;
   }
-  // En standardkonstruktor som inte är skriven av användaren, i egen
-  // kod, granskas i anroparen (LocalCheck defaultInit): dess initierare
-  // (fältens standardinitierare) körs där objektet byggs.
+  // A default constructor not written by the user, in our own
+  // code, is checked in the caller (LocalCheck defaultInit): its initializers
+  // (the fields' default initializers) run where the object is built.
   bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
     const CXXConstructorDecl* ctor = ce->getConstructor();
     if (ctor == nullptr || !ctor->isDefaultConstructor() || ctor->isUserProvided() ||
@@ -176,7 +176,7 @@ struct LambdaOperators : DynamicRecursiveASTVisitor {
       if (init->getInit() != nullptr && !TraverseStmt(init->getInit())) return false;
     return true;
   }
-  // Lokala klasser är egna funktioner (VisitFunctionDecl).
+  // Local classes are functions of their own (VisitFunctionDecl).
   bool TraverseCXXRecordDecl(CXXRecordDecl*) override { return true; }
 };
 
@@ -202,11 +202,11 @@ Reason LoanContext::Impl::runBody(const FunctionDecl& fd, Summary& summary, Kept
   return r;
 }
 
-// STN-125: funktionens kod omfattar kropparna i lambdorna den skriver.
+// STN-125: the function's code includes the bodies of the lambdas it writes.
 Reason LoanContext::Impl::lambdasOf(const FunctionDecl& fd) {
   if (!fd.hasBody() || fd.isTemplated()) return std::nullopt;
   LambdaOperators lambdas;
-  // Konstruktorns initieringslista hör till dess kod.
+  // The constructor's initializer list belongs to its code.
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))
     for (const CXXCtorInitializer* init : ctor->inits())
       if (init->getInit() != nullptr) lambdas.TraverseStmt(init->getInit());
@@ -300,7 +300,7 @@ const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
     if (iterating.contains(&fd) && (running.empty() || running.back() != &fd)) return nullptr;
     return it->second && it->second->known ? &*it->second : nullptr;
   }
-  summaries[&fd] = std::nullopt;  // pågår: rekursion får standarden
+  summaries[&fd] = std::nullopt;  // in progress: recursion gets the default
   run(fd);
   const std::optional<Summary>& s = summaries.at(&fd);
   return s && s->known ? &*s : nullptr;
@@ -370,13 +370,13 @@ std::optional<std::vector<KeptOwnerCall>> LoanContext::checkAssumingKept(const F
   Impl& im = *impl_;
   auto v = im.verdicts.find(&fd);
   if (v == im.verdicts.end() || !v->second || fd.isTemplated() || !fd.hasBody()) return std::nullopt;
-  if (llvm::StringRef(*v->second).starts_with("lambda at line")) return std::nullopt;  // kroppen godkändes
+  if (llvm::StringRef(*v->second).starts_with("lambda at line")) return std::nullopt;  // the body was approved
   KeptMode mode;
   mode.all = true;
   Summary summary;
   if (im.runBody(fd, summary, &mode) || mode.used.empty()) return std::nullopt;
-  // Bara de antaganden som behövs: ett i taget prövas bort (en funktion som
-  // klarar sig utan ett antagande får inget villkor för det).
+  // Only the assumptions that are needed: one at a time is tried away (a function that
+  // manages without an assumption gets no condition for it).
   std::set<std::pair<const Expr*, unsigned>, SrcLess> allowed;
   for (const auto& [key, call] : mode.used) allowed.insert(key);
   for (const auto& key : std::set(allowed)) {
@@ -429,7 +429,7 @@ std::set<unsigned> LoanContext::keptOwnerParams(const FunctionDecl& fd) const {
     const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
     if (rd == nullptr || rd->getSpecializedTemplate()->getQualifiedNameAsString() != "std::unique_ptr") continue;
-    // Slot i + 1 (0 = objektet); en väg under den räknas också.
+    // Slot i + 1 (0 = the object); a path below it counts too.
     if (std::ranges::none_of(it->second->exitEmpty, [&](const auto& e) { return e.first == i + 1; })) out.insert(i);
   }
   return out;
@@ -464,12 +464,12 @@ std::vector<std::string> LoanContext::requirements(const FunctionDecl& fd) const
       }
       first = false;
     }
-    // En observerande pekarparameter (STN-112) är null eller inte; ett
-    // pekarfält i en väg är ett ägande fält (STN-106), tomt eller inte.
+    // An observing pointer parameter (STN-112) is null or not; a
+    // pointer field in a path is an owning field (STN-106), empty or not.
     bool pointer = !t.isNull() && t.getCanonicalType()->isPointerType() && slot != 0 && path.empty() && !all;
     return {pointer, "'" + text + "'" + (all ? " (and all it holds)" : "")};
   };
-  // Per slag: "non-null 'a', 'b'", "non-empty 'p'".
+  // Per kind: "non-null 'a', 'b'", "non-empty 'p'".
   std::vector<std::string> nonNull, nonEmpty;
   auto add = [&](std::pair<bool, std::string> r) {
     std::vector<std::string>& to = r.first ? nonNull : nonEmpty;
