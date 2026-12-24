@@ -509,7 +509,7 @@ std::string withoutTemplateArgs(const std::string& qn) {
 }  // namespace localcheck
 
 std::string trustAlias(const FunctionDecl& fd) {
-  if (library::arrayData(fd)) return "array:std::data";
+  if (std::string key = library::dataTrustKey(fd); !key.empty()) return key;
   if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
 }

@@ -7,21 +7,61 @@
 
 #include <optional>
 
+#include <string>
+
 namespace pork::library {
 
-// std::data(c) can run arbitrary c.data(). Share the same restriction
-// across trust, loan summaries and position tracking.
-inline bool arrayData(const clang::FunctionDecl& f) {
-  using namespace clang;
-  if (!f.getIdentifier() || f.getName() != "data" || !inStdNamespace(f) || !systemDeclaration(f) ||
-      f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
-      !f.getReturnType()->isPointerType() || !f.getParamDecl(0)->getType()->isLValueReferenceType())
-    return false;
-  QualType t = f.getParamDecl(0)->getType().getNonReferenceType();
-  if (f.getASTContext().getAsConstantArrayType(t)) return true;
-  const auto* a = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
-  return a && a->getSpecializationKind() == TSK_ImplicitInstantiation && systemDeclaration(*a) &&
+// The std calls that give the address of an array's elements, as one
+// classification: the trust key, the loan summary, the parameter mode and
+// the position rules (STN-191) ask it, so that another overload is one
+// more case here, not one more test in each analysis.
+enum class DataForm {
+  none,
+  freeOnArray,       // std::data(T (&)[N])
+  freeOnStdArray,    // std::data(std::array<T, N>&): runs that std::array's data()
+  memberOfStdArray,  // std::array<T, N>::data()
+};
+
+namespace detail {
+// std::array as the library declares it: no specialization of the program's.
+inline bool stdArray(const clang::CXXRecordDecl* rd) {
+  const auto* a = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(rd);
+  return a && a->getSpecializationKind() == clang::TSK_ImplicitInstantiation && systemDeclaration(*a) &&
          a->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
+}
+}  // namespace detail
+
+// A call of another function, of a data() of the program's own, or of an
+// explicit specialization: none.
+inline DataForm dataForm(const clang::FunctionDecl& f) {
+  using namespace clang;
+  if (!f.getIdentifier() || f.getName() != "data" || !systemDeclaration(f) || !f.getReturnType()->isPointerType())
+    return DataForm::none;
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&f)) {
+    // An explicit specialization of the member is the program's.
+    if (m->isStatic() || m->getNumParams() != 0 || m->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return DataForm::none;
+    return detail::stdArray(m->getParent()) ? DataForm::memberOfStdArray : DataForm::none;
+  }
+  if (!inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
+      !f.getParamDecl(0)->getType()->isLValueReferenceType())
+    return DataForm::none;
+  QualType t = f.getParamDecl(0)->getType().getNonReferenceType();
+  if (f.getASTContext().getAsConstantArrayType(t)) return DataForm::freeOnArray;
+  return detail::stdArray(t->getAsCXXRecordDecl()) ? DataForm::freeOnStdArray : DataForm::none;
+}
+
+// std::data(c) can run arbitrary c.data(): only on a built-in array or a
+// std::array. Trust, loan summaries and positions share the restriction.
+inline bool arrayData(const clang::FunctionDecl& f) {
+  DataForm d = dataForm(f);
+  return d == DataForm::freeOnArray || d == DataForm::freeOnStdArray;
+}
+
+// The key std.trust names the free form by (its template is std::data for
+// every container; only these two are trusted). Empty: the call's own name.
+inline std::string dataTrustKey(const clang::FunctionDecl& f) {
+  return arrayData(f) ? "array:std::data" : std::string();
 }
 
 // `c.name()` with no arguments: the call, its method, the object c and the

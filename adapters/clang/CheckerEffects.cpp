@@ -1527,8 +1527,7 @@ bool Checker::arrayDataStep(const BinaryOperator& b) const {
     return false;
   if (const auto* inner = dyn_cast<BinaryOperator>(stripNoOp(b.getLHS()))) return arrayDataStep(*inner);
   auto d = library::noArgumentCall(stripNoOp(b.getLHS()), "data");
-  if (!d || !inSystemHeader(*d->method)) return false;
-  return d->spec != nullptr && d->spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
+  return d && library::dataForm(*d->method) == library::DataForm::memberOfStdArray;
 }
 
 std::string Checker::sourceOf(const Expr* e) const {
