@@ -255,15 +255,31 @@ unchanged.
 they all became Silver in the run where it did, without a change of their
 own.
 
-**No cost at run time.** In an ordinary build `PORK_PRE` and `PORK_POST`
-produce no code. A small helper in the same file (in an unnamed namespace)
-or in a header is inlined by an optimizing compiler: the measured object
-file, built with `-O3`, had no symbol for any of the helpers. The `inline`
-keyword is not needed for that. A helper defined in another source file
-is a real call unless the program is built with link-time optimization.
-The helper performs the same operations in the same order, so results are
-expected to be unchanged; this was not measured bit for bit, and options
-such as `-ffast-math` let a compiler reorder floating-point code anyway.
+**What it costs at run time: measure it.** In an ordinary build `PORK_PRE`
+is an unevaluated `sizeof` and `PORK_POST` a lambda that is never called.
+Whether the helper costs a call depends on the compiler, its options and
+the code around it. For the
+example, clang 23.1 and GCC 16.2 with `-O2` and `-O3` emitted one function,
+`toward`, with no call in it; with `-O0` both kept `fraction` and `between`
+as functions of their own. The helpers there are in an unnamed namespace
+in the same file. A helper defined in another source file was not
+measured; it is normally a real call unless the program is built with
+link-time optimization. The `inline` keyword is a separate matter: a
+helper in a header needs it for the one-definition rule (without it, two
+source files that include the header fail to link), and it does not
+decide whether the compiler inlines the call.
+
+To see what your compiler does, list the functions in the object file:
+
+```sh
+c++ -std=c++23 -O2 -Iinclude -c examples/guaranteed_contract.cpp -o /tmp/example.o && nm -C /tmp/example.o
+```
+
+The helper performs the same operations in the same order as the
+unsplit code. Whether the results are identical bit for bit, and whether
+the split changes the running time of your program, was not measured:
+check both where they matter. Options such as `-ffast-math` let a
+compiler reorder floating-point code in either form.
 
 Try the [standalone examples](../examples/one_operation.cpp) from the
 repository root. Times and the ranges a solver can prove vary by machine.
