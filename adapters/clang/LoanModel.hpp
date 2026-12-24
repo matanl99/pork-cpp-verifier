@@ -682,6 +682,25 @@ constexpr unsigned char kKeepsPositions = 4;
 // platser: målet för en referensmedlem (gemensamt för alla instanser).
 using Path = std::vector<const FieldDecl*>;
 
+// A write to `key` in a summary's set of writes and its map of what they keep
+// (Summary::addWrite): the first write sets the bits, each later one keeps
+// only the bits both share, so a plain write before or after one that keeps
+// makes the place a plain write, in either order. No bits left: no entry.
+template <class Set, class Map, class Key>
+void addKeptWrite(Set& writes, Map& keeps, const Key& key, unsigned char bits) {
+  const bool first = writes.insert(key).second;
+  auto it = keeps.find(key);
+  const unsigned char now = first ? bits : it == keeps.end() ? 0 : (it->second & bits);
+  if (now != 0) keeps[key] = now;
+  else if (it != keeps.end()) keeps.erase(it);
+}
+
+template <class Map, class Key>
+unsigned char keptBits(const Map& keeps, const Key& key) {
+  auto it = keeps.find(key);
+  return it == keeps.end() ? 0 : it->second;
+}
+
 struct Summary {
   bool known = false;
   std::set<std::pair<unsigned, Path>, SrcLess> writes;
@@ -738,6 +757,17 @@ struct Summary {
   // STN-140: varje retur av en pekare är känd icke-null (`&x`, ...).
   bool returnsNonNull = true;
   bool operator==(const Summary&) const = default;
+
+  // Writes go in through these, so `writes` and `keeps` (and their absolute
+  // forms) change together.
+  void addWrite(unsigned slot, const Path& path, unsigned char bits) {
+    addKeptWrite(writes, keeps, std::pair<unsigned, Path>{slot, path}, bits);
+  }
+  void addAbsoluteWrite(const Place& p, unsigned char bits) { addKeptWrite(absoluteWrites, absoluteKeeps, p, bits); }
+  unsigned char keepsOf(unsigned slot, const Path& path) const {
+    return keptBits(keeps, std::pair<unsigned, Path>{slot, path});
+  }
+  unsigned char absoluteKeepsOf(const Place& p) const { return keptBits(absoluteKeeps, p); }
 };
 
 }  // namespace pork::loancheck

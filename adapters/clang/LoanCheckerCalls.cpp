@@ -497,8 +497,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         std::size_t k = static_cast<std::size_t>(o - ops.data());
         (viaHeld ? ownThrough : ownDirect)[k] = 1;
         ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
-        auto kp = own->keeps.find({slot, path});
-        ownKeeps[k].insert(ownKeeps[k].end(), m.size(), kp == own->keeps.end() ? 0 : kp->second);
+        ownKeeps[k].insert(ownKeeps[k].end(), m.size(), own->keepsOf(slot, path));
       }
     for (const auto& [slot, path] : own->heldWrites)
       if (const Operand* o = operandFor(ops, slot)) {
@@ -1056,8 +1055,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
         changeKeeping(ownChanges[k][i].place, call, s, ownKeeps[k][i]);
     for (const Place& aw : own->absoluteWrites) {
-      auto kp = own->absoluteKeeps.find(aw);
-      const unsigned char bits = kp == own->absoluteKeeps.end() ? 0 : kp->second;
+      const unsigned char bits = own->absoluteKeepsOf(aw);
       for (const Place& p : atCaller(aw, fd, ops, call, s)) changeKeeping(p, call, s, bits);
     }
     for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236

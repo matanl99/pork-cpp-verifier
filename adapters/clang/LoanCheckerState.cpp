@@ -1443,22 +1443,8 @@ void LoanChecker::recordWrite(const Place& p, unsigned char keeps) {
     return;
   }
   if (*slot == -2) record_.known = false;
-  else if (*slot == -1) {
-    Place key = absolute(p);
-    bool first = record_.absoluteWrites.insert(key).second;
-    auto it = record_.absoluteKeeps.find(key);
-    unsigned char now = first ? keeps : it == record_.absoluteKeeps.end() ? 0 : (it->second & keeps);
-    if (now != 0) record_.absoluteKeeps[key] = now;
-    else record_.absoluteKeeps.erase(key);
-  }
-  else {
-    std::pair<unsigned, Path> key{static_cast<unsigned>(*slot), p.path};
-    bool first = record_.writes.insert(key).second;
-    auto it = record_.keeps.find(key);
-    unsigned char now = first ? keeps : it == record_.keeps.end() ? 0 : (it->second & keeps);
-    if (now != 0) record_.keeps[key] = now;
-    else record_.keeps.erase(key);
-  }
+  else if (*slot == -1) record_.addAbsoluteWrite(absolute(p), keeps);
+  else record_.addWrite(static_cast<unsigned>(*slot), p.path, keeps);
 }
 
 // Ett lån i sammanfattningens form (relativt en plats, eller absolut).
