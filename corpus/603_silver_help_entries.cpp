@@ -269,3 +269,28 @@ bool copy_over(std::span<const std::uint8_t> src, std::span<std::uint8_t> out) {
     if (!put_copy(k, src, out)) return false;
   return true;
 }
+
+// HLP-KEPT-SIZE-1: the step gets the vector of the loop's condition by
+// reference, and its contract does not keep the size.
+// rules: SLV-17
+// expect: silver: assuming std::vector size <= PTRDIFF_MAX / element size
+bool put_slice(std::vector<std::uint8_t>& out, std::size_t from) {
+  PORK_PRE(from <= out.size());
+  PORK_POST(bool, true);
+  for (std::size_t k = 0; k < 4; ++k) {
+    if (k >= out.size() - from) return true;
+    out[from + k] = 0;
+  }
+  return true;
+}
+
+// Unrolled within the model, with a note on stderr at the argument.
+// help: HLP-KEPT-SIZE-1 (not named)
+// rules: SLV-125
+// expect: silver: assuming std::vector size <= 16
+bool clear_slices(std::vector<std::uint8_t>& out) {
+  for (std::size_t from = 0; from < out.size(); from += 4)
+    // expect-note: the loop is unrolled, not proved by induction (SLV-125): 'put_slice' gets 'out', the container of the loop's condition, by reference, and its contract does not keep the size; add 'PORK_UNCHANGED(out.size());' to 'put_slice'
+    if (!put_slice(out, from)) return false;
+  return true;
+}

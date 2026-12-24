@@ -1113,6 +1113,7 @@ class Translator {
   Text inductionDown(const Induction& ind, const std::string& at);
   void fastBreakNote(const Induction& ind);
   void wholeSpanNote(const ForStmt& f);
+  void keptSizeNote(const ForStmt& f);
   Text inductionRange(const CXXForRangeStmt& rf, const Induction& ind, const std::string& at, const std::string& i,
                       const std::string& decl, const std::string& n);
 
@@ -1246,6 +1247,8 @@ class Translator {
   // USRs of steps defined in another unit whose contract is not known yet.
   mutable std::map<const FunctionDecl*, std::optional<StepContract>> stepContracts_;
   mutable std::set<std::string> stepsWanted_;
+  // keptSizeNote: take every container passed to a step as keeping its size.
+  mutable bool assumeKeptSize_ = false;
 
   // Under testramens antaganden, fälten som programmet kan läsa (annars nullptr: allt).
   const std::set<const FieldDecl*>* reads_ = nullptr;

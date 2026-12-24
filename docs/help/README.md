@@ -27,6 +27,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-PRE-WRAP-1](HLP-PRE-WRAP-1.md) | a precondition `a + c <= b` that wraps around | `a <= b && b - a >= c` |
 | [HLP-FAST-BREAK-1](HLP-FAST-BREAK-1.md) | a note: a loop that runs on once its step does nothing | `if (!step(...)) break;` |
 | [HLP-WHOLE-SPAN-1](HLP-WHOLE-SPAN-1.md) | a note: a writable span passed whole keeps a loop from induction | loop over that span, or pass a part |
+| [HLP-KEPT-SIZE-1](HLP-KEPT-SIZE-1.md) | a note: a step that may resize the loop's container keeps a loop from induction | `PORK_UNCHANGED(d.size())` in the step |
 | [HLP-OPTIONAL-1](HLP-OPTIONAL-1.md) | `has_value()` on `*o`, `o->` or `o.value()` | check first, or `value_or`; never a sentinel |
 | [HLP-UARRAY-1](HLP-UARRAY-1.md) | `buf[i]` on a `std::unique_ptr<T[]>` | the count next to the array; from a caller, `std::span` or `std::vector` |
 | [HLP-MUTABLE-1](HLP-MUTABLE-1.md) | a `mutable` lambda, alone or in a `std::function` | the state in a local captured by reference, or a class with a non-const member function |

@@ -80,7 +80,8 @@ bool unmask(const std::vector<std::uint8_t>& source, std::vector<std::uint8_t>& 
 }
 
 // Without the size in the contract the round may change the condition: not
-// the form, so the loop is unrolled as before.
+// the form, so the loop is unrolled as before, with a note that names the
+// line to add (HLP-KEPT-SIZE-1).
 // rules: SLV-17
 // expect: silver: assuming
 bool mark_at(std::size_t k, std::vector<std::uint8_t>& flags) {
@@ -94,6 +95,7 @@ bool mark_at(std::size_t k, std::vector<std::uint8_t>& flags) {
 // expect: stone: not silver: loop may need more than 3 iterations
 bool mark_all(std::vector<std::uint8_t>& flags) {
     for (std::size_t k = 0; k < flags.size(); ++k) {
+        // expect-note: 'fill::mark_at' gets 'flags', the container of the loop's condition, by reference, and its contract does not keep the size; add 'PORK_UNCHANGED(flags.size());'
         if (!mark_at(k, flags)) return false;
     }
     return true;

@@ -691,7 +691,8 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
       // round writes elements, the condition stays the same. A std::array
       // keeps its size by its type, with no contract.
       const bool data = v != nullptr && v == ind.data;
-      const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr || ind.contract->keepsSize.contains(i));
+      const bool sizeKept = data && (stdArraySpec(pt.getNonReferenceType()) != nullptr ||
+                                     ind.contract->keepsSize.contains(i) || assumeKeptSize_);
       if (v == nullptr || !v->hasLocalStorage() || v == k || (data && (k == nullptr || !sizeKept)) ||
           v == ind.state || v == ind.element || !written.insert(v).second)
         return false;
@@ -1210,6 +1211,41 @@ void Translator::wholeSpanNote(const ForStmt& f) {
                    "', a std::span whose elements '" + displayName(*step) +
                    "' may write, is passed whole; pass the container of the loop's condition by value, or a part "
                    "of it ('" + name + ".subspan(k).first<M>()') [HLP-WHOLE-SPAN-1]"};
+    if (std::ranges::find(out_.notes, n) == out_.notes.end()) out_.notes.push_back(n);
+    return;
+  }
+}
+
+// SLV-125: a round whose step gets the container of the loop's condition by
+// reference, with a contract that does not keep its size: the loop is
+// unrolled, as the step might change the bound. When that alone keeps the
+// loop from the form (it is taken with every size assumed kept), a note
+// names the line to add.
+void Translator::keptSizeNote(const ForStmt& f) {
+  if (induction(f)) return;
+  assumeKeptSize_ = true;
+  std::optional<Induction> ind = induction(f);
+  assumeKeptSize_ = false;
+  if (!ind || ind->generic || ind->call == nullptr || ind->step == nullptr || ind->data == nullptr ||
+      ind->contract == nullptr)
+    return;
+  for (unsigned i = 0; i < ind->call->getNumArgs() && i < ind->step->getNumParams(); ++i) {
+    const ParmVarDecl* param = ind->step->getParamDecl(i);
+    QualType pt = param->getType();
+    if (!pt->isLValueReferenceType() || pt->getPointeeType().isConstQualified() ||
+        stdArraySpec(pt.getNonReferenceType()) != nullptr || ind->contract->keepsSize.contains(i))
+      continue;
+    const auto* d = dyn_cast<DeclRefExpr>(ind->call->getArg(i)->IgnoreParenImpCasts());
+    if (d == nullptr || d->getDecl() != ind->data) continue;
+    PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(ind->call->getArg(i)->getBeginLoc()));
+    if (p.isInvalid()) return;
+    std::string step = displayName(*ind->step);
+    LineNote n{p.getLine(), p.getColumn(),
+               "the loop is unrolled, not proved by induction (SLV-125): '" + step + "' gets '" +
+                   d->getDecl()->getNameAsString() +
+                   "', the container of the loop's condition, by reference, and its contract does not keep the "
+                   "size; add 'PORK_UNCHANGED(" + param->getNameAsString() + ".size());' to '" + step +
+                   "' [HLP-KEPT-SIZE-1]"};
     if (std::ranges::find(out_.notes, n) == out_.notes.end()) out_.notes.push_back(n);
     return;
   }

@@ -722,6 +722,7 @@ Text Translator::stmt(const Stmt* s) {
         return orUnrolled(proof, *f, true);
       }
       wholeSpanNote(*f);
+      keptSizeNote(*f);
     }
     TRY(init, stmt(f->getInit()));
     std::string c, inc;
