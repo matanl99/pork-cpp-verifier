@@ -63,3 +63,9 @@ if shutil.which("cbmc"):
         for name in ("local_contract", "nested_reassociate", "local_stdc"):
             expect(result, name, "stone: not silver (model limit)")
         expect(result, "integer_control", "silver")
+
+for jobs in (1, 4):
+    result = analyze("analysis_type.cpp", "model.cpp", jobs=jobs)
+    expect(result, "value_size", "not-stone: PORK_ANALYSIS changes project code at")
+    assert "analysis_type.hpp:3 (STN-128)" in result, result
+    expect(result, "twice", "stone")
