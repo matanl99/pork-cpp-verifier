@@ -268,6 +268,8 @@ class InputReads : public DynamicRecursiveASTVisitor {
   std::set<const FieldDecl*> fields_;
 };
 
+struct TranslationSignature;
+
 class Translator {
  public:
   Translator(const FunctionDecl& fd, const TranslateOptions& options, const std::set<unsigned>& nonNullParams)
@@ -290,7 +292,7 @@ class Translator {
   bool oracleLeaves(QualType t, const std::string& path, const std::string& a, const std::string& b, bool output,
                     std::vector<OracleLeaf>& out);
   static std::string renamedForB(const std::string& text);
-  void buildOracle(const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret);
+  void buildOracle(const TranslationSignature& signature, const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret);
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");
@@ -1347,7 +1349,7 @@ class Translator {
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;
-  bool nonNullPlace(const ParmVarDecl& p, unsigned i) const;
+  TranslationSignature describeSignature() const;
   // STN-187: main's copy of argc and argv, the C function's parameter.
   const VarDecl* argvCopy_ = nullptr;
 

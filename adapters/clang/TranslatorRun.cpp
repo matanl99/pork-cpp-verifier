@@ -3,6 +3,7 @@
 #include "ProofCondition.hpp"
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
+#include "TranslationSignature.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 #include "FloatingMode.hpp"
@@ -141,6 +142,33 @@ std::string Translator::orderHarness(const std::string& harness, const std::vect
          quoted(what + "incomparability is transitive") + ");\n}\n";
 }
 
+TranslationSignature Translator::describeSignature() const {
+  TranslationSignature sig;
+  sig.result = fd_.getReturnType();
+  sig.singleIntegerResultInput = !isa<CXXMethodDecl>(fd_) && fd_.getNumParams() == 1 &&
+                                 !fd_.isVariadic() && sig.result->isIntegerType();
+  sig.bufferCandidate = !diamondBufferElement(fd_).isNull();
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md)) {
+    sig.receiver = md;
+    sig.receiverType = selfTypeOf(*md);
+    sig.receiverWritable = !md->isConst();
+  }
+  sig.parameters.reserve(fd_.getNumParams());
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+    const auto* p = fd_.getParamDecl(i);
+    const auto t = p->getType();
+    const bool nonNull = nonNullParams_.contains(i);
+    // DIA-7: an observing pointer required non-null is a place only for
+    // non-volatile integers. A buffer comparison takes precedence below.
+    const bool place = nonNull && t->isPointerType() && !t->isFunctionPointerType() &&
+                       !t->getPointeeType().isVolatileQualified() && t->getPointeeType()->isIntegerType();
+    const bool writable = (place || t->isReferenceType()) && !t->getPointeeType().isConstant(ctx_);
+    const auto* length = sig.bufferCandidate && i == 0 && fd_.getNumParams() == 2 ? fd_.getParamDecl(1) : nullptr;
+    sig.parameters.push_back({p, i, t, nonNull, place, writable, length});
+  }
+  return sig;
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   out_.name = cFunctionName(fd_);
   if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent())) {
@@ -214,14 +242,13 @@ std::expected<CFunction, std::string> Translator::run() {
     shown.insert(i);
   };
   auto& pair = out_.comparison;
-  const bool buffer = !diamondBufferElement(fd_).isNull();
-  const bool singleInput = !isa<CXXMethodDecl>(fd_) && fd_.getNumParams() == 1 &&
-                           !fd_.isVariadic() && fd_.getReturnType()->isIntegerType();
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
-    TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
-    self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
+  const auto signature = describeSignature();
+  const bool singleInput = signature.singleIntegerResultInput;
+  if (const auto* md = signature.receiver) {
+    TRY(t, cType(signature.receiverType));  // SLV-164: the D of a CRTP base
+    self_ = signature.receiverWritable ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
     add(t + (selfIsPointer() ? " *self" : " self"));
-    harness += input(selfTypeOf(*md), t, "self") + (ctor ? "" : assumeValid(selfTypeOf(*md), "self"));
+    harness += input(signature.receiverType, t, "self") + (ctor ? "" : assumeValid(signature.receiverType, "self"));
     harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
   }
   std::vector<std::size_t> paramHarness;  // where each parameter's part of the harness starts
@@ -250,11 +277,13 @@ std::expected<CFunction, std::string> Translator::run() {
     harnessArgs.push_back("pork_argv");
     out_.assumptions.insert("input argv");
   }
-  for (unsigned i = 0; i < fd_.getNumParams() && argvCopy_ == nullptr; ++i) {
+  for (const auto& param : signature.parameters) {
+    if (argvCopy_) break;
     paramHarness.push_back(harness.size());
-    const ParmVarDecl* p = fd_.getParamDecl(i);
+    const unsigned i = param.index;
+    const auto* p = param.decl;
     std::string name = varName(*p, i);
-    QualType t = p->getType();
+    QualType t = param.source;
     if (!t->isReferenceType() && destroys(t) && !calleeDestroys(t))
       return fail("parameter '" + name + "' of type " + t.getAsString() +
                   " by value, whose destruction runs a user-provided destructor (not translated yet)");
@@ -304,7 +333,7 @@ std::expected<CFunction, std::string> Translator::run() {
       observing_.insert(p);
       std::string h = "pork_a" + std::to_string(i);
       const bool cString = cStringParameter(*p);
-      if (buffer && !cString) pair.buffer = Comparison::Buffer::pointer;
+      if (param.length && !cString) pair.buffer = Comparison::Buffer::pointer;
       if (cString) {
         // SLV-45: a C string of at most N characters in an object of its
         // own (the '\0' at index N at the latest), or null.
@@ -320,7 +349,7 @@ std::expected<CFunction, std::string> Translator::run() {
         harness += input(pointee, ot, h + "__obj") + assumeValid(pointee, h + "__obj") + "  " +
                    pt + h + " = &" + h + "__obj;\n";
       }
-      if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
+      if (!param.nonNull) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
       harnessArgs.push_back(h);
       continue;
     }
@@ -415,7 +444,7 @@ std::expected<CFunction, std::string> Translator::run() {
         }
       }
       bool preBounded = false;
-      if (buffer) {
+      if (signature.bufferCandidate) {
         // DIA-1: the reference can observe only the pointee (STN-112).
         // Keep all other elements arbitrary, including the last one.
         pair.buffer = Comparison::Buffer::span;
@@ -1138,7 +1167,7 @@ std::expected<CFunction, std::string> Translator::run() {
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
-  buildOracle(harness, harnessArgs, ret);
+  buildOracle(signature, harness, harnessArgs, ret);
   pair.signature = fd_.getType().getCanonicalType().getAsString();
   pair.result = ret;
   pair.arguments = args;
@@ -1165,28 +1194,23 @@ std::expected<CFunction, std::string> Translator::run() {
     return true;
   };
   if ((!out_.oracle && pair.buffer == Comparison::Buffer::none) || fd_.isVariadic() ||
-      !(fd_.getReturnType()->isVoidType() || plain(fd_.getReturnType())))
+      !(signature.result->isVoidType() || plain(signature.result)))
     pair.unsupported = "unsupported replacement signature";
   unsigned places = 0;
-  if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md)) {
-    if (md->isVirtual() || !plain(selfTypeOf(*md), /*receiver=*/true) || isa<CXXConstructorDecl, CXXDestructorDecl>(md))
+  if (auto* md = signature.receiver) {
+    if (md->isVirtual() || !plain(signature.receiverType, /*receiver=*/true) || isa<CXXConstructorDecl, CXXDestructorDecl>(md))
       pair.unsupported = "unsupported receiver";
     ++places;
   }
-  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-    const ParmVarDecl* p = fd_.getParamDecl(i);
-    // DIA-7: a pointer the function requires non-null is a place, as T& is
-    // (C has no references): *p is compared before and after the call.
-    if (pair.buffer == Comparison::Buffer::none && nonNullPlace(*p, i)) {
-      pair.nonNullPlaces += (pair.nonNullPlaces.empty() ? "" : ",") + std::to_string(i);
-      ++places;
-      continue;
+  for (const auto& param : signature.parameters) {
+    if (pair.buffer == Comparison::Buffer::none) {
+      auto t = param.source;
+      if (param.pointeePlace)
+        pair.nonNullPlaces += (pair.nonNullPlaces.empty() ? "" : ",") + std::to_string(param.index);
+      else if (!plain(param.observed(), false, t->isReferenceType() ? 0 : 3) || t->isRValueReferenceType())
+        pair.unsupported = "unsupported replacement parameter";
     }
-    if (pair.buffer == Comparison::Buffer::none &&
-        (!plain(p->getType().getNonReferenceType(), false, p->getType()->isReferenceType() ? 0 : 3) ||
-         p->getType()->isRValueReferenceType()))
-      pair.unsupported = "unsupported replacement parameter";
-    if (p->getType()->isReferenceType()) ++places;
+    if (param.countsForAlias(pair.buffer != Comparison::Buffer::none)) ++places;
   }
   if (FloatingUse{}.function(fd_)) {
     // Limit representation proofs to literal and transport operations.
@@ -1232,7 +1256,7 @@ std::expected<CFunction, std::string> Translator::run() {
       pair.unsupported = "expected one read-only integer buffer: const std::array<T, N>& or std::span<const T, N> by value";
   }
   if (pair.unsupported.empty()) {
-    pair.alternative = !fd_.getReturnType()->isVoidType();
+    pair.alternative = !signature.result->isVoidType();
     pair.predicate = "_Bool " + out_.name + "__domain(" + params + ") {\n";
     if (pair.buffer == Comparison::Buffer::span) {
       // Prove representability before evaluating the span's preconditions.
@@ -1267,21 +1291,16 @@ std::expected<CFunction, std::string> Translator::run() {
       };
       fields(t, "");
     };
-    if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md))
-      trace(selfTypeOf(*md), " this", "self", "pork_bself", true, !md->isConst());
-    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-      QualType t = fd_.getParamDecl(i)->getType();
-      auto k = std::to_string(i);
-      if (pair.buffer != Comparison::Buffer::none) continue;
-      if (nonNullPlace(*fd_.getParamDecl(i), i)) {  // DIA-7: the value *p, before and after
-        QualType pointee = t->getPointeeType();
-        trace(pointee, " " + k, "pork_a" + k + "__obj", "pork_b" + k + "__obj", true, !pointee.isConstant(ctx_));
-        continue;
+    if (signature.receiver)
+      trace(signature.receiverType, " this", "self", "pork_bself", true, signature.receiverWritable);
+    if (pair.buffer == Comparison::Buffer::none) {
+      for (const auto& param : signature.parameters) {
+        const auto k = std::to_string(param.index);
+        const auto suffix = param.pointeePlace ? "__obj" : "";
+        trace(param.observed(), " " + k, "pork_a" + k + suffix, "pork_b" + k + suffix, true, param.writable);
       }
-      trace(t.getNonReferenceType(), " " + k, "pork_a" + k, "pork_b" + k, true,
-            t->isReferenceType() && !t->getPointeeType().isConstant(ctx_));
     }
-    if (!fd_.getReturnType()->isVoidType()) trace(fd_.getReturnType(), "", "pork_ra", "pork_rb", false, true);
+    if (!signature.result->isVoidType()) trace(signature.result, "", "pork_ra", "pork_rb", false, true);
     if (pair.buffer != Comparison::Buffer::none) {
       pair.observations = " && (pork_ra == pork_rb)";
     } else {
@@ -1552,46 +1571,34 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
   return true;
 }
 
-// DIA-7: a pointer parameter to an integer the function requires non-null
-// (SLV-50: the harness gives it an object of its own, pork_aN__obj).
-bool Translator::nonNullPlace(const ParmVarDecl& p, unsigned i) const {
-  QualType t = p.getType();
-  if (!t->isPointerType() || t->isFunctionPointerType() || !observing_.contains(&p) || !nonNullParams_.contains(i))
-    return false;
-  QualType pointee = t->getPointeeType();
-  return !pointee.isVolatileQualified() && pointee->isIntegerType();
-}
-
 std::string Translator::renamedForB(const std::string& text) {
   static const std::regex selfName(R"(\bself\b)");
   static const std::regex inputName(R"(\bpork_a(\d))");
   return std::regex_replace(std::regex_replace(text, selfName, "pork_bself"), inputName, "pork_b$1");
 }
 
-void Translator::buildOracle(const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret) {
+void Translator::buildOracle(const TranslationSignature& signature, const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret) {
   if (harness.find("pork_r") != std::string::npos) {  // kontextobjekt (egna lokaler i harnessen)
     out_.oracleWhy = "context reference";
     return;
   }
   FlowOracleHarness h;
-  std::size_t arg = 0;
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
+  if (const auto* md = signature.receiver) {
     if (isa<CXXConstructorDecl>(md)) {
       out_.oracleWhy = "constructor";
       return;
     }
-    if (!oracleLeaves(selfTypeOf(*md), "this", "self", "pork_bself", !md->isConst(),
+    if (!oracleLeaves(signature.receiverType, "this", "self", "pork_bself", signature.receiverWritable,
                       h.leaves)) {
       out_.oracleWhy = "type of *this";
       return;
     }
-    ++arg;
   }
-  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-    const ParmVarDecl* p = fd_.getParamDecl(i);
+  for (const auto& param : signature.parameters) {
+    const auto* p = param.decl;
+    const auto i = param.index;
     std::string path = p->getName().empty() ? "#param" + std::to_string(i) : p->getNameAsString();
-    QualType t = p->getType();
-    bool output = t->isReferenceType() && !t->getPointeeType().isConstant(ctx_);
+    QualType t = param.source;
     std::string a = "pork_a" + std::to_string(i), b = "pork_b" + std::to_string(i);
     const auto* oracleSpan = silverSpanSpec(t.getNonReferenceType());
     if (oracleSpan != nullptr && writableSpan(*oracleSpan)) {  // an output the oracle does not compare yet
@@ -1610,24 +1617,21 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
       h.leaves.push_back({path, same, same, false});
       continue;
     }
-    if (nonNullPlace(*p, i)) {  // DIA-7: the object the harness made for it
-      t = t->getPointeeType();
-      output = !t.isConstant(ctx_);
+    if (param.pointeePlace) {
       a += "__obj";
       b += "__obj";
     }
-    if (!oracleLeaves(t.getNonReferenceType(), path, a, b, output, h.leaves)) {
+    if (!oracleLeaves(param.observed(), path, a, b, param.writable, h.leaves)) {
       out_.oracleWhy = "type of '" + path + "'";
       return;
     }
   }
-  (void)arg;
-  if (!fd_.getReturnType()->isVoidType()) {
+  if (!signature.result->isVoidType()) {
     std::vector<OracleLeaf> r;
     // A returned reference is a pointer in C: the two calls return places in
     // two different objects, so the oracle compares what they hold.
-    bool place = fd_.getReturnType()->isReferenceType();
-    if (!oracleLeaves(fd_.getReturnType().getNonReferenceType(), "return", place ? "(*pork_ra)" : "pork_ra",
+    bool place = signature.result->isReferenceType();
+    if (!oracleLeaves(signature.result.getNonReferenceType(), "return", place ? "(*pork_ra)" : "pork_ra",
                       place ? "(*pork_rb)" : "pork_rb", true, r)) {
       out_.oracleWhy = "return type";
       return;
