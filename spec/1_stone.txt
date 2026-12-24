@@ -1680,6 +1680,19 @@ directory_iterator and recursive_directory_iterator, whose default is an
 end, keep it. Other pointers
 (a parameter of another pointer type, `&x`, `data()`) keep the rule. Operations of [[gsl::Pointer]] std types
 are not recorded as callees; their effects are summaries (STN-62).
+A field of the program's own class may be an iterator of a contiguous std
+container whose element is a value type (libstdc++'s __normal_iterator:
+std::vector, std::string, std::span), a loan value as a std::span field is
+(`struct Range { std::vector<int>::const_iterator b, e; };`). A bare
+iterator as a return type or inside a std template stays rejected.
+The loans that a parameter (or *this) holds are one place in the model
+('what 'r' holds'). When its type may borrow from more than one object
+(two loan fields, an iterator pair, a container of loan values), two
+positions there are not known to be in the same object: comparing or
+subtracting them, or giving them to a function as one range, is rejected
+(`r.b != r.e` for a `const Range& r`; `t.a.begin() == t.b.end()` for two
+std::span fields, which may be views of two vectors). Iterators taken
+from a known container, as in a local Range, are followed per field.
 Reinterpreting bits: `std::bit_cast<To>(from)` (trusted, `std::bit_cast`)
 and a memcpy or memmove between whole objects of different types (STN-17)
 are allowed when the source type is an integer, character, bool,

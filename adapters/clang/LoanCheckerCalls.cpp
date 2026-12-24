@@ -90,8 +90,33 @@ std::optional<std::pair<std::string, std::string>> LoanChecker::differentObjects
                                                                      const std::vector<PlaceRef>& b) {
   for (const PlaceRef& x : a)
     for (const PlaceRef& y : b)
-      if (!mustBeSameObject(x.place, y.place)) return std::pair{text(x.place), text(y.place)};
+      if (!mustBeSameObject(x.place, y.place) || manyObjects(x.place.root))
+        return std::pair{text(x.place), text(y.place)};
   return std::nullopt;
+}
+
+// STN-39: the loans that a parameter (or *this) holds, as one place
+// ('what 't' holds', or what a by-value class parameter points to), when
+// its type may borrow from more than one object: two fields, an iterator
+// pair, a container of views. Two positions there need not be in one
+// object (`t.a.begin() == t.b.end()` for two std::span fields).
+bool LoanChecker::manyObjects(const Root& r) {
+  if (r.kind != Root::referent || r.decl == nullptr) return false;
+  QualType holder;
+  if (const auto* p = dyn_cast<ParmVarDecl>(r.decl)) {
+    QualType t = p->getType();
+    if (r.held)
+      holder = t->isReferenceType() || t->isPointerType() ? t->getPointeeType() : t;
+    else if (!t->isReferenceType() && !t->isPointerType())
+      holder = t;  // a class parameter by value: its loans are one place
+    else
+      return false;  // the object a reference or a pointer refers to
+  } else if (const auto* md = dyn_cast<CXXMethodDecl>(r.decl); md != nullptr && r.held) {
+    holder = md->getASTContext().getCanonicalTagType(md->getParent());
+  } else {
+    return false;
+  }
+  return types_.loanObjects(holder) > 1;
 }
 
 // En fri funktion (eller statisk) i en systemheader, eller en niebloid i

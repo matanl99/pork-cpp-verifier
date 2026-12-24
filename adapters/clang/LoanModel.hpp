@@ -535,6 +535,35 @@ class Types {
     return result;
   }
 
+  // How many objects a value of type t may borrow from: 0, 1 or 2 (two or
+  // more). A pointer, a reference, a std view or iterator borrows from one;
+  // a class adds up its bases and fields; a container or an array of loan
+  // values, and a type that reaches itself, may borrow from many. The loans
+  // a parameter holds are one place in the model ('what p holds'), and two
+  // positions there are in one object only when the type borrows from one.
+  unsigned loanObjects(QualType t) {
+    std::set<const CXXRecordDecl*, SrcLess> active;
+    return loanObjects(t, active);
+  }
+  unsigned loanObjects(QualType t, std::set<const CXXRecordDecl*, SrcLess>& active) {
+    t = t.getCanonicalType().getUnqualifiedType();
+    if (!loanBearing(t)) return 0;
+    if (t->isReferenceType() || t->isPointerType() || t->isBlockPointerType()) return 1;
+    if (t->getAsArrayTypeUnsafe() != nullptr) return 2;
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return 2;
+    rd = rd->getDefinition();
+    if (isGslPointer(rd)) return 1;
+    if (isGslOwner(rd) || storesAlternatives(rd)) return 2;
+    if (!active.insert(rd).second) return 2;
+    unsigned n = 0;
+    for (const CXXBaseSpecifier& b : rd->bases()) n += loanObjects(b.getType(), active);
+    for (const FieldDecl* f : rd->fields())
+      n += owning(f) ? loanObjects(f->getType()->getPointeeType(), active) : loanObjects(f->getType(), active);
+    active.erase(rd);
+    return std::min(n, 2u);
+  }
+
   // STN-106: ett ägande pekarfält (RAII), som en std::unique_ptr.
   bool owning(const FieldDecl* f) { return owning_.owning(f); }
   OwningFields& owningFields() { return owning_; }

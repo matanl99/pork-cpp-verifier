@@ -341,6 +341,7 @@ class LoanChecker {
   static std::optional<std::vector<const FieldDecl*>> known(const Place& p, bool elements);
   static bool sameBinding(const Place& a, const Place& b);
   static bool mustBeSameObject(const Place& a, const Place& b);
+  bool manyObjects(const Root& r);
   static bool mustPointInto(const Place& loan, const Place& object);
   static bool rangeForBounds(const Expr* a, const Expr* b);
   static bool endPointer(const BinaryOperator* b);

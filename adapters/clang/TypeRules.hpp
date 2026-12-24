@@ -472,6 +472,30 @@ class TypeRules {
 
   bool isOwnedArray(QualType t) { return t->isConstantArrayType() && !whyNotOwnedArray(t); }
 
+  // STN-39: a field of the program's own class whose type is libstdc++'s
+  // iterator of a contiguous container
+  // (`__gnu_cxx::__normal_iterator<const int*, std::vector<int>>`) is a loan
+  // value like a std::span field: it borrows the elements, which the loan
+  // model follows, not its pointer field. nullopt: not such an iterator;
+  // "": one whose element is a value type and whose container Stone
+  // accepts; otherwise why not.
+  std::optional<std::string> iteratorField(QualType t, const CXXRecordDecl& owner) {
+    if (inSystemHeader(owner)) return std::nullopt;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "__gnu_cxx::__normal_iterator" ||
+        !inSystemHeader(*spec))
+      return std::nullopt;
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type ||
+        args[1].getKind() != TemplateArgument::Type || !args[0].getAsType()->isPointerType())
+      return std::nullopt;
+    QualType element = args[0].getAsType()->getPointeeType();
+    if (auto w = whyNotValue(element.getUnqualifiedType()))
+      return " (it points to " + typeName(element) + ", which is not a value type" + *w + ")";
+    if (auto w = whyNotValue(args[1].getAsType())) return " (it iterates over " + typeName(args[1].getAsType()) + *w + ")";
+    return std::string();
+  }
+
   // Fältets typ som förklaring: en array prövas som ägd array.
   std::optional<std::string> whyNotFieldType(QualType t) {
     return t->isConstantArrayType() ? whyNotOwnedArray(t) : whyNotValue(t);
@@ -814,6 +838,10 @@ class TypeRules {
             return field + " has type " + typeName(f->getType()) + *w;
         }
         return valueReason;  // klassen är ingen värdetyp av ett annat skäl
+      }
+      if (auto it = iteratorField(f->getType(), *rd)) {
+        if (!it->empty()) return field + " has type " + typeName(f->getType()) + *it;
+        continue;
       }
       if (auto w = whyNotFieldType(f->getType())) return field + " has type " + typeName(f->getType()) + *w;
     }
@@ -1277,6 +1305,10 @@ class TypeRules {
       // pekare som lånemodellen följer (STN-158).
       if (o.type()->isLValueReferenceType()) {
         if (auto w = whyNotReferenceField(o.type(), *rd)) return field + " has type " + typeName(o.type()) + *w;
+        continue;
+      }
+      if (auto it = iteratorField(o.type(), *rd)) {
+        if (!it->empty()) return field + " has type " + typeName(o.type()) + *it;
         continue;
       }
       if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
