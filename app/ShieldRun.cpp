@@ -6,7 +6,9 @@
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
+#include <llvm/Support/raw_ostream.h>
 #include <iostream>
+#include <optional>
 
 namespace pork::shield {
 void Run::match(const ClangFactsSource& source) {
@@ -107,6 +109,20 @@ int summarize(const Run& run, const Object& data, bool json) {
       for (const auto& a : assumptions) std::cout << "    assumes " << a << '\n';
     }
   }
+  if (const auto* runtime = data.getObject("runtime"))
+    for (const auto& f : report.coverage.runtime) {
+      bool limiting = report.limiting.contains(f);
+      auto meaning = runtime->getObject("functions")->getString(f.usr)->str();
+      auto why = runtime->getString("not_stone")->str();
+      functions.push_back(Object{{"name", f.usr}, {"usr", f.usr}, {"object", f.object}, {"build", f.build},
+                                 {"level", "silver"}, {"limiting", limiting}, {"runtime", true},
+                                 {"proved", meaning}, {"not_stone", why}});
+      if (!json) {
+        std::cout << "  " << f.object << " " << f.usr << ": silver" << (limiting ? " (limiting)" : "")
+                  << "\n    pork runtime, proved for every length: " << meaning << "\n    not Stone: " << why
+                  << '\n';
+      }
+    }
   out["gaps"] = std::move(gaps);
   out["functions"] = std::move(functions);
   if (json) llvm::outs() << Value(std::move(out)) << '\n';
@@ -157,6 +173,29 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   run.inventory.artifact = data.getObject("files")->getString("product")->str();
   run.inventory.complete = true;
   std::set<std::string> sources;
+  // pork's runtime (app/shield_runtime.c): proved by the builder, which the
+  // replay above repeated; not analysed as product code.
+  // Its functions are what the product's calls of them run, so the analysis
+  // trusts exactly these names (a C product has no other trust here).
+  llvm::SmallString<128> trust;
+  std::optional<llvm::FileRemover> removeTrust;
+  if (const auto* runtime = data.getObject("runtime")) {
+    std::string names;
+    for (const auto& [name, meaning] : *runtime->getObject("functions")) {
+      run.inventory.items.push_back(
+          {{runtime->getString("object")->str(), runtime->getString("build")->str(), name.str()}, Role::runtime});
+      names += name.str() + "\n";
+    }
+    int fd = -1;
+    if (llvm::sys::fs::createTemporaryFile("pork-shield-runtime", "trust", fd, trust))
+      return unavailable(json, "cannot prepare the runtime trust", 2);
+    removeTrust.emplace(trust);
+    llvm::raw_fd_ostream file(fd, /*shouldClose=*/true);
+    file << names;
+    file.close();
+    if (file.has_error()) return unavailable(json, "cannot write the runtime trust", 2);
+    args.push_back("--trust=" + trust.str().str());
+  }
   for (const auto& [obj, value] : *data.getObject("units")) {
     const auto& unit = *value.getAsObject();
     auto source = unit.getString("source")->str();

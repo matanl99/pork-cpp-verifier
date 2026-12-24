@@ -14,8 +14,8 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(directory, *args, data=None):
-    p = subprocess.run(args, cwd=directory, input=data, capture_output=True, timeout=90)
+def run(directory, *args, data=None, timeout=90):
+    p = subprocess.run(args, cwd=directory, input=data, capture_output=True, timeout=timeout)
     require(p.returncode == 0, f"{args[0]} failed: {p.stderr.decode(errors='replace')}")
     return p.stdout
 
@@ -59,9 +59,55 @@ _start:
 """
 
 
+# pork's runtime: the C library functions a product may need without a C
+# library, each with the meaning its proof establishes (C11 7.24).
+RUNTIME = {
+    "memcpy": "the n bytes at d are those at s (7.24.2.1), nothing else written, returns d",
+    "memmove": "the n bytes at d are those at s before the call, also when they overlap (7.24.2.2), "
+               "nothing else written, returns d",
+    "memset": "the n bytes at d are (unsigned char)c (7.24.6.1), nothing else written, returns d",
+    "__assert_fail": "does not return: stops the program with a trap (<assert.h>)",
+}
+RUNTIME_NOT_STONE = "defines a reserved C library name and takes void* (STN-248), so it is proved, not analysed"
+APP = Path(__file__).resolve().parent
+
+
+def runtime_unit(work, flags):
+    """Build app/shield_runtime.c freestanding and prove it for every length."""
+    source = APP / "shield_runtime.c"
+    proof = APP / "shield_runtime_proof.c"
+    rflags = [f for f in flags if not f.startswith("-std=")] + ["-std=c11", "-ffreestanding"]
+    command = ["clang", *rflags, "-c", str(source), "-o", "runtime.o"]
+    run(work, *command)
+    require(symbols(work, "runtime.o") == sorted(RUNTIME), "unexpected pork runtime functions")
+    prover = run(work, "cbmc", "--version").decode().split()[0]
+    for name in ("memcpy", "memmove", "memset"):
+        run(work, "goto-cc", "-I" + str(APP), "-DPORK_PROOF=pork_proof_" + name, str(proof), "-o", name + ".goto")
+        run(work, "goto-instrument", "--dfcc", "main", "--enforce-contract", name, "--apply-loop-contracts",
+            name + ".goto", name + ".proof.goto", timeout=600)
+        out = run(work, "cbmc", name + ".proof.goto", "--pointer-check", "--bounds-check", "--unsigned-overflow-check",
+                  "--signed-overflow-check", "--pointer-overflow-check", timeout=600).decode()
+        require("VERIFICATION SUCCESSFUL" in out, f"pork runtime proof of {name} failed")
+    hashes = [digest(run(work, "clang", *rflags, "-E", str(source)))]
+    return command, prover, hashes, digest(source.read_bytes()), digest(proof.read_bytes())
+
+
+def check_runtime_calls(work):
+    """The linked runtime calls nothing: no loop became a call of itself."""
+    text = run(work, "llvm-objdump", "-d", "--no-show-raw-insn",
+               "--disassemble-symbols=" + ",".join(sorted(RUNTIME)), "product").decode()
+    require(all(f"<{name}>:" in text for name in RUNTIME), "pork runtime functions missing from the product")
+    mnemonics = [m.group(1) for m in re.finditer(r"^\s*[0-9a-f]+:\s+(\S+)", text, re.M)]
+    require(mnemonics and not any(m.startswith("call") for m in mnemonics), "pork runtime makes a call")
+    require("ud2" in mnemonics, "pork runtime __assert_fail does not trap")
+
+
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
-    require(set(plan) <= {"sources", "defines", "specification", "archives", "language"}, "unsupported build option")
+    require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime"},
+            "unsupported build option")
+    with_runtime = plan.get("runtime", False)
+    require(isinstance(with_runtime, bool), "runtime is true or false")
     # One language per product: C (c11 or c23, not the GNU dialects) or C++23.
     language = plan.get("language", "c++23")
     require(language in ("c++23", "c11", "c23"), "unsupported language")
@@ -118,11 +164,26 @@ def produce(plan_path, work, pork):
     run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-c", "-",
         "-o", "start.o", data=START)
     record("start.o")
-    link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", "start.o", *objects, *archives]
-    trace = run(work, *link).decode().splitlines()
-    require(trace[:1 + len(objects)] == ["start.o", *objects], "unexpected linker contribution")
+    runtime = None
+    fixed = ["start.o"]
+    if with_runtime:
+        command, prover, hashes, source, proof = runtime_unit(work, flags)
+        record("runtime.o")
+        build = digest(encode([compiler, command, prover, hashes, files["runtime.o"], source, proof]))
+        runtime = dict(object="runtime.o", build=build, command=command, prover=prover, functions=RUNTIME,
+                       not_stone=RUNTIME_NOT_STONE)
+        fixed.append("runtime.o")
+    link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", *fixed, *objects, *archives]
+    try:
+        trace = run(work, *link).decode().splitlines()
+    except ValueError as error:
+        missing = [n for n in RUNTIME if f"undefined symbol: {n}" in str(error)]
+        if missing and not runtime:
+            raise ValueError(f'{error}\n{", ".join(missing)}: add "runtime": true to the plan for pork\'s proved runtime')
+        raise
+    require(trace[:len(fixed) + len(objects)] == [*fixed, *objects], "unexpected linker contribution")
     possible = {f"{a}({m})": m for a, members in archives.items() for m in members}
-    selected = trace[1 + len(objects):]
+    selected = trace[len(fixed) + len(objects):]
     require(all(line in possible for line in selected) and len(set(selected)) == len(selected),
             "unknown archive contribution")
     objects.extend(possible[line] for line in selected)
@@ -132,14 +193,20 @@ def produce(plan_path, work, pork):
     # Weak unresolved references can survive a successful static link.
     unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
     require(not unresolved, f"unresolved product symbols: {unresolved}")
-    expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]]
+    expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
     actual = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
                                              "product").decode().splitlines() if line.split()[1] in ("T", "t", "W")]
     require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
+    if runtime:
+        check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
-    return dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
-                files=files, archives=archives, unused=unused, specification=specs, external=["start.o (_start, Linux exit)"])
+    result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
+                  files=files, archives=archives, unused=unused, specification=specs,
+                  external=["start.o (_start, Linux exit)"])
+    if runtime:
+        result["runtime"] = runtime
+    return result
 
 
 def verify(directory, pork):

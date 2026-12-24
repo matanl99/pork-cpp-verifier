@@ -18,7 +18,10 @@ struct Function {
   auto operator<=>(const Function&) const = default;
 };
 
-enum class Role { unknown, product, specification, external };
+// runtime: pork's own C library functions (app/shield_runtime.c), proved by
+// the builder for every length against the C standard's meaning, not
+// analysed as product code.
+enum class Role { unknown, product, specification, external, runtime };
 struct Item {
   Function function;
   Role role = Role::unknown;
@@ -41,6 +44,7 @@ struct Coverage {
   std::set<Function> product;
   std::set<Function> specification;
   std::set<Function> external;
+  std::set<Function> runtime;
   std::set<Gap> gaps;
   bool complete() const { return !artifact.empty() && !product.empty() && gaps.empty(); }
 };

@@ -57,6 +57,18 @@ A C product sets `"language":"c11"` or `"language":"c23"`: its sources are
 default is `"c++23"`, `.cpp` files built with `clang++`. One product has one
 language.
 
+A product that needs `memcpy`, `memmove`, `memset` (clang also calls them
+for struct copies and zeroing) or `assert` without a C library sets
+`"runtime":true`. Pork then links its own runtime (`app/shield_runtime.c`),
+built freestanding, and the builder proves each body with cbmc against the
+C standard's meaning for every length: the bytes after the call, nothing
+else written, the value returned; `__assert_fail` traps and does not
+return. The builder also checks the linked product: the runtime functions
+make no calls (no loop became a call of itself). The runtime is not
+analysed as product code (it defines reserved names and takes `void*`,
+STN-248): it is listed with its proofs and counts as Silver, so it limits a
+Gold product. The analysis trusts exactly these names.
+
 Run `python3 -I app/shield_build.py out --build plan.json` from the source
 tree with a fresh output directory. The executable is `out/product`.
 Run `python3 -I app/shield_build.py out` to reproduce the build in scratch

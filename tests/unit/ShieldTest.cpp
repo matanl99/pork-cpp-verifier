@@ -130,5 +130,27 @@ TEST(Shield, MixedLevelsIdentifyEveryLimitingFunction) {
     EXPECT_TRUE(blocked.limiting.empty());
   }
 }
+
+TEST(Shield, RuntimeIsSilverAndNeedsNoAnalysis) {
+  auto inv = app;
+  const Function copy{"runtime.o", "build-r", "memcpy"};
+  inv.items.push_back({copy, Role::runtime});
+  const auto coverage = checkCoverage(inv, {mainFn});
+  EXPECT_TRUE(coverage.complete());
+  EXPECT_TRUE(coverage.runtime.contains(copy));
+  EXPECT_FALSE(coverage.product.contains(copy));
+  // Below Silver the product limits; at Silver both; above it the runtime.
+  EXPECT_EQ(assess(inv, {{mainFn, Verdict::stone(), {}}}).level, Level::stone);
+  EXPECT_EQ(assess(inv, {{mainFn, Verdict::stone(), {}}}).limiting, std::set<Function>{mainFn});
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  EXPECT_EQ(assess(inv, {{mainFn, v, {}}}).limiting.size(), 2u);
+  v.gold.status = GoldResult::Status::proved;
+  auto gold = assess(inv, {{mainFn, v, {}}});
+  EXPECT_EQ(gold.level, Level::silver);
+  EXPECT_EQ(gold.limiting, std::set<Function>{copy});
+  // A runtime does not stand in for an unverified product function.
+  EXPECT_FALSE(assess(inv, {{mainFn, Verdict::notStone("loan"), {}}}).level);
+}
 }  // namespace
 }  // namespace pork::shield

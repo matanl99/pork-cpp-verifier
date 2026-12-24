@@ -27,6 +27,7 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
         break;
       case Role::specification: out.specification.insert(f); break;
       case Role::external: out.external.insert(f); break;
+      case Role::runtime: out.runtime.insert(f); break;
       default: out.gaps.insert({f, "unknown delivery role"}); break;
     }
   }
@@ -64,6 +65,15 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
       out.limiting.clear();
     }
     if (level == out.level) out.limiting.insert(key);
+  }
+  // The runtime's proofs are Silver: never Gold, and limiting when the
+  // product's own functions reach Gold.
+  for (const auto& f : out.coverage.runtime) {
+    if (!out.level || Level::silver < *out.level) {
+      out.level = Level::silver;
+      out.limiting.clear();
+    }
+    if (out.level == Level::silver) out.limiting.insert(f);
   }
   if (!out.unverified.empty()) {
     out.level.reset();
