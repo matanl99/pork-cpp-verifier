@@ -146,13 +146,8 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
       return hazard("indirect call under lock");
     // A local closure need not have its own entry in the ordinary call
     // graph. Check its body in the lock state at the call site as well.
-    if (m && m->getParent()->isLambda() && m->getOverloadedOperator() == OO_Call) {
-      if (!m->hasBody() || !activeLambdas_.insert(m).second)
-        return hazard("unknown lambda under lock");
-      const bool ok = TraverseStmt(m->getBody());
-      activeLambdas_.erase(m);
-      return ok;
-    }
+    if (m && m->getParent()->isLambda() && m->getOverloadedOperator() == OO_Call)
+      return invokeLambda(*m);
     record(*f);
     return true;
   }
@@ -184,20 +179,34 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
     if (result_.failure.empty()) result_.failure = reason;
     return false;
   }
+  bool invokeLambda(const CXXMethodDecl& op) {
+    if (!op.hasBody() || !activeLambdas_.insert(&op).second)
+      return hazard("unknown lambda under lock");
+    const bool ok = TraverseStmt(op.getBody());
+    activeLambdas_.erase(&op);
+    return ok;
+  }
   void record(const FunctionDecl& f) {
     // STN-67/68: library wrappers may destroy user-defined elements.
     // Use separate scans so an earlier unlocked call cannot hide a locked one.
     auto& calls = held() ? result_.heldCalls : result_.otherCalls;
     auto& scan = held() ? lockedCode_ : unlockedCode_;
-    for (const auto* user : scan.from(f)) calls.insert(usrOf(*user));
+    for (const auto* user : scan.from(f)) {
+      const auto* op = dyn_cast<CXXMethodDecl>(user);
+      if (op && op->getParent()->isLambda() && op->getOverloadedOperator() == OO_Call) {
+        if (!invokeLambda(*op)) return;
+      } else {
+        calls.insert(usrOf(*user));
+      }
+    }
     if (scan.hasIndirectCall()) hazard("indirect call under lock");
   }
   const CXXMethodDecl& method_;
   const FieldDecl& mutex_;
   TypeRules& types_;
   LockRegion& result_;
-  UserCodeScan lockedCode_{method_.getASTContext().getSourceManager()};
-  UserCodeScan unlockedCode_{method_.getASTContext().getSourceManager()};
+  UserCodeScan lockedCode_{method_.getASTContext().getSourceManager(), UserCodeScan::Lambdas::ReportCalls};
+  UserCodeScan unlockedCode_{method_.getASTContext().getSourceManager(), UserCodeScan::Lambdas::ReportCalls};
   std::set<const CXXMethodDecl*> activeLambdas_;
   const CompoundStmt* scope_ = nullptr;
   std::map<const Stmt*, std::pair<const VarDecl*, const CompoundStmt*>> guards_;

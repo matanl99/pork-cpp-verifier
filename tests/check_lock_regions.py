@@ -91,3 +91,11 @@ for names, reason in [
     for name in names.split():
         row = rows['Bindings::' + name]
         assert row.startswith('no ') and reason in row, (name, row)
+
+rows = compare('tests/lock_regions/invocation.cpp')
+for name in 'invoke wrapped algorithm both'.split():
+    row = rows['Invocation::' + name]
+    assert row.startswith('no ') and 'thread operation under lock' in row, (name, row)
+for name in 'harmless outside'.split():
+    row = rows['Invocation::' + name]
+    assert row.startswith('yes '), (name, row)

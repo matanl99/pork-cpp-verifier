@@ -103,7 +103,9 @@ inline constexpr const char* kArrayFormsHint =
 // funktioner som användaren skrivit; de är anrop som Stone kräver.
 class UserCodeScan {
  public:
-  explicit UserCodeScan(const SourceManager& sm) : sm_(sm) {}
+  enum class Lambdas { Skip, ReportCalls };
+  explicit UserCodeScan(const SourceManager& sm, Lambdas lambdas = Lambdas::Skip)
+      : lambdas_(lambdas), sm_(sm) {}
 
   // Like seen_, this covers all library bodies visited by this scan.
   bool hasIndirectCall() const { return indirect_; }
@@ -133,7 +135,14 @@ class UserCodeScan {
     const auto* md = dyn_cast<CXXMethodDecl>(&f);
     // Lambdans operator() granskas där den skrivs (STN-40); closure-typens
     // destruktor och kopiering följs (fångsterna).
-    if (md != nullptr && md->getParent()->isLambda() && !isa<CXXDestructorDecl, CXXConstructorDecl>(md)) return;
+    if (md != nullptr && md->getParent()->isLambda() && !isa<CXXDestructorDecl, CXXConstructorDecl>(md)) {
+      // Lock regions need the lock state at invocation, including calls
+      // made inside library templates, rather than at closure creation.
+      if (lambdas_ == Lambdas::ReportCalls && md->getOverloadedOperator() == OO_Call &&
+          !sm_.isInSystemHeader(f.getLocation()))
+        out_.push_back(md);
+      return;
+    }
     bool system = sm_.isInSystemHeader(f.getLocation());
     if (!system && (md == nullptr || md->isUserProvided())) {
       out_.push_back(&f);
@@ -198,6 +207,7 @@ class UserCodeScan {
     for (const Stmt* c : s->children()) walk(c);
   }
 
+  Lambdas lambdas_;
   bool indirect_ = false;
   const SourceManager& sm_;
   std::set<const FunctionDecl*> seen_;
