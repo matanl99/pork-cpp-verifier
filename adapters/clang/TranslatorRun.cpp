@@ -140,8 +140,16 @@ std::string Translator::orderHarness(const std::string& harness, const std::vect
 
 std::expected<CFunction, std::string> Translator::run() {
   out_.name = cFunctionName(fd_);
-  if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent()))
-    return fail("method-based ownership proof (STN-106) has no Silver translation");
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent())) {
+    // The existing translation only covers the original field forms.
+    // This check limits Silver and cannot grant Stone.
+    for (const auto* f : m->getParent()->fields()) {
+      if (!f->getType()->isPointerType()) continue;
+      OwningUses isolated;
+      if (ownedFieldProblem(*f, isolated))
+        return fail("method-based ownership proof (STN-106) has no Silver translation");
+    }
+  }
   // SLV-2: where plain char is unsigned (-funsigned-char, Arm) the C keeps
   // `char` and starts with a line that tells each prover and compiler so;
   // otherwise a char of 255 would be -1 in the proof.

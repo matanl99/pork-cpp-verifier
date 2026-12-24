@@ -69,3 +69,13 @@ expect(run("0", source=legacy), changed, "not-stone")
 expanded = run("1", source=legacy)
 expect(expanded, changed, "stone")
 expect(expanded, "DoubleDelete::~DoubleDelete", "not-stone")
+
+# In primary mode the old shape check cannot rescue a failed proof.
+moves = run("primary", source="field_move.cpp")
+expect(moves, "Pair::operator= full secondFull", "stone")
+expect(moves, "firstSource", "not-stone: loans", "b.a")
+expect(moves, "secondSource", "not-stone: loans", "b.b")
+expect(moves, "firstEmpty", "not-stone: loans", "a.a")
+expect(moves, "samePair Cross::operator=", "not-stone")
+expect(run("primary", source=legacy), changed, "stone")
+expect(run("primary", source=data.parents[1] / "corpus/160_owner_move.cpp"), "self_direct", "not-stone")

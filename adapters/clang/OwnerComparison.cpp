@@ -232,12 +232,22 @@ class Method {
       return exit(p, t, true);
     }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
-      if (isa<CXXDestructorDecl>(method) && sibling(d->getArgument())) return true;
+      if (sibling(d->getArgument()) && (isa<CXXDestructorDecl>(method) ||
+          (primaryOwnerFlow() && method.isMoveAssignmentOperator()))) return true;
       auto* target = slot(p, d->getArgument());
       if (!target || d->isArrayForm() || !globalAllocation(d->getOperatorDelete()))
         return fail(d, "unsupported deletion");
       permit(d);
       return target->erase() || fail(d, "delete of " + state(*target));
+    }
+    // A disjoint sibling transfer is checked in the sibling's own pass.
+    // No calls or reads crossing between fields can be skipped here.
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign &&
+        primaryOwnerFlow() && method.isMoveAssignmentOperator() && sibling(b->getLHS()) &&
+        b->getLHS()->getType()->isPointerType() && literalExchange(b->getRHS())) {
+      const auto* lhs = cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts());
+      const auto* other = cast<FieldDecl>(lhs->getMemberDecl());
+      if (exchangeFrom(b->getRHS(), *other, peer, field.getASTContext())) return true;
     }
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign)
       if (auto* target = slot(p, b->getLHS())) {
@@ -330,10 +340,11 @@ std::optional<std::string> summarize(const FieldDecl& f, const CXXMethodDecl& m,
   if (!peer)
     for (const auto* param : m.parameters())
       if (!param->getType()->isArithmeticType()) return "non-scalar owner method parameter";
-  // A transition describes one owner. Do not lose a second effect when
-  // indexing by method, or bypass a requirement on a sibling pointer.
+  // Only disjoint move operations can be composed. The walk checks
+  // every sibling operation, including the same-object path.
   for (const auto* sibling : m.getParent()->fields())
-    if (sibling != &f && sibling->getType()->isPointerType() && mentionsField(m.getBody(), *sibling))
+    if (sibling != &f && sibling->getType()->isPointerType() && mentionsField(m.getBody(), *sibling) &&
+        !(primaryOwnerFlow() && m.isMoveAssignmentOperator()))
       return "method also accesses a sibling pointer";
   const auto pointee = f.getType()->getPointeeType();
   if (pointee.isDestructedType() != QualType::DK_none)
@@ -403,10 +414,18 @@ std::optional<std::string> analyze(const CXXRecordDecl& rd, const FieldDecl& f, 
 }
 }  // namespace
 
+bool primaryOwnerFlow() {
+  static const bool enabled = [] {
+    const char* mode = std::getenv("PORK_TEST_OWNER_FLOW");
+    return mode && std::string_view(mode) == "primary";
+  }();
+  return enabled;
+}
+
 bool testOwnerFlow() {
   static const bool enabled = [] {
     const char* mode = std::getenv("PORK_TEST_OWNER_FLOW");
-    return mode && std::string_view(mode) == "1";
+    return primaryOwnerFlow() || (mode && std::string_view(mode) == "1");
   }();
   return enabled;
 }

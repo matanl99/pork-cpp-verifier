@@ -904,16 +904,20 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // unique_ptr: som för konstruktorn förs tillståndet över fält för fält,
     // och sammanfattningen (räknad under kravet att källan är full) gäller inte.
     const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
-    const auto* transition = types_.owningFields().transition(amd);
-    std::vector<Place> receiver, peer;
-    std::optional<OwnerTransition::Slots> after;
+    const auto* transitions = types_.owningFields().transitions(amd);
+    struct FieldUpdate {
+      std::vector<Place> receiver, peer;
+      std::optional<OwnerTransition::Slots> after;
+    };
+    std::vector<FieldUpdate> updates;
     bool releasedFull = false;
-    if (transition) {
+    if (transitions) for (const auto& transition : *transitions) {
+      auto& [receiver, peer, after] = updates.emplace_back();
       // Snapshot both inputs before callEffects invalidates any loans.
-      const Path field{transition->field};
+      const Path field{transition.field};
       receiver = targetsFor(c, ops, 0, field, s);
-      if (transition->hasPeer) peer = targetsFor(c, ops, 1, field, s);
-      if (receiver.empty() || (transition->hasPeer && peer.empty()))
+      if (transition.hasPeer) peer = targetsFor(c, ops, 1, field, s);
+      if (receiver.empty() || (transition.hasPeer && peer.empty()))
         return fail(c, "cannot resolve owner operands");
       const bool same = receiver.size() == 1 && receiver == peer && strong(receiver.front());
       auto full = [&](const std::vector<Place>& places) {
@@ -924,20 +928,20 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
         });
       };
       const bool selfFull = full(receiver), peerFull = full(peer);
-      releasedFull = transition->releases && selfFull;
+      releasedFull = transition.releases && selfFull;
       for (bool x : {false, true}) {
         if (!x && selfFull) continue;
         for (bool y : {false, true}) {
-          if (!same && transition->hasPeer && !y && peerFull) continue;
-          const auto& row = same ? transition->same[x] : transition->distinct[x][y];
+          if (!same && transition.hasPeer && !y && peerFull) continue;
+          const auto& row = same ? transition.same[x] : transition.distinct[x][y];
           if (after) after->join(row.normal);
           else after = row.normal;
-          if (!transition->hasPeer || same) break;
+          if (!transition.hasPeer || same) break;
         }
       }
       if (same) peer.clear();
     }
-    bool transfer = !transition && assign != nullptr && amd != nullptr &&
+    bool transfer = !transitions && assign != nullptr && amd != nullptr &&
                     (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
                     (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
                     containsUnique(assign->getArg(0)->getType());
@@ -955,7 +959,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // release(): pekaren är null precis när källan var tom; tillståndet sparas
     // före anropet (som tömmer källan) för den nya ägaren (STN-90).
     if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
-      if (transition && transition->releases) {
+      if (transitions && transitions->size() == 1 && transitions->front().releases) {
         // The returned pointer carries the field's pre-call occupancy.
         if (releasedFull) setFull(*key, s);
         else setEmpty(*key, s);
@@ -993,13 +997,13 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
     }
     if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-    if (!transfer && !transition) {
+    if (!transfer && !transitions) {
       if (own) ownRequirements(c, fd, ops, *own, s);
       else unknownRequirements(c, fd, lrule, ops, s);
     }
     callEffects(c, fd, ops, s);
-    if (own && !transfer && !transition) ownExit(c, fd, ops, *own, s);
-    if (after) {
+    if (own && !transfer && !transitions) ownExit(c, fd, ops, *own, s);
+    for (const auto& [receiver, peer, after] : updates) {
       auto update = [&](const std::vector<Place>& places, OwnerSlot result) {
         for (const Place& place : places) {
           if (result.canDereference()) {

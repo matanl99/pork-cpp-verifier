@@ -65,6 +65,7 @@ struct OwnerProof {
   std::map<const clang::CXXMethodDecl*, OwnerTransition> effects;
 };
 bool testOwnerFlow();
+bool primaryOwnerFlow();
 std::optional<OwnerProof> proveOwnerMethods(const clang::FieldDecl&, std::optional<std::string>&);
 
 namespace owning_detail {
@@ -563,16 +564,21 @@ class OwningFields {
     if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
     if (arrayLength(f, &uses_)) return memo_[&f] = std::nullopt;
     if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
-    auto issue = ownedFieldProblem(f, uses_);
-    if (issue && testOwnerFlow()) {
-      if (auto proof = proveOwnerMethods(f, issue)) {
-        uses_.sanctioned.merge(proof->uses.sanctioned);
-        effects_.merge(proof->effects);
-        inferred_.insert(&f);
-        issue.reset();
-      }
+    const bool primary = primaryOwnerFlow();
+    std::optional<std::string> issue;
+    if (!primary) {
+      issue = ownedFieldProblem(f, uses_);
+      if (!issue || !testOwnerFlow()) return memo_[&f] = issue;
     }
-    return memo_[&f] = issue;
+    if (auto proof = proveOwnerMethods(f, issue)) {
+      uses_.sanctioned.merge(proof->uses.sanctioned);
+      for (auto& [method, effect] : proof->effects)
+        effects_[method].push_back(std::move(effect));
+      inferred_.insert(&f);
+      return memo_[&f] = std::nullopt;
+    }
+    // A failed primary proof never falls back to legacy acceptance.
+    return memo_[&f] = issue.value_or("owner transition could not be proved");
   }
   bool inferred(const clang::CXXRecordDecl* rd) {
     if (!testOwnerFlow() || !rd || !rd->hasDefinition()) return false;
@@ -583,19 +589,26 @@ class OwningFields {
       if (owning(f) && inferred_.contains(f)) found = true;
     return found;
   }
-  const OwnerTransition* transition(const clang::FunctionDecl* fd) {
+  const std::vector<OwnerTransition>* transitions(const clang::FunctionDecl* fd) {
     const auto* m = clang::dyn_cast_or_null<clang::CXXMethodDecl>(fd);
     if (!m || !inferred(m->getParent())) return nullptr;
     const auto it = effects_.find(m->getCanonicalDecl());
     return it == effects_.end() ? nullptr : &it->second;
   }
   bool releases(const clang::FunctionDecl* fd) {
-    const auto* t = transition(fd);
-    return t && t->releases;
+    const auto* t = transitions(fd);
+    return t && t->size() == 1 && t->front().releases;
   }
   bool permitsSelf(const clang::FunctionDecl* fd) {
-    const auto* t = transition(fd);
-    return t && t->hasPeer;
+    const auto* t = transitions(fd);
+    if (!t || t->size() != 1 || !t->front().hasPeer) return false;
+    const auto* m = clang::cast<clang::CXXMethodDecl>(fd);
+    if (!m->isMoveAssignmentOperator()) return true;
+    // Keep the STN-108 direct self-move exception confined to one
+    // arithmetic owner. Proving occupancy does not prove a record identity.
+    const auto* rd = m->getParent();
+    return std::distance(rd->field_begin(), rd->field_end()) == 1 &&
+           t->front().field->getType()->getPointeeType()->isArithmeticType();
   }
   bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }
   // STN-108: en klass (utan baser) vars alla fält är ägande fält. Tillståndet
@@ -635,7 +648,7 @@ class OwningFields {
   std::map<const clang::FieldDecl*, std::optional<std::string>> memo_;
   OwningUses uses_;
   std::set<const clang::FieldDecl*> inferred_;
-  std::map<const clang::CXXMethodDecl*, OwnerTransition> effects_;
+  std::map<const clang::CXXMethodDecl*, std::vector<OwnerTransition>> effects_;
 };
 
 }  // namespace pork
