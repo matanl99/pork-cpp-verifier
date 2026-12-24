@@ -80,7 +80,7 @@ exec "$REAL_CBMC" "$@"
 """)
     shim.chmod(0o755)
     env = dict(os.environ, PATH=str(d)+os.pathsep+os.environ["PATH"], REAL_CBMC=cbmc, PROOF_LOG=str(d/"calls"))
-    cmd = [pork, "--diamond", "--silver-eva=false", "--silver-hunt=0", "--silver-jobs=2",
+    cmd = [pork, "--diamond", "--silver-auto=false", "--silver-eva=false", "--silver-hunt=0", "--silver-jobs=2",
            "--silver-timeout=2", "--silver-cache="+str(d/"cache"), "--verdicts-out="+str(report),
            "--receipt-out="+str(receipt), "--receipt-library="+str(lib), src, "--", "-std=c++23", "-I"+str(root/"include")]
 

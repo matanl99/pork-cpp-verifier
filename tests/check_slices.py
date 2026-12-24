@@ -38,7 +38,7 @@ def run(name, code, enabled=True):
         f = Path(tmp)/'case.cpp'
         f.write_text(code)
         keep = Path(tmp)/'keep'
-        args = ['--silver-slice-induction'] if enabled else []
+        args = ['--silver-slice-induction=' + str(enabled).lower()]
         r = subprocess.run([pork, '--silver', '--silver-timeout=5', '--vector-bound=6',
             '--no-silver-cache','--silver-eva=false','--silver-hunt=0','--silver-jobs=1',
             '--silver-solver=minisat-raw','--keep-c',keep,*args,f,'--','-std=c++23','-I'+str(include)],

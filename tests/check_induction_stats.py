@@ -46,7 +46,7 @@ exec "$REAL_CBMC" "$@"
     env = dict(os.environ, PATH=str(d)+os.pathsep+os.environ["PATH"], REAL_CBMC=cbmc)
 
     def run(*flags):
-        cmd = [pork, "--silver", "--silver-eva=false", "--silver-hunt=0", "--silver-timeout=1",
+        cmd = [pork, "--silver", "--silver-auto=false", "--silver-eva=false", "--silver-hunt=0", "--silver-timeout=1",
                "--silver-jobs=2", "--silver-cache="+str(d/"cache"), "--verdicts-out="+str(report),
                *flags, src, "--", "-std=c++23"]
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=70, check=True)

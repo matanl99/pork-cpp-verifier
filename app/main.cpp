@@ -47,6 +47,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <memory>
@@ -96,7 +97,7 @@ llvm::cl::opt<unsigned> vectorGrowth(
     llvm::cl::desc("Elements a std::vector may grow beyond the largest input size (default 8)"),
     llvm::cl::init(8), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverBudget(
-    "silver-budget", llvm::cl::desc("Total active seconds per Silver function across attempts (0 disables the budget)"),
+    "silver-budget", llvm::cl::desc("Active seconds per Silver function (auto: 3 times --silver-timeout, at least 30, 0 disables)"),
     llvm::cl::init(0), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> proverTimeout(
     "silver-timeout", llvm::cl::desc("Seconds per prover attempt (default: from --silver-effort, quick 10)"),
@@ -124,7 +125,7 @@ llvm::cl::opt<bool> silverSmallWitness(
                                           "and reachability witnesses before the ordinary query"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> silverAuto(
-    "silver-auto", llvm::cl::desc("Experimental Silver preset for CBMC with induction, solver retries and bound search. "
+    "silver-auto", llvm::cl::desc("Use induction, solver retries and bound search (default for Silver with CBMC, disable with --silver-auto=false). "
                                  "Explicit options take precedence. Timeouts apply per attempt"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> silverFindBound(
@@ -144,15 +145,15 @@ llvm::cl::opt<std::string> silverProver(
     llvm::cl::value_desc("name"), llvm::cl::init("cbmc"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverSolver(
     "silver-solver",
-    llvm::cl::desc("Solver. cbmc: auto (prefer available Bitwuzla for PORK_EQUIVALENT with variable integer divisors "
-                   "or unsigned products of two nonconstant operands, retry timeout with minisat-raw), cadical (default if installed), "
-                   "minisat (built in, default otherwise), minisat-raw (no SAT preprocessing), another "
+    llvm::cl::desc("Solver. cbmc: auto (default without conflict limits, prefer available Bitwuzla for PORK_EQUIVALENT with variable integer divisors "
+                   "or unsigned products of two nonconstant operands, retry timeout with minisat-raw), cadical (first if installed), "
+                   "minisat (built in, first otherwise), minisat-raw (no SAT preprocessing), another "
                    "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. Default and auto prefer Bitwuzla when installed "
                    "for Diamond equality with integer division or remainder by a non-power-of-two constant. esbmc: bitwuzla (default), z3, ..."),
     llvm::cl::value_desc("name"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverLoopGenerator(
     "silver-loop-generator", llvm::cl::init("off"),
-    llvm::cl::desc("Experimental search and store induction: off, builtin, eldarica, golem or spacer"),
+    llvm::cl::desc("Search and store induction: off, builtin (default for CBMC), eldarica, golem or spacer"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
@@ -730,12 +731,13 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-budget requires Silver\n";
     return pork::analysisFailed;
   }
-  if (silverBudget) llvm::errs() << "pork: silver: function budget " << silverBudget << " s\n";
   if (silverSmallWitness && (!silverOpt || silverProver != "cbmc")) {
     llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
     return pork::analysisFailed;
   }
-  if (silverAuto) {
+  const bool useAuto = silverAuto.getNumOccurrences() ? silverAuto.getValue()
+                                                     : silverOpt && silverProver == "cbmc";
+  if (useAuto) {
     if (!silverOpt || silverProver != "cbmc") {
       llvm::errs() << fatal << "--silver-auto requires Silver with CBMC\n";
       return pork::analysisFailed;
@@ -745,7 +747,14 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     if (!silverSliceInduction.getNumOccurrences()) silverSliceInduction = true;
     if (!silverAccumulatorInduction.getNumOccurrences()) silverAccumulatorInduction = true;
     if (!silverFindBound.getNumOccurrences()) silverFindBound = true;
+    if (!silverBudget.getNumOccurrences() && proverTimeout) {
+      // Preserve an explicitly unlimited timeout. Saturate very large limits.
+      const unsigned timeout = proverTimeout;
+      silverBudget = timeout > std::numeric_limits<unsigned>::max() / 3
+                       ? std::numeric_limits<unsigned>::max() : std::max(30u, 3 * timeout);
+    }
   }
+  if (silverBudget) llvm::errs() << "pork: silver: function budget " << silverBudget << " s\n";
   if (silverSolver == "auto" && (!silverOpt || silverProver != "cbmc" || silverConflicts != 0)) {
     llvm::errs() << fatal << "--silver-solver=auto requires Silver with CBMC and no conflict limit\n";
     return pork::analysisFailed;

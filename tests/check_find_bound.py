@@ -56,6 +56,8 @@ exec "$REAL_CBMC" "$@"
     env = dict(os.environ, PATH=str(d)+os.pathsep+os.environ["PATH"], REAL_CBMC=cbmc, LOG=str(calls))
 
     def run(environment, *flags):
+        if "--silver-auto" not in flags:
+            flags = ("--silver-auto=false", *flags)
         cmd = [pork, "--silver", "--silver-eva=false", "--silver-hunt=0", "--silver-jobs=3",
                "--silver-timeout=2", "--silver-cache="+str(d/"cache"), "--verdicts-out="+str(report),
                *flags, src, "--", "-std=c++23", "-I"+str(root/"include")]

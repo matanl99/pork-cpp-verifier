@@ -40,6 +40,8 @@ def run(path, case, code, enabled=True):
             "--silver-eva=false", "--silver-hunt=0", "--keep-c", kept]
     if enabled:
         args.append("--silver-accumulator-induction")
+    else:
+        args.append("--silver-accumulator-induction=false")
     result = subprocess.run([*args, cpp, "--", "-std=c++23", "-I"+str(include)],
                             capture_output=True, text=True, timeout=60, check=True)
     programs = [p.read_text() for p in kept.glob("*.c")]

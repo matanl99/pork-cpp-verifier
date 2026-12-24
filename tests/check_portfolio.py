@@ -33,6 +33,16 @@ int overflow(int x) { return x + 1; }
     manual = preset('--silver', '--silver-solver=auto', '--silver-loop-generator=builtin',
                     '--silver-accumulator-induction', '--silver-slice-induction', '--silver-find-bound')
     combined = preset('--silver', '--silver-auto')
+    default = preset('--silver')
+    assert default.returncode == 0 and default.stdout == combined.stdout
+    assert 'induction:' in default.stderr and 'auto: minisat-raw' in default.stderr
+    assert 'function budget 30 s' in default.stderr
+    legacy = preset('--silver', '--silver-auto=false')
+    assert legacy.returncode == 0 and 'function budget' not in legacy.stderr
+    assert 'induction:' not in legacy.stderr and 'auto: minisat-raw' not in legacy.stderr
+    override = preset('--silver', '--silver-budget=45', '--silver-solver=minisat')
+    assert 'function budget 45 s' in override.stderr and 'auto: minisat-raw' not in override.stderr
+    assert 'function budget' not in preset('--silver', '--silver-budget=0').stderr
     assert manual.returncode == combined.returncode == 0
     assert manual.stdout == combined.stdout and 'not silver (error)' in combined.stdout
     assert 'induction:' in combined.stderr and 'auto: minisat-raw' in combined.stderr
