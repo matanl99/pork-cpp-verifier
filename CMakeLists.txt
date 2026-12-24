@@ -206,9 +206,10 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 
 # --- Kompositionsrot ---
-add_executable(pork app/main.cpp)
+add_executable(pork app/main.cpp app/ShieldRun.cpp)
 target_link_libraries(pork PRIVATE pork_clang pork_cbmc pork_esbmc pork_eva pork_fuzz pork_cache pork_text)
 target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}"
+  PORK_SHIELD_BUILDER="${CMAKE_CURRENT_SOURCE_DIR}/app/shield_build.py"
   PORK_VERSION="${PROJECT_VERSION}"
   PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 target_compile_options(pork PRIVATE -Wall -Wextra -Wpedantic)
@@ -266,6 +267,8 @@ add_test(NAME corpus_silver
 add_test(NAME corpus_rules
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus.py
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
+add_test(NAME shield_cli COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield.py $<TARGET_FILE:pork>)
+set_tests_properties(shield_cli PROPERTIES LABELS silver)
 add_test(NAME shield_archive COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_archive.py $<TARGET_FILE:pork>)
 add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_build.py)
 add_test(NAME language_promises

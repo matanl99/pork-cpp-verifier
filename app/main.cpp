@@ -23,6 +23,7 @@
 #include "ClangFactsSource.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
+#include "ShieldRun.hpp"
 #include "Receipt.hpp"
 #include "TrustFile.hpp"
 
@@ -381,7 +382,7 @@ pork::OracleMode oracleMode() {
 }
 
 namespace {
-int run(int argc, const char** argv);
+int run(int argc, const char** argv, pork::shield::Run* delivery);
 }
 
 // The report goes to standard output: if it cannot be written (a full disk,
@@ -394,7 +395,8 @@ int main(int argc, const char** argv) {
   // SIG_IGN: a caught signal is default again in the provers pork starts,
   // an ignored one would stay ignored there.
   std::signal(SIGPIPE, [](int) {});
-  int rc = run(argc, argv);
+  int rc = argc > 1 && std::string_view(argv[1]).starts_with("--shield=")
+               ? pork::shield::runShield(argc, argv, run) : run(argc, argv, nullptr);
   std::cout.flush();
   if (!std::cout) {
     llvm::errs() << "pork: error: cannot write the report to standard output\n";
@@ -404,7 +406,7 @@ int main(int argc, const char** argv) {
 }
 
 namespace {
-int run(int argc, const char** argv) {
+int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // 🐷 i --version och --help: samma villkor som nivåernas emojier (färg på
   // stdout och inte --verdict=word), läst ur argv före parsern, som skriver
   // dem innan de andra flaggorna har värden.
@@ -426,7 +428,8 @@ int run(int argc, const char** argv) {
                                                             : pork::VerdictStyle::both);
   }
   const std::string brand = pig.empty() ? "pork" : pig + " pork";
-  const std::string overview = brand + ": proves C++ functions safe at Stone, Bronze and Silver\n";
+  const std::string overview = brand + ": proves C++ functions safe at Stone, Bronze and Silver\n"
+      "       pork --shield=DIR [--shield-json] [--silver or --gold] checks a Shield delivery\n";
   llvm::cl::SetVersionPrinter([brand](llvm::raw_ostream& out) {
     out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n';
   });
@@ -713,7 +716,11 @@ int run(int argc, const char** argv) {
     llvm::sys::path::remove_dots(abs, /*remove_dot_dot=*/true);
     only.emplace_back(abs);
   }
-  pork::TextReport report(std::cout, std::cerr, colorFor(1), colorFor(2), style);
+  source.forDelivery = delivery != nullptr;
+  std::ostringstream quiet;
+  pork::shield::Report report(delivery ? quiet : std::cout, std::cerr, colorFor(1), colorFor(2), style);
+  report.delivery = delivery;
+  report.source = &source;
   report.setSummary(summaryOpt != "no");
   report.setUnits(summaryOpt == "units");
   report.setSilver(silverOpt);

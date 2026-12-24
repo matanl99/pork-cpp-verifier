@@ -1,0 +1,28 @@
+#pragma once
+#include "ClangFactsSource.hpp"
+#include "Shield.hpp"
+#include "TextReport.hpp"
+
+namespace pork::shield {
+struct Run {
+  struct Entry {
+    std::string source, object, build, symbol;
+  };
+  std::vector<Entry> entries;
+  std::map<std::string, std::string> names;
+  std::map<std::string, std::pair<Verdict, std::vector<std::string>>> results;
+  Inventory inventory;
+  bool matched = false;
+  void match(const ClangFactsSource& source);
+};
+
+class Report : public TextReport {
+ public:
+  using TextReport::TextReport;
+  Run* delivery = nullptr;
+  const ClangFactsSource* source = nullptr;
+  void function(const FunctionFacts& f, const Verdict& v) override;
+};
+
+int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run*));
+}  // namespace pork::shield

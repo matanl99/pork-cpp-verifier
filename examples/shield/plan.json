@@ -1,0 +1,4 @@
+{
+  "sources": ["main.cpp"],
+  "archives": [["answer.cpp"]]
+}

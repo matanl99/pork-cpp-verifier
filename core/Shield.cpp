@@ -34,7 +34,6 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
   return out;
 }
 
-namespace {
 std::optional<Level> levelOf(const Verdict& verdict) {
   if (!verdict.isStone()) return std::nullopt;
   if (verdict.bronze && !verdict.bronze->empty()) return Level::stone;
@@ -42,7 +41,6 @@ std::optional<Level> levelOf(const Verdict& verdict) {
     return verdict.gold.status == GoldResult::Status::proved ? Level::gold : Level::silver;
   return verdict.bronze ? Level::bronze : Level::stone;
 }
-}  // namespace
 
 Assessment assess(const Inventory& inventory, const std::vector<Evidence>& results) {
   Assessment out;

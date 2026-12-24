@@ -1066,7 +1066,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       h.AddFunctionDecl(fd);
       f.definitionHash = h.CalculateHash();
     }
-    if (notes_.forDelivery && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
+    if (notes_.forDelivery && (!fd->isMain() || fd->getNumParams() == 0) && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
         !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
       ASTNameGenerator names(ctx_);
       notes_.symbols[names.getName(fd)].insert(usr);

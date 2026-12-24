@@ -64,6 +64,7 @@ struct Assessment {
   std::set<Function> unverified;
 };
 
+std::optional<Level> levelOf(const Verdict& verdict);
 Assessment assess(const Inventory& inventory, const std::vector<Evidence>& results);
 
 }  // namespace pork::shield

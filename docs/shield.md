@@ -79,3 +79,49 @@ Unselected members are listed separately. Every selected member is
 analyzed again alongside the client, including internal functions.
 This preserves dependencies and proof details that an export receipt
 alone cannot supply. A receipt without reproducible sources is insufficient.
+
+## Checking a delivery
+
+Use the same checkout and toolchain to build, reproduce and analyze the
+delivery. The directory option goes first. For example, from the checkout
+with Pork in `build/pork` and a plan as above, run
+
+```sh
+python3 -I app/shield_build.py out --build plan.json --pork build/pork
+build/pork --shield=out
+build/pork --shield=out --gold --vector-bound=8 --shield-json
+```
+
+The default checks Stone and declared Bronze requirements. Use `--silver`
+or `--gold` for additional proofs. Other supported options are `--jobs=N`,
+`--silver-jobs=N`, `--no-silver-cache` and `--vector-bound=N`. Sources and
+compiler options come from the reproduced delivery. No filters apply.
+
+The JSON object on stdout identifies the artifact by its SHA-256. A null
+`level` means no Shield. Check `reason` on verification failure and `gaps`
+for coverage problems. With complete coverage, `functions` lists each
+function's level, object, build identity, preconditions, assumptions and
+size bound. A zero bound means no additional input size restriction.
+`limiting` identifies the lowest level or the functions preventing a
+level. External startup code, specification inputs and unselected archive
+members appear in separate lists. Diagnostics go to stderr.
+
+Exit 0 means a level was established, which can be lower than the requested
+proof effort. Exit 1 means no level, including a failed reproduction.
+Exit 2 indicates a usage or analysis error.
+
+The fixed startup has no C runtime. Builds that require runtime support,
+including compiler-generated stack checks, can fail to link. Use this
+experimental profile only for small compatible programs. A production
+build with other settings requires its own inventory and verification.
+
+## Small working example
+
+The [example plan](../examples/shield/plan.json) links a client with a
+static archive. With the Gold prover installed, both functions prove
+that their result must be zero. The first line reads `Pork Shield: gold`.
+
+```sh
+python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
+build/pork --shield=shield-demo --gold --silver-jobs=1
+```
