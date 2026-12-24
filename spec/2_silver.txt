@@ -1148,7 +1148,14 @@ after a test that f is not null)
 and trivially copyable aggregate payloads that carry no loans. These
 owners can replace their payload through a proved fresh temporary.
 A reader that copies the payload returns a value independent of later
-writes to the owner. An unrestricted pointer release has no translation.
+writes to the owner. A release of a single owned value,
+`T* release() { return std::exchange(f, nullptr); }`, proved by STN-106,
+returns the value it hands over and leaves f empty; its result is
+translated where it is taken over at once, `delete o.release();` (the
+value is destroyed) and `std::unique_ptr<T> u{o.release()};` (u owns it),
+and elsewhere not (`not silver: cannot translate to C: result of
+'C::release' other than deleted at once or taken over by a
+std::unique_ptr`).
 For a single owned value the move assignment is translated as written,
 like every other method: std::swap of the field of two objects
 exchanges their values, and a local initialized by

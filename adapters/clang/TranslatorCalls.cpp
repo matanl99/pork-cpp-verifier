@@ -582,6 +582,12 @@ std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDec
 }
 
 Text Translator::call(const CallExpr& c) {
+  // SLV-75: the value of a release() call is translated only where it is
+  // taken over at once (delete, std::unique_ptr).
+  if (const FunctionDecl* callee = c.getDirectCallee();
+      callee != nullptr && releasedField(*callee) != nullptr && !releaseConsumed_.contains(&c))
+    return fail("result of '" + displayName(*callee) +
+                "' other than deleted at once or taken over by a std::unique_ptr (not translated yet)");
   // The array protocol validates both exchanges and their source parameter.
   if (owning_detail::literalExchange(&c, true)) {
     const auto* member = dyn_cast<MemberExpr>(c.getArg(0)->IgnoreParenImpCasts());

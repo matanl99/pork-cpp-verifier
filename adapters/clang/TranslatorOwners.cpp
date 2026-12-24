@@ -180,6 +180,40 @@ bool Translator::vectorOwner(QualType t) {
   return true;
 }
 
+// SLV-75: a method `T* release() { return std::exchange(f, nullptr); }` of a
+// class whose single owned arithmetic value f is translated (SLV-75), proved
+// a release by STN-106: it returns the owned value and leaves f empty.
+// nullptr for any other function.
+const FieldDecl* Translator::releasedField(const FunctionDecl& fd) {
+  const auto* m = dyn_cast<CXXMethodDecl>(&fd);
+  if (m == nullptr || m->isStatic() || m->isConst() || !m->getReturnType()->isPointerType() || !m->hasBody())
+    return nullptr;
+  const FieldDecl* f = scalarOwnerField(m->getParent(), owning_);
+  if (f == nullptr || !owning_.releases(m) ||
+      !ctx_.hasSameType(m->getReturnType().getCanonicalType(), f->getType().getCanonicalType()))
+    return nullptr;
+  const auto* body = dyn_cast<CompoundStmt>(m->getBody());
+  if (body == nullptr || body->size() != 1) return nullptr;
+  const auto* r = dyn_cast<ReturnStmt>(body->body_front());
+  if (r == nullptr || r->getRetValue() == nullptr) return nullptr;
+  const auto* call = dyn_cast<CallExpr>(r->getRetValue()->IgnoreParenImpCasts());
+  if (call == nullptr || !owning_detail::literalExchange(call) || owningField(call->getArg(0)) != f ||
+      !isa<CXXThisExpr>(cast<MemberExpr>(call->getArg(0)->IgnoreParenImpCasts())->getBase()->IgnoreParenImpCasts()))
+    return nullptr;
+  return f;
+}
+
+// SLV-75: the value a release() call hands over, to be destroyed by a
+// delete-expression or taken over by a std::unique_ptr; nullopt-like
+// failure when the argument is no such call.
+Text Translator::releaseConsumed(const Expr* arg) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(arg->IgnoreParenImpCasts());
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || releasedField(*mc->getMethodDecl()) == nullptr)
+    return fail("no release()");
+  releaseConsumed_.insert(mc);
+  return expr(mc);
+}
+
 // The i-th argument of a call or construction initializes a parameter by
 // value that the callee, user code with a body, destroys (calleeDestroys).
 bool Translator::calleeDestroysArgument(const Expr* call, unsigned i) {
@@ -1054,6 +1088,17 @@ Text Translator::uniqueConstruct(const CXXConstructExpr& c) {
   if (args.size() == 1 && uniqueSpec(args[0]->getType()) == uniqueSpec(c.getType())) return uniqueFrom(args[0]);
   if (args.size() == 1 && polymorphicPointee(c.getType()) != nullptr && uniqueSpec(args[0]->getType()) != nullptr)
     return polymorphicOwnerFrom(args[0], ct);  // SLV-190
+  // SLV-75: `std::unique_ptr<T> u{o.release()}`: u takes over o's value.
+  if (const auto* mc = args.size() == 1 ? dyn_cast<CXXMemberCallExpr>(args[0]->IgnoreParenImpCasts()) : nullptr;
+      mc != nullptr && mc->getMethodDecl() != nullptr && releasedField(*mc->getMethodDecl()) != nullptr &&
+      polymorphicPointee(c.getType()) == nullptr &&
+      ctx_.hasSameType(uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType().getCanonicalType(),
+                       releasedField(*mc->getMethodDecl())->getType()->getPointeeType().getCanonicalType())) {
+    TRY(owned, ownedStruct(*releasedField(*mc->getMethodDecl())));
+    TRY(x, releaseConsumed(args[0]));
+    std::string tmp = "pork_rel" + std::to_string(++loops_);
+    return "({ " + owned + " " + tmp + " = " + x + "; (" + ct + "){" + tmp + ".has, " + tmp + ".v}; })";
+  }
   return fail("constructor of " + recordName(*uniqueSpec(c.getType())) + " (not translated yet)");
 }
 

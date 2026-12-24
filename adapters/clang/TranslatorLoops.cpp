@@ -1627,6 +1627,9 @@ Text Translator::pointerCType(QualType t) {
 
 Text Translator::returnCType() {
   QualType rt = returnOf_->getReturnType();
+  // SLV-75: release() returns the owned value it hands over.
+  if (returnOf_ == &fd_)
+    if (const FieldDecl* f = releasedField(fd_)) return ownedStruct(*f);
   // SLV-41: `T*` (not const) is a loan the caller writes through (STN-11);
   // a copy of the value, as for `const T*`, would not be the same program.
   if (rt->isPointerType() && !rt->getPointeeType().isConstant(ctx_))
@@ -1663,6 +1666,8 @@ Text Translator::nullableStruct(QualType pointee) {
 
 Text Translator::returnValue(const Expr* e) {
   QualType rt = returnOf_->getReturnType();
+  if (returnOf_ == &fd_)
+    if (const FieldDecl* f = releasedField(fd_)) return ownedValue(*f, e);  // SLV-75
   if (isOutputStreamRef(rt)) return streamPointer(e);  // SLV-138
   if (returnOf_ == &fd_ && returnsPath(fd_)) {  // SLV-163
     TRY(x, expr(e));

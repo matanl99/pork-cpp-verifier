@@ -151,6 +151,7 @@ std::expected<CFunction, std::string> Translator::run() {
           (translatedRecordOwner(m->getParent(), owning_) == f ||
            scalarOwnerField(m->getParent(), owning_) == f))
         continue;
+      if (releasedField(*m) == f) continue;  // SLV-75: release()
       if (silverOwnerProblem(*f))
         return fail("method-based ownership proof (STN-106) has no Silver translation");
     }

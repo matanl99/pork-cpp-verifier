@@ -54,8 +54,9 @@ expect(fields, "bothEmpty", "not-stone")
 
 if shutil.which("cbmc"):
     silver = run("--silver", "--no-silver-cache", "--silver-eva=false", "--silver-jobs=1")
-    expect(silver, "Box::take", "stone: not silver", "method-based ownership proof")
-    expect(silver, "consumed", "stone: not silver", "delete-expression")
+    # A release taken over at once is translated; through a local it is not.
+    expect(silver, "Box::take consumed", "silver")
+    expect(silver, "named", "stone: not silver", "other than deleted at once")
     # Swaps, a move through a local and replacement are translated.
     expect(silver, "Temp::reset Box::flip swapGood moveGood resetGood sameFlip sameAssign sameMove", "silver")
     expect(silver, "Box::read Temp::read", "stone: not silver (error)", "is not null")

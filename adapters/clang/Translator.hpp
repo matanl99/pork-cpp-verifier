@@ -335,6 +335,8 @@ class Translator {
   bool calleeDestroys(QualType t);
   bool vectorOwner(QualType t);
   Text ownerMovedIn(const Expr* arg, QualType vt, const std::string& container);
+  const FieldDecl* releasedField(const FunctionDecl& fd);
+  Text releaseConsumed(const Expr* arg);
   std::optional<std::string> memberDestruction(QualType t, const std::string& self, int depth = 0);
   bool calleeDestroysArgument(const Expr* call, unsigned i);
   const Expr* elidedTemporary(const Expr* init, QualType target);
@@ -1389,6 +1391,7 @@ class Translator {
   // SLV-74: destruktoranrop för lokaler med egen destruktor, ett omfång per
   // block; break/continue förstör omfången innanför loopen/switchen.
   std::vector<std::vector<std::string>> scopes_;
+  std::set<const CallExpr*> releaseConsumed_;  // SLV-75: release() calls whose result is taken over
 
   // SLV-43, STN-175: the try blocks the statement being translated is in.
   struct TryFrame {

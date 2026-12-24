@@ -196,13 +196,16 @@ present flag and a value. The following forms are translated as written:
   `push_back(std::move(t))` and `emplace_back(std::move(t))`, element
   access, `size()` and `empty()`, and its destruction runs T's destructor
   for each element. With those two functions a reallocation changes
-  nothing the program sees, so it is not modelled.
+  nothing the program sees, so it is not modelled;
+- a release, `int* release() { return std::exchange(p, nullptr); }`, whose
+  result is taken over at once: `delete o.release();` or
+  `std::unique_ptr<int> u{o.release()};`.
 
 Not translated: a non-const reference result (`int& operator*()`), a
-release to a raw pointer, a temporary of the owner type that is not one
-of the forms above, any other member of a `std::vector<T>` over the
-owner (`pop_back`, `clear`, `insert`, `resize`, assignment), and other
-standard containers over it. A `delete p; p = new int(v);`
+released pointer kept in a local or passed on, a temporary of the owner
+type that is not one of the forms above, any other member of a
+`std::vector<T>` over the owner (`pop_back`, `clear`, `insert`, `resize`,
+assignment), and other standard containers over it. A `delete p; p = new int(v);`
 replacement is rejected already by Stone (see "Replacing a value").
 
 ## The guarantee

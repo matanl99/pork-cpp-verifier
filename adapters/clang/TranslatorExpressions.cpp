@@ -360,6 +360,16 @@ Text Translator::unmarkedExpr(const Expr* e) {
     return "(" + x + ")";
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {  // SLV-75: delete f (T utan egen destruktor)
+    // SLV-75: `delete o.release();` destroys the value o handed over.
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(d->getArgument()->IgnoreParenImpCasts());
+        !d->isArrayForm() && mc != nullptr && mc->getMethodDecl() != nullptr && releasedField(*mc->getMethodDecl())) {
+      const FieldDecl* rf = releasedField(*mc->getMethodDecl());
+      TRY(owned, ownedStruct(*rf));
+      TRY(x, releaseConsumed(d->getArgument()));
+      std::string tmp = "pork_rel" + std::to_string(++loops_);
+      TRY(destroy, ownedDestruction(rf->getType()->getPointeeType().getUnqualifiedType(), tmp));
+      return "({ " + owned + " " + tmp + " = " + x + "; " + (destroy.empty() ? "" : destroy + "; ") + "(void)0; })";
+    }
     const FieldDecl* f = owningField(d->getArgument());
     if (f == nullptr || d->isArrayForm() != (arrayLength(*f) != nullptr)) return fail("delete-expression");
     TRY(x, expr(d->getArgument()));
