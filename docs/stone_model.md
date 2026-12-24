@@ -7,6 +7,10 @@ the rules in [spec/1_stone.txt](../spec/1_stone.txt) and the model accept it.
 each function (`  loans: ok; local: ok`). The model is implemented in
 `adapters/clang/LoanCheck.cpp` and the files it includes.
 
+In C++, prefer `nullptr` for a null pointer. Stone also accepts `p == NULL`
+when the header expands `NULL` to GNU `__null`. That extension has integer
+type, so it can select a different overload from `nullptr`.
+
 ## Why a model
 
 Most of what Stone must check about references, pointers, iterators, spans

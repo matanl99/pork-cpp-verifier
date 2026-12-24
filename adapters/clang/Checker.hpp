@@ -646,11 +646,16 @@ class Checker {
     if (!isa<ExplicitCastExpr>(c) && !types_.context().getLangOpts().CPlusPlus && removesConst(*c))
       return std::string("implicit conversion removes const (C allows it with a warning; keep the const)");
     switch (c->getCastKind()) {
+      case CK_NullToPointer:
+        // GNU NULL has integer type. Accept only the literal under a
+        // null pointer conversion, never skip an expression computing zero.
+        if (isa<GNUNullExpr>(c->getSubExpr()->IgnoreParens())) return std::nullopt;
+        return pass(c->getSubExpr());
       case CK_LValueToRValue: case CK_NoOp:
       case CK_IntegralCast: case CK_IntegralToBoolean: case CK_IntegralToFloating:
       case CK_FloatingToIntegral: case CK_FloatingToBoolean: case CK_FloatingCast:
       case CK_BooleanToSignedIntegral:
-      case CK_PointerToBoolean: case CK_NullToPointer:  // if (p), p == nullptr
+      case CK_PointerToBoolean:  // if (p)
       case CK_ToVoid:  // inuti ett uttryck: operanden granskas som vanligt
       // Implicit konvertering via konstruktor/konverteringsfunktion: själva
       // anropet ligger under och granskas som ett anrop.
