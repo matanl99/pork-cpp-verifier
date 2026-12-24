@@ -16,6 +16,7 @@ struct TranslationSignature {
     bool pointeePlace;
     bool writable;
     const clang::ParmVarDecl* length;
+    clang::QualType variableArrayElement;
 
     bool countsForAlias(bool buffer) const {
       return source->isReferenceType() || (pointeePlace && !buffer);

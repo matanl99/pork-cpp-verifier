@@ -269,6 +269,7 @@ class InputReads : public DynamicRecursiveASTVisitor {
 };
 
 struct TranslationSignature;
+struct TranslationHarness;
 
 class Translator {
  public:
@@ -277,8 +278,6 @@ class Translator {
         nonNullParams_(nonNullParams) {}
 
   // In TranslatorRun.cpp: the harness, run, the flow oracle, C types, arrays, associative containers.
-  std::string orderHarness(const std::string& harness, const std::vector<std::size_t>& starts,
-                           const std::vector<std::string>& harnessArgs);
   std::expected<CFunction, std::string> run();
 
  private:
@@ -291,8 +290,8 @@ class Translator {
   std::optional<std::string> sameValue(QualType t, const std::string& a, const std::string& b, bool compare);
   bool oracleLeaves(QualType t, const std::string& path, const std::string& a, const std::string& b, bool output,
                     std::vector<OracleLeaf>& out);
-  static std::string renamedForB(const std::string& text);
-  void buildOracle(const TranslationSignature& signature, const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret);
+  std::string orderHarness(const TranslationHarness& frame);
+  void buildOracle(const TranslationSignature& signature, const TranslationHarness& frame, const std::string& ret);
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");

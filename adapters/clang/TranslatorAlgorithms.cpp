@@ -1,5 +1,6 @@
 // The translation to C: list edits, iterators, std algorithms, scans, valid inputs.
 #include "Translator.hpp"
+#include "TranslationHarness.hpp"
 
 using namespace clang;
 
@@ -2838,7 +2839,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
     // is active only in a separate existential query for a record vector.
     if (options_.smallWitness && options_.vectorBound > 1 && vectorSpec(spec) &&
         optionalValue(*spec)->isRecordType() && !path.contains('[') &&
-        (path.starts_with("self.") || path.starts_with("pork_a")))
+        TranslationHarness::witnessPath(path))
       out = "#ifdef PORK_SINGLE_INPUT\n  __CPROVER_assume(" + path + ".size == 1ul);\n#endif\n";
     out += "  __CPROVER_assume(" + path + ".size <= " + most + ");\n";
     if (!inner.empty())

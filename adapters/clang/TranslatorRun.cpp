@@ -4,6 +4,7 @@
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
 #include "TranslationSignature.hpp"
+#include "TranslationHarness.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
 #include "FloatingMode.hpp"
@@ -106,30 +107,25 @@ std::string assumedChecks(std::string text) {
 // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
 // the harness's two arguments a and b, a third c made as the first, and
 // the four properties for those values.
-std::string Translator::orderHarness(const std::string& harness, const std::vector<std::size_t>& starts,
-                         const std::vector<std::string>& harnessArgs) {
+std::string Translator::orderHarness(const TranslationHarness& frame) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
   if ((md != nullptr && objectMember(md)) || contractOf_ != nullptr || fd_.getNumParams() != 2 ||
-      starts.size() != 2 || harnessArgs.size() != 2 || !fd_.getReturnType()->isBooleanType())
+      frame.inputs.size() != 2 || !fd_.getReturnType()->isBooleanType())
     return "";
   QualType a = fd_.getParamDecl(0)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
   QualType b = fd_.getParamDecl(1)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
   if (a != b) return "";
-  auto rename = [](std::string text, const std::string& to) {
-    for (std::size_t at = 0; (at = text.find("pork_a0", at)) != std::string::npos; at += to.size())
-      text.replace(at, 7, to);
-    return text;
-  };
-  std::string third = rename(harness.substr(starts[0], starts[1] - starts[0]), "pork_a2");
-  auto arg = [&](int k) { return rename(harnessArgs[0], "pork_a" + std::to_string(k)); };
+  const auto& first = frame.inputs.front();
+  const auto thirdName = TranslationHarness::name(2);
+  const auto third = first.render(thirdName);
+  const std::string args[] = {first.a.argument, frame.inputs[1].a.argument,
+                              (first.address ? "&" : "") + thirdName};
   auto call = [&](int x, int y) {
-    std::string second = y == 1 ? harnessArgs[1] : arg(y);
-    std::string first = x == 1 ? harnessArgs[1] : arg(x);
-    return out_.name + "(" + first + ", " + second + ")";
+    return out_.name + "(" + args[x] + ", " + args[y] + ")";
   };
   std::string what = "strict weak order of '" + displayName(fd_) + "' ([alg.sorting]): ";
   std::string line = lineOf(fd_.getLocation());
-  return "void pork_harness(void)\n{\n" + harness + third +  //
+  return "void pork_harness(void)\n{\n" + frame.setupA + third +  //
          "  _Bool pork_aa = " + call(0, 0) + ";\n" +
          "  _Bool pork_ab = " + call(0, 1) + ";\n  _Bool pork_ba = " + call(1, 0) + ";\n" +
          "  _Bool pork_bc = " + call(1, 2) + ";\n  _Bool pork_cb = " + call(2, 1) + ";\n" +
@@ -164,7 +160,9 @@ TranslationSignature Translator::describeSignature() const {
                        !t->getPointeeType().isVolatileQualified() && t->getPointeeType()->isIntegerType();
     const bool writable = (place || t->isReferenceType()) && !t->getPointeeType().isConstant(ctx_);
     const auto* length = sig.bufferCandidate && i == 0 && fd_.getNumParams() == 2 ? fd_.getParamDecl(1) : nullptr;
-    sig.parameters.push_back({p, i, t, nonNull, place, writable, length});
+    const auto vla = vlaParam(*p);
+    sig.parameters.push_back({p, i, t, nonNull, place, writable, vla ? vla->length : length,
+                              vla ? vla->element : QualType{}});
   }
   return sig;
 }
@@ -227,8 +225,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // Signatur.
   std::string params;
   auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };
-  std::vector<std::string> harnessArgs;
-  std::string harness;
+  TranslationHarness frame;
   std::string traceInputs, uniquenessInputs;
   std::set<unsigned> traced;
   // --silver-counterexample: the parameters whose value, or whose size, is
@@ -248,10 +245,11 @@ std::expected<CFunction, std::string> Translator::run() {
     TRY(t, cType(signature.receiverType));  // SLV-164: the D of a CRTP base
     self_ = signature.receiverWritable ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
     add(t + (selfIsPointer() ? " *self" : " self"));
-    harness += input(signature.receiverType, t, "self") + (ctor ? "" : assumeValid(signature.receiverType, "self"));
-    harnessArgs.push_back(selfIsPointer() ? "&self" : "self");
+    auto& receiver = frame.receiver();
+    receiver.setup = input(signature.receiverType, t, receiver.slot) +
+                     (ctor ? "" : assumeValid(signature.receiverType, receiver.slot));
+    if (selfIsPointer()) receiver.byAddress();
   }
-  std::vector<std::size_t> paramHarness;  // where each parameter's part of the harness starts
   // SLV-128: the size assumption of each span or view parameter, with its
   // name, so that two of one type with different bounds can be told apart.
   std::vector<std::pair<std::string, std::string>> paramSizes;
@@ -272,15 +270,16 @@ std::expected<CFunction, std::string> Translator::run() {
     TRY(ct, cType(t));
     std::string name = varName(*argvCopy_);
     add(ct + " " + name);
-    paramHarness.push_back(harness.size());
-    harness += input(t, ct, "pork_argv") + assumeValid(t, "pork_argv");
-    harnessArgs.push_back("pork_argv");
+    auto& argv = frame.inputs.emplace_back("pork_argv", "pork_argv", "pork_argv");
+    argv.setup = input(t, ct, argv.slot) + assumeValid(t, argv.slot);
     out_.assumptions.insert("input argv");
   }
   for (const auto& param : signature.parameters) {
     if (argvCopy_) break;
-    paramHarness.push_back(harness.size());
     const unsigned i = param.index;
+    auto& binding = frame.parameter(i);
+    auto& harness = binding.setup;
+    const auto& h = binding.slot;
     const auto* p = param.decl;
     std::string name = varName(*p, i);
     QualType t = param.source;
@@ -297,30 +296,27 @@ std::expected<CFunction, std::string> Translator::run() {
       if (!targets) return fail("function pointer parameter '" + name + "': " + targets.error());
       fnPointers_[p] = *targets;
       add("int " + name);
-      std::string h = "pork_a" + std::to_string(i);
       harness += "  int " + h + " = " + nondet("int") + ";\n  __CPROVER_assume(" + h + " >= 0 && " + h + " < " +
                  std::to_string(targets->size()) + ");\n";
-      harnessArgs.push_back(h);
       continue;
     }
     // STN-254: `const T (*a)[n]` is {size, data}: data points to the first of
     // size elements of an object of its own (any valid values), or is null
     // if the function does not require otherwise. Its precondition (below)
     // says size == n and n > 0.
-    if (auto vla = vlaParam(*p)) {
-      TRY(vt, vlaStruct(vla->element));
-      TRY(et, cType(vla->element.getUnqualifiedType()));
+    if (!param.variableArrayElement.isNull()) {
+      TRY(vt, vlaStruct(param.variableArrayElement));
+      TRY(et, cType(param.variableArrayElement.getUnqualifiedType()));
       add(vt + " " + name);
-      std::string h = "pork_a" + std::to_string(i);
+      const auto backing = binding.backingObject();
       std::string wrap = "struct pork_arr_" + ident(et) + "_" + bound();
       out_.decls.emplace_back(wrap, wrap + " {\n  " + et + " v[" + arrayCap() + "];\n};\n");
-      harness += "  " + wrap + " " + h + "__obj = " + nondet(wrap) + ";\n  " + vt + " " + h + ";\n  " + h +
+      harness += "  " + wrap + " " + backing + " = " + nondet(wrap) + ";\n  " + vt + " " + h + ";\n  " + h +
                  ".size = " + nondet("unsigned long") + ";\n  __CPROVER_assume(" + h + ".size <= " + inputBound() +
-                 " && " + h + ".size <= " + arrayCap() + ");\n  " + h + ".data = " + h + "__obj.v;\n";
-      if (!nonNullParams_.contains(i)) harness += "  if (" + nondet("_Bool") + ") " + h + ".data = 0;\n";
+                 " && " + h + ".size <= " + arrayCap() + ");\n  " + h + ".data = " + backing + ".v;\n";
+      if (!param.nonNull) harness += "  if (" + nondet("_Bool") + ") " + h + ".data = 0;\n";
       out_.assumptions.insert("array of variable length of size <= " + std::to_string(options_.vectorBound));
       out_.bounded = true;
-      harnessArgs.push_back(h);
       continue;
     }
     // SLV-50: en observerande pekare pekar på ett eget objekt med godtyckligt
@@ -331,7 +327,7 @@ std::expected<CFunction, std::string> Translator::run() {
       TRY(ot, cType(pointee.getUnqualifiedType()));
       add(pt + name);
       observing_.insert(p);
-      std::string h = "pork_a" + std::to_string(i);
+      const auto object = binding.backingObject();
       const bool cString = cStringParameter(*p);
       if (param.length && !cString) pair.buffer = Comparison::Buffer::pointer;
       if (cString) {
@@ -339,18 +335,17 @@ std::expected<CFunction, std::string> Translator::run() {
         // own (the '\0' at index N at the latest), or null.
         std::string wrap = "struct pork_arr_char_" + bound();
         out_.decls.emplace_back(wrap, wrap + " {\n  char v[" + arrayCap() + "];\n};\n");
-        harness += "  " + wrap + " " + h + "__obj = " + nondet(wrap) + ";\n  " + h + "__obj.v[" + inputBound() + " < " + arrayCap() +
-                   " ? " + inputBound() + " : " + arrayCap() + " - 1] = 0;\n  " + pt + h + " = " + h + "__obj.v;\n";
+        harness += "  " + wrap + " " + object + " = " + nondet(wrap) + ";\n  " + object + ".v[" + inputBound() + " < " + arrayCap() +
+                   " ? " + inputBound() + " : " + arrayCap() + " - 1] = 0;\n  " + pt + h + " = " + object + ".v;\n";
         out_.assumptions.insert("const char* parameter a C string of size <= " +
                                 std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
         out_.bounded = true;
         otherBound_ = true;
       } else {
-        harness += input(pointee, ot, h + "__obj") + assumeValid(pointee, h + "__obj") + "  " +
-                   pt + h + " = &" + h + "__obj;\n";
+        harness += input(pointee, ot, object) + assumeValid(pointee, object) + "  " +
+                   pt + h + " = &" + object + ";\n";
       }
       if (!param.nonNull) harness += "  if (" + nondet("_Bool") + ") " + h + " = 0;\n";
-      harnessArgs.push_back(h);
       continue;
     }
     // a closure parameter (a lambda passed to a function template)
@@ -371,7 +366,6 @@ std::expected<CFunction, std::string> Translator::run() {
     TRY(ct, cType(t));
     if (pointer) pointers_.insert(p);
     add(ct + (pointer ? " *" : " ") + name);
-    std::string h = "pork_a" + std::to_string(i);
     if (const auto* ils = initListSpec(t)) {
       // SLV-187: a std::initializer_list parameter is any list of at most
       // the vector bound elements. Its backing array is an object of
@@ -397,7 +391,7 @@ std::expected<CFunction, std::string> Translator::run() {
       paramSizes.emplace_back(size, p->getNameAsString());
       out_.bounded = true;
       otherBound_ = true;
-      harnessArgs.push_back((pointer ? "&" : "") + h);
+      if (pointer) binding.byAddress();
       continue;
     }
     const auto* spanSpec = silverSpanSpec(t);
@@ -428,18 +422,19 @@ std::expected<CFunction, std::string> Translator::run() {
         if (extent && *extent > capacity()) {
           pair.unsupported = "fixed span exceeds comparison storage";
         } else {
+          const auto& span = binding.a.variable;
           pair.sharedInputs = "  " + wrap + " pork_data = " + nondet(wrap) + ";\n"
-                              "  " + ct + " pork_a0;\n"
-                              "  pork_a0.size = " + (extent ? std::to_string(*extent) + "ul" : nondet("unsigned long")) + ";\n";
+                              "  " + ct + " " + span + ";\n"
+                              "  " + span + ".size = " + (extent ? std::to_string(*extent) + "ul" : nondet("unsigned long")) + ";\n";
           if (!extent) {
-            pair.sharedInputs += "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n";
+            pair.sharedInputs += "  __CPROVER_assume(" + span + ".size <= PORK_BOUND);\n";
             auto most = preSizeBound(fd_, *p, ctx_);
             if (!most || *most > options_.vectorBound) pair.spanBound = options_.vectorBound;
           }
-          pair.sharedInputs += "  pork_a0.data = pork_a0.size || " + nondet("_Bool") + " ? &pork_data.v[0] : 0;\n"
-                               "  __CPROVER_input(\"input size\", pork_a0.size);\n"
-                               "  __CPROVER_input(\"input null\", (int)(pork_a0.data == 0));\n"
-                               "  for (unsigned long pork_j = 0; pork_j < pork_a0.size; ++pork_j)\n"
+          pair.sharedInputs += "  " + span + ".data = " + span + ".size || " + nondet("_Bool") + " ? &pork_data.v[0] : 0;\n"
+                               "  __CPROVER_input(\"input size\", " + span + ".size);\n"
+                               "  __CPROVER_input(\"input null\", (int)(" + span + ".data == 0));\n"
+                               "  for (unsigned long pork_j = 0; pork_j < " + span + ".size; ++pork_j)\n"
                                "    __CPROVER_input(\"input span\", pork_j, +pork_data.v[pork_j]);\n";
         }
       }
@@ -448,14 +443,17 @@ std::expected<CFunction, std::string> Translator::run() {
         // DIA-1: the reference can observe only the pointee (STN-112).
         // Keep all other elements arbitrary, including the last one.
         pair.buffer = Comparison::Buffer::span;
+        const auto& span = binding.a.variable;
+        const auto base = TranslationHarness::name(0, true);
+        const auto count = TranslationHarness::name(1, true);
         pair.inputs = "  " + wrap + " pork_data = " + nondet(wrap) + ";\n"
-                      "  " + ct + " pork_a0;\n"
-                      "  pork_a0.size = pork_b1;\n"
-                      "  pork_a0.data = pork_b0 ? &pork_data.v[0] : 0;\n"
-                      "  if (pork_b0 && pork_b1) pork_data.v[0] = *pork_b0;\n"
+                      "  " + ct + " " + span + ";\n"
+                      "  " + span + ".size = " + count + ";\n"
+                      "  " + span + ".data = " + base + " ? &pork_data.v[0] : 0;\n"
+                      "  if (" + base + " && " + count + ") pork_data.v[0] = *" + base + ";\n"
                       // Coverage has not run yet. Trace only a representable span.
-                      "  if (pork_b0 && pork_b1 <= PORK_BOUND)\n"
-                      "    for (unsigned long pork_j = 1; pork_j < pork_b1; ++pork_j)\n"
+                      "  if (" + base + " && " + count + " <= PORK_BOUND)\n"
+                      "    for (unsigned long pork_j = 1; pork_j < " + count + "; ++pork_j)\n"
                       "      __CPROVER_input(\"input span\", pork_j, +pork_data.v[pork_j]);\n";
       }
       // SLV-125: a span whose elements the body never reads has any size.
@@ -504,8 +502,7 @@ std::expected<CFunction, std::string> Translator::run() {
       }
       // The size of the model's input; model B and a size-only span have
       // another meaning of the field.
-      if (!modelB && !anySize) traceSize(i, *p, h);
-      harnessArgs.push_back(h);
+      if (!modelB && !anySize) traceSize(i, *p, binding.a.variable);
       continue;
     }
     harness += input(t, ct, h) + assumeValid(t, h);
@@ -514,14 +511,14 @@ std::expected<CFunction, std::string> Translator::run() {
       const auto* array = ownedArray(t);
       if (array && array->getElementType()->isIntegerType() && !array->getElementType().isVolatileQualified()) {
         pair.buffer = Comparison::Buffer::fixed;
-        pair.sharedInputs = harness;
+        pair.sharedInputs = binding.render(binding.a.variable);
         // The trace traverses the whole array even for a single indexed read.
         const auto count = array->getSize().getZExtValue();
         if (count >= options_.unwind && count <= options_.maxArrayUnwind)
           pair.sharedInputs += std::string(kRoundsMarker) + std::to_string(count + 1) + " */\n";
         pair.sharedInputs +=
             "  for (unsigned long pork_j = 0; pork_j < " + std::to_string(count) + "ul; ++pork_j)\n"
-            "    __CPROVER_input(\"input array\", pork_j, +pork_a0.v[pork_j]);\n";
+            "    __CPROVER_input(\"input array\", pork_j, +" + binding.a.variable + ".v[pork_j]);\n";
       }
     }
     // STN-170: a char array the body reads as a C string has a '\0' in it,
@@ -534,7 +531,7 @@ std::expected<CFunction, std::string> Translator::run() {
     if ((options_.counterexample || options_.gold) && (t->isIntegralOrEnumerationType() || t->isRealFloatingType())) {
       std::string label = p->getNameAsString();
       if (label.empty()) label = "argument " + std::to_string(i + 1);
-      std::string trace = "  __CPROVER_input(" + quoted(label) + ", " + h + ");\n";
+      std::string trace = "  __CPROVER_input(" + quoted(label) + ", " + binding.a.variable + ");\n";
       if (options_.counterexample) {
         traceInputs += trace;
         shown.insert(i);
@@ -544,9 +541,11 @@ std::expected<CFunction, std::string> Translator::run() {
         traced.insert(i);
       }
     }
-    if (vectorSpec(t) != nullptr || stringSpec(t) != nullptr) traceSize(i, *p, h);
-    harnessArgs.push_back((pointer ? "&" : "") + h);
+    if (vectorSpec(t) != nullptr || stringSpec(t) != nullptr) traceSize(i, *p, binding.a.variable);
+    if (pointer) binding.byAddress();
   }
+  frame.finish();
+  const auto& harness = frame.setupA;
   // A finding whose inputs are objects would otherwise show nothing, as if
   // the option had no effect: name the inputs that have no value here.
   if (options_.counterexample) {
@@ -722,15 +721,16 @@ std::expected<CFunction, std::string> Translator::run() {
     // STN-254: n > 0 (C11 6.7.6.2p5, evaluated on entry, 6.9.1p10) and the
     // array a points to has n elements (6.7.6.2p6: the types the call
     // converts between are compatible only then).
-    if (auto vla = vlaParam(*p)) {
+    const auto& param = signature.parameters[i];
+    if (!param.variableArrayElement.isNull()) {
       unsigned j = 0;
-      while (j < fd_.getNumParams() && fd_.getParamDecl(j) != vla->length) ++j;
-      std::string n = varName(*vla->length, j), a = varName(*p, i);
+      while (j < fd_.getNumParams() && fd_.getParamDecl(j) != param.length) ++j;
+      std::string n = varName(*param.length, j), a = varName(*p, i);
       std::string cond = "(" + n + " > 0 && (" + a + ".data == 0 || " + a + ".size == (unsigned long)" + n + "))";
       pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
                  {lineOf(fd_.getLocation()), cond,
                   "length of the array '" + p->getNameAsString() + "' points to is '" +
-                      vla->length->getNameAsString() + "', above 0, on entry to '" + displayName(fd_) + "'"});
+                      param.length->getNameAsString() + "', above 0, on entry to '" + displayName(fd_) + "'"});
       continue;
     }
     bool pointer = pointers_.contains(p);
@@ -1090,8 +1090,7 @@ std::expected<CFunction, std::string> Translator::run() {
                       postCond + ";\n}\n";
   }
 
-  std::string args;
-  for (const auto& a : harnessArgs) args += (args.empty() ? "" : ", ") + a;
+  const auto& args = frame.argsA;
   // Liskov: metoden (och det den överskuggar) mot gränssnittskontraktet.
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isVirtual() && contractOf_ == nullptr) {
     std::vector<const CXXMethodDecl*> todo{md};
@@ -1105,7 +1104,7 @@ std::expected<CFunction, std::string> Translator::run() {
       std::string ic = interfaceContractName(*u);
       std::string selfArg = u->isConst() ? "pork_if" : "&pork_if";
       std::string rest;
-      for (std::size_t k = 1; k < harnessArgs.size(); ++k) rest += ", " + harnessArgs[k];
+      for (std::size_t k = 1; k < frame.inputs.size(); ++k) rest += ", " + frame.inputs[k].a.argument;
       // SLV-19: the type invariants the method assumes on entry (of
       // *this, of its parameters and of what their references reach) hold
       // at every call, as every function keeps them on exit; the contract's
@@ -1150,28 +1149,28 @@ std::expected<CFunction, std::string> Translator::run() {
         "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
         "  __CPROVER_assert(" + equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
   }
-  out_.order = orderHarness(harness, paramHarness, harnessArgs);
+  out_.order = orderHarness(frame);
   out_.bodyBounded = inputBounds_ > harnessBounds;
   // The method proof covers both alias cases. Exercise the early return
   // on self assignment as well as the transfer between distinct objects.
   std::string entryArgs = args;
   if (const auto* effects = owning_.transitions(&fd_); effects && effects->size() == 1 &&
       effects->front().hasPeer && arrayLength(*effects->front().field)) {
-    if (harnessArgs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
+    if (frame.inputs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
         !pointers_.contains(fd_.getParamDecl(0)))
       return fail("array owner peer requires two pointer arguments");
-    const auto& receiver = harnessArgs[0];
-    const auto& peer = harnessArgs[1];
+    const auto& receiver = frame.inputs[0].a.argument;
+    const auto& peer = frame.inputs[1].a.argument;
     entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
   }
   out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
-  buildOracle(signature, harness, harnessArgs, ret);
+  buildOracle(signature, frame, ret);
   pair.signature = fd_.getType().getCanonicalType().getAsString();
   pair.result = ret;
   pair.arguments = args;
-  pair.copiedArguments = renamedForB(args);
+  pair.copiedArguments = frame.argsB;
   auto plain = [&](this auto&& self, QualType t, bool receiver = false, unsigned nested = 0) -> bool {
     if (t.isVolatileQualified()) return false;
     if (t->isIntegerType() || binary(t)) return true;
@@ -1270,11 +1269,14 @@ std::expected<CFunction, std::string> Translator::run() {
     if (!proofConditionText.empty())
       pair.predicate += "_Bool " + out_.name + "__scope(" + params + ") { return " + proofConditionText + "; }\n";
     if (pair.buffer == Comparison::Buffer::none) pair.inputs = out_.oracle->setup;
-    if (pair.buffer == Comparison::Buffer::pointer)
-      pair.inputs = renamedForB(harness) +
-          "__CPROVER_input(\"input size\", pork_b1);\n"
-          "__CPROVER_input(\"input null\", (int)(pork_b0 == 0));\n"
-          "if (pork_b0) __CPROVER_input(\"input first\", +*pork_b0);\n";
+    if (pair.buffer == Comparison::Buffer::pointer) {
+      const auto& base = frame.source(0).b.variable;
+      const auto& size = frame.source(1).b.variable;
+      pair.inputs = frame.setupB +
+          "__CPROVER_input(\"input size\", " + size + ");\n"
+          "__CPROVER_input(\"input null\", (int)(" + base + " == 0));\n"
+          "if (" + base + ") __CPROVER_input(\"input first\", +*" + base + ");\n";
+    }
     auto trace = [&](QualType t, std::string label, std::string a, std::string b, bool input, bool output) {
       auto emit = [&](const std::string& field) {
         auto record = [&](const std::string& role, const std::string& expr) {
@@ -1292,12 +1294,13 @@ std::expected<CFunction, std::string> Translator::run() {
       fields(t, "");
     };
     if (signature.receiver)
-      trace(signature.receiverType, " this", "self", "pork_bself", true, signature.receiverWritable);
+      trace(signature.receiverType, " this", frame.inputs.front().a.object, frame.inputs.front().b.object,
+            true, signature.receiverWritable);
     if (pair.buffer == Comparison::Buffer::none) {
       for (const auto& param : signature.parameters) {
         const auto k = std::to_string(param.index);
-        const auto suffix = param.pointeePlace ? "__obj" : "";
-        trace(param.observed(), " " + k, "pork_a" + k + suffix, "pork_b" + k + suffix, true, param.writable);
+        const auto& binding = frame.source(param.index);
+        trace(param.observed(), " " + k, binding.a.object, binding.b.object, true, param.writable);
       }
     }
     if (!signature.result->isVoidType()) trace(signature.result, "", "pork_ra", "pork_rb", false, true);
@@ -1571,13 +1574,9 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
   return true;
 }
 
-std::string Translator::renamedForB(const std::string& text) {
-  static const std::regex selfName(R"(\bself\b)");
-  static const std::regex inputName(R"(\bpork_a(\d))");
-  return std::regex_replace(std::regex_replace(text, selfName, "pork_bself"), inputName, "pork_b$1");
-}
-
-void Translator::buildOracle(const TranslationSignature& signature, const std::string& harness, const std::vector<std::string>& harnessArgs, const std::string& ret) {
+void Translator::buildOracle(const TranslationSignature& signature, const TranslationHarness& frame,
+                             const std::string& ret) {
+  const auto& harness = frame.setupA;
   if (harness.find("pork_r") != std::string::npos) {  // kontextobjekt (egna lokaler i harnessen)
     out_.oracleWhy = "context reference";
     return;
@@ -1588,7 +1587,8 @@ void Translator::buildOracle(const TranslationSignature& signature, const std::s
       out_.oracleWhy = "constructor";
       return;
     }
-    if (!oracleLeaves(signature.receiverType, "this", "self", "pork_bself", signature.receiverWritable,
+    if (!oracleLeaves(signature.receiverType, "this", frame.inputs.front().a.object, frame.inputs.front().b.object,
+                      signature.receiverWritable,
                       h.leaves)) {
       out_.oracleWhy = "type of *this";
       return;
@@ -1599,7 +1599,14 @@ void Translator::buildOracle(const TranslationSignature& signature, const std::s
     const auto i = param.index;
     std::string path = p->getName().empty() ? "#param" + std::to_string(i) : p->getNameAsString();
     QualType t = param.source;
-    std::string a = "pork_a" + std::to_string(i), b = "pork_b" + std::to_string(i);
+    // main has a single synthetic input for argc/argv, not two source objects.
+    if (argvCopy_ && i != 0) {
+      out_.oracleWhy = "type of '" + path + "'";
+      return;
+    }
+    const auto& binding = frame.source(i);
+    const auto& a = param.pointeePlace ? binding.a.object : binding.a.variable;
+    const auto& b = param.pointeePlace ? binding.b.object : binding.b.variable;
     const auto* oracleSpan = silverSpanSpec(t.getNonReferenceType());
     if (oracleSpan != nullptr && writableSpan(*oracleSpan)) {  // an output the oracle does not compare yet
       out_.oracleWhy = "writable std::span '" + path + "'";
@@ -1616,10 +1623,6 @@ void Translator::buildOracle(const TranslationSignature& signature, const std::s
       std::string same = "(" + a + ".size == " + b + ".size && " + forAll(k, bound(), *v) + ")";
       h.leaves.push_back({path, same, same, false});
       continue;
-    }
-    if (param.pointeePlace) {
-      a += "__obj";
-      b += "__obj";
     }
     if (!oracleLeaves(param.observed(), path, a, b, param.writable, h.leaves)) {
       out_.oracleWhy = "type of '" + path + "'";
@@ -1638,12 +1641,9 @@ void Translator::buildOracle(const TranslationSignature& signature, const std::s
     }
     h.leaves.insert(h.leaves.end(), r.begin(), r.end());
   }
-  std::string args, argsB;
-  for (const auto& x : harnessArgs) {
-    args += (args.empty() ? "" : ", ") + x;
-    argsB += (argsB.empty() ? "" : ", ") + renamedForB(x);
-  }
-  h.setup = harness + renamedForB(harness);
+  const auto& args = frame.argsA;
+  const auto& argsB = frame.argsB;
+  h.setup = harness + frame.setupB;
   std::string call = out_.name + "__entry(";
   if (ret == "void")
     h.run = "  " + call + args + ");\n  " + call + argsB + ");\n";
