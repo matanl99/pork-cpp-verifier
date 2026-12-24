@@ -278,8 +278,13 @@ int main(int argc, char** argv) {
 }
 ```
 
-Any other use of `argc` or `argv` (an index, `argv + 1`, passing them on)
-rejects `main` (STN-187). The verdict lists `input argv`. Keep `main` thin:
+Single arguments may also be read where the flow shows the index is below
+`argc`, copied into a `std::string` or a file stream or printed with `<<`:
+`if (argc > 1) name = std::string(argv[1]);`, `for (int i = 1; i < argc; ++i)
+std::cout << argv[i] << '\n';`. Any other use of `argc` or `argv` (an index
+not proven below `argc`, `argv + 1`, passing them on, `std::atoi(argv[1])`)
+rejects `main` (STN-187); Silver proves only the copy. The verdict lists
+`input argv`. Keep `main` thin:
 parse the arguments, open the files, and call the core with values, spans and
 streams (`std::istream&`, `std::ostream&`).
 

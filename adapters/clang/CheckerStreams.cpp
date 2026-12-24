@@ -973,6 +973,9 @@ Reason Checker::outputStatement(const OutputChain& c) {
         mc != nullptr && mc->getMethodDecl() != nullptr && mc->getMethodDecl()->getNameAsString() == "rdbuf")
       return std::string("inserts the buffer of a stream that is not a local input stream (STN-171: its buffer may be "
                          "the program's own, or the same as the output's)");
+    // STN-187: argv[k] where the flow shows k < argc (argvReadsOf): a
+    // terminated string that lives while main runs, only printed.
+    if (argvRead(a)) continue;
     if (!insertable(a, wide) && cStringSource(a)) {
       // a `const char*` whose text is known to be terminated and
       // alive (cStringSource); the loan model follows c_str().

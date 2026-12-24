@@ -85,8 +85,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     failures.append("default " + prefix + name)
     assert not failures, failures
 
-    # Compare historical inputs in both modes. Keep the corpus unchanged
-    # until the experimental proof has been independently reviewed.
+    # Compare historical inputs in both modes. argv uses the interval proof
+    # in both; the array cases keep their default verdicts until that proof
+    # has been independently reviewed.
     corpus = Path(__file__).resolve().parents[1] / "corpus"
     for case in (535, 536, 537, 538, 587, 588, 592, 627, 629, 692, 693, 694, 730, 731, 732, 733, 734):
         src = next(corpus.glob(f"{case}_*.cpp"))
@@ -94,10 +95,7 @@ with tempfile.TemporaryDirectory() as tmp:
         compared = analyze(src, True)
         assert baseline and baseline.keys() == compared.keys(), (case, baseline, compared)
         for name, verdict in baseline.items():
-            if case == 734 and name == "main":
-                assert compared[name] == "stone", compared
-            else:
-                assert compared[name] == verdict, (case, name, verdict, compared[name])
+            assert compared[name] == verdict, (case, name, verdict, compared[name])
 
     # Keep a mutable container under the loan checker for ordered loops.
     path.write_text("""#include <vector>

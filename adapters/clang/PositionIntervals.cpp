@@ -61,7 +61,9 @@ struct ArgumentUses : DynamicRecursiveASTVisitor {
   const ParmVarDecl* argv;
   ASTContext& ctx;
   std::set<const DeclRefExpr*>& allowed;
-  std::map<const IfStmt*, std::pair<Bound, Bound>> guards;
+  // A comparison of argc with a constant: the least argc on its true and
+  // its false edge, wherever it is a branch (if, while, &&, ||, ?:).
+  std::map<const Expr*, std::pair<Bound, Bound>> guards;
   std::map<const ForStmt*, const VarDecl*> loops;
   std::map<const ArraySubscriptExpr*, const DeclRefExpr*> reads;
   std::set<const DeclRefExpr*> indexUses;
@@ -81,10 +83,8 @@ struct ArgumentUses : DynamicRecursiveASTVisitor {
     return true;
   }
 
-  bool VisitIfStmt(IfStmt* s) override {
-    if (s->isConsteval() || s->isConstexpr()) return true;
-    const auto* b = dyn_cast<BinaryOperator>(s->getCond()->IgnoreParenImpCasts());
-    if (!b || !b->isComparisonOp()) return true;
+  bool VisitBinaryOperator(BinaryOperator* b) override {
+    if (!b->isComparisonOp()) return true;
     const auto* d = reference(b->getLHS(), argc);
     auto n = number(d ? b->getRHS() : b->getLHS(), ctx);
     auto op = b->getOpcode();
@@ -93,7 +93,7 @@ struct ArgumentUses : DynamicRecursiveASTVisitor {
       op = BinaryOperator::reverseComparisonOp(op);
     }
     if (!n || !d) return true;
-    auto& [yes, no] = guards[s];
+    auto& [yes, no] = guards[b];
     if (op == BO_GE || op == BO_EQ) yes = *n;
     if (op == BO_GT) yes = *n + 1;
     if (op == BO_LT || op == BO_NE) no = *n;
@@ -160,9 +160,10 @@ bool intervalArgv(const FunctionDecl& fd, const CompoundStmt& body, ArgvReads& o
       const auto* next = successor.getReachableBlock();
       if (!next) continue;
       Bounds state = entry.at(block);
-      if (const auto* s = dyn_cast_or_null<IfStmt>(test); s && uses.guards.contains(s)) {
-        const auto& g = uses.guards.at(s);
-        state.least = std::max(state.least, yes ? g.first : g.second);
+      if (const Expr* c = block->succ_size() == 2 ? block->getLastCondition() : nullptr) {
+        c = c->IgnoreParenImpCasts();
+        if (auto g = uses.guards.find(c); g != uses.guards.end())
+          state.least = std::max(state.least, yes ? g->second.first : g->second.second);
       }
       if (const auto* f = dyn_cast_or_null<ForStmt>(test); f && uses.loops.contains(f)) {
         auto* v = uses.loops.at(f);
