@@ -106,3 +106,31 @@ Reject self links, linking a tail to an ancestor, assigning an already
 owned suffix to a second root, an escaping node pointer, recursive
 node cleanup, and a loan spanning removal. For example, a.next = a
 cannot close N and two roots with next = b cannot both own b.
+
+## Graph boundary
+
+A possible extension is a rooted ownership forest with explicit borrowed
+edges between nodes. Ownership is a strict forest, even where loans are
+cyclic. For each live node maintain its unique incoming owner and the
+incoming loans that may still be read. At removal, compute the owned
+subtree, then require every incoming loan from a survivor to be retired
+or redirected before any destructor can observe the old target.
+
+* Valid example. The root owns A and B. A borrows B, B borrows A.
+  Retire both loans, then release the two children independently.
+* Invalid ownership. A owns B and B owns A. No root can reach this cycle
+  with exactly one incoming owner at each node.
+* Invalid removal. The root owns A and B, and A borrows B. Deleting B
+  while retaining a readable edge in A leaves a dangling loan.
+
+With explicit nodes, owner traversal plus an incoming-edge index costs
+O(V + E) time and space for a snapshot. For a merged abstract region,
+one possible incoming loan can prevent deletion of any represented node.
+Tracking distinct alternatives across branches can cost exponentially
+many states. A safe join may lose the distinction and reject the update.
+
+The implementation admits only the local predecessor repair protocol.
+General cross edges, unbounded alias sets, shared ownership, external
+iterators, callbacks during rewiring and deletion through borrowed edges
+stay outside the grammar. The model tests exercise a decision criterion
+for concrete snapshots. They do not enable new verdicts.
