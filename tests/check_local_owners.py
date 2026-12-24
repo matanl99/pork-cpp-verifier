@@ -138,3 +138,9 @@ check("trees.cpp", {"leaves": "stone", "transfer_tree": "stone", "shared_child":
                     "cycle": bad_region, "lost_child": bad_region}, "--local-owners")
 check("linked.cpp", {"first_node": "stone", "last_node": "stone", "middle_node": "stone",
                      "stale_prev": bad_region, "free_prev": bad_region}, "--local-owners")
+storage_flags = ("--local-owners", "--trust", str(root / "storage.trust"))
+check("malloc.cpp", {"scalar": "not-stone: unsupported cast"})
+check("malloc.cpp", {"scalar": "stone", "free_null": "stone", "mixed": reject + "delete cannot",
+                     "twice": reject + "second free", "late": reject + "use after free",
+                     "uninitialized": reject + "read before", "unchecked": reject + "requires a null",
+                     "wrong_family": reject + "call requires"}, *storage_flags)

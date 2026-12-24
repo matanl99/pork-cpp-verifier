@@ -5637,3 +5637,13 @@ The first node has a null predecessor. Prepending repairs the old first
 node before publishing the new root. Remove the first or second node by
 saving it, splicing its successor into the owning edge and repairing that
 successor's predecessor when present. Delete only the detached node.
+
+C storage [test: local_owners]
+With --local-owners in C++20 or later, a closed void function may
+initialize int* by static_cast from the system malloc(sizeof(int)).
+The allocation provides suitable alignment and starts the lifetime of
+an implicit-lifetime int. Check for null and return before any access.
+A literal store initializes the object. Local pointer copies borrow the
+same identity. Release once with free on the original pointer. The only
+standalone null release is free(nullptr). No new/delete operation can
+satisfy this obligation. Library calls remain explicit dependencies.

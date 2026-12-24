@@ -50,6 +50,7 @@ using namespace clang;
 using namespace clang::tooling;
 
 namespace pork {
+bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::string&);
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
@@ -1154,7 +1155,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // hands the ordinary dependency pass all direct calls.
     if (loans_.localOwners && !f.trusted && !f.local) {
       std::vector<const FunctionDecl*> direct;
-      if (closedRegion(*fd, direct)) {
+      std::string reason;
+      if (cStorage(*fd, direct, reason) || closedRegion(*fd, direct)) {
+        if (!reason.empty()) {
+          f.local = "local ownership: " + reason;
+          if (loans_.allReasons) f.reasons.push_back(*f.local);
+        }
         for (const auto* target : direct) {
           const auto name = target->getQualifiedNameAsString();
           f.callees.emplace(usrOf(*target), Callee{name, name});
