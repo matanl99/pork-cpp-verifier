@@ -697,7 +697,9 @@ which is a move, [forward]) is allowed under the same rules. The caller
 gives a temporary or an object it gave up (STN-57), and aliasing between
 reference parameters is checked at the calls (G3). `std::forward<T&>(x)`
 is `x` as an lvalue: the call changes nothing itself, and what is done
-with its result is the outer expression's.
+with its result is the outer expression's. A `const T&&` parameter is analysed as a
+`const T&` parameter: it is only read, and it is no move source, so
+`std::move` of it is rejected as of any other reference (STN-57).
 
 STN-73  Returning *this
 A non-const member function of C returning `C&` (operator=, operator+=)

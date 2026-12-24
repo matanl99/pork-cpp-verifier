@@ -1,6 +1,7 @@
 // STN-12, STN-72: a T&& parameter is analysed as a T& parameter; std::move
 // from it (and std::forward<T> with T not a reference) follows the rules of
-// a move source. std::forward<T&>(x) is x as an lvalue.
+// a move source. std::forward<T&>(x) is x as an lvalue. A const T&& is
+// analysed as a const T&: only read, and no move source.
 
 // std-trust: builtin
 
@@ -80,3 +81,24 @@ template <typename T> void add_text(std::vector<std::string>& out, T&& x) {
 // rules: STN-72, STN-62
 // expect: not-stone: loans: operands 'v' and 'v[*]' of the call to 'add_text' may be the same object and one is changed
 void own_element_forwarded(std::vector<std::string>& v) { add_text(v, v[0]); }
+
+struct Point { int x; };
+
+// rules: STN-12, STN-72
+// expect: stone
+int read_const_rvalue(const Point&& p) { return p.x; }
+// rules: STN-12, STN-72
+// expect: stone
+int const_rvalue_int(const int&& n) { return n + 1; }
+// rules: STN-72, STN-57
+// expect: not-stone: std::move of something other than a local variable or value parameter
+int move_from_const_rvalue(const Point&& p) {
+  Point q = std::move(p);
+  return q.x;
+}
+// rules: STN-72
+// expect: stone
+int give_temporary_to_const_rvalue() { return read_const_rvalue(Point{3}); }
+// rules: STN-72, STN-57
+// expect: not-stone: 'a' is used in the same expression as std::move(a)
+int give_moved_and_read(Point a) { return read_const_rvalue(std::move(a)) + a.x; }
