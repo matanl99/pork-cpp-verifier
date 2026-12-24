@@ -1,4 +1,4 @@
-// pork-args: --silver --silver-timeout=1 --silver-eva=false --vector-bound=64
+// pork-args: --silver --silver-auto=false --silver-timeout=1 --silver-eva=false --vector-bound=64
 //
 // SLV-89: a loop over a span ends within the model's sizes (SLV-81), so the
 // reason after a timeout does not point to a precondition for it: the
