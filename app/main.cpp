@@ -1192,6 +1192,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   };
   std::optional<pork::StandaloneRacer> nativeParticipant;
   if (nativeRacer) {
+    std::vector<std::string> winnerNames{nativeWinner};
+    for (const auto& solver : cbmcRacers) winnerNames.push_back("cbmc:" + solver);
     nativeParticipant = pork::StandaloneRacer{
         "esbmc-cpp-native",
         [&](const pork::FunctionFacts& f) {
@@ -1212,11 +1214,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
           return {result.interruption == cpp::Interruption::memory ? Outcome::inconclusive : Outcome::stopped,
                   cpp::name(result.interruption)};
         },
-        [&, names = [&] {
-          std::vector<std::string> all{nativeWinner};
-          for (const auto& solver : cbmcRacers) all.push_back("cbmc:" + solver);
-          return all;
-        }()](const pork::FunctionFacts& f) { return winnerPreference(f).read(names) == nativeWinner; },
+        [&, names = std::move(winnerNames)](const pork::FunctionFacts& f) {
+          return winnerPreference(f).read(names) == nativeWinner;
+        },
         [&](const pork::FunctionFacts& f, const std::string& winner) {
           return winnerPreference(f).save(winner == "esbmc-cpp-native" ? nativeWinner : winner);
         }};
