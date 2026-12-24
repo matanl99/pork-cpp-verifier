@@ -284,7 +284,7 @@ const Summary* LoanContext::Impl::declared(const FunctionDecl& fd) {
   bool object = md != nullptr && !md->isStatic();
   if (object) s.requiresAll.insert(std::pair<unsigned, Path>{0, Path{}});
   for (unsigned i = 0; i < fd.getNumParams(); ++i) s.requiresAll.insert(std::pair<unsigned, Path>{i + 1, Path{}});
-  if (**effect == DeclaredEffect::self) {
+  if ((*effect)->changesObject) {
     // The object's own storage, not what it holds: the whole of it may
     // change, owners in it may be left empty.
     s.addWrite(0, Path{}, 0);

@@ -104,13 +104,19 @@ std::optional<LoanRule> LoanSummaries::find(const Query& q) const {
   return std::nullopt;
 }
 
-std::expected<void, std::string> LoanSummaries::parse(std::string_view text, const std::string& source) {
-  static const std::map<std::string, Category> categories = {
-      {"owner", Category::owner}, {"pointer", Category::pointer}, {"free", Category::free}};
-  static const std::map<std::string, LoanEffect> effects = {
+std::optional<LoanEffect> loanEffectNamed(std::string_view word) {
+  static const std::map<std::string, LoanEffect, std::less<>> effects = {
       {"default", LoanEffect::standard}, {"reads", LoanEffect::reads},       {"access", LoanEffect::access},
       {"self", LoanEffect::self},        {"writeAccess", LoanEffect::writeAccess},
       {"identity", LoanEffect::identity}, {"insert", LoanEffect::insert}};
+  auto it = effects.find(word);
+  if (it == effects.end()) return std::nullopt;
+  return it->second;
+}
+
+std::expected<void, std::string> LoanSummaries::parse(std::string_view text, const std::string& source) {
+  static const std::map<std::string, Category> categories = {
+      {"owner", Category::owner}, {"pointer", Category::pointer}, {"free", Category::free}};
   std::set<Key> seen;
   std::set<std::string> seenCalls;
   std::istringstream in{std::string(text)};
@@ -154,9 +160,9 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     if (colon == w.end()) return fail("missing ':' before the effect");
     if (colon == w.begin() + 1) return fail("no names before ':'");
     if (colon + 1 == w.end()) return fail("no effect after ':'");
-    auto eff = effects.find(*(colon + 1));
-    if (eff == effects.end()) return fail("unknown effect '" + *(colon + 1) + "'");
-    LoanRule rule{eff->second, false, false, false, false, where, {}, false, std::nullopt};
+    std::optional<LoanEffect> eff = loanEffectNamed(*(colon + 1));
+    if (!eff) return fail("unknown effect '" + *(colon + 1) + "'");
+    LoanRule rule{*eff, false, false, false, false, where, {}, false, std::nullopt};
     for (auto m = colon + 2; m != w.end(); ++m) {
       if (*m == "position") rule.position = true;
       else if (*m == "range") rule.range = true;

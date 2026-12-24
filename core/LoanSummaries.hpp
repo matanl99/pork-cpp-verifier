@@ -131,6 +131,9 @@ namespace pork {
 // är ett fel; en senare fil ersätter en tidigare.
 enum class LoanEffect { standard, reads, access, self, writeAccess, identity, insert };
 
+// The effect a word of std.txt names ("default", "reads", ...), or nullopt.
+std::optional<LoanEffect> loanEffectNamed(std::string_view word);
+
 struct LoanRule {
   LoanEffect effect = LoanEffect::standard;
   bool position = false;

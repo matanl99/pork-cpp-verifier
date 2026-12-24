@@ -13,10 +13,12 @@ using namespace clang;
 namespace pork {
 
 namespace {
-// The effects of summaries/std.txt (core/LoanSummaries.cpp), and those a
-// trusted function may declare so far.
-constexpr std::array<std::string_view, 7> kWords{"default", "reads",    "access", "self",
-                                                 "writeAccess", "identity", "insert"};
+// The effects of summaries/std.txt that a trusted function may declare so
+// far. Every one reads its arguments (and *this) and keeps no loan.
+constexpr std::array<DeclaredEffect, 2> kDeclarable{{
+    {LoanEffect::reads, "reads its arguments, keeps no loan", false, false},
+    {LoanEffect::self, "changes only the object, reads its arguments, keeps no loan", true, true},
+}};
 }  // namespace
 
 std::optional<std::expected<DeclaredEffect, std::string>> declaredEffect(const FunctionDecl& fd) {
@@ -32,14 +34,15 @@ std::optional<std::expected<DeclaredEffect, std::string>> declaredEffect(const F
   if (!hasAnnotation(fd, Annotation::trusted))
     return fail("PORK_EFFECT(" + word + ") on " + name +
                 ", which pork analyses: only a PORK_TRUSTED function declares its effects");
-  bool known = false;
-  for (std::string_view w : kWords) known = known || w == word;
-  if (!known) return fail("unknown effect '" + word + "' (the words of summaries/std.txt)");
-  if (word != "reads" && word != "self")
-    return fail("effect '" + word + "' on a trusted function is not supported yet (reads, self)");
+  std::optional<LoanEffect> named = loanEffectNamed(word);
+  if (!named) return fail("unknown effect '" + word + "' (the words of summaries/std.txt)");
+  const DeclaredEffect* shape = nullptr;
+  for (const DeclaredEffect& d : kDeclarable)
+    if (d.effect == *named) shape = &d;
+  if (shape == nullptr) return fail("effect '" + word + "' on a trusted function is not supported yet (reads, self)");
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (word == "self" && (md == nullptr || md->isStatic()))
-    return fail("PORK_EFFECT(self) on " + name + ", which has no object: self changes *this");
+  if (shape->needsObject && (md == nullptr || md->isStatic()))
+    return fail("PORK_EFFECT(" + word + ") on " + name + ", which has no object: " + word + " changes *this");
   // Nothing may borrow through the result or point anywhere.
   QualType r = fd.getReturnType();
   if (!r->isVoidType() && (!r->isScalarType() || r->isPointerType() || r->isMemberPointerType() ||
@@ -50,12 +53,7 @@ std::optional<std::expected<DeclaredEffect, std::string>> declaredEffect(const F
     if (p->getType()->isPointerType())
       return fail("PORK_EFFECT(" + word + ") on " + name + ", which has the pointer parameter '" +
                   p->getNameAsString() + "': not supported yet");
-  return word == "reads" ? DeclaredEffect::reads : DeclaredEffect::self;
-}
-
-std::string effectText(DeclaredEffect e) {
-  return e == DeclaredEffect::reads ? "reads its arguments, keeps no loan"
-                                    : "changes only the object, reads its arguments, keeps no loan";
+  return *shape;
 }
 
 }  // namespace pork

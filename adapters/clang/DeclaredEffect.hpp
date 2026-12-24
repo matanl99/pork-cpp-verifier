@@ -4,17 +4,26 @@
 // (an imported summary), and every caller's verdict shows it.
 #pragma once
 
+#include "LoanSummaries.hpp"
+
 #include <clang/AST/Decl.h>
 
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace pork {
 
-enum class DeclaredEffect {
-  reads,  // reads its arguments (and *this), writes nothing, keeps no loan
-  self,   // as reads, and changes *this, not through what it holds
+// A word of std.txt that a trusted function may declare, and what it says
+// in the loan model's terms. Another word is one more row of the table in
+// DeclaredEffect.cpp, if a summary can say it with these fields.
+struct DeclaredEffect {
+  LoanEffect effect;
+  std::string_view text;  // what the callers' verdicts say
+  bool needsObject;       // a method with *this only
+  bool changesObject;     // writes *this itself (not through what it holds); owners in it may be left empty
+  bool operator==(const DeclaredEffect& o) const { return effect == o.effect; }
 };
 
 // nullopt: no PORK_EFFECT on the function. An error: the mark does not hold
@@ -22,6 +31,6 @@ enum class DeclaredEffect {
 std::optional<std::expected<DeclaredEffect, std::string>> declaredEffect(const clang::FunctionDecl& fd);
 
 // What the callers' verdicts say: "reads its arguments, keeps no loan".
-std::string effectText(DeclaredEffect e);
+inline std::string effectText(const DeclaredEffect& e) { return std::string(e.text); }
 
 }  // namespace pork
