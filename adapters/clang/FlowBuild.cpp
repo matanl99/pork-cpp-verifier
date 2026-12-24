@@ -1497,14 +1497,24 @@ class Builder {
     // `op=` de nya.
     // En initierare utvärderas två gånger (som egen rot i CFG:n och i
     // deklarationen): skrivningen görs bara den första.
+    // BRZ-3: a write that && or || or ?: may skip happens or not depending
+    // on the conditions that choose it, so the place depends on them too.
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp()) {
       FlowValues v = eval(b->getRHS());
-      if (innerWrites_.insert(b).second)
-        assign(b->getLHS(), std::move(v), b->isCompoundAssignmentOp(), mayBeSkipped(b));
+      if (innerWrites_.insert(b).second) {
+        bool maybe = mayBeSkipped(b);
+        if (maybe && !skipConditions(b, v)) return {};
+        assign(b->getLHS(), std::move(v), b->isCompoundAssignmentOp(), maybe);
+      }
       return eval(b->getLHS());
     }
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->isIncrementDecrementOp()) {
-      if (innerWrites_.insert(u).second) assign(u->getSubExpr(), {}, true, mayBeSkipped(u));
+      if (innerWrites_.insert(u).second) {
+        bool maybe = mayBeSkipped(u);
+        FlowValues v;
+        if (maybe && !skipConditions(u, v)) return {};
+        assign(u->getSubExpr(), std::move(v), true, maybe);
+      }
       return eval(u->getSubExpr());
     }
     FlowValues v;
@@ -1525,6 +1535,31 @@ class Builder {
       if (const auto* c = dyn_cast<AbstractConditionalOperator>(up); c != nullptr && c->getCond() != at) return true;
     }
     return false;
+  }
+
+  // BRZ-3: the values of the conditions that && or || or ?: test before e
+  // (the left operand of && and ||, the condition of ?:), appended to v.
+  // A condition is evaluated again here, so it may not add statements (a
+  // call): then the flow is not computed.
+  bool skipConditions(const Expr* e, FlowValues& v) {
+    const Stmt* at = e;
+    for (const Stmt* up = pm_->getParent(at); up != nullptr && isa<Expr>(up); at = up, up = pm_->getParent(up)) {
+      const Expr* cond = nullptr;
+      if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && b->isLogicalOp() && b->getRHS() == at)
+        cond = b->getLHS();
+      if (const auto* c = dyn_cast<AbstractConditionalOperator>(up); c != nullptr && c->getCond() != at)
+        cond = c->getCond();
+      if (cond == nullptr) continue;
+      std::size_t before = block_->stmts.size();
+      FlowValues cv = eval(cond);
+      if (!g_.unsupported.empty()) return false;
+      if (block_->stmts.size() != before) {
+        fail("a write inside &&, || or ?: whose condition calls a function");
+        return false;
+      }
+      append(v, std::move(cv));
+    }
+    return true;
   }
 
   // En lambda direkt som argument (std::visit(f, v), std::ranges::sort(v, f)).

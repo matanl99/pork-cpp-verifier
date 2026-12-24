@@ -118,6 +118,14 @@ which throws std::bad_weak_ptr when no owner is left (`std::shared_ptr<int>
 q(w);`: `not computed: construction of 'std::shared_ptr' from a
 'std::weak_ptr' reads the count of owners, which other owners change`).
 
+A write inside an expression (STN-20: `=`, `op=`, `++`, `--`) that `&&`,
+`||` or a branch of `?:` may skip is a write that may not happen, and
+whether it happens depends on the conditions tested before it, so the
+place depends on them too (`(void)(t && (z = x) > 0); return z;`: the
+result depends on t and x). When such a condition calls a function the
+flow is not computed (`not computed: a write inside &&, || or ?: whose
+condition calls a function`).
+
 For a single STN-106 field owning an arithmetic value, a direct read of
 `*p` observes `this.p[*]`. The field includes presence and payload. A
 move constructor consisting only of a literal null exchange transfers
