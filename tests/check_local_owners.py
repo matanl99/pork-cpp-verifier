@@ -32,7 +32,7 @@ check("scalar.cpp", {
     "twice": reject + "second delete",
     "overwrite": reject + "owner overwrite",
     "parameter": "not-stone: delete-expression",
-    "array_form": reject + "requires initialized scalar",
+    "array_form": "stone",
     "wrong_delete": reject + "delete requires",
 }, "--local-owners")
 result = run("scalar.cpp", "--local-owners", "--receipt-out=unused")
@@ -109,3 +109,8 @@ check("copies.cpp", {"copy_empty": "stone", "independent": "stone", "assign": "s
                      "unsafe_copy": "not-stone: local variable"}, "--local-owners")
 check("copies.cpp", {"copy_empty_read": "not-stone: loans: passes",
                      "assign_empty_read": "not-stone: loans: passes"}, "--local-owners")
+check("arrays.cpp", {"dynamic": "not-stone: new-expression"})
+check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
+                     "mismatch": reject + "delete requires", "interior": reject + "delete requires",
+                     "wrong_transfer": reject + "call requires", "escape_array": "not-stone: new-expression"},
+      "--local-owners")

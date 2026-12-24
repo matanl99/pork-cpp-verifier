@@ -5549,3 +5549,5 @@ A const value() method may return a const lvalue reference from dereferencing th
 Allow noexcept moves from a full slot by taking the field and resetting the source immediately. Assignment requires a self guard and clear before taking the field. STN-108 still rejects an explicit self move and a possibly empty source. Bronze cannot summarize resettable field effects.
 
 A copy starts empty and calls the checked allocate operation on the source value only when the source is full. Assignment guards against self copy, clears first and follows the same protocol. Failure leaves an empty destination and preserves the source. Direct assignment of a local to itself leaves that object unchanged.
+
+A local new T[n]{} of arithmetic elements uses the array form. The length must be a simple scalar expression. Even zero-length allocations require delete[] on the original base. The array form cannot cross a scalar transfer contract.

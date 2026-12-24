@@ -823,9 +823,14 @@ Reason Checker::expr(const Expr* e) {
     if (!types_.owning().sanctioned(n) && !(ownership_ && ownership_->checked(n))) return std::string("new-expression outside the initializer of an owning field (STN-106)");
     if (n->getInitializer() == nullptr)
       return "new " + types_.typeName(n->getAllocatedType()) + " without an initializer (fields not initialized)";
+    if (n->isArray() && n->getArraySize())
+      if (auto r = expr(*n->getArraySize())) return r;
     if (auto r = recordCallee(*n->getOperatorNew())) return r;
     if (const FunctionDecl* d = n->getOperatorDelete())
       if (auto r = recordCallee(*d)) return r;
+    // Empty braces on a scalar array have no user expressions to visit.
+    if (n->isArray() && ownership_ && ownership_->checked(n) && n->getAllocatedType()->isArithmeticType())
+      return {};
     return expr(n->getInitializer());
   }
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {

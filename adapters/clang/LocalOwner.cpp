@@ -66,6 +66,12 @@ struct Check {
   bool loop = false;
   std::set<const FunctionDecl*>* transfers = nullptr;
 
+  bool arrayOwner() const {
+    if (!owner) return false;
+    const auto* n = dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts());
+    return n && n->isArray();
+  }
+
   bool loopHeader(const Stmt* s) const {
     if (const auto* w = dyn_cast<WhileStmt>(s))
       return !w->getConditionVariable() && value(w->getCond());
@@ -159,7 +165,7 @@ struct Check {
     }
     if (const auto* call = dyn_cast<CallExpr>(s)) {
       const auto* dest = call->getDirectCallee();
-      if (!dest || !consumer(*dest) || (call->getNumArgs() == 2 && !value(call->getArg(1))) ||
+      if (arrayOwner() || !dest || !consumer(*dest) || (call->getNumArgs() == 2 && !value(call->getArg(1))) ||
           variable(call->getArg(0)) != owner)
         return "call requires a verified transfer of the original owner at line " + line(s);
       transfers->insert(dest);
@@ -167,8 +173,8 @@ struct Check {
       return {};
     }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
-      if (d->isArrayForm() || variable(d->getArgument()) != owner)
-        return "delete requires the scalar owner at line " + line(s);
+      if (d->isArrayForm() != arrayOwner() || variable(d->getArgument()) != owner)
+        return "delete requires the original base and matching allocation form at line " + line(s);
       nodes.insert(s);
       return {};
     }
@@ -215,10 +221,17 @@ struct Check {
   bool allocation(const CXXNewExpr* n, QualType target) const {
     if (!n || !target->isPointerType()) return false;
     const QualType t = n->getAllocatedType();
-    return fd.getASTContext().hasSameUnqualifiedType(target->getPointeeType(), t) &&
-           !n->isArray() && !n->getNumPlacementArgs() &&
-           (scalar(t) ? value(n->getInitializer()) : object(t, n->getInitializer())) &&
-           n->getOperatorNew() && n->getOperatorNew()->isReplaceableGlobalAllocationFunction();
+    if (!fd.getASTContext().hasSameUnqualifiedType(target->getPointeeType(), t) ||
+        n->getNumPlacementArgs() || !n->getOperatorNew() ||
+        !n->getOperatorNew()->isReplaceableGlobalAllocationFunction()) return false;
+    if (n->isArray()) {
+      // Only a local site carries the array form. It cannot cross a scalar contract.
+      if (!owner || owner->getInit()->IgnoreParenImpCasts() != n || !n->getArraySize() ||
+          !value(*n->getArraySize())) return false;
+      const auto* init = dyn_cast_or_null<InitListExpr>(n->getInitializer());
+      return scalar(t) && init && !init->getNumInits();
+    }
+    return scalar(t) ? value(n->getInitializer()) : object(t, n->getInitializer());
   }
 
   const Expr* factory(const FunctionDecl& f, unsigned depth = 0) const {
