@@ -96,12 +96,15 @@ bool LoanChecker::viewData(const CXXMemberCallExpr* mc) const {
          !isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType().getNonReferenceType());
 }
 
-// The type has a data() as above.
+// The type has a data() as above, or a begin() that is null when it is
+// empty (std::initializer_list, whose iterator is a pointer; STN-89).
 bool LoanChecker::viewType(QualType t) const {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || isUniquePtr(t.getNonReferenceType())) return false;
   for (const CXXMethodDecl* m : rd->getDefinition()->methods())
-    if (m->getNameAsString() == "data" && libraryRuleImpl(ctx_.lib, m).resultNullIfEmpty) return true;
+    if (m->getIdentifier() != nullptr && (m->getName() == "data" || m->getName() == "begin") &&
+        libraryRuleImpl(ctx_.lib, m).resultNullIfEmpty)
+      return true;
   return false;
 }
 
@@ -169,7 +172,53 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
     const Expr* o = mc->getImplicitObjectArgument();
     return viewType(o->getType()) ? o : nullptr;
   };
+  // std::empty(c) and std::size(c) are c.empty() and c.size()
+  // ([iterator.range]; for an initializer_list, il.size() == 0 and
+  // il.size()), and so are std::ranges::empty and size
+  // ([range.prim.empty], [range.prim.size]): one rule, every spelling.
+  auto free = [&](const Expr* x, const char* name) -> const Expr* {
+    const auto* call = dyn_cast<CallExpr>(x->IgnoreParenImpCasts());
+    const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+    if (f == nullptr || isa<CXXMemberCallExpr>(call)) return nullptr;
+    const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;  // a niebloid's operator()
+    bool named = first == 0 ? !isa<CXXMethodDecl>(f) && library::inStdNamespace(*f) && f->getIdentifier() != nullptr &&
+                                  f->getName() == name
+                            : niebloid(*f) == name;
+    if (!named || call->getNumArgs() != first + 1) return nullptr;
+    const Expr* o = call->getArg(first);
+    // A parameter by value (std::empty(initializer_list<T>)): the copy's source.
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(o->IgnoreParenImpCasts());
+        ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+      o = ce->getArg(0);
+    return viewType(o->getType()) ? o : nullptr;
+  };
   if (const Expr* o = member(c, "empty")) return EmptinessTest{o, false};
+  if (const Expr* o = free(c, "empty")) return EmptinessTest{o, false};
+  // `c.begin() != c.end()` (or ==, cbegin, cend): c is not empty (is
+  // empty) on the true branch ([container.reqmts]: empty() is begin() == end()).
+  {
+    const Expr* l = nullptr;
+    const Expr* r = nullptr;
+    bool ne = false;
+    if (const auto* b = dyn_cast<BinaryOperator>(c); b != nullptr && b->isEqualityOp())
+      l = b->getLHS(), r = b->getRHS(), ne = b->getOpcode() == BO_NE;
+    else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+             oc != nullptr && oc->getNumArgs() == 2 &&
+             (oc->getOperator() == OO_EqualEqual || oc->getOperator() == OO_ExclaimEqual))
+      l = oc->getArg(0), r = oc->getArg(1), ne = oc->getOperator() == OO_ExclaimEqual;
+    if (l != nullptr) {
+      auto ends = [&](const Expr* x, bool end) -> const Expr* {
+        const Expr* o = member(x, end ? "end" : "begin");
+        return o != nullptr ? o : member(x, end ? "cend" : "cbegin");
+      };
+      for (int swap = 0; swap < 2; ++swap, std::swap(l, r))
+        if (const Expr* a = ends(l, false); a != nullptr)
+          if (const Expr* z = ends(r, true); z != nullptr &&
+                                                    Expr::isSameComparisonOperand(a->IgnoreParenImpCasts(),
+                                                                                  z->IgnoreParenImpCasts()))
+            return EmptinessTest{a, ne};
+    }
+  }
   const auto* b = dyn_cast<BinaryOperator>(c);
   if (b == nullptr) return std::nullopt;
   auto zero = [&](const Expr* x) {
@@ -185,6 +234,7 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
     else if (op != BO_EQ && op != BO_NE) return std::nullopt;
   }
   const Expr* o = member(l, "size");
+  if (o == nullptr) o = free(l, "size");
   if (o == nullptr || !zero(r)) return std::nullopt;
   if (op == BO_EQ) return EmptinessTest{o, false};
   if (op == BO_NE || op == BO_GT) return EmptinessTest{o, true};
@@ -379,8 +429,23 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   // STN-227: the size and capacity after reserve or push_back, decided
   // before the call's change is forgotten below.
   auto sizeCap = sizeCapAfter(st, s);
+  // `c.push_back(x)`, `c.emplace_back(...)`: c has an element after the
+  // call ([sequence.reqmts]), so its data() is no null pointer, until
+  // anything may change it again. Only one place: an alias may be another
+  // object.
+  std::vector<Place> grown;
+  {
+    const Stmt* x = st;
+    if (const auto* w = dyn_cast<ExprWithCleanups>(x)) x = w->getSubExpr();
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && trackViews_ &&
+                                                         appendsAtBack(mc, mc->getMethodDecl()) &&
+                                                         viewType(mc->getImplicitObjectArgument()->getType())) {
+      std::vector<Place> ps = trackedPlaces(mc->getImplicitObjectArgument(), s);
+      if (ps.size() == 1 && strong(ps.front())) grown = ps;
+    }
+  }
   if (s.nonEmpty.empty() && s.backFull.empty() && s.elementsFull.empty() && pushed.empty() && keepElements.empty() &&
-      s.sizeCap.empty() && !sizeCap && !isa<DeclStmt>(st))
+      s.sizeCap.empty() && !sizeCap && grown.empty() && !isa<DeclStmt>(st))
     return;
   auto forget = [&](const Place& c) {
     // STN-236: also through another owner of the object behind a std::shared_ptr.
@@ -396,12 +461,14 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
     State& s;
     std::vector<Place>& keep;
     std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>>& sizeCap;
+    std::vector<Place>& grown;
     ~Pushed() {
+      for (const Place& p : grown) s.nonEmpty.insert(p);
       for (const Place& p : to) s.backFull.insert(p);
       for (const Place& p : keep) s.elementsFull.insert(p);
       if (sizeCap) s.sizeCap[sizeCap->first] = sizeCap->second;
     }
-  } apply{pushed, s, keepElements, sizeCap};
+  } apply{pushed, s, keepElements, sizeCap, grown};
   auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
     bool std = fd != nullptr && library::usesLibraryLoanRules(*fd);
@@ -443,6 +510,12 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
         else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(init)) init = b->getSubExpr(), more = true;
         else if (const auto* f = dyn_cast<CXXFunctionalCastExpr>(init)) init = f->getSubExpr(), more = true;
         else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(init)) init = m->getSubExpr(), more = true;
+      }
+      // `std::initializer_list<int> l = {1, 2}`: a list written in place
+      // with elements ([dcl.init.list]: its array has as many).
+      if (init != nullptr && trackViews_ && nonEmptyList(init)) {
+        s.nonEmpty.insert(p);
+        continue;
       }
       const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init);
       if (ce == nullptr || ce->getNumArgs() == 0 || !trackViews_) continue;

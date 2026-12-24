@@ -1,0 +1,4 @@
+# Trusted for 1081_emptiness_tests_every_spelling.cpp, beside the builtin std trust.
+std::empty
+std::size
+std::ranges::empty

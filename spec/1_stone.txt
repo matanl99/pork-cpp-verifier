@@ -866,16 +866,25 @@ and on a std::array<T, N> with N > 0, whose elements are in the object,
 initialized or not ([vector.data], [string.view.cons], [span.cons],
 [string.accessors], [array.overview]), and on a local container declared
 from an initializer list with elements (`std::vector<int> v{a};`, also `=
-{a}`), which has as many ([sequence.reqmts]), until anything may change it
+{a}`), which has as many ([sequence.reqmts]), and on a container just
+given an element by `c.push_back(x)` or `c.emplace_back(...)` (one place,
+no alias), until anything may change it
 (a call with it, a write to an element); `std::data(c)`,
 `std::ranges::data(c)` and `std::ranges::cdata(c)` are `c.data()`
 ([iterator.range], [range.prim.data]), so a test of c's emptiness makes
-them non-null as it makes `c.data()`, and
+them non-null as it makes `c.data()`. A test of emptiness is
+`c.empty()`, `c.size()` against 0, `std::empty(c)`, `std::size(c)` and
+`std::ranges::empty`/`size` of it ([iterator.range], [range.prim.empty],
+[range.prim.size]), and `c.begin()` against `c.end()` (also cbegin/cend;
+[container.reqmts]: empty() is begin() == end()), and
+
 `u.get()` is null when u may be empty, so a copy of it requires u non-empty
 like `u.get()->m` (STN-89). Where a std class's iterator is a pointer,
 begin() and cbegin() of a std::string_view and begin() of a
 std::initializer_list are data(): null when the object may be empty
-([string.view.iterators], [support.initlist.access]), and end() and cend()
+([string.view.iterators], [support.initlist.access]), so a test of its
+emptiness makes them non-null, and a local initializer_list initialized by
+a braced list with elements is not empty ([dcl.init.list]), and end() and cend()
 of any std class are one past the end, the null of the model, as for a
 std::array: `*s.begin()` is rejected, and `p != s.end()` makes p
 non-null on its branch. Another std member function returning a pointer
