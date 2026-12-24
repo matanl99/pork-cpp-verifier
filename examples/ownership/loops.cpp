@@ -30,3 +30,42 @@ void retained(int n) {
     delete p;
   }
 }
+int loop_ret(int n) {
+  for (int i = 0; i < n; ++i) {
+    int* p = new int(i);
+    delete p;
+  }
+  return 0;
+}
+int loop_sum(int n) {
+  int s = 0;
+  for (int i = 0; i < n; ++i) {
+    int* p = new int(i);
+    delete p;
+  }
+  int result = s;
+  return result;
+}
+int loop_break(bool run) {
+  while (run) {
+    int* p = new int(1);
+    break;
+  }
+  return 0;
+}
+int loop_released(int n) {
+  for (int i = 0; i < n; ++i) {
+    int* p = new int(i);
+    delete p;
+    int x = *p;
+  }
+  return 0;
+}
+int loop_extra(int n) {
+  for (int i = 0; i < n; ++i) {
+    int* p = new int(i);
+    delete p;
+  }
+  ++n;
+  return n;
+}

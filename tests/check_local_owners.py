@@ -70,6 +70,8 @@ check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "li
 
 check("local.cpp", {"iterations": "stone", "skipped_cleanup": reject + "live owner"}, "--local-owners")
 check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live owner",
+                    "loop_ret": "stone", "loop_sum": "stone", "loop_break": reject + "live owner",
+                    "loop_released": reject + "released", "loop_extra": reject + "expected scalar",
                     "retained": "not-stone"}, "--local-owners")
 check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"}, "--local-owners")
 check("unwind.cpp", {"released_throw": "stone", "handler_missing": reject,

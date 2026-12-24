@@ -346,10 +346,21 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
       return;
     }
   }
-  const auto* first = block->body_front();
+  // The enclosing scope can hold scalar values only. No pointer or loan
+  // from one iteration can reach the next through these declarations.
+  const auto* outer = block;
+  auto site = outer->body_begin();
+  auto scalarDeclaration = [](const Stmt* s, const Check& check) {
+    const auto* v = declaration(s);
+    return v && scalar(v->getType()) && check.value(v->getInit());
+  };
+  Check prefix{fd, nullptr, nodes_};
+  while (site != outer->body_end() && scalarDeclaration(*site, prefix)) ++site;
+  if (site == outer->body_end()) return;
+  const auto* first = *site;
   const bool loop = isa<ForStmt, WhileStmt>(first);
+  if (!loop && site != outer->body_begin()) return;
   if (loop) {
-    if (block->size() != 1) return;
     const Stmt* inner = isa<ForStmt>(first) ? cast<ForStmt>(first)->getBody() : cast<WhileStmt>(first)->getBody();
     block = dyn_cast<CompoundStmt>(inner);
     if (!block || block->body_empty()) return;
@@ -380,6 +391,16 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
     callees_.insert(call->getDirectCallee());
   } else {
     return;
+  }
+  if (loop) {
+    for (auto it = site + 1; it != outer->body_end(); ++it) {
+      if (scalarDeclaration(*it, check)) continue;
+      const auto* ret = dyn_cast<ReturnStmt>(*it);
+      if (ret && it + 1 == outer->body_end() &&
+          (!ret->getRetValue() || check.value(ret->getRetValue()))) continue;
+      failure = "local ownership: expected scalar declarations or a final return after the loop";
+      return;
+    }
   }
   if (auto why = check.body(block, init)) {
     nodes_.clear();

@@ -5530,6 +5530,10 @@ its body. Independent proofs remain eligible for Silver and Gold.
 
 Loop extension [test: local_owners]
 A single counted for or simple while may enclose the entire owner block.
+Initialized arithmetic locals may precede or follow the loop. A final
+return may follow them. Initializers and the returned value must satisfy
+the same closed scalar expression grammar. No owner or loan may escape
+the loop body.
 All loans must be local to that block. Reject a live obligation on reentry,
 return or exit. A fresh acquisition clears the previous release witness.
 Break and continue have their ordinary control-flow edges.
