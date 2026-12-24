@@ -14,6 +14,7 @@
 #include "PureExchange.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/Lex/Lexer.h>
 #include "QueuePorts.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -1101,6 +1102,41 @@ bool Checker::taskArgument(const Expr* e) const {
       return false;
     e = up;
   }
+}
+
+// STN-191, [iterator.requirements.general]: a range [first, last) given to
+// std is valid only when last is reachable from first. Two positions in one
+// array whose length the type gives, with first after last, make the call
+// undefined whatever the elements are (`std::find(std::end(a),
+// std::begin(a), x)`). With a run-time length (`c.data() + c.size()`,
+// `c.data()`) the call is undefined only for a non-empty container: a
+// question of values, Silver's.
+Reason Checker::reversedRange(const CallParts& c) const {
+  const FunctionDecl& callee = *c.callee;
+  if (!inSystemHeader(callee) || !library::loanNamespace(callee) || isa_and_nonnull<CXXOperatorCallExpr>(c.call))
+    return std::nullopt;
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  for (unsigned i = 0; i < c.args.size(); ++i)
+    for (unsigned j = i + 1; j < c.args.size(); ++j) {
+      if (!c.args[i]->getType()->isPointerType() || !c.args[j]->getType()->isPointerType() ||
+          !types_.libraryInterval(callee, i, j))
+        continue;
+      auto first = array_positions::position(c.args[i], ctx);
+      auto last = array_positions::position(c.args[j], ctx);
+      if (!first || !last || first->key != last->key || !first->length || !last->length || first->at <= last->at)
+        continue;
+      std::string array = "a";
+      if (first->array != nullptr) {
+        llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getTokenRange(first->array->getSourceRange()),
+                                                    ctx.getSourceManager(), ctx.getLangOpts());
+        if (!text.empty() && !first->array->getBeginLoc().isMacroID()) array = text.str();
+      }
+      return "calls " + trustName(callee) + " with a range of '" + array + "' from element " +
+             std::to_string(first->at) + " to element " + std::to_string(last->at) +
+             ": the end lies before the start, so it is not reached from it (STN-191, "
+             "[iterator.requirements.general]; the whole array is std::begin(" + array + "), std::end(" + array + "))";
+    }
+  return std::nullopt;
 }
 
 Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {

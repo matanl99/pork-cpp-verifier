@@ -987,6 +987,15 @@ within [0, N]:
     next to each other, positions i <= j of the same array, and no other
     pointer argument (`std::sort(a, a + 4)`, `std::fill(a + 1, std::end(a) - 1,
     0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound);
+    positions i > j of the same array as a range (interval(i,j) in
+    summaries/std.txt) of a std function, member or constructor are
+    rejected however they are written, also `std::end(a), std::begin(a)`,
+    where nothing else needs a permission: last is not reachable from first
+    ([iterator.requirements.general]), so the call is undefined whatever
+    the elements are (`calls std::find with a range of 'a' from element 4
+    to element 0: the end lies before the start ...`). A range whose length
+    is known only at run time (`c.data() + c.size(), c.data()`) is
+    undefined only when c is not empty: a question of values, for Silver;
   - the destination of copy() of a std::basic_string or std::basic_string_view
     (`s.copy(a + i, k, pos)`, [string.copy], [string.view.ops]) with a
     constant count k and i + k <= N: it writes at most k characters and adds

@@ -581,6 +581,7 @@ class Checker {
     ~CurrentExpr() { slot = saved; }
   };
   const CallExpr* currentCall(const FunctionDecl& callee) const;
+  Reason reversedRange(const CallParts& c) const;
   std::string callSite() const;
 
   // In CheckerExpressions.cpp: expressions, this, uninitialized values, casts, statics, narrow std contracts.

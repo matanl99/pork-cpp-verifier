@@ -1,0 +1,11 @@
+std::begin
+std::end
+std::cbegin
+std::cend
+std::find
+std::equal
+std::accumulate
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::allocator

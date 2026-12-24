@@ -123,7 +123,7 @@ void sort_across() {
 }
 
 // rules: STN-191
-// expect: not-stone: pointer arithmetic or ordering: + (into an array
+// expect: not-stone: calls std::sort with a range of 'r' from element 3 to element 1: the end lies before the start
 void sort_reversed() {
   int r[4] = {};
   std::sort(r + 3, r + 1);
