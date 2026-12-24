@@ -1255,8 +1255,16 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   if (const auto* u = dyn_cast<UnaryOperator>(range->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
     if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
       deref = isa<VarDecl>(dr->getDecl()) && dr->getType()->isPointerType();
-  if (!container && !table && !returned && !temporary && !deref)
+  if (!container && !table && !returned && !temporary && !deref) {
+    const Expr* base = range->IgnoreParenImpCasts();
+    while (const auto* member = dyn_cast<MemberExpr>(base)) {
+      if (member->isArrow()) break;
+      base = member->getBase()->IgnoreParenImpCasts();
+    }
+    if (isa<CallExpr>(base) && base->isLValue())
+      return "range-for over the result of a call (bind it to a local reference first)";
     return "range-for over a temporary (needs a variable or field)";
+  }
   // STN-21: the range is the initializer of a declaration of its
   // own, `auto&& __range = range;` ([stmt.ranged]/1), evaluated whole
   // before begin(), end() and the body: a place for one call with a side

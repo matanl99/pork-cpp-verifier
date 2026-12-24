@@ -141,3 +141,28 @@ PORK_RUN_CASES(
        return sum_at(m, 1) == 5 ? 0 : 1;
      }})
 #endif
+
+struct Bucket { std::vector<int> values; };
+struct Store {
+  Bucket bucket;
+  // rules: STN-10
+  // expect: stone: assuming
+  const Bucket& get() const { return bucket; }
+
+  // rules: STN-98
+  // expect: not-stone: range-for over the result of a call (bind it to a local reference first)
+  int direct() const {
+    int total = 0;
+    for (int x : get().values) total += x;
+    return total;
+  }
+
+  // rules: STN-98
+  // expect: stone: assuming
+  int bound() const {
+    const Bucket& b = get();
+    int total = 0;
+    for (int x : b.values) total += x;
+    return total;
+  }
+};

@@ -213,6 +213,11 @@ Changes since 0.15.0.
   `at_index(i).x`, where `at_index` returns a const reference into the
   object it was called on, is accepted as `return at_index(i);` already
   was. A local or a temporary as the source is still rejected (STN-10).
+- **The reason for a range-for over a field of a call result says what
+  the call returned.** When the call returns a reference and not a
+  temporary, the reason no longer speaks of a temporary and shows how to
+  bind the result before the loop. The loop is rejected as before
+  (STN-98).
 
 ### Silver
 
