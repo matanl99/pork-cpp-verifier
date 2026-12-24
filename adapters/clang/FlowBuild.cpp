@@ -1,6 +1,7 @@
 #include "LockedStatic.hpp"
 #include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
+#include "FlowTypeQueries.hpp"
 #include "ScalarOwner.hpp"
 #include "Assert.hpp"
 #include "Memset.hpp"
@@ -820,7 +821,7 @@ class Builder {
 
   bool viewCandidate(const VarDecl& vd) const {
     return vd.hasLocalStorage() && !vd.isImplicit() && !isa<ParmVarDecl>(vd) && !vd.getType()->isReferenceType() &&
-           (stringViewType(vd.getType()) || stdIterator(vd.getType()->getAsCXXRecordDecl())) &&
+           (stringViewType(vd.getType()) || flowtypes::stdIterator(vd.getType()->getAsCXXRecordDecl())) &&
            vd.getParentFunctionOrMethod() == &fd_;
   }
 
@@ -857,7 +858,7 @@ class Builder {
     if (const auto* co = dyn_cast<ConditionalOperator>(e))
       return addIteratorTargets(co->getTrueExpr(), out) && addIteratorTargets(co->getFalseExpr(), out);
     if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {  // a copy, or iterator -> const_iterator
-      if (ce->getNumArgs() != 1 || !stdIterator(ce->getArg(0)->getType()->getAsCXXRecordDecl())) return false;
+      if (ce->getNumArgs() != 1 || !flowtypes::stdIterator(ce->getArg(0)->getType()->getAsCXXRecordDecl())) return false;
       return addIteratorTargets(ce->getArg(0), out);
     }
     if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
@@ -885,7 +886,7 @@ class Builder {
       for (unsigned i = isa<CXXOperatorCallExpr>(c) ? 1 : 0; i < c->getNumArgs(); ++i) {
         const Expr* a = c->getArg(i);
         if (isa<CXXDefaultArgExpr>(a)) continue;  // std::identity as the projection
-        if (stdIterator(a->getType()->getAsCXXRecordDecl())) {
+        if (flowtypes::stdIterator(a->getType()->getAsCXXRecordDecl())) {
           if (!addIteratorTargets(a, out)) return false;
           any = true;
         } else if (owningContainer(a->getType())) {
@@ -995,7 +996,7 @@ class Builder {
   // The places a string view value views (see viewTargets).
   bool addViewTargets(const Expr* e, std::vector<std::string>& out) {
     e = e->IgnoreImplicit()->IgnoreParens();
-    if (stdIterator(e->getType()->getAsCXXRecordDecl())) return addIteratorTargets(e, out);  // BRZ-13
+    if (flowtypes::stdIterator(e->getType()->getAsCXXRecordDecl())) return addIteratorTargets(e, out);  // BRZ-13
     if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(e)) return addViewTargets(fc->getSubExpr(), out);
     if (const auto* co = dyn_cast<ConditionalOperator>(e))
       return addViewTargets(co->getTrueExpr(), out) && addViewTargets(co->getFalseExpr(), out);
@@ -2321,7 +2322,7 @@ class Builder {
     // expired and lock read the control block, which every owner and
     // observer of the object shares. A reset or a copy of another owner
     // changes it, and the flow does not follow that (BRZ-3).
-    if (std::optional<std::string> q = ownershipQuery(*callee)) {
+    if (std::optional<std::string> q = flowtypes::ownershipQuery(*callee)) {
       fail("call of '" + *q + "' reads the count of owners, which other owners change");
       return {};
     }
@@ -2390,7 +2391,7 @@ class Builder {
       // BRZ-12: a const member of a standard iterator (`*s.begin()`,
       // `s.rbegin()->x`) changes nothing itself; a write through the
       // reference it gives is an expression of its own, which needs a place.
-      if (writes && md->isConst() && stdIterator(md->getParent())) writes = false;
+      if (writes && md->isConst() && flowtypes::stdIterator(md->getParent())) writes = false;
       if (writes && !p) {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
         return {};
@@ -2495,8 +2496,8 @@ class Builder {
       }
       // BRZ-12: a comparison or difference of standard iterators
       // (`s.end() != s.begin()`) only reads them.
-      bool iteratorOperand = !t.isNull() && !writable && iteratorOperator(*callee) &&
-                             stdIterator(t.getNonReferenceType()->getAsCXXRecordDecl());
+      bool iteratorOperand = !t.isNull() && !writable && flowtypes::iteratorOperator(*callee) &&
+                             flowtypes::stdIterator(t.getNonReferenceType()->getAsCXXRecordDecl());
       if (!t.isNull() && !writable && refLike(t) && !stringViewParameter(t) && !t->isFunctionPointerType() &&
           !iteratorOperand) {
         // x.begin() or x.end() of a local or a by-value parameter, to a std
@@ -2625,47 +2626,6 @@ class Builder {
   bool stdThrows(const FunctionDecl& f, llvm::ArrayRef<const Expr*> args) {
     if (!programThrows_) programThrows_.emplace(fd_.getASTContext());
     return pork::stdCallMayThrow(f, args, *programThrows_);
-  }
-
-  static std::optional<std::string> ownershipQuery(const FunctionDecl& f) {
-    const auto* md = dyn_cast<CXXMethodDecl>(&f);
-    if (md == nullptr || !md->getParent()->isInStdNamespace() || md->getIdentifier() == nullptr ||
-        md->getParent()->getIdentifier() == nullptr)
-      return std::nullopt;
-    llvm::StringRef cls = md->getParent()->getName();
-    cls.consume_front("__");
-    if (cls != "shared_ptr" && cls != "weak_ptr") return std::nullopt;
-    llvm::StringRef n = md->getName();
-    if (n != "use_count" && n != "expired" && n != "lock" && n != "unique") return std::nullopt;
-    return "std::" + cls.str() + "::" + n.str();
-  }
-
-  // An iterator class of the standard library (a class with
-  // iterator_category declared in a system header: std::reverse_iterator,
-  // libstdc++'s __gnu_cxx::__normal_iterator).
-  static bool stdIterator(const CXXRecordDecl* rd) {
-    if (rd == nullptr || !rd->hasDefinition()) return false;
-    rd = rd->getDefinition();
-    return rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
-           !lookupName(*rd, "iterator_category").empty();
-  }
-
-  // A comparison or difference operator declared in a system header.
-  static bool iteratorOperator(const FunctionDecl& f) {
-    if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return false;
-    switch (f.getOverloadedOperator()) {
-      case OO_EqualEqual:
-      case OO_ExclaimEqual:
-      case OO_Less:
-      case OO_LessEqual:
-      case OO_Greater:
-      case OO_GreaterEqual:
-      case OO_Spaceship:
-      case OO_Minus:
-        return true;
-      default:
-        return false;
-    }
   }
 
   // A view or iterator the program declares as a local (not the compiler's

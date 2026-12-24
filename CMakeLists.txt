@@ -137,6 +137,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorStdFunction.cpp
   adapters/clang/CStdTypes.cpp
   adapters/clang/FlowBuild.cpp
+  adapters/clang/FlowTypeQueries.cpp
   adapters/clang/FlowAggregates.cpp
   adapters/clang/Crtp.cpp
   adapters/clang/NativeInteger.cpp
