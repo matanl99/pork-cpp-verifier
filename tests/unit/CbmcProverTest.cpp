@@ -618,3 +618,27 @@ TEST(CbmcPortfolio, MalformedOutputIsNotATimeout) {
   EXPECT_FALSE(p.prove(kProvable));
   EXPECT_EQ(p.retries(), 0u);
 }
+
+TEST(CbmcPortfolio, DiamondDivisionOnlyRoutesMarkedProgramsAndFallsBackOnToolError) {
+  if (!haveCbmc()) GTEST_SKIP();
+  // Let the mock fail on SMT. The ordinary run must still find the overflow.
+  Script log("");
+  Script tool("log='" + log.str() + "'\n" + R"(case " $* " in
+  *" --bitwuzla "*) echo smt >> "$log"; exit 6 ;;
+  *) exec cbmc "$@" ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  const auto ordinary = CbmcProver(o).configuration();
+  o.diamondBitwuzla = true;
+  CbmcProver p(o);
+  EXPECT_NE(ordinary, p.configuration());
+  auto bad = p.prove(std::string(pork::kDiamondDivision) + "\n" + kOverflow);
+  ASSERT_TRUE(bad && !bad->empty());
+  auto good = p.prove(kProvable);
+  ASSERT_TRUE(good && good->empty());
+  auto calls = llvm::MemoryBuffer::getFile(log.path);
+  ASSERT_TRUE(calls);
+  EXPECT_EQ((*calls)->getBuffer().str(), "#!/bin/sh\nsmt\n");
+}

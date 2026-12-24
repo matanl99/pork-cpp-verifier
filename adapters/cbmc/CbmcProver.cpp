@@ -218,6 +218,7 @@ std::string CbmcProver::configuration() const {
     if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt);
     else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
+    if (options_.diamondBitwuzla) out += "\ndiamond constant division: bitwuzla " + versionOf("bitwuzla");
     if (options_.portfolio) out += " portfolio-v1 timeout -> minisat-raw";
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.solver == "minisat-raw") out += " --no-sat-preprocessor";
@@ -301,6 +302,15 @@ ProofResult CbmcProver::prove(const std::string& program) {
   {
     std::lock_guard lock(notesMutex_);
     notes_.erase(program);
+  }
+  if (options_.diamondBitwuzla && program.find(kDiamondDivision) != std::string::npos) {
+    Options smt = options_;
+    smt.solver = "bitwuzla";
+    Attempt first = CbmcProver(std::move(smt)).attemptAll(program, source.path.str().str(), true);
+    if (first.crash.empty() && first.result) return std::move(first.result);
+    if (first.crash.empty() && first.result.error().timedOut)
+      return finish(program, source.path.str().str(), std::move(first.result));
+    // An incompatible SMT backend must not prevent the regular CBMC run.
   }
   bool solver = !solverFlags_.empty();
   // SLV-59: a huge input first with arrays as functions; no answer there

@@ -122,6 +122,22 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "assumption-free body" in rows["blocked_loop"]["diamond"]["detail"], text
     assert "Diamond buffer exceeds model capacity" in rows["scan_large"]["diamond"]["detail"], text
 
+    if shutil.which("bitwuzla"):
+        division = root / "tests/data/diamond/division.cpp"
+        kept = folder / "division-c"
+        rows, text = check(folder, {"division.cpp": division.read_text()}, "--silver-timeout=10",
+                           "--keep-c", str(kept))
+        marked = ("parts", "quotients", "array_sum", "span_sum", "mod_assign", "div_assign", "high")
+        programs = [path.read_text() for path in kept.glob("*.c")]
+        for name in (*marked, "positive", "negative"):
+            assert rows[name]["level"] == "diamond", text
+            # A fast SAT proof alone would hide a missing or spurious solver hint.
+            equality = [src for src in programs if f"pork_ra = f_{name}_" in src]
+            assert len(equality) == 1, name
+            assert ("/* pork: diamond constant division */" in equality[0]) == (name in marked), name
+        wrong = rows["wrong_divisor"]["diamond"]
+        assert wrong["status"] == "different" and "input 1" in wrong["detail"], text
+
     readonly = root / "tests/data/diamond/readonly.cpp"
     rows, text = check(folder, {"readonly.cpp": readonly.read_text()}, "--vector-bound=4")
     for name in ("array_loop", "fixed_loop", "ranged"):

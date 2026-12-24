@@ -38,6 +38,15 @@ Changes since 0.15.0.
   `std::span<const T>` over the same integer elements, and a difference
   names the index and value of each element (DIA-1, DIA-3).
   [Pork Diamond](docs/diamond.md)
+- **Diamond with division or remainder by a constant.** A comparison of
+  two bodies that divide or take a remainder by a constant that is not a
+  power of two, as in `x % 100 + y % 100`, ran into the time limit with
+  the SAT solver although the bodies compute the same. For such a
+  comparison the default solver and `--silver-solver=auto` now use
+  Bitwuzla through CBMC when it is on `PATH`. The inputs, the overflow
+  checks and the equality assertion are the same. A solver named
+  explicitly and a conflict limit keep their behaviour, and without
+  Bitwuzla the usual solver is used.
 - **Diamond compares functions that read the same array or span.** Two
   free functions with the same integer result and a like read-only
   buffer, a `std::span<const T>` or a `const std::array<T, N>&` over

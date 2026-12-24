@@ -680,6 +680,14 @@ the name of a libc function the prover models itself. Without a contract:
 | `--silver-loop-generator` | `off` | Experimental CBMC search and guarded store induction. All enabled modes also accept stateless int searches with ++ and a constant inclusive bound below INT_MAX. Choose `builtin`, `eldarica`, `golem` or `spacer`. |
 | `--silver-solver` | `cadical` when installed, else CBMC's built-in MiniSAT | CBMC accepts `auto` for the sequential portfolio. `minisat-raw` runs built-in MiniSAT without SAT preprocessing (experimental), another DIMACS SAT solver by name or path, or `z3`, `cvc5`, `bitwuzla`. esbmc: `bitwuzla` (default), `z3`, ... |
 
+For Diamond equality queries, the default and `--silver-solver=auto` prefer
+Bitwuzla through CBMC when it is on PATH and either body uses integer
+division or remainder by a constant other than zero or a power of two in
+magnitude. This can avoid timeouts comparing expressions such as
+`x % 100 + y % 100`. The inputs, overflow checks and equality assertion
+are unchanged. Explicit solver names and a nonzero conflict limit keep
+their usual behavior. Without Bitwuzla the normal SAT solver is used.
+
 With `--silver-solver=auto`, Silver starts with its normal CBMC solver.
 On a timeout it retries the same generated C once with built-in MiniSAT
 and `--no-sat-preprocessor`. A timeout on the short pass goes directly to

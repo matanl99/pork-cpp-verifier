@@ -520,6 +520,18 @@ Text Translator::unmarkedExpr(const Expr* e) {
       return fail("pointer comparison");
     TRY(l, compared(*b, b->getLHS()));
     TRY(r, compared(*b, b->getRHS()));
+    const auto op = b->getOpcode();
+    if (op == BO_Div || op == BO_Rem || op == BO_DivAssign || op == BO_RemAssign) {
+      const auto* compound = dyn_cast<CompoundAssignOperator>(b);
+      const auto type = compound ? compound->getComputationResultType() : b->getType();
+      if (type->isIntegerType()) {
+        if (auto divisor = b->getRHS()->getIntegerConstantExpr(ctx_)) {
+          // APInt::abs treats the top bit as a sign even for an unsigned APSInt.
+          if (divisor->isNegative()) *divisor = -*divisor;
+          if (*divisor != 0 && !divisor->isPowerOf2()) out_.comparison.constantDivision = true;
+        }
+      }
+    }
     // [expr.ass]/1: the right operand of every assignment is sequenced
     // before the left; C leaves them unsequenced. When the right side may
     // change something (`v[1] = clear_and_seven(v)`), it runs first, into a

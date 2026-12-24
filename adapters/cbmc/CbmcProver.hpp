@@ -53,6 +53,7 @@ class CbmcProver : public IProver {
     // antal varv kapas. Sätt högst porks --unwind, så att varvräknarna
     // (SLV-81) aldrig når sin gräns i passet (HuntFirstProver).
     unsigned hunt = 0;
+    bool diamondBitwuzla = false;
     bool portfolio = false;  // retry a timed-out proof with MiniSAT without preprocessing
   };
 

@@ -129,7 +129,8 @@ llvm::cl::opt<std::string> silverProver(
 llvm::cl::opt<std::string> silverSolver(
     "silver-solver",
     llvm::cl::desc("Solver. cbmc: auto (retry timeout with minisat-raw), cadical (default if installed), minisat (built in, default otherwise), minisat-raw (no SAT preprocessing), another "
-                   "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. esbmc: bitwuzla (default), z3, ..."),
+                   "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. Default and auto prefer Bitwuzla when installed "
+                   "for Diamond equality with integer division or remainder by a non-power-of-two constant. esbmc: bitwuzla (default), z3, ..."),
     llvm::cl::value_desc("name"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverLoopGenerator(
     "silver-loop-generator", llvm::cl::init("off"),
@@ -966,6 +967,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       if (hunt.hunt != 0) huntPtr = std::make_unique<pork::CbmcProver>(std::move(hunt));
     }
     options.portfolio = silverSolver == "auto";
+    options.diamondBitwuzla = diamondOpt && (silverSolver.empty() || options.portfolio) && !options.conflicts &&
+                               llvm::sys::findProgramByName("bitwuzla");
     auto cbmc = std::make_unique<pork::CbmcProver>(std::move(options));
     if (silverSolver == "auto") portfolio = cbmc.get();
     proverPtr = std::move(cbmc);
