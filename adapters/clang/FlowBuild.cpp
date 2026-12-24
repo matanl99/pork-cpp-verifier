@@ -1616,6 +1616,14 @@ class Builder {
   // BRZ-15: a std::jthread construction or a std::async call that
   // initialises a declared local.
   bool taskInDeclaration(const Expr* ex) const {
+    // `auto t = std::jthread(f, args...)`: the CFG's element is the
+    // temporary's binding around the construction (copy initialization,
+    // elided since C++17), as for `auto f = std::async(...)`.
+    for (;;) {
+      if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(ex)) ex = b->getSubExpr();
+      else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(ex)) ex = m->getSubExpr();
+      else break;
+    }
     bool task = false;
     if (const auto* c = dyn_cast<CXXConstructExpr>(ex))
       task = c->getConstructor()->getParent()->getQualifiedNameAsString() == "std::jthread";

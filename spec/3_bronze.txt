@@ -371,6 +371,8 @@ so what it writes through std::ref is only maybe written: `int out = old;
 { auto r = std::async(std::launch::deferred, put, std::ref(out), x); }
 return out;` depends on old and x. A std::jthread's task runs before its
 destructor's join, so f's flow is used as is, and the note of BRZ-7 is on
-the task, not on the initialisation of the std::jthread. Other forms (a
+the task, not on the initialisation of the std::jthread. The task starts once
+whatever the form of the declaration (`std::jthread t(f, a...);`, `auto t =
+std::jthread(f, a...);`, `auto r = std::async(...);`). Other forms (a
 member function, a function object, a std::jthread's task that takes a
 std::stop_token) keep BRZ-3's reason.

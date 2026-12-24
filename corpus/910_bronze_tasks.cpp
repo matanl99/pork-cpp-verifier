@@ -73,6 +73,42 @@ int deferred_ref(int x, int old) {
   return out;
 }
 
+// Copy initialization from a temporary starts the task once, as the
+// direct form does: put always writes out, so only its initialisation has
+// no effect, not the task. (A std::async task that writes through std::ref
+// only maybe writes, so there no note is due either way.)
+// rules: BRZ-7, BRZ-15
+// expect: stone: assuming type std::jthread
+int copy_init_thread(int x) {
+  // expect-warning: the initialisation of 'out' has no effect
+  int out = 0;
+  {
+    auto t = std::jthread(put, std::ref(out), x);
+  }
+  return out;
+}
+
+// rules: BRZ-7, BRZ-15
+// expect: stone: assuming type std::jthread
+int typed_copy_init_thread(int x) {
+  // expect-warning: the initialisation of 'out' has no effect
+  int out = 0;
+  {
+    std::jthread t = std::jthread(put, std::ref(out), x);
+  }
+  return out;
+}
+
+// rules: BRZ-15
+// expect: bronze: assuming std::async
+int copy_init_async(int x, int unused) {
+  PORK_DEPENDS_RESULT(x);
+  int out = 0;
+  auto f = std::async(std::launch::async, put, std::ref(out), x);
+  f.get();
+  return out;
+}
+
 // Negative cases: each requirement leaves out what the result depends on.
 // rules: BRZ-15
 // expect: stone: not bronze: the result depends on x, which PORK_DEPENDS does not allow
