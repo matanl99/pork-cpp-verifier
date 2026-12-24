@@ -447,9 +447,9 @@ class TypeRules {
   }
 
   // STN-75: en ägd array, inbäddad lagring med storlek känd vid
-  // kompileringen. Elementen är värden utan egen kod vid kopiering och
-  // destruktion (skalär, enum, trivialt kopierbar värdestruct) eller själva
-  // ägda arrayer. Arrayen som helhet är fortfarande ingen värdetyp (den kan
+  // kompileringen. Elementen är värden (också med egen kod vid kopiering
+  // och destruktion, som std::string), ägande pekare eller själva ägda
+  // arrayer. Arrayen som helhet är fortfarande ingen värdetyp (den kan
   // inte kopieras eller returneras); se Checker::ownedArrayBase för var den
   // får användas. nullopt = ägd array, annars en förklaring efter typnamnet.
   std::optional<std::string> whyNotOwnedArray(QualType t) {
@@ -458,20 +458,14 @@ class TypeRules {
     if (array->getSize().isZero()) return " (array of length 0)";
     QualType element = array->getElementType();
     if (element->isConstantArrayType()) return whyNotOwnedArray(element);
-    if (auto w = whyNotValue(element)) return " (element type " + typeName(element) + *w + ")";
-    // std::unique_ptr and std::shared_ptr own the only code they run
-    // (moves and the destructor); the loan model follows them as elements
-    // c[*], as in a std::array.
-    if (!element.isTriviallyCopyableType(ctx_) && !isElementOwner(element))
-      return " (element type " + typeName(element) + " is not trivially copyable)";
+    // A value type with code of its own (std::string, std::vector) is an
+    // element as in a std::array: the loan model follows the elements as
+    // a[*] and what they own as a[*][*]. std::unique_ptr and
+    // std::shared_ptr own the only code they run (moves and the
+    // destructor), followed the same way.
+    if (auto w = whyNotValue(element))
+      return " (element type " + typeName(element) + *w + ")";
     return std::nullopt;
-  }
-
-  static bool isElementOwner(QualType t) {
-    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    if (rd == nullptr) return false;
-    std::string name = rd->getQualifiedNameAsString();
-    return name == "std::unique_ptr" || name == "std::shared_ptr";
   }
 
   bool isOwnedArray(QualType t) { return t->isConstantArrayType() && !whyNotOwnedArray(t); }

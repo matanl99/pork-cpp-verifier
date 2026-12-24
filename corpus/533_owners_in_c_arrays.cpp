@@ -2,8 +2,8 @@
 // an owned array. Its elements are followed as c[*], as those of a
 // std::array: a dereference of one not known non-empty is a requirement on
 // a parameter and rejected on a local, and a loan through an element ends
-// when the array changes. Elements of other non-trivially copyable types
-// stay rejected.
+// when the array changes. Elements of other value types with code of their
+// own (std::string) are owned arrays too.
 // std-trust: builtin
 #include <memory>
 #include <string>
@@ -103,7 +103,7 @@ int shared_write(Shared& c) {
 }
 
 // rules: STN-75
-// expect: not-stone: local variable 'names' has type std::string[2] (element type std::string is not trivially copyable)
+// expect: stone: assuming
 int other_element_type() {
   std::string names[2];
   return static_cast<int>(names[0].size());

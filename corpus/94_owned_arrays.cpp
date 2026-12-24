@@ -110,26 +110,42 @@ int ok_row_ref() {
 }
 
 // --- Element med egen kod ---------------------------------------------------
+// The elements' own code (copy, destructor) is called as for a std::array:
+// a non-Stone destructor makes the function non-Stone.
 
 // rules: STN-75, STN-72
-// expect: not-stone: element type C is not trivially copyable
-int bad_copy_elem() {
+// expect: stone
+int copy_elem() {
   C c[2] = {};
   return c[0].v;
 }
 
 // rules: STN-75, STN-68
-// expect: not-stone: element type D is not trivially copyable
-int bad_dtor_elem() {
+// expect: stone
+int dtor_elem() {
   D d[2] = {};
   return d[0].v;
 }
 
 // rules: STN-75
-// expect: not-stone: element type std::string is not trivially copyable
-int bad_string_elem() {
+// expect: stone: assuming
+int string_elem() {
   std::string s[2] = {"a", "b"};
   return static_cast<int>(s[0].size());
+}
+
+int counter = 0;
+struct Counted {
+  int v = 0;
+  // rules: STN-68
+  // expect: not-stone: uses variable 'counter' with static storage
+  ~Counted() { ++counter; }
+};
+// rules: STN-75, STN-68
+// expect: not-stone: calls non-stone 'Counted::~Counted'
+int counted_elem() {
+  Counted c[2] = {};
+  return c[0].v;
 }
 
 // --- Statisk lagring --------------------------------------------------------
