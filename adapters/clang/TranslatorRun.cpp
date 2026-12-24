@@ -1197,14 +1197,72 @@ std::expected<CFunction, std::string> Translator::run() {
   // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
   // om kontraktet finns: CFunction::inheritsOnly).
   out_.inheritsOnly = std::ranges::all_of(pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
-  if (!pre.empty() || !gated.empty()) {
+  if (options_.findBound && gated.empty() && !contractOf_ && !fd_.isTemplated() &&
+      !fd_.isTemplateInstantiation() && !isa<CXXMethodDecl>(fd_)) {
+    // Use only named integer values whose spelling survives translation.
+    // Avoid templates, packs, references and expressions involving locals.
+    std::vector<const ParmVarDecl*> inputs;
+    for (const auto* p : fd_.parameters()) {
+      QualType t = p->getType();
+      if (!t->isIntegerType() || t->isBooleanType() || t.isVolatileQualified() ||
+          !p->getIdentifier() || varName(*p, p->getFunctionScopeIndex()) != p->getNameAsString())
+        continue;
+      inputs.push_back(p);
+    }
+    auto operand = [&](const Expr* e) -> const ParmVarDecl* {
+      const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      if (!ref) return nullptr;
+      for (const auto* p : inputs)
+        if (p == ref->getDecl()) return p;
+      return nullptr;
+    };
+    auto add = [&](std::string condition) {
+      auto& list = out_.boundCandidates;
+      if (list.size() < 6 && std::ranges::find(list, condition) == list.end())
+        list.push_back(std::move(condition));
+    };
+    for (int limit : {1024, 16}) {
+      std::string n = std::to_string(limit);
+      // The guards keep arithmetic defined even for signed inputs.
+      auto visit = [&](this auto&& self, const Stmt* s) -> void {
+        if (!s || isa<LambdaExpr>(s) || out_.boundCandidates.size() >= 6) return;
+        if (const auto* b = dyn_cast<BinaryOperator>(s)) {
+          auto op = b->getOpcode();
+          if (op == BO_Add || op == BO_Sub || op == BO_Mul || op == BO_Div || op == BO_Rem) {
+            const auto* lhs = operand(b->getLHS());
+            const auto* rhs = operand(b->getRHS());
+            if (lhs && rhs && lhs != rhs) {
+              std::string x = lhs->getNameAsString(), y = rhs->getNameAsString();
+              std::string guard;
+              if (lhs->getType()->isSignedIntegerType()) guard += x + " >= 0 && ";
+              if (op == BO_Div || op == BO_Rem) guard += y + " > 0 && ";
+              else if (rhs->getType()->isSignedIntegerType()) guard += y + " >= 0 && ";
+              if (op == BO_Add || op == BO_Mul)
+                guard += x + " <= " + n + " && " + y + " <= " + n + " && ";
+              if (op == BO_Sub) guard += x + " >= " + y + " && ";
+              add(guard + x + " " + b->getOpcodeStr().str() + " " + y + " <= " + n);
+            }
+          }
+        }
+        for (const auto* c : s->children()) self(c);
+      };
+      visit(fd_.getBody());
+      for (const auto* p : inputs) {
+        const auto x = p->getNameAsString();
+        if (ctx_.getIntWidth(p->getType()) <= (limit == 16 ? 5u : 11u)) continue;
+        add((p->getType()->isSignedIntegerType() ? x + " >= -" + n + " && " : "") + x + " <= " + n);
+      }
+    }
+  }
+  if (!pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {
     std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
     for (const Cond& c : pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
     sat += gated;
     // SLV-133: a tip's precondition shall be satisfiable with these.
     sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
     sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
-    out_.satisfiable = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
+    auto& witness = pre.empty() && gated.empty() ? out_.boundWitness : out_.satisfiable;
+    witness = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
   }
   // SLV-125: for loops in other units that have this function as their
   // step, and the steps of loops here that other units define.

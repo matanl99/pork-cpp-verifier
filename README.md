@@ -442,6 +442,22 @@ a label such as `gold (proved for y <= 10)`. A counterexample at any input
 allowed by the contract still counts as a finding.
 See [proof bounds](docs/reference.md#proof-bounds) for arithmetic and callers.
 
+### Ask Pork to suggest a proof bound
+
+If a Silver safety proof hits a time or conflict limit, try the optional search on
+[an example with two integer parameters](examples/find_bound.cpp).
+
+```sh
+./build/release/pork --silver --silver-find-bound --silver-timeout=2 examples/find_bound.cpp -- -std=c++23 -Iinclude
+```
+
+A line such as `with PORK_PROVED_FOR(x <= 1024) the Silver proof holds`
+means Pork checked that condition separately. A suggestion leaves the original
+verdict in place. If the search finds an error, Pork reports the error.
+Review the range, add the annotation if useful and rerun. The search
+costs extra solver calls and may yield a different suggestion on another
+machine. See [search limits](docs/reference.md#finding-a-proof-bound).
+
 ## Analyze an existing project
 
 For a CMake project using Ninja, generate a compilation database and run

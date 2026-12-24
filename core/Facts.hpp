@@ -267,6 +267,10 @@ struct CFunction {
   std::string prototype;
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
+  // Optional advice after a timeout. These expressions have identical C
+  // and C++ spelling and are never part of a verdict or a call contract.
+  std::vector<std::string> boundCandidates{};
+  std::string boundWitness{};
   std::string proofDomain{};  // display text, never an assumption on callers
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
   std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning

@@ -115,6 +115,10 @@ llvm::cl::opt<bool> noSilverCache(
     llvm::cl::desc("Prove everything again: read no saved result, save only proofs and findings "
                    "(for an untouched cache give --silver-cache an empty directory)"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverFindBound(
+    "silver-find-bound", llvm::cl::desc("After a Silver timeout or conflict limit, test PORK_PROVED_FOR conditions "
+                                        "(at most 6 candidates per function, 24 per run). Report suggestions and findings"),
+    llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverConflicts(
     "silver-conflicts",
     llvm::cl::desc("At most this many conflicts per solver call (cbmc with cadical only; 0 = no limit, default). "
@@ -715,6 +719,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-accumulator-induction requires --silver and CBMC\n";
     return pork::analysisFailed;
   }
+  if (silverFindBound && !silverOpt) {
+    llvm::errs() << fatal << "--silver-find-bound needs --silver\n";
+    return pork::analysisFailed;
+  }
   if (!silverFunctions.empty() && !silverOpt) {
     llvm::errs() << fatal << "--silver-function needs --silver\n";
     return pork::analysisFailed;
@@ -803,7 +811,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

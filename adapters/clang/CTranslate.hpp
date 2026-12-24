@@ -55,6 +55,7 @@ struct TranslateOptions {
   bool accumulatorInduction = false;
   std::string loopGenerator = "off";
   bool sliceInduction = false;
+  bool findBound = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

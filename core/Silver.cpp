@@ -1635,6 +1635,57 @@ std::vector<ContractProbe> silver(
     });
   }
 
+  // A restricted proof only supports advice. A counterexample on a
+  // subset of legal inputs is a finding for the original function.
+  // Do not mix a value hint with a size bound
+  // or with assumptions from another function's contract.
+  unsigned budget = 24;
+  for (const Job& job : work) {
+    if (!budget) break;
+    const auto& root = *job.parts.front();
+    const auto& result = results[job.proof];
+    auto& v = *job.verdict;
+    if (root.boundCandidates.empty() || !root.proofDomain.empty() || result ||
+        (!result.error().timedOut && !result.error().gaveUpAt) || result.error().outOfMemoryAt || result.error().notRun ||
+        (!run.empty() && !run[job.proof]) || !v.limitHit || v.kind != Verdict::Kind::stone ||
+        !v.findings.empty() || boundOf(job) || !job.relies.empty() || !job.implementations.empty() ||
+        !job.lsp.empty() || job.orderProof)
+      continue;
+    if (job.selfTest && !hasWitness(results[*job.selfTest])) continue;
+    if (job.reachTest) {
+      const auto& reach = results[*job.reachTest];
+      auto reached = [&](const CFunction& c) { return reachedIn(reach, c).size() == c.reach.size(); };
+      if (!reach || !reached(root) ||
+          !std::ranges::all_of(job.inlined, [&](const auto& in) { return reached(*in.first); }))
+        continue;
+    }
+    const auto& program = programs[job.proof];
+    const auto& witness = root.boundWitness.empty() ? root.satisfiable : root.boundWitness;
+    if (witness.empty() || root.entry.empty() || !program.ends_with(root.entry)) continue;
+    const auto sat = program.substr(0, program.size() - root.entry.size()) + witness;
+    unsigned tried = 0;
+    for (const auto& condition : root.boundCandidates) {
+      if (!budget || tried++ == 6) break;
+      --budget;
+      const auto define = "#define PORK_TRY_PRE (" + condition + ")\n";
+      if (!hasWitness(prover.prove(define + sat))) continue;
+      auto check = prover.prove(define + program);
+      if (!check) {
+        if (!check.error().outOfMemoryAt && (check.error().timedOut || check.error().gaveUpAt)) continue;
+        break;
+      }
+      if (!check->empty()) {
+        v.reason = reasonFor(*check, job.contracts);
+        v.findings = findingsFor(*check, job.contracts);
+        v.modelInputs = reportedFailure(*check).modelInputs;
+        v.limitHit = false;
+        break;
+      }
+      v.reason += " (with PORK_PROVED_FOR(" + condition + ") the Silver proof holds)";
+      break;
+    }
+  }
+
   // SLV-107: cbmc names the value that a called function returns by the
   // function's C name (`100 / return_value_f_zero_of_c69618ed`); the reason
   // names the C++ call instead (`100 / zero_of(...)`).

@@ -597,6 +597,46 @@ TEST(Silver, TimeoutNamesTheLoopThatRunsAsTheInputsSay) {
   EXPECT_TRUE(r.verdicts.at("usr:f").limitHit);
 }
 
+TEST(Silver, BoundSearchCapsAttemptsPerFunctionAndRun) {
+  auto candidate = [](const std::string& name) {
+    auto f = fn(name);
+    auto& c = **f.c;
+    c.boundWitness = "<witness>";
+    for (unsigned i = 1; i <= 8; ++i) c.boundCandidates.push_back("x <= " + std::to_string(i));
+    return f;
+  };
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out", true});
+  run(r, {candidate("a"), candidate("b"), candidate("c"), candidate("d"), candidate("e")});
+  EXPECT_EQ(std::ranges::count_if(r.prover.programs, [](const auto& p) { return p.ends_with("<witness>"); }), 24);
+  for (const auto& p : r.prover.programs) EXPECT_FALSE(p.contains("x <= 7"));
+  for (const auto& [id, v] : r.verdicts) EXPECT_FALSE(v.reason.contains("PORK_PROVED_FOR"));
+}
+
+TEST(Silver, BoundSearchAlsoRunsAtAConflictLimit) {
+  Fixture r;
+  auto f = fn("f");
+  (**f.c).boundWitness = "<witness>";
+  (**f.c).boundCandidates = {"x <= 16"};
+  r.prover.answer = std::unexpected(pork::ProverError{"conflicts", false, 100});
+  run(r, {f});
+  ASSERT_EQ(r.prover.programs.size(), 2u);
+  EXPECT_TRUE(r.prover.programs.back().ends_with("<witness>"));
+}
+
+TEST(Silver, BoundSearchSkipsMemoryAndToolErrors) {
+  auto f = fn("f");
+  (**f.c).boundWitness = "<witness>";
+  (**f.c).boundCandidates = {"x <= 16"};
+  for (auto error : {pork::ProverError{"memory", false, 0, 100},
+                     pork::ProverError{"tool failed"}}) {
+    Fixture r;
+    r.prover.answer = std::unexpected(error);
+    run(r, {f});
+    EXPECT_EQ(r.prover.programs.size(), 1u);
+  }
+}
+
 // SLV-192: without such a loop, a timeout names the products of two values
 // that the inputs choose, and keeps the advice on time.
 TEST(Silver, TimeoutNamesTheProductOfTwoValues) {

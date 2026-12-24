@@ -169,6 +169,38 @@ a contract. A restricted equivalence check earns at most Gold. Receipts and
 Shield report the restriction and cap the exported level at Stone. Receipts
 omit the restricted contract.
 
+### Finding a proof bound
+
+`--silver-find-bound` enables an optional search after a Silver safety
+query hits its time or conflict limit. The usual hunt, Eva and proof stages run first. A timeout gives no
+information about which input values the solver covered. Pork tries fresh
+queries and reports the first condition for which it can both exhibit a
+legal input and prove the restricted safety query. A suggestion leaves the
+verdict, `no_answer` and `proved_for` unchanged. If a probe finds an error,
+Pork reports it as a finding and clears `no_answer`. Every input in the
+restricted query is also a legal input to the original function.
+
+The search considers named integer value parameters of free functions and
+direct arithmetic on two such parameters (`+`, `-`, `*`, `/`, `%`). It tries
+powers of two, starting at 1024 and then 16, with symmetric intervals for
+signed parameters. Arithmetic candidates include guards to keep the
+expression defined. A suggestion describes the complete printed condition.
+A suggested range can exclude entire branches. For example, `x <= 1024`
+excludes any path requiring `x > 5000`. Check that the range covers the
+inputs you care about. It does not specify the largest provable range or
+impose a precondition on callers.
+
+There are at most six candidates per function and 24 per run. Each costs
+up to two additional queries with the ordinary solver limits and cache.
+The search runs sequentially after the main batch, even with `--silver-jobs`.
+Budget for up to 48 extra queries, each with its own timeout. To reduce
+variation from machine load, use `--silver-solver=cadical` with
+`--silver-conflicts`. The same conflict limit applies to each search query.
+No search runs on a finding or memory limit, or for a function with an explicit
+`PORK_PROVED_FOR`. The search skips templates, methods, size-bounded inputs,
+unconfirmed reachability and proofs relying on other call contracts.
+It does not search for Gold witnesses or Diamond equivalence bounds.
+
 ### `PORK_POST`: postconditions and modular proof
 
 ```cpp
@@ -777,6 +809,7 @@ killed when it ends, so no solver is left running.
 | `--silver-timeout` | from the effort (quick: 10 s) | Seconds per proof. |
 | `--silver-memory` | 4096 | MB per prover run, 0 = no limit. |
 | `--silver-jobs` | cores, at most 3/4 of RAM / `--silver-memory` | Prover runs in parallel. Verdicts do not depend on it. |
+| `--silver-find-bound` | off | [Suggest a verified input range](#finding-a-proof-bound) after a Silver timeout or conflict limit. |
 | `--silver-conflicts` | 0 (no limit) | Conflicts per solver call (cbmc with CaDiCaL only). Unlike a timeout, the result does not depend on machine load. |
 | `--silver-hunt`, `--silver-hunt-timeout` | 4 iterations, 3 s | A short search pass for errors before the proof. Finding nothing says nothing. 0 turns it off. |
 | `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See the [README](../README.md#silver-provers-and-solvers). |
