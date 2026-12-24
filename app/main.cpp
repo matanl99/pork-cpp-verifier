@@ -342,7 +342,7 @@ llvm::cl::opt<std::string> receiptLibrary(
     llvm::cl::desc("The library file (libx.a, libx.so) the receipt of --receipt-out is for, by its SHA-256"),
     llvm::cl::cat(category));
 
-// STN-228: the symbols an archive, object file or shared library defines
+// STN-228: the functions an archive, object file or shared library defines
 // with external linkage (a shared library's dynamic symbols too); an error
 // for a file that is none of them.
 std::expected<std::set<std::string>, std::string> definedSymbols(const std::string& path) {
@@ -360,6 +360,19 @@ std::expected<std::set<std::string>, std::string> definedSymbols(const std::stri
       if ((*flags & llvm::object::BasicSymbolRef::SF_Undefined) != 0 ||
           (*flags & llvm::object::BasicSymbolRef::SF_Global) == 0)
         continue;
+      // A function, not data of the same name (`int f = 3;`): the symbol's
+      // type in an object file (ELF STT_FUNC and STT_GNU_IFUNC), the
+      // executable flag in LLVM bitcode, which has no type.
+      if (const auto* object = llvm::dyn_cast<llvm::object::ObjectFile>(&file)) {
+        llvm::Expected<llvm::object::SymbolRef::Type> type = llvm::object::SymbolRef(sym.getRawDataRefImpl(), object).getType();
+        if (!type) {
+          problem = llvm::toString(type.takeError());
+          return;
+        }
+        if (*type != llvm::object::SymbolRef::ST_Function) continue;
+      } else if ((*flags & llvm::object::BasicSymbolRef::SF_Executable) == 0) {
+        continue;
+      }
       std::string name;
       llvm::raw_string_ostream os(name);
       if (llvm::Error e = sym.printName(os)) {
@@ -372,11 +385,14 @@ std::expected<std::set<std::string>, std::string> definedSymbols(const std::stri
       for (const llvm::object::ELFSymbolRef& sym : elf->getDynamicSymbolIterators()) {
         llvm::Expected<uint32_t> flags = sym.getFlags();
         llvm::Expected<llvm::StringRef> name = sym.getName();
-        if (!flags || !name) {
+        llvm::Expected<llvm::object::SymbolRef::Type> type = sym.getType();
+        if (!flags || !name || !type) {
           if (!flags) llvm::consumeError(flags.takeError());
           if (!name) llvm::consumeError(name.takeError());
+          if (!type) llvm::consumeError(type.takeError());
           continue;
         }
+        if (*type != llvm::object::SymbolRef::ST_Function) continue;
         if ((*flags & llvm::object::BasicSymbolRef::SF_Undefined) == 0 &&
             (*flags & llvm::object::BasicSymbolRef::SF_Global) != 0)
           out.insert(name->str());

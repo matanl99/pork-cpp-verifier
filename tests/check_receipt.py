@@ -230,6 +230,16 @@ def main():
         check(p.returncode == 0 and "'tally::only_in_spec' is not defined in --receipt-library" in p.stderr and
               "only_in_spec" not in extra_text and "  name tally::add\n" in extra_text,
               f"a definition outside the library: exit {p.returncode}: {p.stderr}")
+        # Data of the function's name in the library is no definition of it.
+        (d / "as_data.cpp").write_text('extern "C" { int as_data = 3; }\n')
+        (d / "spec_data.cpp").write_text('extern "C" int as_data(int a) { return a; }\n')
+        build(compiler, "-std=c++23", "-c", "as_data.cpp", "-o", "as_data.o")
+        build(archiver, "rcs", d / "libdata.a", "tally.o", "as_data.o")
+        p, _ = run(pork, [f"--receipt-out={extra}", f"--receipt-library={d / 'libdata.a'}"],
+                   ["tally.cpp", "spec_data.cpp"], d)
+        extra_text = extra.read_text() if extra.exists() else ""
+        check(p.returncode == 0 and "'as_data' is not defined in --receipt-library" in p.stderr and
+              "as_data" not in extra_text, f"data of a function's name: exit {p.returncode}: {p.stderr}")
         (d / "stand-in.a").write_bytes(b"stand-in for the library file\n")
         p, _ = run(pork, [f"--receipt-out={extra}", f"--receipt-library={d / 'stand-in.a'}"], ["tally.cpp"], d)
         check(p.returncode == 2 and "--receipt-library=" in p.stderr,

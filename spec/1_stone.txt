@@ -5617,7 +5617,8 @@ unnamed namespace): no class of a program that links the library overrides
 them, and their names hold the path of their file. Only a function the
 library file defines is in it: LIB shall be an archive, an object file or a
 shared library (else the run fails), and a function none of whose linker
-names it defines with external linkage (a definition the analysis read but
+names it defines as a function with external linkage (data of the same
+name is none) (a definition the analysis read but
 the library does not link in, such as a reference for Diamond) is left out
 with a note, so that a program calling it does not take its verdict from
 the receipt. The receipt names the library file by its SHA-256 and

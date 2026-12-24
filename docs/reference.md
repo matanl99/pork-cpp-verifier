@@ -601,7 +601,7 @@ dispatching call (`dispatch`), except those of a class in an unnamed
 namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
 
 Pork reads the library file's symbols: a function the analysis saw but the
-library does not define (a file of references or specifications analysed
+library does not define as a function (a file of references or specifications analysed
 beside the library's sources) is left out of the receipt, with a note
 (`'f' is not defined in --receipt-library=...: left out of the receipt`).
 A program that calls it then gets no verdict for it from the receipt. The
