@@ -373,18 +373,15 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
         if (auto r = boundUnassigned(*p)) return r;
   }
   // A pointer argument to a non-const object may be written through, as
-  // a reference argument (withPointerArguments).
-  // [iterator.operations]: next/prev move a copy and distance compares
-  // positions. Only exempt raw pointer values, never a writable reference
-  // (advance changes its iterator) or a call through a function pointer.
+  // a reference argument (withPointerArguments), unless std code only reads
+  // through it (libraryReadsThrough: std::get_if, std::next, the range of a
+  // constructor). Only raw pointer values are exempt, never a writable
+  // reference (advance changes its iterator) or a call through a function
+  // pointer (no direct callee).
   bool modifies = false;
   for (const Use& u : withPointerArguments(uses)) {
     if (u.mode != Mode::mutRef || temporary(u)) continue;
-    if (u.pointer && direct && inSystemHeader(*direct) &&
-        direct->getTemplateSpecializationKind() == TSK_ImplicitInstantiation && types_.libraryReads(*direct)) {
-      const auto name = direct->getQualifiedNameAsString();
-      if (name == "std::next" || name == "std::prev" || name == "std::distance") continue;
-    }
+    if (u.pointer && u.readsThrough && direct != nullptr) continue;
     modifies = true;
     break;
   }

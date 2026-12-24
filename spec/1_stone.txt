@@ -1322,9 +1322,15 @@ Silver each such side effect is evaluated once (SLV-2); a translation that
 would write it twice is not made.
 
 STN-21  Calls that modify their arguments
-A direct standard-library instantiation of std::next, std::prev or
-std::distance with pointer iterators by value does not write through
-those pointers ([iterator.operations]). This applies to the call itself.
+A direct standard-library instantiation does not write through a pointer
+parameter taken by value when summaries/std.txt says the function only
+reads or gives access (std::next, std::prev and std::distance,
+[iterator.operations]; std::get_if, [variant.get]), or when it is a
+constructor and the pointer is an end of the range it builds its elements
+from (interval(i,j): `std::string(p, q)`, [string.cons];
+[sequence.reqmts]). Code of the program that the call reaches and that
+may write what the pointer points to (a predicate taking T&, a T(T&)
+constructor) makes it a write again. This applies to the call itself.
 The result is still subject to the loan and range checks. std::advance
 changes the iterator passed by reference.
 

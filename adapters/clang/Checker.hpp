@@ -393,6 +393,9 @@ class Checker {
     // Ett pekarargument som aliasreglerna ser som `*e`: typen är
     // det pekaren pekar på, vägen är path (`&x`) eller okänd.
     bool pointer = false;
+    // The callee only reads through this argument when it is a pointer
+    // (libraryReadsThrough).
+    bool readsThrough = false;
   };
   const Expr* ownedArrayBase(const ArraySubscriptExpr& subscript) const;
   const Expr* constTableBase(const ArraySubscriptExpr& subscript) const;
@@ -797,6 +800,7 @@ class Checker {
   bool userCodeMayWrite(const FunctionDecl& callee, QualType t) const;
   static bool isTrustedForwarding(const FunctionDecl& callee, unsigned i);
   Mode paramMode(const FunctionDecl& callee, unsigned i) const;
+  bool libraryReadsThrough(const FunctionDecl& callee, unsigned i) const;
   std::expected<CallParts, std::string> callParts(const Expr* e) const;
   std::expected<CallParts, std::string> callPartsOf(const Expr* e) const;
   static bool emplacesString(const CallParts& c);

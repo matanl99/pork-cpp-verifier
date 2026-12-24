@@ -1493,6 +1493,24 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   return Mode::mutRef;
 }
 
+// STN-21: a pointer parameter of std code that writes nothing through it.
+// std.txt says the call only reads (reads, access: std::get_if,
+// std::next), or the call is a constructor and the pointer is an end of the
+// range it builds its elements from (interval(i,j): [sequence.reqmts]
+// X(i, j), [string.cons]). Code of the program that the call reaches (a
+// predicate, a T(T&) constructor) may still write what the pointer points to:
+// then it is a write.
+bool Checker::libraryReadsThrough(const FunctionDecl& callee, unsigned i) const {
+  if (i >= callee.getNumParams() || !inSystemHeader(callee) ||
+      callee.getTemplateSpecializationKind() != TSK_ImplicitInstantiation)
+    return false;
+  QualType t = callee.getParamDecl(i)->getType();
+  if (!t->isPointerType() || t->getPointeeType()->isFunctionType()) return false;
+  const bool reads =
+      types_.libraryReads(callee) || (isa<CXXConstructorDecl>(callee) && types_.libraryIntervalArg(callee, i));
+  return reads && !userCodeMayWrite(callee, t->getPointeeType());
+}
+
 // Dela upp ett anrop. Bara rena funktionsanrop, medlemsanrop och
 // operatoranrop; övriga subklasser av CallExpr underkänns. Callee-uttrycket
 // (DeclRefExpr + FunctionToPointerDecay, eller MemberExpr) granskas inte;
@@ -1760,6 +1778,7 @@ std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
     // (std::move) is moved from, which STN-57 checks.
     if (m == Mode::mutRef && trustName(*c.callee) == "std::async" && c.args[i]->isLValue()) m = Mode::constRef;
     uses.push_back({c.args[i], m});
+    uses.back().readsThrough = libraryReadsThrough(*c.callee, i);
   }
   return uses;
 }
