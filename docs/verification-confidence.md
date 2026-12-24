@@ -92,6 +92,9 @@ element and remains live after a `push_back` that may invalidate it, the
 loan checker can reject the function. A Stone verdict requires both the
 local rules and the loan model to accept the function. Classification also
 propagates rejections through the call graph and records trust assumptions.
+[Stone.cpp](../core/Stone.cpp) propagates C string requirements across calls
+and captures the classification reasons before Bronze runs.
+
 [LoanCheck.cpp](../adapters/clang/LoanCheck.cpp) · [Classify.cpp](../core/Classify.cpp)
 
 ### Pork Bronze

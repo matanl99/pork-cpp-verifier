@@ -68,11 +68,16 @@ quote: bronze
 The adapter (`adapters/clang/FlowBuild.cpp`) turns the body into a flow
 graph. The core (`core/Flow.cpp`) computes dependencies, control
 dependencies (post-dominators) and sure writes, and combines summaries
-across calls and translation units: callees first, and a fixpoint only
-within a group of functions that call each other. It builds on the loan
-model's places and paths. The flow graph is always built, since it is cheap;
-the flow is computed only when some function has requirements, or with
-`--flow`.
+across calls and translation units. It handles callees first and uses a
+fixpoint only within a group of functions that call each other. It builds
+on the loan model's places and paths.
+
+After Stone classification, [Bronze](../core/Bronze.cpp) checks each
+declared requirement against the inferred flow. It also requests flow
+summaries for warnings, `--flow` and receipt generation. Requesting a
+summary alone leaves the function's declaration status unchanged.
+[Analyse](../core/Analyse.cpp) passes the verdicts to Silver and reuses
+the summaries for reporting, receipts and the flow oracle.
 
 Trusted code without flow data is conservative: every output depends on
 every input and on its own value on entry, and no write is sure. Only data

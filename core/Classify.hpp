@@ -26,11 +26,6 @@ namespace pork {
 // funktioner den vilar på, direkt eller via andra Stone-funktioner. En
 // betrodd funktion utan definition redovisas med sitt trust-namn (utan
 // templateargument), en betrodd definition med sitt fulla namn.
-// the C string parameters a function needs through the parameters it
-// hands on (FunctionFacts::cStringForwards), to a fixpoint; each one needed
-// becomes a requirement ("C string 'label'") of a function without reasons.
-void propagateCStringParams(FactsMap& facts);
-
 std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& trust,
                                          const std::vector<std::string>& hiddenCode = {});
 

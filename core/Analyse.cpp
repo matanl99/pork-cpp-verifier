@@ -1,9 +1,9 @@
 #include "Analyse.hpp"
 
-#include "Classify.hpp"
-#include "Reasons.hpp"
+#include "Bronze.hpp"
 #include "Receipt.hpp"
 #include "Silver.hpp"
+#include "Stone.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -66,73 +66,16 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       std::swap(f.path, in->path);
     }
 
-  propagateCStringParams(*facts);
-  auto verdict = classify(*facts, trust, source.hiddenCode());
-  // --reasons-out: every reason, from the Stone verdicts (docs/reasons.md).
-  if (reasonsJson != nullptr) *reasonsJson = pork::reasonsJson(*facts, verdict, trust, source.hiddenCode());
+  auto verdict = stone(*facts, trust, source.hiddenCode(), reasonsJson);
   auto inScope = [&](const FunctionFacts& f) { return only.empty() || underAny(f.file, f.path, only); };
 
-  // --flow: flödet för Stone-funktioner (docs/bronze.md, steg 1). Bara Stone:
-  // analysen bygger på att det inte finns dolda alias (G3) eller globaler.
-  // Bronze (spec/3_bronze.txt): flödeskraven mot det härledda flödet. Bara
-  // när någon funktion har krav, eller med --flow. Bronze avgörs före Silver
-  // (BRZ-4): Silver sänker en funktion vars krav inte håller före sin
-  // fixpunkt, så att anropare som bygger på dess eftervillkor också faller.
-  std::map<std::string, FlowGraph> graphs;
-  bool requirements = false;
-  for (const auto& [usr, f] : *facts) {
-    requirements = requirements || f.declaresDepends;
-    if (f.flow) graphs.emplace(usr, *f.flow);
-  }
-  std::map<std::string, FlowSummary> flows;
-  // STN-228: the flows of the library functions the receipts name.
-  const std::map<std::string, FlowSummary> received =
-      trust.receipts != nullptr ? trust.receipts->flows() : std::map<std::string, FlowSummary>{};
-  if (!graphs.empty() && (showFlow || requirements || warnings || receipt != nullptr)) {
-    flows = computeFlows(graphs, received);
-    findNoEffect(graphs, flows, received);
-  }
+  // BRZ-4: Silver needs the Bronze verdicts before resolving contract dependencies.
+  const auto received = trust.receipts ? trust.receipts->flows() : std::map<std::string, FlowSummary>{};
+  const auto flows = bronze(*facts, verdict, received, showFlow || warnings || receipt != nullptr);
   if (showFlow)
     for (const auto& [usr, s] : flows)
       if (verdict.at(usr).isStone())
         verdict.at(usr).flow = s.known ? flowLines(s) : std::vector<std::string>{"not computed: " + s.why};
-  for (const auto& [usr, f] : *facts) {
-    Verdict& v = verdict.at(usr);
-    if (!f.declaresDepends) continue;
-    // BRZ-6: ett krav i en funktion som inte är Stone (också ett felplacerat
-    // krav) eller vars kropp är betrodd håller inte.
-    if (v.kind == Verdict::Kind::trusted) {
-      v.bronze = "the body is trusted, not analysed";
-      continue;
-    }
-    // Ett krav utanför inledningen (konstruktorinitierare, sizeof, lambda,
-    // efter en vanlig sats) läses inte av flödet: det håller inte.
-    if (f.misplacedDepends) {
-      v.bronze = "PORK_DEPENDS must come before all other statements";
-      continue;
-    }
-    if (!v.isStone()) {
-      v.bronze = "the function is not Stone";
-      continue;
-    }
-    auto s = flows.find(usr);
-    auto g = graphs.find(usr);
-    if (s == flows.end() || g == graphs.end() || g->second.requirements.empty()) {
-      v.bronze = "PORK_DEPENDS was not read";  // ska inte hända: konservativt
-      continue;
-    }
-    v.bronze = "";
-    for (const FlowRequirement& r : g->second.requirements)
-      if (std::string why = checkRequirement(s->second, r); !why.empty()) {
-        v.bronze = why;
-        break;
-      }
-    // BRZ-7: en sats eller ett villkor utan verkan.
-    if (v.bronze->empty() && !s->second.noEffect.empty()) {
-      const std::vector<FlowNote>& n = s->second.noEffect;
-      v.bronze = describe(n.front()) + " has no effect" + (n.size() > 1 ? " (+" + std::to_string(n.size() - 1) + " more)" : "");
-    }
-  }
 
   using Choice = std::function<bool(const FunctionFacts&)>;
   if (prover != nullptr)

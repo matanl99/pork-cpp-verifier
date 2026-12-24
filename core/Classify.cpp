@@ -642,25 +642,6 @@ std::map<std::string, std::vector<CalleeProblem>> calleeProblems(const FactsMap&
   return out;
 }
 
-void propagateCStringParams(FactsMap& facts) {
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (auto& [usr, f] : facts)
-      for (const FunctionFacts::CStringForward& fw : f.cStringForwards) {
-        auto it = facts.find(fw.usr);
-        if (it == facts.end() || !it->second.cStringParams.contains(fw.index)) continue;
-        if (f.cStringParams.emplace(fw.param, fw.name).second) changed = true;
-      }
-  }
-  for (auto& [usr, f] : facts)
-    if (!f.local)
-      for (const auto& [index, name] : f.cStringParams) {
-        // the elements of a parameter pack share its name: one requirement
-        std::string r = "C string '" + name + "'";
-        if (std::ranges::find(f.requirements, r) == f.requirements.end()) f.requirements.push_back(std::move(r));
-      }
-}
-
 // STN-115 across units: a constructor or destructor of a polymorphic class C
 // hands the object to functions whose bodies are in other units. Follow
 // what they do with it (FunctionFacts::objectUses): a virtual call reaches

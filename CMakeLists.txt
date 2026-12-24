@@ -22,8 +22,10 @@ configure_file(core/StdSummaries.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/St
 
 add_library(pork_core STATIC
   core/Classify.cpp
+  core/Stone.cpp
   core/Reasons.cpp
   core/Analyse.cpp
+  core/Bronze.cpp
   core/Silver.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
@@ -208,6 +210,7 @@ enable_testing()
 find_package(GTest REQUIRED)
 add_executable(pork_unit_tests
   tests/unit/ClassifyTest.cpp
+  tests/unit/StoneTest.cpp
   tests/unit/ReceiptTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp
@@ -218,6 +221,7 @@ add_executable(pork_unit_tests
   tests/unit/EvaProverTest.cpp
   tests/unit/FuzzReachProverTest.cpp
   tests/unit/CompileCheckProverTest.cpp
+  tests/unit/BronzeTest.cpp
   tests/unit/SilverTest.cpp
   tests/unit/TextReportTest.cpp
   tests/unit/AssumptionsTest.cpp
