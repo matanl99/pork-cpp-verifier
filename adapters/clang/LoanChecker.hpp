@@ -201,6 +201,7 @@ class LoanChecker {
   bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
                 const std::set<const VarDecl*, SrcLess>& live) const;
   std::set<const VarDecl*, SrcLess> liveAt(const Stmt* at, const State& s) const;
+  std::set<const VarDecl*, SrcLess> liveAtEndOf(const CFGBlock& b, const State& s);
   bool assignedBeforeUse(const Stmt* move, const Place& moved, const VarDecl* holder, const State& s) const;
   void selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& s);
   void unwinding(const Stmt* at, const State& s);
@@ -613,6 +614,9 @@ class LoanChecker {
      // STN-175: tillståndet in i try-blocket d
   bool thrownChanged_ = false;
   std::map<const Stmt*, std::set<const VarDecl*>> live_;
+  AnalysisDeclContext* ac_ = nullptr;
+  std::unique_ptr<LiveVariables> blockLive_;  // liveAtEndOf, computed when first needed
+  bool blockLiveDone_ = false;
 
   // fieldLiveness.
   std::set<const VarDecl*, SrcLess> fieldVars_;

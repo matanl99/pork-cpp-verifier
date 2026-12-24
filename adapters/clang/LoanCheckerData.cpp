@@ -1825,7 +1825,11 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       if (vd == nullptr) continue;
       if (checking_ && !error_) {
         std::set<const VarDecl*, SrcLess> live = last ? liveAt(last, s) : std::set<const VarDecl*, SrcLess>{};
-        if (last == nullptr)
+        // STN-57: in a block of only ends of lifetimes, what lives where it
+        // ends; else (a statement follows) everything.
+        bool onlyEnds = std::ranges::none_of(b, [](const CFGElement& x) { return x.getAs<CFGStmt>().has_value(); });
+        if (last == nullptr && onlyEnds) live = liveAtEndOf(b, s);
+        else if (last == nullptr)
           for (const auto& [v, ids] : s) live.insert(v);
         lifetimeEnds(*vd, le->getTriggerStmt(), live, last, s);
       }

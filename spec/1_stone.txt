@@ -2998,7 +2998,13 @@ separately). The loan model shall reject a function
     its locals) and the first read of the borrower after it in the source
     (`'p' borrows 'x', which goes out of scope at line 22 while 'p' is used
     at line 23`), or that the borrower's destructor may use it, or else
-    that it is used later;
+    that it is used later. A borrower is live where it is read later (on
+    some path), as everywhere in the model; where scopes end together with
+    no statement between them (the branches of an if joining at the end of
+    a block), a borrower with a trivial destructor that is not a reference
+    and is not read later is not live, so `auto it = s.find(k); if (it !=
+    s.end()) s.erase(it); }` is accepted as it is with a statement after
+    it; any other borrower there counts as live;
   - when a live variable borrows a temporary that is destroyed at the end of
     the full-expression;
   - when it returns or stores a loan of a local variable, value parameter or

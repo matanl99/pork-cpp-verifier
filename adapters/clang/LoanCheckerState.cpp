@@ -14,6 +14,7 @@ const clang::FieldDecl* selfLockingMutexOf(const clang::CXXRecordDecl& decl);  /
 namespace pork::loancheck {
 
 Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
+  ac_ = &ac;
   types_.owningFields().allowReset = ownership_.reset();
   guards_ = regionGuards(fd_);
   fieldLiveness(cfg);
@@ -585,6 +586,34 @@ bool LoanChecker::deadSlot(const VarDecl* v, int id, const Stmt* at, const State
     for (int other : st->second)
       if (rootVar(loans_[other].place) == v) return false;
   return true;
+}
+
+// The variables live where `b` ends, for a block without statements (only
+// ends of lifetimes, as where the branches of an if join before the end of
+// the scope). A variable of a type with a trivial destructor that is not a
+// reference is live where clang's liveness says so: going out of scope runs
+// no code that could use what it borrows. Any other variable is live, as
+// is everything borrowed by a live variable (as in liveAt).
+std::set<const VarDecl*, SrcLess> LoanChecker::liveAtEndOf(const CFGBlock& b, const State& s) {
+  if (!blockLiveDone_) {
+    blockLiveDone_ = true;
+    if (ac_ != nullptr) blockLive_ = LiveVariables::computeLiveness(*ac_, true);
+  }
+  std::set<const VarDecl*, SrcLess> live;
+  for (const auto& [v, ids] : s) {
+    QualType t = v->getType();
+    bool plain = blockLive_ != nullptr && !t->isReferenceType() && t.isDestructedType() == QualType::DK_none &&
+                 !destroyedByUserCode(*v);
+    if (!plain || blockLive_->isLive(&b, v)) live.insert(v);
+  }
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const VarDecl* v : std::set<const VarDecl*, SrcLess>(live))
+      if (auto st = s.find(v); st != s.end())
+        for (int id : st->second)
+          if (const VarDecl* r = rootVar(loans_[id].place)) grew = live.insert(r).second || grew;
+  }
+  return live;
 }
 
 // Variabler som lever efter `at`, inklusive variabler som lånas av en
