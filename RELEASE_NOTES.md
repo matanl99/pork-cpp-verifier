@@ -12,10 +12,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   function's line.
 
 - A source file with a quote or a backslash in its name (`a "b".cpp`) gets
-  a Silver answer from cbmc. cbmc stopped on the name in the line markers
-  of the proof program, and every function of the file was `not silver
-  (no answer)`; the name is now given to cbmc under an alias and put back
-  in the answer.
+  a Silver answer from cbmc. Every function of such a file was `not silver
+  (no answer)`; the proof program now names the file by an alias, and the
+  answer gets the name back.
 
 - `std::min`, `std::max` and `std::clamp` have Silver contracts for every
   standard integer type. Before, a call with `unsigned`, `short`, a

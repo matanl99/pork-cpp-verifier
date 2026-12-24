@@ -25,5 +25,6 @@ char short_key() { return entries[1].key[2]; }
 // expect: silver: assuming
 int initially_empty() {
   Entry e;
+  // analyzer: core.DivideZero: a default-constructed std::string_view is empty, so the divisor is 1
   return 1 / (e.key.empty() ? 1 : 0);
 }

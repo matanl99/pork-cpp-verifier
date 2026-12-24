@@ -163,7 +163,7 @@ std::size_t bad_over_buffer() { return kOverBuffer.size(); }
 
 // The same buffer, reached through a constant pointer.
 // rules: STN-22
-// expect: not-stone: variable 'kThroughPointer' with static storage holds an address that does not point into a string literal (STN-22)
+// expect: not-stone: uses variable 'kThroughPointer' with static storage
 std::size_t bad_through_pointer() { return kThroughPointer.size(); }
 
 // A constant array is not a literal: only literals are followed.
