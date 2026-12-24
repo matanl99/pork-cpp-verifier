@@ -6171,7 +6171,10 @@ attribute written in the project's sources that is not on the list in
 summaries/attributes.txt stands on the function (any declaration of it),
 a parameter, a variable it declares or uses, a statement or lambda in it,
 or a type it uses (the type, its fields, its bases, an alias or enum on
-the way, a template argument), or on its class. The list names the
+the way, a template argument; also a type only named in `sizeof` or
+`alignof`), on an enumerator it uses, or on its class. A vector type counts
+as the attribute that makes it (`gnu::vector_size`,
+`clang::ext_vector_type`). The list names the
 attributes that do not change what the build computes (`nodiscard`,
 `maybe_unused`, `likely`, `fallthrough`, `deprecated`, `gnu::cold`,
 `gnu::noinline`, `override`, `final`, `constinit`, the attributes of
@@ -6189,8 +6192,15 @@ Stone knows (STN-251)`.
 An attribute that the compiler ignores, because it does not know it or it
 stands on the wrong kind of declaration, counts too, since another
 compiler may act on it (`noipa`): it rejects the function whose
-declaration or body holds it, and otherwise every function after it in the
-unit (`an attribute at f.cpp:7 that the compiler ignores (STN-251)`).
+declaration or body holds it, and the functions that use the declaration
+outside a function that holds it (a type, alias, enumerator, field or
+variable; an instance of a template through its pattern). It belongs to
+the declaration that holds it, or else to the one it directly follows or
+precedes with nothing but attributes between them, so `[[gnu::weak]] int
+f(int);` and `int f(int) [[x]];` after the definition of f reject f and
+its callers. One that belongs to no declaration rejects every function
+after it in the unit (`an attribute at f.cpp:7 that the compiler ignores
+(STN-251)`).
 A pragma in the project's sources that is not on the list rejects every
 function whose definition ends after it in the unit, and every instance of
 a template in the unit. The list names the pragmas that only steer the

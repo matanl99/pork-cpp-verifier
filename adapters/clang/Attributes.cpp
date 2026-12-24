@@ -70,11 +70,56 @@ struct Walk {
   const SourceManager& sm = ctx.getSourceManager();
   llvm::SmallPtrSet<const void*, 32> seen;
   std::optional<std::string> found;
+  std::map<const Decl*, std::string> ignoredOn;  // canonical declaration: where the ignored attribute is
+
+  void ignoredAttribute(const Decl& d) {
+    if (found || ignoredOn.empty()) return;
+    // An instance carries what its pattern carries.
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&d); spec != nullptr && !spec->isExplicitSpecialization()) {
+      llvm::PointerUnion<ClassTemplateDecl*, ClassTemplatePartialSpecializationDecl*> from =
+          spec->getSpecializedTemplateOrPartial();
+      if (const auto* t = from.dyn_cast<ClassTemplateDecl*>()) ignoredAttribute(*t->getTemplatedDecl());
+      else if (const auto* ps = from.dyn_cast<ClassTemplatePartialSpecializationDecl*>()) ignoredAttribute(*ps);
+      if (found) return;
+    }
+    if (const auto* rd = dyn_cast<CXXRecordDecl>(&d))
+      if (const CXXRecordDecl* pattern = rd->getTemplateInstantiationPattern(); pattern != nullptr && pattern != rd) {
+        ignoredAttribute(*pattern);
+        if (found) return;
+      }
+    if (const auto* f = dyn_cast<FieldDecl>(&d))
+      if (const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent()))
+        if (const CXXRecordDecl* pattern = rd->getTemplateInstantiationPattern(); pattern != nullptr && pattern != rd)
+          for (const FieldDecl* pf : pattern->fields())
+            if (pf->getFieldIndex() == f->getFieldIndex()) {
+              ignoredAttribute(*pf);
+              if (found) return;
+            }
+    if (const auto* v = dyn_cast<VarDecl>(&d))
+      if (const VarDecl* pattern = v->getTemplateInstantiationPattern(); pattern != nullptr && pattern != v) {
+        ignoredAttribute(*pattern);
+        if (found) return;
+      }
+    if (const auto* fd = dyn_cast<FunctionDecl>(&d))
+      if (const FunctionDecl* pattern = fd->getTemplateInstantiationPattern(); pattern != nullptr && pattern != fd) {
+        ignoredAttribute(*pattern);
+        if (found) return;
+      }
+    if (auto it = ignoredOn.find(d.getCanonicalDecl()); it != ignoredOn.end()) {
+      std::string on;
+      if (const auto* nd = dyn_cast<NamedDecl>(&d); nd != nullptr && !nd->getName().empty())
+        on = " on '" + nd->getNameAsString() + "'";
+      found = "an attribute at " + it->second + that + on + " (STN-251)";
+    }
+  }
+  static constexpr const char* that = " that the compiler ignores";
 
   bool system(SourceLocation at) const { return at.isValid() && sm.isInSystemHeader(sm.getExpansionLoc(at)); }
 
   void attrs(const Decl& d, const char* what) {
     if (found || system(d.getLocation())) return;
+    ignoredAttribute(d);
+    if (found) return;
     for (const Attr* a : d.attrs()) {
       if (a->isImplicit() || a->isInherited() || system(a->getLocation())) continue;
       std::string name = attributeName(*a);
@@ -123,6 +168,13 @@ struct Walk {
     if (const auto* ts = dyn_cast<TemplateSpecializationType>(ty))
       for (const TemplateArgument& a : ts->template_arguments())
         if (a.getKind() == TemplateArgument::Type) type(a.getAsType());
+    // vector_size and ext_vector_type leave no attribute: they make a
+    // vector type, which is what the attribute names.
+    if (isa<VectorType>(ty) && !found) {
+      std::string name = isa<ExtVectorType>(ty) ? "clang::ext_vector_type" : "gnu::vector_size";
+      if (!knownAttribute(name)) found = "attribute '" + name + "' on a type is not one Stone knows (STN-251)";
+      return;
+    }
     QualType next = t.getSingleStepDesugaredType(ctx);
     if (next != t) return type(next);
     if (ty->isPointerType() || ty->isReferenceType() || ty->isMemberPointerType()) type(ty->getPointeeType());
@@ -159,9 +211,15 @@ struct Walk {
       }
     if (const auto* e = dyn_cast<Expr>(s)) type(e->getType());
     if (const auto* c = dyn_cast<ExplicitCastExpr>(s)) type(c->getTypeAsWritten());
-    if (const auto* d = dyn_cast<DeclRefExpr>(s))
+    // sizeof(T), alignof(T): a type the function uses (STN-251).
+    if (const auto* u = dyn_cast<UnaryExprOrTypeTraitExpr>(s); u != nullptr && u->isArgumentType())
+      type(u->getArgumentType());
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) {
       if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v != nullptr && !v->isLocalVarDeclOrParm())
         var(*v, "the variable");
+      if (const auto* ec = dyn_cast<EnumConstantDecl>(d->getDecl())) attrs(*ec, "the enumerator");
+    }
+    if (const auto* m = dyn_cast<MemberExpr>(s)) ignoredAttribute(*m->getMemberDecl());
     if (const auto* l = dyn_cast<LambdaExpr>(s)) {
       if (const CXXMethodDecl* call = l->getCallOperator()) {
         attrs(*call, "the lambda");
@@ -179,8 +237,10 @@ struct Walk {
 bool knownAttribute(std::string_view name) { return known().attributes.contains(name); }
 bool knownPragma(std::string_view name) { return known().pragmas.contains(name); }
 
-std::optional<std::string> unknownAttribute(const FunctionDecl& fd) {
+std::optional<std::string> unknownAttribute(const FunctionDecl& fd, const std::vector<UnknownPragma>& ignored) {
   Walk w{fd.getASTContext()};
+  for (const UnknownPragma& p : ignored)
+    if (p.name.empty() && p.on != nullptr) w.ignoredOn.try_emplace(p.on->getCanonicalDecl(), p.where);
   for (const FunctionDecl* r : fd.redecls()) {
     w.attrs(*r, "the function");
     w.type(r->getReturnType());
@@ -233,6 +293,7 @@ std::optional<std::string> unknownPragma(const FunctionDecl& fd, const std::vect
   SourceLocation end = sm.getExpansionLoc(def->getEndLoc());
   const FunctionDecl* pattern = fd.getTemplateInstantiationPattern();
   for (const UnknownPragma& p : pragmas) {
+    if (p.on != nullptr) continue;  // unknownAttribute: the functions that use it
     if (p.owner != nullptr) {
       if (p.owner->getCanonicalDecl() == fd.getCanonicalDecl() ||
           (pattern != nullptr && p.owner->getCanonicalDecl() == pattern->getCanonicalDecl()))
@@ -268,6 +329,81 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
     }
   } finder(ctx.getSourceManager(), ignored);
   finder.TraverseDecl(ctx.getTranslationUnitDecl());
+  // An attribute written in the [[...]] spelling first (or last) on a
+  // function declaration lies outside the declaration's range. It belongs
+  // to the declaration it is next to: nothing but the attribute itself
+  // between them (no `;`, `{` or `}`). Otherwise it stays a position, which
+  // rejects the functions after it.
+  struct Decls : DynamicRecursiveASTVisitor {
+    std::vector<const FunctionDecl*> all;
+    std::vector<const Decl*> others;  // outside functions: enumerators, variables, fields, aliases, types
+    bool VisitFunctionDecl(FunctionDecl* fd) override {
+      if (!fd->isImplicit()) all.push_back(fd);
+      return true;
+    }
+    bool VisitDecl(Decl* d) override {
+      if (d->isImplicit() || d->getParentFunctionOrMethod() != nullptr || isa<ParmVarDecl>(d) ||
+          !isa<EnumConstantDecl, VarDecl, FieldDecl, TypedefNameDecl, TagDecl>(d))
+        return true;
+      // An instance lies where its pattern does: the pattern is the one.
+      for (const DeclContext* dc = isa<TagDecl>(d) ? cast<DeclContext>(d) : d->getDeclContext(); dc != nullptr;
+           dc = dc->getParent())
+        if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(dc);
+            spec != nullptr && !spec->isExplicitSpecialization() && !isa<ClassTemplatePartialSpecializationDecl>(spec))
+          return true;
+      others.push_back(d);
+      return true;
+    }
+  } decls;
+  decls.TraverseDecl(ctx.getTranslationUnitDecl());
+  const SourceManager& sm = ctx.getSourceManager();
+  auto onlyAttribute = [&](SourceLocation from, SourceLocation to) {
+    if (sm.getFileID(from) != sm.getFileID(to) || sm.isBeforeInTranslationUnit(to, from)) return false;
+    bool invalid = false;
+    const char* a = sm.getCharacterData(from, &invalid);
+    if (invalid) return false;
+    const char* b = sm.getCharacterData(to, &invalid);
+    if (invalid || b < a || b - a > 400) return false;
+    return llvm::StringRef(a, b - a).find_first_of(";{}") == llvm::StringRef::npos;
+  };
+  // The declaration an attribute belongs to: the innermost that holds it;
+  // else the one it follows (`A [[x]], B` is A's, as `int f(int) [[x]];`
+  // is f's); else the one it precedes (`[[x]] int f(int);`).
+  auto range = [&](const Decl& d) {
+    return std::pair{sm.getExpansionLoc(d.getBeginLoc()), sm.getExpansionLoc(d.getEndLoc())};
+  };
+  for (UnknownPragma& p : ignored) {
+    if (!p.name.empty() || p.owner != nullptr) continue;
+    const Decl* inside = nullptr;
+    const Decl* after = nullptr;
+    const Decl* before = nullptr;
+    auto consider = [&](const Decl* d) {
+      auto [b, e] = range(*d);
+      if (b.isInvalid() || e.isInvalid()) return;
+      if (!sm.isBeforeInTranslationUnit(p.at, b) && !sm.isBeforeInTranslationUnit(e, p.at)) {
+        if (inside == nullptr || sm.isBeforeInTranslationUnit(range(*inside).first, b)) inside = d;
+      } else if (sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at)) {
+        if (after == nullptr || sm.isBeforeInTranslationUnit(range(*after).second, e)) after = d;
+      } else if (sm.isBeforeInTranslationUnit(p.at, b) && onlyAttribute(p.at, b)) {
+        if (before == nullptr || sm.isBeforeInTranslationUnit(b, range(*before).first)) before = d;
+      }
+    };
+    for (const Decl* d : decls.others) consider(d);
+    for (const FunctionDecl* fd : decls.all) consider(fd);
+    // One it follows inside the one that holds it (`enum E { A [[x]], B }`)
+    // is the nearer.
+    auto within = [&](const Decl* in, const Decl* d) {
+      auto [ib, ie] = range(*in);
+      auto [b, e] = range(*d);
+      return !sm.isBeforeInTranslationUnit(b, ib) && !sm.isBeforeInTranslationUnit(ie, e) && in != d;
+    };
+    if (inside != nullptr && after != nullptr && !within(inside, after)) after = nullptr;
+    if (inside != nullptr && before != nullptr && !within(inside, before)) before = nullptr;
+    const Decl* d = after != nullptr ? after : before != nullptr ? before : inside;
+    if (d == nullptr) continue;
+    if (const auto* fd = dyn_cast<FunctionDecl>(d)) p.owner = fd;
+    else p.on = d;
+  }
 }
 
 std::string pragmaName(std::string_view text) {

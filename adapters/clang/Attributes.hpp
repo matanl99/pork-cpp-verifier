@@ -24,12 +24,16 @@ struct UnknownPragma {
   // An ignored attribute inside a function's declaration or body rejects
   // that function only (placeIgnoredAttributes).
   const clang::FunctionDecl* owner = nullptr;
+  // One on another declaration outside a function (an enumerator, a
+  // variable, a field, an alias, a type) rejects the functions that use it.
+  const clang::Decl* on = nullptr;
 };
 
 // The first attribute not on the list that is written in the project's
 // sources on fd, its parameters, its locals, its statements, the types and
 // variables it uses, or fd's class.
-std::optional<std::string> unknownAttribute(const clang::FunctionDecl& fd);
+std::optional<std::string> unknownAttribute(const clang::FunctionDecl& fd,
+                                            const std::vector<UnknownPragma>& ignored = {});
 
 // The first pragma not on the list that comes before the end of fd's
 // definition in the unit.

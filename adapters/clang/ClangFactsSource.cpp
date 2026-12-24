@@ -1691,7 +1691,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (unknownPragmaReason) notes_.pragmaRejects[usr] = *unknownPragmaReason;
     auto unknownToStone = [&] {
       if (f.trusted || f.local) return;
-      f.local = unknownAttribute(*fd);
+      f.local = unknownAttribute(*fd, notes_.pragmas);
       if (!f.local) f.local = unknownPragmaReason;
       if (f.local && loans_.allReasons) f.reasons.push_back(*f.local);
     };
