@@ -22,6 +22,8 @@ header. It checks
     std::vector, not its members,
   - a receipt does not widen the trust of the run: with --no-std-trust,
     a call of a function whose receipt assumes std::array is not Stone,
+  - a local std::istringstream in the library (STN-171) carries pork's own
+    `type std::basic_istringstream`, which every run accepts,
   - that without the receipt the calls have no definition,
   - the requirement of a function pointer parameter whose targets are not
     known (STN-234): what the program gives it shall not throw, also through
@@ -88,7 +90,8 @@ def main():
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
                                "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to",
-                               "tally::apply", "tally::halve", "tally::checked", "tally::square_area"},
+                               "tally::apply", "tally::halve", "tally::checked", "tally::square_area",
+                               "tally::first_number"},
               f"receipt: functions {sorted(entries)}")
         for name, level in [("tally::add", "stone"), ("tally::drain", "stone"), ("tally::send_first", "stone"),
                             ("tally::remember", "not-stone")]:
@@ -124,6 +127,9 @@ def main():
         expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
         expect(v, "box_then_clear", "stone: assuming receipt libtally.a")
         expect(v, "sum_to_ten", "stone: assuming receipt libtally.a, std::array")
+        # STN-171: a local string stream's assumption is pork's own rule, not
+        # a trust line, so the program accepts it as the library's run did.
+        expect(v, "parse_first", "stone: assuming receipt libtally.a, std::basic_istringstream, std::string")
         check("std::vector::" not in v.get("drain_other", "") and "std::vector" in v.get("drain_other", ""),
               f"drain_other: the short form names members: {v.get('drain_other')!r}")
         expect(v, "read_null", "not-stone: loans: passes nullptr, which may be null, to 'tally::read_at', which dereferences it")
@@ -144,6 +150,7 @@ def main():
         expect(v, "sum_to_ten", "not-stone: calls 'tally::sum_to', whose receipt from libtally.a assumes "
                "'std::array::operator[]', which is not trusted here (STN-228)")
         expect(v, "sum_pair", "stone: assuming receipt libtally.a")
+        expect(v, "parse_first", "not-stone: parameter 's' has type const std::string &")
 
         p, v = run(pork, [], ["app.cpp"], d)
         expect(v, "sum_pair", "not-stone: calls 'tally::add' with no definition in the analysed sources")

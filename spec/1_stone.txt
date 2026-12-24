@@ -5434,7 +5434,10 @@ analysed sources that the receipt names shall then:
   (`calls 'tally::sum_to', whose receipt from libtally.a assumes
   'std::array::operator[]', which is not trusted here (STN-228)`); a
   receipt does not widen the trust of the run. Other assumptions (I/O,
-  bounds, a dispatch, another receipt) carry over as they are;
+  bounds, a dispatch, another receipt) carry over as they are, and so does
+  the `type std::basic_istringstream` (ostringstream, stringstream) of a
+  local string stream (STN-171), which comes from pork's own rule and not
+  from a trust list;
 - be a reason if an override in the analysed sources of a virtual method
   the receipt names for it is not Stone (`calls 'geo::forward_keep' of
   libgeo.a, which may call 'Log::put', not stone (STN-228)`); the

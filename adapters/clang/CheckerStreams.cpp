@@ -734,6 +734,8 @@ Reason Checker::streamLocal(const VarDecl& vd, const std::string& kind) {
     callees_.emplace("input:" + kind, Callee{kind, "input " + kind, true, ""});
     callees_.emplace("output:" + kind, Callee{kind, "output " + kind, true, ""});
   }
+  // These three are accepted from a receipt by every run (trustedHere in
+  // core/Classify.cpp, STN-228): keep the two lists alike.
   else callees_.emplace("type:" + kind, Callee{kind, kind == "std::ostringstream"  ? "type std::basic_ostringstream"
                                                      : kind == "std::stringstream" ? "type std::basic_stringstream"
                                                                                     : "type std::basic_istringstream",

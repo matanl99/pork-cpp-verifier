@@ -16,6 +16,13 @@ using Kind = Verdict::Kind;
 // looked up in the trust list; other kinds (I/O, bounds, a nested receipt,
 // a dispatch, facts of the platform) carry over as they are.
 bool trustedHere(std::string_view a, const TrustList& trust) {
+  // STN-171: a local string stream carries `type std::basic_istringstream`
+  // (or ostringstream, stringstream) from pork's own rule, not from a trust
+  // list, so every run accepts it as the library's run did. Its std::string
+  // is an assumption of its own, looked up below.
+  for (std::string_view builtin : {"type std::basic_istringstream", "type std::basic_ostringstream",
+                                   "type std::basic_stringstream"})
+    if (a == builtin) return true;
   if (a.starts_with("type ")) return TrustList::matches(trust.types, std::string(a.substr(5)));
   if (a.starts_with("fields ")) return trust.assumesFields(std::string(a.substr(7)));
   if (assumptionKind(a) == AssumptionKind::trusted && a.find(' ') == std::string_view::npos)

@@ -57,3 +57,6 @@ int use_halve(int x) { return tally::apply(tally::halve, x); }
 int use_checked(int x) { return tally::apply(tally::checked, x); }
 int via_checked(int x) { return tally::checked(x) + 1; }
 int use_via_checked(int x) { return tally::apply(via_checked, x); }
+
+// A function of the library that reads a local std::istringstream.
+int parse_first(const std::string& s) { return tally::first_number(s); }

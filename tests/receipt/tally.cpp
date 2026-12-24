@@ -2,6 +2,7 @@
 #include "tally.hpp"
 
 #include <array>
+#include <sstream>
 #include <stdexcept>
 
 namespace tally {
@@ -66,6 +67,15 @@ int square_area() {
   const Square q;
   const Shape& s = q;
   return s.area();
+}
+
+// A local string stream: its assumption comes from pork's own rule
+// (STN-171), not from a trust list, so every run accepts it.
+int first_number(const std::string& text) {
+  std::istringstream in(text);
+  int x = 0;
+  in >> x;
+  return x;
 }
 
 static const int* kept = nullptr;
