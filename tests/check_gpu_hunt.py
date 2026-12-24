@@ -10,18 +10,22 @@ root = Path(__file__).resolve().parent
 pork = Path(sys.argv[1]).resolve()
 
 
-def run(work, sample, gpu, cached=False):
+def run(work, sample, gpu, cached=False, racers=None):
     mode = "hunt" if gpu else "off"
     cmd = [str(pork), "--silver", "--silver-eva=false", "--silver-prover=cbmc",
            "--silver-jobs=2", "--silver-gpu=" + mode, "--color=never",
            "--silver-cache=" + str(work / "cache")]
-    if not cached:
+    if racers:
+        # A race keeps no C files, so its cache is a directory of its own.
+        cmd[-1] = "--silver-cache=" + str(work / ("race-" + sample + "-" + mode))
+        cmd.extend(["--no-silver-cache", "--silver-racers=" + racers])
+    elif not cached:
         cmd.extend(["--no-silver-cache", "--keep-c", str(work / sample / mode)])
     cmd.extend([str(root / "data/gpu" / (sample + ".cpp")), "--", "-std=c++23",
                 "-I" + str(root.parent / "include")])
     start = time.monotonic()
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-    print(sample, mode, "cached" if cached else "fresh", round(time.monotonic()-start, 3), "s")
+    print(sample, mode, "race" if racers else "cached" if cached else "fresh", round(time.monotonic()-start, 3), "s")
     report = proc.stdout + proc.stderr
     if proc.returncode:
         raise RuntimeError(report)
@@ -52,6 +56,11 @@ with tempfile.TemporaryDirectory() as tmp:
                if "__CPROVER_assume((unsigned int)pork_a0 ==" in f.read_text()]
     if len(replays) != 5:
         raise RuntimeError(f"Expected five constrained CBMC replays, got {replays}")
+    # In a race the search is a shared precheck: its findings end the race
+    # before a solver starts, and the verdicts are those of the race alone.
+    expect(run(work, "integers", False, racers="minisat,cadical"), *findings)
+    expect(run(work, "integers", True, racers="minisat,cadical"), *findings,
+           "5 confirmed by CBMC, 5 candidates")
     # --keep-c bypasses CachingProver. Populate an isolated cache with GPU
     # enabled and require all answers to be reused with GPU disabled.
     cache_work = work / "cache-test"

@@ -1162,6 +1162,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     huntFirstPtr = std::make_unique<pork::HuntFirstProver>(*huntPtr, *inner);
     inner = huntFirstPtr.get();
   }
+  std::unique_ptr<pork::CbmcProver> gpuReplay;
   std::unique_ptr<pork::GpuHuntProver> gpu;
   std::unique_ptr<pork::HuntFirstProver> gpuFirst;
   if (silverGpu == "hunt") {
@@ -1174,7 +1175,16 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     if (llvm::sys::fs::can_execute(path)) helper = path.str().str();
 #endif
     if (helper.empty()) llvm::errs() << "pork: silver: OpenCL helper unavailable, using normal search\n";
-    gpu = std::make_unique<pork::GpuHuntProver>(helper, *proverPtr);
+    // In a race the proof slot only says that a solver must run. A sampled
+    // input is then replayed by the first participant's solver, within the
+    // first round's deadline, before any participant starts.
+    if (racing) {
+      auto replay = raceOptions;
+      replay.timeoutSeconds = firstSeconds;
+      replay.keepDir.clear();
+      gpuReplay = std::make_unique<pork::CbmcProver>(std::move(replay));
+    }
+    gpu = std::make_unique<pork::GpuHuntProver>(helper, gpuReplay ? *gpuReplay : *proverPtr);
     auto library = pork::GpuHuntProver::library(contracts, {contractsDir});
     if (library.empty())
       llvm::errs() << "pork: silver: OpenCL search runs without the contract functions: their text is over 100000 bytes\n";

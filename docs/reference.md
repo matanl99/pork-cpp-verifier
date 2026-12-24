@@ -817,6 +817,12 @@ Identical prechecks including Hunt, Eva and random reachability are
 shared within each round. Each participant must complete all necessary
 queries using its own solver or validated cache entries.
 
+With `--silver-gpu=hunt` the OpenCL search is one of the shared
+prechecks. It runs once per round and model size, before any solver
+starts. CBMC with the first solver in the list replays a sampled input
+within the first round's deadline, and a confirmed finding ends the
+race. A miss or a program outside the search leaves the race as it is.
+
 After Silver, Pork records the winning CBMC solver and growth under
 `winners/` in the Silver cache. The preference is keyed by source path
 and function identity. If the solver and growth are still configured,

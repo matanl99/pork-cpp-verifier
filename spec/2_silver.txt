@@ -1698,7 +1698,10 @@ The default is off. CBMC checks each candidate on the original program
 with its inputs constrained. Only an error accepted by the search pass
 can be kept and cached. A successful constrained proof, a model limit,
 a miss, unsupported code or an unavailable helper gives no answer and
-leaves the ordinary analysis in place.
+leaves the ordinary analysis in place. With --silver-racers the
+search is a shared precheck: it runs before the participants, CBMC with
+the first solver in the list checks the candidate within the first
+round's deadline, and a confirmed error ends the race.
 
 SLV-105  Constant sizes larger than the model
 A std::vector or std::string built with a constant number of elements
