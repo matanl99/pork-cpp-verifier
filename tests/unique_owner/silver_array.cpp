@@ -12,6 +12,13 @@ public:
   Array(const Array&) = delete;
   Array& operator=(const Array&) = delete;
   ~Array() { if (p) delete[] p; }
+  void resize(size_t n) {
+    const size_t count = n;
+    int* next = new int[count]{};
+    delete[] p;
+    len = n;
+    p = next;
+  }
   void clear() { delete[] p; p = nullptr; len = 0; }
   size_t size() const { return len; }
   int& at(size_t i) { PORK_PRE(i < len); return p[i]; }
@@ -47,3 +54,13 @@ size_t wrongClear() {
   a.clear();
   return a.size();
 }
+
+int replaced() {
+  PORK_POST(int r, r == 0);
+  Array a(2);
+  a.at(0) = 9;
+  a.resize(1);
+  return a.at(0);
+}
+int resizedEnd() { Array a(2); a.resize(1); return a.at(1); }
+int grown() { Array a; a.resize(3); return a.at(2); }

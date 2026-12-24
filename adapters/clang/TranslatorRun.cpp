@@ -150,7 +150,8 @@ std::expected<CFunction, std::string> Translator::run() {
       if (const auto* length = arrayLength(*f)) {
         const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
         if ((ctor && !ctor->isMoveConstructor()) || isa<CXXDestructorDecl>(m) ||
-            m->getNumParams() == 0 || arrayAccessor(*m, *f, *length))
+            m->getNumParams() == 0 || arrayAccessor(*m, *f, *length) ||
+            (!ctor && !m->getParamDecl(0)->getType()->isReferenceType()))
           continue;
         return fail("array method proof (STN-106) has no Silver translation");
       }

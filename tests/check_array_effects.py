@@ -37,5 +37,7 @@ expect(out, 'staleClear staleResize staleSwap stalePeer', 'not-stone: loans', 'b
 if shutil.which('cbmc'):
     silver = run('--silver', '--no-silver-cache', '--silver-jobs=1', '--silver-eva=false')
     expect(silver, 'Buffer::clear', 'silver')
-    expect(silver, 'Buffer::resize Buffer::swap', 'stone: not silver', 'array method proof')
-    expect(silver, 'afterResize afterSwap swapTarget', 'stone: not silver')
+    expect(silver, 'Buffer::resize', 'stone: not silver (model limit)', 'owning array')
+    expect(silver, 'afterResize', 'silver')
+    expect(silver, 'Buffer::swap', 'stone: not silver', 'array method proof')
+    expect(silver, 'afterSwap swapTarget', 'stone: not silver')

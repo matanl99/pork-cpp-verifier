@@ -972,6 +972,20 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
 Text Translator::local(const VarDecl& vd) {
   std::string name = varName(vd);
   const Expr* init = vd.getInit();
+  // An STN-106 replacement first owns a fresh allocation locally.
+  // Evaluate the allocation here, before any deletion or length write.
+  if (const auto* n = init ? dyn_cast<CXXNewExpr>(init->IgnoreParenImpCasts()) : nullptr;
+      n && n->isArray() && owning_.sanctioned(n)) {
+    const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
+    if (method) {
+      for (const auto* f : method->getParent()->fields()) {
+        if (!arrayLength(*f) || !ctx_.hasSameType(vd.getType(), f->getType())) continue;
+        TRY(type, ownedStruct(*f));
+        TRY(value, ownedValue(*f, n));
+        return type + " " + name + " = " + value + ";\n";
+      }
+    }
+  }
   if (auto it = tasks_.find(&vd); it != tasks_.end()) return taskLocal(vd, it->second);  // SLV-159
   // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
   if (vd.isStaticLocal()) {

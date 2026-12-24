@@ -397,6 +397,14 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
     std::string tmp = "pork_ox" + std::to_string(++loops_);
     return "({ " + ct + " " + tmp + " = " + q + "; " + q + ".has = 0; " + tmp + "; })";
   }
+  // The field proof guarantees a single transfer from this local.
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()); ref && arrayLength(f)) {
+    const auto* local = dyn_cast<VarDecl>(ref->getDecl());
+    const auto* init = local && local->hasInit() ? local->getInit()->IgnoreParenImpCasts() : nullptr;
+    if (isa_and_nonnull<CXXNewExpr>(init) && owning_.sanctioned(init) &&
+        ctx_.hasSameType(f.getType(), local->getType()))
+      return declRef(*ref);
+  }
   const auto* n = dyn_cast<CXXNewExpr>(e->IgnoreImplicit());
   if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
   if (n->isArray() && arrayLength(f)) {
