@@ -230,6 +230,22 @@ std::vector<std::string> findingsFor(const std::vector<ProofFailure>& all,
   return out;
 }
 
+// The findings of findingsFor, one to one, in parts.
+std::vector<Verdict::FindingPart> findingPartsFor(const std::vector<ProofFailure>& all,
+                                                  const std::map<std::string, std::string>& contracts) {
+  std::vector<Verdict::FindingPart> out;
+  for (const ProofFailure& f : distinctFailures(all)) {
+    if (!f.missingFunction.empty()) {
+      out.push_back({"", 0, findingText(f, contracts), ""});
+      continue;
+    }
+    std::string tip = atTip(f.description);
+    if (tip.starts_with(" (") && tip.ends_with(")")) tip = tip.substr(2, tip.size() - 3);
+    out.push_back({f.file, f.file.empty() ? 0 : f.line, f.description, tip});
+  }
+  return out;
+}
+
 std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
   // Ett körtidsfel redovisas före loopgränsen (räknaren står först i
@@ -1113,6 +1129,7 @@ std::vector<ContractProbe> silver(
     else {
       v.reason = reasonFor(*failures, work[i].contracts);
       v.findings = findingsFor(*failures, work[i].contracts);
+      v.findingParts = findingPartsFor(*failures, work[i].contracts);
       if (!note.empty()) v.reason += " (" + note + ")";
       v.modelInputs = reportedFailure(*failures).modelInputs;
     }
@@ -1392,6 +1409,7 @@ std::vector<ContractProbe> silver(
                     : bounded("std::deque size <= ") ? " (with a std::deque of any size)"
                                                      : " (with a std::span of any size)");
         v.findings = findingsFor(errors, job.contracts);
+        v.findingParts = findingPartsFor(errors, job.contracts);
         v.modelInputs = reportedFailure(errors).modelInputs;
         continue;
       }
@@ -1530,6 +1548,7 @@ std::vector<ContractProbe> silver(
       v.reason = reasonFor(errors, job.contracts) + " (with inputs of up to " + std::to_string(bound) +
                  " elements, above --vector-bound)";
       v.findings = findingsFor(errors, job.contracts);
+      v.findingParts = findingPartsFor(errors, job.contracts);
       v.modelInputs = reportedFailure(errors).modelInputs;
     }
   }
@@ -1699,7 +1718,11 @@ std::vector<ContractProbe> silver(
       if (r && r->empty()) continue;
       if (!r && v.kind != Verdict::Kind::silver) continue;
       v.kind = Verdict::Kind::stone;
+      // The reason is now the comparator's: the findings and the inputs of
+      // the proof it replaces are not its own.
       v.findings.clear();
+      v.findingParts.clear();
+      v.modelInputs.clear();
       v.reason = "the comparator " + shown + " is not shown to be a strict weak order: " +
                  (r ? reasonFor(*r, job->contracts) : failedText(r.error()));
       break;
@@ -1919,6 +1942,7 @@ std::vector<ContractProbe> silver(
       if (check->empty()) return Probe::proved;
       v.reason = reasonFor(*check, job.contracts);
       v.findings = findingsFor(*check, job.contracts);
+      v.findingParts = findingPartsFor(*check, job.contracts);
       v.modelInputs = reportedFailure(*check).modelInputs;
       v.limitHit = false;
       return Probe::finding;

@@ -977,6 +977,54 @@ TEST(TextReport, NoLimitForAFinding) {
   EXPECT_EQ(limitLine("calls non-stone 'g'"), "");
 }
 
+// SLV-145: --verdicts-out has every finding in parts, also without
+// --silver-findings=all, with what is in parentheses and under the verdict
+// line as fields.
+TEST(TextReport, FindingsInVerdictsOut) {
+  auto v = pork::Verdict::stone();
+  v.reason = "precondition of 'std::string::operator[]': index <= size() at x.cpp:19 (prove it, or use at() to throw "
+             "std::out_of_range instead) (+1 more)";
+  v.findings = {"x.cpp:17: std::ostringstream may grow beyond 24 characters (raise --vector-growth)",
+                "x.cpp:19: precondition of 'std::string::operator[]': index <= size() (prove it, or use at() to throw "
+                "std::out_of_range instead)"};
+  v.findingParts = {{"/src/x.cpp", 17, "std::ostringstream may grow beyond 24 characters (raise --vector-growth)", ""},
+                    {"/src/x.cpp", 19, "precondition of 'std::string::operator[]': index <= size()",
+                     "prove it, or use at() to throw std::out_of_range instead"}};
+  v.unchecked = {"pointer (line 19)"};
+  v.modelInputs = "    a.size() = 0\n    (inputs not shown: this)\n";
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.setVerdictsOut(&json);
+  report.function(fact(), v);
+  const std::string j = json.str();
+  EXPECT_NE(j.find("\"not_silver\": \"error\""), std::string::npos) << j;
+  EXPECT_NE(j.find("\"findings\": [{\"file\": \"/src/x.cpp\", \"line\": 17, \"text\": \"std::ostringstream may grow "
+                   "beyond 24 characters (raise --vector-growth)\", \"kind\": \"model limit\"}, {\"file\": "
+                   "\"/src/x.cpp\", \"line\": 19, \"text\": \"precondition of 'std::string::operator[]': index <= "
+                   "size()\", \"kind\": \"error\", \"advice\": \"prove it, or use at() to throw std::out_of_range "
+                   "instead\"}]"),
+            std::string::npos)
+      << j;
+  EXPECT_NE(j.find("\"unchecked\": [\"pointer (line 19)\"]"), std::string::npos) << j;
+  EXPECT_NE(j.find("\"model_inputs\": [\"a.size() = 0\", \"(inputs not shown: this)\"]"), std::string::npos) << j;
+  // The report itself is the same: the list is written only when asked for.
+  EXPECT_EQ(out.str().find("  finding: "), std::string::npos);
+}
+
+// A verdict with no finding has the lists, empty, and no kind.
+TEST(TextReport, NoFindingsInVerdictsOutWhenSilver) {
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.setVerdictsOut(&json);
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  report.function(fact(), v);
+  const std::string j = json.str();
+  EXPECT_NE(j.find("\"findings\": [], \"unchecked\": [], \"help\": []"), std::string::npos) << j;
+  EXPECT_EQ(j.find("\"not_silver\""), std::string::npos) << j;
+  EXPECT_EQ(j.find("\"model_inputs\""), std::string::npos) << j;
+}
+
 // --verdicts-out carries the same limit as the line.
 TEST(TextReport, LimitInVerdictsOut) {
   auto v = pork::Verdict::stone();

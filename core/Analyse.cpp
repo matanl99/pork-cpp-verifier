@@ -115,6 +115,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (auto& [usr, v] : verdict) {
       v.reason = explainReceiptContracts(v.reason, *trust.receipts, v.contractUsrs);
       for (std::string& f : v.findings) f = explainReceiptContracts(f, *trust.receipts, v.contractUsrs);
+      for (auto& f : v.findingParts) f.text = explainReceiptContracts(f.text, *trust.receipts, v.contractUsrs);
     }
 
   // Oraklet prövar flödet: också en funktion vars krav inte håller har ett

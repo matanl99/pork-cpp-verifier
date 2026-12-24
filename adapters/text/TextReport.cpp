@@ -145,7 +145,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
 // ` [HLP-SPAN-1]`, or ` [HLP-DEPENDS-1, HLP-TIMEOUT-1]` for a line that is
 // not bronze and not silver. Nothing for a reason that only passes on a
 // callee's: the callee's own line has the entry.
-std::string helpSuffix(const Verdict& v) {
+std::vector<std::string> helpIds(const Verdict& v) {
   std::vector<std::string> reasons;
   if (v.kind == Verdict::Kind::notStone) {
     if (!demotedByCallee(v.reason)) reasons.push_back(v.reason);
@@ -156,6 +156,11 @@ std::string helpSuffix(const Verdict& v) {
   std::vector<std::string> ids;
   for (const std::string& r : reasons)
     if (std::string id = helpFor(r); !id.empty() && std::ranges::find(ids, id) == ids.end()) ids.push_back(id);
+  return ids;
+}
+
+std::string helpSuffix(const Verdict& v) {
+  const std::vector<std::string> ids = helpIds(v);
   if (ids.empty()) return "";
   std::string out = " [";
   for (std::size_t i = 0; i < ids.size(); ++i) out += (i == 0 ? "" : ", ") + ids[i];
@@ -394,6 +399,46 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         sep = ", ";
       }
       *json_ << "]}";
+    }
+    // What is under the verdict line, and in its parentheses, as fields.
+    if (v.kind == Verdict::Kind::stone && !v.reason.empty())
+      *json_ << ", \"not_silver\": " << jsonString(notSilverKind(v.reason));
+    *json_ << ", \"findings\": [";
+    sep = "";
+    if (v.kind == Verdict::Kind::stone)
+      for (const Verdict::FindingPart& part : v.findingParts) {
+        *json_ << sep << "{\"file\": " << jsonString(part.file.empty() ? "" : displayPath(part.file))
+               << ", \"line\": " << part.line << ", \"text\": " << jsonString(part.text)
+               << ", \"kind\": " << jsonString(notSilverKind(part.text));
+        if (!part.advice.empty()) *json_ << ", \"advice\": " << jsonString(part.advice);
+        if (std::string id = helpFor(part.text); !id.empty()) *json_ << ", \"help\": " << jsonString(id);
+        *json_ << "}";
+        sep = ", ";
+      }
+    *json_ << "], \"unchecked\": [";
+    sep = "";
+    for (const std::string& u : v.unchecked) {
+      *json_ << sep << jsonString(u);
+      sep = ", ";
+    }
+    *json_ << "], \"help\": [";
+    sep = "";
+    for (const std::string& id : helpIds(v)) {
+      *json_ << sep << jsonString(id);
+      sep = ", ";
+    }
+    *json_ << "]";
+    if (!v.modelInputs.empty()) {
+      *json_ << ", \"model_inputs\": [";
+      sep = "";
+      std::istringstream lines(v.modelInputs);
+      for (std::string line; std::getline(lines, line);) {
+        const auto from = line.find_first_not_of(' ');
+        if (from == std::string::npos) continue;
+        *json_ << sep << jsonString(line.substr(from));
+        sep = ", ";
+      }
+      *json_ << "]";
     }
     if (limit) {
       *json_ << ", \"limit\": {\"phase\": " << jsonString(limit->phase) << ", \"tool\": " << jsonString(limit->tool)

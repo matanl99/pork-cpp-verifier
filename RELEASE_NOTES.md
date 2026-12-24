@@ -27,6 +27,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `--silver-budget=N` sets seconds and zero removes this shared limit.
   `--silver-timeout` still limits each attempt.
 
+- `--verdicts-out` has the findings of a function as fields: a list
+  `findings` with the file, line, text, kind and tip of each (all of them,
+  with either value of `--silver-findings`), `not_silver` (the kind in
+  parentheses), `unchecked`, `help` and, with `--silver-counterexample`,
+  `model_inputs`. A script no longer has to read them out of the verdict
+  text (docs/verdicts.md).
+
 - Silver lists and counts a finding once when the proof reports the same
   text at the same line several times. A statement such as
   `out << a << b << c`, where each value is checked against the room of

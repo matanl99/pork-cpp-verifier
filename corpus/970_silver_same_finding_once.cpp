@@ -11,7 +11,7 @@
 // The index is the first finding (an error comes before a finding of the
 // model); the room of the stream is one more, not three.
 // rules: SLV-145
-// expect: stone: not silver (error): precondition of 'std::string::operator[]': index <= size() at 968_silver_same_finding_once.cpp:19 (prove it, or use at() to throw std::out_of_range instead) (+1 more)
+// expect: stone: not silver (error): precondition of 'std::string::operator[]': index <= size() at 970_silver_same_finding_once.cpp:19 (prove it, or use at() to throw std::out_of_range instead) (+1 more)
 char last_of_line(const std::string& a, const std::string& b, const std::string& c) {
   std::ostringstream out;
   out << "0123456789" << a << b << c;
@@ -21,7 +21,7 @@ char last_of_line(const std::string& a, const std::string& b, const std::string&
 
 // Alone, the room of the stream is the reason, with nothing more.
 // rules: SLV-145
-// expect: stone: not silver (model limit): std::ostringstream may grow beyond 24 characters (raise --vector-growth) at 968_silver_same_finding_once.cpp:27;
+// expect: stone: not silver (model limit): std::ostringstream may grow beyond 24 characters (raise --vector-growth) at 970_silver_same_finding_once.cpp:27;
 std::string whole_line(const std::string& a, const std::string& b, const std::string& c) {
   std::ostringstream out;
   out << "0123456789" << a << b << c;

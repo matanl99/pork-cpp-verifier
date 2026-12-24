@@ -790,6 +790,16 @@ struct Verdict {
   // SLV-145: every finding of the proof that gave the answer, as
   // "file:line: description" (the reason names the first and counts the rest).
   std::vector<std::string> findings{};
+  // The same findings in parts, for --verdicts-out: the file as the prover
+  // names it, the text without the tip, and the tip.
+  struct FindingPart {
+    std::string file{};
+    unsigned line = 0;
+    std::string text{};
+    std::string advice{};
+    bool operator==(const FindingPart&) const = default;
+  };
+  std::vector<FindingPart> findingParts{};
   std::vector<ReachPoint> deadCode{};  // SLV-70: död kod som inte kan ge ett körtidsfel (varning)
   std::vector<LineNote> notes{};       // hints about the code (note:), HLP-FAST-BREAK-1
   std::vector<std::string> flow{};  // --flow: härlett flöde för en Stone-funktion (ingen dom)

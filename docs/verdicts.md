@@ -20,7 +20,7 @@ file cannot be written: then pork says so and exits with 2, as for
  "assuming": [{"text": "std::vector size <= 16", "kind": "bound"},
               {"text": "std::vector::size", "kind": "trusted"},
               {"text": "type std::vector", "kind": "trusted"}],
- "derived": []}
+ "derived": [], "findings": [], "unchecked": [], "help": []}
 ```
 
 - **`name`, `loc`**: as in the report. The file has a line for every function
@@ -91,6 +91,39 @@ file cannot be written: then pork says so and exits with 2, as for
   - `option`: the option that moves the limit, `""` when none does;
   - `rerun`: options that prove the function again past the limit, `""`
     when pork has none to suggest.
+- **`not_silver`** appears only on a verdict that is Stone but not silver:
+  the kind in parentheses on the line (`error`, `model limit`, `no answer`,
+  `not supported`, `callee`, `contradiction`).
+- **`findings`**: every finding of the proof that gave the answer, in the
+  prover's order, also without `--silver-findings=all`. The verdict names
+  the first one to report and counts the rest (`(+1 more)`); here each has
+  - `file` and `line`: where it is (`""` and `0` when the finding has no
+    place, as a call with no contract);
+  - `text`: the finding, without the tip;
+  - `kind`: the kind the text has as a reason, so a finding of the model
+    (`model limit`) can be told from an error in the code;
+  - `advice`: the tip in parentheses on the report's line, when there is one;
+  - `help`: the help entry of the finding (`--explain`), when there is one.
+
+  ```json
+  "not_silver": "error",
+  "findings": [
+    {"file": "a.cpp", "line": 17, "text": "std::ostringstream may grow beyond 24 characters (raise --vector-growth)",
+     "kind": "model limit"},
+    {"file": "a.cpp", "line": 19, "text": "precondition of 'std::string::operator[]': index <= size()",
+     "kind": "error", "advice": "prove it, or use at() to throw std::out_of_range instead"}]
+  ```
+
+  The list is empty for a verdict with no finding: a function that is
+  silver, and a reason that is not a finding (a time limit, a contract).
+- **`unchecked`**: the checks of the `unchecked:` line under the verdict,
+  each with its lines (`"pointer (line 19)"`). With `not_silver` equal to
+  `model limit` they are unchecked beyond the model, otherwise not checked
+  at all.
+- **`help`**: the help entries of the verdict line (`["HLP-TIMEOUT-1"]`),
+  which `verdict` leaves out.
+- **`model_inputs`** appears only with `--silver-counterexample` on a
+  verdict that has a counterexample: its lines (`["len = -2147483648"]`).
 - **`derived`**: bounds the proof checks itself and that are therefore not
   assumptions: a loop whose constant count comes from the code
   (`loop at line 9: 64 iterations`, SLV-81). The counter in the proof

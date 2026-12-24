@@ -14,7 +14,12 @@ SILVER_CASES). A case is run without and with --verdicts-out. It checks that
   - `level` is the verdict's first word,
   - each assumption has a kind of KINDS, and no assumption is `unknown`: a new
     form of assumption needs its kind (core/Assumptions.cpp),
-  - `derived` is never an assumption on the verdict line.
+  - `derived` is never an assumption on the verdict line,
+  - `findings`, `unchecked` and `help` are lists; `not_silver` is the kind in
+    parentheses on the verdict line; a verdict that counts findings
+    (`(+2 more)`) has that many and one in `findings`, each with file, line,
+    text and a kind; `unchecked` is the list of the `unchecked:` line under
+    the verdict.
 """
 import json
 import os
@@ -32,11 +37,19 @@ from check_reasons import stone_args  # noqa: E402
 LINE = re.compile(r"^(.*?:\d+:\d+): (.+?): ((?:stone|not-stone|trusted|bronze|silver)\b.*)$")
 HELP = re.compile(r" \[HLP-[A-Z0-9-]+(?:, HLP-[A-Z0-9-]+)*\]$")
 KINDS = {"trusted", "io", "bound", "derived"}
-FIELDS = {"name", "loc", "level", "verdict", "size_bound", "no_answer", "assuming", "derived"}
+FIELDS = {"name", "loc", "level", "verdict", "size_bound", "no_answer", "assuming", "derived", "findings",
+          "unchecked", "help"}
+NOT_SILVER = re.compile(r"not silver \(([a-z ]+)\)")
+MORE = re.compile(r" \(\+(\d+) more\)")
+FINDING_KINDS = {"error", "model limit", "not supported", "callee", "no answer", "contradiction"}
 # Cases with the Silver forms of assumption: size bounds, input and output,
-# loops of a constant count (derived), a timeout.
+# loops of a constant count (derived), a timeout; and with findings.
 SILVER_CASES = ["271_silver_loop_counter.cpp", "382_silver_array_loop.cpp", "704_silver_return_counter_bound.cpp",
-                "706_silver_local_streams.cpp", "698_silver_input.cpp", "279_silver_vector_growth.cpp"]
+                "706_silver_local_streams.cpp", "698_silver_input.cpp", "279_silver_vector_growth.cpp",
+                # several findings in one proof, counted on the verdict line
+                "970_silver_same_finding_once.cpp",
+                # a reason that replaces the findings of the proof; findings at Bronze
+                "969_silver_findings_of_the_reason.cpp"]
 
 
 def run(pork, case, files, extra, silver, out=None):
@@ -77,6 +90,13 @@ def check_case(pork, case, files, extra, silver):
             rows.append(row)
     lines = {(m.group(1), m.group(2)): HELP.sub("", m.group(3))
              for m in map(LINE.match, with_out.stdout.splitlines()) if m}
+    # the `unchecked:` line under each verdict
+    under, last = {}, None
+    for text in with_out.stdout.splitlines():
+        if m := LINE.match(text):
+            last = (m.group(1), m.group(2))
+        elif last and text.startswith("  unchecked") and ": " in text:
+            under[last] = text.split(": ", 1)[1]
     in_file = set()
     for r in rows:
         key = (r["loc"], r["name"])
@@ -94,6 +114,24 @@ def check_case(pork, case, files, extra, silver):
         for t in r["derived"]:
             if t in r["verdict"]:
                 errors.append(f"{r['name']}: derived '{t}' is on the verdict line")
+        kind = NOT_SILVER.search(r["verdict"])
+        if (kind.group(1) if kind else None) != r.get("not_silver"):
+            errors.append(f"{r['name']}: not_silver {r.get('not_silver')}, verdict '{r['verdict']}'")
+        for f in r["findings"]:
+            if not ({"file", "line", "text", "kind"} <= f.keys()) or f["kind"] not in FINDING_KINDS or not f["text"]:
+                errors.append(f"{r['name']}: finding {f}")
+        # Stone or Bronze: the flow requirements may hold while the proof finds an error.
+        if r["findings"] and r["level"] not in ("stone", "bronze"):
+            errors.append(f"{r['name']}: findings on a {r['level']} verdict")
+        # The verdict names one of the findings: a reason that is not a
+        # finding (a comparator's order, a time limit) has none.
+        if r["findings"] and not any(f["text"] in r["verdict"] for f in r["findings"]):
+            errors.append(f"{r['name']}: no finding of {[f['text'] for f in r['findings']]} in '{r['verdict']}'")
+        more = MORE.findall(r["verdict"].split("; assuming ")[0])
+        if len(more) == 1 and r["findings"] and len(r["findings"]) != int(more[0]) + 1:
+            errors.append(f"{r['name']}: {len(r['findings'])} findings, verdict '{r['verdict']}'")
+        if ", ".join(r["unchecked"]) != under.get(key, ""):
+            errors.append(f"{r['name']}: unchecked {r['unchecked']}, on stdout '{under.get(key, '')}'")
     for key in lines.keys() - in_file:
         errors.append(f"{key[1]} ({key[0]}): not in the file")
     return errors
