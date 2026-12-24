@@ -59,7 +59,7 @@ CXXFLAGS = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined", "-fno-san
 PORK_FLAGS = ["--silver", "--silver-jobs=1", "--no-silver-cache"]
 REFERENCE = re.compile(r"^\s*//\s*reference:\s*(holds|broken)\s*$")
 FUNCTION = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
-OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
+OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (silver|bronze|stone|not-stone|trusted)(?: \((?:[^()]|\([^()]*\))*\))?(?:: (.*))?$")
 
 
 def expectations(path):

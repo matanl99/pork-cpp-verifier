@@ -116,7 +116,7 @@ SUMMARY = re.compile(r"^pork: (\d+) functions?: (.*)$")
 # A verdict may carry a note in parentheses (SLV-119: "silver (no answer
 # with inputs of up to 32 elements, above --vector-bound)").
 NOT_SILVER_KIND = re.compile(r"not silver \((?:error|contradiction|model limit|no answer|not supported|callee)\): ")
-OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (diamond|gold|silver|bronze|stone|not-stone|trusted)(?: \([^)]*\))?(?:: (.*))?$")
+OUTPUT = re.compile(r"^(.*):(\d+):(\d+): (.+?): (diamond|gold|silver|bronze|stone|not-stone|trusted)(?: \((?:[^()]|\([^()]*\))*\))?(?:: (.*))?$")
 PORK_ARGS = re.compile(r"//\s*pork-args:\s*(.+?)\s*$")
 STD = re.compile(r"//\s*std:\s*(c\+\+\d\d)\s*$")
 RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
