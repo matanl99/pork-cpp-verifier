@@ -230,6 +230,15 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   const bool gold = gold_ && v.kind == Verdict::Kind::silver && v.gold.status == GoldResult::Status::proved;
   const bool diamond = diamond_ && gold && v.diamond && v.diamond->proved;
   VerdictParts p = verdictParts(v, f.requirements, look, gold, diamond);
+  using U = Verdict::Uniqueness;
+  const char* uniqueness = "not-run";
+  switch (v.uniqueness) {
+    case U::notRun: break;
+    case U::unsupported: uniqueness = "unsupported"; break;
+    case U::unique: uniqueness = "at-most-one"; break;
+    case U::multiple: uniqueness = "multiple"; break;
+    case U::unknown: uniqueness = "unknown"; break;
+  }
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::diamond:
       ++diamondCount_;
@@ -280,6 +289,14 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   if (look.words()) out_ << ' ' << p.word << p.rest;
   else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
   if (hints_) out_ << helpSuffix(v);
+  if (gold_ && v.kind == Verdict::Kind::silver && v.uniqueness != U::notRun) {
+    out_ << "\n  POST return values per input: " << uniqueness;
+    if (!v.uniquenessWitness.empty()) {
+      std::string_view witness = v.uniquenessWitness;
+      if (witness.ends_with('\n')) witness.remove_suffix(1);
+      out_ << '\n' << witness;
+    }
+  }
   out_ << '\n';
   if (f.loans) {
     out_ << "  loans: ";
@@ -365,6 +382,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       else if (v.gold.status == GoldResult::Status::nonrestricting) status = "nonrestricting";
       else if (v.gold.status == GoldResult::Status::unknown) status = "unknown";
       *json_ << ", \"gold\": " << jsonString(status);
+      *json_ << ", \"return_uniqueness\": " << jsonString(uniqueness);
+      if (!v.uniquenessWitness.empty()) *json_ << ", \"return_witness\": " << jsonString(v.uniquenessWitness);
     }
     *json_ << "}\n";
   }

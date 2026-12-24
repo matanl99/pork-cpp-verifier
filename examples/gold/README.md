@@ -22,7 +22,7 @@ ordinary Silver guarantee.
 ## What the extra check proves
 
 `--gold` includes Silver. After Silver has checked the implementation and
-its dependencies, Pork asks CBMC one more question per eligible function.
+its dependencies, Pork asks CBMC whether the contract restricts outputs.
 Can an allowed input and a valid alternative output make the conjunction
 of the explicit postconditions false?
 
@@ -66,3 +66,19 @@ and cache. The Gold result cannot change a Silver decision.
 Run the end-to-end checks with
 `ctest --test-dir build -R '^pork_gold$' --output-on-failure`.
 The [corpus measurement](../../docs/gold-corpus.md) uses the same CLI.
+
+## How many return values can the contract admit?
+
+For the same model input, Pork chooses two independent return values and
+assumes all postconditions for each. It checks equality without running
+the implementation. The clauses of `maximum` force one answer. By contrast,
+for `nonnegative(0)` both 0 and 1 satisfy the contract. Both functions
+still earn Gold. A contract that admits no result also admits at most one.
+
+This additional query handles integer and enum results, plus IEEE binary32
+and binary64 on supported x86-64 targets. Floating representations are
+compared bit for bit, so a clause `r == 0.0` allows two signed zeros.
+The query skips functions whose contract model also varies storage such
+as a writable reference or receiver. For example, `withdraw` still gets
+its ordinary Gold check. Timeouts and unrelated failed checks provide
+no uniqueness answer.

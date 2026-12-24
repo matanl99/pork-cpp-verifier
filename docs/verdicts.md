@@ -33,6 +33,12 @@ file cannot be written: then pork says so and exits with 2, as for
   explicit postcondition in the prologue), `not-silver` (a postcondition
   but no Silver verdict), or `not-run` (no saved answer for an unselected
   query). See [Pork Gold](../examples/gold/README.md).
+- **`return_uniqueness`** accompanies `gold`. It is `at-most-one` if no
+  allowed input admits two different return values, `multiple` if one does,
+  `unknown` for an inconclusive check, `unsupported` for unsupported outputs,
+  or `not-run` when no check ran. The same assumptions and size bound apply.
+  The optional `return_witness` string records the available scalar inputs
+  and two results. Aggregate inputs may be absent from the trace.
 - **`diamond`** appears for a function with `PORK_EQUIVALENT`, also without
   `--diamond`: `reference` and `usr` name the reference, `location` is where
   the relation was declared, `domain` is `covered`, `uncovered`, `nonempty`,

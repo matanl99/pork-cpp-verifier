@@ -355,7 +355,7 @@ std::vector<ContractProbe> silver(
     bool unrolled = false;
     // SLV-125: the called functions' induction loops are unrolled in the results.
     bool calleesUnrolled = false;
-    std::optional<std::string> probe{};
+    std::optional<std::string> probe{}, uniqueness{};
   };
   std::vector<Job> work;
   std::vector<std::string> programs;
@@ -518,7 +518,7 @@ std::vector<ContractProbe> silver(
     // Reuse Silver's declarations. The probe never executes the root.
     // Include only helpers reached by its contract. A modular stub can
     // invent a result, so it cannot supply an existential witness.
-    std::optional<std::string> probe;
+    std::optional<std::string> probe, uniqueness;
     if (!parts.front()->goldEntry.empty()) {
       probe = program;
       for (const auto* g : closure(facts, interfaceContracts, f, true)) {
@@ -529,6 +529,7 @@ std::vector<ContractProbe> silver(
         }
         *probe += (**g->c).definition;
       }
+      if (probe && !parts.front()->uniqueEntry.empty()) uniqueness = *probe + parts.front()->uniqueEntry;
       if (probe) *probe += parts.front()->goldEntry;
     }
     for (const CFunction* c : parts) program += asContract.contains(c) ? c->contract : c->definition;
@@ -590,6 +591,7 @@ std::vector<ContractProbe> silver(
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
                     std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract, orderProof});
     work.back().probe = std::move(probe);
+    work.back().uniqueness = std::move(uniqueness);
     programs.push_back(std::move(program));
   }
 
@@ -1548,7 +1550,9 @@ std::vector<ContractProbe> silver(
     if (job.verdict->kind != Verdict::Kind::silver || job.parts.front()->goldEntry.empty()) continue;
     if (job.probe && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.probe->insert(0, "#define PORK_VECTOR_B\n");
-    probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof]});
+    if (job.uniqueness && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
+      job.uniqueness->insert(0, "#define PORK_VECTOR_B\n");
+    probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof], std::move(job.uniqueness)});
   }
   return probes;
 }

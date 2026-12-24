@@ -15,6 +15,7 @@ struct ContractProbe {
   std::string usr;
   std::optional<std::string> program;
   bool selected;
+  std::optional<std::string> uniqueness{};
 };
 
 using ProofProgress = std::function<void(std::size_t done, std::size_t total)>;

@@ -199,7 +199,7 @@ std::expected<CFunction, std::string> Translator::run() {
   auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };
   std::vector<std::string> harnessArgs;
   std::string harness;
-  std::string traceInputs;
+  std::string traceInputs, uniquenessInputs;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
@@ -407,10 +407,12 @@ std::expected<CFunction, std::string> Translator::run() {
       harness += "  unsigned long " + z + " = " + nondet("unsigned long") + ";\n  __CPROVER_assume(" + z + " < " +
                  std::to_string(at->getSize().getZExtValue()) + "ul);\n  " + h + ".v[" + z + "] = 0;\n";
     }
-    if (options_.counterexample && (t->isIntegralOrEnumerationType() || t->isRealFloatingType())) {
+    if ((options_.counterexample || options_.gold) && (t->isIntegralOrEnumerationType() || t->isRealFloatingType())) {
       std::string label = p->getNameAsString();
       if (label.empty()) label = "argument " + std::to_string(i + 1);
-      traceInputs += "  __CPROVER_input(" + quoted(label) + ", " + h + ");\n";
+      std::string trace = "  __CPROVER_input(" + quoted(label) + ", " + h + ");\n";
+      if (options_.counterexample) traceInputs += trace;
+      if (options_.gold) uniquenessInputs += trace;
     }
     harnessArgs.push_back((pointer ? "&" : "") + h);
   }
@@ -722,7 +724,13 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-163: the contract would return an arbitrary address.
   if (contracted && returnsPath(fd_))
     return fail("a contract of a function that returns a non-const reference (not translated yet)");
-  std::string goldQuery;
+  auto binary = [&](QualType t) {
+    return (t->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(t) == 32 &&
+            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEsingle()) ||
+           (t->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(t) == 64 &&
+            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEdouble());
+  };
+  std::string goldQuery, candidate, equalResults;
   auto contractText = [&]() -> std::expected<std::string, std::string> {
     std::string head = where + ret + " " + out_.name + "(" + params + ")\n{\n";
     for (const Cond& p : pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
@@ -734,6 +742,7 @@ std::expected<CFunction, std::string> Translator::run() {
     std::string c;
     for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
     c += savedOlds;
+    const auto beforeOutputs = c.size();
     // *this och T&: nya värden; const& till en objekttyp: det dess
     // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
     if (self_ != Self::none) {
@@ -766,6 +775,7 @@ std::expected<CFunction, std::string> Translator::run() {
                        writable, true));
       c += h;
     }
+    const bool unchangedInputs = c.size() == beforeOutputs;
     if (!fd_.getReturnType()->isVoidType()) {
       const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
                             returnsOwnClass(fd_);
@@ -779,10 +789,23 @@ std::expected<CFunction, std::string> Translator::run() {
       TRY(post, postText(posts, "pork_result", true));
       const std::string condition = assumedChecks(post);
       if (options_.gold && contractOf_ == nullptr) {
-        goldQuery = where + "void " + out_.name + "__gold(" + params + ")\n{\n";
-        for (const Cond& p : pre) goldQuery += p.line + "__CPROVER_assume(" + p.text + ");\n";
+        std::string assumptions;
+        for (const Cond& p : pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
         for (unsigned i : nonNullParams_)
-          goldQuery += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
+          assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
+        goldQuery = where + "void " + out_.name + "__gold(" + params + ")\n{\n" + assumptions;
+        // A separate question about the return value. Reuse one input
+        // only if choosing an output cannot change the caller's storage.
+        QualType result = fd_.getReturnType().getCanonicalType();
+        bool exactFloat = binary(result) && !unsupportedFloatingMode(fd_) &&
+                          ctx_.getTargetInfo().getTriple().getArch() == llvm::Triple::x86_64;
+        if (unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
+          if (auto same = sameValue(result, "pork_first", "pork_second", false)) {
+            equalResults = *same;
+            candidate = where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + c +
+                        "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
+          }
+        }
         goldQuery += c + where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
       }
       c += "  __CPROVER_assume(" + condition + ");\n";
@@ -876,6 +899,13 @@ std::expected<CFunction, std::string> Translator::run() {
   }
   if (!goldQuery.empty())
     out_.goldEntry = goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
+  if (!candidate.empty()) {
+    std::string choose = out_.name + "__candidate(" + args + ")";
+    out_.uniqueEntry = candidate + "void pork_harness(void)\n{\n" + harness + uniquenessInputs +
+        "  " + ret + " pork_first = " + choose + ";\n  " + ret + " pork_second = " + choose + ";\n" +
+        "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
+        "  __CPROVER_assert(" + equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
+  }
   out_.order = orderHarness(harness, paramHarness, harnessArgs);
   out_.bodyBounded = inputBounds_ > harnessBounds;
   // The method proof covers both alias cases. Exercise the early return
@@ -899,12 +929,6 @@ std::expected<CFunction, std::string> Translator::run() {
   pair.result = ret;
   pair.arguments = args;
   pair.copiedArguments = renamedForB(args);
-  auto binary = [&](QualType t) {
-    return (t->isSpecificBuiltinType(BuiltinType::Float) && ctx_.getTypeSize(t) == 32 &&
-            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEsingle()) ||
-           (t->isSpecificBuiltinType(BuiltinType::Double) && ctx_.getTypeSize(t) == 64 &&
-            &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEdouble());
-  };
   auto plain = [&](QualType t) {
     if (t.isVolatileQualified()) return false;
     if (t->isIntegerType() || binary(t)) return true;

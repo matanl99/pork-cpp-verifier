@@ -163,10 +163,12 @@ inline constexpr std::string_view kModelLimit = "pork model limit: ";
 
 // Ett bevisprogram: inte ett självtest (nåbarheten, förvillkoren) eller ett
 // beroendeorakel, där en FAILURE är ett svar och inte ett fel.
+inline constexpr const char* kUniqueMarker = "pork: two permitted return values";
 inline constexpr const char* kGoldMarker = "pork: alternative output violates POST";
 inline constexpr const char* kOracleMarker = "pork flow oracle";
 inline bool isProofProgram(std::string_view program) {
   return !program.starts_with("#define PORK_REACH_") && program.find(kSatisfiableMarker) == std::string_view::npos &&
+         program.find(kUniqueMarker) == std::string_view::npos &&
          program.find(kOracleMarker) == std::string_view::npos && program.find(kGoldMarker) == std::string_view::npos;
 }
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
@@ -305,6 +307,7 @@ struct CFunction {
   // värden). Anropare använder den i stället för koden. Tom = ingen POST.
   std::string contract;
   Comparison comparison{};
+  std::string uniqueEntry{};
   std::string goldEntry{};  // Optional witness query, with the same arbitrary outputs as contract.
   // STN-228: the contract version for a caller outside the library, in a
   // receipt: as `contract`, also without a postcondition (the precondition
@@ -775,6 +778,9 @@ struct Verdict {
   std::map<std::string, std::string> contractUsrs{};
 
   GoldResult gold{};
+  enum class Uniqueness { notRun, unsupported, unique, multiple, unknown };
+  Uniqueness uniqueness = Uniqueness::notRun;
+  std::string uniquenessWitness{};
   std::optional<DiamondResult> diamond{};
 
   static Verdict stone() { return {}; }

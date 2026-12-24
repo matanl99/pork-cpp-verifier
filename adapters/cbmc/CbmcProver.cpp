@@ -456,7 +456,7 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
   // SLV-52: a self-test's answer is which properties fail, not their traces.
   auto queryOptions = options_;
-  if (program.starts_with("#define PORK_DIAMOND_QUERY ")) queryOptions.counterexample = true;
+  if (program.starts_with("#define PORK_DIAMOND_QUERY ") || program.contains(kUniqueMarker)) queryOptions.counterexample = true;
   bool plain = !queryOptions.counterexample && !isProofProgram(program) && !program.contains(kGoldMarker);
   for (const char* a : kFlags) {
     if (plain && std::string_view(a) == "--json-ui") continue;
@@ -598,7 +598,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       } else if (d.contains("unwinding assertion")) {
         f.description = std::string(kLoopBoundFailure) + unwind + " iterations (raise --unwind)";
       } else if (options.counterexample) {
-        f.modelInputs = modelInputs(*prop, f.description == "different observable results");
+        f.modelInputs = modelInputs(*prop, f.description == "different observable results" || f.description == kUniqueMarker);
       }
       failures.push_back(std::move(f));
     }
@@ -606,7 +606,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   if (!haveResult) return std::unexpected(ProverError{"cbmc gave no result (exit " + std::to_string(rc) + ")"});
   // A Gold witness must be the only failed check in a completed query.
   // An ordinary counterexample can still be useful with undecided checks.
-  if (std::ranges::any_of(failures, [](const auto& f) { return f.description == kGoldMarker; }) &&
+  if (std::ranges::any_of(failures, [](const auto& f) { return f.description == kGoldMarker || f.description == kUniqueMarker; }) &&
       (!undecided.empty() || gaveUp || rc != 10 || cproverStatus != "failure"))
     return std::unexpected(ProverError{"incomplete CBMC result for the Gold query"});
   // SLV-90: fynd före gränsen är riktiga fynd (med motexempel) och redovisas;

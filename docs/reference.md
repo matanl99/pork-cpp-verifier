@@ -726,15 +726,23 @@ makes the proof hold. These hints do not change the verdict.
 
 ## Gold
 
-`--gold` runs Silver and then asks one more question per Silver function
+`--gold` runs Silver and then asks a question per Silver function
 with an explicit `PORK_POST`: can an allowed input and some other result
 make the postcondition false? A proved witness gives `gold`. The question
 never calls the implementation and cannot change a Silver verdict.
 
 ```
 file.cpp:4:5: maximum: gold
+  POST return values per input: at-most-one
 file.cpp:11:5: weak: silver: not gold: POST excludes no output in the model
 ```
+
+For a scalar result with no other outputs to vary, a separate query checks
+whether two different values can satisfy all the clauses for the same
+input. `at-most-one` establishes uniqueness within the model. It does not
+establish existence for each input or agreement with the intended behaviour.
+`multiple` gives a counterexample when available. Neither answer changes
+the level. See [the report fields](verdicts.md) for the limits.
 
 A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
 Silver, as does one whose question got no answer. Gold keeps Silver's

@@ -117,3 +117,46 @@ void change_both(int& a, int& b) { PORK_POST(void, a == b); a = 1; b = 1; }
         assert rows["calls_post"]["level"] == "silver" and rows["calls_post"]["gold"] == "unknown", text
         for name in ("change", "change_both"):
             assert rows[name]["level"] == "gold", text
+
+# Uniqueness has the opposite polarity from the ordinary Gold witness.
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "unique.cpp"
+    source.write_text("""#include <pork/annotations.hpp>
+int exact(int x) {
+  PORK_PRE(x == 7);
+  PORK_POST(int r, x != 7 || r == 1);
+  return 1;
+}
+int bit(int position) {
+  PORK_PRE(position == 5);
+  PORK_POST(int r, r == 0 || r == 1);
+  return 0;
+}
+double zero(bool sign) {
+  PORK_POST(double r, r == 0.0);
+  return sign ? -0.0 : 0.0;
+}
+int changed(int& x) {
+  PORK_POST(int r, r == x);
+  x = 1;
+  return x;
+}
+int unconstrained() {
+  PORK_POST(int r, true);
+  return 0;
+}
+""")
+    text, rows = run("--gold", source)
+    assert rows["exact"]["return_uniqueness"] == "at-most-one", text
+    assert rows["changed"]["return_uniqueness"] == "unsupported", text
+    assert rows["unconstrained"]["return_uniqueness"] == "multiple", text
+    assert rows["unconstrained"]["gold"] == "nonrestricting", text
+    for name in ("bit", "zero"):
+        assert rows[name]["return_uniqueness"] == "multiple" and rows[name]["level"] == "gold", text
+    witness = rows["bit"]["return_witness"]
+    assert "position = 5" in witness, text
+    assert {line.split(" = ")[1] for line in witness.splitlines() if "result " in line} == {"0", "1"}, text
+    assert "1000000000000000" in rows["zero"]["return_witness"], text
+    assert "POST return values per input: at-most-one" in text, text
+    _, plain = run("--silver", source)
+    assert all("return_uniqueness" not in row for row in plain.values())

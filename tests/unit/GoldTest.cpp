@@ -14,6 +14,9 @@ class ProbeProver : public IProver {
   std::string configuration() const override { return "test"; }
   ProofResult prove(const std::string& program) override {
     seen.push_back(program);
+    if (program == "pair") return std::vector<ProofFailure>{{kUniqueMarker, "", 0, "", "two results"}};
+    if (program == "unrelated") return std::vector<ProofFailure>{{"overflow", "", 0, ""}};
+    if (program == "limit") return std::unexpected(ProverError{"timeout", true});
     if (program.contains(kGoldMarker)) return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
     return std::vector<ProofFailure>{};
   }
@@ -72,6 +75,26 @@ TEST(Gold, SkipsDemotedAndUnselectedFunctionsAndPreservesBounds) {
   EXPECT_EQ(verdicts.at("bounded").gold.status, Status::proved);
   EXPECT_EQ(verdicts.at("bounded").sizeBound, 8u);
   EXPECT_EQ(verdicts.at("bounded").kind, Verdict::Kind::silver);
+}
+
+TEST(Gold, ReturnUniquenessNeedsACompletedQueryAndPreservesGold) {
+  ProbeProver prover;
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  std::map<std::string, Verdict> verdicts;
+  std::vector<ContractProbe> probes;
+  for (const char* q : {"equal", "pair", "unrelated", "limit"}) {
+    verdicts[q] = v;
+    probes.push_back({q, kGoldMarker, true, q});
+  }
+  gold(std::move(probes), verdicts, prover);
+  using U = Verdict::Uniqueness;
+  EXPECT_EQ(verdicts.at("equal").uniqueness, U::unique);
+  EXPECT_EQ(verdicts.at("pair").uniqueness, U::multiple);
+  EXPECT_EQ(verdicts.at("pair").uniquenessWitness, "two results");
+  EXPECT_EQ(verdicts.at("unrelated").uniqueness, U::unknown);
+  EXPECT_EQ(verdicts.at("limit").uniqueness, U::unknown);
+  for (const auto& entry : verdicts) EXPECT_EQ(entry.second.gold.status, Status::proved);
 }
 
 }  // namespace
