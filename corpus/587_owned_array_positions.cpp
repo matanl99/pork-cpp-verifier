@@ -79,6 +79,13 @@ void raise_all(int (&r)[4]) {
 }
 
 // Counter-cases: a position outside, not constant, or in another array.
+// A large unsigned offset must not be interpreted as -1.
+// rules: STN-191
+// expect: not-stone: pointer arithmetic or ordering: + (into an array
+int oversized_offset(const int (&a)[6]) {
+  return *(a + 1 + 18446744073709551615ULL);
+}
+
 // rules: STN-191
 // expect: not-stone: pointer arithmetic or ordering: + (into an array
 int one_past() {

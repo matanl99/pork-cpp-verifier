@@ -160,7 +160,9 @@ inline std::optional<Position> dataStart(const Expr* e, ASTContext& ctx) {
 inline std::optional<std::int64_t> constant(const Expr* e, ASTContext& ctx) {
   Expr::EvalResult r;
   if (e->isValueDependent() || !e->getType()->isIntegerType() || !e->EvaluateAsInt(r, ctx)) return std::nullopt;
-  return r.Val.getInt().getExtValue();
+  const auto& value = r.Val.getInt();
+  if (value.isNegative() ? !value.isSignedIntN(64) : value.getActiveBits() > 63) return std::nullopt;
+  return value.getExtValue();
 }
 
 // `a` (decayed), `std::begin(a)`, `std::end(a)`, and those plus or minus a
@@ -206,9 +208,11 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     }
     auto k = constant(left ? b->getRHS() : b->getLHS(), ctx);
     if (!p || !k) return std::nullopt;
-    std::int64_t at = static_cast<std::int64_t>(p->at) + (b->getOpcode() == BO_Add ? *k : -*k);
-    if (at < 0 || at > static_cast<std::int64_t>(p->n)) return std::nullopt;
-    p->at = static_cast<std::uint64_t>(at);
+    // Check distance before arithmetic, including subtraction of INT64_MIN.
+    const bool backwards = (b->getOpcode() == BO_Sub) != (*k < 0);
+    const auto distance = *k < 0 ? 0 - static_cast<std::uint64_t>(*k) : static_cast<std::uint64_t>(*k);
+    if (distance > (backwards ? p->at : p->n - p->at)) return std::nullopt;
+    p->at = backwards ? p->at - distance : p->at + distance;
     p->steps.push_back(b);
     return p;
   }
