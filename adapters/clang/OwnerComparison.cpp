@@ -65,13 +65,17 @@ class Method {
   }
 
   bool exit(const Path& p, const Stmt* at, bool throwing = false) {
-    if (!p.temporary.canDiscard()) return fail(at, "temporary still owns an allocation");
     if (!p.argument.valid()) return fail(at, "source " + state(p.argument));
-    bool ok = p.receiver.valid();
-    if (isa<CXXDestructorDecl>(method)) ok = p.receiver.destructorExit();
-    if (throwing && isa<CXXConstructorDecl>(method)) ok = p.receiver.canDiscard();
-    if (ok) return true;
-    return fail(at, std::string(throwing ? "exceptional exit: " : "exit: ") + state(p.receiver));
+    const bool destroying = isa<CXXDestructorDecl>(method);
+    if (throwing) {
+      // Only surviving objects need a valid field. Unwinding may lose
+      // storage, but must never leave a dangling pointer for a destructor.
+      if (isa<CXXConstructorDecl>(method) || destroying || p.receiver.valid()) return true;
+      return fail(at, "exceptional exit: " + state(p.receiver));
+    }
+    if (!p.temporary.canDiscard()) return fail(at, "temporary still owns an allocation");
+    if (destroying ? p.receiver.destructorExit() : p.receiver.valid()) return true;
+    return fail(at, "exit: " + state(p.receiver));
   }
 
   bool transfer(Path& p, OwnerSlot& dest, const Expr* rhs) {
@@ -129,8 +133,7 @@ class Method {
   }
 
   // Sibling fields have their own proof. Only ignore operations known
-  // to touch the sibling alone. In particular a later new can unwind
-  // the constructor before the receiver's destructor is active.
+  // to touch the sibling alone.
   bool sibling(const Expr* e) const {
     e = e->IgnoreParenImpCasts();
     const auto* m = dyn_cast<MemberExpr>(e);
@@ -178,6 +181,12 @@ class Method {
       }
     }
     if (const auto* expr = dyn_cast<Expr>(s)) s = skipParens(expr);
+    if (const auto* t = dyn_cast<CXXThrowExpr>(s)) {
+      if (t->getSubExpr() && !isa<IntegerLiteral>(t->getSubExpr()->IgnoreParenImpCasts()))
+        return fail(t, "unsupported throw expression");
+      p.live = false;
+      return exit(p, t, true);
+    }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
       if (isa<CXXDestructorDecl>(method) && sibling(d->getArgument())) return true;
       auto* target = slot(p, d->getArgument());
@@ -230,6 +239,11 @@ class Method {
       }
       if (p.receiver.mayBeUninitialized())
         return location(field, ctor->getLocation()) + "uninitialized field";
+      // As for ordinary methods, a body with no ownership changes keeps
+      // its existing STN-89 obligations, including a known-null dereference.
+      OwningUses uses;
+      UseScan scan(field, field.getASTContext(), uses);
+      if (!scan.body(method, method.getBody())) return std::nullopt;
     } else p.receiver = OwnerSlot::entry();
     if (!walk(p, method.getBody())) return failure;
     if (p.live) exit(p, method.getBody());

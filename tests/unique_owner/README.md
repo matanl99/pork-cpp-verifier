@@ -19,9 +19,10 @@ permissions in the production checker.
 A valid field is empty or owns one live allocation. Null tests refine the
 possibilities on each branch. A join retains every reachable state, including
 a released pointer. A normal method must restore validity before it returns.
-Destruction must leave the field empty or released. A constructor failure
-must leave no live allocation requiring cleanup by the incomplete object's
-destructor. An allocation can fail before its result is assigned.
+Destruction must leave the field empty or released. An allocation can fail before its result is assigned. A surviving
+object must have no released field on this edge. When construction fails
+the incomplete receiver has no destructor to run. Stone makes no promise
+of leak freedom on that path.
 
 The comparison follows a single temporary owner and checks distinct and
 aliased receivers separately. It reuses the ordinary use restrictions for

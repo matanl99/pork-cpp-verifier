@@ -6,7 +6,7 @@ namespace {
 using pork::OwnerSlot;
 using Edge = OwnerSlot::Edge;
 
-TEST(OwnerSlot, ConstructorMustInitializeAndCannotLeakOnThrow) {
+TEST(OwnerSlot, InitializationAndOverwriteRespectLiveOwnership) {
   OwnerSlot field;
   EXPECT_TRUE(field.mayBeUninitialized());
   EXPECT_FALSE(field.valid());

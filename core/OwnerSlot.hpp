@@ -22,7 +22,7 @@ class OwnerSlot {
   bool valid() const { return within(empty | owned); }
   bool canDereference() const { return states_ == owned; }
   bool destructorExit() const { return within(empty | released); }
-  // On constructor failure the enclosing destructor will not run.
+  // Overwriting this slot on a normal path loses no live allocation.
   bool canDiscard() const { return !(states_ & owned); }
   bool mayBeReleased() const { return states_ & released; }
   bool mayBeUninitialized() const { return states_ & uninitialized; }
