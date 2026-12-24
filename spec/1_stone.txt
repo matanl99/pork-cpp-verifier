@@ -2071,7 +2071,12 @@ or the root is declared anew (a variable in a loop body). A whole assignment
 is the built-in `=`, or an `operator=` that is implicit, defaulted or std,
 whose right-hand side has no such occurrence; a user-provided `operator=`,
 `+=` or any other call is a use. Siblings stay usable (`std::string n =
-std::move(p.namn); p.stad += "s";`). A path through an element (`v[i].f`)
+std::move(p.namn); p.stad += "s";`). For a direct field of the single value
+of a local or value parameter of type `std::optional<T>`, a move through
+`p->name` likewise permits a later use of `p->value` when the two fields
+are distinct direct members of the same non-union record T. The whole
+optional and the moved field remain subject to the overlap check.
+A path through an indexed element (`v[i].f`)
 shall keep the rule of STN-57 (the root is not used after the call), since
 the element is unknown. A move that the search reaches again without such
 an assignment is in a loop and shall be rejected. Where x is a field, the

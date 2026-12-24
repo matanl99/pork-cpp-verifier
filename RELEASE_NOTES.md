@@ -234,6 +234,11 @@ Changes since 0.15.0.
   a pointer difference (STN-136) and as an endpoint of the source range
   of a std constructor or `std::string::append` (STN-39) without being
   taken as a write through the pointer.
+- **Moving out of two different fields of an optional's value.** After
+  `std::move(p->name)` on a local or value parameter of type
+  `std::optional<T>`, a use of another direct field, `p->value`, is no
+  longer a use after move. The whole optional and the moved field are
+  still checked for overlap.
 
 ### Silver
 

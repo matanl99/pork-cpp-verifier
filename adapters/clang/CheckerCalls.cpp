@@ -1847,6 +1847,24 @@ static const Stmt* fullMoveExpression(const Expr* call, const ASTContext& contex
   return top;
 }
 
+// A direct optional<T>::operator-> selects its sole T. Keep ordinary
+// indexed paths open, and refine only move checks for direct fields.
+static const FieldDecl* optionalField(const Expr* e, const Decl* root) {
+  const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (!m || !m->isArrow()) return nullptr;
+  const auto* field = dyn_cast<FieldDecl>(m->getMemberDecl());
+  const auto* op = dyn_cast<CXXOperatorCallExpr>(m->getBase()->IgnoreParenImpCasts());
+  if (!field || field->getParent()->isUnion() || !op || op->getOperator() != OO_Arrow || op->getNumArgs() != 1)
+    return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParenImpCasts());
+  if (!dr || dr->getDecl() != root) return nullptr;
+  const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(dr->getType()->getAsCXXRecordDecl());
+  if (!rd || rd->getSpecializedTemplate()->getQualifiedNameAsString() != "std::optional" ||
+      !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) || rd->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl() != field->getParent())
+    return nullptr;
+  return field;
+}
+
 Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   std::string metadataProblem;
   std::optional<Path> p = pathOf(arg);
@@ -1883,6 +1901,15 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
   if (root == nullptr || (root->getType()->isReferenceType() && !moveSource) || !root->hasLocalStorage())
     return std::string("std::move of something other than a local variable or value parameter");
   noteWrite(*p);
+  const auto* payload = p->open && p->fields.empty() ? optionalField(arg, root) : nullptr;
+  if (payload) {
+    p->open = false;
+    p->fields.push_back(payload);
+    // The standard optional accessor selects the moved field. Its
+    // mutable borrow is part of the move already checked here.
+    const auto* member = cast<MemberExpr>(arg->IgnoreParenImpCasts());
+    effectGranted_.insert(member->getBase()->IgnoreParenImpCasts());
+  }
   // STN-100: för en väg (bara fält) räcker att inget överlappande förekommer.
   bool pathMove = !p->fields.empty() && !p->open;
   if (auto r = sameExpression(call, *p, moveSource || pathMove)) return r;
@@ -1894,7 +1921,8 @@ Reason Checker::movedFrom(const Expr* call, const Expr* arg) {
     return expr(arg);
   }
   // STN-102: destruktorerna som körs när roten dör ser det flyttade fältet.
-  if (auto r = destructorsMayRead(*p, root->getType())) return r;
+  QualType owner = payload ? types_.context().getCanonicalTagType(payload->getParent()) : root->getType();
+  if (auto r = destructorsMayRead(*p, owner)) return r;
   if (moveFunction_ == nullptr) {
     // In a lambda's body only a local of the lambda: a capture lives on in
     // the function around it.
@@ -2160,6 +2188,8 @@ Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std
   if (d == moved.root && moved.fields.empty() && futureValidCall(dr)) return std::nullopt;  // STN-190: false, not undefined
   std::optional<Path> q = pathOf(top);
   if (!q) return "'" + d->getNameAsString() + "' is used after " + what;
+  if (q->open && q->fields.empty())
+    if (const auto* field = optionalField(top, q->root)) q->fields.push_back(field);
   // v[i].f: vilket element är okänt, så varje väg i roten överlappar.
   if (!moved.open && !q->overlaps(moved)) return std::nullopt;
   bool whole = !q->open && (moved.open ? q->fields.empty() : q->fields.size() <= moved.fields.size());
@@ -2281,6 +2311,11 @@ const Expr* Checker::largestPath(const DeclRefExpr* dr) const {
     if (isa_and_nonnull<ParenExpr>(up) || (cast != nullptr && cast->getCastKind() == CK_NoOp)) {
       top = up;
       continue;
+    }
+    if (const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(up); op && op->getOperator() == OO_Arrow) {
+      auto outer = ctx.getParents(*op);
+      const auto* member = outer.size() == 1 ? outer[0].get<MemberExpr>() : nullptr;
+      if (member && optionalField(member, dr->getDecl())) return member;
     }
     if (me == nullptr || !isa<FieldDecl>(me->getMemberDecl())) break;
     top = up;
