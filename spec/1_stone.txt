@@ -5958,8 +5958,10 @@ Experimental path check (--thread-flow). Successful construction of a
 local thread in its own declaration creates a join obligation. Before
 construction there is no obligation. Track the union of joinable and
 joined states at each control-flow merge. A join requires a joinable
-thread and changes it to joined on normal completion. An if condition
-testing t.joinable() or its negation filters the two branches. No other
+thread and changes it to joined on normal completion. Parentheses around
+the call are immaterial. An if or loop condition testing t.joinable()
+with any number of logical negations filters the two branches. A test
+on another local thread gives no information about t. No other
 uses are allowed, including move, detach, capture or aliasing.
 
 No joinable state may reach destruction, whether by fallthrough, return,
@@ -5967,9 +5969,13 @@ break, continue or exceptional escape. The valid-join assumption above
 still applies. A local handler cannot rely on a throwing join having
 completed. The worker's loans end only on successful join or a branch
 known to have already joined. The proof does not depend on the result
-of any other condition. Built-in scalar work, blocks, simple if and
-while statements and direct non-throwing free function calls with scalar
-arguments are supported. A potentially throwing direct call or a second
+of any other condition. Built-in scalar work, blocks, simple if, while,
+do-while and for statements and direct non-throwing free function calls
+with scalar arguments are supported. A for initializer and increment
+must be absent or scalar work. Check the first iteration of do-while
+before its condition. A continue returns to the loop test after any
+increment. A break transfers the current state to the loop exit.
+A potentially throwing direct call or a second
 thread start needs a local catch (...) that discharges the obligation on
 every exceptional path. The second thread requires its own proof.
 Unsupported work while joinable rejects the function. There is no

@@ -1756,7 +1756,7 @@ Reason Checker::jthreadVectorLocal(const VarDecl& vd) {
         if (DynTypedNodeList up = ctx.getParents(*rv); up.size() == 1)
           if (const auto* ds = up[0].get<DeclStmt>())
             if (DynTypedNodeList loop = ctx.getParents(*ds); loop.size() == 1)
-              if (const auto* rf = loop[0].get<CXXForRangeStmt>(); rf != nullptr && joinLoopVector(*rf) == &vd) {
+              if (const auto* rf = loop[0].get<CXXForRangeStmt>(); rf != nullptr && joinLoopVector(*rf, threadFlow_) == &vd) {
                 for (const Stmt* c : st->children()) walk(c);
                 return;
               }

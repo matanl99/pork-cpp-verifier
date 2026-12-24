@@ -978,23 +978,11 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   // STN-249: `t.join();` as the statement right after t's declaration.
   const DeclRefExpr* directJoin = nullptr;
-  if (plain && threadFlow) {
-    if (!proveThreadJoin(vd, *owner))
-      return head + " requires exactly one join on every path before destruction (STN-249)";
+  if (plain && threadFlow_) {
+    if (const char* problem = threadJoinProblem(vd, *owner))
+      return head + ": " + problem + " (STN-249)";
   } else if (plain) {
-    auto ds = ctx.getParents(vd);
-    const auto* decl = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
-    auto cs = decl != nullptr ? ctx.getParents(*decl) : DynTypedNodeList(DynTypedNode());
-    const auto* block = decl != nullptr && cs.size() == 1 ? cs[0].get<CompoundStmt>() : nullptr;
-    if (block != nullptr && decl->isSingleDecl()) {
-      auto it = std::find(block->body_begin(), block->body_end(), decl);
-      if (it != block->body_end() && ++it != block->body_end())
-        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(*it); mc != nullptr && mc->getMethodDecl() != nullptr &&
-                                                              mc->getMethodDecl()->getNameAsString() == "join")
-          if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
-              d != nullptr && d->getDecl() == &vd)
-            directJoin = d;
-    }
+    directJoin = adjacentJoin(vd);
     if (directJoin == nullptr)
       return head + " is not joined by `" + localName(vd) + ".join();` right after its declaration: a throw or "
                     "return before the join would leave it joinable, and its destructor calls std::terminate "
@@ -1022,7 +1010,7 @@ Reason Checker::jthreadLocal(const VarDecl& vd) {
     }
     for (const Stmt* c : st->children()) walk(c);
   };
-  if (!plain || !threadFlow) walk(owner->getBody());
+  if (!plain || !threadFlow_) walk(owner->getBody());
   if (bad) return bad;
   std::vector<std::pair<const FunctionDecl*, std::string>> tasks;
   if (auto r = asyncCall(*ce, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), true, tasks)) return r;
@@ -1258,7 +1246,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
       m != nullptr && inSystemHeader(*m) && pork::plainThreadRecord(m->getParent())) {
     std::string n = m->getNameAsString();
     const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
-    bool known = isa<CXXDestructorDecl>(m) || n == "join" || (threadFlow && n == "joinable") ||
+    bool known = isa<CXXDestructorDecl>(m) || n == "join" || (threadFlow_ && n == "joinable") ||
                  (ctor != nullptr && jthreadInit_ != nullptr && jthreadInit_->getConstructor() == ctor);
     if (!known) return "calls std::thread::" + n + " (" + std::string(threadsNotSupported) + ")";
     callees_.emplace(usr, Callee{displayName(callee), "std::thread::" + n, true, ""});

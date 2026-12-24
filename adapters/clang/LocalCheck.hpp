@@ -37,7 +37,8 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
                      std::vector<pork::FunctionFacts::OutCall>* outCalls = nullptr,
                      std::vector<std::string>* all = nullptr,
                      SelfUse selfUse = SelfUse::unknown,
-                     pork::FunctionFacts* cStrings = nullptr, const OwnershipFacts& ownership = {});
+                     pork::FunctionFacts* cStrings = nullptr, const OwnershipFacts& ownership = {},
+                     bool threadFlow = false);
 // `cStrings`: gets cStringParams, cStringCalls and cStringForwards.
 // `selfUse`: what the loan model says the method does with *this. A method of
 // a class that only bad fields keep from being an object type, which does not

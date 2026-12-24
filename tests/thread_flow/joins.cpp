@@ -198,3 +198,93 @@ int borrowedLater() {
   for (auto& t : v) { t.join(); ++n; }
   return n;
 }
+
+int parenthesized() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  (t.join());
+  return x;
+}
+int doubleNegative() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  if (!!t.joinable()) t.join();
+  return x;
+}
+int guardLoop() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  while (t.joinable()) t.join();
+  return x;
+}
+int guardedPeer() {
+  int x = 0, y = 0;
+  std::thread a(send, std::ref(x));
+  try {
+    std::thread b(send, std::ref(y));
+    if (b.joinable()) b.join();
+  } catch (...) { a.join(); return 0; }
+  a.join();
+  return x + y;
+}
+void peerDoesNotJoinFirst() {
+  int x = 0, y = 0;
+  std::thread a(send, std::ref(x));
+  try {
+    std::thread b(send, std::ref(y));
+    if (b.joinable()) b.join();
+  } catch (...) { a.join(); return; }
+}
+void competingPeer() {
+  int x = 0;
+  std::thread a(send, std::ref(x));
+  try {
+    std::thread b(send, std::ref(x));
+    if (b.joinable()) b.join();
+  } catch (...) { a.join(); return; }
+  a.join();
+}
+int counted() {
+  int x = 0, n = 0;
+  std::thread t(send, std::ref(x));
+  for (int i = 0; i < 4; ++i) {
+    if (i == 1) continue;
+    n += i;
+  }
+  t.join();
+  return x + n;
+}
+int postTest(int n) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  do { if (n <= 0) break; --n; } while (n > 0);
+  t.join();
+  return x;
+}
+int joinOnce() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  do { t.join(); } while (t.joinable());
+  return x;
+}
+void repeatedDo(bool b) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  do { t.join(); } while (b);
+}
+void missingFor(int n) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  for (int i = 0; i < n; ++i) { t.join(); break; }
+}
+void breakLive(bool b) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  while (t.joinable()) { if (b) break; t.join(); }
+}
+void throwingStep(bool b) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  for (int i = 0; i < 2; work(b)) ++i;
+  t.join();
+}

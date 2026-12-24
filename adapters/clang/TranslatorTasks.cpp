@@ -347,7 +347,7 @@ std::optional<std::string> Translator::concurrentTask() {
         return;
       }
     if (const auto* rf = dyn_cast<CXXForRangeStmt>(st); rf != nullptr && overTaskVector(*rf)) {
-      if (threadFlow && extendedJoinLoop(*rf)) {
+      if (options_.threadFlow && extendedJoinLoop(*rf)) {
         out = "extended thread join loop" + std::string(tail159);
         return;
       }
@@ -497,7 +497,7 @@ Text Translator::taskElement(const Task& task) {
 }
 
 Text Translator::taskLocal(const VarDecl& vd, const Task& task) {
-  if (threadFlow && plainThreadRecord(vd.getType()->getAsCXXRecordDecl()) && !immediateThreadJoin(vd))
+  if (options_.threadFlow && plainThreadRecord(vd.getType()->getAsCXXRecordDecl()) && !immediateThreadJoin(vd))
     return fail("non-immediate thread join (STN-249, not translated yet)");
   const FunctionDecl& fn = *task.callee;
   TRY(call, taskCall(task));

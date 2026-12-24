@@ -24,7 +24,7 @@ inline bool localThreadVector(const clang::VarDecl* vd) {
 
 // The vector a join loop runs over, else nullptr. Leaving the loop the
 // normal way (no break: the body has nothing else) has joined every thread.
-inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf) {
+inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf, bool threadFlow) {
   const auto* d = llvm::dyn_cast<clang::DeclRefExpr>(rf.getRangeInit()->IgnoreParenImpCasts());
   const auto* v = d != nullptr ? llvm::dyn_cast<clang::VarDecl>(d->getDecl()) : nullptr;
   if (!localThreadVector(v)) return nullptr;

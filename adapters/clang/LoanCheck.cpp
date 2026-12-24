@@ -302,9 +302,10 @@ const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
   return s && s->known ? &*s : nullptr;
 }
 
-LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners)
+LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners, bool threadFlow)
     : impl_(std::make_unique<Impl>(Impl{lib, {}, {}})) {
   impl_->localOwners = localOwners;
+  impl_->threadFlow = threadFlow;
 }
 
 const OwnershipFacts& LoanContext::ownership(const FunctionDecl& fd) {

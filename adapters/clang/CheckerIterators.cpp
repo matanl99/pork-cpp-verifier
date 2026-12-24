@@ -817,6 +817,7 @@ const Checker::LambdaBody& Checker::checkLambdaBody(const CXXMethodDecl& op) {
     if (!out.reason) out.reason = types_.paramReason(*p);
   if (!out.reason) {
     Checker inner(types_, out.callees, out.written);
+    inner.threadFlow_ = threadFlow_;
     inner.recordEffects(effects_);
     inner.activeLambdas_ = activeLambdas_;
     inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once

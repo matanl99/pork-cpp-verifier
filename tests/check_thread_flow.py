@@ -26,16 +26,27 @@ def accepted(rows):
 old = analyze(source, "--jobs=1")
 new = analyze(source, "--thread-flow", "--jobs=1")
 expected = set("send safe work immediate".split())
-added = set("independent guarded split merge protectedCall protectedStart sum backEdge".split())
+added = set("independent guarded split merge protectedCall protectedStart sum backEdge "
+            "parenthesized doubleNegative guardLoop guardedPeer counted postTest joinOnce".split())
 rejected = set("missing early twice borrowed partialLoan detached moved escaping secondStart "
                "earlyBreak shortLoop earlySum repeatedJoin caughtLoan "
-               "afterFailedJoin afterFailedVectorJoin beforeJoinThrow borrowedLater".split())
+               "afterFailedJoin afterFailedVectorJoin beforeJoinThrow borrowedLater "
+               "peerDoesNotJoinFirst competingPeer repeatedDo missingFor breakLive throwingStep".split())
 assert old.keys() == new.keys() == expected | added | rejected, (old, new)
 assert accepted(old) == expected, old
 assert accepted(new) == expected | added, {n: new[n] for n in accepted(new) ^ (expected | added)}
 for name in ("borrowed", "partialLoan", "earlySum", "caughtLoan", "afterFailedJoin", "afterFailedVectorJoin"):
     assert "may write" in new[name], (name, new[name])
 assert "declared after" in new["borrowedLater"]
+for name, reason in [
+    ("missing", "without join()"),
+    ("twice", "join() twice"),
+    ("repeatedDo", "join() twice"),
+    ("escaping", "unwind before join()"),
+    ("throwingStep", "unsupported control flow"),
+    ("competingPeer", "may write"),
+]:
+    assert reason in new[name], (name, new[name])
 print("Accepted client variants", len(accepted(old)) - 3, "->", len(accepted(new)) - 3)
 for prefix in ("720_", "918_"):
     path = next((root / "corpus").glob(prefix + "*.cpp"))

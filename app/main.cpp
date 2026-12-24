@@ -21,7 +21,6 @@
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
-#include "ThreadFlow.hpp"
 #include "PositionMode.hpp"
 #include "Help.hpp"
 #include "TextReport.hpp"
@@ -572,7 +571,6 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
     return pork::analysisFailed;
   }
-  pork::threadFlow = threadFlowOpt;
   if (threadFlowOpt && !receiptOut.empty()) {
     llvm::errs() << "pork: --thread-flow cannot be combined with receipt output\n";
     return pork::analysisFailed;
@@ -668,6 +666,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::LoanOptions loans;
   loans.localOwners = localOwnersOpt;
+  loans.threadFlow = threadFlowOpt;
   loans.allReasons = !reasonsOut.empty();
   if (loansOpt == "report") loans.mode = pork::LoanMode::report;
   else if (loansOpt == "enforce") loans.mode = pork::LoanMode::enforce;
@@ -745,7 +744,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt})
+                                silverOpt ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, threadFlowOpt})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs(), flowOpt);
   std::vector<std::string> only;

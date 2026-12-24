@@ -86,10 +86,48 @@ struct Graph {
     return nodes.size() - 1;
   }
 
+  // A test on another thread is non-throwing but conveys no information
+  // about this thread. The other thread has its own independent proof.
+  Node condition(const Expr* e, unsigned yes, unsigned no, unsigned handler) {
+    if (scalar(e)) return {branch, yes, no};
+    const Expr* test = e->IgnoreParenImpCasts();
+    while (const auto* u = dyn_cast<UnaryOperator>(test)) {
+      if (u->getOpcode() != UO_LNot) break;
+      test = u->getSubExpr()->IgnoreParenImpCasts();
+      std::swap(yes, no);
+    }
+    if (auto* d = member(test, thread, "joinable")) {
+      allowed.insert(d);
+      return {query, yes, no};
+    }
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(test))
+      if (const auto* d = dyn_cast<DeclRefExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+        if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && v->hasLocalStorage() &&
+            plainThreadRecord(v->getType()->getAsCXXRecordDecl()) && member(test, *v, "joinable"))
+          return {branch, yes, no};
+    return {unsupported, add(branch, yes, no), handler};
+  }
+
+  // Scalar initializers and increments preserve the state. Continue goes
+  // through the increment to the test. A do-loop enters the body first.
+  unsigned loop(const Expr* test, const Stmt* body, unsigned next, unsigned handler, bool bodyFirst) {
+    unsigned head = add(branch, next, next);
+    const auto outerBreak = breakTo, outerContinue = continueTo;
+    breakTo = next;
+    continueTo = head;
+    unsigned first = build(body, head, handler);
+    breakTo = outerBreak;
+    continueTo = outerContinue;
+    Node check = condition(test, first, next, handler);
+    nodes[head] = check;
+    return bodyFirst ? first : head;
+  }
+
   // Build edges backwards from each statement's continuation. A handler
   // is usable only inside the declaring scope and only if it catches all.
   unsigned build(const Stmt* s, unsigned next, unsigned handler) {
     if (!s) return next;
+    if (const auto* expr = dyn_cast<Expr>(s)) s = expr->IgnoreParens();
     if (const auto* block = dyn_cast<CompoundStmt>(s)) {
       for (auto it = block->body_end(); it != block->body_begin();)
         next = build(*--it, next, handler);
@@ -102,32 +140,22 @@ struct Graph {
     if (const auto* test = dyn_cast<IfStmt>(s)) {
       if (test->getInit() || test->getConditionVariable() || test->isConsteval() || test->isConstexpr())
         return add(unsupported, next, handler);
-      const auto* cond = test->getCond()->IgnoreParenImpCasts();
       unsigned yes = build(test->getThen(), next, handler);
       unsigned no = build(test->getElse(), next, handler);
-      if (const auto* u = dyn_cast<UnaryOperator>(cond); u && u->getOpcode() == UO_LNot) {
-        cond = u->getSubExpr()->IgnoreParenImpCasts();
-        std::swap(yes, no);
-      }
-      if (auto* d = member(cond, thread, "joinable")) {
-        allowed.insert(d);
-        return add(query, yes, no);
-      }
-      if (scalar(test->getCond())) return add(branch, yes, no);
-      return add(unsupported, add(branch, yes, no), handler);
+      Node check = condition(test->getCond(), yes, no, handler);
+      return add(check.kind, check.next, check.other);
     }
-    if (const auto* loop = dyn_cast<WhileStmt>(s)) {
-      if (loop->getConditionVariable() || !scalar(loop->getCond())) return add(unsupported, next, handler);
-      unsigned head = add(branch, next, next);
-      const auto outerBreak = breakTo, outerContinue = continueTo;
-      breakTo = next;
-      continueTo = head;
-      unsigned body = build(loop->getBody(), head, handler);
-      nodes[head].next = body;
-      breakTo = outerBreak;
-      continueTo = outerContinue;
-      return head;
+    if (const auto* w = dyn_cast<WhileStmt>(s)) {
+      if (w->getConditionVariable()) return add(unsupported, next, handler);
+      return loop(w->getCond(), w->getBody(), next, handler, false);
     }
+    if (const auto* f = dyn_cast<ForStmt>(s)) {
+      if (f->getConditionVariable() || !scalar(f->getInit()) || !scalar(f->getInc()))
+        return add(unsupported, next, handler);
+      return loop(f->getCond(), f->getBody(), next, handler, false);
+    }
+    if (const auto* d = dyn_cast<DoStmt>(s))
+      return loop(d->getCond(), d->getBody(), next, handler, true);
     if (const auto* t = dyn_cast<CXXTryStmt>(s); t && t->getNumHandlers() == 1 &&
         !t->getHandler(0)->getExceptionDecl()) {
       unsigned caught = build(t->getHandler(0)->getHandlerBlock(), next, handler);
@@ -160,7 +188,7 @@ struct Graph {
     return add(unsupported, next, handler);
   }
 
-  bool prove(unsigned entry) {
+  const char* problem(unsigned entry) {
     std::vector<std::pair<unsigned, unsigned>> pending{{entry, live}};
     while (!pending.empty()) {
       auto [id, state] = pending.back();
@@ -171,10 +199,11 @@ struct Graph {
       node.seen |= state;
       switch (node.kind) {
         case exit:
-          if (state & live) return false;
+          if (state & live)
+            return id == exceptional ? "may unwind before join()" : "may leave its scope without join()";
           continue;
         case unsupported:
-          if (state & live) return false;
+          if (state & live) return "unsupported control flow or operation before join()";
           pending.emplace_back(node.other, state);
           break;
         case branch:
@@ -185,7 +214,7 @@ struct Graph {
           state &= live;
           break;
         case join:
-          if (state != live) return false;
+          if (state != live) return "may call join() twice";
           // The existing valid-join assumption applies at the boundary.
           // A local handler cannot treat a throwing join as successful.
           if (node.other != exceptional) pending.emplace_back(node.other, live);
@@ -194,34 +223,41 @@ struct Graph {
       }
       pending.emplace_back(node.next, state);
     }
-    return true;
+    return nullptr;
   }
 };
 }  // namespace
 
-bool immediateThreadJoin(const VarDecl& v) {
+const DeclRefExpr* adjacentJoin(const VarDecl& v) {
   const DeclStmt* decl;
   const auto* block = scope(v, decl);
-  if (!block) return false;
+  if (!block) return nullptr;
   auto it = std::find(block->body_begin(), block->body_end(), decl);
-  if (it == block->body_end() || ++it == block->body_end()) return false;
-  auto* only = member(*it, v, "join");
-  return only && closed(block, v, {only});
+  if (it == block->body_end() || ++it == block->body_end()) return nullptr;
+  return member(*it, v, "join");
 }
 
-bool proveThreadJoin(const VarDecl& v, const FunctionDecl& owner) {
+bool immediateThreadJoin(const VarDecl& v) {
+  auto* only = adjacentJoin(v);
+  const auto* owner = dyn_cast<FunctionDecl>(v.getDeclContext());
+  return only && owner && closed(owner->getBody(), v, {only});
+}
+
+const char* threadJoinProblem(const VarDecl& v, const FunctionDecl& owner) {
   const DeclStmt* decl;
   const auto* block = scope(v, decl);
-  if (!block) return false;
+  if (!block) return "requires its own declaration in a block";
   Graph graph(v);
   unsigned next = Graph::normal;
   for (auto it = block->body_end(); it != block->body_begin();) {
     const auto* s = *--it;
-    if (s == decl)
-      return closed(owner.getBody(), v, graph.allowed) && graph.prove(next);
+    if (s == decl) {
+      if (!closed(owner.getBody(), v, graph.allowed)) return "has an unsupported use of its thread handle";
+      return graph.problem(next);
+    }
     next = graph.build(s, next, Graph::exceptional);
   }
-  return false;
+  return "cannot locate the declaration in its block";
 }
 
 bool extendedJoinLoop(const CXXForRangeStmt& loop) {

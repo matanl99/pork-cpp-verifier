@@ -52,6 +52,7 @@ struct TranslateOptions {
   // without a postcondition (CFunction::outside), for a receipt.
   bool outsideContracts = false;
   bool gold = false;
+  bool threadFlow = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

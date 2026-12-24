@@ -2,12 +2,13 @@
 #pragma once
 namespace clang {
 class VarDecl;
+class DeclRefExpr;
 class FunctionDecl;
 class CXXForRangeStmt;
 }
 namespace pork {
-inline bool threadFlow = false;
-bool proveThreadJoin(const clang::VarDecl&, const clang::FunctionDecl&);
+const clang::DeclRefExpr* adjacentJoin(const clang::VarDecl&);
+const char* threadJoinProblem(const clang::VarDecl&, const clang::FunctionDecl&);
 bool immediateThreadJoin(const clang::VarDecl&);
 bool extendedJoinLoop(const clang::CXXForRangeStmt&);
 }

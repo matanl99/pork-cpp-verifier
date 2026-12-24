@@ -83,6 +83,7 @@ struct LoanContext::Impl {
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
   bool localOwners = false;
+  bool threadFlow = false;
   std::map<const FunctionDecl*, OwnershipFacts> owners{};
   const OwnershipFacts& ownership(const FunctionDecl& fd) {
     static const OwnershipFacts empty;
@@ -316,7 +317,7 @@ class LoanChecker {
                   bool add = false);
   static bool threadVector(const VarDecl* vd);
   static bool futureVector(const VarDecl* vd);
-  static const VarDecl* joinLoopVector(const CXXForRangeStmt& rf);
+  const VarDecl* joinLoopVector(const CXXForRangeStmt& rf) const;
   static const CXXConstructExpr* jthreadInit(const VarDecl* vd);
   void futureUse(const DeclRefExpr& d, State& s);
   void taskStarts(const std::vector<const Expr*>& args, const VarDecl* holder, const Stmt* at, const State& s);
