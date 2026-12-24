@@ -695,6 +695,21 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   TRY(o, objectExpr(object));
   bool path = isPath(object);
   unsigned nargs = c.getNumArgs() - first;
+  // SLV-74: a std::vector over an owner: element access, size, and adding
+  // a moved element by the owner's move constructor; nothing else yet.
+  if (vectorOwner(optionalValue(spec))) {
+    if ((member == "push_back" || member == "emplace_back") && nargs == 1 && path) {
+      TRY(x, ownerMovedIn(c.getArg(first), optionalValue(spec), seq));
+      std::string add = "PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage(seq)) + "), " + o +
+                        ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1";
+      // emplace_back returns the new element ([sequence.reqmts]).
+      if (member == "emplace_back") return "(*(" + add + ", &" + o + ".data[" + o + ".size - 1]))";
+      return "(" + add + ")";
+    }
+    if (member != "size" && member != "empty" && member != "front" && member != "back" && member != "operator[]" &&
+        member != "at")
+      return fail(seq + "::" + member + " over an owner class (not translated yet)");
+  }
   if (member == "size" && nargs == 0) return o + ".size";
   if (member == "empty" && nargs == 0) return "(" + o + ".size == 0)";
   if ((member == "front" || member == "back") && nargs == 0) return vectorElement(seq, member, o, path, "", h);

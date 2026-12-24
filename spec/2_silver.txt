@@ -1109,7 +1109,16 @@ does not change the program. A std::optional<T> over such a class is
 constructed from a moved T by T's move constructor and, as a local,
 destroyed by T's destructor when it holds a value; any other construction
 of its value is not translated, and Stone's rules for std calls that may
-run a destructor refuse its non-const operations. Everything else that runs a user-provided
+run a destructor refuse its non-const operations. A std::vector<T> over such a class
+whose move constructor only takes the source's value
+(`p(std::exchange(o.p, nullptr))` with an empty body) and whose
+destructor only deletes it adds a moved T by push_back or emplace_back
+through T's move constructor and, as a local, destroys each element by
+T's destructor. A reallocation moves the elements and destroys the
+emptied old ones, which with these two functions changes nothing the
+program sees, so it is not modelled. Element access, size() and empty()
+are translated; every other member over such a T is not yet (`not
+silver: cannot translate to C: std::vector::insert over an owner class`). Everything else that runs a user-provided
 destructor shall not be translated yet: temporaries, other parameters
 passed by value, returning such a local or parameter (elision makes the
 destruction depend on the compiler), locals whose bases run one,

@@ -621,6 +621,13 @@ Text Translator::stmt(const Stmt* s) {
         // it holds a value.
         if (const auto* ospec = optionalSpec(vd->getType()); ospec != nullptr && calleeDestroys(optionalValue(*ospec)))
           members = "if (" + n + ".has) " + destructorCall(*directDestructor(optionalValue(*ospec)), "&" + n + ".v");
+        // SLV-74: a std::vector over an owner destroys each element.
+        if (const auto* vspec = sequenceSpec(vd->getType());
+            vspec != nullptr && vectorOwner(optionalValue(*vspec))) {
+          std::string i = "pork_d" + std::to_string(++loops_);
+          std::string call = destructorCall(*directDestructor(optionalValue(*vspec)), "&" + n + ".data[" + i + "]");
+          members = "for (unsigned long " + i + " = 0; " + i + " < " + n + ".size; ++" + i + ") " + call;
+        }
         if (dd == nullptr && uspec == nullptr && !members && !(members = memberDestruction(vd->getType(), n)))
           return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
         if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)

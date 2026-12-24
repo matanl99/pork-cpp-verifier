@@ -143,6 +143,43 @@ std::optional<std::string> Translator::memberDestruction(QualType t, const std::
   return out;
 }
 
+// SLV-74: an owner T moved into a std container's element: a value of T
+// filled by T's own move constructor from the argument, which must be a
+// moved T (an xvalue), passed as an lvalue.
+Text Translator::ownerMovedIn(const Expr* arg, QualType vt, const std::string& container) {
+  if (!arg->isXValue() || !ctx_.hasSameUnqualifiedType(arg->getType(), vt))
+    return fail(container + " over " + vt.getAsString() + " given a value other than a moved one");
+  const CXXRecordDecl* rd = vt->getAsCXXRecordDecl()->getDefinition();
+  const CXXConstructorDecl* move = nullptr;
+  for (const CXXConstructorDecl* k : rd->ctors())
+    if (k->isMoveConstructor() && k->isUserProvided() && !k->isDeleted()) move = k;
+  if (move == nullptr) return fail(container + " over " + vt.getAsString() + " without a user-provided move constructor");
+  TRY(ct, cType(vt));
+  TRY(src, pointerArgument(move->getParamDecl(0)->getType(), arg));
+  std::string mname = cFunctionName(*move);
+  if (!move->isDefined()) {
+    out_.externals[mname] = std::string();
+    out_.contracts.emplace(mname, trustName(*move));
+  }
+  std::string tmp = "pork_c" + std::to_string(++loops_);
+  return "({ " + ct + " " + tmp + " = " + nondet(ct) + "; " + mname + "(&" + tmp + ", " + src + "); " + tmp + "; })";
+}
+
+// SLV-74: an element type of a std::vector that the model may move on a
+// reallocation without a call: an owner (calleeDestroys) of one arithmetic
+// value whose move constructor only takes the source's value
+// (`p(std::exchange(o.p, nullptr))`, empty body) and whose destructor only
+// deletes it. Moving the elements to new storage and destroying the
+// emptied old ones then changes nothing the program can see.
+bool Translator::vectorOwner(QualType t) {
+  if (!calleeDestroys(t)) return false;
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl()->getDefinition();
+  if (scalarOwnerField(rd, owning_) == nullptr) return false;
+  for (const CXXConstructorDecl* k : rd->ctors())
+    if (k->isMoveConstructor() && !k->isDeleted() && scalarMoveConstructor(*k, owning_) == nullptr) return false;
+  return true;
+}
+
 // The i-th argument of a call or construction initializes a parameter by
 // value that the callee, user code with a body, destroys (calleeDestroys).
 bool Translator::calleeDestroysArgument(const Expr* call, unsigned i) {
@@ -395,6 +432,16 @@ std::optional<std::string> Translator::destroysInStd(const CallExpr& c, const Fu
   }
   else if (md != nullptr && md->isStatic() && isa<CXXOperatorCallExpr>(&c))
     first = 1;  // STN-164: static operator(): argument 0 är objektet, ingen parameter
+  // SLV-74: on a std::vector over an owner (vectorOwner), push_back and
+  // emplace_back of a moved element and element access destroy nothing
+  // the program can see.
+  if (md != nullptr && md->getParent()->getQualifiedNameAsString() == "std::vector")
+    if (const auto* vs = sequenceSpec(md->getParent()); vs != nullptr && vectorOwner(optionalValue(*vs))) {
+      std::string n = memberName(*md);
+      if (n == "operator[]" || n == "at" || n == "front" || n == "back" || n == "size" || n == "empty")
+        return std::nullopt;
+      if ((n == "push_back" || n == "emplace_back") && c.getNumArgs() - first == 1) return std::nullopt;
+    }
   // SLV-77: reset, = och swap på en unique_ptr modelleras med förstörelsen.
   if (md != nullptr && uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
     std::string n = memberName(*md);
@@ -1426,7 +1473,11 @@ Text Translator::record(const CXXRecordDecl& decl) {
       // construction from a T moves by T's constructor, its destruction
       // runs T's destructor, and every non-const operation on it is
       // refused (destroysInStd).
-      if ((userMove(a) || userAssign(a)) && !(optionalSpec(rd) != nullptr && calleeDestroys(a)))
+      if ((userMove(a) || userAssign(a)) && !(optionalSpec(rd) != nullptr && calleeDestroys(a)) &&
+          !(rd->getQualifiedNameAsString() == "std::vector" && sequenceSpec(rd) != nullptr &&
+            vectorOwner(optionalValue(*sequenceSpec(rd))) &&
+            (vectorOwner(a) || (a->getAsCXXRecordDecl() != nullptr &&
+                                a->getAsCXXRecordDecl()->getQualifiedNameAsString() == "std::allocator"))))
         return fail("type " + recordName(*rd) + " over " + a.getAsString() +
                     ", whose copy, move or assignment runs a user-provided one (not translated yet)");
   if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
@@ -1689,27 +1740,10 @@ Text Translator::optionalConstruct(const CXXConstructExpr& c, const ClassTemplat
   if (c.getNumArgs() == 0 || isNullopt(c.getArg(0)->getType())) return "(" + name + "){0}";
   if (c.getNumArgs() != 1) return fail("constructor of " + recordName(spec));
   // SLV-74: an owner value moved in: T's own move constructor fills the
-  // payload, from the argument as an lvalue (a prvalue argument is a
-  // temporary, refused before).
+  // payload (a prvalue argument is a temporary, refused before).
   if (QualType vt = optionalValue(spec); calleeDestroys(vt)) {
-    const Expr* arg = c.getArg(0);
-    if (!arg->isXValue() || !ctx_.hasSameUnqualifiedType(arg->getType(), vt))
-      return fail("std::optional over " + vt.getAsString() + " constructed other than from a moved value");
-    const CXXRecordDecl* rd = vt->getAsCXXRecordDecl()->getDefinition();
-    const CXXConstructorDecl* move = nullptr;
-    for (const CXXConstructorDecl* k : rd->ctors())
-      if (k->isMoveConstructor() && k->isUserProvided() && !k->isDeleted()) move = k;
-    if (move == nullptr) return fail("std::optional over " + vt.getAsString() + " without a user-provided move constructor");
-    TRY(ct, cType(vt));
-    TRY(src, pointerArgument(move->getParamDecl(0)->getType(), arg));
-    std::string mname = cFunctionName(*move);
-    if (!move->isDefined()) {
-      out_.externals[mname] = std::string();
-      out_.contracts.emplace(mname, trustName(*move));
-    }
-    std::string tmp = "pork_c" + std::to_string(++loops_);
-    return "(" + name + "){1, ({ " + ct + " " + tmp + " = " + nondet(ct) + "; " + mname + "(&" + tmp + ", " + src +
-           "); " + tmp + "; })}";
+    TRY(v, ownerMovedIn(c.getArg(0), vt, "std::optional"));
+    return "(" + name + "){1, " + v + "}";
   }
   TRY(v, optionalPayload(c.getArg(0), optionalValue(spec)));
   return "(" + name + "){1, " + v + "}";

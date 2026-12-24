@@ -1,0 +1,6 @@
+operator new
+operator delete
+std::move
+std::exchange
+type std::vector
+std::vector::*

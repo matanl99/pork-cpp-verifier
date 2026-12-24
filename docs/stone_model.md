@@ -187,12 +187,22 @@ present flag and a value. The following forms are translated as written:
 - an owner passed by value, `int consume(T t)`: the called function
   destroys the parameter after its locals;
 - an owner as a field of a local aggregate, `struct H { T t; }; H h{...};`:
-  the fields are destroyed in reverse order.
+  the fields are destroyed in reverse order;
+- a `std::optional<T>` constructed from `std::move(t)`: T's move
+  constructor fills it, and its destruction runs T's destructor when it
+  holds a value;
+- a `std::vector<T>` when T's move constructor is only
+  `p(std::exchange(o.p, nullptr))` and its destructor only deletes p:
+  `push_back(std::move(t))` and `emplace_back(std::move(t))`, element
+  access, `size()` and `empty()`, and its destruction runs T's destructor
+  for each element. With those two functions a reallocation changes
+  nothing the program sees, so it is not modelled.
 
 Not translated: a non-const reference result (`int& operator*()`), a
 release to a raw pointer, a temporary of the owner type that is not one
-of the forms above, and standard containers over the owner
-(`std::vector<T>`, `std::optional<T>`). A `delete p; p = new int(v);`
+of the forms above, any other member of a `std::vector<T>` over the
+owner (`pop_back`, `clear`, `insert`, `resize`, assignment), and other
+standard containers over it. A `delete p; p = new int(v);`
 replacement is rejected already by Stone (see "Replacing a value").
 
 ## The guarantee
