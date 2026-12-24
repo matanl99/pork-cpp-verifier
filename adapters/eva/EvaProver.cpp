@@ -224,4 +224,23 @@ ProofResult EvaProver::prove(const std::string& program) {
   return parseOutput(*out, *run, csv ? (*csv)->getBuffer() : llvm::StringRef(), options_.memoryLimitMB);
 }
 
+bool framacPrintedContract(const std::string& framac, const std::string& file, const std::string& header,
+                           const std::vector<std::string>& includeDirs, const std::string& out) {
+  auto program = llvm::sys::findProgramByName(framac);
+  if (!program) return false;
+  // The arguments EvaProver::prove gives frama-c for the same file.
+  std::string cpp = "-cpp-extra-args=-include " + header;
+  for (const auto& d : includeDirs) cpp += " -I" + d;
+  std::vector<llvm::StringRef> args{*program, cpp, file, "-print", "-ocode", out};
+  std::optional<llvm::StringRef> quiet[] = {std::nullopt, std::nullopt, std::nullopt};
+  TempFile log;
+  if (process::makeTemp(log, "txt")) {
+    quiet[1] = llvm::StringRef(log.path);
+    quiet[2] = llvm::StringRef(log.path);
+  }
+  auto run = process::run("frama-c", *program, args, quiet, {60, 4096, ""});
+  return run && *run == 0;
+}
+
 }  // namespace pork
+

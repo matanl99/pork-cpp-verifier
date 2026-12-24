@@ -19,6 +19,9 @@
     in them (two versions of a library), or when the contracts of two
     functions have one C name (`a::b__c(int)` and `a__b::c(int)` are both
     a__b__c__int); the same receipt twice does not,
+  - with Eva, a definition that only Frama-C's reading has (#ifdef
+    __FRAMAC__) stops --silver too (Frama-C takes the first of two
+    definitions); without Eva it changes nothing,
   - a static helper of the same name in two files is no clash, and neither
     is a contract for a function that no other file defines.
 """
@@ -119,6 +122,19 @@ def main():
             out = run(pork, work, "own.c", "spelled.c")
             check(out.returncode != 0 and "'std__round__double' has a contract in both " in out.stderr and
                   "rounded:" not in out.stdout, f"{what}: {out.stdout}{out.stderr}")
+
+        if shutil.which("frama-c"):
+            (work / "framac.c").write_text("#ifdef __FRAMAC__\ndouble std__round__double(double x) "
+                                           "{ return 5.0; }\n#endif\n")
+            eva = subprocess.run([pork, "--silver", "--no-silver-cache", "--silver-eva=true", "--color=never",
+                                  "--no-std-trust", "--trust", str(work / "t.trust"), "--contracts",
+                                  str(work / "framac.c"), str(work / "a.cpp"), "--", "-std=c++23"],
+                                 capture_output=True, text=True, timeout=300)
+            check(eva.returncode != 0 and "'std__round__double' has a contract in both " in eva.stderr and
+                  "rounded:" not in eva.stdout, f"ifdef __FRAMAC__ with Eva: {eva.stdout}{eva.stderr}")
+            off = run(pork, work, "framac.c")
+            check(off.returncode == 0 and "has a contract in both" not in off.stderr,
+                  f"ifdef __FRAMAC__ without Eva: {off.stdout}{off.stderr}")
 
         # A receipt's contract for lib::half, and a file that defines it too.
         (work / "lib.hpp").write_text("namespace lib { int half(int x); }\n")

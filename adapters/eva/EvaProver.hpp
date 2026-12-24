@@ -71,4 +71,10 @@ class EvaProver : public IProver {
   mutable std::string configuration_;
 };
 
+// SLV-21: a contract file as Frama-C reads it for Eva (its own
+// preprocessor, __FRAMAC__ defined, the header included), printed as C to
+// `out`. false when frama-c is missing or cannot read the file.
+bool framacPrintedContract(const std::string& framac, const std::string& file, const std::string& header,
+                           const std::vector<std::string>& includeDirs, const std::string& out);
+
 }  // namespace pork

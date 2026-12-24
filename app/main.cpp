@@ -1493,10 +1493,33 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   // with receipts alone: a receipt's contract may define a name std.c
   // defines (a function `std__abs(int)` of the library is std__abs__int).
   if (contracts.size() > 1) {
+    // With Eva, the file as Frama-C reads it too (__FRAMAC__, its own
+    // preprocessor): it takes the first of two definitions with a warning.
+    // What it adds to every file (the header's declarations) is not the file's.
+    const std::string evaHeader = contractsDir + "/pork_eva.h";
+    auto evaDefinitions = [&](const std::string& file) {
+      std::set<std::string> names;
+      llvm::SmallString<128> printed;
+      if (!silverEva || llvm::sys::fs::createTemporaryFile("pork-eva-contract", "c", printed)) return names;
+      llvm::FileRemover remove(printed);
+      if (pork::framacPrintedContract("frama-c", file, evaHeader, {contractsDir}, std::string(printed)))
+        names = pork::contractDefinitions(std::string(printed), {contractsDir});
+      return names;
+    };
+    std::set<std::string> evaAdds;
+    if (silverEva) {
+      llvm::SmallString<128> empty;
+      if (!llvm::sys::fs::createTemporaryFile("pork-empty", "c", empty)) {
+        llvm::FileRemover remove(empty);
+        evaAdds = evaDefinitions(std::string(empty));
+      }
+    }
     std::map<std::string, std::size_t> definedIn;
     for (std::size_t k = 0; k < contracts.size(); ++k) {
       std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
       names.merge(pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}));
+      for (const std::string& name : evaDefinitions(contracts[k]))
+        if (!evaAdds.contains(name)) names.insert(name);
       for (const std::string& name : names) {
         auto [known, fresh] = definedIn.try_emplace(name, k);
         if (fresh || (known->second >= ownContracts && k >= ownContracts)) continue;
