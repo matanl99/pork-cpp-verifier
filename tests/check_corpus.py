@@ -457,6 +457,9 @@ def run_case(pork, case, files, extra, prover):
         # under its verdict line: no verdict.
         if line.startswith(("  unchecked: ", "  unchecked beyond the model: ")):
             continue
+        # SLV-188: what stopped Silver, under the verdict line: no verdict.
+        if line.startswith("  limit: "):
+            continue
         m = OUTPUT.match(line)
         if not m:
             errors.append(f"unparsable output: {line}")

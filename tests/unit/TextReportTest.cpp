@@ -893,7 +893,7 @@ TEST(TextReport, LimitOfTheModel) {
   EXPECT_EQ(limitLine("loop may need more than 64 iterations (raise --unwind or --max-array-unwind) at x.cpp:5"),
             "proof (cbmc): 64 iterations; raise --max-array-unwind");
   EXPECT_EQ(limitLine("std::string may grow beyond 24 characters (raise --vector-growth) at x.cpp:3"),
-            "proof (cbmc): 24 characters; rerun with --silver-function=ns::f --vector-growth=24");
+            "proof (cbmc): 24 characters; rerun with --silver-function=ns::f --vector-growth=48");
   EXPECT_EQ(limitLine("line 5 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "
                       "--unwind) or is dead code",
                       false, 16),

@@ -240,17 +240,19 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     std::uint64_t n = numberBefore(r, "iterations");
     if (r.contains("(raise --unwind or --max-array-unwind)"))
       return withValue("iterations", "iterations", "--max-array-unwind", "");
+    // The count is the model's size: twice it as the growth (or the bound)
+    // goes past it whatever the other is.
     if (r.contains("a loop over a container; raise --vector-growth"))
-      return withValue("iterations", "iterations", "--vector-growth", "--vector-growth=" + std::to_string(n));
+      return withValue("iterations", "iterations", "--vector-growth", "--vector-growth=" + std::to_string(2 * n));
     if (r.contains("a loop over a span; raise --vector-bound"))
-      return withValue("iterations", "iterations", "--vector-bound", "--vector-bound=" + std::to_string(n));
+      return withValue("iterations", "iterations", "--vector-bound", "--vector-bound=" + std::to_string(2 * n));
     return withValue("iterations", "iterations", "--unwind", "--unwind=" + std::to_string(2 * n));
   }
   if (r.contains(" may grow beyond ")) {
     l.phase = "proof";
     std::string_view unit = r.contains(" characters (raise") ? "characters" : "elements";
     return withValue(std::string(unit), unit, "--vector-growth",
-                     "--vector-growth=" + std::to_string(numberBefore(r, unit)));
+                     "--vector-growth=" + std::to_string(2 * numberBefore(r, unit)));
   }
   if (std::size_t at = r.find("; raise --vector-bound to "); at != std::string_view::npos) {
     l.phase = "translation";
