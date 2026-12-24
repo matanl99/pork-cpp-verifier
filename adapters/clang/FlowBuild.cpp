@@ -10,6 +10,7 @@
 
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
+#include "AggregateFields.hpp"
 #include "FieldId.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunctionLocals.hpp"
@@ -377,23 +378,22 @@ class Builder {
     return copyParameter(dst, copy->getArg(0), initNote(dst));
   }
 
-  // Keep the expansion bounded even for recursively doubled record layouts.
-  // Top-level scalar fields keep the existing precision for wide flat inputs.
-  // An unsupported member discards the entire scratch list before any write.
-  bool copyLeaves(QualType type, const std::string& path, std::vector<std::string>& leaves, unsigned depth) {
-    if (depth > 4 || (depth > 1 && leaves.size() >= 64) || type.isVolatileQualified()) return false;
-    if (type->isArithmeticType()) {
-      leaves.push_back(path);
-      return true;
-    }
-    const auto* rd = type->getAsCXXRecordDecl();
-    if (!rd || rd->isUnion() || !rd->isAggregate() || rd->getNumBases() || rd->field_empty() ||
-        !rd->isTriviallyCopyable() ||
-        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
-    for (const FieldDecl* f : rd->fields())
-      if (f->getName().empty() || !copyLeaves(f->getType(), path + "." + fieldId(*f), leaves, depth + 1))
-        return false;
-    return true;
+  // Wide flat records retain their precision. Only nested expansion is capped.
+  static auto copyLeaves(QualType type) {
+    return aggregateFields(type, [](QualType t, std::size_t depth, std::size_t count) {
+      if (depth > 4 || (depth > 1 && count >= 64) || t.isVolatileQualified()) return FieldVisit::reject;
+      if (t->isArithmeticType()) return FieldVisit::leaf;
+      const auto* rd = t->getAsCXXRecordDecl();
+      if (!rd || !rd->isAggregate() || !rd->isTriviallyCopyable() ||
+          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return FieldVisit::reject;
+      return FieldVisit::descend;
+    });
+  }
+
+  static std::string flowSuffix(const FieldPath& path) {
+    std::string suffix;
+    for (const auto* field : path) suffix += "." + flowFieldId(*field);
+    return suffix;
   }
 
   struct ParameterChoice {
@@ -425,10 +425,13 @@ class Builder {
     if (!fd_.getASTContext().hasSameUnqualifiedType(source->getType(), type)) return false;
     if (const auto* c = dyn_cast<ConditionalOperator>(source)) {
       auto choice = parameterChoice(*c);
-      std::vector<std::string> leaves;
-      if (!choice || !copyLeaves(type, "", leaves, 0)) return false;
-      for (const auto& suffix : leaves)
+      if (!choice) return false;
+      auto leaves = copyLeaves(type);
+      if (!leaves) return false;
+      for (const auto& leaf : *leaves) {
+        const auto suffix = flowSuffix(leaf);
         out.push_back({FlowStmt::Kind::assign, target + suffix, choice->read(suffix), {}, {}, false, true});
+      }
       return true;
     }
     const Expr* root = source;
@@ -441,11 +444,14 @@ class Builder {
     const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
     if (!src || src->getDeclContext() != &fd_) return false;
     auto from = place(source);
-    std::vector<std::string> leaves;
-    if (!from || !copyLeaves(type, "", leaves, 0)) return false;
-    for (const auto& suffix : leaves)
+    if (!from) return false;
+    auto leaves = copyLeaves(type);
+    if (!leaves) return false;
+    for (const auto& leaf : *leaves) {
+      const auto suffix = flowSuffix(leaf);
       out.push_back({FlowStmt::Kind::assign, target + suffix,
                      {FlowValue::read(*from + suffix)}, {}, {}, false, true});
+    }
     return true;
   }
 
@@ -1458,8 +1464,7 @@ class Builder {
       const auto* c = dyn_cast<ConditionalOperator>(m->getBase()->IgnoreParenImpCasts());
       const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
       if (c && f && f->getType()->isArithmeticType() && c->getType()->getAsCXXRecordDecl() == f->getParent()) {
-        std::vector<std::string> leaves;
-        if (auto choice = parameterChoice(*c); choice && copyLeaves(c->getType(), "", leaves, 0))
+        if (auto choice = parameterChoice(*c); choice && copyLeaves(c->getType()))
           return choice->read("." + fieldId(*f));
       }
     }

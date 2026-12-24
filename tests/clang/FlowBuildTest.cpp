@@ -134,6 +134,26 @@ TEST_F(ClangFlow, NestedLeafLimitDoesNotRestrictFlatRecords) {
   }
 }
 
+TEST_F(ClangFlow, CopyDepthAndRejectedSubtree) {
+  const std::string records = R"(
+    struct B { P p; };
+    struct C { B b; };
+    struct D { C c; };
+    struct E { D d; };
+    struct Mixed { P p; volatile int v; };
+  )";
+  auto check = [&](const std::string& code, const std::string& expected) {
+    SCOPED_TRACE(code);
+    ASSERT_NO_FATAL_FAILURE(parse(records + code));
+    const auto summary = summarize(buildFlowGraph(*function), {});
+    ASSERT_TRUE(summary.known) << summary.why;
+    EXPECT_EQ(summary.deps.at("return"), Deps{expected});
+  };
+  check("int test(D a){ D q=a; return q.c.b.p.x; }", "a.c@D.b@C.p@B.x@P");
+  check("int test(E a){ E q=a; return q.d.c.b.p.x; }", "a");
+  check("int test(Mixed a){ Mixed q=a; return q.p.x; }", "a");
+}
+
 TEST_F(ClangFlow, OverlapReusesEvaluatedCall) {
   ASSERT_NO_FATAL_FAILURE(parse("int id(int); int test(P p) { p = P{id(p.y), p.x}; return p.x; }"));
   const auto graph = buildFlowGraph(*function);
