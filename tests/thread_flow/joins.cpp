@@ -288,3 +288,55 @@ void throwingStep(bool b) {
   for (int i = 0; i < 2; work(b)) ++i;
   t.join();
 }
+
+int unconditionalFor() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  for (;;) { t.join(); break; }
+  return x;
+}
+void breakBeforeJoin(bool b) {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  for (;;) { if (b) break; t.join(); break; }
+}
+void repeatForever() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  for (;;) { t.join(); }
+}
+int parenthesizedSum() {
+  int x = 0, n = 0;
+  std::vector<std::jthread> v;
+  v.emplace_back(send, std::ref(x));
+  for (auto& t : v) { (t.join()); ++n; }
+  return x + n;
+}
+void parenthesizedTwice() {
+  int x = 0;
+  std::vector<std::jthread> v;
+  v.emplace_back(send, std::ref(x));
+  for (auto& t : v) { (t.join()); t.join(); }
+}
+int singleIteration() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  do { t.join(); } while (false);
+  return x;
+}
+int literalTrue() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  if (true) t.join();
+  return x;
+}
+void literalFalse() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  if (false) t.join();
+}
+void repeatTrue() {
+  int x = 0;
+  std::thread t(send, std::ref(x));
+  do { t.join(); } while (true);
+}

@@ -27,11 +27,13 @@ old = analyze(source, "--jobs=1")
 new = analyze(source, "--thread-flow", "--jobs=1")
 expected = set("send safe work immediate".split())
 added = set("independent guarded split merge protectedCall protectedStart sum backEdge "
-            "parenthesized doubleNegative guardLoop guardedPeer counted postTest joinOnce".split())
+            "parenthesized doubleNegative guardLoop guardedPeer counted postTest joinOnce "
+            "unconditionalFor parenthesizedSum singleIteration literalTrue".split())
 rejected = set("missing early twice borrowed partialLoan detached moved escaping secondStart "
                "earlyBreak shortLoop earlySum repeatedJoin caughtLoan "
                "afterFailedJoin afterFailedVectorJoin beforeJoinThrow borrowedLater "
-               "peerDoesNotJoinFirst competingPeer repeatedDo missingFor breakLive throwingStep".split())
+               "peerDoesNotJoinFirst competingPeer repeatedDo missingFor breakLive throwingStep "
+               "breakBeforeJoin repeatForever parenthesizedTwice literalFalse repeatTrue".split())
 assert old.keys() == new.keys() == expected | added | rejected, (old, new)
 assert accepted(old) == expected, old
 assert accepted(new) == expected | added, {n: new[n] for n in accepted(new) ^ (expected | added)}
@@ -39,6 +41,10 @@ for name in ("borrowed", "partialLoan", "earlySum", "caughtLoan", "afterFailedJo
     assert "may write" in new[name], (name, new[name])
 assert "declared after" in new["borrowedLater"]
 for name, reason in [
+    ("breakBeforeJoin", "without join()"),
+    ("literalFalse", "without join()"),
+    ("repeatForever", "join() twice"),
+    ("repeatTrue", "join() twice"),
     ("missing", "without join()"),
     ("twice", "join() twice"),
     ("repeatedDo", "join() twice"),

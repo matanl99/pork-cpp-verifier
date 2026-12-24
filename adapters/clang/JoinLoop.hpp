@@ -22,6 +22,17 @@ inline bool localThreadVector(const clang::VarDecl* vd) {
          e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
 }
 
+inline bool joinsLoopElement(const clang::Stmt* body, const clang::VarDecl* t) {
+  const auto* e = llvm::dyn_cast<clang::Expr>(body);
+  if (const auto* w = e != nullptr ? llvm::dyn_cast<clang::ExprWithCleanups>(e) : nullptr) e = w->getSubExpr();
+  const auto* mc = e != nullptr ? llvm::dyn_cast<clang::CXXMemberCallExpr>(e->IgnoreParens()) : nullptr;
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getNameAsString() != "join" ||
+      mc->getNumArgs() != 0)
+    return false;
+  const auto* o = llvm::dyn_cast<clang::DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+  return o != nullptr && o->getDecl() == t;
+}
+
 // The vector a join loop runs over, else nullptr. Leaving the loop the
 // normal way (no break: the body has nothing else) has joined every thread.
 inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf, bool threadFlow) {
@@ -36,14 +47,7 @@ inline const clang::VarDecl* joinLoopVector(const clang::CXXForRangeStmt& rf, bo
     if (cs->size() != 1) return threadFlow && extendedJoinLoop(rf) ? v : nullptr;
     body = cs->body_front();
   }
-  const auto* e = llvm::dyn_cast<clang::Expr>(body);
-  if (const auto* w = e != nullptr ? llvm::dyn_cast<clang::ExprWithCleanups>(e) : nullptr) e = w->getSubExpr();
-  const auto* mc = e != nullptr ? llvm::dyn_cast<clang::CXXMemberCallExpr>(e->IgnoreParens()) : nullptr;
-  if (mc == nullptr || mc->getMethodDecl() == nullptr || mc->getMethodDecl()->getNameAsString() != "join" ||
-      mc->getNumArgs() != 0)
-    return nullptr;
-  const auto* o = llvm::dyn_cast<clang::DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
-  return o != nullptr && o->getDecl() == t ? v : nullptr;
+  return joinsLoopElement(body, t) ? v : nullptr;
 }
 
 }  // namespace pork

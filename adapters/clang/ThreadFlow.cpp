@@ -2,6 +2,7 @@
 // non-escaping thread at a time. Argument loans stay in LoanChecker.
 #include "ThreadFlow.hpp"
 #include "TaskThread.hpp"
+#include "JoinLoop.hpp"
 
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
@@ -67,7 +68,7 @@ bool closed(const Stmt* s, const VarDecl& v, const std::set<const DeclRefExpr*>&
 // definite first join.
 struct Graph {
   enum State : unsigned { live = 1, joined = 2 };
-  enum Kind { exit, branch, query, join, unsupported };
+  enum Kind { exit, jump, branch, query, join, unsupported };
   struct Node {
     Kind kind;
     unsigned next, other, seen = 0;
@@ -89,6 +90,11 @@ struct Graph {
   // A test on another thread is non-throwing but conveys no information
   // about this thread. The other thread has its own independent proof.
   Node condition(const Expr* e, unsigned yes, unsigned no, unsigned handler) {
+    // Only a for-loop may omit its condition. Neither that case nor a
+    // boolean literal has a second reachable successor.
+    if (!e) return {jump, yes, 0};
+    if (const auto* literal = dyn_cast<CXXBoolLiteralExpr>(e->IgnoreParens()))
+      return {jump, literal->getValue() ? yes : no, 0};
     if (scalar(e)) return {branch, yes, no};
     const Expr* test = e->IgnoreParenImpCasts();
     while (const auto* u = dyn_cast<UnaryOperator>(test)) {
@@ -206,6 +212,8 @@ struct Graph {
           if (state & live) return "unsupported control flow or operation before join()";
           pending.emplace_back(node.other, state);
           break;
+        case jump:
+          break;
         case branch:
           pending.emplace_back(node.other, state);
           break;
@@ -267,7 +275,7 @@ bool extendedJoinLoop(const CXXForRangeStmt& loop) {
         t->getType().getNonReferenceType()->getAsCXXRecordDecl(), "std::jthread")) return false;
   bool found = false;
   for (auto* s : body->body()) {
-    if (member(s, *t, "join")) {
+    if (joinsLoopElement(s, t)) {
       if (found) return false;
       found = true;
     } else if (!scalar(s)) return false;
