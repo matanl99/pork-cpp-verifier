@@ -189,6 +189,10 @@ bool divisionFailure(const std::string& d) {
 
 // SLV-81: varvräknaren och bevisarens unwinding assertion kan ge samma fynd
 // om loopgränsen (samma rad): ett fynd.
+// SLV-145: two findings with the same text at the same place are one. A
+// statement that is several checks of the model with one text (each value
+// of `s << a << b << c` against the room of the stream) would otherwise be
+// listed and counted once per check.
 std::vector<ProofFailure> distinctFailures(const std::vector<ProofFailure>& all) {
   std::vector<ProofFailure> failures;
   for (const ProofFailure& f : all) {
@@ -198,8 +202,9 @@ std::vector<ProofFailure> distinctFailures(const std::vector<ProofFailure>& all)
           return !g.proverUnwind && g.description.starts_with(kLoopBoundFailure) && g.file == f.file && g.line == f.line;
         }))
       continue;
-    if (!f.description.starts_with(kLoopBoundFailure) || std::ranges::none_of(failures, [&](const ProofFailure& g) {
-          return g.description == f.description && g.file == f.file && g.line == f.line;
+    if (std::ranges::none_of(failures, [&](const ProofFailure& g) {
+          return g.description == f.description && g.file == f.file && g.line == f.line &&
+                 g.missingFunction == f.missingFunction;
         }))
       failures.push_back(f);
   }

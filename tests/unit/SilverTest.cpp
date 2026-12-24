@@ -100,6 +100,24 @@ TEST(Silver, EveryFindingIsKeptWithItsPlace) {
                                                   "x.cpp:9: " + pork::loopBoundFailure(4), "x.cpp:8: NaN"}));
 }
 
+// SLV-145: findings with the same text at the same place are one finding,
+// listed once and counted once. The same text on another line, and another
+// text on the same line, stay.
+TEST(Silver, TheSameFindingAtTheSamePlaceIsOne) {
+  Fixture r;
+  const std::string room = "std::ostringstream may grow beyond 24 characters (raise --vector-growth)";
+  r.prover.answer = std::vector<ProofFailure>{{room, "/src/x.cpp", 17, ""},
+                                              {room, "/src/x.cpp", 17, ""},
+                                              {room, "/src/x.cpp", 17, ""},
+                                              {room, "/src/x.cpp", 18, ""},
+                                              {"division by zero in a / b", "/src/x.cpp", 17, ""}};
+  run(r, {fn("a")});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.reason, "division by zero in a / b at x.cpp:17 (+2 more)");
+  EXPECT_EQ(v.findings, (std::vector<std::string>{"x.cpp:17: " + room, "x.cpp:18: " + room,
+                                                  "x.cpp:17: division by zero in a / b"}));
+}
+
 // SLV-145: a run-time error is reported before a finding of the model
 // (a container that may grow beyond it), which only says where the model
 // ends, also when the prover gives the limit first.

@@ -2469,7 +2469,7 @@ finding: a std::span<T> or a std::vector<T> parameter carries its size. Not
 translated yet: get, release, make_unique_for_overwrite and elements of
 class types with a user-provided destructor.
 
-SLV-145  Every finding: --silver-findings=all  [test: Silver.EveryFindingIsKeptWithItsPlace, Silver.AnErrorIsReportedBeforeAFindingOfTheModel, Silver.NoFindingsWhenSilver, TextReport.AllFindingsUnderTheVerdictOnlyWhenAsked, silver_findings]
+SLV-145  Every finding: --silver-findings=all  [test: Silver.EveryFindingIsKeptWithItsPlace, Silver.TheSameFindingAtTheSamePlaceIsOne, Silver.AnErrorIsReportedBeforeAFindingOfTheModel, Silver.NoFindingsWhenSilver, TextReport.AllFindingsUnderTheVerdictOnlyWhenAsked, silver_findings]
 The reason of a function that is not silver names the first finding of
 the proof that gave the answer and counts the others: `(+2 more)`. A
 run-time error comes before a finding of the model (SLV-104), which only
@@ -2483,6 +2483,13 @@ verdict, in the prover's order, with its file and line:
     finding: a.cpp:3: arithmetic overflow on signed * in hits * 100
     finding: a.cpp:3: division by zero in (hits * 100) / lookups
     finding: a.cpp:3: arithmetic overflow on signed division in (hits * 100) / lookups
+
+Findings with the same text at the same file and line are one finding:
+listed once and counted once in `(+n more)`. A statement that the model
+checks several times with one text (each value of `s << a << b << c`
+against the room of the stream) is so one finding, not one per value.
+The same text on another line, and another text on the same line, are
+findings of their own.
 
 The lines are indented and start with `finding:`, so a script that reads
 the verdict lines does not take them for verdicts. The list is the

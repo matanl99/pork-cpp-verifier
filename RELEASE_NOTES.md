@@ -27,6 +27,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `--silver-budget=N` sets seconds and zero removes this shared limit.
   `--silver-timeout` still limits each attempt.
 
+- Silver lists and counts a finding once when the proof reports the same
+  text at the same line several times. A statement such as
+  `out << a << b << c`, where each value is checked against the room of
+  the stream, gave three identical `finding:` lines with
+  `--silver-findings=all` and was counted three times in `(+n more)`.
+
 - Silver translates `std::optional::emplace(v)` with a value of the
   optional's type, and assignment, `reset` and `emplace` on an optional
   inside an element of a `std::array` (`a[i].field = v`). Before, such a
