@@ -677,8 +677,12 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
 
 // Hur en skrivning ändrar en behållare: elementen behåller sina värden
 // (std::unique_ptr, STN-91), eller flyttas inte alls (STN-95).
+// kKeepsPositions: an insertion that ends no loan at all, not even an
+// iterator's ([associative.reqmts.general]: std::set::insert). It is still a
+// write: what runs beside it (a task, STN-206) or reads the size sees it.
 constexpr unsigned char kKeepsPointees = 1;
 constexpr unsigned char kKeepsAddresses = 2;
+constexpr unsigned char kKeepsPositions = 4;
 
 // --- Sammanfattningar av egna funktioner -------------------------------------
 //

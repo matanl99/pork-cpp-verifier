@@ -1516,6 +1516,13 @@ bool LoanChecker::holdsAddress(const VarDecl* v) {
   return !types_.loanBearing(t->getPointeeType());
 }
 
+// The place is written, but no loan into it ends (kKeepsPositions): the
+// summary records the write, and what knew it empty forgets it.
+void LoanChecker::written(const Place& p, unsigned char keeps) {
+  changed_.push_back(p);
+  if (checking_) recordWrite(p, keeps);
+}
+
 // G2: platsen ändras. `keepsPointees`: elementen (unique_ptr) behåller sina
 // värden och kan bara flyttas till ny lagring (STN-91), så det de äger lever.
 // `keepsAddresses` (STN-95): elementen flyttas inte alls, så lån som en lokal

@@ -1053,8 +1053,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   if (own != nullptr) {
     for (std::size_t k = 0; k < ownChanges.size(); ++k)
       for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
-        change(ownChanges[k][i].place, call, s, (ownKeeps[k][i] & kKeepsPointees) != 0,
-               (ownKeeps[k][i] & kKeepsAddresses) != 0);
+        if ((ownKeeps[k][i] & kKeepsPositions) != 0)
+          written(ownChanges[k][i].place, ownKeeps[k][i]);
+        else
+          change(ownChanges[k][i].place, call, s, (ownKeeps[k][i] & kKeepsPointees) != 0,
+                 (ownKeeps[k][i] & kKeepsAddresses) != 0);
     for (const Place& aw : own->absoluteWrites)
       for (const Place& p : atCaller(aw, fd, ops, call, s)) change(p, call, s);
     for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
@@ -1088,6 +1091,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         // STN-95: insättningen behåller elementen men inte iteratorerna.
         if ((rule.invalidatesIterators || appendsWithinCapacity(call, s)) && ops[w.operand].object)
           for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
+        else
+          // An insertion that ends no loan (std::set::insert) still writes.
+          for (const PlaceRef& r : w.places) written(r.place, kKeepsPointees | kKeepsAddresses | kKeepsPositions);
         continue;
       }
       const Operand& o = ops[w.operand];
