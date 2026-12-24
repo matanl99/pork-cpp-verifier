@@ -21,6 +21,8 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
       return std::unexpected("reference " + f->second.name + " is not Stone: " + ref->second.reason);
   }
   Pair pair;
+  const bool sameBuffer = b.bufferReferenceSignature.empty() && impl.c && *impl.c &&
+                          !(**impl.c).comparison.sharedInputs.empty();
   std::set<std::string> left, right, active;
   auto visit = [&](this auto&& self, const std::string& id, std::set<std::string>& seen,
                    const std::string& forbidden) -> std::string {
@@ -36,10 +38,12 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     const auto& c = **f.c;
     if (!c.comparison.unsupported.empty()) return f.name + ": " + c.comparison.unsupported;
     const bool buffer = !b.bufferReferenceSignature.empty();
-    const auto role = buffer && id == impl.usr ? Comparison::Buffer::span
+    const auto role = sameBuffer && (id == impl.usr || id == b.reference) ? (**impl.c).comparison.buffer
+                    : buffer && id == impl.usr ? Comparison::Buffer::span
                     : buffer && id == b.reference ? Comparison::Buffer::pointer
                     : Comparison::Buffer::none;
-    if (c.comparison.buffer != role) return f.name + ": unsupported buffer signature";
+    if (c.comparison.buffer != role || (sameBuffer && role != Comparison::Buffer::none && c.comparison.sharedInputs.empty()))
+      return f.name + ": unsupported buffer signature";
     if (id == impl.usr && c.comparison.signature != b.signature) return "definition signature mismatch";
     if (id == b.reference && c.comparison.signature != (buffer ? b.bufferReferenceSignature : b.signature))
       return "definition signature mismatch";
@@ -52,8 +56,12 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     pair.bounded |= verdicts.at(id).sizeBound != 0 || c.bodyBounded ||
                     (!spanInput && (c.bounded || c.harnessBounded));
     active.insert(id);
-    for (const auto& [target, callee] : f.callees)
+    for (const auto& [target, callee] : f.callees) {
+      // The C body already contains the operation and its index check.
+      if (sameBuffer && !callee.inProject && !facts.contains(target) && c.comparison.arrayAccesses.contains(target))
+        continue;
       if (auto why = self(target, seen, forbidden); !why.empty()) return why;
+    }
     active.erase(id);
     return {};
   };
@@ -69,6 +77,7 @@ constexpr auto difference = "different observable results";
 struct Query {
   std::string id, setup, covered, compare;
   bool bounded, alternative;
+  unsigned spanBound;
 
   std::string program(Stage stage) const {
     if (stage == Stage::witness)
@@ -123,10 +132,12 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   for (const auto* body : pair->bodies) *program += "// model " + body->comparison.model + "\n";
   // Start with the reference's independent pointer and count. Building
   // inputs from the span harness would silently restrict reference sizes.
-  const bool buffer = a.buffer == Comparison::Buffer::span;
-  const auto& refArgs = buffer ? r.comparison.copiedArguments : a.copiedArguments;
+  const bool buffer = !d.binding.bufferReferenceSignature.empty();
+  const bool shared = !buffer && !a.sharedInputs.empty();
+  const auto& inputs = shared ? a.sharedInputs : a.inputs;
+  const auto& refArgs = shared ? r.comparison.arguments : buffer ? r.comparison.copiedArguments : a.copiedArguments;
   auto setup = *program + a.predicate + r.comparison.predicate + "void pork_harness(void) {\n" +
-               (buffer ? r.comparison.inputs : "") + a.inputs +
+               (buffer ? r.comparison.inputs : "") + inputs +
                "__CPROVER_assume(" + r.name + "__domain(" + refArgs + "));\n";
   auto covered = i.name + "__domain(" + a.arguments + ")";
   const bool value = a.result != "void";
@@ -134,7 +145,8 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
                  (value ? a.result + " pork_rb = " : "") + r.name + "(" + refArgs + ");\n" +
                  a.copies +
                  "__CPROVER_assert(1" + a.observations + ", \"" + difference + "\");\n";
-  return Query{f.usr, setup, covered, compare, pair->bounded, a.alternative};
+  const auto spanBound = shared ? r.comparison.spanBound : std::nullopt;
+  return Query{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative, spanBound.value_or(0)};
 }
 
 }  // namespace
@@ -175,6 +187,7 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         if (q.alternative) v.gold = {GoldResult::Status::proved};
         d.proved = !q.bounded && v.gold.status == GoldResult::Status::proved;
         if (q.bounded) d.detail = "size bound limits coverage";
+        if (q.spanBound && (!v.sizeBound || q.spanBound < v.sizeBound)) v.sizeBound = q.spanBound;
       }
     }
     pending = std::move(next);

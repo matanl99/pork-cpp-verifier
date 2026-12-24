@@ -48,7 +48,7 @@ the cap. A user PRE defines the allowed inputs.
 | Supported surface | Limits |
 | --- | --- |
 | Integer values | Matching canonical signatures |
-| Read-only buffer | One dynamic span in place of a const pointer and a size_t count, as below |
+| Read-only buffer | Matching array references or spans, or one dynamic span in place of a const pointer and a size_t count |
 | One lvalue reference or receiver | No other potentially aliasing place |
 | Method receivers | Also standard-layout, trivially copyable classes with flat integer fields, including private fields and user-defined constructors |
 | Trivial aggregates | Flat integer fields, no bases, unions or bit fields |
@@ -80,6 +80,37 @@ product inventory. A linked reference contributes its own level.
 Graph checks exclude delegation. Both functions can still share a faulty
 helper or implement the same mistaken requirement. Review the reference,
 shared helpers and allowed inputs independently. See spec/4_diamond.txt.
+
+## Matching read-only buffers
+
+Two free functions returning the same integer type can take one matching
+`const std::array<T, N>&`, `std::span<const T, N>` or `std::span<const T>`.
+The element type must be a non-volatile integer. Both functions see the
+same length and the same arbitrary elements. The comparison checks the
+return values. Writable buffers and multiple buffers are outside this form.
+
+For example, the following reference admits every span of at most four
+elements. With `--vector-bound=4` or higher, the comparison covers its
+whole domain.
+
+```cpp
+int first(std::span<const int> s) {
+  PORK_PRE(s.size() <= 4);
+  return s.empty() ? 0 : s[0];
+}
+
+PORK_EQUIVALENT(first)
+int head(std::span<const int> s) {
+  PORK_PRE(s.size() <= 4);
+  return s.empty() ? 0 : s.front();
+}
+```
+
+Without a recognized upper bound in the reference precondition, agreement
+on dynamic spans is limited to `--vector-bound` elements and cannot earn
+Diamond. A limit on the implementation alone does not extend coverage.
+Fixed extents use the exact element count. A fixed span must fit the
+comparison storage (`--vector-bound` plus `--vector-growth`).
 
 ## Replacing a pointer and count
 

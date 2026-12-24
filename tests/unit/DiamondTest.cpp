@@ -88,6 +88,36 @@ TEST(Diamond, BufferCoverageOnlyDischargesTheSpanInputBound) {
   }
 }
 
+TEST(Diamond, MatchingSpansKeepReferenceAndBodyBounds) {
+  for (int limit = 0; limit <= 4; ++limit) {
+    Fixture f;
+    auto& i = **f.facts["i"].c;
+    auto& r = **f.facts["r"].c;
+    i.comparison.buffer = r.comparison.buffer = Comparison::Buffer::span;
+    i.comparison.sharedInputs = r.comparison.sharedInputs = "input";
+    i.comparison.spanBound = 4;
+    if (limit == 1) r.comparison.spanBound = 4;
+    if (limit == 2) r.comparison.spanBound = 0;
+    if (limit == 3) i.bodyBounded = true;
+    if (limit == 4) r.harnessBounded = true;
+    auto& v = f.run();
+    EXPECT_EQ(v.diamond->proved, limit == 0) << limit;
+    if (limit == 1) EXPECT_EQ(v.sizeBound, 4u);
+  }
+}
+
+TEST(Diamond, InlinedArrayAccessCannotHideAProjectCall) {
+  Fixture f;
+  auto& i = (**f.facts["i"].c).comparison;
+  auto& r = (**f.facts["r"].c).comparison;
+  i.buffer = r.buffer = Comparison::Buffer::fixed;
+  i.sharedInputs = r.sharedInputs = "input";
+  i.arrayAccesses.insert("helper");
+  f.facts["i"].callees["helper"].inProject = true;
+  EXPECT_EQ(f.run().diamond->detail, "missing executable body for helper");
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+
 TEST(Diamond, BufferReferenceMustMatchItsDeclaration) {
   Fixture f;
   f.facts["i"].replacement->bufferReferenceSignature = "pointer";

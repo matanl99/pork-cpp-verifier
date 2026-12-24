@@ -238,7 +238,12 @@ struct Comparison {
   std::string predicate, inputs, arguments, result, signature, unsupported;
   std::string copies, copiedArguments, observations, model;
   bool alternative = false;
-  enum class Buffer { none, span, pointer };
+  // Equal read-only signatures share one input. Dynamic spans also
+  // retain the pointer/count setup in inputs for a change of signature.
+  std::string sharedInputs{};
+  std::optional<unsigned> spanBound{};  // reference domain may exceed the model
+  std::set<std::string> arrayAccesses{};  // system calls translated directly into array operations
+  enum class Buffer { none, span, pointer, fixed };
   Buffer buffer = Buffer::none;
   bool operator==(const Comparison&) const = default;
 };

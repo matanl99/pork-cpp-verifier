@@ -9,6 +9,11 @@ If Clang discards PORK_EQUIVALENT on a redeclaration after the
 definition, stop analysis before issuing any verdicts.
 Ordinary compilation preserves the runtime behavior of I.
 
+For matching signatures, allow two free functions with an integer result
+and one read-only parameter of type const std::array<T, N>&,
+std::span<const T, N> or std::span<const T>. T shall be a non-volatile
+integer. Require the same canonical parameter and result types.
+
 For free functions, also allow I(std::span<const T>) against
 R(const T*, std::size_t) with exactly those parameters and identical
 integer return types. T must be the same non-volatile integer type.
@@ -32,6 +37,13 @@ For every such x, prove PRE_I is defined and true. Prove I safe and its
 other contracts valid on all of PRE_I, including inputs outside PRE_R.
 R has no obligation outside PRE_R except well-defined domain evaluation.
 A failed or undefined check cannot be discarded by an assumption.
+
+For matching read-only buffers supply both calls with the same arbitrary
+elements at the same length. Check fixed extents at their exact length.
+For dynamic spans cover lengths from zero through --vector-bound. Report
+the bound and withhold Diamond unless R's precondition limits all inputs
+to the comparison storage (SLV-189). Keep any further restrictions from
+the bodies, dependencies and independent proofs.
 
 For the span replacement, start from R's pointer and count, before
 imposing any span size limit. Prove that every allowed count fits the

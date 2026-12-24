@@ -1092,7 +1092,8 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
   // Diamond proves that the input span fits before running either body.
   // Limit this path to a traversal of that parameter, so the model cap
   // on the executable loop cannot shorten the traversal.
-  if (!rootOnly && !was && out_.comparison.buffer == Comparison::Buffer::span) {
+  if (!rootOnly && !was && (out_.comparison.buffer == Comparison::Buffer::span ||
+                            out_.comparison.buffer == Comparison::Buffer::fixed)) {
     const auto* span = fd_.getParamDecl(0);
     bool direct = false;
     if (const auto* range = dyn_cast<CXXForRangeStmt>(&loop))

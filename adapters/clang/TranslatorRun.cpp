@@ -204,6 +204,8 @@ std::expected<CFunction, std::string> Translator::run() {
   std::set<unsigned> traced;
   auto& pair = out_.comparison;
   const bool buffer = !diamondBufferElement(fd_).isNull();
+  const bool singleInput = !isa<CXXMethodDecl>(fd_) && fd_.getNumParams() == 1 &&
+                           !fd_.isVariadic() && fd_.getReturnType()->isIntegerType();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md)) {
     TRY(t, cType(selfTypeOf(*md)));  // SLV-164: the D of a CRTP base
     self_ = !md->isConst() ? Self::pointer : constSelfPointer(*md) ? Self::constPointer : Self::value;
@@ -357,6 +359,27 @@ std::expected<CFunction, std::string> Translator::run() {
       if (!inner.empty())
         harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
       std::optional<uint64_t> extent = spanSpec != nullptr ? spanExtent(*spanSpec) : std::nullopt;
+      // Equal signatures use a common read-only input. Do not copy the
+      // Silver harness here: size-only spans and model B can exceed its array.
+      if (spanSpec && singleInput && !p->getType()->isReferenceType() && !t.isVolatileQualified() &&
+          !writableSpan(*spanSpec) && et->isIntegerType() &&
+          !spanSpec->getTemplateArgs()[0].getAsType().isVolatileQualified()) {
+        pair.buffer = extent ? Comparison::Buffer::fixed : Comparison::Buffer::span;
+        if (extent && *extent > capacity()) {
+          pair.unsupported = "fixed span exceeds comparison storage";
+        } else {
+          pair.sharedInputs = "  " + wrap + " pork_data = " + nondet(wrap) + ";\n"
+                              "  " + ct + " pork_a0;\n"
+                              "  pork_a0.size = " + (extent ? std::to_string(*extent) + "ul" : nondet("unsigned long")) + ";\n";
+          if (!extent) {
+            pair.sharedInputs += "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n";
+            auto most = preSizeBound(fd_, *p, ctx_);
+            if (!most || *most > options_.vectorBound) pair.spanBound = options_.vectorBound;
+          }
+          pair.sharedInputs += "  pork_a0.data = pork_a0.size || " + nondet("_Bool") + " ? &pork_data.v[0] : 0;\n"
+                               "  __CPROVER_input(\"input size\", pork_a0.size);\n";
+        }
+      }
       bool preBounded = false;
       if (buffer) {
         // DIA-1: the reference can observe only the pointee (STN-112).
@@ -420,6 +443,14 @@ std::expected<CFunction, std::string> Translator::run() {
       continue;
     }
     harness += input(t, ct, h) + assumeValid(t, h);
+    if (singleInput && p->getType()->isLValueReferenceType() && t.isConstQualified() &&
+        !t.isVolatileQualified() && stdArraySpec(t)) {
+      const auto* array = ownedArray(t);
+      if (array && array->getElementType()->isIntegerType() && !array->getElementType().isVolatileQualified()) {
+        pair.buffer = Comparison::Buffer::fixed;
+        pair.sharedInputs = harness;
+      }
+    }
     // STN-170: a char array the body reads as a C string has a '\0' in it,
     // as Stone requires of the caller.
     if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(t); at != nullptr && cStringParameter(*p)) {
@@ -1037,6 +1068,11 @@ std::expected<CFunction, std::string> Translator::run() {
   if (executable.contains("__CPROVER_assume(") || executable.contains("PORK_ASSUMED(") ||
       (out_.unrolled && pair.executable.empty()) || out_.searchLoops)
     pair.unsupported = "normal return requires an assumption-free body";
+  if (pair.buffer == Comparison::Buffer::none && singleInput) {
+    QualType t = fd_.getParamDecl(0)->getType();
+    if (silverSpanSpec(t) || stdArraySpec(t))
+      pair.unsupported = "expected one read-only integer buffer: const std::array<T, N>& or std::span<const T, N> by value";
+  }
   if (pair.unsupported.empty()) {
     pair.alternative = !fd_.getReturnType()->isVoidType();
     pair.predicate = "_Bool " + out_.name + "__domain(" + params + ") {\n";
@@ -1449,6 +1485,10 @@ Text Translator::arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   if (objectType->isPointerType()) objectType = objectType->getPointeeType();  // a->size()
   const ConstantArrayType* at = ownedArray(objectType);
   if (at == nullptr) return fail("std::array::" + member + " on an empty array");
+  if (out_.comparison.buffer == Comparison::Buffer::fixed && sm_.isInSystemHeader(md.getLocation()) &&
+      (member == "operator[]" || member == "at" || member == "front" || member == "back" ||
+       member == "size" || member == "max_size" || member == "empty"))
+    out_.comparison.arrayAccesses.insert(usrOf(md));
   std::string n = llvm::toString(at->getSize(), 10, false);
   unsigned nargs = c.getNumArgs() - first;
   TRY(o, objectExpr(object));

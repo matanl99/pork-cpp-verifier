@@ -121,6 +121,20 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "assumption-free body" in rows["blocked_loop"]["diamond"]["detail"], text
     assert "Diamond buffer exceeds model capacity" in rows["scan_large"]["diamond"]["detail"], text
 
+    readonly = root / "tests/data/diamond/readonly.cpp"
+    rows, text = check(folder, {"readonly.cpp": readonly.read_text()}, "--vector-bound=4")
+    for name in ("array_loop", "fixed_loop", "ranged"):
+        assert rows[name]["level"] == "diamond" and rows[name]["size_bound"] == 0, text
+    for name in ("array_wrong", "fixed_wrong", "last"):
+        assert rows[name]["diamond"]["status"] == "different", text
+    for name in ("head", "limited_only_here"):
+        assert rows[name]["level"] == "gold" and rows[name]["size_bound"] == 4, text
+        assert rows[name]["diamond"]["status"] == "equal" and not rows[name]["diamond"]["proved"], text
+    assert rows["nonempty"]["diamond"]["domain"] == "uncovered", text
+    assert "reference signature mismatch" in rows["wrong_extent"]["diamond"]["detail"], text
+    for name in ("mutable_impl", "writable_impl"):
+        assert "read-only integer buffer" in rows[name]["diamond"]["detail"], text
+
     fp = root / "tests/data/diamond/float.cpp"
     rows, text = check(folder, {"float.cpp": fp.read_text()})
     assert rows["copy"]["level"] == "diamond", text
