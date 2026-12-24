@@ -146,6 +146,23 @@ A read of the iterator reads its position (what its initializer read) and
 the container as it is then. An iterator that is stepped (`++it`),
 assigned, or points into a view such as `std::span` is not followed.
 
+### Tasks
+
+The task of `std::async` and of a `std::jthread` (BRZ-15) is a call of
+the function it runs, where it starts, with copies of the arguments;
+`std::ref(x)` passes x itself:
+
+```cpp
+int out = 0;
+{
+  std::jthread t(put_if, std::ref(out), x, on);
+}
+return out;   // depends on x and on
+```
+
+A `std::async` task may be deferred and never run, so what it writes
+through `std::ref` is only maybe written: the old value still counts.
+
 ### Throws
 
 A path that ends in `throw` (STN-83) does not lead to the normal exit. The

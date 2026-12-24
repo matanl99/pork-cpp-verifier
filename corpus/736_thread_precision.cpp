@@ -144,7 +144,9 @@ int take_counted(Counted c) {
 // rules: STN-206
 // expect: stone: assuming type std::jthread
 int thread_copies() {
+  // expect-warning: the initialisation of 'c' has no effect
   Counted c;
+  // expect-warning: the task of 'std::jthread' has no effect
   std::jthread t(take_counted, c);
   return 0;
 }

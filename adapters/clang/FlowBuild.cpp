@@ -1449,6 +1449,12 @@ class Builder {
              "owners change");
         return {};
       }
+      if (const CXXRecordDecl* rd = c->getConstructor()->getParent();
+          rd->getQualifiedNameAsString() == "std::jthread" && c->getNumArgs() > 0 &&
+          !c->getConstructor()->isCopyOrMoveConstructor())
+        if (std::optional<FlowValues> r =
+                taskCall(*c, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()), false, "std::jthread"))
+          return *r;
       FlowValues v;
       std::vector<FlowValues> each;
       for (unsigned i = 0; i < c->getNumArgs(); ++i) {
@@ -1605,6 +1611,125 @@ class Builder {
       append(reads, copies);
     }
     return c;
+  }
+
+  // BRZ-15: a std::jthread construction or a std::async call that
+  // initialises a declared local.
+  bool taskInDeclaration(const Expr* ex) const {
+    bool task = false;
+    if (const auto* c = dyn_cast<CXXConstructExpr>(ex))
+      task = c->getConstructor()->getParent()->getQualifiedNameAsString() == "std::jthread";
+    else if (const auto* c = dyn_cast<CallExpr>(ex))
+      if (const FunctionDecl* f = c->getDirectCallee())
+        task = f->isInStdNamespace() && f->getIdentifier() != nullptr && f->getName() == "async";
+    if (!task) return false;
+    const Stmt* up = pm_->getParent(ex);
+    while (up != nullptr && isa<FullExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr>(up))
+      up = pm_->getParent(up);
+    return isa_and_nonnull<DeclStmt>(up);
+  }
+
+  // BRZ-15: the expression under the wrappers a call argument gets
+  // (temporaries, copies of a std::reference_wrapper).
+  static const Expr* unwrapped(const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens()->IgnoreImplicit();
+      if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+      else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+      else if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1 &&
+                                                              c->getConstructor()->isCopyOrMoveConstructor())
+        e = c->getArg(0);
+      else break;
+    }
+    return e;
+  }
+
+  // BRZ-15: `std::ref(x)` or `std::cref(x)`: x, and whether it is cref.
+  static const Expr* referenceWrapped(const Expr* e, bool& onlyRead) {
+    const auto* c = dyn_cast<CallExpr>(unwrapped(e));
+    const FunctionDecl* f = c != nullptr ? c->getDirectCallee() : nullptr;
+    if (f == nullptr || !f->isInStdNamespace() || f->getIdentifier() == nullptr || c->getNumArgs() != 1 ||
+        (f->getName() != "ref" && f->getName() != "cref"))
+      return nullptr;
+    onlyRead = f->getName() == "cref";
+    return c->getArg(0);
+  }
+
+  // BRZ-15: a function of the program named as a task (`half`, `&half`).
+  static const FunctionDecl* namedFunction(const Expr* e) {
+    e = unwrapped(e);
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf)
+      e = u->getSubExpr()->IgnoreParenImpCasts();
+    const auto* d = dyn_cast<DeclRefExpr>(e);
+    const auto* f = d != nullptr ? dyn_cast<FunctionDecl>(d->getDecl()) : nullptr;
+    if (f == nullptr || isa<CXXMethodDecl>(f) || f->isVariadic() || f->isInStdNamespace()) return nullptr;
+    return f;
+  }
+
+  // BRZ-15: std::async(f, a...), std::async(policy, f, a...) and a
+  // std::jthread constructed from (f, a...) run the task f with copies of
+  // a..., where std::ref(x) and std::cref(x) pass x itself. The flow takes
+  // the task as a call of f where it starts: Stone (STN-206) keeps the
+  // caller from x until the join or get. f is a function of the program,
+  // whose flow is used, or a lambda without parameters, whose captures are
+  // its inputs and outputs. A std::async task may be deferred and never run,
+  // so what it writes through std::ref is only maybe written there (unknown
+  // code with the same arguments). nullopt: not such a call, nothing done.
+  std::optional<FlowValues> taskCall(const Expr& whole, llvm::ArrayRef<const Expr*> args, bool async,
+                                     const std::string& name) {
+    std::size_t k = 0;
+    if (async && !args.empty())
+      if (const auto* et = args[0]->getType().getCanonicalType()->getAs<EnumType>();
+          et != nullptr && et->getDecl()->isInStdNamespace() && et->getDecl()->getName() == "launch")
+        k = 1;
+    if (k >= args.size()) return std::nullopt;
+    llvm::ArrayRef<const Expr*> rest = args.drop_front(k + 1);
+    FlowCall fc;
+    if (const LambdaExpr* le = lambdaArgument(args[k])) {
+      const CXXMethodDecl* op = le->getCallOperator();
+      if (!rest.empty() || op == nullptr || op->getNumParams() != 0) return std::nullopt;
+      fc.id = nextCall_++;
+      fc.name = name;
+      if (!lambda(*le, fc)) return FlowValues{};
+    } else {
+      const FunctionDecl* f = namedFunction(args[k]);
+      if (f == nullptr || f->getNumParams() != rest.size()) return std::nullopt;
+      fc.id = nextCall_++;
+      fc.usr = usrOf(*f);
+      fc.name = f->getQualifiedNameAsString();
+      bool written = false;
+      for (unsigned i = 0; i < rest.size(); ++i) {
+        QualType t = f->getParamDecl(i)->getType();
+        bool onlyRead = false;
+        if (const Expr* x = referenceWrapped(rest[i], onlyRead)) {
+          fc.args.push_back(eval(x));
+          if (onlyRead || !t->isLValueReferenceType() || t->getPointeeType().isConstQualified()) {
+            fc.refs.push_back("");
+            continue;
+          }
+          auto p = place(x);
+          if (!p) {
+            fail("task of '" + name + "' writes through std::ref of something that is not a known place");
+            return FlowValues{};
+          }
+          fc.refs.push_back(*p);
+          written = true;
+          continue;
+        }
+        if (t->isLValueReferenceType() && !t->getPointeeType().isConstQualified()) return std::nullopt;
+        fc.args.push_back(eval(rest[i]));  // a copy
+        fc.refs.push_back("");
+      }
+      if (async && written) fc.usr.clear();
+    }
+    if (!g_.unsupported.empty()) return FlowValues{};
+    unsigned id = fc.id;
+    FlowNote note = isExpressionStatement(&whole) ? noteAt("the call of '" + name + "'", &whole)
+                    : async                       ? FlowNote{}
+                                                  : noteAt("the task of '" + name + "'", &whole);
+    block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
+    if (async) return FlowValues{FlowValue::result(id)};
+    return FlowValues{};
   }
 
   // Anropet blir okänd kod med lambdans fångster som in- och utdata.
@@ -2127,6 +2252,9 @@ class Builder {
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
+    if (callee->isInStdNamespace() && callee->getIdentifier() != nullptr && callee->getName() == "async")
+      if (std::optional<FlowValues> r = taskCall(*c, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()), true, "std::async"))
+        return *r;
     FlowCall fc;
     fc.id = nextCall_++;
     fc.usr = usrOf(*callee);
@@ -2900,6 +3028,9 @@ class Builder {
     // The declaration handles the transfer once, including the source write.
     if (const auto* c = dyn_cast<CXXConstructExpr>(ex); c && isa_and_nonnull<DeclStmt>(pm_->getParent(c)) &&
         scalarMoveConstructor(*c->getConstructor(), owners_)) return;
+    // BRZ-15: the task of a declared std::jthread or std::async result is
+    // the declaration's own element: declare() starts it once.
+    if (taskInDeclaration(ex)) return;
     // A standalone guarded assignment replaces the whole scalar resource.
     if (const auto* op = dyn_cast<CXXOperatorCallExpr>(ex);
         op && op->getOperator() == OO_Equal && op->getNumArgs() == 2) {
@@ -3167,6 +3298,9 @@ class Builder {
   // En loopvariabel i range-for behöver inte användas (`for (auto x : v) ++n;`).
   FlowNote initNote(const VarDecl& vd) const {
     if (vd.isCXXForRangeDecl() || vd.isImplicit() || isa<DecompositionDecl>(vd)) return {};
+    // BRZ-15: a std::jthread's initialisation starts its task, whose own
+    // statement carries the note; its destruction joins (STN-210).
+    if (joinsThreads(vd.getType())) return {};
     return noteAt("the initialisation of '" + vd.getNameAsString() + "'", vd.getInit());
   }
 

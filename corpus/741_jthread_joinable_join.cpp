@@ -16,6 +16,7 @@ void transmit(int& out) {
 // rules: STN-206
 // expect: stone: assuming std::jthread::join, std::jthread::joinable, throws std::system_error
 int guarded() {
+  // expect-warning: the initialisation of 'out' has no effect
   int out = 0;
   std::jthread t(transmit, std::ref(out));
   if (t.joinable()) t.join();
@@ -25,6 +26,7 @@ int guarded() {
 // rules: STN-206
 // expect: stone: assuming std::jthread::join, std::jthread::joinable, std::jthread::request_stop, throws std::system_error
 int stop_then_guarded() {
+  // expect-warning: the initialisation of 'out' has no effect
   int out = 0;
   std::jthread t(transmit, std::ref(out));
   t.request_stop();
@@ -35,6 +37,7 @@ int stop_then_guarded() {
 // rules: STN-206
 // expect: stone: assuming std::jthread::join, std::jthread::joinable, throws std::system_error
 int join_while_joinable() {
+  // expect-warning: the initialisation of 'out' has no effect
   int out = 0;
   std::jthread t(transmit, std::ref(out));
   while (t.joinable()) t.join();

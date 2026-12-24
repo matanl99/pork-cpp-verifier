@@ -354,3 +354,23 @@ last of it are parts of the same container. `int d[]{x, 0};
 std::span<const int> v(d); d[0] = y; return v[0];` depends on x and y.
 Otherwise a local span stays a local view (BRZ-3: `read of a local view
 or iterator, whose target is not a known place`).
+
+BRZ-15  Tasks of std::async and std::jthread  [allows]
+std::async(f, a...), std::async(policy, f, a...) and a std::jthread
+constructed from (f, a...) run the task f with copies of a..., where
+std::ref(x) and std::cref(x) pass x itself ([futures.async],
+[thread.jthread.cons]). The flow shall take the task as a call of f where
+it starts, with the copies as arguments: f a function of the program, whose
+flow is used, with as many parameters as arguments, or a lambda without
+parameters, whose captures are its inputs and outputs (as a lambda
+argument). Stone keeps the caller from what the task may write until the
+join or get (STN-206, STN-208), so the moment does not matter. The
+future's value is f's result: `auto r = std::async(half, x); return
+r.get();` depends on x. A std::async task may be deferred and never run,
+so what it writes through std::ref is only maybe written: `int out = old;
+{ auto r = std::async(std::launch::deferred, put, std::ref(out), x); }
+return out;` depends on old and x. A std::jthread's task runs before its
+destructor's join, so f's flow is used as is, and the note of BRZ-7 is on
+the task, not on the initialisation of the std::jthread. Other forms (a
+member function, a function object, a std::jthread's task that takes a
+std::stop_token) keep BRZ-3's reason.

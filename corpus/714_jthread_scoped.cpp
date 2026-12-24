@@ -43,6 +43,7 @@ void idle(int k) {
 // rules: STN-206
 // expect: stone: assuming type std::jthread
 void values_only() {
+  // expect-warning: the task of 'std::jthread' has no effect
   std::jthread t(idle, 3);
 }
 
