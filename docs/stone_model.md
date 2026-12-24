@@ -19,6 +19,74 @@ When such cases are coded one by one, a combination can be missing without
 anyone noticing. With a model, a new idiom needs a **summary** (data), not a
 new rule (code), and soundness can be argued from a few guarantees.
 
+## Owning fields and method proofs
+
+An owning pointer field is private. At a method boundary it is either
+null or the sole owner of one live allocation. The object behind the
+pointer must itself be a value that carries no loans. For example, a
+record containing an integer can qualify. A record containing a
+`std::string_view` into the caller's string cannot. Allocating that record
+does nothing to keep the string alive. The same restriction applies to
+nested views, references and observing pointers.
+
+The experimental scalar analysis checks the method body against this
+invariant. The default analysis still checks the forms in
+[STN-106](../spec/1_stone.txt). For development, set
+`PORK_TEST_OWNER_FLOW=primary` to require the method proof. Setting it to
+`1` tries the proof only after the usual scalar check fails.
+`PORK_COMPARE_OWNERS=1` prints the field comparisons and whether a caller
+summary can be built. These settings are read at process startup.
+
+### Replacing a value
+
+Suppose `p` is an owning `int*` field. The following method allocates
+before it releases the old value.
+
+```cpp
+void reset(int v) {
+    int* next = new int(v);
+    delete p;
+    p = next;
+}
+```
+
+If allocation throws, the field still has its entry state. On success
+the temporary owns the new integer until the final assignment. Between
+deletion and assignment the field is released. Reading it or deleting it
+again is invalid.
+
+With `delete p; p = new int(v);` a throw can leave the destructor with a
+dangling pointer. Clearing the field before allocating prevents that
+double deletion, but a handler may then observe an empty field where the
+caller had a value. The experimental method proof requires unchanged
+occupancy on every exceptional exit of an ordinary owner method. A failed
+constructor has no surviving receiver. Any source object still matters.
+Stone makes no promise of leak freedom on those paths.
+
+### Transfers and callers
+
+A null check narrows the possible states. At a join the analysis keeps
+both alternatives when either can occur. It checks a transfer between
+objects again with the two objects aliased. The source of a move becomes
+empty. A swap gives each object the other's old state. A wrapper that
+empties a field before a later call throws can expose that intermediate
+state to a handler, even if a normal return would restore the value.
+
+A method such as `int* take() { return std::exchange(p, nullptr); }`
+transfers ownership. The caller can write `std::unique_ptr<int> b{a.take()};`
+or `b.reset(a.take());`. The destination inherits the old state of
+`a.p`. A possibly empty source gives no permission to dereference `b`.
+The scalar element type and default deleter must match. A caller may
+also use `delete a.take();` or initialize a local pointer and delete it in
+the very next statement without any other use.
+
+The interpreter handles simple conditionals, early returns, one temporary
+owner at a time and independent field transfers in move assignment.
+Loops, out-of-class method definitions and arbitrary calls in a transfer
+are outside this subset. A method accepted only by the experimental proof
+can still receive `not silver` because its translation is unavailable.
+See [the owner tests](../tests/unique_owner/) for complete examples.
+
 ## The guarantee
 
 A Stone function meets:

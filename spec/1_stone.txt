@@ -508,6 +508,67 @@ o.f's state, and `*this` is assumed non-null at entry except in a
 constructor and the destructor. Any other field of pointer type is not a
 value type. Silver translates an owning field as SLV-75 says.
 
+Experimental scalar method proof under STN-106
+This subsection applies only in the owner analysis test modes. The default
+scalar rule above and the separate array and reset rules remain in force
+outside this experiment. In primary mode the proof replaces the scalar
+shape checks. Failure to establish the proof rejects the field as an owner.
+
+The restrictions on T, allocation, visibility and encapsulation still apply.
+C has no bases, virtual dispatch, copying or escaping address of f. Its
+methods are defined in the class. An explicitly defaulted default constructor
+may use a null member initializer. At an ordinary method boundary each field
+is empty (null) or exclusively owns one live allocation. Distinct fields and
+a temporary owner have separate states. A reference into the owned object
+remains subject to the loan rules. An untracked copy of the pointer is
+forbidden.
+
+  * A field begins uninitialized. Successful scalar new establishes owned.
+    Assigning nullptr establishes empty. Neither operation may overwrite an
+    owned allocation. A null test refines the possible states on each edge.
+    A dereference requires owned on all reaching paths, possibly through a
+    checked caller requirement (STN-89).
+  * Scalar delete requires empty or owned and leaves the slot released.
+    A released slot may be overwritten. It may not be tested, transferred,
+    dereferenced or deleted again. Transfer gives the destination the old
+    source state and empties the source. Swap exchanges two valid states.
+    At a join retain every possible state. Check each return and fallthrough.
+  * A successful constructor establishes the invariant. An ordinary method
+    restores it. A destructor finishing normally leaves empty or released.
+    A temporary may not still own an allocation on a normal exit.
+  * Check possible failure of new before storing its result. A surviving
+    object may never have a released field on a throw. To publish an
+    ordinary method transition, each exceptional exit must preserve the
+    empty or owned state of each input, including a peer. A constructor
+    that throws has no surviving receiver. Its source survives. Stone
+    does not establish leak freedom on exceptional paths.
+
+For a method with a same-class reference parameter, check distinct objects
+and one object used twice. In the latter case both names denote the same
+field. An identity guard can exclude an edge. A self-swap preserves the
+state. Deleting a slot and then taking from that same slot is invalid.
+At a call, combine all applicable normal outcomes for the possible inputs.
+Snapshot all input fields before applying any output. An unknown input
+cannot establish a non-empty result unless every possible input does.
+The alias restrictions on callers still apply (STN-108). A handler must
+also account for losses between calls inside a wrapper (STN-175).
+
+The interpreter handles blocks, null and identity guards, early returns,
+simple throws, scalar allocation and deletion, assignment, one temporary
+owner at a time, literal-null std::exchange and std::swap. It can compose
+independent same-field moves in a guarded move assignment. It does not
+infer transfers across different fields, loops or general helper calls.
+Ordinary uses without ownership changes remain subject to the loan checks.
+A summarized ownership change requires trivial destruction of T.
+
+A method returning ownership must transfer its entry pointer and leave
+the field empty. Consume the result once by scalar delete, by initializing
+a single-use automatic pointer deleted in the next statement, or directly
+by construction or reset of std::unique_ptr<T, std::default_delete<T>>.
+The element and deleter must match the scalar allocation. The destination
+inherits the source's previous occupancy. Discarding the result is invalid.
+Silver remains limited to the forms supported by SLV-75 and SLV-76.
+
 STN-70  Shallow const
 Where a const member function of a std type returns a non-const `T&` or
 `T*` (`std::unique_ptr::operator*`, `operator->`, `get`), const does not
