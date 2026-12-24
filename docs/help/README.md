@@ -19,6 +19,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-ALIAS-1](HLP-ALIAS-1.md) | two operands of a call may be the same object | a local copy, or two separate objects |
 | [HLP-CRTP-1](HLP-CRTP-1.md) | `static_cast<const D&>(*this)` in a base class where the CRTP closed world does not hold | remove what breaks it, or an explicit object parameter, `this const auto& self` |
 | [HLP-REFFIELD-1](HLP-REFFIELD-1.md) | a reference to a port or stream as a field | the port as a parameter of each call |
+| [HLP-CTOR-1](HLP-CTOR-1.md) | the object under construction or destruction handed to a dispatching call | a `start()` member called after construction |
 | [HLP-OWN-1](HLP-OWN-1.md) | `new` outside an owning field | `std::make_unique`, a container |
 | [HLP-DEPENDS-1](HLP-DEPENDS-1.md) | an output depends on more than `PORK_DEPENDS` allows | remove the dependence, or widen the declaration on purpose |
 | [HLP-RELIES-1](HLP-RELIES-1.md) | relies on an unproven postcondition | fix the called function first |

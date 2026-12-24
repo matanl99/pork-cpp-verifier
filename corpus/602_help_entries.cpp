@@ -346,3 +346,48 @@ struct Dog : Animal {
 // rules: STN-7
 // expect: not-stone: unsupported cast: BaseToDerived of *this (a derived class through its base, as in CRTP)
 int Animal::legs() const { return static_cast<const Dog&>(*this).count; }
+
+class ICtorMachine;
+class ICtorState {
+ public:
+  virtual ~ICtorState() = default;
+  virtual void enter(ICtorMachine&) = 0;
+};
+class ICtorMachine {
+ public:
+  // rules: STN-51
+  // expect: stone
+  virtual ~ICtorMachine() = default;
+  virtual void stop() = 0;
+};
+class EagerMachine : public ICtorMachine {
+ public:
+  // help: HLP-CTOR-1
+  // rules: STN-115
+  // expect: not-stone: passes the object under construction or destruction to the dispatching call 'ICtorState::enter' [HLP-CTOR-1]
+  explicit EagerMachine(ICtorState& s) : s_(s) { s_.enter(*this); }
+  // rules: STN-51
+  // expect: stone
+  void stop() override { running_ = false; }
+
+ private:
+  ICtorState& s_;
+  bool running_{true};
+};
+// The form the entry suggests.
+class StartedMachine : public ICtorMachine {
+ public:
+  // rules: STN-51
+  // expect: stone
+  explicit StartedMachine(ICtorState& s) : s_(s) {}
+  // rules: STN-51, STN-52
+  // expect: stone: assuming dispatch ICtorState::enter
+  void start() { s_.enter(*this); }
+  // rules: STN-51
+  // expect: stone
+  void stop() override { running_ = false; }
+
+ private:
+  ICtorState& s_;
+  bool running_{true};
+};
