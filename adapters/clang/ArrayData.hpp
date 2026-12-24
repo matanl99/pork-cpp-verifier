@@ -58,6 +58,21 @@ inline bool arrayData(const clang::FunctionDecl& f) {
   return d == DataForm::freeOnArray || d == DataForm::freeOnStdArray;
 }
 
+// std::begin(a) and std::end(a) on a built-in array `T (&)[N]`
+// ([iterator.range]): the address of its first element and one past its
+// last. Like std::data(a) they change nothing in a; what is written through
+// the result is the enclosing expression's. Only the array overload: on a
+// container std::begin(c) runs c.begin(), which the program may define.
+inline bool arrayBound(const clang::FunctionDecl& f) {
+  using namespace clang;
+  if (!f.getIdentifier() || (f.getName() != "begin" && f.getName() != "end") || isa<CXXMethodDecl>(&f) ||
+      !systemDeclaration(f) || !inStdNamespace(f) || !f.getReturnType()->isPointerType() ||
+      f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
+      !f.getParamDecl(0)->getType()->isLValueReferenceType())
+    return false;
+  return f.getASTContext().getAsConstantArrayType(f.getParamDecl(0)->getType().getNonReferenceType()) != nullptr;
+}
+
 // The key std.trust names the free form by (its template is std::data for
 // every container; only these two are trusted). Empty: the call's own name.
 inline std::string dataTrustKey(const clang::FunctionDecl& f) {
