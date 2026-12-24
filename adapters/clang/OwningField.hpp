@@ -384,9 +384,8 @@ class UseScan {
 
 }  // namespace owning_detail
 
-// Varför f inte är ett ägande fält (STN-106 a-f utom T:s värdetyp), eller nullopt.
-// `uses` får de godtagna new/delete-uttrycken.
-inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, OwningUses& uses) {
+// Shared structural requirements before checking the method bodies.
+inline std::optional<std::string> ownerStructureProblem(const clang::FieldDecl& f) {
   using namespace clang;
   using namespace owning_detail;
   ASTContext& ctx = f.getASTContext();
@@ -431,6 +430,20 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
   const CXXDestructorDecl* dtor = rd->getDestructor();
   if (dtor == nullptr || !dtor->isUserProvided()) return "no user-provided destructor deletes " + n;
 
+  return std::nullopt;
+}
+
+// Varför f inte är ett ägande fält (STN-106 a-f utom T:s värdetyp), eller nullopt.
+// `uses` får de godtagna new/delete-uttrycken.
+inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, OwningUses& uses) {
+  using namespace clang;
+  using namespace owning_detail;
+  if (auto problem = ownerStructureProblem(f)) return problem;
+  ASTContext& ctx = f.getASTContext();
+  QualType pointee = f.getType().getCanonicalType()->getPointeeType();
+  const auto* rd = cast<CXXRecordDecl>(f.getParent())->getDefinition();
+  const auto* dtor = rd->getDestructor();
+  std::string n = "'" + f.getNameAsString() + "'";
   OwningUses local;
   const ParmVarDecl* moveSelf = nullptr;
   for (const CXXMethodDecl* m : rd->methods()) {
