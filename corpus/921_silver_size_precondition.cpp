@@ -37,6 +37,17 @@ int sum_below_20(std::span<const int> r) {
   return s;
 }
 
+// Above the model's size a precondition is no bound; a loop that writes
+// its elements is unrolled, so the model's bound stays.
+// rules: SLV-189
+// expect: silver: assuming std::span size <= 16
+int clamp_below_20(std::span<int> r) {
+  PORK_PRE(r.size() < 20);
+  int s = 0;
+  for (int& x : r) { x = x % 1000; s = (s + x) % 1000; }
+  return s;
+}
+
 // Under || the size is not bounded.
 // rules: SLV-189
 // expect: silver: assuming std::span size <= 16
