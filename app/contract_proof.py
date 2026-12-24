@@ -96,7 +96,9 @@ def prove(work, proof, source, name, mutants, timeout=600):
     work is a scratch directory; the proof runs in work/name, each mutant in
     work/name.mutant<k>, with copies of the two files side by side.
     """
-    proof, source = Path(proof), Path(source)
+    # chain runs in the attempt's directory: every path absolute, so a
+    # caller may pass them relative to its own directory.
+    proof, source, work = Path(proof).resolve(), Path(source).resolve(), Path(work).resolve()
     text = source.read_text()
     for path, content in ((proof, proof.read_text()), (source, text)):
         for q in QUANTIFIERS:
@@ -112,7 +114,6 @@ def prove(work, proof, source, name, mutants, timeout=600):
         (directory / source.name).write_text(source_text)
         return chain(directory, directory / proof.name, name, timeout)
 
-    work = Path(work)
     out, ok = attempt(work / name, text)
     require(ok, f"proof of {name} failed: {out[-2000:]}")
     for k, mutant in enumerate(mutants):

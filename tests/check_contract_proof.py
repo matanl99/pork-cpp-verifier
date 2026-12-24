@@ -1,5 +1,6 @@
 """app/contract_proof.py: an unbounded proof holds, its mutants fail, and an empty proof is refused."""
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 
@@ -46,11 +47,14 @@ int main(void) {
 MUTANTS = [{"from": "d[k] = 7;", "to": "d[k] = 6;"}, {"from": "k < n; ++k", "to": "k + 1 < n; ++k"}]
 
 
-def attempt(tmp, case, source=SOURCE, proof=PROOF, call="fill(d, n);", mutants=MUTANTS):
+def attempt(tmp, case, source=SOURCE, proof=PROOF, call="fill(d, n);", mutants=MUTANTS, relative=False):
     directory = Path(tmp) / case
     directory.mkdir()
     (directory / "fill.c").write_text(source)
     (directory / "proof.c").write_text(proof.replace("HARNESS_CALL", call))
+    if relative:  # every path relative to the caller's directory
+        os.chdir(tmp)
+        directory = Path(case)
     try:
         contract_proof.prove(directory / "work", directory / "proof.c", directory / "fill.c", "fill", mutants,
                              timeout=120)
@@ -66,6 +70,12 @@ def refused(tmp, case, words, **kw):
 
 with tempfile.TemporaryDirectory() as tmp:
     assert attempt(tmp, "holds") is None
+    # Paths relative to the caller: the chain runs in another directory.
+    here = os.getcwd()
+    try:
+        assert attempt(tmp, "relative", relative=True) is None
+    finally:
+        os.chdir(here)
     # A harness that does not call the function proves nothing.
     refused(tmp, "empty", "does not call fill", call="(void)d; (void)n;")
     # No main calling the harness.
