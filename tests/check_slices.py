@@ -144,3 +144,18 @@ assert ': walk: stone: not silver (error)' in text and 'index' in text
 text, _, _ = run('second state carries error', nested.replace(
     'b.pos = a.pos;', 'if (b.pos == 1) data[data.size()] = 0; b.pos = 1;'))
 assert ': walk: stone: not silver (error)' in text and 'index' in text
+
+# A symbolic size still covers the last live element. The limit must follow
+# the model when a push grows the input beyond its initial size bound.
+elements = """
+#include <vector>
+#include <pork/annotations.hpp>
+struct Item { int x; PORK_INVARIANT(x >= 0); };
+void append(std::vector<Item>& v) {
+  if (v.size() == 6) v.push_back(Item{1});
+}
+"""
+text, _, _ = run('element growth', elements, False)
+assert ': append: silver (up to 6 elements)' in text
+text, _, _ = run('invalid last element', elements.replace('Item{1}', 'Item{-1}'), False)
+assert ': append: stone: not silver (error)' in text and 'invariant' in text

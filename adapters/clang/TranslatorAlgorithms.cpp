@@ -2675,12 +2675,17 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
     if (inner.empty()) return out;
     return out.empty() ? inner : out + " && " + inner;
   };
-  auto each = [&](QualType et, const std::string& data, const std::string& n) {
+  auto each = [&](QualType et, const std::string& data, const std::string& n, const std::string& limit = "") {
     std::string k = "pork_i" + std::to_string(++loops_);
     std::string inner = whole(et, data + "[" + k + "]");
     if (inner.empty()) return std::string();
-    return "({ _Bool pork_ok = 1; for (unsigned long " + k + " = 0; pork_ok && " + k + " < " + n + "; ++" + k +
-           ") pork_ok = " + inner + "; pork_ok; })";
+    // A symbolic size alone makes CBMC expand the invariant up to --unwind.
+    // Keep the model limit visible in the loop and reject oversized sequences
+    // so checking a prefix can never establish the whole invariant.
+    std::string cap = limit.empty() ? "" : k + " < " + limit + " && ";
+    std::string complete = limit.empty() ? "" : " && " + n + " <= " + limit;
+    return "({ _Bool pork_ok = 1; for (unsigned long " + k + " = 0; " + cap + "pork_ok && " + k + " < " + n +
+           "; ++" + k + ") pork_ok = " + inner + "; pork_ok" + complete + "; })";
   };
   if (const auto* at = ownedArray(t))
     return each(at->getElementType(), "(" + value + ").v", llvm::toString(at->getSize(), 10, false) + "ul");
@@ -2693,7 +2698,8 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
   if (const auto* spec = sequenceSpec(rd)) {
     auto et = cType(optionalValue(*spec));
     if (!et) return "";
-    return each(optionalValue(*spec), "((" + *et + " *)(" + value + ").data)", "(" + value + ").size");
+    return each(optionalValue(*spec), "((" + *et + " *)(" + value + ").data)", "(" + value + ").size",
+                seqLimit(*spec));
   }
   if (sm_.isInSystemHeader(rd->getLocation())) return "";
   std::string out;

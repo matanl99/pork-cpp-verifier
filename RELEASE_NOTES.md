@@ -262,6 +262,13 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **A vector of elements with an invariant no longer makes small proofs
+  slow.** The check of every element's invariant ran as a loop over a
+  size the prover does not know, which it expanded up to `--unwind`. The
+  loop now carries the bound of the container model, and a sequence
+  larger than the bound does not satisfy the check, so a checked prefix
+  never stands for the whole sequence. Every live element is still
+  checked, also after the container has grown.
 - **ESBMC proves a loop that writes a span of any size.** With
   `--silver-prover=esbmc`, a loop that writes the elements of a span was
   proved only up to `--vector-bound`, where CBMC proves it for any size:
