@@ -88,7 +88,15 @@ if(NOT PORK_RESOURCE_VERSION MATCHES "^${PORK_CLANG_MAJOR}(\\.|$)")
                       "not Clang ${PORK_CLANG_MAJOR}. Put Clang ${PORK_CLANG_MAJOR}'s clang first on PATH.")
 endif()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(throw_tables ${CMAKE_CURRENT_BINARY_DIR}/generated/StdThrowTables.inc)
+add_custom_command(OUTPUT ${throw_tables}
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/throw_tables.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std-throws.txt ${throw_tables}
+  DEPENDS tools/throw_tables.py summaries/std-throws.txt
+  VERBATIM)
 add_library(pork_clang STATIC
+  ${throw_tables}
   adapters/clang/LocalCheck.cpp
   adapters/clang/ContractFiles.cpp
   adapters/clang/LockRegions.cpp
@@ -291,8 +299,9 @@ gtest_discover_tests(pork_unit_tests)
 add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
 gtest_discover_tests(pork_clang_tests)
+add_test(NAME throw_tables COMMAND Python3::Interpreter -I
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_throw_tables.py)
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Korpusen i två delar: utan Silver (sekunder, parallellt) och Silver-fallen
 # (cbmc, ett i taget, nästan all tid). `ctest -LE silver` hoppar över allt som
 # kör en bevisare: räcker när varken Silver, översättningen till C, Bronzes

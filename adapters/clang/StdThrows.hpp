@@ -8,7 +8,7 @@
 // exceptions are data, from the standard, class by class:
 //   - kResourceOnlyClasses: classes whose members throw only for a lack of
 //     resources (std::bad_alloc, std::length_error from a size) or through
-//     an element operation, except the members kArgumentThrows names
+//     an element operation, except the members argumentThrowingMember names
 //     ([container.reqmts], [string.require], [optional], [variant], ...);
 //   - kResourceOnlyFunctions: free functions of the same kind (algorithms,
 //     <cmath>, <utility>, ...).
@@ -31,24 +31,7 @@
 
 namespace pork {
 
-// Classes of std whose members throw only for resources or element
-// operations, apart from the members below. A class that is not here may
-// throw for anything (the default).
-inline const std::set<std::string_view> kResourceOnlyClasses = {
-    "vector", "deque", "list", "forward_list", "array", "span", "basic_string", "basic_string_view",
-    "map", "multimap", "set", "multiset", "unordered_map", "unordered_multimap", "unordered_set",
-    "unordered_multiset", "flat_map", "flat_set", "flat_multimap", "flat_multiset", "stack", "queue",
-    "priority_queue", "optional", "variant", "expected", "unexpected", "pair", "tuple", "unique_ptr",
-    "shared_ptr", "weak_ptr", "reference_wrapper", "initializer_list", "bitset", "complex", "valarray",
-    "less", "greater", "less_equal", "greater_equal", "equal_to", "not_equal_to", "hash", "plus", "minus",
-    "multiplies", "divides", "modulus", "negate", "identity", "_Bit_reference", "_Bit_iterator",
-    "_Bit_const_iterator", "__normal_iterator", "reverse_iterator", "move_iterator", "back_insert_iterator",
-    "front_insert_iterator", "insert_iterator", "_Rb_tree_iterator", "_Rb_tree_const_iterator",
-    "_List_iterator", "_List_const_iterator", "_Fwd_list_iterator", "_Fwd_list_const_iterator",
-    "_Deque_iterator", "_Node_iterator", "_Node_const_iterator", "allocator", "char_traits",
-    "numeric_limits", "_Vector_base", "_Deque_base", "_List_base", "_Fwd_list_base", "_Rb_tree",
-    "_Hashtable", "_Optional_base", "_Variant_base",
-};
+#include "StdThrowTables.inc"
 
 // The members of the classes above that throw for their arguments or the
 // object's state ([sequence.reqmts] at, [optional.observe] value,
@@ -87,54 +70,6 @@ inline bool positionOverload(const clang::FunctionDecl& f, std::string_view name
     return f.getNumParams() > 0 && f.getParamDecl(0)->getType()->isIntegerType();
   return false;
 }
-
-// Free functions of std that throw only for resources or through element
-// operations and callables. Not here: std::get of a variant, std::visit,
-// std::any_cast, std::stoi and the like, std::format at run time.
-inline const std::set<std::string_view> kResourceOnlyFunctions = {
-    // <algorithm>, <numeric>, <ranges> algorithms (callables are checked)
-    "sort", "stable_sort", "partial_sort", "nth_element", "find", "find_if", "find_if_not", "count",
-    "count_if", "all_of", "any_of", "none_of", "for_each", "for_each_n", "transform", "copy", "copy_n",
-    "copy_if", "copy_backward", "move", "move_backward", "fill", "fill_n", "generate", "generate_n",
-    "remove", "remove_if", "remove_copy", "remove_copy_if", "replace", "replace_if", "replace_copy",
-    "replace_copy_if", "reverse", "reverse_copy", "rotate", "rotate_copy", "unique", "unique_copy",
-    "lower_bound", "upper_bound", "equal_range", "binary_search", "merge", "inplace_merge", "includes",
-    "set_union", "set_intersection", "set_difference", "set_symmetric_difference", "min", "max",
-    "minmax", "min_element", "max_element", "minmax_element", "clamp", "equal", "mismatch",
-    "lexicographical_compare", "lexicographical_compare_three_way", "search", "search_n", "find_end",
-    "find_first_of", "adjacent_find", "is_sorted", "is_sorted_until", "is_partitioned", "partition",
-    "stable_partition", "partition_copy", "partition_point", "is_permutation", "next_permutation",
-    "prev_permutation", "is_heap", "is_heap_until", "make_heap", "push_heap", "pop_heap", "sort_heap",
-    "accumulate", "reduce", "transform_reduce", "inner_product", "partial_sum", "inclusive_scan",
-    "exclusive_scan", "transform_inclusive_scan", "transform_exclusive_scan", "adjacent_difference",
-    "iota", "gcd", "lcm", "midpoint", "shuffle", "sample", "contains", "starts_with", "ends_with",
-    "fold_left", "fold_right", "swap", "swap_ranges", "iter_swap", "exchange",
-    // <iterator>, <utility>, <memory>
-    "begin", "end", "cbegin", "cend", "rbegin", "rend", "size", "ssize", "empty", "data", "distance",
-    "advance", "next", "prev", "back_inserter", "front_inserter", "inserter", "make_pair", "make_tuple",
-    "tie", "forward_as_tuple", "make_unique", "make_shared", "make_optional", "addressof", "as_const",
-    "to_underlying", "cmp_less", "cmp_equal", "cmp_greater", "in_range",
-    // <string>, <charconv> (std::to_string, from_chars and to_chars do not throw for arguments)
-    "to_string", "to_wstring", "from_chars", "to_chars", "getline",
-    // <cmath>, <cstdlib>, <bit>, <cctype>: no exceptions
-    "abs", "fabs", "sqrt", "cbrt", "pow", "exp", "exp2", "log", "log2", "log10", "sin", "cos", "tan",
-    "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "floor", "ceil", "round", "lround",
-    "llround", "trunc", "fmod", "remainder", "hypot", "fma", "fmin", "fmax", "fdim", "copysign",
-    "signbit", "isnan", "isinf", "isfinite", "isnormal", "nextafter", "ldexp", "frexp", "modf",
-    "lerp", "popcount", "countl_zero", "countr_zero", "countl_one", "countr_one", "bit_width",
-    "bit_ceil", "bit_floor", "has_single_bit", "rotl", "rotr", "byteswap", "bit_cast", "isdigit",
-    "isalpha", "isalnum", "isspace", "isupper", "islower", "isxdigit", "ispunct", "isprint", "toupper",
-    "tolower", "forward", "move_if_noexcept", "declval", "launder", "assume_aligned", "construct_at",
-    "destroy_at", "destroy", "uninitialized_copy", "uninitialized_fill", "uninitialized_move",
-    "uninitialized_value_construct", "uninitialized_default_construct", "hash_combine", "isless",
-    "isgreater", "unreachable", "is_constant_evaluated",
-};
-
-// Functions of <format> and <print> whose format string is checked at
-// compile time (std::format_string), and the classes they take.
-inline const std::set<std::string_view> kCheckedFormat = {"format", "format_to", "format_to_n", "formatted_size",
-                                                          "print", "println"};
-inline const std::set<std::string_view> kFormatClasses = {"basic_format_string", "_IO_FILE", "basic_ostream"};
 
 // A call of std::runtime_format in e: the format string is checked when it
 // runs and may throw std::format_error.
