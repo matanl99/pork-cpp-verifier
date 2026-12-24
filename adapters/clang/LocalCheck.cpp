@@ -247,6 +247,48 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
   return out;
 }
 
+const FieldDecl* portAccessor(const FunctionDecl& fd) {
+  const FunctionDecl* def = nullptr;
+  if (!fd.hasBody(def) || def == nullptr) return nullptr;
+  const auto* md = dyn_cast<CXXMethodDecl>(def);
+  if (md == nullptr || md->isStatic() || md->isVirtual() || md->getAccess() != AS_private ||
+      md->getParent()->isLambda() || isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(md) ||
+      md->isOverloadedOperator())
+    return nullptr;
+  const QualType ret = def->getReturnType();
+  if (!ret->isLValueReferenceType() || ret->getPointeeType().isVolatileQualified()) return nullptr;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(def->getBody());
+  if (body == nullptr || body->body_empty()) return nullptr;
+  const auto* r = dyn_cast<ReturnStmt>(body->body_back());
+  std::optional<PortElement> pe = r != nullptr ? portElement(r->getRetValue()) : std::nullopt;
+  if (!pe || pe->field->getParent() != md->getParent()) return nullptr;
+  const ASTContext& ctx = def->getASTContext();
+  const QualType target = portArrayTarget(pe->field->getType());
+  if (!ctx.hasSameUnqualifiedType(ret->getPointeeType(), target)) return nullptr;
+  for (const Stmt* s : body->body()) {
+    if (s == r) break;
+    const CallExpr* c = statementCall(s);
+    if ((c != nullptr && calls(*c, {Annotation::pre})) || assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
+        disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts()))
+      continue;
+    const auto* ds = dyn_cast<DeclStmt>(s);
+    const auto* vd = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (vd != nullptr && vd->isLocalVarDecl() && !vd->isStaticLocal() && vd->hasInit() &&
+        vd->getType()->isIntegralOrEnumerationType() && !vd->getType()->isReferenceType())
+      continue;
+    return nullptr;
+  }
+  return pe->field;
+}
+
+const CXXMethodDecl* portAccessorCall(const Expr* e) {
+  if (e == nullptr) return nullptr;
+  const auto* call = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+  if (call == nullptr || !isa<CXXThisExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts())) return nullptr;
+  const CXXMethodDecl* m = call->getMethodDecl();
+  return m != nullptr && portAccessor(*m) != nullptr ? m : nullptr;
+}
+
 namespace {
 class RequirementFinder : public DynamicRecursiveASTVisitor {
  public:
@@ -1910,7 +1952,30 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   bool refReturn = false, pointerReturn = false, thisReturn = false, memberRef = false, mutableReturn = false;
   const ParmVarDecl* streamReturn = nullptr;
   QualType pointee = ret->getPointeeType();  // referens eller pekare
-  if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
+  const CXXRecordDecl* port = ret->isLValueReferenceType() ? pointee->getAsCXXRecordDecl() : nullptr;
+  if (port != nullptr && (!port->hasDefinition() || !types.isInterface(*port->getDefinition()))) port = nullptr;
+  // Only where a port array of that interface is at hand: a member function
+  // of a class with one.
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); port != nullptr && md != nullptr) {
+    const ASTContext& ctx = fd.getASTContext();
+    bool has = false;
+    for (const FieldDecl* f : md->getParent()->fields())
+      if (QualType t = portArrayTarget(f->getType()); !t.isNull() && ctx.hasSameUnqualifiedType(t, pointee)) has = true;
+    if (!has) port = nullptr;
+  } else {
+    port = nullptr;
+  }
+  if (const FieldDecl* ports = port != nullptr ? portAccessor(fd) : nullptr;
+      ports != nullptr && types.isPortArray(ports->getType())) {
+    // STN-51: `return ports_[i];`, an element of a port array of *this.
+  } else if (port != nullptr) {
+    // STN-51: a port does not leave a function; name the forms that work.
+    if (stop("return type " + types.typeName(ret) +
+             " (a port may not leave a function (STN-51): write `ports_[i].get()` where it is used, or return "
+             "`ports_[i]` from a private, non-virtual member function whose other statements are PORK_PRE, "
+             "assert or a local index variable)"))
+      return first;
+  } else if (!pointee.isNull() && (ret->isLValueReferenceType() || ret->isPointerType()) && pointee.isConstQualified()) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md) && !md->isConst()) {
       if (stop("return type " + types.typeName(ret) + " needs a const method")) return first;
     } else if (ret->isPointerType() && TypeRules::opaqueClass(pointee) && !pointee.isVolatileQualified()) {

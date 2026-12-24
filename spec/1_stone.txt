@@ -2019,6 +2019,14 @@ The element refers to an object outside the class, as a port reference
 does; `std::array::operator[]` and `std::reference_wrapper::get` (or its
 conversion) are reported as assumptions. Anything else on the array is
 rejected, so its elements are not rebound after construction.
+A port accessor, a private, non-virtual member function returning `I&` or
+`const I&` whose body is `return ports_[i];` (or `.get()`) on a port array
+of *this of that I, after only PORK_PRE, assert and local variables of
+integer or enumeration type (an index), is Stone, and a call of it on *this
+is that element at the caller: two of them may be the same object. Any
+other member function of a class with a port array that returns a reference
+to its interface is rejected with these forms in the reason (`a port may
+not leave a function`), `ports_.at(i)` included.
 When a std template that is not trusted has a template argument that is not
 a value type, the reason shall name the argument, not suggest a trust line
 that would not help.

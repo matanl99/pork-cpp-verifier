@@ -109,6 +109,16 @@ std::vector<const clang::CallExpr*> leadingRequirements(const clang::FunctionDec
 // Ett defaultargument räknas inte: det står utanför kroppen (requirementsIn).
 std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& fd);
 
+// STN-51: a port accessor, a private, non-virtual member function that
+// returns `I&` or `const I&` and whose body is `return ports_[i];` (or
+// `.get()`) on a port array of *this with that I, after statements of the
+// contract prologue (PORK_PRE, assert) and local variables of integer or
+// enum type with an initializer (an index). The array field, or null. A
+// call of it on *this is an element of the array at the caller.
+const clang::FieldDecl* portAccessor(const clang::FunctionDecl& fd);
+// The accessor such a call on *this calls, or null.
+const clang::CXXMethodDecl* portAccessorCall(const clang::Expr* e);
+
 // Villkoret i en PORK_PRE-sats (anrop till pork::pre), annars nullptr.
 const clang::Expr* preCondition(const clang::Stmt* s);
 const clang::Expr* proofCondition(const clang::Stmt* s);

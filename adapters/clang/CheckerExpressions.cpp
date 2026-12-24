@@ -75,6 +75,16 @@ Reason Checker::expr(const Expr* e) {
       markRead(pe->index());
       return expr(pe->index());
     }
+  // STN-51: a port accessor on *this, an element of the port array as above:
+  // it reads its arguments (the index) and nothing else.
+  if (const CXXMethodDecl* acc = portAccessorCall(e); acc != nullptr && types_.isPortArray(portAccessor(*acc)->getType())) {
+    if (auto r = recordCallee(*acc)) return r;
+    for (const Expr* a : cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts())->arguments()) {
+      markRead(a);
+      if (auto r = expr(a)) return r;
+    }
+    return std::nullopt;
+  }
   CurrentExpr current(currentExpr_, e);
   // Får just den här noden vara ett anrop med sidoeffekt? Genomskinliga
   // omslag skickar rätten vidare (`pass`); alla andra deluttryck får den inte.

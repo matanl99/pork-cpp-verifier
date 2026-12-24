@@ -78,6 +78,8 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
   // STN-51: an element of a port array refers out of the object, like a
   // port reference field: the referent of the array field.
   if (auto pe = portElement(e)) return {{{rootOf(pe->field, Root::referent), {}}, true}};
+  // A port accessor on *this: the same element (its index is a value).
+  if (const CXXMethodDecl* acc = portAccessorCall(e)) return {{{rootOf(portAccessor(*acc), Root::referent), {}}, true}};
   e = strip(e);
   bool exclusive = !e->getType().isConstQualified();
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
