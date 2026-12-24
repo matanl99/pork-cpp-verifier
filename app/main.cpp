@@ -1519,14 +1519,20 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       std::set<std::string> names = pork::contractDefinitions(contracts[k], {contractsDir});
       // A file CBMC does not read is no file it proves with: stop when it
       // proves, say so otherwise (the check then has clang's reading).
-      if (auto cbmcNames = pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}); cbmcNames) {
+      // Read with plain char both ways (SLV-2): a unit's proof takes it as
+      // the unit does, and the units are not known here yet.
+      std::expected<std::set<std::string>, std::string> cbmcNames;
+      for (const bool unsignedChar : {false, true}) {
+        cbmcNames = pork::cbmcContractDefinitions("cbmc", contracts[k], {contractsDir}, unsignedChar);
+        if (!cbmcNames) break;
         names.merge(*cbmcNames);
-      } else if (silverProver == "cbmc") {
+      }
+      if (!cbmcNames && silverProver == "cbmc") {
         llvm::errs() << fatal << "--contracts: cbmc cannot read "
                      << (k < ownContracts ? contracts[k] : std::string("the contracts of a receipt")) << ": "
                      << cbmcNames.error() << "\n";
         return pork::analysisFailed;
-      } else {
+      } else if (!cbmcNames) {
         llvm::errs() << "pork: silver: cbmc cannot read "
                      << (k < ownContracts ? contracts[k] : std::string("the contracts of a receipt")) << " ("
                      << cbmcNames.error() << "); the check of one contract per function reads it with clang only\n";

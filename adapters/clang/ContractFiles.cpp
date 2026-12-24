@@ -16,7 +16,8 @@ std::set<std::string> contractDefinitions(const std::string& file, const std::ve
   std::set<std::string> names;
   auto text = llvm::MemoryBuffer::getFile(file);
   if (!text) return names;
-  for (const bool asProver : {false, true}) {
+  for (const bool asProver : {false, true})
+  for (const bool unsignedChar : {false, true}) {
     // The model's builtins (__CPROVER_assume) are not declared here, and
     // the errors about them do not stop the definitions from being seen.
     std::vector<std::string> args{"-xc", "-std=gnu17", "-w"};
@@ -24,6 +25,9 @@ std::set<std::string> contractDefinitions(const std::string& file, const std::ve
       args.push_back("-D__CPROVER__");
       args.push_back("-U__clang__");
     }
+    // SLV-2: a proof of a unit with plain char unsigned reads the file so
+    // (__CHAR_UNSIGNED__, CHAR_MIN).
+    if (unsignedChar) args.push_back("-funsigned-char");
     llvm::SmallString<256> dir(file);
     llvm::sys::path::remove_filename(dir);
     if (!dir.empty()) args.push_back(("-I" + dir).str());

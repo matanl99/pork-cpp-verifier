@@ -10,7 +10,8 @@ namespace pork {
 
 std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const std::string& cbmc,
                                                                           const std::string& file,
-                                                                          const std::vector<std::string>& includeDirs) {
+                                                                          const std::vector<std::string>& includeDirs,
+                                                                          bool unsignedChar) {
   std::set<std::string> names;
   auto program = llvm::sys::findProgramByName(cbmc);
   if (!program) return names;
@@ -23,6 +24,7 @@ std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const 
   }
   args.push_back("--show-symbol-table");
   args.push_back("--json-ui");
+  if (unsignedChar) args.push_back("--unsigned-char");  // SLV-2, as the proof of such a unit
   std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(output.path), std::nullopt};
   auto run = process::run("cbmc", *program, args, redirects, {60, 4096, ""});
   if (!run) return std::unexpected(run.error().message);

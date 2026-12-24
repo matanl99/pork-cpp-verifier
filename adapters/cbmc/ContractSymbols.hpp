@@ -11,9 +11,12 @@ namespace pork {
 // from CBMC's symbol table of the file alone, read with the include
 // directories of a proof. Empty when cbmc is not installed (no proof
 // reads the file with it); an error when cbmc runs but does not read the
-// file (its exit, its time limit, output it cannot parse).
+// file (its exit, its time limit, output it cannot parse). unsignedChar:
+// read with --unsigned-char, as the proof of a unit with plain char
+// unsigned (SLV-2).
 std::expected<std::set<std::string>, std::string> cbmcContractDefinitions(const std::string& cbmc,
                                                                           const std::string& file,
-                                                                          const std::vector<std::string>& includeDirs);
+                                                                          const std::vector<std::string>& includeDirs,
+                                                                          bool unsignedChar = false);
 
 }  // namespace pork

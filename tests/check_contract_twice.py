@@ -70,6 +70,9 @@ SPELLINGS = {
     "gnu_inline": "__attribute__((gnu_inline)) inline double std__round__double(double x) { return 5.0; }\n",
     "ifdef __CPROVER__": "#ifdef __CPROVER__\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
     "ifndef __clang__": "#ifndef __clang__\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
+    # A proof of a unit with plain char unsigned reads it so (SLV-2).
+    "ifdef __CHAR_UNSIGNED__": "#ifdef __CHAR_UNSIGNED__\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
+    "CHAR_MIN == 0": "#include <limits.h>\n#if CHAR_MIN == 0\ndouble std__round__double(double x) { return 5.0; }\n#endif\n",
     "asm label": 'double mine(double) __asm__("std__round__double");\ndouble mine(double x) { return 5.0; }\n',
 }
 
