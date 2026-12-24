@@ -700,6 +700,10 @@ struct Summary {
   // skrivning. Anroparen ändrar platsen på samma sätt (STN-91, STN-95).
   std::map<std::pair<unsigned, Path>, unsigned char, SrcLess> keeps;
   std::set<Place> absoluteWrites;
+  // As `keeps`, for the places in `absoluteWrites` (a lambda's write to a
+  // variable it captures by reference). Not exported: a summary with
+  // absolute writes stays in its unit.
+  std::map<Place, unsigned char> absoluteKeeps;
   // Skrivningar genom det plats `slot` håller (ett pekarfält i en parameter
   // eller *this): vägen börjar med [*], som Ret::held. Anroparen ändrar det
   // operanden håller, och aliasregeln (G3) ser skrivningen.

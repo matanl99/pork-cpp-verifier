@@ -49,3 +49,24 @@ int reference_kept(std::set<int>& v) {
   add_one_set(v);
   return r + *it;
 }
+
+// The same through a lambda that captures the set by reference.
+// rules: STN-95
+// expect: stone: assuming
+int reference_kept_lambda(std::set<int>& v) {
+  const int& r = *v.begin();
+  auto it = v.begin();
+  auto add = [&v] { v.insert(1); };
+  add();
+  return r + *it;
+}
+
+// A lambda that erases ends them.
+// rules: STN-95
+// expect: not-stone: loans: changes 'v' while 'r' borrows 'v[*]' and is used later
+int reference_lost_lambda(std::set<int>& v) {
+  const int& r = *v.begin();
+  auto drop = [&v] { v.insert(1); v.erase(2); };
+  drop();
+  return r;
+}

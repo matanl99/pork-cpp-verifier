@@ -223,7 +223,9 @@ std::optional<Summary> decode(std::string_view text, const std::map<std::string,
 // Every field of Summary is written and read above: a summary that lost one
 // in another unit would say less than the body does. A new field changes the
 // size; add it to encode and decode, then the size here.
-static_assert(sizeof(Summary) == 792, "a new field of Summary must be exported and imported here");
+// absoluteKeeps is not exported: it is empty without absoluteWrites, and a
+// summary with those is not encoded.
+static_assert(sizeof(Summary) == 840, "a new field of Summary must be exported and imported here");
 
 }  // namespace
 

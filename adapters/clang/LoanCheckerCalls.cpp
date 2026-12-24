@@ -1058,8 +1058,14 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         else
           change(ownChanges[k][i].place, call, s, (ownKeeps[k][i] & kKeepsPointees) != 0,
                  (ownKeeps[k][i] & kKeepsAddresses) != 0);
-    for (const Place& aw : own->absoluteWrites)
-      for (const Place& p : atCaller(aw, fd, ops, call, s)) change(p, call, s);
+    for (const Place& aw : own->absoluteWrites) {
+      auto kp = own->absoluteKeeps.find(aw);
+      const unsigned char bits = kp == own->absoluteKeeps.end() ? 0 : kp->second;
+      for (const Place& p : atCaller(aw, fd, ops, call, s)) {
+        if ((bits & kKeepsPositions) != 0) written(p, bits);
+        else change(p, call, s, (bits & kKeepsPointees) != 0, (bits & kKeepsAddresses) != 0);
+      }
+    }
     for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
     // STN-93: lånen den anropade lagrar i sina operander.
     for (const Summary::Store& st : own->stores) {
