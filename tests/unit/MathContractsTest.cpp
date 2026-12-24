@@ -268,6 +268,65 @@ TEST(MathContracts, Lround) {
   EXPECT_EQ(std__llround__int(7), 7);
 }
 
+TEST(MathContracts, Trig) {
+  checkRelation<float>("sin", std__sin__float, [](float x) { return std::sin(x); });
+  checkRelation<double>("sin", std__sin__double, [](double x) { return std::sin(x); });
+  checkRelation<float>("cos", std__cos__float, [](float x) { return std::cos(x); });
+  checkRelation<double>("cos", std__cos__double, [](double x) { return std::cos(x); });
+  checkRelation<float>("tan", std__tan__float, [](float x) { return std::tan(x); });
+  checkRelation<double>("tan", std__tan__double, [](double x) { return std::tan(x); });
+  // Near the poles of tan and the zeros of sin and cos, and whole numbers.
+  // The double and the float nearest a zero of cos are among them.
+  for (int k = -2000; k <= 2001; ++k) {
+    const double at = k == 2001 ? std::ldexp(6381956970095103.0, 797) : k * 1.5707963267948966;
+    for (double x : {at, std::nextafter(at, -1e300), std::nextafter(at, 1e300), double(k), 0x1.f37c8ap+95}) {
+      for (int f = 0; f < 3; ++f) {
+        const double expected = f == 0 ? std::sin(x) : f == 1 ? std::cos(x) : std::tan(x);
+        pork_math_test::nextDouble = expected;
+        preconditionHolds = assumptionsHold = true;
+        const double r = f == 0 ? std__sin__double(x) : f == 1 ? std__cos__double(x) : std__tan__double(x);
+        ASSERT_TRUE(preconditionHolds && assumptionsHold) << f << " " << x;
+        ASSERT_EQ(std::bit_cast<std::uint64_t>(r), std::bit_cast<std::uint64_t>(expected)) << f << " " << x;
+        if (std::fabs(x) > std::numeric_limits<float>::max()) continue;
+        const float xf = float(x);
+        const float expectedF = f == 0 ? std::sin(xf) : f == 1 ? std::cos(xf) : std::tan(xf);
+        pork_math_test::nextFloat = expectedF;
+        const float rf = f == 0 ? std__sin__float(xf) : f == 1 ? std__cos__float(xf) : std__tan__float(xf);
+        ASSERT_TRUE(preconditionHolds && assumptionsHold) << f << " float " << xf;
+        ASSERT_EQ(std::bit_cast<std::uint32_t>(rf), std::bit_cast<std::uint32_t>(expectedF)) << f << " float " << xf;
+      }
+    }
+  }
+  pork_math_test::nextDouble = 0.5;
+  preconditionHolds = assumptionsHold = true;
+  EXPECT_EQ(std__cos__int(0), 1.0);
+  EXPECT_EQ(std__sin__int(0), 0.0);
+  EXPECT_EQ(std__tan__int(3), 0.5);
+  EXPECT_TRUE(preconditionHolds && assumptionsHold);
+}
+
+TEST(MathContracts, TrigPreconditionRejectsInfinity) {
+  const double inf = std::numeric_limits<double>::infinity();
+  const float inff = std::numeric_limits<float>::infinity();
+  for (int f = 0; f < 6; ++f) {
+    preconditionHolds = true;
+    switch (f) {
+    case 0: std__sin__double(inf); break;
+    case 1: std__cos__double(-inf); break;
+    case 2: std__tan__double(inf); break;
+    case 3: std__sin__float(-inff); break;
+    case 4: std__cos__float(inff); break;
+    default: std__tan__float(inff); break;
+    }
+    EXPECT_FALSE(preconditionHolds) << f;
+  }
+  // A NaN argument is no finding of the contract and is its own result.
+  preconditionHolds = true;
+  EXPECT_TRUE(std::isnan(std__sin__double(std::numeric_limits<double>::quiet_NaN())));
+  EXPECT_TRUE(std::isnan(std__cos__float(std::numeric_limits<float>::quiet_NaN())));
+  EXPECT_TRUE(preconditionHolds);
+}
+
 // Exakta kontrakt: samma svar som libm för alla indata, också NaN och ±∞.
 template <typename T>
 std::vector<T> allInputs() {

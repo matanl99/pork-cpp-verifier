@@ -23,6 +23,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   for the arguments with `PORK_PRE`. Of the result Silver knows that it is
   finite and on which side of 1 it is, not its value.
 
+- `std::sin`, `std::cos` and `std::tan` have Silver contracts. A function
+  that called one was `not silver (not supported): no contract for
+  'std::cos'`. Silver knows that the result is finite, that `sin` and `cos`
+  lie in [-1, 1], that `cos` is never zero and that `tan` does not
+  overflow, so `1.0 / std::cos(x)` and `std::sin(x) / std::cos(x)` are
+  proved; it does not know the value. An infinity as the argument is a
+  finding (`precondition of 'std::sin': x is not an infinity`).
+
 - The OpenCL search (`--silver-gpu=hunt`) runs programs that read the bits
   of a floating-point value (`std::bit_cast`, and the contracts of
   `std::signbit`, `std::copysign` and `std::pow`) and programs with an

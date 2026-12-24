@@ -3539,3 +3539,17 @@ floating-point `*=` whose left side has effects is not translated. The
 OpenCL search (--silver-gpu=hunt) reads such a product without the
 assertion: a product that is a NaN where no operand is one is a candidate
 there itself.
+
+SLV-197  Contracts for std::sin, std::cos and std::tan  [test: MathContracts.Trig, MathContracts.TrigPreconditionRejectsInfinity]
+contracts/std.c shall give std::sin, std::cos and std::tan contracts for
+float, double and int (computed in double, [cmath.syn]). For a finite
+argument the result is finite; sin and cos lie in [-1, 1]; sin and tan of
+a zero are that zero and cos of a zero is 1. No float or double other than
+zero is a multiple of pi/2, so sin and tan of another argument are not
+zero, cos is at least 2^-62 in magnitude (2^-31 for float) and tan at most
+2^62 (2^31 for float): the nearest a double comes to a zero of cos gives
+about 2^-60.9, and a float 2^-29.2. Nothing more is assumed of the value.
+An infinity gives a NaN (C F.10.1), so the precondition is that the
+argument is none (`precondition of 'std::sin': x is not an infinity`); a
+NaN argument is its own result. The unit test checks the contracts against
+libm (SLV-69), with the arguments nearest the zeros and the poles.

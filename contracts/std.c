@@ -324,6 +324,53 @@ PORK_LROUND(long long, "std::llround", std__llround__double, double, 0.5, "long 
 long std__lround__int(int x) { return x; }
 long long std__llround__int(int x) { return x; }
 
+// --- sin, cos, tan -----------------------------------------------------------
+// Relations for a finite argument. The result is finite, and sin and cos
+// lie in [-1, 1]. sin and tan of a zero are that zero and cos of a zero is
+// 1. No float or double is a multiple of pi/2 other than zero, so sin and
+// tan of another argument are not zero, cos is never zero, and tan does not
+// overflow: the nearest a double comes to a zero of cos gives |cos x| about
+// 0x1.15p-61 (x = 6381956970095103 * 2^797) and a float 0x1.bcp-30
+// (x = 0x1.f37c8ap+95). SMALL and LARGE bound cos from below and tan from
+// above with a factor of two to spare. An infinity gives a NaN (C F.10.1):
+// a precondition. A NaN argument is its own result.
+
+#define PORK_TRIG(T, N, FINITE, NONDET, FREE, ISINF, ONE, SMALL, LARGE)                         \
+  T std__sin__##N(T x) {                                                                        \
+    __CPROVER_assert(!ISINF(x), "precondition of 'std::sin': x is not an infinity");            \
+    if (ISINF(x)) return FREE();                                                                \
+    if (!FINITE(x) || x == 0) return x;                                                         \
+    T r = NONDET();                                                                             \
+    __CPROVER_assume(FINITE(r) && r >= -ONE && r <= ONE && r != 0);                             \
+    return r;                                                                                   \
+  }                                                                                             \
+  T std__cos__##N(T x) {                                                                        \
+    __CPROVER_assert(!ISINF(x), "precondition of 'std::cos': x is not an infinity");            \
+    if (ISINF(x)) return FREE();                                                                \
+    if (!FINITE(x)) return x;                                                                   \
+    if (x == 0) return ONE;                                                                     \
+    T r = NONDET();                                                                             \
+    __CPROVER_assume(FINITE(r) && r >= -ONE && r <= ONE && (r >= SMALL || r <= -SMALL));        \
+    return r;                                                                                   \
+  }                                                                                             \
+  T std__tan__##N(T x) {                                                                        \
+    __CPROVER_assert(!ISINF(x), "precondition of 'std::tan': x is not an infinity");            \
+    if (ISINF(x)) return FREE();                                                                \
+    if (!FINITE(x) || x == 0) return x;                                                         \
+    T r = NONDET();                                                                             \
+    __CPROVER_assume(FINITE(r) && r >= -LARGE && r <= LARGE && r != 0);                         \
+    return r;                                                                                   \
+  }
+
+PORK_TRIG(float, float, PORK_FINITE_F, PORK_NONDET_FINITE_F, nondet_float, __CPROVER_isinff, 1.0f, 0x1p-31f,
+          0x1p31f)
+PORK_TRIG(double, double, PORK_FINITE_D, PORK_NONDET_FINITE_D, nondet_double, __CPROVER_isinfd, 1.0, 0x1p-62,
+          0x1p62)
+// A whole number is converted to double ([cmath.syn]).
+double std__sin__int(int x) { return std__sin__double((double)x); }
+double std__cos__int(int x) { return std__cos__double((double)x); }
+double std__tan__int(int x) { return std__tan__double((double)x); }
+
 // --- isfinite, isnan, isinf (exakta) -------------------------------------------
 
 _Bool std__isfinite__float(float x) { return PORK_FINITE_F(x); }
