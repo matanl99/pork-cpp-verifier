@@ -50,6 +50,7 @@ the cap. A user PRE defines the allowed inputs.
 | Integer values | Matching canonical signatures |
 | Read-only buffer | Matching array references or spans, or one dynamic span in place of a const pointer and a size_t count |
 | One lvalue reference or receiver | No other potentially aliasing place |
+| A pointer to an integer the function requires non-null, as in C | Compared as `T&`; the reference shall require it non-null too; no other potentially aliasing place |
 | Method receivers | Also standard-layout, trivially copyable classes with flat integer fields, including private fields and user-defined constructors |
 | Trivial aggregates | Integer fields, no bases, unions or bit fields. By-value parameters may nest up to four record levels including the outer record. Other aggregates must be flat |
 | void | All mutable fields and output parameters are checked |

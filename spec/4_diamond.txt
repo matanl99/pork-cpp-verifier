@@ -112,3 +112,18 @@ count mapped to a representable span, report each remaining element with its
 index after the first value, also when the replacement excludes an input.
 A failed mandatory relation prevents using the function as Silver evidence
 for callers. Shield keeps its separate product inventory and coverage rules.
+
+DIA-7  Pointer places
+C has no references: a function returns a value through a pointer
+parameter. A pointer parameter to a non-volatile integer type that the
+function requires non-null (SLV-50) is compared as an lvalue reference
+to it: the same value of *p before both runs, and the value after both
+runs compared as an output parameter, unless the pointee is const.
+Counterexamples show *p by the parameter's position, as for a reference.
+Both functions shall require the same pointer parameters non-null;
+otherwise the relation is not checked (`the two functions require
+different pointer parameters non-null`). A pointer the function does not
+require non-null, a pointer to another type and a second place (another
+such pointer, a reference or a receiver) keep the earlier answers:
+`unsupported replacement parameter` and `possible aliasing between input
+objects`.

@@ -69,6 +69,10 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
   };
   if (auto why = visit(impl.usr, left, b.reference); !why.empty()) return std::unexpected(why);
   if (auto why = visit(b.reference, right, impl.usr); !why.empty()) return std::unexpected(why);
+  // DIA-7: a pointer one function requires non-null and the other does not
+  // leaves null out of the comparison (a narrower domain).
+  if ((**facts.at(impl.usr).c).comparison.nonNullPlaces != (**facts.at(b.reference).c).comparison.nonNullPlaces)
+    return std::unexpected("the two functions require different pointer parameters non-null");
   return pair;
 }
 

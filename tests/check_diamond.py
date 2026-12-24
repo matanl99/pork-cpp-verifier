@@ -19,12 +19,13 @@ def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word"):
     paths = []
     for name, body in sources.items():
         path = folder / name
-        path.write_text("#include <pork/annotations.hpp>\n" + body)
+        path.write_text(body if name.endswith(".c") else "#include <pork/annotations.hpp>\n" + body)
         paths.append(path)
+    standard = "-std=c11" if all(name.endswith(".c") for name in sources) else "-std=c++23"
     text = subprocess.check_output(
         [binary, mode, f"--silver-cache={folder / 'cache'}", "--silver-eva=false",
          f"--jobs={jobs}", f"--silver-jobs={jobs}", f"--verdict={style}", "--color=always" if style == "emoji" else "--color=never",
-         f"--verdicts-out={report}", *flags, *paths, "--", "-std=c++23", include], text=True)
+         f"--verdicts-out={report}", *flags, *paths, "--", standard, include], text=True)
     return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, text
 
 
@@ -85,6 +86,16 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert rows["other_page"]["diamond"]["status"] == "different", text
     assert "input 0.group.box.right.b" in text, text
     assert "unsupported replacement parameter" in rows["same_book"]["diamond"]["detail"], text
+
+    pointer = root / "tests/data/diamond/pointer.c"
+    rows, text = check(folder, {"pointer.c": pointer.read_text()})
+    for name in ("set_same", "add_same"):
+        assert rows[name]["level"] == "diamond", text
+    for name in ("set_off", "overwrite"):
+        assert rows[name]["diamond"]["status"] == "different", text
+    assert "implementation 0 = 8" in text and "reference 0 = 7" in text, text
+    assert "unsupported replacement parameter" in rows["ignores"]["diamond"]["detail"], text
+    assert "aliasing" in rows["two_swapped"]["diamond"]["detail"], text
 
     buffer = root / "tests/data/diamond/buffer.cpp"
     rows, text = check(folder, {"buffer.cpp": buffer.read_text()})

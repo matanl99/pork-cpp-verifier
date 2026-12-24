@@ -1108,7 +1108,15 @@ std::expected<CFunction, std::string> Translator::run() {
       pair.unsupported = "unsupported receiver";
     ++places;
   }
-  for (const auto* p : fd_.parameters()) {
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd_.getParamDecl(i);
+    // DIA-7: a pointer the function requires non-null is a place, as T& is
+    // (C has no references): *p is compared before and after the call.
+    if (pair.buffer == Comparison::Buffer::none && nonNullPlace(*p, i)) {
+      pair.nonNullPlaces += (pair.nonNullPlaces.empty() ? "" : ",") + std::to_string(i);
+      ++places;
+      continue;
+    }
     if (pair.buffer == Comparison::Buffer::none &&
         (!plain(p->getType().getNonReferenceType(), false, p->getType()->isReferenceType() ? 0 : 3) ||
          p->getType()->isRValueReferenceType()))
@@ -1200,6 +1208,11 @@ std::expected<CFunction, std::string> Translator::run() {
       QualType t = fd_.getParamDecl(i)->getType();
       auto k = std::to_string(i);
       if (pair.buffer != Comparison::Buffer::none) continue;
+      if (nonNullPlace(*fd_.getParamDecl(i), i)) {  // DIA-7: the value *p, before and after
+        QualType pointee = t->getPointeeType();
+        trace(pointee, " " + k, "pork_a" + k + "__obj", "pork_b" + k + "__obj", true, !pointee.isConstant(ctx_));
+        continue;
+      }
       trace(t.getNonReferenceType(), " " + k, "pork_a" + k, "pork_b" + k, true,
             t->isReferenceType() && !t->getPointeeType().isConstant(ctx_));
     }
@@ -1474,6 +1487,16 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
   return true;
 }
 
+// DIA-7: a pointer parameter to an integer the function requires non-null
+// (SLV-50: the harness gives it an object of its own, pork_aN__obj).
+bool Translator::nonNullPlace(const ParmVarDecl& p, unsigned i) const {
+  QualType t = p.getType();
+  if (!t->isPointerType() || t->isFunctionPointerType() || !observing_.contains(&p) || !nonNullParams_.contains(i))
+    return false;
+  QualType pointee = t->getPointeeType();
+  return !pointee.isVolatileQualified() && pointee->isIntegerType();
+}
+
 std::string Translator::renamedForB(const std::string& text) {
   static const std::regex selfName(R"(\bself\b)");
   static const std::regex inputName(R"(\bpork_a(\d))");
@@ -1521,6 +1544,12 @@ void Translator::buildOracle(const std::string& harness, const std::vector<std::
       std::string same = "(" + a + ".size == " + b + ".size && " + forAll(k, bound(), *v) + ")";
       h.leaves.push_back({path, same, same, false});
       continue;
+    }
+    if (nonNullPlace(*p, i)) {  // DIA-7: the object the harness made for it
+      t = t->getPointeeType();
+      output = !t.isConstant(ctx_);
+      a += "__obj";
+      b += "__obj";
     }
     if (!oracleLeaves(t.getNonReferenceType(), path, a, b, output, h.leaves)) {
       out_.oracleWhy = "type of '" + path + "'";

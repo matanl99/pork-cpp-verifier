@@ -1344,6 +1344,7 @@ class Translator {
 
   // SLV-50: pekarparametrar och lokala pekare, pekare i C
   std::set<unsigned> nonNullParams_;
+  bool nonNullPlace(const ParmVarDecl& p, unsigned i) const;
   // STN-187: main's copy of argc and argv, the C function's parameter.
   const VarDecl* argvCopy_ = nullptr;
 

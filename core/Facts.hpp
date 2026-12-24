@@ -243,6 +243,9 @@ struct Comparison {
   // Equal read-only signatures share one input. Dynamic spans also
   // retain the pointer/count setup in inputs for a change of signature.
   std::string sharedInputs{};
+  // DIA-7: the pointer parameters compared as places, each one the function
+  // requires non-null ("0,2"). Both functions of a pair shall require the same.
+  std::string nonNullPlaces{};
   std::optional<unsigned> spanBound{};  // reference domain may exceed the model
   std::set<std::string> arrayAccesses{};  // system calls translated directly into array operations
   enum class Buffer { none, span, pointer, fixed };
