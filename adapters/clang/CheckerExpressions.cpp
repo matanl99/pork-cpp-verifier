@@ -726,7 +726,7 @@ Reason Checker::expr(const Expr* e) {
 
   if (proofCondition(e)) return "PORK_PROVED_FOR must come before all other statements";
   if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
-  if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";
+  if (postCondition(e)) return "PORK_POST must come before all other statements";
   if (unchangedValue(e) != nullptr) return "PORK_UNCHANGED must come before all other statements";
   // SLV-125: a loop invariant reads its condition; Silver checks where it stands.
   if (const Expr* c = loopInvariant(e)) return expr(c);

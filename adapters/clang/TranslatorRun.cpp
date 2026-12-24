@@ -64,7 +64,7 @@ std::optional<std::uint64_t> preSizeBound(const FunctionDecl& fd, const ParmVarD
   const SourceManager& sm = ctx.getSourceManager();
   for (const Stmt* s : body->body()) {
     if (const Expr* c = preCondition(s)) conjuncts(c);
-    else if (!proofCondition(s) && postCondition(s) == nullptr && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr &&
+    else if (!proofCondition(s) && !postCondition(s) && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr &&
              !assertMacro(s, sm, ctx.getLangOpts()) && !disabledAssert(s, sm, ctx.getLangOpts()))
       break;
   }
@@ -181,7 +181,7 @@ std::expected<CFunction, std::string> Translator::run() {
   bool sawProofCondition = false;
   const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
   const std::string precondition = "precondition of '" + shownName + "'";
-  std::vector<const LambdaExpr*> posts;
+  std::vector<Postcondition> posts;
   std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
   std::string rest;
   const unsigned harnessBounds = inputBounds_;
@@ -258,8 +258,8 @@ std::expected<CFunction, std::string> Translator::run() {
       pre.push_back({lineOf((*it)->getBeginLoc()), *c, precondition + ": assert(" + a->text + ")"});
     } else if (disabledAssert(*it, sm_, ctx_.getLangOpts())) {
       // assert med NDEBUG: inget förvillkor, men inledningen fortsätter.
-    } else if (const LambdaExpr* post = postCondition(*it)) {
-      posts.push_back(post);
+    } else if (std::optional<Postcondition> post = postCondition(*it)) {
+      posts.push_back(*post);
     } else if (const Expr* value = unchangedValue(*it)) {
       unchanged.push_back(value);
     } else if (flowRequirement(*it) != nullptr) {
@@ -387,7 +387,7 @@ std::expected<CFunction, std::string> Translator::run() {
       }
       for (const Stmt* k : s->children()) walk(k);
     };
-    for (const LambdaExpr* le : posts) walk(postConditionExpr(*le));
+    for (const Postcondition& post : posts) walk(post.condition);
     if (!found.empty() && contractOf_ != nullptr) return fail("PORK_OLD in an interface contract (not translated yet)");
     for (const CallExpr* c : found) {
       const Expr* e = oldValue(c);

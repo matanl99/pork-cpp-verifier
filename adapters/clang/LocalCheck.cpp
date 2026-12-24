@@ -311,18 +311,28 @@ const Expr* proofCondition(const Stmt* s) {
 }
 
 // PORK_POST(r, c) när pork analyserar: pork::post([&](R r) -> bool { return c; }).
-const LambdaExpr* postCondition(const Stmt* s) {
+std::optional<Postcondition> postCondition(const Stmt* s) {
   const auto* e = dyn_cast_or_null<Expr>(s);
-  if (e == nullptr) return nullptr;
+  if (e == nullptr) return std::nullopt;
   e = e->IgnoreParens();
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
   const auto* c = dyn_cast<CallExpr>(e);
-  if (c == nullptr || c->getNumArgs() != 1) return nullptr;
+  if (c == nullptr || c->getNumArgs() != 1) return std::nullopt;
   const FunctionDecl* callee = c->getDirectCallee();
-  if (callee == nullptr || !hasAnnotation(*callee, "pork::post")) return nullptr;
+  if (callee == nullptr || !hasAnnotation(*callee, "pork::post")) return std::nullopt;
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
-  return dyn_cast<LambdaExpr>(arg);
+  const auto* le = dyn_cast<LambdaExpr>(arg);
+  if (le == nullptr) return std::nullopt;
+  Postcondition post;
+  post.lambda = le;
+  post.at = c->getBeginLoc();
+  const CXXMethodDecl* op = le->getCallOperator();
+  if (op->getNumParams() == 1) post.result = op->getParamDecl(0);
+  const auto* body = dyn_cast_or_null<CompoundStmt>(op->getBody());
+  if (body != nullptr && body->size() == 1)
+    if (const auto* r = dyn_cast<ReturnStmt>(body->body_front())) post.condition = r->getRetValue();
+  return post;
 }
 
 // PORK_LOOP_INVARIANT(c) when pork analyses: pork::loop_invariant(c).
@@ -364,13 +374,6 @@ const Expr* oldValue(const Expr* e) {
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;
-}
-
-const Expr* postConditionExpr(const LambdaExpr& le) {
-  const auto* body = dyn_cast_or_null<CompoundStmt>(le.getCallOperator()->getBody());
-  if (body == nullptr || body->size() != 1) return nullptr;
-  const auto* r = dyn_cast<ReturnStmt>(body->body_front());
-  return r != nullptr ? r->getRetValue() : nullptr;
 }
 
 // Namnet som matchas mot trust-listan: kvalificerat, utan templateargument.
@@ -1851,7 +1854,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     const auto* cs = dyn_cast_or_null<CompoundStmt>(fd.getBody());
     if (cs == nullptr) return std::string("an interface contract needs a body");
     for (const Stmt* s : cs->body())
-      if (preCondition(s) == nullptr && postCondition(s) == nullptr)
+      if (preCondition(s) == nullptr && !postCondition(s))
         return std::string("an interface contract may only contain PORK_PRE and PORK_POST");
   }
   if (fd.isVariadic()) return "variadic function";

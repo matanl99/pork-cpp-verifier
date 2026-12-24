@@ -822,7 +822,7 @@ std::optional<StepContract> Translator::ownStepContract(const FunctionDecl& fn) 
       return;
     }
   };
-  std::function<void(const Expr*, const LambdaExpr&)> conjuncts = [&](const Expr* e, const LambdaExpr& post) {
+  std::function<void(const Expr*, const Postcondition&)> conjuncts = [&](const Expr* e, const Postcondition& post) {
     e = e->IgnoreParenImpCasts();
     if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->getOpcode() == BO_LAnd) {
       conjuncts(b->getLHS(), post);
@@ -831,8 +831,7 @@ std::optional<StepContract> Translator::ownStepContract(const FunctionDecl& fn) 
     }
     const auto* eq = dyn_cast<BinaryOperator>(e);
     if (eq == nullptr || eq->getOpcode() != BO_EQ) return;
-    const CXXMethodDecl* call = post.getCallOperator();
-    const ParmVarDecl* result = call->getNumParams() == 1 ? call->getParamDecl(0) : nullptr;
+    const VarDecl* result = post.result;
     for (int flip = 0; flip < 2; ++flip) {
       const Expr* l = flip == 0 ? eq->getLHS() : eq->getRHS();
       const Expr* r = flip == 0 ? eq->getRHS() : eq->getLHS();
@@ -844,11 +843,8 @@ std::optional<StepContract> Translator::ownStepContract(const FunctionDecl& fn) 
     }
   };
   for (const Stmt* st : body->body()) {
-    const LambdaExpr* post = postCondition(st);
-    if (post == nullptr) continue;
-    const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
-    const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
-    if (ret != nullptr && ret->getRetValue() != nullptr) conjuncts(ret->getRetValue(), *post);
+    std::optional<Postcondition> post = postCondition(st);
+    if (post && post->condition != nullptr) conjuncts(post->condition, *post);
   }
   return out;
 }
@@ -964,7 +960,7 @@ bool Translator::preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) 
       if (uses(c)) return true;
     } else if (auto a = assertMacro(s, sm_, ctx_.getLangOpts())) {
       if (uses(a->condition)) return true;
-    } else if (!proofCondition(s) && postCondition(s) == nullptr && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
+    } else if (!proofCondition(s) && !postCondition(s) && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
                unchangedValue(s) == nullptr && flowRequirement(s) == nullptr) {
       break;
     }
@@ -996,10 +992,8 @@ bool Translator::keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const {
   for (const Stmt* s : body->body()) {
     if (const Expr* u = unchangedValue(s)) {
       if (isSize(u)) return true;
-    } else if (const LambdaExpr* post = postCondition(s)) {
-      const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
-      const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
-      if (ret != nullptr && ret->getRetValue() != nullptr && conjunct(ret->getRetValue())) return true;
+    } else if (std::optional<Postcondition> post = postCondition(s)) {
+      if (post->condition != nullptr && conjunct(post->condition)) return true;
     } else if (!proofCondition(s) && preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
                !disabledAssert(s, sm_, ctx_.getLangOpts()) && flowRequirement(s) == nullptr) {
       break;
@@ -1178,7 +1172,7 @@ void Translator::fastBreakNote(const Induction& ind) {
   if (body == nullptr) return;
   const Stmt* first = nullptr;
   for (const Stmt* s : body->body()) {
-    if (proofCondition(s) || preCondition(s) != nullptr || postCondition(s) != nullptr || unchangedValue(s) != nullptr ||
+    if (proofCondition(s) || preCondition(s) != nullptr || postCondition(s) || unchangedValue(s) != nullptr ||
         flowRequirement(s) != nullptr || assertMacro(s, sm_, ctx_.getLangOpts()) ||
         disabledAssert(s, sm_, ctx_.getLangOpts()))
       continue;

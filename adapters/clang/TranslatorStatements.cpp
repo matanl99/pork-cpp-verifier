@@ -1812,7 +1812,7 @@ bool Translator::hasPost(const FunctionDecl& fn) const {
   const auto* body = dyn_cast_or_null<CompoundStmt>(fn.getBody());
   if (body == nullptr) return false;
   for (const Stmt* s : body->body()) {
-    if (postCondition(s) != nullptr) return true;
+    if (postCondition(s)) return true;
     if (!proofCondition(s) && preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
         !disabledAssert(s, sm_, ctx_.getLangOpts()) && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr)
       return false;

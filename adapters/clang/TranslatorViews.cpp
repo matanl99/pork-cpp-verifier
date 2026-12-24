@@ -988,17 +988,16 @@ const VarDecl* Translator::capacityFloorOf(const Expr* object) {
 
 // PORK_POST-villkoren som ett C-uttryck, med resultatet som `result`.
 // overrides_ avgör vad parametrarna betyder (ingångsvärden i funktionen).
-Text Translator::postText(const std::vector<const LambdaExpr*>& posts, const std::string& result, bool assumed) {
+Text Translator::postText(const std::vector<Postcondition>& posts, const std::string& result, bool assumed) {
   std::string all;
-  for (const LambdaExpr* le : posts) {
-    const CXXMethodDecl* op = le->getCallOperator();
-    if (op->getNumParams() == 1) {
+  for (const Postcondition& post : posts) {
+    if (post.result != nullptr) {
       // STN-73 checks every return before the postcondition is translated.
       const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
                             returnsOwnClass(fd_);
-      overrides_[op->getParamDecl(0)] = receiver ? selfValue() : result;
+      overrides_[post.result] = receiver ? selfValue() : result;
     }
-    const Expr* cond = postConditionExpr(*le);
+    const Expr* cond = post.condition;
     if (cond == nullptr) return fail("unsupported PORK_POST");
     inContract_ = true;
     assumedPost_ = assumed;

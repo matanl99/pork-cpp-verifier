@@ -115,16 +115,26 @@ std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& f
 const clang::Expr* preCondition(const clang::Stmt* s);
 const clang::Expr* proofCondition(const clang::Stmt* s);
 
-// PORK_POST(r, c) i analysläge: lambdan, annars nullptr. Villkoret c är
-// lambdans enda return-uttryck (nullptr om kroppen ser annorlunda ut).
-const clang::LambdaExpr* postCondition(const clang::Stmt* s);
+// A PORK_POST statement, read once: the result variable r (nullptr for a
+// void function) and the condition c. Every user takes this, not the form it
+// is written in; a form without a lambda needs only a new reader here.
+struct Postcondition {
+  // The C++ form, pork::post([&](R r) -> bool { return c; }): its lambda,
+  // whose own form (result type, captures) the Stone check judges.
+  const clang::LambdaExpr* lambda = nullptr;
+  const clang::VarDecl* result = nullptr;
+  // nullptr: the body is not a single return of a condition (unsupported).
+  const clang::Expr* condition = nullptr;
+  clang::SourceLocation at;
+};
+// The statement as a PORK_POST, otherwise nothing.
+std::optional<Postcondition> postCondition(const clang::Stmt* s);
 // Uttrycket i en PORK_UNCHANGED-sats (anrop till pork::unchanged), annars nullptr.
 const clang::Expr* unchangedValue(const clang::Stmt* s);
 // PORK_LOOP_INVARIANT(c): the condition c, otherwise nullptr.
 const clang::Expr* loopInvariant(const clang::Stmt* s);
 // Argumentet i PORK_OLD(e) (anrop till pork::old), annars nullptr.
 const clang::Expr* oldValue(const clang::Expr* e);
-const clang::Expr* postConditionExpr(const clang::LambdaExpr& le);
 
 // Alternativen i en std::variant<A, B, ...>.
 std::vector<clang::QualType> variantAlternatives(const clang::ClassTemplateSpecializationDecl& spec);

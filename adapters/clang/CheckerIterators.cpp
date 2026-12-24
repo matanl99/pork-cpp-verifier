@@ -537,7 +537,9 @@ Reason Checker::hiddenAlias(const std::vector<Use>& given, bool effectHere, cons
 
 // PORK_POST(R r, c): r har funktionens returtyp (ingen parameter för void),
 // c är ett rent uttryck över r, parametrarna och *this.
-Reason Checker::postReason(const FunctionDecl& fd, const LambdaExpr& le) {
+Reason Checker::postReason(const FunctionDecl& fd, const Postcondition& post) {
+  // The C++ form: the lambda's parameter and captures.
+  const LambdaExpr& le = *post.lambda;
   const CXXMethodDecl* op = le.getCallOperator();
   if (op->getDescribedFunctionTemplate() != nullptr) return std::string("PORK_POST result must have a type, not auto");
   QualType ret = fd.getReturnType();
@@ -554,12 +556,12 @@ Reason Checker::postReason(const FunctionDecl& fd, const LambdaExpr& le) {
   for (const LambdaCapture& c : le.captures())
     if (!c.capturesThis() && !(c.capturesVariable() && isa<ParmVarDecl>(c.getCapturedVar())))
       return std::string("PORK_POST can only refer to the result, the parameters and *this");
-  const Expr* cond = postConditionExpr(le);
+  const Expr* cond = post.condition;
   if (cond == nullptr) return std::string("unsupported PORK_POST");
   // SLV-51: PORK_OLD i eftervillkoret; inte i en konstruktor (inget objekt
   // vid ingången) eller en destruktor.
   postFunction_ = &fd;
-  postResult_ = op->getNumParams() == 1 ? op->getParamDecl(0) : nullptr;
+  postResult_ = post.result;
   Reason r = expr(cond);
   postFunction_ = nullptr;
   postResult_ = nullptr;

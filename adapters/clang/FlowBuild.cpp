@@ -275,7 +275,7 @@ class Builder {
           if (const auto* call = dyn_cast<CallExpr>(co->getFalseExpr()->IgnoreParenImpCasts())) out.insert(call);
         continue;
       }
-      if (proofCondition(s) || disabledAssert(s, sm, ctx.getLangOpts()) || preCondition(s) != nullptr || postCondition(s) != nullptr ||
+      if (proofCondition(s) || disabledAssert(s, sm, ctx.getLangOpts()) || preCondition(s) != nullptr || postCondition(s) ||
           unchangedValue(s) != nullptr || flowRequirement(s) != nullptr)
         continue;
       break;

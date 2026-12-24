@@ -381,7 +381,7 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
     } else if (fd != nullptr && disabledAssert(*it, types_.context().getSourceManager(),
                                                types_.context().getLangOpts())) {
       // assert med NDEBUG: samma plats i inledningen, inget att granska.
-    } else if (const LambdaExpr* post = postCondition(*it)) {
+    } else if (std::optional<Postcondition> post = postCondition(*it)) {
       if (fd == nullptr) return std::string("PORK_POST in a lambda");
       if (auto r = postReason(*fd, *post)) return r;
     } else if (const Expr* value = unchangedValue(*it)) {

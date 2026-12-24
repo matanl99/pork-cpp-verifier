@@ -608,7 +608,7 @@ class Translator {
                    const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);
   // assumed: the text for the contract version, where the caller assumes it
   // (SLV-18): its arithmetic is guarded by assumptions (assumedArith).
-  Text postText(const std::vector<const LambdaExpr*>& posts, const std::string& result, bool assumed = false);
+  Text postText(const std::vector<Postcondition>& posts, const std::string& result, bool assumed = false);
   Text variantStruct(const ClassTemplateSpecializationDecl& spec);
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
   Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);

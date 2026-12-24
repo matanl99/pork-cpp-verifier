@@ -913,7 +913,7 @@ class Checker {
                    const FunctionDecl* direct = nullptr);
   Reason hiddenAlias(const std::vector<Use>& given, bool effectHere, const std::string& callee,
                      const FunctionDecl* direct);
-  Reason postReason(const FunctionDecl& fd, const LambdaExpr& le);
+  Reason postReason(const FunctionDecl& fd, const Postcondition& post);
   Reason oldReason(const Expr* value);
   static bool mentions(const Stmt* s, const ValueDecl* d);
   bool iteratorStep(const Expr* pointer, const Expr* offset) const;
@@ -1018,7 +1018,7 @@ class Checker {
   const FunctionDecl* postFunction_ = nullptr;
 
   // granskar PORK_POST i den här funktionen
-  const ParmVarDecl* postResult_ = nullptr;
+  const VarDecl* postResult_ = nullptr;
 
      // PORK_POST:s resultat
   bool inOld_ = false;

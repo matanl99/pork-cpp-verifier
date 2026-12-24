@@ -1668,7 +1668,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
             assertMacro(st, ctx_.getSourceManager(), ctx_.getLangOpts()) ||
             disabledAssert(st, ctx_.getSourceManager(), ctx_.getLangOpts()))
           continue;
-        const bool post = postCondition(st) != nullptr;
+        const bool post = postCondition(st).has_value();
         if (!post && preCondition(st) == nullptr && unchangedValue(st) == nullptr) break;
         if (isa<CXXMethodDecl>(fd)) f.declContract = true;
         if (!collectPost) break;
