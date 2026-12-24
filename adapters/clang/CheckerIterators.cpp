@@ -147,11 +147,17 @@ const Expr* Checker::iteratorSource(const Expr* e) const {
              oc != nullptr && (oc->getOperator() == OO_Plus || oc->getOperator() == OO_Minus) &&
              oc->getNumArgs() == 2 && oc->getDirectCallee() != nullptr && inSystemHeader(*oc->getDirectCallee()))
       e = oc->getArg(0);
-    else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && endPointer(*b))
-      e = b->getLHS();
-    else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && arrayDataStep(*b))
-      e = b->getLHS();
-    else
+    else if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+      // Pointer iterators use built-in arithmetic instead of operator+/-.
+      if (b->isAdditiveOp() && b->getType()->isPointerType() && iteratorStep(b->getLHS(), b->getRHS()))
+        e = b->getLHS();
+      else if (b->getOpcode() == BO_Add && iteratorStep(b->getRHS(), b->getLHS()))
+        e = b->getRHS();
+      else if (endPointer(*b) || arrayDataStep(*b))
+        e = b->getLHS();
+      else
+        break;
+    } else
       break;
   }
   // Ett fritt std-anrop med behållaren först (std::begin(v), [iterator.range]):

@@ -1698,9 +1698,9 @@ pointers may only be compared with == and !=; the analysis shall reject
 pointer arithmetic and ordering. Exception: a pointer whose type is a std
 container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
 is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
-`it -= n`, `it + n`, `it - n` with an integer n. The result borrows what it
-borrows and is null only if it is; whether the position exists is a range
-question for Silver. A step whose n is not the constant 0 is checked for
+`it -= n`, `it + n`, `n + it`, `it - n` with an integer n. The result borrows
+what it borrows and is null only if it is; whether the position exists is a
+range question for Silver. A step whose n is not the constant 0 is checked for
 null as a dereference is (STN-89): stepping a pointer that may be null
 (`It it{}; ++it;`) is rejected ([expr.add]/4), and a parameter that is
 stepped is required non-null. begin() and end() of a std::array<T, 0> are

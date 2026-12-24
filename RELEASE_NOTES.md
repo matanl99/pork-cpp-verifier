@@ -65,6 +65,15 @@ Changes since 0.15.0.
   compute the flow where it is used. Only within one translation unit
   (STN-238).
 
+- **A stepped iterator of a std::array.** `src.begin() + from` on an
+  array that is not const was rejected as a side effect inside an
+  expression, since the iterator is a pointer. A built-in step of a
+  container's own pointer iterator is now followed back to `begin()` as
+  the step of an iterator class is, so
+  `std::copy_n(src.begin() + from, 4, out.begin())` is Stone. Overlap is
+  still checked, and `data() + n` stays pointer arithmetic (STN-39,
+  STN-78).
+
 ### Fixes
 
 - **The contract files are found from where the binary is.** A source
