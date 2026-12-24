@@ -1,14 +1,31 @@
 // A std function whose exception its arguments decide (a checked access,
 // a position, an empty optional) is an exit as a throw is (BRZ-2): a caller
-// that catches it sees the outputs as they are at the call.
+// that catches it sees the outputs as they are at the call. Which std
+// functions throw only for resources is a list; any other may throw. A
+// function on the list that runs code of the program that may throw (an
+// element's operator<, a lambda) is an exit too.
 
 // std-trust: builtin
 #include <pork/annotations.hpp>
+#include <algorithm>
+#include <bitset>
+#include <map>
 #include <optional>
+#include <print>
 #include <stdexcept>
 #include <string>
 #include <variant>
 #include <vector>
+
+struct Key {
+  int v;
+  // rules: STN-83
+  // expect: stone: assuming throws std::invalid_argument
+  bool operator<(const Key& o) const {
+    if (v < 0) throw std::invalid_argument("negative key");
+    return v < o.v;
+  }
+};
 
 // out_of_range for i past the end: out keeps its entry value then.
 // rules: BRZ-2
@@ -60,6 +77,63 @@ void alternative(int& out, int a, const std::variant<int, long>& v) {
   out = a;
 }
 
+// A position after a string, in a constructor or a member, and a bitset
+// from characters: not named one by one, they are not on the list.
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void from_position(int& out, int a, const std::string& s) {
+  PORK_DEPENDS(out, a);
+  (void)std::string(s, 3);
+  out = a;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void append_position(int& out, int a, const std::string& s) {
+  PORK_DEPENDS(out, a);
+  std::string t = "x";
+  t.append(s, 3, 1);
+  out = a;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void bits_from_text(int& out, int a, const std::string& s) {
+  PORK_DEPENDS(out, a);
+  (void)std::bitset<8>(s);
+  out = a;
+}
+
+// std::map::count and std::max run Key::operator<, which throws.
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void throwing_order(int& out, int a, const std::map<Key, int>& m) {
+  PORK_DEPENDS(out, a);
+  (void)m.count(Key{1});
+  out = a;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void throwing_max(int& out, int a, const Key& k) {
+  PORK_DEPENDS(out, a);
+  (void)std::max(Key{1}, k);
+  out = a;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void throwing_predicate(int& out, int a, const std::vector<int>& v) {
+  PORK_DEPENDS(out, a);
+  (void)std::count_if(v.begin(), v.end(), [](int e) {
+    if (e < 0) throw std::invalid_argument("negative");
+    return e > 3;
+  });
+  out = a;
+}
+
 // Not exits: an unchecked index, a position left to its default, value_or,
 // and a call in a noexcept function, where the exception ends the program.
 // rules: BRZ-2
@@ -88,6 +162,17 @@ void with_default(int& out, int a, const std::optional<int>& o) {
 void in_noexcept(int& out, int a, const std::vector<int>& v, std::size_t i) noexcept {
   PORK_DEPENDS(out, a);
   (void)v.at(i);
+  out = a;
+}
+
+// On the list: growing a vector (std::bad_alloc only), std::max of ints,
+// and std::println with a checked format string.
+// rules: BRZ-2
+// expect: bronze: assuming
+void on_the_list(int& out, int a, std::vector<int>& v, int b) {
+  PORK_DEPENDS(out, a);
+  v.push_back(std::max(b, 0));
+  std::println("{}", b);
   out = a;
 }
 

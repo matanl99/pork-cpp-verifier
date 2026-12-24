@@ -171,13 +171,18 @@ which is an overestimate. Outputs where a function throws still count: the
 throw, and every call of an own function that may throw, are exits whose
 state is merged with the exit's (BRZ-2). A write after such a call depends
 on the call's arguments, as after `if (c) throw`. The same holds for a std
-call whose exception the arguments decide: `v.at(i)`, `o.value()`,
-`std::get<T>(var)`, `s.substr(p)` and the others BRZ-2 lists. A write after
-`v.at(i)` depends on `v` and `i`, and an output not written yet may keep its
-entry value. `v[i]`, `o.value_or(d)` and calls in a `noexcept` function are
-no such exits. std::length_error from a size (`v.resize(n)`) and
-std::bad_alloc are taken as ending the program: the flow does not follow
-them.
+call, unless the function is `noexcept` or BRZ-2's list says that it throws
+only for resources: `v[i]`, `v.push_back(x)`, `o.value_or(d)`, `std::sort`
+and `std::println("{}", n)` are on it, `v.at(i)`, `o.value()`,
+`std::get<T>(var)`, `s.substr(p)`, `std::string(s, p)` and `std::stoi(s)`
+are not, and neither is any std function the list does not name. A write
+after `v.at(i)` depends on `v` and `i`, and an output not written yet may
+keep its entry value. A call on the list is an exit again when it runs code
+of the program that may throw: an element's copy, an `operator<` that
+`std::sort` or a `std::map` uses, a lambda passed to an algorithm. Calls in
+a `noexcept` function are no such exits. std::length_error from a size
+(`v.resize(n)`) and std::bad_alloc are taken as ending the program: the
+flow does not follow them.
 
 ### When the flow is not computed
 

@@ -13,6 +13,7 @@
 #include "FieldId.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunctionLocals.hpp"
+#include "StdThrows.hpp"
 #include "LocalCheck.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
@@ -1605,6 +1606,26 @@ class Builder {
         each.push_back(eval(c->getArg(i)));
         append(v, each.back());
       }
+      // BRZ-2: a constructor of std that may throw for its arguments
+      // (std::string(s, pos), std::bitset<N>(s)) or through code of the
+      // program is a call that may throw, as a member call is.
+      if (const CXXConstructorDecl* sc = c->getConstructor();
+          (sc->getParent()->isInStdNamespace() || fd_.getASTContext().getSourceManager().isInSystemHeader(sc->getLocation())) &&
+          stdThrows(*sc, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()))) {
+        FlowCall fc;
+        fc.id = nextCall_++;
+        fc.usr = usrOf(*sc);
+        fc.name = sc->getQualifiedNameAsString();
+        fc.library = true;
+        fc.throws = true;
+        fc.args.push_back({});
+        fc.refs.push_back("");
+        for (const FlowValues& a : each) {
+          fc.args.push_back(a);
+          fc.refs.push_back("");
+        }
+        block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), FlowNote{}});
+      }
       // F4 (granskning 2026-12-04): en egen konstruktor är också ett anrop,
       // så att det den gör utanför objektet (port, extern kod, kast) syns.
       // Objektets värde: alla argument (sund överskattning).
@@ -2690,7 +2711,12 @@ class Builder {
         fc.refs.push_back("");
       }
     }
-    fc.throws = fc.library && argumentThrow(*callee, *c);
+    if (fc.library) {
+      llvm::SmallVector<const Expr*, 4> all;
+      if (const auto* m = dyn_cast<CXXMemberCallExpr>(c)) all.push_back(m->getImplicitObjectArgument());
+      for (const Expr* a : c->arguments()) all.push_back(a);
+      fc.throws = stdThrows(*callee, all);
+    }
     unsigned id = fc.id;
     FlowValues all;
     for (const FlowValues& a : fc.args) all.insert(all.end(), a.begin(), a.end());
@@ -2756,49 +2782,12 @@ class Builder {
 
   // The call's name as the standard gives it (`std::weak_ptr::expired`),
   // also when the library declares it in a base (libstdc++'s __weak_ptr).
-  // BRZ-2: std functions whose exception the arguments and the object decide
-  // (a checked access, a position, an empty state). A caller may catch it
-  // and see the outputs as they are at the call. std::length_error from a
-  // size and std::bad_alloc are not in the list (docs/bronze.md).
-  static bool argumentThrow(const FunctionDecl& f, const CallExpr& call) {
-    if (f.getIdentifier() == nullptr && !isa<CXXConversionDecl>(f)) {
-      // std::function::operator() throws std::bad_function_call when empty.
-      const auto* md = dyn_cast<CXXMethodDecl>(&f);
-      return md != nullptr && md->getOverloadedOperator() == OO_Call &&
-             pork::stdFunctionClass(md->getParent()) != nullptr;
-    }
-    if (f.getIdentifier() == nullptr) return false;
-    const llvm::StringRef name = f.getName();
-    const auto* md = dyn_cast<CXXMethodDecl>(&f);
-    if (md == nullptr) {
-      if (!f.isInStdNamespace()) return false;
-      // std::get on a variant (bad_variant_access), std::visit, and
-      // std::any_cast of a reference or value (the pointer form returns null).
-      if (name == "get" && f.getNumParams() == 1)
-        if (const CXXRecordDecl* rd = f.getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl())
-          return rd->getName() == "variant";
-      if (name == "visit") return true;
-      if (name == "any_cast") return f.getNumParams() == 1 && !f.getParamDecl(0)->getType()->isPointerType();
-      return false;
-    }
-    const llvm::StringRef cls = md->getParent()->getName();
-    if (name == "at") return true;  // [sequence.reqmts], [associative.reqmts], [string.access]
-    if (name == "value" && (cls == "optional" || cls == "expected")) return true;
-    if (cls == "bitset")
-      return ((name == "test" || name == "set" || name == "reset" || name == "flip") && md->getNumParams() > 0) ||
-             name == "to_ulong" || name == "to_ullong";
-    if (cls == "basic_string" || cls == "basic_string_view") {
-      // out_of_range for a position past the end ([string.require]/3): copy
-      // always takes one; the others in the overloads whose first parameter
-      // is a position (an integer), not an iterator or a string.
-      if (name == "copy") return true;
-      // A position left to its default (`s.substr()`, `s.erase()`) is 0.
-      if (name == "substr" || name == "insert" || name == "erase" || name == "replace" || name == "compare")
-        return md->getNumParams() > 0 && md->getParamDecl(0)->getType()->isIntegerType() &&
-               isa<CXXMemberCallExpr>(call) && call.getNumArgs() > 0 &&
-               !isa<CXXDefaultArgExpr>(call.getArg(0)->IgnoreImplicit());
-    }
-    return false;
+  // BRZ-2: a std function that may throw an exception its arguments, its
+  // object or code of the program decide (StdThrows.hpp). A caller may catch
+  // it and see the outputs as they are at the call.
+  bool stdThrows(const FunctionDecl& f, llvm::ArrayRef<const Expr*> args) {
+    if (!programThrows_) programThrows_.emplace(fd_.getASTContext());
+    return pork::stdCallMayThrow(f, args, *programThrows_);
   }
 
   static std::optional<std::string> ownershipQuery(const FunctionDecl& f) {
@@ -3691,6 +3680,7 @@ class Builder {
   }
 
   const FunctionDecl& fd_;
+  std::optional<pork::ProgramThrows> programThrows_;  // BRZ-2, stdThrows
   const LoanSummaries* lib_ = nullptr;
   FlowGraph g_;
   std::unique_ptr<ParentMap> pm_;

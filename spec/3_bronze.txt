@@ -60,17 +60,32 @@ in terms of the caller's arguments: a call that throws for `s.a` out of
 range makes a later write depend on s.a, not on all of s. For a method, that is
 the fields of the object it reads for that, not the whole object (`m.f()`
 with f throwing for `this->x < 0` depends on m.x). An output not
-yet written there may keep its entry value. A call of a std function whose
-exception its arguments and object decide is such a call too, with all it reads as what decides the throw: a checked
-access (`at`), `std::optional::value` and `std::expected::value`, `std::get`
-of a variant and `std::visit`, `std::any_cast` of a reference or value,
-`std::function::operator()`, a position of std::bitset (`test`, `set`,
-`reset`, `flip`, and `to_ulong`, `to_ullong`) and of std::basic_string or
+yet written there may keep its entry value. A call of a std function is such
+a call too, with all it reads as what decides the throw, unless the function
+is noexcept or the standard lets it throw only for resources or through code
+of the program: std::length_error from a size and std::bad_alloc are taken
+as ending the program. Those functions are data: the members of the
+containers, views, std::optional, std::variant, std::expected, std::pair,
+std::tuple, the smart pointers and std::bitset, but for a checked access
+(`at`), `value` of std::optional and std::expected, a position of
+std::bitset (`test`, `set`, `reset`, `flip` with one, `to_ulong`,
+`to_ullong`, a constructor from a string) and of std::basic_string or
 std::basic_string_view (`copy`, and `substr`, `insert`, `erase`, `replace`,
-`compare` with a position first that is not left to its default). Other std
-calls are not: std::length_error from a size and std::bad_alloc are taken as
-ending the program. Nor is a call of a noexcept
-function: an exception that would leave it ends the program instead
+`compare` with a position first that is not left to its default, and every
+overload with a position after a string or view: `std::string(s, pos)`,
+`t.append(s, pos, n)`); std::get of a tuple, a pair or an array; the
+algorithms and the functions of <cmath>, <bit>, <utility> and <iterator>; a
+free operator of std on such classes; and std::format, std::print and
+std::println with a format string checked when compiled, whose arguments are
+scalars or strings. A constructor of std is a call as a member is. Every
+other std call may throw: std::get of a variant, std::visit, std::any_cast,
+std::function::operator(), std::stoi, std::vformat and any std function the
+list does not name. A call on the list may still throw through code of the
+program that it runs: a member, an operator or a callable of the program (an
+element's copy, an operator< that std::sort uses, a lambda that
+std::for_each calls) whose body has a throw, a call through a pointer, a
+call that may throw, or no definition; then the std call is an exit too. A
+call of a noexcept function is no exit: an exception that would leave it ends the program instead
 (std::terminate, [except.spec]), as a broken PORK_PRE does; for the same
 reason a throw in a noexcept function, or a call in it that may throw, is
 no exit of it, and no condition for what follows: as with a broken PORK_PRE,
