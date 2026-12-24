@@ -1663,10 +1663,47 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
   return out + orct + " " + r + " = " + call + "; " + acc + " = " + back + ";";
 }
 
+// SLV-95: check both ranges even when one is empty.
+Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
+  if (c.getNumArgs() != 4) return fail(n + " with these arguments (not translated yet)");
+  auto left = algoRange(n, c.getArg(0), c.getArg(1), true);
+  if (!left) return std::unexpected(left.error());
+  auto right = algoRange(n, c.getArg(2), c.getArg(3), true);
+  if (!right) return std::unexpected(right.error());
+  const AlgoRange& a = *left;
+  const AlgoRange& b = *right;
+  QualType et = elementOf(a).getCanonicalType();
+  if (!vectorSpec(a.spec) || !vectorSpec(b.spec) || !et->isIntegerType() || et->isBooleanType() ||
+      !ctx_.hasSameType(et, elementOf(b).getCanonicalType()))
+    return fail(n + " requires vectors of the same non-bool integer type (not translated yet)");
+  std::string k = std::to_string(loops_), i = "pork_ai" + k, j = "pork_aj" + k;
+  auto at = [](const AlgoRange& r, const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  std::string head = "({ " + rangeHead(a, n) + rangeHead(b, n);
+  std::string init = "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
+  std::string both = inRange(a, i) + " && " + inRange(b, j);
+  std::string x = at(a, i), y = at(b, j);
+  if (n == "std::lexicographical_compare") {
+    // Skip the common prefix. A proper prefix precedes the longer range.
+    return Text(head + init + "while (" + both + " && " + x + " == " + y + ") { ++" + i + "; ++" + j +
+                "; } " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
+                " < " + y + ")); })");
+  }
+  auto sorted = [&](const AlgoRange& r, const std::string& which) {
+    return "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
+           ") { if (" + i + " != " + r.f + ") __CPROVER_assert(" + at(r, i + " - 1") + " <= " + at(r, i) +
+           ", " + quoted("precondition of 'std::includes': " + which + " range is sorted") + "); } ";
+  };
+  // Match each occurrence once, including repeated elements.
+  return Text(head + sorted(a, "first") + sorted(b, "second") + init + "while (" + both + ") { if (" +
+              y + " < " + x + ") break; if (" + x + " == " + y + ") ++" + j + "; ++" + i + "; } " +
+              j + " == " + b.l + "; })");
+}
+
 std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   std::string n = fd->getQualifiedNameAsString();
+  if (n == "std::lexicographical_compare" || n == "std::includes") return compareRanges(c, n);
   const Expr* first = nullptr;
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)

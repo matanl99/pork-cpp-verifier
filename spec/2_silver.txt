@@ -1573,6 +1573,13 @@ iterator in a variable, a step or a comparison of one stay
 rejects the call that would make them (a std::span<T> borrows its source
 exclusively, STN-62).
 
+For std::lexicographical_compare and std::includes with four iterators
+over std::vector of the same integer type (except bool), check both
+ranges. Compare the first unequal elements, or the lengths for equal
+prefixes. For includes, check that each range is sorted in nondecreasing
+order and match each occurrence in the second range to a distinct equal
+element in the first. A custom comparator is not translated.
+
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
 std::span<const T> variable shall be translated as on a span parameter, with
