@@ -58,7 +58,7 @@ exec "$REAL_CBMC" "$@"
         print(p.stderr, flush=True)
         if invalid:
             assert p.returncode == 2 and "--silver-racers" in p.stderr, p
-            return
+            return p.stderr
         assert p.returncode == 0, p
         for pid in pids.read_text().splitlines():
             assert not Path("/proc", pid).exists(), pid
@@ -102,6 +102,14 @@ exec "$REAL_CBMC" "$@"
     run("ok", "unknown", invalid=True)
     run("ok", "minisat", "--silver-solver=minisat", invalid=True)
     run("ok", "minisat,minisat-raw", "--silver-jobs=1", invalid=True)
+    # The message names the condition the command line breaks, and only that.
+    for flag in ("--gold", "--diamond"):
+        err = run("ok", "minisat,minisat-raw", flag, invalid=True)
+        assert "not " + flag in err and "--silver-solver" not in err and "receipt" not in err, err
+    err = run("ok", "minisat", "--silver-solver=minisat", "--keep-c=" + str(d / "c"), invalid=True)
+    assert "--silver-solver" in err and "--keep-c" in err and "--gold" not in err, err
+    err = run("ok", "minisat,minisat-raw", "--silver-jobs=1", invalid=True)
+    assert "number of solvers (2)" in err, err
     r, log = run("bad", delay="raw")
     assert "(error)" in r["verdict"] and "stage=2" not in log and pids.read_text(), r
     r, log = run("ok", "minisat", "--silver-budget=1", delay="all")

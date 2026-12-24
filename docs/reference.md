@@ -1053,6 +1053,11 @@ Run two CBMC solvers on each selected function with
 pork --silver --silver-racers=minisat,cadical example.cpp -- -std=c++23
 ```
 
+The portfolio runs plain Silver only: not with `--gold` or `--diamond`,
+another `--silver-prover` than cbmc, `--silver-solver`, `--silver-conflicts`,
+`--keep-c`, `--flow-oracle`, `--receipt-out` or a `--silver-eva-order` other
+than `first`. pork names each of these it finds on the command line.
+
 Choose distinct names from `minisat`, `minisat-raw`, `cadical`, `z3`,
 `bitwuzla` and `cvc5`. External solvers must be installed. The standalone
 participant `esbmc-cpp-native` is described below. The list

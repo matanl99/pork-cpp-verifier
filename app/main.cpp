@@ -134,7 +134,7 @@ llvm::cl::opt<bool> silverSmallWitness(
     llvm::cl::cat(category));
 llvm::cl::list<std::string> racers(
     "silver-racers", llvm::cl::CommaSeparated, llvm::cl::desc("Experimental parallel Silver portfolio, e.g. minisat,cadical with optional esbmc-cpp observer "
-                                             "or esbmc-cpp-native participant"),
+                                             "or esbmc-cpp-native participant; plain Silver only, not with --gold or --diamond"),
     llvm::cl::cat(category));
 llvm::cl::opt<unsigned> firstSeconds("silver-first-timeout", llvm::cl::init(3),
     llvm::cl::desc("First portfolio round in seconds (default 3)"), llvm::cl::cat(category));
@@ -844,14 +844,29 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   const bool racing = !racers.empty();
   if (racing) {
-    if (!silverOpt || goldOpt || silverProver != "cbmc" || silverSolver.getNumOccurrences() || silverConflicts ||
-        !keepC.empty() || silverEvaOrder != "first" || oracleMode() != pork::OracleMode::off || !receiptOut.empty() ||
-        !firstSeconds || !retrySeconds || (proverTimeout.getNumOccurrences() && !proverTimeout) ||
-        retryGrowth < vectorGrowth || retryGrowth >= std::numeric_limits<unsigned>::max() - vectorBound ||
-        (silverJobs && silverJobs < racers.size())) {
-      llvm::errs() << fatal << "--silver-racers needs plain Silver with CBMC, Eva first, positive budgets, "
-                    "retry growth >= growth and at least one job per solver. Cannot combine with --silver-solver, "
-                    "conflicts, receipt output, flow oracle or --keep-c\n";
+    // Each condition the portfolio needs, named, so that the message says
+    // which one the command line breaks.
+    std::vector<std::string> broken;
+    if (!silverOpt) broken.push_back("it needs --silver");
+    if (goldOpt)
+      broken.push_back(std::string("it runs plain Silver, not ") + (diamondOpt ? "--diamond" : "--gold"));
+    if (silverProver != "cbmc") broken.push_back("it needs --silver-prover=cbmc");
+    if (silverSolver.getNumOccurrences()) broken.push_back("it chooses the solvers itself: leave out --silver-solver");
+    if (silverConflicts) broken.push_back("it cannot run with --silver-conflicts");
+    if (!keepC.empty()) broken.push_back("it cannot run with --keep-c");
+    if (silverEvaOrder != "first") broken.push_back("it needs --silver-eva-order=first");
+    if (oracleMode() != pork::OracleMode::off) broken.push_back("it cannot run with --flow-oracle");
+    if (!receiptOut.empty()) broken.push_back("it cannot write a receipt (--receipt-out)");
+    if (!firstSeconds || !retrySeconds || (proverTimeout.getNumOccurrences() && !proverTimeout))
+      broken.push_back("--silver-first-timeout, --silver-retry-timeout and --silver-timeout shall be above 0");
+    if (retryGrowth < vectorGrowth || retryGrowth >= std::numeric_limits<unsigned>::max() - vectorBound)
+      broken.push_back("--silver-retry-growth shall be at least --vector-growth");
+    if (silverJobs && silverJobs < racers.size())
+      broken.push_back("--silver-jobs shall be at least the number of solvers (" + std::to_string(racers.size()) + ")");
+    if (!broken.empty()) {
+      llvm::errs() << fatal << "--silver-racers: ";
+      for (std::size_t i = 0; i < broken.size(); ++i) llvm::errs() << (i ? "; " : "") << broken[i];
+      llvm::errs() << "\n";
       return pork::analysisFailed;
     }
     std::set<std::string> seen;
