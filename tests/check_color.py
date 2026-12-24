@@ -185,19 +185,24 @@ def main():
     # --progress on a terminal: clang's warnings start a line of their own
     # (the progress line is erased first), and redirected they are as with
     # --progress=no.
-    prog = data.parent / "color_progress"
-    # One unit at a time, the warning in the second: the first one's line
-    # stands when clang warns.
-    pcmd = [pork, "--progress=yes", "--jobs=1", str(prog / "other.cpp"), str(prog / "warning.cpp"), "--",
-            "-std=c++23", "-Wunused-function"]
-    _, err = run_pty(pcmd, env)
-    at = err.find("warning.cpp:3:12:")
-    start = err.rfind(ESC + "1m", 0, at) if at >= 0 else -1
-    before = err[:start if start >= 0 else at]
-    if at < 0 or "unused_helper" not in err:
-        errors.append(f"--progress on a terminal lacks clang's warning:\n{err!r}")
-    elif not (before == "" or before.endswith("\n") or before.endswith("\r" + ESC + "K")):
-        errors.append(f"--progress: clang's warning does not start a line:\n{err!r}")
+    prog = (data.parent / "color_progress").resolve()
+    other, warning = str(prog / "other.cpp"), str(prog / "warning.cpp")
+    pcmd = [pork, "--progress=yes", "--jobs=1", other, warning, "--", "-std=c++23", "-Wunused-function"]
+    # Clang may print the full path without a bold prefix. Strip only
+    # styling so the terminal's erase-line sequence remains observable.
+    location = warning + ":3:12: warning:"
+    for term in ("dumb", "xterm-256color"):
+        for jobs in (1, 2):
+            for files in ((other, warning), (warning, other)):
+                args = [*pcmd[:2], f"--jobs={jobs}", *files, *pcmd[5:]]
+                _, err = run_pty(args, {**env, "TERM": term})
+                text = re.sub(r"\x1b\[[0-9;]*m", "", err)
+                before, found, after = text.partition(location)
+                case = f"--progress TERM={term} jobs={jobs} first={Path(files[0]).name}"
+                if not found or "unused_helper" not in after.partition("\n")[0]:
+                    errors.append(f"{case}: missing or interrupted clang warning:\n{err!r}")
+                elif before and not before.endswith(("\n", "\r" + ESC + "K")):
+                    errors.append(f"{case}: clang's warning does not start a line:\n{err!r}")
     quiet = subprocess.run([*pcmd[:1], "--progress=no", *pcmd[2:]], capture_output=True, text=True, env=env)
     piped = subprocess.run([*pcmd[:1], *pcmd[2:]], capture_output=True, text=True, env=env)
     if (piped.stdout, piped.stderr) != (quiet.stdout, quiet.stderr) or "unused_helper" not in piped.stderr:
