@@ -122,6 +122,36 @@ void set_first(std::span<bool> s) {
 // expect: stone: not silver: cannot translate to C: std::span from an array of 4096 elements above --vector-bound
 void flags(Flags& f) { set_first(f); }
 
+// Only the array passed to the callee may change, even at offset zero.
+using Tile = std::array<std::uint8_t, 25>;
+struct Frame { int head; Tile pixels; int tail; };
+struct Tagged { Tile pixels; int tag; };
+
+// rules: SLV-68
+// expect: silver: assuming
+int siblings(Frame& f) {
+  f.head = 1;
+  f.tail = 1;
+  invert_pixels(f.pixels);
+  return 100 / f.head + 100 / f.tail;
+}
+
+// rules: SLV-68
+// expect: silver: assuming
+int tag(Tagged& t) {
+  t.tag = 1;
+  invert_pixels(t.pixels);
+  return 100 / t.tag;
+}
+
+// rules: SLV-68
+// expect: stone: not silver: division by zero
+int changed_pixel(Frame& f) {
+  f.pixels[24] = 1;
+  invert_pixels(f.pixels);
+  return 100 / f.pixels[24];
+}
+
 #ifdef PORK_RUN
 #include <pork/run.hpp>
 PORK_RUN_CASES(

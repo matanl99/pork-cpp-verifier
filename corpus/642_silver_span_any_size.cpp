@@ -132,4 +132,16 @@ void set_first_flag(std::span<bool> s) {
     if (!s.empty()) s[0] = true;
 }
 
+// Index 24 needs more than the default capacity of 24. The induction
+// step must forget the initial 1 even when the span exceeds PORK_CAP:
+// the first iteration has already written zero through the same span.
+// rules: SLV-125, SLV-130
+// expect: stone: not silver: division by zero
+void divide_by_previous(std::span<int> s) {
+    if (s.empty()) return;
+    s[0] = 1;
+    for (std::size_t i = 0; i < s.size(); ++i)
+        s[i] = i >= 24 ? 100 / s[0] : 0;
+}
+
 }  // namespace spanb

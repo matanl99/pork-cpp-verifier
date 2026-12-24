@@ -19,6 +19,16 @@ using process::TempFile;
 
 // CBMC:s inbyggda funktioner i pork:s C-program och kontrakt, mappade till ESBMC.
 constexpr const char* kCompat = R"(/* pork: CBMC builtins mapped to ESBMC */
+/* Heap inputs are malloc byte arrays. For static storage count the enclosing
+   object, including any fields following an initial array member. */
+#define PORK_ESBMC_BYTES(p) (__ESBMC_is_dynamic[__ESBMC_POINTER_OBJECT(p)] ? \
+  __ESBMC_get_object_size(p) : __builtin_object_size(p, 0))
+#define PORK_ESBMC_HAVOC_SPAN(p, n, value) do { \
+  if (__ESBMC_POINTER_OFFSET(p) == 0 && PORK_ESBMC_BYTES(p) == (n) * sizeof(*(p))) \
+    __ESBMC_havoc_object(p); \
+  else \
+    for (unsigned long pork_j = 0; pork_j < (n); ++pork_j) (p)[pork_j] = (value); \
+} while (0)
 #define __CPROVER_assert(c, msg) __ESBMC_assert((c), (msg))
 #define __CPROVER_assume(c) __ESBMC_assume(c)
 #define __CPROVER_isnanf(x) __builtin_isnan(x)

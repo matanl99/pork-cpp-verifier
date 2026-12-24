@@ -359,6 +359,13 @@ and `isinf` to ESBMC's counterparts, and a function without a body always
 counts as an error (`no contract for ...`), as with CBMC. Without that
 mapping ESBMC would only warn and assume an arbitrary value, and report
 success although Pork's checks never ran. The default solver is Bitwuzla.
+When a proof needs arbitrary new elements for a writable integer span
+larger than the model capacity, ESBMC uses `__ESBMC_havoc_object` on
+the backing object only if the span covers it in full. This avoids
+unwinding a byte-copy loop and keeps aliases pointing to the same storage.
+For partial views ESBMC writes individual elements to preserve adjacent
+fields and elements. These writes are subject to the loop unwinding limit.
+
 ESBMC's descriptions are translated to Pork's wording, and the corpus runs
 with both provers (`corpus` and `corpus_esbmc`). ESBMC has no check of its
 own for floating-point division by zero; the same error is found as NaN or

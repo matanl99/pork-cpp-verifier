@@ -221,6 +221,14 @@ Changes since 0.15.0.
   the binary, then in the directory it was built from. `--version` names
   the directory in use, and `--silver` with no contract files in either
   place stops with one error before any verdict.
+- **ESBMC proves a loop that writes a span of any size.** With
+  `--silver-prover=esbmc`, a loop that writes the elements of a span was
+  proved only up to `--vector-bound`, where CBMC proves it for any size:
+  the proof gave the elements arbitrary values through `memcpy`, which
+  ESBMC unrolls as a loop. ESBMC now gets the values through its own
+  operation for a whole object, used only when the span covers the whole
+  object, so that what lies beside the span keeps its values (SLV-68,
+  SLV-130).
 - **A finding of an induction proof that the unrolled loop does not
   confirm.** When a proof by induction failed and the proof with the loop
   unrolled ran out of time or stopped at a bound of the model, the

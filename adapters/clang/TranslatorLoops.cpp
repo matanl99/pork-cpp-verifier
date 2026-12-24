@@ -1316,8 +1316,16 @@ Text Translator::havocSpan(const ClassTemplateSpecializationDecl& spec, const st
   if (!spanExtent(spec) && everyBitPatternIsAValue(et)) {
     byteDecls();
     std::string b = "pork_hb" + std::to_string(loops_);
-    check = "if (" + target + ".size > PORK_CAP) { unsigned char " + b + "[" + target + ".size * sizeof(" + ect +
-            ")]; memcpy(" + target + ".data, " + b + ", " + target + ".size * sizeof(" + ect + ")); } else\n";
+    // ESBMC expands libc memcpy into a loop over an unbounded byte count.
+    // Use whole-object havoc for complete storage and typed writes for slices.
+    check = "if (" + target + ".size > PORK_CAP) {\n"
+            "#ifdef PORK_ESBMC_HAVOC_SPAN\n"
+            "  PORK_ESBMC_HAVOC_SPAN(" + target + ".data, " + target + ".size, " + nondet(ect) + ");\n"
+            "#else\n"
+            "  unsigned char " + b + "[" + target + ".size * sizeof(" + ect + ")];\n"
+            "  memcpy(" + target + ".data, " + b + ", " + target + ".size * sizeof(" + ect + "));\n"
+            "#endif\n"
+            "} else\n";
   } else if (!spanExtent(spec)) {
     check = "PORK_LIMIT(" + target + ".size <= " + bound() + ", " +
             quoted("a std::span<T> whose elements get new values has at most --vector-bound + --vector-growth elements") +
