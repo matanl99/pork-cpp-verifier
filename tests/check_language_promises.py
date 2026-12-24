@@ -1,5 +1,6 @@
 """Check language promises without executing the analyzed fixtures."""
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -29,3 +30,13 @@ expect(analyze("layout.cpp"), "address", "stone")
 packed = analyze("layout.cpp", flags=("-fpack-struct=1", "-Wno-address-of-packed-member"))
 expect(packed, "address", "not-stone: packed field")
 expect(packed, "direct", "stone")
+
+if shutil.which("cbmc"):
+    proof = ("--silver", "--silver-eva=false", "--silver-jobs=1", "--no-silver-cache")
+    for flag in ("", "-ffinite-math-only", "-ffast-math", "-fno-signed-zeros"):
+        output = analyze("finite.cpp", options=proof, flags=(flag,) if flag else ())
+        expect(output, "only_integer", "silver")
+        for name in ("from_bits", "calls_float"):
+            expect(output, name, "stone: not silver (model limit)" if flag else "silver")
+        if flag:
+            assert flag in output, output

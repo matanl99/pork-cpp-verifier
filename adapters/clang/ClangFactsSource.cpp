@@ -1,4 +1,5 @@
 #include "Alignment.hpp"
+#include "FloatingMode.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
@@ -1281,7 +1282,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (translate_ && !f.trusted && !f.local && !f.isConsteval) {
       // The proof planner checks this model limit for the function itself
       // and for every translation that depends on its body.
-      if (owners.transfers())
+      if (const char* flag = unsupportedFloatingMode(ctx_.getLangOpts()); flag && FloatingUse{}.function(*fd)) {
+        auto reason = std::string(kModelLimit) + "floating-point arithmetic does not fit the model with " + flag;
+        notes_.floatingLimits.emplace(usr, reason);
+        f.c = std::unexpected(reason);
+      } else if (owners.transfers())
         f.c = std::unexpected(std::string(kModelLimit) + "local ownership does not fit the model");
       else
         f.c = translateToC(*fd, *translate_, loanContext_.nonNullParams(*fd));
@@ -1901,6 +1906,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // STN-4: en `type X` som ingen TU visar som bibliotekstyp gör ingenting.
   UnitNotes names;
   for (const UnitNotes& n : namesPerFile) {
+    // An inline body may have been compiled with different options in
+    // different units. Preserve the limit regardless of merge order.
+    for (const auto& [key, reason] : n.floatingLimits)
+      if (auto it = facts.find(key); it != facts.end()) it->second.c = std::unexpected(reason);
     names.noReturnPromises.insert(n.noReturnPromises.begin(), n.noReturnPromises.end());
     names.normalExits.insert(n.normalExits.begin(), n.normalExits.end());
     names.system.insert(n.system.begin(), n.system.end());

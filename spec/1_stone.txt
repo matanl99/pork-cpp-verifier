@@ -1692,6 +1692,10 @@ STN-47  Compiler flags  [allows]
 Pork shall analyse with each file's compile command, except that warnings
 shall not be errors (-Werror) and GCC's flags for module dependency scanning
 (-fmodules-ts, -fmodule-mapper=, -fdeps-*) shall be dropped.
+Silver declines floating-point code when the effective compilation options
+change the modeled semantics, including -ffinite-math-only and -ffast-math.
+This limit follows calls and applies if any translation unit compiling a
+shared definition requires it. Independent integer code remains eligible.
 
 STN-48  Reported scope  [test: Analyse.OnlyReportsFunctionsUnderTheGivenDirectories, Analyse.OnlyStillClassifiesThroughCalleesOutside, Analyse.OnlyChecksRequirementsInScope, Analyse.FunctionShownInSeveralPlacesIsInScopeIfAnyIs, Analyse.OnlyComparesTheAbsolutePath, Silver.WantedLimitsTheRootsButNotTheCallees]
 Where --only <dir> is given, pork shall report, prove (Silver) and check
