@@ -174,7 +174,14 @@ class ProgramThrows {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
         if (a.getKind() == TemplateArgument::Type && type(a.getAsType())) return true;
-    if (library(*rd)) return false;
+    if (library(*rd)) {
+      // A member the program specializes alone (`template <> bool
+      // std::less<K>::operator()(...) const`) is code of the program in a
+      // class of the library: its definition is where the program wrote it.
+      for (const CXXMethodDecl* m : rd->methods())
+        if (const FunctionDecl* d = m->getDefinition(); d != nullptr && !library(*d) && function(*d)) return true;
+      return false;
+    }
     for (const CXXMethodDecl* m : rd->methods())
       if (m->isUserProvided() && function(*m)) return true;
     for (const FieldDecl* f : rd->fields())

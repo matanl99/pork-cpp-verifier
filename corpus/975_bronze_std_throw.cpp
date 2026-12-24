@@ -182,6 +182,27 @@ void own_order(int& out, int a, const std::set<Rank>& s, int r) {
   out = a;
 }
 
+// Only the member specialized: the class is the library's, the member the
+// program's.
+struct Grade {
+  int g;
+};
+template <>
+// rules: STN-83
+// expect: stone: assuming throws std::invalid_argument
+constexpr bool std::less<Grade>::operator()(const Grade& a, const Grade& b) const {
+  if (a.g < 0 || b.g < 0) throw std::invalid_argument("negative grade");
+  return a.g < b.g;
+}
+// rules: BRZ-2
+// expect: stone: not bronze: out depends on
+// expect-violation
+void own_member_order(int& out, int a, const std::set<Grade>& s, int g) {
+  PORK_DEPENDS(out, a);
+  (void)s.count(Grade{g});
+  out = a;
+}
+
 // Not exits: an unchecked index, a position left to its default, value_or,
 // and a call in a noexcept function, where the exception ends the program.
 // rules: BRZ-2
