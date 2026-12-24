@@ -111,3 +111,50 @@ int divided(int x) {
   Cell c(x);
   return 100 / c.value();
 }
+
+// A destructor that tests the pointer before deleting it is the same
+// destructor (deleting a null pointer does nothing).
+class Tested {
+ public:
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Tested(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Tested() {
+    // expect-warning: the condition has no effect
+    if (p_ != nullptr) delete p_;
+  }
+  Tested(const Tested&) = delete;
+  Tested& operator=(const Tested&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming std::exchange
+  Tested(Tested&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  Tested& operator=(Tested&& o) noexcept {
+    if (this != &o) {
+      delete p_;
+      p_ = std::exchange(o.p_, nullptr);
+    }
+    return *this;
+  }
+  // rules: SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  int value() const {
+    PORK_PRE(p_ != nullptr);
+    return *p_;
+  }
+
+ private:
+  int* p_;
+};
+
+// rules: SLV-75
+// expect: silver: assuming operator delete
+int tested_moved(int x) {
+  PORK_POST(int r, r == x);
+  Tested a(x);
+  Tested b(std::move(a));
+  return b.value();
+}

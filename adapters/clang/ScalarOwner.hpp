@@ -3,6 +3,19 @@
 #include "PureExchange.hpp"
 
 namespace pork {
+// `f`, `f != nullptr` or `nullptr != f` on this->f.
+inline bool nonNullTest(const clang::Expr* cond, const clang::FieldDecl& f) {
+  using namespace clang;
+  const Expr* e = cond->IgnoreParenImpCasts();
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b && b->getOpcode() == BO_NE) {
+    ASTContext& ctx = f.getASTContext();
+    if (owning_detail::nullConstant(b->getRHS(), ctx)) e = b->getLHS()->IgnoreParenImpCasts();
+    else if (owning_detail::nullConstant(b->getLHS(), ctx)) e = b->getRHS()->IgnoreParenImpCasts();
+    else return false;
+  }
+  return owning_detail::isThisField(e, f);
+}
+
 inline const clang::FieldDecl* scalarOwnerField(const clang::CXXRecordDecl* rd, OwningFields& owners) {
   using namespace clang;
   if (!rd || !rd->hasDefinition()) return nullptr;
@@ -14,7 +27,16 @@ inline const clang::FieldDecl* scalarOwnerField(const clang::CXXRecordDecl* rd, 
       f->getType()->getPointeeType().isVolatileQualified() || !owners.owning(f)) return nullptr;
   const auto* dtor = rd->getDestructor();
   const auto* body = dtor ? dyn_cast_or_null<CompoundStmt>(dtor->getBody()) : nullptr;
-  const auto* del = body && body->size() == 1 ? dyn_cast<CXXDeleteExpr>(body->body_front()) : nullptr;
+  const Stmt* only = body && body->size() == 1 ? body->body_front() : nullptr;
+  // `if (f) delete f;` or `if (f != nullptr) delete f;`: deleting a null
+  // pointer does nothing, so this is the same destructor.
+  if (const auto* test = dyn_cast_or_null<IfStmt>(only);
+      test && !test->getElse() && !test->getInit() && !test->getConditionVariable() && !test->isConstexpr() &&
+      !test->isConsteval() && nonNullTest(test->getCond(), *f)) {
+    only = test->getThen();
+    if (const auto* block = dyn_cast<CompoundStmt>(only)) only = block->size() == 1 ? block->body_front() : nullptr;
+  }
+  const auto* del = dyn_cast_or_null<CXXDeleteExpr>(only);
   return del && !del->isArrayForm() && owners.sanctioned(del) &&
          owning_detail::isThisField(del->getArgument()->IgnoreParenImpCasts(), *f) ? f : nullptr;
 }

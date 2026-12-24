@@ -1118,7 +1118,8 @@ array bounds.
 
 Each concrete owner specialization requires its own STN-106 proof.
 Silver supports, in a class or a class template specialization, a single
-owned arithmetic value with a direct destructor
+owned arithmetic value with a direct destructor (`delete f;`, also
+after a test that f is not null)
 and trivially copyable aggregate payloads that carry no loans. These
 owners can replace their payload through a proved fresh temporary.
 A reader that copies the payload returns a value independent of later
