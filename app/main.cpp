@@ -174,7 +174,7 @@ llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> localOwnersOpt(
-    "local-owners", llvm::cl::desc("Experimental Stone check for a local scalar owner"), llvm::cl::cat(category));
+    "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
     "loans",
     llvm::cl::desc("Loan model (always on, Stone needs both it and the rules): enforce, or report "

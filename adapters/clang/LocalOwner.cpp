@@ -1,4 +1,5 @@
 #include "LocalOwner.hpp"
+#include "OwningField.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ExprCXX.h>
@@ -252,6 +253,8 @@ struct Check {
 }  // namespace
 
 OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
+  reset_ = resetFunction(fd, failure);
+  if (reset_ || failure) return;
   if (isa<CXXMethodDecl>(fd) || fd.isTemplated()) return;
   if (fd.getReturnType()->isPointerType()) {
     Check shape{fd, nullptr, nodes_};

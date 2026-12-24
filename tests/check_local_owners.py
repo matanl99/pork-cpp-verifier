@@ -89,3 +89,6 @@ check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
 check("entry.cpp", {"release": "stone", "early": "not-stone: throws something",
                     "safe": "stone", "local": "stone", "unsafe": reject + "argument may throw",
                     "before": reject + "call to"}, "--local-owners")
+check("reset.cpp", {"repeat": "not-stone: local variable"})
+check("reset.cpp", {"repeat": "stone", "overwrite": "not-stone: local variable",
+                    "leaks": "not-stone: local variable"}, "--local-owners")

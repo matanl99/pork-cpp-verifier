@@ -12,6 +12,7 @@ const clang::FieldDecl* selfLockingMutexOf(const clang::CXXRecordDecl& decl);  /
 namespace pork::loancheck {
 
 Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
+  types_.owningFields().allowReset = ownership_.reset();
   fieldLiveness(cfg);
   std::function<bool(const Stmt*)> refLambda = [&](const Stmt* st) {
     if (st == nullptr) return false;

@@ -2015,6 +2015,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
     return all == nullptr;
   };
   TypeRules types(fd.getASTContext(), trust, assumedTypes, summaries);
+  types.owning().allowReset = ownership.reset();
   if (auto a = promiseAttribute(fd))
     if (stop("attribute '" + *a + "' promises the compiler what Stone does not check (STN-184)")) return first;
   if (auto c = promisingCallee(fd))

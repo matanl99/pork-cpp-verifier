@@ -506,10 +506,15 @@ inline std::optional<std::string> ownedFieldProblem(const clang::FieldDecl& f, O
 }
 
 // Minne per instans (LocalCheck/LoanCheck skapas per funktion).
+bool resetField(const clang::FieldDecl&, OwningUses&);
+bool resetFunction(const clang::FunctionDecl&, std::optional<std::string>&);
+
 class OwningFields {
  public:
+  bool allowReset = false;
   std::optional<std::string> problem(const clang::FieldDecl& f) {
     if (auto it = memo_.find(&f); it != memo_.end()) return it->second;
+    if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
     return memo_[&f] = ownedFieldProblem(f, uses_);
   }
   bool owning(const clang::FieldDecl* f) { return f != nullptr && f->getType()->isPointerType() && !problem(*f); }

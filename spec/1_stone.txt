@@ -5490,7 +5490,7 @@ and the elements it views lie in the array (k + e0 * e1 * ... <= N, the
 same element type): an extra form of STN-191. Otherwise the decay stays
 rejected. Whether an index is within the extents is Silver's.
 
-STN-244  Local scalar ownership  [allows] [test: local_owners]
+STN-244  Local ownership  [allows] [test: local_owners]
 Only with --local-owners, a free function returning void or a non-volatile
 arithmetic value may declare one automatic pointer initialized by ordinary
 global new of an initialized non-volatile arithmetic scalar. The declaration
@@ -5505,7 +5505,7 @@ ordinary if/else with simple scalar conditions, delete and early returns.
 At a join take the union of live and released states from arms that fall
 through. Check each return before removing that path. Assume no correlation
 between tests. Further forms are listed below. Reject all other statements.
-STN-106 remains unchanged for fields. The usual checks on allocation
+STN-106 covers fields with the extension below. The usual checks on allocation
 functions (including STN-185), initializers and loans still apply. The
 option is incompatible with receipt generation. Silver shall report a
 model limit for a function with a local owner and for proofs that need
@@ -5541,3 +5541,5 @@ A visible non-template void function with one scalar pointer parameter, noexcept
 A single direct return of a producer or a single noexcept forwarding call of a consumer inherits its obligation. Each link needs a visible definition. Inference stops after sixteen functions and rejects unresolved chains. Diagnostics follow the direct contract path.
 
 The caller owns the allocation until function entry. A consuming function may take a second boolean, delete the first parameter and then conditionally throw an integer literal. The sibling argument must be a checked scalar read or literal so no permitted argument order can leave a completed allocation unclaimed. After entry the consumer releases before either exit.
+
+With the option, STN-106 also accepts a single private arithmetic pointer initialized to nullptr in a closed class with an empty constructor and deleted copying and moving. clear deletes the field and sets it to nullptr. allocate clears first and stores a fresh scalar initialized from its argument. Failure leaves the field empty. The destructor calls clear. A client starts with an automatic object of this type.
