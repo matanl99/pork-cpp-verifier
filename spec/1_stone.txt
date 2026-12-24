@@ -2509,6 +2509,14 @@ ownership (two values may be the same object) of T, which is not a value
 type`.
 
 STN-89  Empty std::unique_ptr  [rejects]
+A `std::unique_ptr<T, D>` whose T is a class without a definition (the
+opaque handle of a C library, `typedef struct lib_conn lib_conn;`) and whose
+D is a deleter class of the program is a type of Stone as one of a complete
+T: checked code cannot read or write through it (T has no members, and
+`get()`, `release()` and `*p` give a pointer to or an object of the
+incomplete T, which Stone rejects), and destroying it calls D, which is
+checked there (a deleter that is not Stone or trusted rejects the function
+that destroys it). With std::default_delete it is not accepted.
 `*p`, `p->` and `p[i]` on a `std::unique_ptr` (and `*b`, `b->` on a local pointer
 from `p.get()` or `nullptr`) shall not be reached where p may be empty
 ([unique.ptr.single.observers]: the precondition is get() != nullptr). The

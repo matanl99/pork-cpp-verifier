@@ -1429,8 +1429,15 @@ class TypeRules {
               cmp != nullptr && !cmp->isLambda() &&
               !decl.getASTContext().getSourceManager().isInSystemHeader(cmp->getLocation()))
             assumed_.insert("strict weak order '" + cmp->getQualifiedNameAsString() + "::operator()'");
-        for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-          if (auto r = templateArgReason(a, name, tmpl)) return r;
+        // STN-89: std::unique_ptr<T, D> with T a class without a
+        // definition (the opaque handle of a C library) and D a deleter
+        // class of the program: checked code cannot read or write through
+        // it (T has no members), and destroying or resetting it calls D,
+        // which is checked (or trusted) there.
+        bool opaque = tmpl == "std::unique_ptr" && opaqueHandle(*spec);
+        for (unsigned i = 0; i < spec->getTemplateArgs().size(); ++i)
+          if (!(opaque && i == 0))
+            if (auto r = templateArgReason(spec->getTemplateArgs()[i], name, tmpl)) return r;
         assumed_.insert(typeAssumption(decl, tmpl));
         return std::nullopt;
       }
@@ -1901,6 +1908,18 @@ class TypeRules {
       return "template argument " + typeName(a.getAsType()) + " of " + owner +
              " is not a value type" + *w;
     return std::nullopt;
+  }
+
+  // std::unique_ptr<T, D>: T a class without a definition, D a class of the
+  // program (not std::default_delete, which cannot delete an incomplete T).
+  bool opaqueHandle(const ClassTemplateSpecializationDecl& spec) const {
+    const auto& args = spec.getTemplateArgs();
+    if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Type)
+      return false;
+    const CXXRecordDecl* t = args[0].getAsType()->getAsCXXRecordDecl();
+    const CXXRecordDecl* d = args[1].getAsType()->getAsCXXRecordDecl();
+    return t != nullptr && t->getDefinition() == nullptr && !isa<ClassTemplateSpecializationDecl>(t) && d != nullptr &&
+           !ctx_.getSourceManager().isInSystemHeader(d->getLocation());
   }
 
   static std::optional<std::string> userProvidedSpecialMember(const CXXRecordDecl& rd) {
