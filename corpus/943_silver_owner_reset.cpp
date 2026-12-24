@@ -320,3 +320,49 @@ int made_wrong(int x) {
   Made m = Made::make(x);
   return m.value();
 }
+
+// A const reference into the owned value borrows it: the caller's loans
+// follow it as for std::unique_ptr.
+class Viewed {
+ public:
+  // rules: SLV-75
+  // expect: silver: assuming operator delete, operator new
+  explicit Viewed(int v) : p_(new int(v)) {}
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  ~Viewed() { delete p_; }
+  Viewed(const Viewed&) = delete;
+  Viewed& operator=(const Viewed&) = delete;
+  // rules: SLV-75
+  // expect: silver: assuming operator delete
+  void reset() {
+    delete p_;
+    p_ = nullptr;
+  }
+  // rules: STN-106, SLV-75
+  // expect: silver: requires non-empty 'this->p_'
+  const int& operator*() const {
+    PORK_PRE(p_ != nullptr);
+    return *p_;
+  }
+
+ private:
+  int* p_;
+};
+
+// rules: STN-106, SLV-75
+// expect: silver: assuming operator delete, operator new
+int viewed(int x) {
+  PORK_POST(int r, r == x);
+  Viewed v(x);
+  return *v;
+}
+
+// rules: STN-106
+// expect: not-stone: loans: changes 'v.p_' while 'r' borrows 'v.p_[*]'
+int viewed_stale(int x) {
+  Viewed v(x);
+  const int& r = *v;
+  v.reset();
+  return r;
+}

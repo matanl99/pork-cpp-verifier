@@ -335,7 +335,14 @@ class UseScan {
     if (deref == nullptr) return fail(other);
     escapeAt_ = 1;
     if (method_->isConst() && !readOnly(deref, 1)) {
-      if (std::optional<std::string> how = handsOut(escapeAt_); how && !how->starts_with("writes"))
+      std::optional<std::string> how = handsOut(escapeAt_);
+      // `const T& operator*() const { return *f; }`: the result borrows
+      // what f owns, as the result of a non-const method does; the
+      // caller's loans follow it (STN-89 for std::unique_ptr).
+      if (how && *how == "returns a reference into" && method_->getReturnType()->isReferenceType() &&
+          method_->getReturnType().getNonReferenceType().isConstQualified())
+        return;
+      if (how && !how->starts_with("writes"))
         return fail(where() + " " + *how + " what " + name() + " owns, which an owning field does not allow");
       return fail(where() + " is const but may change what " + name() + " owns");
     }

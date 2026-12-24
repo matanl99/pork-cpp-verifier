@@ -538,10 +538,12 @@ succeeds. The remaining value type rules apply to C (STN-4).
      copied by a trivial copy constructor of the same type, or
      the object of a call to a const member function, `f->size()` or
      `(*f).size()`, whose result is a number, an enumeration or void, or is
-     not handed out as below): returning a
-     reference to them, taking their address, binding a reference to them or
-     passing them by reference would hand out a loan of what f owns
-     (`'C::get' returns a reference into what 'f' owns`).
+     not handed out as below), or returned as a const reference
+     (`const T& operator*() const { return *f; }`), which borrows what f
+     owns like the result of a non-const method: taking their address,
+     binding a reference to them or passing them by reference would hand
+     out a loan of what f owns (`'C::get' takes the address of what 'f'
+     owns`).
 The new-expression runs T's constructor (STN-67) and delete runs T's
 destructor (STN-68). Both allocation functions are checked as calls.
 The loan model (STN-62) treats f like a `std::unique_ptr<T>`. The
