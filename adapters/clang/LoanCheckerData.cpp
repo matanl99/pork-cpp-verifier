@@ -997,6 +997,9 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
                 auto it = fieldLiveAfter_.find(c);
                 if (it != fieldLiveAfter_.end() && !it->second.contains({v, p.path.front()})) continue;
               }
+              // STN-96: the moved place is assigned again before the
+              // holder is used: it then reads the new value.
+              if (!optional && !tracked && overlap(p, loan) && assignedBeforeUse(c, p, v, s)) continue;
               if ((tracked ? invalidates : overlap)(p, loan) && !deadSlot(v, id, c, s, live))
                 return failChange(c, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
                                          text(loan) + "' and is used later", v);

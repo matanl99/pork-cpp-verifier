@@ -2074,7 +2074,16 @@ shall occur until x, or an object that contains x, is assigned as a whole,
 or the root is declared anew (a variable in a loop body). A whole assignment
 is the built-in `=`, or an `operator=` that is implicit, defaulted or std,
 whose right-hand side has no such occurrence; a user-provided `operator=`,
-`+=` or any other call is a use. Siblings stay usable (`std::string n =
+`+=` or any other call is a use. A local pointer or reference that holds
+the address of the moved path, of something in it or of an object that
+contains it stays valid over the move, but a read through it would see the
+moved value: it shall not occur after the move either (`moves 'v' while
+'p' borrows 'v' and is used later`), unless such a whole assignment comes
+before every later occurrence of it, on every path, also those an
+exception takes to a handler; it then reads the new value (`const auto* p =
+&v; auto x = std::move(v); v = "new"; return *p;`). An object that holds
+such a pointer or reference keeps the rule without that exception.
+Siblings stay usable (`std::string n =
 std::move(p.namn); p.stad += "s";`). For a direct field of the single value
 of a local or value parameter of type `std::optional<T>`, a move through
 `p->name` likewise permits a later use of `p->value` when the two fields

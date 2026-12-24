@@ -200,6 +200,7 @@ class LoanChecker {
   bool deadSlot(const VarDecl* v, int id, const Stmt* at, const State& s,
                 const std::set<const VarDecl*, SrcLess>& live) const;
   std::set<const VarDecl*, SrcLess> liveAt(const Stmt* at, const State& s) const;
+  bool assignedBeforeUse(const Stmt* move, const Place& moved, const VarDecl* holder, const State& s) const;
   void selfLoanOrder(const VarDecl& vd, const Stmt* at, const State& s);
   void unwinding(const Stmt* at, const State& s);
   static std::vector<Place> extendedTemporaries(const VarDecl& v);
@@ -601,6 +602,7 @@ class LoanChecker {
   const FunctionDecl& fd_;
   const SourceManager& sm_;
   TryPaths tries_;
+  const CFG* cfg_ = nullptr;  // STN-96: followed forward from a move (assignedBeforeUse)
 
                               // STN-175
   std::map<const CFGBlock*, State, SrcLess> thrown_;

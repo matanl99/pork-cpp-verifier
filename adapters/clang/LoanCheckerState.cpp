@@ -55,6 +55,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
       entry.empty.insert(p), entry.emptied.insert(p);
   const auto* order = ac.getAnalysis<PostOrderCFGView>();
   tries_ = tryPaths(cfg);
+  cfg_ = &cfg;
   std::map<const CFGBlock*, State, SrcLess> out;
   auto in = [&](const CFGBlock* b) {
     if (b == &cfg.getEntry()) return entry;
@@ -583,6 +584,93 @@ std::set<const VarDecl*, SrcLess> LoanChecker::liveAt(const Stmt* at, const Stat
           if (const VarDecl* r = rootVar(loans_[id].place)) grew = live.insert(r).second || grew;
   }
   return live;
+}
+
+// STN-96: after `move`, is the moved place assigned as a whole before
+// `holder` (a pointer or reference to it) occurs again, on every path? The
+// address stays valid over a move, and after the assignment a read through
+// it sees the new value. Followed forward through the CFG as the move
+// itself is: an exception before a statement in a try block goes to the
+// handlers with the place still moved (STN-175). A whole assignment is the
+// built-in `=`, or an `operator=` that is implicit, defaulted or std, to the
+// moved path or to an object that contains it. Any occurrence of the holder
+// before that counts as a read, also one in the assignment itself.
+bool LoanChecker::assignedBeforeUse(const Stmt* move, const Place& moved, const VarDecl* holder,
+                                    const State& s) const {
+  const VarDecl* root = rootVar(moved);
+  if (cfg_ == nullptr || root == nullptr || moved.extra != 0 || moved.via != nullptr) return false;
+  if (isa<DecompositionDecl>(holder) || !(holder->getType()->isPointerType() || holder->getType()->isReferenceType()))
+    return false;
+  if (std::ranges::any_of(moved.path, [](const FieldDecl* f) { return f == nullptr; })) return false;
+  // Something else that reaches the holder (a reference to the pointer, a
+  // closure that captures it by reference) reads through it unseen.
+  for (const auto& [w, ids] : s)
+    if (w != holder)
+      for (int id : ids)
+        if (rootVar(loans_[id].place) == holder) return false;
+  std::function<bool(const Stmt*)> mentions = [&](const Stmt* x) {
+    if (x == nullptr) return false;
+    if (const auto* dr = dyn_cast<DeclRefExpr>(x); dr != nullptr && dr->getDecl() == holder) return true;
+    if (const auto* l = dyn_cast<LambdaExpr>(x); l != nullptr && mentions(l->getBody())) return true;
+    return std::ranges::any_of(x->children(), mentions);
+  };
+  auto strip = [](const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+      if (ic == nullptr || ic->getCastKind() != CK_NoOp) return e;
+      e = ic->getSubExpr();
+    }
+  };
+  // `root`, or `root.f.g` with the fields a prefix of the moved path
+  auto covers = [&](const Expr* lhs) {
+    std::vector<const FieldDecl*> fields;
+    const Expr* e = strip(lhs);
+    while (const auto* me = dyn_cast<MemberExpr>(e)) {
+      const auto* f = dyn_cast<FieldDecl>(me->getMemberDecl());
+      if (f == nullptr || me->isArrow()) return false;
+      fields.insert(fields.begin(), f);
+      e = strip(me->getBase());
+    }
+    const auto* dr = dyn_cast<DeclRefExpr>(e);
+    return dr != nullptr && dr->getDecl() == root && fields.size() <= moved.path.size() &&
+           std::equal(fields.begin(), fields.end(), moved.path.begin());
+  };
+  auto assigns = [&](const Stmt* x) {
+    if (const auto* bo = dyn_cast<BinaryOperator>(x)) return bo->getOpcode() == BO_Assign && covers(bo->getLHS());
+    const auto* oc = dyn_cast<CXXOperatorCallExpr>(x);
+    if (oc == nullptr || oc->getOperator() != OO_Equal || oc->getNumArgs() != 2 || !covers(oc->getArg(0))) return false;
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    return md != nullptr && (sm_.isInSystemHeader(md->getLocation()) || !md->isUserProvided());
+  };
+  std::vector<std::pair<const CFGBlock*, unsigned>> todo;
+  for (const CFGBlock* b : *cfg_)
+    for (unsigned i = 0; i < b->size(); ++i)
+      if (auto cs = (*b)[i].getAs<CFGStmt>(); cs && cs->getStmt() == move) todo.push_back({b, i + 1});
+  if (todo.empty()) return false;
+  std::set<const CFGBlock*> visited;
+  while (!todo.empty()) {
+    auto [b, i] = todo.back();
+    todo.pop_back();
+    bool assigned = false;
+    for (; i < b->size() && !assigned; ++i) {
+      const Stmt* x = nullptr;
+      if (auto cs = (*b)[i].getAs<CFGStmt>()) x = cs->getStmt();
+      else if (auto ci = (*b)[i].getAs<CFGInitializer>()) x = ci->getInitializer()->getInit();
+      if (x == nullptr) continue;
+      if (const auto* ds = tries_.dispatches(x))
+        for (const CFGBlock* d : *ds)
+          if (visited.insert(d).second) todo.push_back({d, 0});
+      if (mentions(x)) return false;
+      // the variable declared anew (a loop body): the holder cannot reach it
+      if (const auto* ds = dyn_cast<DeclStmt>(x); ds != nullptr && llvm::is_contained(ds->decls(), root)) assigned = true;
+      else assigned = assigns(x);
+    }
+    if (assigned) continue;
+    for (const CFGBlock::AdjacentBlock& succ : b->succs())
+      if (const CFGBlock* n = succ.getReachableBlock(); n != nullptr && visited.insert(n).second) todo.push_back({n, 0});
+  }
+  return true;
 }
 
 // STN-68: vd lånar ur sig självt. Vem i vd som håller lånet är okänt, så

@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- A pointer or reference to a moved local may be used again once the local
+  is assigned as a whole (`const auto* p = &v; auto x = std::move(v);
+  v = "new"; return *p;`). The assignment has to come before every later
+  use of the pointer, on every path, including the paths an exception takes
+  to a handler (STN-96).
+
 - A type invariant that calls a method of its object is now proved when
   the object holds other objects with invariants. Before, the invariant was
   reported as an error (`invariant of 'T' inside '*this' on entry to ...`).
