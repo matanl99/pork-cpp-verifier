@@ -637,6 +637,12 @@ class Checker {
     // const (`(int&)x`, `const_cast`, `(T*)p` på en const-pekare) står inte
     // på tillåtelselistan; den stoppades bara av lånemodellen.
     if (isa<ExplicitCastExpr>(c) && removesConst(*c)) return std::string("cast removes const");
+    // C converts `const int*` to `int*` implicitly, with only a warning
+    // (C11 6.5.16.1 constraint, diagnosed as a warning by clang and gcc): a
+    // write through the result to a const object is undefined (6.7.3p6).
+    // C++ rejects the conversion, so this is C only.
+    if (!isa<ExplicitCastExpr>(c) && !types_.context().getLangOpts().CPlusPlus && removesConst(*c))
+      return std::string("implicit conversion removes const (C allows it with a warning; keep the const)");
     switch (c->getCastKind()) {
       case CK_LValueToRValue: case CK_NoOp:
       case CK_IntegralCast: case CK_IntegralToBoolean: case CK_IntegralToFloating:

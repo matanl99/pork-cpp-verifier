@@ -1227,7 +1227,11 @@ Numeric conversions (implicit, static_cast, C-style, functional) between
 value types shall be allowed, and pointer to bool and nullptr to pointer
 (STN-39). A cast to void (`(void)x;`, `static_cast<void>(f(x));`) shall be
 allowed as an expression statement, analysed as its operand. The analysis shall reject reinterpret_cast, const_cast,
-dynamic_cast and other casts to or from pointers.
+dynamic_cast and other casts to or from pointers. A cast that removes const
+from an object or from what a pointer points to is rejected; in C so is an
+implicit conversion that does (`int* w = &c;` with `const int c`, an
+argument or a return), which C allows with a warning only (C11 6.5.16.1)
+and through which a write to a const object is undefined (6.7.3p6).
 
 STN-20  Side effects only at statement level
 `++`, `--`, `=` and compound assignment (including struct assignment) shall
