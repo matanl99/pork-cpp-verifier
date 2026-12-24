@@ -449,6 +449,8 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
   if (ownership_.acquire(e) && ownership_.produces()) return {};
   if (ownership_.acquire(e))
     return {{{rootOf(ownership_.owner(), Root::object), {nullptr}}, false}};
+  // STN-244: a fresh scalar given straight to a consumer borrows nothing.
+  if (isa<CXXNewExpr>(e) && ownership_.checked(e)) return {};
   if (const auto* c = dyn_cast<CallExpr>(e)) return callResult(c, s);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return constructResult(c, s);
   if (const auto* l = dyn_cast<InitListExpr>(e)) {

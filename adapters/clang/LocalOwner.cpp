@@ -362,21 +362,51 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
     nodes_.insert(release);
     return;
   }
-  if (block->size() == 1) {
-    const auto* call = dyn_cast<CallExpr>(block->body_front());
-    if (call && call->getDirectCallee() && consumer(*call->getDirectCallee())) {
-      const auto* argument = dyn_cast<CallExpr>(call->getArg(0)->IgnoreParenImpCasts());
-      Check shape{fd, nullptr, nodes_};
-      if (!argument || !argument->getDirectCallee() || !shape.factory(*argument->getDirectCallee())) return;
-      // A sibling may run after the factory but before the callee takes over.
+  // STN-244: a body of direct transfers, `consume(make(...))` or
+  // `consume(new T(v))`, with scalar declarations between them and a final
+  // return of a scalar value. Nothing is live between the statements.
+  {
+    Check shape{fd, nullptr, nodes_};
+    std::set<const FunctionDecl*> calls;
+    std::set<const Stmt*> allocations;
+    bool any = false, shaped = true;
+    for (auto it = block->body_begin(); shaped && it != block->body_end(); ++it) {
+      const Stmt* s = *it;
+      if (const auto* v = declaration(s); v && scalar(v->getType()) && shape.value(v->getInit())) continue;
+      if (const auto* ret = dyn_cast<ReturnStmt>(s); ret && it + 1 == block->body_end()) {
+        shaped = !ret->getRetValue() || shape.value(ret->getRetValue());
+        continue;
+      }
+      const auto* call = dyn_cast<CallExpr>(s);
+      if (!call || !call->getDirectCallee() || !consumer(*call->getDirectCallee())) {
+        shaped = false;
+        break;
+      }
+      const Expr* given = call->getArg(0)->IgnoreParenImpCasts();
+      if (const auto* argument = dyn_cast<CallExpr>(given);
+          argument && argument->getDirectCallee() && shape.factory(*argument->getDirectCallee())) {
+        for (const auto* arg : argument->arguments())
+          if (!shape.value(arg)) shaped = false;
+        calls.insert(argument->getDirectCallee());
+      } else if (const auto* n = dyn_cast<CXXNewExpr>(given);
+                 n && !n->isArray() &&
+                 shape.allocation(n, call->getDirectCallee()->getParamDecl(0)->getType())) {
+        allocations.insert(n);
+      } else {
+        shaped = false;
+        break;
+      }
+      // A sibling may run after the allocation but before the callee takes over.
       if (call->getNumArgs() == 2 && !shape.value(call->getArg(1))) {
         failure = "local ownership: argument may throw before transfer";
         return;
       }
-      for (const auto* arg : argument->arguments())
-        if (!shape.value(arg)) return;
-      callees_.insert(call->getDirectCallee());
-      callees_.insert(argument->getDirectCallee());
+      calls.insert(call->getDirectCallee());
+      any = true;
+    }
+    if (shaped && any) {
+      callees_.insert(calls.begin(), calls.end());
+      nodes_.insert(allocations.begin(), allocations.end());
       return;
     }
   }

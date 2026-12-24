@@ -11,6 +11,11 @@ The missing_path function leaves an owner live on one path. Unrestricted loops a
 general exception handlers remain outside the supported subset even where both
 paths would release the object. The ordinary_loan case needs no option.
 
+In [direct.cpp](direct.cpp), a fresh owner goes straight to a consumer,
+from a factory or a new-expression (direct, direct_new). A releaser that may
+throw or release on one path only, a result that is only read, and any other
+statement among the transfers are rejected.
+
 In [lend.cpp](lend.cpp), the owner is lent to calls that only read or
 write through it (transfer, local). A pointer the callee returns may not
 be used after the release (returned), and a callee that may throw would

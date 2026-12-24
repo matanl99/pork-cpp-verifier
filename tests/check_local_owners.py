@@ -94,6 +94,12 @@ check("lend.cpp", {"transfer": "stone", "local": "stone",
                    "throws": reject + "lends the owner to 'checked_read', which may throw",
                    "freed_inside": "not-stone: calls non-stone 'sneaky'",
                    "undefined": reject + "lends the owner to 'declared_only', which may throw"}, "--local-owners")
+check("direct.cpp", {"direct": "stone", "direct_new": "stone",
+                     "throwing": reject + "call to 'create' requires an owner",
+                     "half": reject + "call to 'create' requires an owner",
+                     "leak": reject + "call to 'create' requires an owner",
+                     "uninitialized": "not-stone: new-expression",
+                     "after": reject + "call to 'create' requires an owner"}, "--local-owners")
 check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
                       "second": reject, "conditional": "not-stone",
                       "accidental": reject + "call to 'forward -> drop'",
