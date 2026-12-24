@@ -1422,7 +1422,11 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && sm_.isInSystemHeader(rd->getLocation()))  // SLV-76
     for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)
-      if (userMove(a) || userAssign(a))
+      // SLV-74: std::optional<T> over an owner T (calleeDestroys): its
+      // construction from a T moves by T's constructor, its destruction
+      // runs T's destructor, and every non-const operation on it is
+      // refused (destroysInStd).
+      if ((userMove(a) || userAssign(a)) && !(optionalSpec(rd) != nullptr && calleeDestroys(a)))
         return fail("type " + recordName(*rd) + " over " + a.getAsString() +
                     ", whose copy, move or assignment runs a user-provided one (not translated yet)");
   if (const auto* spec = optionalSpec(rd)) return optionalStruct(*spec);
@@ -1684,6 +1688,29 @@ Text Translator::optionalConstruct(const CXXConstructExpr& c, const ClassTemplat
   TRY(name, cType(c.getType()));
   if (c.getNumArgs() == 0 || isNullopt(c.getArg(0)->getType())) return "(" + name + "){0}";
   if (c.getNumArgs() != 1) return fail("constructor of " + recordName(spec));
+  // SLV-74: an owner value moved in: T's own move constructor fills the
+  // payload, from the argument as an lvalue (a prvalue argument is a
+  // temporary, refused before).
+  if (QualType vt = optionalValue(spec); calleeDestroys(vt)) {
+    const Expr* arg = c.getArg(0);
+    if (!arg->isXValue() || !ctx_.hasSameUnqualifiedType(arg->getType(), vt))
+      return fail("std::optional over " + vt.getAsString() + " constructed other than from a moved value");
+    const CXXRecordDecl* rd = vt->getAsCXXRecordDecl()->getDefinition();
+    const CXXConstructorDecl* move = nullptr;
+    for (const CXXConstructorDecl* k : rd->ctors())
+      if (k->isMoveConstructor() && k->isUserProvided() && !k->isDeleted()) move = k;
+    if (move == nullptr) return fail("std::optional over " + vt.getAsString() + " without a user-provided move constructor");
+    TRY(ct, cType(vt));
+    TRY(src, pointerArgument(move->getParamDecl(0)->getType(), arg));
+    std::string mname = cFunctionName(*move);
+    if (!move->isDefined()) {
+      out_.externals[mname] = std::string();
+      out_.contracts.emplace(mname, trustName(*move));
+    }
+    std::string tmp = "pork_c" + std::to_string(++loops_);
+    return "(" + name + "){1, ({ " + ct + " " + tmp + " = " + nondet(ct) + "; " + mname + "(&" + tmp + ", " + src +
+           "); " + tmp + "; })}";
+  }
   TRY(v, optionalPayload(c.getArg(0), optionalValue(spec)));
   return "(" + name + "){1, " + v + "}";
 }

@@ -1105,7 +1105,11 @@ argument for it, in a direct call of a non-virtual function or a
 construction with a body in the program, is not a temporary of the caller.
 When a parameter's lifetime ends is implementation-defined
 ([expr.call]/7); its destructor reaches only what it owns, so the choice
-does not change the program. Everything else that runs a user-provided
+does not change the program. A std::optional<T> over such a class is
+constructed from a moved T by T's move constructor and, as a local,
+destroyed by T's destructor when it holds a value; any other construction
+of its value is not translated, and Stone's rules for std calls that may
+run a destructor refuse its non-const operations. Everything else that runs a user-provided
 destructor shall not be translated yet: temporaries, other parameters
 passed by value, returning such a local or parameter (elision makes the
 destruction depend on the compiler), locals whose bases run one,

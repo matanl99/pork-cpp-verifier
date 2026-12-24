@@ -617,7 +617,11 @@ Text Translator::stmt(const Stmt* s) {
         const CXXDestructorDecl* dd = directDestructor(vd->getType());
         const auto* uspec = uniqueSpec(vd->getType());
         std::optional<std::string> members;
-        if (dd == nullptr && uspec == nullptr && !(members = memberDestruction(vd->getType(), n)))
+        // SLV-74: std::optional<T> over an owner T runs T's destructor when
+        // it holds a value.
+        if (const auto* ospec = optionalSpec(vd->getType()); ospec != nullptr && calleeDestroys(optionalValue(*ospec)))
+          members = "if (" + n + ".has) " + destructorCall(*directDestructor(optionalValue(*ospec)), "&" + n + ".v");
+        if (dd == nullptr && uspec == nullptr && !members && !(members = memberDestruction(vd->getType(), n)))
           return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
         if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
           return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
