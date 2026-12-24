@@ -54,8 +54,44 @@ std::string choices(const std::string& name, std::string_view body) {
 
 using Bytes = std::set<unsigned>;
 
-Bytes alphabet(std::string_view) {
-  return {0, 9, 10, 13, 32, '0', '9', ',', '/', ':', '<', '>', '&', 'a', 128, 195, 255};
+Bytes alphabet(std::string_view entry) {
+  Bytes bytes{0, 9, 10, 13, 32, '0', '9', ',', '/', ':', '<', '>', '&', 'a', 128, 195, 255};
+  // Every integer boundary k splits the unsigned byte space at k and
+  // k+1. Split signed and unsigned order at 128. Keep both ends of each
+  // resulting interval. Numeric uses can still distinguish its interior.
+  Bytes cuts{0, 128, 256};
+  while (!entry.empty() && cuts.size() < 48) {
+    auto end = entry.find('\n');
+    auto line = entry.substr(0, end);
+    entry.remove_prefix(end == entry.npos ? entry.size() : end + 1);
+    if (line.starts_with('#') || line.find_first_of("<>=!-") == line.npos) continue;
+    // Ignore diagnostic strings and identifiers (line numbers, generated
+    // names). Constants in arithmetic also help when a digit is used twice.
+    while (!line.empty() && cuts.size() < 48) {
+      auto i = line.find_first_of("0123456789\"");
+      if (i == line.npos) break;
+      if (line[i] == '"') {
+        auto close = line.find('"', i + 1);
+        if (close == line.npos) break;
+        line.remove_prefix(close + 1);
+        continue;
+      }
+      int value{};
+      auto result = std::from_chars(line.data() + i, line.data() + line.size(), value);
+      bool generated = i && std::string_view("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_").contains(line[i-1]);
+      bool negative = i && line[i-1] == '-';
+      line.remove_prefix(result.ptr - line.data());
+      if (generated || result.ec != std::errc{} || value > 255 || (negative && value > 128)) continue;
+      unsigned k = negative && value ? 256 - value : value;
+      cuts.insert(k);
+      cuts.insert(k + 1);
+    }
+  }
+  for (unsigned cut : cuts) {
+    if (cut < 256) bytes.insert(cut);
+    if (cut) bytes.insert(cut - 1);
+  }
+  return bytes;
 }
 
 std::set<unsigned> lengths(std::string_view entry) {
@@ -126,8 +162,8 @@ std::string strings(std::string_view harness, std::string_view entry) {
       auto bytes = alphabet(entry);
       // Independent symbolic choices at both ends, including the final
       // byte of longer inputs. Middle bytes beyond the prefix remain free.
-      for (std::string index : {"0ul", "1ul", "2ul", "3ul", "4ul", "5ul", "6ul", "7ul", "last"}) {
-        auto guard = index == "last" ? "8ul" : index;
+      for (std::string index : {"0ul", "1ul", "last"}) {
+        auto guard = index == "last" ? "2ul" : index;
         if (index == "last") index = name + ".size - 1ul";
         out += "\n  __CPROVER_assume(" + name + ".size <= " + guard;
         for (auto b : bytes)

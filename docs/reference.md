@@ -1096,7 +1096,14 @@ remain mandatory. Quick skips interval after a candidate failure.
 
 For direct string and string_view harness inputs, samples tries lengths
 0, 1, 2, 4 and 8 and neighbours of literal size comparisons within the
-existing model. The first eight bytes and the last byte independently
+existing model. The first two bytes and the last byte independently
 range over whitespace, digits, delimiters, NUL and high bytes. A view
 keeps its original backing storage. No terminator is added. Only the
 ordinary model's findings are reported, even on a probe timeout.
+
+Samples splits the byte alphabet at integer constants and their
+successors, retaining both edges of each interval. This is a bounded
+heuristic over the translation. A byte 255 is distinct from an EOF
+argument. The program still performs its own promotions and locale
+dependent classification. Neither search nor interval proofs infer that
+two members of a class are interchangeable.

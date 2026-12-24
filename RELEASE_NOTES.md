@@ -169,6 +169,10 @@ Changes since 0.15.0.
   `std::string` and `std::string_view` inputs are sampled within the
   size limits of the original model, over the first positions and the
   last byte, with embedded NUL and high bytes among the values.
+- **Byte values for string samples follow the program.** The sampled
+  bytes are split at the integer constants that the translated
+  conditions compare with, and at the sign bit, keeping both sides of
+  each boundary. This only guides the search.
 
 ### Receipts for libraries
 

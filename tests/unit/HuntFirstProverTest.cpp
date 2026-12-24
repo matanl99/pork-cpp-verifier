@@ -185,3 +185,17 @@ TEST(Prepass, SamplesKeepPrecisionAndTheOriginalBody) {
   EXPECT_TRUE(probe.last.contains("pork_a0 == 0x1.999999999999ap-4"));
   EXPECT_TRUE(probe.last.contains("pork_a0 == 0x0p+0"));
 }
+
+TEST(Prepass, CharacterClassesKeepEdgesAndArithmeticConstants) {
+  Fake probe(kProved), rest(kProved);
+  pork::Prepass p("samples", &probe, rest);
+  std::string input =
+      "int f__entry(void) { return c >= ((int)48) && c <= ((int)57) && c - ((int)53) && c != -87; }\n"
+      "void pork_harness(void)\n{\n"
+      "  struct v_std__basic_string_char__id pork_a0 = __VERIFIER_nondet_s();\n"
+      "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n  f__entry(pork_a0);\n}\n";
+  p.prove(input);
+  EXPECT_EQ(rest.last, input);
+  for (int n : {47, 48, 49, 52, 53, 54, 56, 57, 58, 169})
+    EXPECT_TRUE(probe.last.contains("data[0ul] == " + std::to_string(n) + " ")) << n;
+}

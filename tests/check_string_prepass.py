@@ -21,6 +21,10 @@ int scan(std::string_view v) {
   while (i < v.size() && v[i] != 0) ++i;
   return v[i];
 }
+int hex(std::string_view s) { return 1 / !(s.size() == 1 && s[0] == 'F'); }
+int digit(std::string_view s) { return s.size() && s[0] >= '0' && s[0] <= '9' ? 1 / (s[0] - '5') : 0; }
+int xml(std::string_view s) { return 1 / !(s.size() == 2 && s[0] == '?' && s[1] == '>'); }
+int utf(std::string_view s) { return 1 / !(s.size() == 2 && (unsigned char)s[0] == 195 && (unsigned char)s[1] == 169); }
 """
 with tempfile.TemporaryDirectory() as t:
     src = Path(t) / 'strings.cpp'
@@ -30,7 +34,7 @@ with tempfile.TemporaryDirectory() as t:
                 '--silver-eva=false', '--silver-jobs=1', str(src), '--', '-std=c++23']
         out = subprocess.check_output(args, stderr=subprocess.STDOUT, text=True)
         assert 'owned: silver' in out, out
-        for name in ('past', 'nul', 'byte', 'separator', 'scan'):
+        for name in ('past', 'nul', 'byte', 'separator', 'scan', 'hex', 'digit', 'xml', 'utf'):
             assert name + ': stone: not silver (error)' in out, out
         if mode == 'samples':
             assert 'prepass samples' in out and ', 0 probes' not in out, out
