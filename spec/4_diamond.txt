@@ -1,0 +1,69 @@
+Diamond – verified replacement of a named reference
+
+DIA-1  Binding
+PORK_EQUIVALENT(reference) on an implementation I declares a mandatory
+contract with one distinct function R. Bind by declaration identity,
+including the canonical signature. All declarations of I must agree.
+Reject ambiguous, missing and self bindings. Record the source location.
+Ordinary compilation preserves the runtime behavior of I.
+
+DIA-2  Independent evidence
+Require actual translated bodies of both functions and their executable
+dependencies. R must independently reach Silver. Neither body may reach
+the other through calls. Reject cycles of proof dependencies. Report
+shared project helpers separately from trusted assumptions. Shared code
+can reproduce a common mistake. A reviewer must establish that R is an
+appropriate specification. Graph checks cannot establish authorship or
+algorithmic independence.
+
+DIA-3  Domain and safety
+Let D be the common valid input states with the reported model bounds.
+For all x in D, evaluate PRE_R safely. Exhibit an x satisfying PRE_R.
+For every such x, prove PRE_I is defined and true. Prove I safe and its
+other contracts valid on all of PRE_I, including inputs outside PRE_R.
+R has no obligation outside PRE_R except well-defined domain evaluation.
+A failed or undefined check cannot be discarded by an assumption.
+
+DIA-4  Observations
+Run the bodies on separate copies of the same valid input, preserving all
+allowed aliasing. Require normal returns on the compared domain. Normal
+return means reaching a return or legal fallthrough without a throw, trap,
+abort, failed check or blocked path. Require a finite execution proof
+for both runs, e.g. straight-line acyclic code or complete unwinding with
+successful unwinding assertions. Reject unsupported effects and unproved
+bounds. The result asserts no termination property outside that domain.
+Compare the return value and the union of observable output parameters
+and receiver state, including unchanged values. Compare records field by
+field, omitting padding. Compare supported floating representations
+bitwise, including signed zero. Decline unsupported representations,
+pointer identity, external effects and incompatible target semantics.
+
+DIA-5  Levels
+A relation that holds makes a postcondition on PRE_R. It can supply Gold
+when an otherwise valid alternative output exists there and violates
+the relation. No extra POST is necessary. An empty set of observations
+does not supply this witness. Independent explicit contracts still apply.
+Diamond requires Gold, all obligations above and no additional model
+restriction on the reference domain. A user precondition is part of the
+contract. An artificial size cap is a model restriction even if both
+executions share it. A proved sufficient loop bound is not an input cap.
+
+DIA-6  Decision table
+Assume Stone, successful declared flow checks and all ordinary obligations
+unless the row says otherwise. Report the first blocking obligation.
+
+Outcome                              Silver   Gold                 Diamond
+Equal, full coverage, witness         yes      yes                  yes
+Equal, common reported size cap       yes      with witness         no
+Equal, no restricting output          yes      no                   no
+Different result or missing input     no       no                   no
+Unknown, unsupported or timeout        no       no                   no
+Empty reference domain                no       no                   no
+Unsafe body, invalid PRE or POST       no       no                   no
+Incomplete unwinding or abnormal exit no       no                   no
+No relation declared                  ordinary Silver and Gold rules only
+
+A timeout or an unsupported obligation is not a counterexample. A real
+difference identifies a common input and the two observed outcomes.
+A failed mandatory relation prevents using the function as Silver evidence
+for callers. Shield keeps its separate product inventory and coverage rules.
