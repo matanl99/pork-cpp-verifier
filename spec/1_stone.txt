@@ -5678,3 +5678,10 @@ sizeof(int) on an allocation of known positive length. The null arm frees
 the old allocation and returns. Success invalidates all old aliases and
 transfers the preserved initialized prefix to a distinct identity, even
 if the address has not changed. Initialize new elements before reading.
+
+STN-245  Packed field alignment [allows] [rejects]
+A scalar field may be read or assigned directly even with reduced
+alignment. Its address shall not escape, including through a reference
+or a member call, unless both the enclosing record alignment and the
+field offset guarantee the natural alignment of its type. Use the actual
+target layout, including packing pragmas and compilation flags.

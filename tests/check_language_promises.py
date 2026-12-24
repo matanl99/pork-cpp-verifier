@@ -24,3 +24,8 @@ for jobs in (1, 4):
             expect(result, client, "not-stone: calls non-stone 'stop'")
         for control in ("normal_local", "throwing_local", "throwing", "use_ordinary"):
             expect(result, control, "stone")
+
+expect(analyze("layout.cpp"), "address", "stone")
+packed = analyze("layout.cpp", flags=("-fpack-struct=1", "-Wno-address-of-packed-member"))
+expect(packed, "address", "not-stone: packed field")
+expect(packed, "direct", "stone")

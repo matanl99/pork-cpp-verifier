@@ -94,6 +94,7 @@ add_library(pork_clang STATIC
   adapters/clang/CheckerExpressions.cpp
   adapters/clang/LocalOwner.cpp
   adapters/clang/ResetOwner.cpp
+  adapters/clang/Alignment.cpp
   adapters/clang/ArrayOwner.cpp
   adapters/clang/ClosedRegion.cpp
   adapters/clang/CStorage.cpp

@@ -1,3 +1,4 @@
+#include "Alignment.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
@@ -1152,6 +1153,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.reasons.empty()) f.local = f.reasons.front();
       f.declHashes = dep.declHashes();
     }
+    if (!f.trusted && !f.local) f.local = alignmentProblem(*fd);
     // Keep only stable identifiers past the lifetime of this AST.
     if (notes_.multipleUnits && fd->isExternallyVisible() && !f.trusted && !f.local &&
         !isa<CXXConstructorDecl, CXXDestructorDecl>(fd) && mayReturnNormally(*fd))
