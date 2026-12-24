@@ -139,7 +139,8 @@
 #if defined(PORK_ANALYSIS)
 namespace pork {
 [[clang::annotate("pork::pre")]] constexpr void pre(bool) noexcept {}
-[[clang::annotate("pork::proved_for")]] constexpr void proved_for(bool) noexcept {}
+[[clang::annotate("pork::proved_for")]] constexpr void proved_for(decltype(sizeof(0))) noexcept {}
+[[clang::annotate("pork::proof_value")]] int proof_value(bool);
 template <typename F>
 [[clang::annotate("pork::post")]] constexpr void post(const F&) noexcept {}
 template <typename T>
@@ -154,7 +155,8 @@ template <typename... T>
 }  // namespace pork
 #define PORK_PRE(...) ::pork::pre(__VA_ARGS__)
 // Only a fallback proof domain. It never restricts an ordinary call.
-#define PORK_PROVED_FOR(...) ::pork::proved_for(__VA_ARGS__)
+// Keep the operand unevaluated in the analysis CFG as in the runtime header.
+#define PORK_PROVED_FOR(...) ::pork::proved_for(sizeof(::pork::proof_value(__VA_ARGS__)))
 // Bronze (spec/3_bronze.txt): the output may depend only on the allowed places.
 #define PORK_DEPENDS(output, ...) ::pork::depends(output __VA_OPT__(, ) __VA_ARGS__)
 #define PORK_DEPENDS_RESULT(...) ::pork::depends_result(__VA_ARGS__)

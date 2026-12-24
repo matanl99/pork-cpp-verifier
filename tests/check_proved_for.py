@@ -221,7 +221,13 @@ int outside_size(std::string_view s) {
 }
 int caller_size(std::string_view s) { return outside_size(s); }
 int impossible(std::string_view s) { PORK_PRE(s.size() > 5); PORK_PROVED_FOR(s.size() <= 4); return 0; }
-struct Fake { int size() const { return 1; } };
+struct Fake {
+  int size() const { return 1; }
+  int count() const { return 1; }
+};
+int counted(const Fake& x) { PORK_PROVED_FOR(x.count() <= 4); return 1; }
+int calls_counted(const Fake& x) { return counted(x); }
+int bad_body(const Fake& x, int n) { PORK_PROVED_FOR(x.count() <= 4); return 42 / n; }
 int fake_size(Fake x) { PORK_PROVED_FOR(x.size() == 1); return 0; }
 int mutating(std::string_view s, int x) { PORK_PROVED_FOR(s.size() <= ++x); return 0; }
 std::string_view global;
@@ -237,7 +243,7 @@ exec "$REAL_CBMC" "$@"
 """)
     cmd.remove("--silver-solver=auto")
     cmd.insert(1, "--vector-bound=6")
-    rows, _ = run(env)
+    rows, diagnostics = run(env)
     for method, field in (("count", "items"), ("nested", "team.players")):
         row = rows["Bag::" + method]
         assert row["level"] == "silver" and row["proved_for"].endswith(field + ".size() <= 4"), row
@@ -250,5 +256,11 @@ exec "$REAL_CBMC" "$@"
     for name in ("outside_size", "caller_size", "Bag::outside", "via_bag"):
         assert "division by zero" in rows[name]["verdict"], name
     assert "no witness" in rows["impossible"]["verdict"]
-    for name in ("fake_size", "mutating", "hidden_size"):
-        assert "side effect in PORK_PROVED_FOR" in rows[name]["verdict"], name
+    for name in ("fake_size", "counted", "calls_counted", "mutating", "hidden_size"):
+        row = rows[name]
+        assert row["level"] in ("silver", "gold", "diamond"), row
+        assert not row["declared_proved_for"] and not row["proved_for"], row
+    assert "division by zero" in rows["bad_body"]["verdict"]
+    for problem in ("calls 'Fake::size'", "calls 'Fake::count'", "side effect in PORK_PROVED_FOR",
+                    "unsupported size receiver"):
+        assert "PORK_PROVED_FOR ignored: " + problem in diagnostics, diagnostics

@@ -500,6 +500,7 @@ std::expected<CFunction, std::string> Translator::run() {
   };
   std::vector<Cond> pre;
   std::string proofConditionText;
+  bool sawProofCondition = false;
   const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
   const std::string precondition = "precondition of '" + shownName + "'";
   std::vector<const LambdaExpr*> posts;
@@ -523,10 +524,10 @@ std::expected<CFunction, std::string> Translator::run() {
   auto it = stmts.begin();
   for (; body != nullptr && it != stmts.end(); ++it) {
     if (const Expr* bound = proofCondition(*it)) {
-      if (!proofConditionText.empty()) return fail("only one PORK_PROVED_FOR per function");
+      if (sawProofCondition) return fail("only one PORK_PROVED_FOR per function");
+      sawProofCondition = true;
       if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
-      if (!validProofCondition(bound, ctx_, !ctor))
-        return fail("PORK_PROVED_FOR requires a pure expression over parameters");
+      if (!validProofCondition(bound, ctx_, !ctor)) continue;
       inContract_ = true;
       auto condition = expr(bound);
       inContract_ = false;

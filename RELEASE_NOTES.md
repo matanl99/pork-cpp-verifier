@@ -376,6 +376,11 @@ Changes since 0.15.0.
   nested fields, as in `PORK_PROVED_FOR(items_.size() <= 4)`.
   `--silver-find-bound` tries such bounds on sequence fields of the
   receiver and suggests one only when it has a witness and a proof.
+- **A `PORK_PROVED_FOR` condition that cannot be modelled gives a
+  warning.** A condition that calls a method of the program, for
+  example, is reported and left out, and the function is analysed as if
+  the annotation were absent. A misplaced or repeated annotation is
+  still an error.
 
 ### Fixes
 

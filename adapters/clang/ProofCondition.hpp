@@ -61,4 +61,35 @@ inline bool validProofCondition(const clang::Expr* bound, const clang::ASTContex
   return valid(bound);
 }
 
+// Explain an unsupported annotation without treating every call as a write.
+inline std::string proofConditionProblem(const clang::Expr* bound, const clang::ASTContext& ctx, bool allowThis) {
+  using namespace clang;
+  auto explain = [&](this auto&& self, const Stmt* s) -> std::string {
+    if (const auto* u = dyn_cast<UnaryOperator>(s); u && u->isIncrementDecrementOp())
+      return "side effect in PORK_PROVED_FOR, use a pure expression";
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->isAssignmentOp())
+      return "side effect in PORK_PROVED_FOR, use a pure expression";
+    if (const auto* call = dyn_cast<CallExpr>(s)) {
+      if (const auto* m = dyn_cast<CXXMemberCallExpr>(call); m && proofSizeRead(*m, ctx.getSourceManager(), allowThis))
+        return {};
+      const auto* fd = call->getDirectCallee();
+      if (fd && fd->getIdentifier() && fd->getName() == "size" &&
+          ctx.getSourceManager().isInSystemHeader(fd->getLocation()))
+        return "unsupported size receiver, use a modeled container parameter or an entry field";
+      std::string name = fd ? "'" + fd->getQualifiedNameAsString() + "'" : "an indirect function";
+      return "calls " + name + ", only .size() on a modeled standard container or view is supported";
+    }
+    if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref && !isa<ParmVarDecl, EnumConstantDecl>(ref->getDecl()))
+      return "reads '" + ref->getDecl()->getNameAsString() + "', use entry parameters";
+    if (isa<CXXThisExpr>(s)) return "unsupported use of this, use .size() on a modeled receiver field";
+    for (auto* sub : s->children())
+      if (sub)
+        if (auto msg = self(sub); !msg.empty()) return msg;
+    return {};
+  };
+  if (auto msg = explain(bound); !msg.empty()) return msg;
+  if (bound->HasSideEffects(ctx, false)) return "side effect in PORK_PROVED_FOR, use a pure expression";
+  return "unsupported expression, use a pure expression over entry parameters";
+}
+
 }  // namespace pork::ctranslate

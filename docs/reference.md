@@ -160,7 +160,11 @@ for a `std::string_view` or `PORK_PROVED_FOR(world.players.size() <= 8)`
 for a vector field. This condition applies only to the fallback proof.
 It does not change the model capacity or impose a size limit on callers.
 Other calls, including a user-defined `size()`, local variables, other uses of `this`
-and side effects are unsupported. The return value is available only in
+and side effects are unsupported. Pork warns and ignores such a condition
+in the opening annotations. It supplies no assumption or fallback domain.
+The function and its callers still undergo their usual checks. Errors in
+a supported expression, such as possible division by zero, still require
+a proof of safety. The return value is available only in
 `PORK_POST`.
 You can combine `+`, `-`, `*`, `/` and `%` with comparisons and Boolean operators.
 C++ types and promotions apply. Unsigned arithmetic can wrap. Put guards

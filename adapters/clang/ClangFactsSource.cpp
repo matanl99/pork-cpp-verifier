@@ -18,6 +18,7 @@
 #include "Crtp.hpp"
 
 #include "Assert.hpp"
+#include "ProofCondition.hpp"
 #include "CTranslate.hpp"
 #include "Dispatch.hpp"
 #include "FlowBuild.hpp"
@@ -1141,6 +1142,17 @@ class Visitor : public DynamicRecursiveASTVisitor {
     }
     if ((isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd)) && fd->hasBody())
       f.warnings = constructionCallWarnings(*fd, sm);
+    if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody())) {
+      const bool allowThis = !isa<CXXConstructorDecl>(fd);
+      for (const Stmt* st : body->body()) {
+        const auto* bound = proofCondition(st);
+        if (!bound || ctranslate::validProofCondition(bound, ctx_, allowThis)) continue;
+        PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(st->getBeginLoc()));
+        if (p.isValid())
+          f.warnings.push_back({p.getFilename(), p.getLine(), p.getColumn(),
+                                "PORK_PROVED_FOR ignored: " + ctranslate::proofConditionProblem(bound, ctx_, allowThis)});
+      }
+    }
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
       std::vector<const CXXMethodDecl*> todo(md->begin_overridden_methods(), md->end_overridden_methods());
       while (!todo.empty()) {

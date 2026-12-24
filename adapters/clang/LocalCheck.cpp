@@ -301,7 +301,13 @@ static const Expr* leadingCondition(const Stmt* s, const char* annotation) {
 }
 
 const Expr* preCondition(const Stmt* s) { return leadingCondition(s, "pork::pre"); }
-const Expr* proofCondition(const Stmt* s) { return leadingCondition(s, "pork::proved_for"); }
+const Expr* proofCondition(const Stmt* s) {
+  const Expr* arg = leadingCondition(s, "pork::proved_for");
+  const auto* size = dyn_cast_or_null<UnaryExprOrTypeTraitExpr>(arg);
+  if (size && size->getKind() == UETT_SizeOf && !size->isArgumentType())
+    if (const Expr* bound = leadingCondition(size->getArgumentExpr(), "pork::proof_value")) return bound;
+  return arg;  // earlier annotation headers pass the condition directly
+}
 
 // PORK_POST(r, c) när pork analyserar: pork::post([&](R r) -> bool { return c; }).
 const LambdaExpr* postCondition(const Stmt* s) {
