@@ -427,6 +427,21 @@ Flags after `--` apply to the source being analyzed. Use the C++ standard
 your source actually builds with. In particular, `PORK_DEPENDS` uses
 `__VA_OPT__`, which was standardized in C++20.
 
+### Give the prover a fallback range
+
+In [the multiplication example](examples/proved_for.cpp),
+`PORK_PROVED_FOR(y <= 10)` lets Pork retry a hard proof for small values
+of `y`. Calls with larger values remain legal.
+
+```sh
+./build/pork --gold --silver-timeout=3 examples/proved_for.cpp -- -std=c++23 -Iinclude
+```
+
+A complete proof gets the usual verdict. If only the retry succeeds, expect
+a label such as `gold (proved for y <= 10)`. A counterexample at any input
+allowed by the contract still counts as a finding.
+See [proof bounds](docs/reference.md#proof-bounds) for arithmetic and callers.
+
 ## Analyze an existing project
 
 For a CMake project using Ninja, generate a compilation database and run

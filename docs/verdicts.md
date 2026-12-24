@@ -50,6 +50,8 @@ file cannot be written: then pork says so and exits with 2, as for
 - **`verdict`**: the text after `name: ` on the report's line, with the
   assumptions in their full form (`--assumptions=full`) and without help
   entries.
+- **`proved_for`** gives the entry condition restricting the proof, or an empty
+  string for no value restriction. Check both this field and `size_bound`.
 - **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.
 - **`no_answer`**: the prover gave no answer (`not silver (no answer)`).
 - **`assuming`**: every assumption in its full form, as the trust files name

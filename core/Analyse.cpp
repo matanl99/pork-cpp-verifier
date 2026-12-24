@@ -101,6 +101,12 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       gold(std::move(probes), verdict, *prover, jobs,
            [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
     diamond(*facts, verdict, *prover, jobs);
+    for (const auto& [id, f] : *facts) {
+      auto& v = verdict.at(id);
+      if (v.kind != Verdict::Kind::silver) v.provedFor.clear();
+      else if (f.c && *f.c && !(*f.c)->proofDomain.empty() && v.provedFor.empty() && !v.sizeBound)
+        v.notes.push_back({f.line, f.column, "PORK_PROVED_FOR is not needed: proved for every allowed input"});
+    }
   }
 
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.

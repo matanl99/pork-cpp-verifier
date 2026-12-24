@@ -94,6 +94,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         std::string bound = v.sizeBound != 0 ? "up to " + std::to_string(v.sizeBound) + " elements" : "";
         os += " (" + bound + (!bound.empty() && !v.proverNote.empty() ? "; " : "") + v.proverNote + ")";
       }
+      if (silver && !v.provedFor.empty()) os += " (proved for " + v.provedFor + ")";
       bool said = false;
       if (notBronze) {
         os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;
@@ -246,10 +247,12 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case Mark::gold:
       ++goldCount_;
       if (v.sizeBound != 0) ++boundedGold_;
+      if (!v.provedFor.empty()) ++scopedGold_;
       [[fallthrough]];
     case Mark::silver:
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
+      if (!v.provedFor.empty()) ++scopedSilver_;
       break;
     case Mark::bronze: ++counts_[1]; break;
     case Mark::stone: ++counts_[2]; break;
@@ -341,6 +344,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     std::string rest = plain.rest.starts_with(": ") ? plain.rest.substr(2) : plain.rest;
     *json_ << "{\"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at) << ", \"level\": \"" << level
            << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
+           << ", \"proved_for\": " << jsonString(v.provedFor)
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
     for (const std::string& a : fullAssumptions(v.assumptions)) {
@@ -565,8 +569,11 @@ void TextReport::finish() {
     // prover gave no answer for are counted and named on the 🚨 line.
     auto note = [&](int i) {
       const unsigned bounded = i == 2 ? boundedSilver_ : i == 3 ? boundedGold_ : 0;
-      if (bounded == 0) return std::string();
-      return " (" + std::to_string(bounded) + " of them only up to a size bound)";
+      const unsigned scoped = i == 2 ? scopedSilver_ : i == 3 ? scopedGold_ : 0;
+      std::string text;
+      if (bounded) text += " (" + std::to_string(bounded) + " of them only up to a size bound)";
+      if (scoped) text += " (" + std::to_string(scoped) + " of them only under PORK_PROVED_FOR)";
+      return text;
     };
     auto shown = [&](int i) { return reached[i] != 0 || i == 6 || (gold_ && i == 3) || (diamond_ && i == 4); };
     Look look{colorOut_, style_};

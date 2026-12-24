@@ -5,6 +5,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- `PORK_PROVED_FOR` lets Pork retry a proof within a specified input range
+  after a resource limit. Restricted verdicts show the condition in text and
+  in the `proved_for` JSON field. See [proof bounds](docs/reference.md#proof-bounds).
+
 Changes since 0.15.0.
 
 ### Experimental levels

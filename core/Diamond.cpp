@@ -35,6 +35,8 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (f.replacement && id != impl.usr) return "nested or cyclic replacement contract";
     if (!f.c || !*f.c || !verdicts.contains(id) || verdicts.at(id).kind != Verdict::Kind::silver)
       return "requires independent Silver evidence for " + f.name;
+    if (id != impl.usr && !verdicts.at(id).provedFor.empty())
+      return "requires unrestricted Silver evidence for " + f.name;
     const auto& c = **f.c;
     if (!c.comparison.unsupported.empty()) return f.name + ": " + c.comparison.unsupported;
     const bool buffer = !b.bufferReferenceSignature.empty();
@@ -78,6 +80,7 @@ struct Query {
   std::string id, setup, covered, compare;
   bool bounded, alternative;
   unsigned spanBound;
+  std::string scope, domain;
 
   std::string program(Stage stage) const {
     if (stage == Stage::witness)
@@ -151,7 +154,11 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   else if (a.variableArithmetic || r.comparison.variableArithmetic)
     compare = std::string(kDiamondArithmetic) + "\n" + compare;
   const auto spanBound = shared ? r.comparison.spanBound : std::nullopt;
-  return Query{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative, spanBound.value_or(0)};
+  std::string scope;
+  if (!i.proofDomain.empty())
+    scope = "__CPROVER_assume(" + i.name + "__scope(" + a.arguments + "));\n";
+  return Query{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative,
+               spanBound.value_or(0), scope, i.proofDomain};
 }
 
 }  // namespace
@@ -183,6 +190,18 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
       auto& q = pending[k];
       auto& v = verdicts.at(q.id);
       auto& d = *v.diamond;
+      // Domain coverage must hold for all reference inputs. Narrow only
+      // the comparison and require a witness in the intersection first.
+      if (stage == Stage::equality && !q.scope.empty() && !answers[k] &&
+          !answers[k].error().notRun && hitLimit(answers[k].error())) {
+        q.setup += q.scope;
+        auto witness = prover.prove(q.program(Stage::witness));
+        if (witness && witness->size() == 1 && witness->front().description == kGoldMarker &&
+            witness->front().missingFunction.empty()) {
+          answers[k] = prover.prove(q.program(Stage::equality));
+          if (answers[k] && answers[k]->empty()) v.provedFor = q.domain;
+        }
+      }
       if (!accept(stage, answers[k], d)) continue;
       if (stage != Stage::equality) next.push_back(std::move(q));
       else {
@@ -190,7 +209,8 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         // A nonempty domain and two legal scalar outputs give a
         // restricting postcondition. Choose another scalar value.
         if (q.alternative) v.gold = {GoldResult::Status::proved};
-        d.proved = !q.bounded && v.gold.status == GoldResult::Status::proved;
+        d.proved = !q.bounded && v.provedFor.empty() && v.gold.status == GoldResult::Status::proved;
+        if (!v.provedFor.empty()) d.detail = "proved for " + v.provedFor;
         if (q.bounded) d.detail = "size bound limits coverage";
         if (q.spanBound && (!v.sizeBound || q.spanBound < v.sizeBound)) v.sizeBound = q.spanBound;
       }

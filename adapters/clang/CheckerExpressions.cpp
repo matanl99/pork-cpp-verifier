@@ -723,6 +723,7 @@ Reason Checker::expr(const Expr* e) {
     return all(expr(co->getCond()), branch(co->getTrueExpr()), branch(co->getFalseExpr()));
   }
 
+  if (proofCondition(e)) return "PORK_PROVED_FOR must come before all other statements";
   if (preCondition(e) != nullptr) return "PORK_PRE must come before all other statements";
   if (postCondition(e) != nullptr) return "PORK_POST must come before all other statements";
   if (unchangedValue(e) != nullptr) return "PORK_UNCHANGED must come before all other statements";

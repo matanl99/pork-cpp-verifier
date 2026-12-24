@@ -171,6 +171,7 @@ inline bool isProofProgram(std::string_view program) {
          program.find(kUniqueMarker) == std::string_view::npos &&
          program.find(kOracleMarker) == std::string_view::npos && program.find(kGoldMarker) == std::string_view::npos;
 }
+inline constexpr auto kApplyProofBound = "#define PORK_APPLY_PROOF_BOUND 1\n";
 inline std::string reachMacro(const std::string& cname) { return "PORK_REACH_" + cname; }
 // SLV-127: defined in the programs whose root (the function proved) is cname.
 inline std::string rootMacro(const std::string& cname) { return "PORK_ROOT_" + cname; }
@@ -266,6 +267,7 @@ struct CFunction {
   std::string prototype;
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
+  std::string proofDomain{};  // display text, never an assumption on callers
   std::string satisfiable;  // självtest (eget program): förvillkoren antas, sedan kSatisfiableMarker; tomt = inga förvillkor
   std::vector<ReachPoint> reach;  // markörerna i definitionen, i id-ordning
   std::map<std::string, std::string> contracts;  // C-namn på anropade kontrakt -> C++-namn
@@ -761,6 +763,7 @@ struct Verdict {
   Kind kind = Kind::stone;
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
   std::set<std::string> assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
+  std::string provedFor{};  // nonempty only when evidence needed the restricted domain
   std::string proverNote{};           // silver: hur beviset kom till, om inte som vanligt
 
   std::string modelInputs{};

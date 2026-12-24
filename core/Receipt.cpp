@@ -89,13 +89,16 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
   for (const auto& [usr, f] : facts) {
     if (!f.exported || !include(f)) continue;
     const Verdict& v = verdicts.at(usr);
-    std::string level = levelOf(v);
+    // A client cannot import the body to check a wider domain. Publish
+    // the bound but never export its partial contract as ordinary Silver.
+    std::string level = v.provedFor.empty() ? levelOf(v) : "stone";
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";
     for (const auto& [name, fingerprint] : f.receiptTypes)
       os << "  abi " << name << "\t" << fingerprint << "\n";
     os << "  level " << level << "\n";
+    if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
     if (level == "not-stone") {
       os << "  reason " << v.reason << "\n";
       continue;

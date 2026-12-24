@@ -139,6 +139,36 @@ annotations, also in C.
 The condition must be a pure expression. The rest of the macro's expansion
 belongs to libc and is not checked.
 
+### Proof bounds
+
+Use one `PORK_PROVED_FOR` with the opening contract annotations. For example,
+with two 32-bit unsigned parameters you can limit both operands and their product.
+
+```cpp
+PORK_PROVED_FOR(x <= 4000 && y <= 4000 && x * y <= 160000);
+```
+
+Write a pure expression on entry parameters. Calls, local variables and side
+effects are unsupported. The return value is available only in `PORK_POST`.
+You can combine `+`, `-`, `*`, `/` and `%` with comparisons and Boolean operators.
+C++ types and promotions apply. Unsigned arithmetic can wrap. Put guards
+first so the expression itself is defined for every legal input. For example,
+`y != 0 && x / y <= 100 && x % y == 0` works for unsigned values. For signed
+division and remainder also exclude the minimum value divided by minus one.
+An empty range or undefined arithmetic in the annotation fails validation.
+
+Pork tries the full proof under the real preconditions first. A resource
+limit can trigger a separate bounded attempt, which can cost another timeout.
+A finding remains visible even outside the range. Pork checks that the range
+admits an input and reports when the full proof made the annotation redundant.
+Cached full proofs take precedence over bounded ones.
+
+The annotation imposes no runtime check or obligation on callers. Pork checks
+direct callers against the implementation, which can take longer than using
+a contract. A restricted equivalence check earns at most Gold. Receipts and
+Shield report the restriction and cap the exported level at Stone. Receipts
+omit the restricted contract.
+
 ### `PORK_POST`: postconditions and modular proof
 
 ```cpp

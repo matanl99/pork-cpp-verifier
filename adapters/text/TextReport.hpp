@@ -124,6 +124,7 @@ class TextReport : public IReport {
   unsigned diamondCount_ = 0;
   bool gold_ = false;
   unsigned goldCount_ = 0;
+  unsigned scopedSilver_ = 0, scopedGold_ = 0;
   unsigned boundedGold_ = 0;
   bool progress_ = false;
   bool progressShown_ = false;

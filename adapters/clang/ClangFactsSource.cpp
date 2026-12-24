@@ -1168,7 +1168,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
         body != nullptr && (isa<CXXMethodDecl>(fd) || collectPost))
       for (const Stmt* st : body->body()) {
-        if (flowRequirement(st) != nullptr ||
+        if (proofCondition(st) || flowRequirement(st) != nullptr ||
             assertMacro(st, ctx_.getSourceManager(), ctx_.getLangOpts()) ||
             disabledAssert(st, ctx_.getSourceManager(), ctx_.getLangOpts()))
           continue;

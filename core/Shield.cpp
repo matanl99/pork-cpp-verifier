@@ -36,6 +36,7 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
 
 std::optional<Level> levelOf(const Verdict& verdict) {
   if (!verdict.isStone()) return std::nullopt;
+  if (!verdict.provedFor.empty()) return Level::stone;
   if (verdict.bronze && !verdict.bronze->empty()) return Level::stone;
   if (verdict.kind == Verdict::Kind::silver)
     return verdict.gold.status == GoldResult::Status::proved ? Level::gold : Level::silver;

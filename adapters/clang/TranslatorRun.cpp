@@ -64,7 +64,7 @@ std::optional<std::uint64_t> preSizeBound(const FunctionDecl& fd, const ParmVarD
   const SourceManager& sm = ctx.getSourceManager();
   for (const Stmt* s : body->body()) {
     if (const Expr* c = preCondition(s)) conjuncts(c);
-    else if (postCondition(s) == nullptr && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr &&
+    else if (!proofCondition(s) && postCondition(s) == nullptr && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr &&
              !assertMacro(s, sm, ctx.getLangOpts()) && !disabledAssert(s, sm, ctx.getLangOpts()))
       break;
   }
@@ -497,6 +497,7 @@ std::expected<CFunction, std::string> Translator::run() {
     std::string line, text, what;
   };
   std::vector<Cond> pre;
+  std::string proofConditionText;
   const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
   const std::string precondition = "precondition of '" + shownName + "'";
   std::vector<const LambdaExpr*> posts;
@@ -519,7 +520,31 @@ std::expected<CFunction, std::string> Translator::run() {
                                : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
   auto it = stmts.begin();
   for (; body != nullptr && it != stmts.end(); ++it) {
-    if (const Expr* cond = preCondition(*it)) {
+    if (const Expr* bound = proofCondition(*it)) {
+      if (!proofConditionText.empty()) return fail("only one PORK_PROVED_FOR per function");
+      if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
+      // A domain is evaluated on entry. Do not let a local, global or
+      // callback supply a hidden input to the fallback proof.
+      auto valid = [&](this auto&& self, const Stmt* s) -> bool {
+        if (const auto* ref = dyn_cast<DeclRefExpr>(s))
+          return isa<ParmVarDecl, EnumConstantDecl>(ref->getDecl());
+        if (isa<CallExpr, LambdaExpr, StmtExpr, CXXThisExpr>(s)) return false;
+        for (auto* sub : s->children())
+          if (sub && !self(sub)) return false;
+        return true;
+      };
+      if (!valid(bound) || bound->HasSideEffects(ctx_))
+        return fail("PORK_PROVED_FOR requires a pure expression over parameters");
+      inContract_ = true;
+      auto condition = expr(bound);
+      inContract_ = false;
+      if (!condition) return std::unexpected(condition.error());
+      proofConditionText = *condition;
+      llvm::raw_string_ostream os(out_.proofDomain);
+      bound->printPretty(os, nullptr, ctx_.getPrintingPolicy());
+      if (out_.proofDomain.empty() || out_.proofDomain.find_first_of("\r\n\t") != std::string::npos)
+        return fail("cannot display PORK_PROVED_FOR");
+    } else if (const Expr* cond = preCondition(*it)) {
       inContract_ = true;
       auto c = expr(cond);
       if (c) wrapBounds(cond);
@@ -752,11 +777,17 @@ std::expected<CFunction, std::string> Translator::run() {
   }
 
   std::string where = lineOf(fd_.getLocation());
+  // Only a root proof or a probe can activate the domain. In particular
+  // it is absent from both the ordinary definition and the call contract.
+  std::string gated;
+  if (!proofConditionText.empty())
+    gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + proofConditionText + ");\n#endif\n";
   auto define = [&](const std::string& name, bool assume) {
     std::string text = where + ret + " " + name + "(" + params + ")\n{\n";
     for (const Cond& c : pre)
       text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
                                : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
+    if (assume) text += gated;
     // SLV-133: a precondition that Silver tries for a tip.
     if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
     for (const auto& [name, decl] : shadows_) text += decl;
@@ -863,6 +894,7 @@ std::expected<CFunction, std::string> Translator::run() {
         for (const Cond& p : pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
         for (unsigned i : nonNullParams_)
           assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
+        assumptions += gated;
         goldQuery = where + "void " + out_.name + "__gold(" + params + ")\n{\n" + assumptions;
         // A separate question about the return value. Reuse one input
         // only if choosing an output cannot change the caller's storage.
@@ -1095,6 +1127,8 @@ std::expected<CFunction, std::string> Translator::run() {
     }
     for (const auto& c : pre) pair.predicate += c.line + "if (!(" + c.text + ")) return 0;\n";
     pair.predicate += "return 1;\n}\n";
+    if (!proofConditionText.empty())
+      pair.predicate += "_Bool " + out_.name + "__scope(" + params + ") { return " + proofConditionText + "; }\n";
     if (pair.buffer == Comparison::Buffer::none) pair.inputs = out_.oracle->setup;
     if (pair.buffer == Comparison::Buffer::pointer)
       pair.inputs = renamedForB(harness) +
@@ -1163,9 +1197,10 @@ std::expected<CFunction, std::string> Translator::run() {
   // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
   // om kontraktet finns: CFunction::inheritsOnly).
   out_.inheritsOnly = std::ranges::all_of(pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
-  if (!pre.empty()) {
+  if (!pre.empty() || !gated.empty()) {
     std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
     for (const Cond& c : pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
+    sat += gated;
     // SLV-133: a tip's precondition shall be satisfiable with these.
     sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
     sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";

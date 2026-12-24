@@ -89,6 +89,16 @@ TEST(Shield, OnlyProvedWitnessRaisesSilver) {
   EXPECT_EQ(saved.preconditions.at(0), "n > 0");
 }
 
+TEST(Shield, PartialProofDoesNotCertifyUnrestrictedCalls) {
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  v.gold.status = GoldResult::Status::proved;
+  v.provedFor = "x <= 4000";
+  auto report = assess(app, {{mainFn, v, {}}});
+  EXPECT_EQ(report.level, Level::stone);
+  EXPECT_EQ(report.evidence.at(mainFn).verdict.provedFor, v.provedFor);
+}
+
 TEST(Shield, DiamondKeepsTheProductInventory) {
   auto inv = app;
   inv.items.push_back({ref, Role::specification});

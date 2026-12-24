@@ -92,12 +92,13 @@ int summarize(const Run& run, const Object& data, bool json) {
     std::string status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
     bool limiting = report.limiting.contains(key) || report.unverified.contains(key);
     functions.push_back(Object{{"name", name}, {"usr", key.usr}, {"object", key.object}, {"build", key.build},
-                               {"level", status}, {"limiting", limiting}, {"size_bound", v.sizeBound},
+                               {"level", status}, {"limiting", limiting}, {"size_bound", v.sizeBound}, {"proved_for", v.provedFor},
                                {"preconditions", Array(ev.preconditions)}, {"assumptions", Array(assumptions)},
                                {"reason", v.reason}, {"gold_detail", v.gold.detail},
                                {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
     if (!json) {
       std::cout << "  " << key.object << " " << name << ": " << status << (limiting ? " (limiting)" : "") << '\n';
+      if (!v.provedFor.empty()) std::cout << "    proved for " << v.provedFor << '\n';
       if (v.sizeBound) std::cout << "    up to " << v.sizeBound << " elements\n";
       if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
       if (!v.gold.detail.empty()) std::cout << "    " << v.gold.detail << '\n';

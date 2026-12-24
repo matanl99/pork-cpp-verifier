@@ -610,6 +610,7 @@ Text Translator::call(const CallExpr& c) {
     if (it == olds_.end()) return fail("PORK_OLD outside PORK_POST");
     return it->second;
   }
+  if (proofCondition(&c)) return fail("PORK_PROVED_FOR inside the body");
   if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
   if (const Expr* inv = loopInvariant(&c)) {  // SLV-125: checked at the start of each round
     if (!firstInLoopBody(c)) return fail("PORK_LOOP_INVARIANT other than as the first statement of a loop body");

@@ -358,7 +358,14 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
   if (cs == nullptr) return stmt(s);
   auto it = cs->body_begin();
   for (; it != cs->body_end(); ++it) {
-    if (const Expr* cond = preCondition(*it)) {
+    if (const Expr* bound = proofCondition(*it)) {
+      if (!fd) return std::string("PORK_PROVED_FOR in a lambda");
+      if (bound->HasSideEffects(types_.context())) return std::string("side effect in PORK_PROVED_FOR");
+      pureCondition_ = true;
+      Reason r = expr(bound);
+      pureCondition_ = false;
+      if (r) return r;
+    } else if (const Expr* cond = preCondition(*it)) {
       if (fd == nullptr) return std::string("PORK_PRE in a lambda");
       if (auto r = expr(cond)) return r;
     } else if (auto a = fd == nullptr ? std::nullopt

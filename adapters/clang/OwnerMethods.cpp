@@ -230,7 +230,7 @@ class Method {
         if (!walk(p, child)) return false;
       return true;
     }
-    if (postCondition(s) || preCondition(s)) {
+    if (proofCondition(s) || postCondition(s) || preCondition(s)) {
       OwningUses uses;
       UseScan scan(field, field.getASTContext(), uses);
       if (auto why = scan.body(method, s)) return fail(s, *why);

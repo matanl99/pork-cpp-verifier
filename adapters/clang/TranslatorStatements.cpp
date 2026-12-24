@@ -474,6 +474,7 @@ std::optional<std::uint64_t> entryLimit(const FunctionDecl& fn, const Expr* targ
   std::optional<std::uint64_t> best;
   std::vector<const Expr*> work;
   for (const Stmt* s : body->body()) {
+    if (proofCondition(s)) continue;
     const Expr* pre = preCondition(s);
     if (!pre) break;
     work.push_back(pre);
@@ -1578,7 +1579,7 @@ Text Translator::sliceStep(const ForStmt& f, std::uint64_t trips, const std::str
   bool found = false;
   for (const Stmt* s : top->body()) {
     if (s == &f) { found = true; break; }
-    if (preCondition(s) || postCondition(s) || unchangedValue(s)) continue;
+    if (proofCondition(s) || preCondition(s) || postCondition(s) || unchangedValue(s)) continue;
     if (!trips) {
       if (const auto* decl = dyn_cast<DeclStmt>(s); decl && decl->isSingleDecl()) {
         const auto* v = dyn_cast<VarDecl>(decl->getSingleDecl());
@@ -1713,7 +1714,7 @@ bool Translator::hasPost(const FunctionDecl& fn) const {
   if (body == nullptr) return false;
   for (const Stmt* s : body->body()) {
     if (postCondition(s) != nullptr) return true;
-    if (preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
+    if (!proofCondition(s) && preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
         !disabledAssert(s, sm_, ctx_.getLangOpts()) && unchangedValue(s) == nullptr && flowRequirement(s) == nullptr)
       return false;
   }

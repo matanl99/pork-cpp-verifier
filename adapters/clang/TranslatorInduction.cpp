@@ -963,7 +963,7 @@ bool Translator::preconditionUses(const FunctionDecl& fn, const ParmVarDecl& p) 
       if (uses(c)) return true;
     } else if (auto a = assertMacro(s, sm_, ctx_.getLangOpts())) {
       if (uses(a->condition)) return true;
-    } else if (postCondition(s) == nullptr && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
+    } else if (!proofCondition(s) && postCondition(s) == nullptr && !disabledAssert(s, sm_, ctx_.getLangOpts()) &&
                unchangedValue(s) == nullptr && flowRequirement(s) == nullptr) {
       break;
     }
@@ -999,7 +999,7 @@ bool Translator::keepsSize(const FunctionDecl& fn, const ParmVarDecl& p) const {
       const auto* lb = dyn_cast_or_null<CompoundStmt>(post->getBody());
       const auto* ret = lb != nullptr && lb->size() == 1 ? dyn_cast<ReturnStmt>(lb->body_front()) : nullptr;
       if (ret != nullptr && ret->getRetValue() != nullptr && conjunct(ret->getRetValue())) return true;
-    } else if (preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
+    } else if (!proofCondition(s) && preCondition(s) == nullptr && !assertMacro(s, sm_, ctx_.getLangOpts()) &&
                !disabledAssert(s, sm_, ctx_.getLangOpts()) && flowRequirement(s) == nullptr) {
       break;
     }
@@ -1176,7 +1176,7 @@ void Translator::fastBreakNote(const Induction& ind) {
   if (body == nullptr) return;
   const Stmt* first = nullptr;
   for (const Stmt* s : body->body()) {
-    if (preCondition(s) != nullptr || postCondition(s) != nullptr || unchangedValue(s) != nullptr ||
+    if (proofCondition(s) || preCondition(s) != nullptr || postCondition(s) != nullptr || unchangedValue(s) != nullptr ||
         flowRequirement(s) != nullptr || assertMacro(s, sm_, ctx_.getLangOpts()) ||
         disabledAssert(s, sm_, ctx_.getLangOpts()))
       continue;

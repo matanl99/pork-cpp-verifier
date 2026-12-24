@@ -113,6 +113,7 @@ std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& f
 
 // Villkoret i en PORK_PRE-sats (anrop till pork::pre), annars nullptr.
 const clang::Expr* preCondition(const clang::Stmt* s);
+const clang::Expr* proofCondition(const clang::Stmt* s);
 
 // PORK_POST(r, c) i analysläge: lambdan, annars nullptr. Villkoret c är
 // lambdans enda return-uttryck (nullptr om kroppen ser annorlunda ut).

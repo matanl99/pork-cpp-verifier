@@ -16,7 +16,7 @@ GoldResult checkGold(const ProofResult& result) {
 void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& verdicts, IProver& prover,
           unsigned jobs, const ProofProgress& progress) {
   std::vector<std::string> programs;
-  struct Target { Verdict* verdict; bool uniqueness; };
+  struct Target { Verdict* verdict; bool uniqueness; const std::string* domain; };
   std::vector<Target> targets;
   std::vector<bool> selected;
   for (auto& probe : probes) {
@@ -27,19 +27,34 @@ void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& ver
       continue;
     }
     programs.push_back(std::move(*probe.program));
-    targets.push_back({&v, false});
+    targets.push_back({&v, false, &probe.proofDomain});
     selected.push_back(probe.selected);
     if (!probe.uniqueness) {
       v.uniqueness = Verdict::Uniqueness::unsupported;
       continue;
     }
     programs.push_back(std::move(*probe.uniqueness));
-    targets.push_back({&v, true});
+    targets.push_back({&v, true, &probe.proofDomain});
     selected.push_back(probe.selected);
   }
   auto answers = runPrograms(programs, prover, jobs, selected, progress);
   using U = Verdict::Uniqueness;
   for (std::size_t i = 0; i < answers.size(); ++i) {
+    const auto& domain = *targets[i].domain;
+    auto& owner = *targets[i].verdict;
+    // A witness outside a restricted Silver proof cannot support Gold.
+    // Always try the full question first. Never weaken a uniqueness
+    // counterexample to a claim about all inputs.
+    const bool limit = !answers[i] && hitLimit(answers[i].error());
+    const bool scopedWitness = !owner.provedFor.empty() && !targets[i].uniqueness &&
+                               checkGold(answers[i]).status == GoldResult::Status::proved;
+    if (!domain.empty() && (scopedWitness || limit)) {
+      auto retry = runPrograms({kApplyProofBound + programs[i]}, prover, 1, {selected[i]}, {}).front();
+      if (!targets[i].uniqueness && checkGold(retry).status == GoldResult::Status::proved)
+        owner.provedFor = domain;
+      if (targets[i].uniqueness && retry && retry->empty()) owner.provedFor = domain;
+      answers[i] = std::move(retry);
+    }
     if (!targets[i].uniqueness) {
       targets[i].verdict->gold = checkGold(answers[i]);
       continue;

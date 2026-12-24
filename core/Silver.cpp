@@ -50,7 +50,11 @@ std::string charMix(const std::string& a, const CFunction& ca, const std::string
 }
 
 // En anropad funktion med PORK_POST används modulärt: bara dess kontrakt.
-bool modular(const FunctionFacts& f) { return f.c && *f.c && !(*f.c)->contract.empty(); }
+bool modular(const FunctionFacts& f) {
+  // A proof domain is never a call precondition. Include the executable
+  // definition so the caller checks the actual arguments independently.
+  return f.c && *f.c && !(*f.c)->contract.empty() && (*f.c)->proofDomain.empty();
+}
 
 // Funktionen och allt den anropar som har en översättning att ta med, i
 // besöksordning (roten först). Betrodda och odefinierade anrop har ingen:
@@ -365,8 +369,10 @@ std::vector<ContractProbe> silver(
     // SLV-125: the called functions' induction loops are unrolled in the results.
     bool calleesUnrolled = false;
     std::optional<std::string> probe{}, uniqueness{};
+    std::optional<std::size_t> domainTest{};
   };
   std::vector<Job> work;
+  std::vector<std::string> domainTests;
   std::vector<std::string> programs;
   // the functions that something orders by (only they get the proof).
   std::set<std::string> ordered;
@@ -596,9 +602,15 @@ std::vector<ContractProbe> silver(
       orderProof = programs.size();
       programs.push_back(program + parts.front()->order);
     }
+    std::optional<std::size_t> domainTest;
+    if (!parts.front()->proofDomain.empty()) {
+      domainTest = domainTests.size();
+      domainTests.push_back(kApplyProofBound + program + parts.front()->satisfiable);
+    }
     program += parts.front()->entry;
     work.push_back({&v, std::move(parts), std::move(contracts), std::move(relies), programs.size(), selfTest,
                     std::move(lsp), std::move(impls), &f, reachTest, std::move(inlined), asContract, orderProof});
+    work.back().domainTest = domainTest;
     work.back().probe = std::move(probe);
     work.back().uniqueness = std::move(uniqueness);
     programs.push_back(std::move(program));
@@ -706,6 +718,41 @@ std::vector<ContractProbe> silver(
         },
         &Job::unrolled);
   }
+  // A resource limit on the final, concrete proof is the only reason
+  // to narrow the root inputs. Never replace a finding or an execution
+  // error. The domain witness is independent of the body and its POST.
+  std::vector<bool> checkDomain(domainTests.size(), false);
+  for (const auto& job : work)
+    if (job.domainTest && (run.empty() || run[job.proof])) {
+      const auto& answer = results[job.proof];
+      checkDomain[*job.domainTest] = answer ? answer->empty() : hitLimit(answer.error());
+    }
+  auto witnesses = proveAll(domainTests, prover, jobs, checkDomain);
+  auto hasWitness = [](const ProofResult& sat) {
+    return sat && sat->size() == 1 && sat->front().description == kSatisfiableMarker &&
+           sat->front().missingFunction.empty();
+  };
+  auto witnessed = [&](const Job& job) { return hasWitness(witnesses[*job.domainTest]); };
+  {
+    std::vector<Job*> pending;
+    std::vector<bool> selected;
+    std::vector<std::string> restricted;
+    for (auto& job : work) {
+      if (!job.domainTest || !witnessed(job)) continue;
+      const auto& answer = results[job.proof];
+      if (answer || answer.error().notRun || !hitLimit(answer.error())) continue;
+      pending.push_back(&job);
+      selected.push_back(run.empty() || run[job.proof]);
+      restricted.push_back(withDefines(kApplyProofBound, programs[job.proof]));
+    }
+    auto retries = proveAll(restricted, prover, jobs, selected);
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+      auto& job = *pending[i];
+      if (retries[i] && retries[i]->empty()) job.verdict->provedFor = job.parts.front()->proofDomain;
+      // Keep the full program for independent attempts in larger models.
+      results[job.proof] = std::move(retries[i]);
+    }
+  }
   // Stone-domens antaganden före beviset.
   // Tas Silver-domen tillbaka gäller de igen, utan modellens gränser.
   std::map<const Verdict*, std::set<std::string>> stoneAssumed;
@@ -763,7 +810,7 @@ std::vector<ContractProbe> silver(
   }
   auto coversEveryInput = [&](const Job& q) {
     const ProofResult& proof = results[q.proof];
-    if (!proof || !proof->empty() || !q.reachTest || !results[*q.reachTest]) return false;
+    if (!q.verdict->provedFor.empty() || !proof || !proof->empty() || !q.reachTest || !results[*q.reachTest]) return false;
     return !q.parts.front()->harnessBounded &&
            std::ranges::none_of(q.parts, [](const CFunction* c) { return c->bounded || c->bodyBounded; });
   };
@@ -863,6 +910,19 @@ std::vector<ContractProbe> silver(
       }
     }
     const ProofResult& failures = results[work[i].proof];
+    if (work[i].domainTest && !witnessed(work[i]) && (failures ? failures->empty() : hitLimit(failures.error()))) {
+      const auto& sat = witnesses[*work[i].domainTest];
+      if (!sat) {
+        v.reason = failedText(sat.error(), " (PORK_PROVED_FOR self-test)");
+        v.limitHit = hitLimit(sat.error());
+      } else if (sat->empty()) {
+        v.reason = "PORK_PROVED_FOR has no witness under the preconditions";
+        if (boundOf(work[i]) && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
+      } else {
+        v.reason = "invalid PORK_PROVED_FOR expression";
+      }
+      continue;
+    }
     // Bevisaren svarade på annat sätt än vanligt (lösaren kraschade).
     std::string note = prover.noteFor(programs[work[i].proof]);
     if (!failures) {
@@ -1027,6 +1087,7 @@ std::vector<ContractProbe> silver(
     std::set<std::string> assumptions;
     unsigned sizeBound;
     bool silver;
+    std::string provedFor;
   };
   std::map<const Verdict*, SilverInA> silverInA;
   {
@@ -1035,6 +1096,7 @@ std::vector<ContractProbe> silver(
       std::size_t proof;
       std::optional<std::size_t> reach;
       std::optional<std::size_t> self;
+      std::optional<std::size_t> domain{};
     };
     std::vector<ProgramsB> jobB;
     std::vector<std::string> programsB;
@@ -1056,6 +1118,10 @@ std::vector<ContractProbe> silver(
       if (unsat) {
         b.self = programsB.size();
         programsB.push_back("#define PORK_VECTOR_B\n" + programs[*work[i].selfTest]);
+      }
+      if (work[i].domainTest) {
+        b.domain = programsB.size();
+        programsB.push_back("#define PORK_VECTOR_B\n" + domainTests[*work[i].domainTest]);
       }
       jobB.push_back(b);
     }
@@ -1088,7 +1154,13 @@ std::vector<ContractProbe> silver(
           continue;
         }
       }
-      const ProofResult& provedB = proved[b.proof];
+      auto& provedB = proved[b.proof];
+      bool restrictedB = false;
+      if (b.domain && !provedB && hitLimit(provedB.error()) && !provedB.error().notRun &&
+          hasWitness(proved[*b.domain])) {
+        provedB = prover.prove(withDefines(kApplyProofBound, programsB[b.proof]));
+        restrictedB = true;
+      }
       if (!provedB) continue;
       std::vector<ProofFailure> errors;
       for (const ProofFailure& f : *provedB)
@@ -1112,6 +1184,15 @@ std::vector<ContractProbe> silver(
         v.modelInputs = reportedFailure(errors).modelInputs;
         continue;
       }
+      if (b.domain && !hasWitness(proved[*b.domain])) {
+        const auto& sat = proved[*b.domain];
+        if (sat) {
+          v.kind = Verdict::Kind::stone;
+          v.reason = sat->empty() ? "PORK_PROVED_FOR has no witness under the preconditions"
+                                  : "invalid PORK_PROVED_FOR expression";
+        }
+        continue;
+      }
       if (!provedB->empty()) continue;
       if (b.reach) {
         // every statement of the root, and of each function whose body is
@@ -1124,9 +1205,10 @@ std::vector<ContractProbe> silver(
             !std::ranges::all_of(job.inlined, [&](const auto& in) { return all(*in.first); }))
           continue;
       }
-      silverInA[&v] = {v.assumptions, v.sizeBound, v.kind == Verdict::Kind::silver};
-      if (b.reach || b.self) {
-        if (b.self) addAssumptions(job, v);
+      silverInA[&v] = {v.assumptions, v.sizeBound, v.kind == Verdict::Kind::silver, v.provedFor};
+      v.provedFor = restrictedB ? job.parts.front()->proofDomain : "";
+      if (b.reach || b.self || v.kind != Verdict::Kind::silver) {
+        if (b.self || v.kind != Verdict::Kind::silver) addAssumptions(job, v);
         v.kind = Verdict::Kind::silver;
         v.reason.clear();
       }
@@ -1482,6 +1564,7 @@ std::vector<ContractProbe> silver(
           if (gv.sizeBound == 0) continue;
           if (a->second.silver) {
             v.assumptions = a->second.assumptions;
+            v.provedFor = a->second.provedFor;
             v.sizeBound = std::max(a->second.sizeBound, gv.sizeBound);
           } else {
             v.kind = Verdict::Kind::stone;
@@ -1508,7 +1591,7 @@ std::vector<ContractProbe> silver(
       }
       if (v.kind != Verdict::Kind::silver) continue;
       for (const auto& [g, method] : job.implementations) {
-        if (verdicts.at(g->usr).kind == Verdict::Kind::silver) continue;
+        if (verdicts.at(g->usr).kind == Verdict::Kind::silver && verdicts.at(g->usr).provedFor.empty()) continue;
         v.kind = Verdict::Kind::stone;
         v.reason = method == kDestroysUnknown
                        ? "destroys an object of a class derived from a polymorphic type, and the destructor '" +
@@ -1603,7 +1686,8 @@ std::vector<ContractProbe> silver(
       job.probe->insert(0, "#define PORK_VECTOR_B\n");
     if (job.uniqueness && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.uniqueness->insert(0, "#define PORK_VECTOR_B\n");
-    probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof], std::move(job.uniqueness)});
+    probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof], std::move(job.uniqueness),
+                      job.parts.front()->proofDomain});
   }
   return probes;
 }

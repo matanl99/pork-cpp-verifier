@@ -128,7 +128,7 @@ bool hasAnnotation(const FunctionDecl& fd, std::string_view annotation) {
 
 bool isContractHelper(const FunctionDecl& fd) {
   const FunctionDecl* p = fd.getPrimaryTemplate() != nullptr ? fd.getPrimaryTemplate()->getTemplatedDecl() : &fd;
-  for (const char* a : {"pork::pre", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
+  for (const char* a : {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged", "pork::old", "pork::depends", "pork::depends_result",
                         "pork::loop_invariant"})
     if (hasAnnotation(*p, a) || hasAnnotation(fd, a)) return true;
   return false;
@@ -248,7 +248,7 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
       out.push_back(c);
       continue;
     }
-    if ((c != nullptr && calls(*c, {"pork::pre", "pork::post", "pork::unchanged"})) ||
+    if ((c != nullptr && calls(*c, {"pork::pre", "pork::proved_for", "pork::post", "pork::unchanged"})) ||
         assertMacro(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         disabledAssert(s, ctx.getSourceManager(), ctx.getLangOpts()) ||
         (fd.isTemplated() && wholeAssertExpansion(s, ctx.getSourceManager(), ctx.getLangOpts())))
@@ -288,7 +288,7 @@ std::vector<const CallExpr*> allRequirements(const FunctionDecl& fd) {
 }
 
 // PORK_PRE(c) när pork analyserar: ett anrop till pork::pre(bool).
-const Expr* preCondition(const Stmt* s) {
+static const Expr* leadingCondition(const Stmt* s, const char* annotation) {
   const auto* e = dyn_cast_or_null<Expr>(s);
   if (e == nullptr) return nullptr;
   e = e->IgnoreParens();
@@ -296,9 +296,12 @@ const Expr* preCondition(const Stmt* s) {
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || c->getNumArgs() != 1) return nullptr;
   const FunctionDecl* callee = c->getDirectCallee();
-  if (callee == nullptr || !hasAnnotation(*callee, "pork::pre")) return nullptr;
+  if (callee == nullptr || !hasAnnotation(*callee, annotation)) return nullptr;
   return c->getArg(0);
 }
+
+const Expr* preCondition(const Stmt* s) { return leadingCondition(s, "pork::pre"); }
+const Expr* proofCondition(const Stmt* s) { return leadingCondition(s, "pork::proved_for"); }
 
 // PORK_POST(r, c) när pork analyserar: pork::post([&](R r) -> bool { return c; }).
 const LambdaExpr* postCondition(const Stmt* s) {
