@@ -82,3 +82,27 @@ int value_after_emplace() {
   o.emplace(1);
   return *o;
 }
+
+#include <utility>
+struct Slot {
+  std::optional<int> value;
+
+  // rules: STN-175
+  // expect: stone: assuming std::exchange, type std::optional
+  std::optional<int> take() { return std::exchange(value, std::nullopt); }
+
+  // rules: STN-175
+  // expect: not-stone: may be empty
+  int read_after_take() {
+    auto old = std::exchange(value, std::nullopt);
+    return *value;
+  }
+};
+
+// An empty argument must not acquire a non-empty entry requirement.
+// rules: STN-175
+// expect: stone: assuming
+std::optional<int> take_empty(Slot& slot) {
+  slot.value.reset();
+  return slot.take();
+}

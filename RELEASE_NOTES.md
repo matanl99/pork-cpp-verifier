@@ -259,6 +259,10 @@ Changes since 0.15.0.
   `std::move(*opt)`, `std::move(opt).value()` and `*std::move(opt)` are
   followed like `std::move(opt.value())` was. A live loan of the optional
   or of its value is rejected at the move (STN-57).
+- **`std::exchange(opt, std::nullopt)` on an optional that may be
+  empty.** The exchange hands over whether the optional had a value
+  without reading the value, so it no longer requires a non-empty
+  optional. The optional is empty afterwards (STN-175).
 
 ### Silver
 

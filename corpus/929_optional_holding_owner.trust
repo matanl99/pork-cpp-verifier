@@ -5,3 +5,4 @@ type std::default_delete
 std::unique_ptr::*
 type std::array
 std::array::*
+std::exchange

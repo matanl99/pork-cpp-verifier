@@ -5304,7 +5304,8 @@ destructor rethrows when its handler ends, and is rejected.
   a replacement before changing a full owner preserves its fullness if
   the allocation throws. Changes to a container also invalidate facts
   about its elements and non-emptiness as for other writes.
-  For std::optional, track explicit reset and nullopt assignment, and the
+  For std::optional, track explicit reset, nullopt assignment, exchange
+  with nullopt (which accepts an empty source), and the
   interval between destruction and construction in emplace. Dereferencing
   after such a loss requires a successful engagement test or a known
   replacement. This rule does not establish engagement of arbitrary

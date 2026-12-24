@@ -1120,6 +1120,11 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     // STN-175 tracks explicit engagement changes. General optional
     // value preconditions still belong to Silver (STN-198).
+    if (lrule.exchanges && !own && c->getNumArgs() == 2 && tracksEngagement(c->getType())) {
+      const auto* rhs = c->getArg(1)->getType()->getAsCXXRecordDecl();
+      if (rhs && inStd(*rhs) && hasName(rhs, "nullopt_t"))
+        for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
+    }
     if (amd && !ops.empty() && ops.front().object && tracksEngagement(ops.front().e->getType())) {
       auto targets = trackedPlaces(ops.front().e, s);
       auto op = amd->getOverloadedOperator();
@@ -1616,6 +1621,9 @@ void LoanChecker::exchangeResult(const CallExpr* c, State& s) {
   clearUnder(t, s);
   if (from.size() != 1 || maybeEmpty(from.front(), s)) return setEmpty(t, s);
   if (!s.full.contains(from.front())) {
+    // Exchanging an optional does not inspect its value. Preserve an
+    // unknown engagement on the result instead of demanding a full input.
+    if (tracksEngagement(c->getType())) return setEmpty(t, s);
     // The caller of a pure owner move transfers the actual slot state.
     // The exchange itself never dereferences a possibly empty source.
     const auto* m = dyn_cast<CXXMethodDecl>(&fd_);
