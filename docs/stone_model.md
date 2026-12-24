@@ -346,6 +346,19 @@ At the call, the places are translated to the caller's operands. So
 into `t.players`. All changes in the body go through the same code that the
 check uses, so a summary cannot miss an effect that the model sees.
 
+`--dump-loan-summary=f` prints the summary of `f` (its name or qualified
+name), and of the lambdas written in it, to stderr: each change with what
+it keeps, absolute changes (a lambda's change to what it captures by
+reference), loans returned and stored, and what is assumed full or may be
+empty. It shows the summary callers use, after recursion has settled, and
+changes no verdict:
+
+    loan summary of 'lambda in with_lambda' at dump.cpp:13
+      captures: v (by reference)
+      verdict: accepted
+      summary: known
+      absolute write: v (captured by reference) (keeps pointees, addresses, positions)
+
 A loan returned or stored from what `*this` or a parameter holds is kept as
 such (STN-93): at the caller it becomes the loans that the operand holds. A
 local container holds one set of loans for all its elements, and insertion

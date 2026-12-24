@@ -27,6 +27,7 @@
 #include "LoanCheck.hpp"
 #include "LoanLiveness.hpp"
 #include "LoanModel.hpp"
+#include "LoanSummaryDump.hpp"
 #include "LoanChecker.hpp"
 #include "CompositionRoot.hpp"
 #include "MainArgs.hpp"
@@ -284,6 +285,8 @@ Reason LoanContext::Impl::run(const FunctionDecl& fd) {
   }
   summaries[&fd] = summary;
   verdicts[&fd] = verdict;
+  // The final summary, after any fixpoint: what callers use.
+  if (dumpWanted(fd, dump)) llvm::errs() << dumpSummary(fd, summaries[&fd], verdict);
   if (!verdict) {
     verdict = lambdasOf(fd);
     verdicts[&fd] = verdict;
@@ -303,9 +306,10 @@ const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
   return s && s->known ? &*s : nullptr;
 }
 
-LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners)
+LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners, std::string dump)
     : impl_(std::make_unique<Impl>(Impl{lib, {}, {}})) {
   impl_->localOwners = localOwners;
+  impl_->dump = std::move(dump);
 }
 
 const OwnershipFacts& LoanContext::ownership(const FunctionDecl& fd) {

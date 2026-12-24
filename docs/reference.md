@@ -105,6 +105,8 @@ the field, the rule and the number of methods affected.
 every reason per function as JSON ([reasons.md](reasons.md)), and
 `--verdicts-out=<file>` every verdict with its assumptions and their kinds
 (trusted, input/output, model bound, derived; [verdicts.md](verdicts.md)).
+`--dump-loan-summary=<function>` prints the loan summary of that function
+and of the lambdas in it to stderr ([stone_model.md](stone_model.md#own-code)).
 
 Diagnostics and broken requirements go to stderr.
 

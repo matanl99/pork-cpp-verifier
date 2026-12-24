@@ -129,6 +129,7 @@ add_library(pork_clang STATIC
   adapters/clang/LoanCheck.cpp
   adapters/clang/LoanCheckerState.cpp
   adapters/clang/LoanSummaryText.cpp
+  adapters/clang/LoanSummaryDump.cpp
   adapters/clang/LoanCheckerExpressions.cpp
   adapters/clang/LoanCheckerCalls.cpp
   adapters/clang/LoanCheckerEmptiness.cpp
@@ -762,6 +763,10 @@ set_tests_properties(summaries_bad_file PROPERTIES
   PASS_REGULAR_EXPRESSION "bad.summaries:2: unknown effect 'read'")
 # Ett kompileringsfel: ingen analys av den ofullständiga AST:n, status 2.
 # --print-std-trust skriver ut den inbyggda std-trust utan källfiler.
+# --dump-loan-summary: the final loan summary, for debugging and review.
+add_test(NAME loan_dump
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_loan_dump.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loan_dump)
 add_test(NAME print_std_trust COMMAND pork --print-std-trust)
 set_tests_properties(print_std_trust PROPERTIES PASS_REGULAR_EXPRESSION "\ntype std::vector\nstd::vector::\\*\n")
 # pork på sin egen kärna: koden måste gå att kompilera med clang, inte bara med

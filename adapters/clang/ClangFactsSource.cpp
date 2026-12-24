@@ -1961,7 +1961,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
   const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
-  LoanContext loanContext_{loans_.summaries, loans_.localOwners};  // Summaries for this translation unit.
+  LoanContext loanContext_{loans_.summaries, loans_.localOwners, loans_.dumpSummaries};  // Summaries for this translation unit.
 };
 
 class Consumer : public SemaConsumer {

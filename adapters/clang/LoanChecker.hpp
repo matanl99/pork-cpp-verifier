@@ -83,6 +83,7 @@ struct LoanContext::Impl {
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
   bool localOwners = false;
+  std::string dump{};  // --dump-loan-summary (LoanSummaryDump.hpp)
   std::map<const FunctionDecl*, OwnershipFacts> owners{};
   const OwnershipFacts& ownership(const FunctionDecl& fd) {
     static const OwnershipFacts empty;

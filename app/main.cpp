@@ -83,6 +83,12 @@ llvm::cl::opt<std::string> assumeFields(
     "assume-fields",
     llvm::cl::desc("all: assume 'fields C' (STN-180) for every class, as a trust file line would for C (for measuring)"),
     llvm::cl::value_desc("all"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> dumpLoanSummary(
+    "dump-loan-summary",
+    llvm::cl::desc("Print the final loan summary of the function with this name (or qualified name), and of the "
+                   "lambdas written in it, to stderr: writes with what they keep, loans returned and stored, "
+                   "emptiness. For debugging and review; changes no verdict"),
+    llvm::cl::value_desc("function"), llvm::cl::cat(category));
 llvm::cl::opt<bool> printStdTrust(
     "print-std-trust", llvm::cl::desc("Print the built-in std trust list and exit"),
     llvm::cl::cat(category));
@@ -999,6 +1005,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::LoanOptions loans;
   loans.localOwners = localOwnersOpt;
   loans.allReasons = !reasonsOut.empty();
+  loans.dumpSummaries = dumpLoanSummary;
   if (loansOpt == "report") loans.mode = pork::LoanMode::report;
   else if (loansOpt == "enforce") loans.mode = pork::LoanMode::enforce;
   else {

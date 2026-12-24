@@ -33,6 +33,9 @@ struct LoanOptions {
   // (USR -> text, LoanContext::exportSummary). Null: none.
   const std::map<std::string, std::string>* imports = nullptr;
   bool localOwners = false;
+  // --dump-loan-summary: print the final loan summary of the functions this
+  // names (and of the lambdas in them) to stderr. Changes no verdict.
+  std::string dumpSummaries;
 };
 
 // Lånemodellen för en funktion: platser, lån och sammanfattningar i stället
@@ -77,7 +80,8 @@ struct KeptOwnerCall {
 // anrop. Anropade funktioner sammanfattas vid behov, oavsett ordning.
 class LoanContext {
  public:
-  explicit LoanContext(const LoanSummaries& lib, bool localOwners = false);  // The library must outlive the context.
+  // The library must outlive the context. `dump`: --dump-loan-summary.
+  explicit LoanContext(const LoanSummaries& lib, bool localOwners = false, std::string dump = {});
   ~LoanContext();
   LoanContext(const LoanContext&) = delete;
   LoanContext& operator=(const LoanContext&) = delete;
