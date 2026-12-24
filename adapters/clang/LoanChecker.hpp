@@ -517,6 +517,7 @@ class LoanChecker {
   // In LoanCheckerData.cpp: data() on a vector, span or view.
   bool viewData(const CXXMemberCallExpr* mc) const;
   bool viewType(QualType t) const;
+  bool readsOwnSize(const MemberExpr& m) const;
   static bool fixedNonEmpty(QualType t);
   bool knownNonEmpty(const Expr* obj, const State& s);
   static bool nonEmptyList(const Expr* e);

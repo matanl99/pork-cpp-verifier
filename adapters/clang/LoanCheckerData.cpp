@@ -105,6 +105,17 @@ bool LoanChecker::viewType(QualType t) const {
   return false;
 }
 
+// STN-205: `s.size()` or `s.empty()` on a std::span reads the size the span
+// holds, no element: what the span borrows is not used. The same holds for
+// the other types whose data() may be null when empty (viewType:
+// std::basic_string_view, and std::vector, whose elements are its own
+// place, so the call still uses the vector itself).
+bool LoanChecker::readsOwnSize(const MemberExpr& m) const {
+  const auto* md = dyn_cast<CXXMethodDecl>(m.getMemberDecl());
+  if (md == nullptr || !md->isConst() || md->getIdentifier() == nullptr) return false;
+  return (md->getName() == "size" || md->getName() == "empty") && viewType(m.getBase()->getType());
+}
+
 // Storleken står i typen och är > 0: T[N], std::array<T, N>, std::span<T, N>.
 bool LoanChecker::fixedNonEmpty(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
