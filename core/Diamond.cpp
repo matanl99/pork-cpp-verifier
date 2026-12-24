@@ -199,6 +199,8 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         if (witness && witness->size() == 1 && witness->front().description == kGoldMarker &&
             witness->front().missingFunction.empty()) {
           answers[k] = prover.prove(q.program(Stage::equality));
+          describeBoundRetry(answers[k], q.domain);
+          if (!answers[k]) v.limitHit = hitLimit(answers[k].error());
           if (answers[k] && answers[k]->empty()) v.provedFor = q.domain;
         }
       }

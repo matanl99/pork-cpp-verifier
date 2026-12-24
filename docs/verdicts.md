@@ -16,7 +16,7 @@ file cannot be written: then pork says so and exits with 2, as for
 ```json
 {"name": "parse", "loc": "src/parse.cpp:12:6", "level": "silver",
  "verdict": "silver (up to 16 elements): assuming std::vector::size, std::vector size <= 16, type std::vector",
- "size_bound": 16, "no_answer": false,
+ "size_bound": 16, "declared_proved_for": "", "proved_for": "", "no_answer": false,
  "assuming": [{"text": "std::vector size <= 16", "kind": "bound"},
               {"text": "std::vector::size", "kind": "trusted"},
               {"text": "type std::vector", "kind": "trusted"}],
@@ -50,6 +50,12 @@ file cannot be written: then pork says so and exits with 2, as for
 - **`verdict`**: the text after `name: ` on the report's line, with the
   assumptions in their full form (`--assumptions=full`) and without help
   entries.
+- **`declared_proved_for`** gives the condition read from `PORK_PROVED_FOR`
+  during Silver translation. It is empty if no condition was translated.
+  A declaration alone does not mean the retry ran or succeeded. If both
+  attempts time out, this field retains the condition, `proved_for` is
+  empty and `no_answer` is true. When the full proof succeeds,
+  `proved_for` is also empty, so check the level.
 - **`proved_for`** gives the entry condition restricting the proof, or an empty
   string for no value restriction. Check both this field and `size_bound`.
 - **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.

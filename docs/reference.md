@@ -163,6 +163,21 @@ A finding remains visible even outside the range. Pork checks that the range
 admits an input and reports when the full proof made the annotation redundant.
 Cached full proofs take precedence over bounded ones.
 
+A restricted proof gives **no guarantee outside the printed range**. The
+full attempt and the search for errors can both miss a defect there. For
+example, `silver (proved for ticks <= 4)` leaves ticks 5 through 600
+unproved when the precondition allows 0 through 600. The summary lists the
+functions whose proofs used a range, with their locations and conditions.
+
+If a retry hits a limit, the diagnostic names the attempted condition.
+If a proof up to a size bound succeeded, a note reports the failed retry
+for all sizes. The original size bound still applies.
+Consider a narrower range only if it still covers the intended inputs.
+The [JSON report](verdicts.md) separates the declared condition from the
+range the proof actually used. Use the `pork/annotations.hpp` supplied
+with the Pork executable you run. An older copy under a project's own
+include directory can hide new annotations.
+
 The annotation imposes no runtime check or obligation on callers. Pork checks
 direct callers against the implementation, which can take longer than using
 a contract. A restricted equivalence check earns at most Gold. Receipts and

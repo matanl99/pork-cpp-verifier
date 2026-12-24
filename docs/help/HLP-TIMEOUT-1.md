@@ -9,6 +9,12 @@
 **Why:** no answer is neither a proof nor an error (SLV-89). The proof was too large for the
 time or memory given.
 
+If the diagnostic says `within PORK_PROVED_FOR(ticks <= 60)`, the
+restricted attempt also ran out of resources. Consider a narrower range
+only if it still covers the inputs you need. Otherwise give the proof more
+time or simplify it. A successful restricted proof gives no guarantee
+outside its range. The earlier full attempt can miss errors there.
+
 **Instead:** make the proof smaller before raising the limits.
 
 - One loop per function, with the loop body in a function of its own with a contract.

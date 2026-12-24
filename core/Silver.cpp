@@ -766,6 +766,7 @@ std::vector<ContractProbe> silver(
     auto retries = proveAll(restricted, prover, jobs, selected);
     for (std::size_t i = 0; i < pending.size(); ++i) {
       auto& job = *pending[i];
+      describeBoundRetry(retries[i], job.parts.front()->proofDomain);
       if (retries[i] && retries[i]->empty()) job.verdict->provedFor = job.parts.front()->proofDomain;
       // Keep the full program for independent attempts in larger models.
       results[job.proof] = std::move(retries[i]);
@@ -1097,6 +1098,9 @@ std::vector<ContractProbe> silver(
   // the self-test first; they cannot hold there either, they contradict
   // each other; they can, model B decides as for an unreached line.
   std::set<std::size_t> unboundedByB;
+  // HLP-FAST-BREAK-1: the translation's notes, whatever the verdict.
+  for (const Job& job : work) job.verdict->notes = job.parts.front()->notes;
+
   // SLV-130: model A's silver verdict of a proof that model B took the
   // bound from. Model B assumes the contracts of the functions the proof
   // relies on; one that is itself silver only up to N elements gives the
@@ -1178,6 +1182,16 @@ std::vector<ContractProbe> silver(
           hasWitness(proved[*b.domain])) {
         provedB = prover.prove(withDefines(kApplyProofBound, programsB[b.proof]));
         restrictedB = true;
+        if (!provedB && !provedB.error().notRun) {
+          describeBoundRetry(provedB, job.parts.front()->proofDomain);
+          if (v.kind == Verdict::Kind::silver) {
+            v.notes.push_back({job.root->line, job.root->column,
+                               "Proof for all sizes failed. " + provedB.error().message});
+          } else {
+            v.reason = failedText(provedB.error());
+            v.limitHit = hitLimit(provedB.error());
+          }
+        }
       }
       if (!provedB) continue;
       std::vector<ProofFailure> errors;
@@ -1632,8 +1646,6 @@ std::vector<ContractProbe> silver(
     v.deadCode.clear();
   }
 
-  // HLP-FAST-BREAK-1: the translation's notes, whatever the verdict.
-  for (const Job& job : work) job.verdict->notes = job.parts.front()->notes;
 
   // SLV-43: beviset visar att inget kast nås (också i anropade funktioner,
   // som antingen ingår i programmet eller själva är Silver): antagandet att
@@ -1756,7 +1768,7 @@ std::vector<ContractProbe> silver(
     if (job.uniqueness && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.uniqueness->insert(0, "#define PORK_VECTOR_B\n");
     probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof], std::move(job.uniqueness),
-                      job.parts.front()->proofDomain});
+                      job.parts.front()->proofDomain, job.root->line, job.root->column});
   }
   return probes;
 }

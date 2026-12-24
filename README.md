@@ -442,6 +442,10 @@ a label such as `gold (proved for y <= 10)`. A counterexample at any input
 allowed by the contract still counts as a finding.
 See [proof bounds](docs/reference.md#proof-bounds) for arithmetic and callers.
 
+A restricted proof gives no guarantee for inputs outside its range. Check
+the summary for the functions and ranges affected. If you keep a local
+copy of `pork/annotations.hpp`, update it with the Pork executable.
+
 ### Ask Pork to suggest a proof bound
 
 If a Silver safety proof hits a time or conflict limit, try the optional search on

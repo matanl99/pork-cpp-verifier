@@ -104,7 +104,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const auto& [id, f] : *facts) {
       auto& v = verdict.at(id);
       if (v.kind != Verdict::Kind::silver) v.provedFor.clear();
-      else if (f.c && *f.c && !(*f.c)->proofDomain.empty() && v.provedFor.empty() && !v.sizeBound)
+      else if (f.c && *f.c && !(*f.c)->proofDomain.empty() && v.provedFor.empty() && !v.sizeBound &&
+               v.gold.status != GoldResult::Status::unknown && v.uniqueness != Verdict::Uniqueness::unknown)
         v.notes.push_back({f.line, f.column, "PORK_PROVED_FOR is not needed: proved for every allowed input"});
     }
   }

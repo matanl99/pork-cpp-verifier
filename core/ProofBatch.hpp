@@ -17,7 +17,12 @@ struct ContractProbe {
   bool selected;
   std::optional<std::string> uniqueness{};
   std::string proofDomain{};
+  unsigned line = 0, column = 0;
 };
+
+// Only decorate actual restricted attempts, never the unrestricted query
+// or the separate check for a legal input.
+void describeBoundRetry(ProofResult& answer, const std::string& domain);
 
 using ProofProgress = std::function<void(std::size_t done, std::size_t total)>;
 

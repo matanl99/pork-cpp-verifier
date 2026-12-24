@@ -16,7 +16,7 @@ GoldResult checkGold(const ProofResult& result) {
 void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& verdicts, IProver& prover,
           unsigned jobs, const ProofProgress& progress) {
   std::vector<std::string> programs;
-  struct Target { Verdict* verdict; bool uniqueness; const std::string* domain; };
+  struct Target { Verdict* verdict; bool uniqueness; const ContractProbe* probe; };
   std::vector<Target> targets;
   std::vector<bool> selected;
   for (auto& probe : probes) {
@@ -27,20 +27,21 @@ void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& ver
       continue;
     }
     programs.push_back(std::move(*probe.program));
-    targets.push_back({&v, false, &probe.proofDomain});
+    targets.push_back({&v, false, &probe});
     selected.push_back(probe.selected);
     if (!probe.uniqueness) {
       v.uniqueness = Verdict::Uniqueness::unsupported;
       continue;
     }
     programs.push_back(std::move(*probe.uniqueness));
-    targets.push_back({&v, true, &probe.proofDomain});
+    targets.push_back({&v, true, &probe});
     selected.push_back(probe.selected);
   }
   auto answers = runPrograms(programs, prover, jobs, selected, progress);
   using U = Verdict::Uniqueness;
   for (std::size_t i = 0; i < answers.size(); ++i) {
-    const auto& domain = *targets[i].domain;
+    const auto& probe = *targets[i].probe;
+    const auto& domain = probe.proofDomain;
     auto& owner = *targets[i].verdict;
     // A witness outside a restricted Silver proof cannot support Gold.
     // Always try the full question first. Never weaken a uniqueness
@@ -53,6 +54,9 @@ void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& ver
       if (!targets[i].uniqueness && checkGold(retry).status == GoldResult::Status::proved)
         owner.provedFor = domain;
       if (targets[i].uniqueness && retry && retry->empty()) owner.provedFor = domain;
+      describeBoundRetry(retry, domain);
+      if (targets[i].uniqueness && !retry && !retry.error().notRun)
+        owner.notes.push_back({probe.line, probe.column, "POST uniqueness check failed. " + retry.error().message});
       answers[i] = std::move(retry);
     }
     if (!targets[i].uniqueness) {

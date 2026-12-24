@@ -5,6 +5,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+- When a restricted proof hits a limit, Pork shows the attempted condition.
+  The summary lists restricted proofs. In `--verdicts-out`, compare
+  `declared_proved_for` with `proved_for` to see which bounds were needed.
+
 - `--silver-find-bound` can suggest a checked `PORK_PROVED_FOR` after a
   Silver timeout or conflict limit. Errors found during the search are reported.
 

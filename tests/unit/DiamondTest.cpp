@@ -9,9 +9,9 @@ class Script : public IProver {
  public:
   std::string configuration() const override { return "test"; }
   unsigned calls = 0, timeout = 0;
-  bool empty = false;
+  bool empty = false, retryTimeout = false;
   ProofResult prove(const std::string& program) override {
-    if (++calls == timeout) return std::unexpected(ProverError{"timeout", true});
+    if (++calls == timeout || (retryTimeout && calls == 5)) return std::unexpected(ProverError{"timeout", true});
     if (program.contains(kGoldMarker) && !empty)
       return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
     return std::vector<ProofFailure>{};
@@ -39,6 +39,18 @@ struct Fixture {
     return evidence.at("i");
   }
 };
+
+TEST(Diamond, RestrictedEqualityTimeoutKeepsTheAttemptSeparateFromEvidence) {
+  Fixture f;
+  (**f.facts["i"].c).proofDomain = "x <= 8";
+  f.prover.timeout = 3;
+  f.prover.retryTimeout = true;
+  auto& v = f.run();
+  EXPECT_EQ(f.prover.calls, 5u);
+  EXPECT_TRUE(v.limitHit);
+  EXPECT_TRUE(v.reason.contains("within PORK_PROVED_FOR(x <= 8)")) << v.reason;
+  EXPECT_TRUE(v.provedFor.empty());
+}
 
 TEST(Diamond, TimeoutStopsEachStage) {
   for (unsigned stage : {1, 2, 3}) {

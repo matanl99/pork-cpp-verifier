@@ -6,6 +6,18 @@
 
 namespace pork {
 
+void describeBoundRetry(ProofResult& answer, const std::string& domain) {
+  if (answer || answer.error().notRun) return;
+  auto& error = answer.error();
+  auto& message = error.message;
+  // A portfolio can repeat the advice once per solver.
+  constexpr std::string_view advice = " (raise --silver-timeout)";
+  for (auto at = message.find(advice); at != std::string::npos; at = message.find(advice, at))
+    message.erase(at, advice.size());
+  message += " within PORK_PROVED_FOR(" + domain + ")";
+  if (hitLimit(error)) message += ". Consider a narrower bound if it still covers the inputs you need";
+}
+
 std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
                                      const std::vector<bool>& run, const ProofProgress& progress) {
   std::vector<ProofResult> results(programs.size());

@@ -252,7 +252,9 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case Mark::silver:
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
-      if (!v.provedFor.empty()) ++scopedSilver_;
+      if (!v.provedFor.empty())
+        scopedFunctions_.push_back(f.name + " (" + displayPath(f.file) + ":" + std::to_string(f.line) +
+                                   ") proved for " + v.provedFor);
       break;
     case Mark::bronze: ++counts_[1]; break;
     case Mark::stone: ++counts_[2]; break;
@@ -345,6 +347,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     *json_ << "{\"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at) << ", \"level\": \"" << level
            << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
            << ", \"proved_for\": " << jsonString(v.provedFor)
+           << ", \"declared_proved_for\": " << jsonString(f.c && *f.c ? (*f.c)->proofDomain : "")
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
     for (const std::string& a : fullAssumptions(v.assumptions)) {
@@ -569,7 +572,7 @@ void TextReport::finish() {
     // prover gave no answer for are counted and named on the 🚨 line.
     auto note = [&](int i) {
       const unsigned bounded = i == 2 ? boundedSilver_ : i == 3 ? boundedGold_ : 0;
-      const unsigned scoped = i == 2 ? scopedSilver_ : i == 3 ? scopedGold_ : 0;
+      const unsigned scoped = i == 2 ? static_cast<unsigned>(scopedFunctions_.size()) : i == 3 ? scopedGold_ : 0;
       std::string text;
       if (bounded) text += " (" + std::to_string(bounded) + " of them only up to a size bound)";
       if (scoped) text += " (" + std::to_string(scoped) + " of them only under PORK_PROVED_FOR)";
@@ -598,6 +601,10 @@ void TextReport::finish() {
       }
       out_ << '\n';
     }
+  }
+  if (summary_ && !scopedFunctions_.empty()) {
+    out_ << "  Outside the following ranges the proof gives no guarantee.\n";
+    for (const auto& entry : scopedFunctions_) out_ << "    " << entry << '\n';
   }
   // STN-198: without --silver, what Stone leaves to Silver, once. On err,
   // so --summary=no (which drops the line on out) leaves it.

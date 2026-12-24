@@ -27,6 +27,11 @@ unsigned all(unsigned x, unsigned y) {
                   x * y <= 500 && x / y < 5 && x % y == 0);
   return x;
 }
+int slow(int ticks) {
+  PORK_PRE(ticks >= 0 && ticks <= 600);
+  PORK_PROVED_FOR(ticks <= 60);
+  return ticks;
+}
 int unsafe(int x) { PORK_PROVED_FOR(4 / x <= 10); return x; }
 int overflow(int x) { PORK_PROVED_FOR(x + 1 <= 10); return x; }
 int missing(int x) { PORK_PRE(x > 0); PORK_PROVED_FOR(x == 0); return x; }
@@ -48,10 +53,14 @@ with tempfile.TemporaryDirectory() as tmp:
     lib.write_bytes(b"!<arch>\n")
     receipt = d / "out.receipt"
     report = d / "out.jsonl"
-    # Delay selected unrestricted queries only.
+    # Delay both safety attempts of slow and selected unrestricted queries.
     # All actual answers, including the restricted checks, come from CBMC.
     shim = d / "cbmc"
     shim.write_text(r"""#!/bin/sh
+case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
+if [ -f "$1" ] && grep -q ' f_slow_.*__entry(' "$1" && ! grep -q '^#define PORK_REACH_' "$1"; then
+  exec sleep 15
+fi
 if [ -f "$1" ] && ! grep -q '^#define PORK_APPLY_PROOF_BOUND\|^#define PORK_REACH_' "$1"; then
   if grep -Eq ' f_(limited|all)_.*__entry[(]' "$1" ||
      { grep -q 'pork_ra = f_partial_' "$1" && ! grep -q 'assume(f_partial_.*__scope(' "$1"; }; then
@@ -74,6 +83,16 @@ exec "$REAL_CBMC" "$@"
 
     for _ in range(2):
         rows, text = run(env)
+        slow = rows["slow"]
+        assert slow["declared_proved_for"] == "ticks <= 60" and slow["no_answer"]
+        assert not slow["proved_for"] and "within PORK_PROVED_FOR(ticks <= 60)" in slow["verdict"]
+        assert "narrower bound" in slow["verdict"] and "(raise --silver-timeout)" not in slow["verdict"]
+        assert rows["limited"]["declared_proved_for"] == rows["limited"]["proved_for"]
+        assert rows["complete"]["declared_proved_for"] == "x < 100"
+        assert not rows["inside"]["declared_proved_for"]
+        assert "within PORK_PROVED_FOR" not in rows["broken"]["verdict"]
+        summary = text.split("Outside the following ranges the proof gives no guarantee.")[1]
+        assert summary.count(") proved for ") == 3 and "limited (" in summary and "partial (" in summary
         assert rows["limited"]["level"] == "gold"
         assert rows["limited"]["proved_for"] == "x <= 4000 && y <= 4000 && x * y <= 160000"
         assert rows["partial"]["level"] == "gold" and rows["partial"]["proved_for"] == "x < 100"
@@ -94,6 +113,8 @@ exec "$REAL_CBMC" "$@"
     # A larger budget can replace the cached timeout with complete evidence.
     cmd[cmd.index("--silver-timeout=2")] = "--silver-timeout=5"
     rows, _ = run(os.environ)
+    assert rows["slow"]["level"] == "silver" and not rows["slow"]["proved_for"]
+    assert rows["slow"]["declared_proved_for"] == "ticks <= 60"
     assert rows["partial"]["level"] == "diamond" and not rows["limited"]["proved_for"]
     assert rows["all"]["level"] == "silver" and not rows["all"]["proved_for"]
 
@@ -125,3 +146,29 @@ exec "$REAL_CBMC" "$@"
     for name in ("ok", "valid"):
         assert rows[name]["level"] == "silver" and not rows[name]["size_bound"] and not rows[name]["proved_for"]
     assert "invalid PORK_PROVED_FOR expression" in rows["invalid"]["verdict"]
+
+    # Keep model A's success and explain the failed larger attempt.
+    # Auto may return one timeout message for each solver it tried.
+    src.write_text(r"""
+#include <span>
+#include <pork/annotations.hpp>
+int dual(int x) { PORK_PROVED_FOR(x < 10); return x; }
+int wide(std::span<int> s, int x) { PORK_PROVED_FOR(x < 10); return x; }
+""")
+    shim.write_text(r"""#!/bin/sh
+case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
+if [ -f "$1" ] && ! grep -q '^#define PORK_REACH_' "$1" &&
+   { grep -q ' f_dual_.*__entry(' "$1" ||
+     { grep -q '^#define PORK_VECTOR_B' "$1" && grep -q ' f_wide_.*__entry(' "$1"; }; }; then
+    exec sleep 15
+fi
+exec "$REAL_CBMC" "$@"
+""")
+    cmd.insert(1, "--silver-solver=auto")
+    rows, text = run(env)
+    assert rows["dual"]["no_answer"] and "narrower bound" in rows["dual"]["verdict"]
+    assert "(raise --silver-timeout)" not in rows["dual"]["verdict"]
+    assert rows["wide"]["level"] == "silver" and rows["wide"]["size_bound"] == 16
+    assert not rows["wide"]["proved_for"] and not rows["wide"]["no_answer"]
+    note = next(line for line in text.splitlines() if "Proof for all sizes failed" in line)
+    assert "within PORK_PROVED_FOR(x < 10)" in note and "(raise --silver-timeout)" not in note

@@ -16,11 +16,26 @@ class ProbeProver : public IProver {
     seen.push_back(program);
     if (program == "pair") return std::vector<ProofFailure>{{kUniqueMarker, "", 0, "", "two results"}};
     if (program == "unrelated") return std::vector<ProofFailure>{{"overflow", "", 0, ""}};
-    if (program == "limit") return std::unexpected(ProverError{"timeout", true});
+    if (program.ends_with("limit")) return std::unexpected(ProverError{"timeout", true});
     if (program.contains(kGoldMarker)) return std::vector<ProofFailure>{{kGoldMarker, "", 0, ""}};
     return std::vector<ProofFailure>{};
   }
 };
+
+TEST(Gold, RestrictedTimeoutNamesTheAttemptedRange) {
+  ProbeProver prover;
+  std::map<std::string, Verdict> verdicts;
+  auto& v = verdicts["f"];
+  v.kind = Verdict::Kind::silver;
+  gold({{"f", "limit", true, "limit", "x <= 8", 7, 2}}, verdicts, prover, 1);
+  EXPECT_EQ(prover.seen.size(), 4u);
+  EXPECT_EQ(v.gold.status, Status::unknown);
+  EXPECT_TRUE(v.gold.detail.contains("within PORK_PROVED_FOR(x <= 8)"));
+  ASSERT_EQ(v.notes.size(), 1u);
+  EXPECT_TRUE(v.notes.front().text.contains("within PORK_PROVED_FOR(x <= 8)"));
+  EXPECT_EQ(v.notes.front().line, 7u);
+  EXPECT_TRUE(v.provedFor.empty());
+}
 
 TEST(Gold, RequiresOnlyTheDedicatedFailure) {
   std::vector<ProofFailure> failures;
