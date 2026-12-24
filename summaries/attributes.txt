@@ -115,6 +115,7 @@ attribute _Noreturn
 attribute gsl::Owner
 attribute gsl::Pointer
 attribute clang::annotate
+attribute gnu::annotate
 attribute no_unique_address
 attribute msvc::no_unique_address
 attribute alignas

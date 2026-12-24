@@ -8,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "LibraryOrigin.hpp"
 #include "Lookup.hpp"
 #include "Span.hpp"
 #include "VlaPointer.hpp"
@@ -85,7 +86,7 @@ inline bool byteType(QualType t) {
       t->isSpecificBuiltinType(BuiltinType::SChar) || t->isSpecificBuiltinType(BuiltinType::UChar))
     return true;
   const auto* e = t->getAsEnumDecl();
-  return e != nullptr && e->getName() == "byte" && e->isInStdNamespace();
+  return e != nullptr && e->getName() == "byte" && library::inStdNamespace(*e);
 }
 
 // STN-253: a position in a std::span of bytes named directly, `s.data()`
