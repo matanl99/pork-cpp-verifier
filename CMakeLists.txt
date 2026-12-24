@@ -348,6 +348,10 @@ add_test(NAME array_flow
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_array_flow.py $<TARGET_FILE:pork>)
 add_test(NAME owner_effects
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_effects.py $<TARGET_FILE:pork>)
+# The Silver half of owner_effects: its own test, so that -LE silver leaves it out.
+add_test(NAME owner_effects_silver
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_effects.py $<TARGET_FILE:pork> --silver)
+set_tests_properties(owner_effects_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 add_test(NAME owner_methods
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_methods.py $<TARGET_FILE:pork>)
 add_test(NAME local_owner_review
