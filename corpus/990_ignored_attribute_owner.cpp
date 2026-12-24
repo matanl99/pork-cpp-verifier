@@ -136,3 +136,38 @@ int use_plain_value(int x) { return x + plain_value; }
 // rules: STN-251
 // expect: not-stone: that the compiler ignores on 'marked_value'
 int use_marked_value(int x) { return x + marked_value; }
+
+// A comment between the attribute and the declaration is no separator.
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int commented(int x) { return x + 8; }
+// rules: STN-251
+// expect: not-stone: unsupported local declaration: Function
+int declares_commented(int x) {
+  [[gnu::noipa]] /* see the definition; it is above */ int commented(int);
+  return x;
+}
+
+// A macro use: every declaration it writes.
+#define PORK_CASE_GROUP [[gnu::noipa]] int in_macro_a(int), in_macro_b(int), in_macro_c(int)
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int in_macro_b(int x) { return x + 9; }
+// rules: STN-251
+// expect: not-stone: unsupported local declaration: Function
+int declares_in_macro(int x) {
+  PORK_CASE_GROUP;
+  return x;
+}
+
+// After the name of the middle declarator: that one only.
+// rules: STN-251
+// expect: stone
+int middle_a(int x) { return x + 1; }
+// rules: STN-251
+// expect: not-stone: that the compiler ignores
+int middle_b(int x) { return x + 2; }
+// rules: STN-251
+// expect: stone
+int middle_c(int x) { return x + 3; }
+int middle_a(int), middle_b [[gnu::noipa]] (int), middle_c(int);

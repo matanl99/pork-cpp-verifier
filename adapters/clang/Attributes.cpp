@@ -319,8 +319,15 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
     std::vector<UnknownPragma>& ignored;
     Finder(const SourceManager& s, std::vector<UnknownPragma>& i) : sm(s), ignored(i) {}
     bool VisitFunctionDecl(FunctionDecl* fd) override {
-      SourceRange r(sm.getExpansionLoc(fd->getBeginLoc()), sm.getExpansionLoc(fd->getEndLoc()));
+      // What follows its name: in `int f(int), g [[x]] (int), h(int);`
+      // the attribute is g's, though h's text starts at `int`.
+      SourceRange r(sm.getExpansionLoc(fd->getLocation()), sm.getExpansionLoc(fd->getEndLoc()));
       if (r.isInvalid()) return true;
+      // Written by one macro use: every position is the use's, so which
+      // one holds it is not known here (placeIgnoredAttributes gives it to
+      // each declaration of the use).
+      if (fd->getLocation().isMacroID() && r.getBegin() == r.getEnd() && !fd->doesThisDeclarationHaveABody())
+        return true;
       for (UnknownPragma& p : ignored)
         // The innermost: a lambda's operator() lies inside its function, and
         // is visited after it.
@@ -360,6 +367,7 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
   } decls;
   decls.TraverseDecl(ctx.getTranslationUnitDecl());
   const SourceManager& sm = ctx.getSourceManager();
+  // No `;`, `{` or `}` token between: comments do not count.
   auto onlyAttribute = [&](SourceLocation from, SourceLocation to) {
     if (sm.getFileID(from) != sm.getFileID(to) || sm.isBeforeInTranslationUnit(to, from)) return false;
     bool invalid = false;
@@ -367,7 +375,14 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
     if (invalid) return false;
     const char* b = sm.getCharacterData(to, &invalid);
     if (invalid || b < a || b - a > 400) return false;
-    return llvm::StringRef(a, b - a).find_first_of(";{}") == llvm::StringRef::npos;
+    llvm::StringRef buffer = sm.getBufferData(sm.getFileID(from), &invalid);
+    if (invalid) return false;
+    Lexer lex(sm.getLocForStartOfFile(sm.getFileID(from)), ctx.getLangOpts(), buffer.begin(), a, buffer.end());
+    for (Token t;;) {
+      lex.LexFromRawLexer(t);
+      if (t.is(tok::eof) || !sm.isBeforeInTranslationUnit(t.getLocation(), to)) return true;
+      if (t.isOneOf(tok::semi, tok::l_brace, tok::r_brace)) return false;
+    }
   };
   // The declaration an attribute belongs to: the innermost that holds it;
   // else the one it follows (`A [[x]], B` is A's, as `int f(int) [[x]];`
@@ -382,6 +397,17 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
   // each entity of the declaration (`[[x]] int f(int), g(int);`,
   // [dcl.pre]).
   auto belongs = [&](const UnknownPragma& p, const std::vector<const Decl*>& candidates) {
+    // Declarations written by the macro use the attribute comes from: each
+    // of them (which one holds it is not known at the use).
+    std::vector<const Decl*> used;
+    for (const Decl* d : candidates)
+      if (d->getLocation().isMacroID()) {
+        auto [b, e] = range(*d);
+        if (b.isValid() && e.isValid() && !sm.isBeforeInTranslationUnit(p.at, b) && !sm.isBeforeInTranslationUnit(e, p.at) &&
+            sm.getExpansionLoc(d->getLocation()) == p.at)
+          used.push_back(d);
+      }
+    if (!used.empty()) return used;
     const Decl* inside = nullptr;
     const Decl* after = nullptr;
     std::vector<const Decl*> before;
@@ -392,7 +418,17 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
       // A declarator holds what follows its name: in `int f(int) [[x]],
       // g(int);` the attribute is f's, though g's text starts at `int`.
       SourceLocation from = isa<DeclaratorDecl>(d) ? sm.getExpansionLoc(d->getLocation()) : b;
-      if (!sm.isBeforeInTranslationUnit(p.at, from) && !sm.isBeforeInTranslationUnit(e, p.at)) {
+      // In the specifiers before the name (`int [[x]] f(int), g(int);`):
+      // they are every declarator's, as an attribute written first.
+      bool specifiers = from != b && !sm.isBeforeInTranslationUnit(p.at, b) && sm.isBeforeInTranslationUnit(p.at, from);
+      if (specifiers) {
+        if (before.empty() || sm.isBeforeInTranslationUnit(b, first)) {
+          before = {d};
+          first = b;
+        } else if (b == first) {
+          before.push_back(d);
+        }
+      } else if (!sm.isBeforeInTranslationUnit(p.at, from) && !sm.isBeforeInTranslationUnit(e, p.at)) {
         if (inside == nullptr || sm.isBeforeInTranslationUnit(range(*inside).first, b)) inside = d;
       } else if (sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at)) {
         if (after == nullptr || sm.isBeforeInTranslationUnit(range(*after).second, e)) after = d;
