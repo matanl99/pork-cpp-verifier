@@ -1,0 +1,81 @@
+"""Build, link and execute a client, then check its static library receipt."""
+import re
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+pork = Path(sys.argv[1]).resolve()
+compiler, archiver = sys.argv[2:]
+trust = Path(__file__).resolve().parents[1] / "examples/ownership/scalar.trust"
+
+
+def run(*args, expected=0):
+    result = subprocess.run(args, cwd=work, text=True, capture_output=True, timeout=30)
+    if result.returncode != expected:
+        sys.exit(f"{args} returned {result.returncode}\n{result.stdout}{result.stderr}")
+    return result.stdout + result.stderr
+
+
+def analyse(source, *flags, expected=0):
+    return run(pork, "--jobs=1", "--color=never", "--hints=no", *flags,
+               source, "--", "-std=c++23", expected=expected)
+
+
+def require(output, pattern):
+    if not re.search(pattern, output):
+        sys.exit(f"missing {pattern!r}\n{output}")
+
+
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    header = root / "value.hpp"
+    library = root / "libvalue.a"
+    receipt = root / "value.receipt"
+    public = "int read_value(const int* p);\nconst int* borrow(const int* p);\n"
+    header.write_text(public)
+    (root / "value.cpp").write_text("""
+#include "value.hpp"
+int read_value(const int* p) { return *p; }
+const int* borrow(const int* p) { return p; }
+""")
+    (root / "client.cpp").write_text("""
+#include "value.hpp"
+int owned(int n) {
+  int* p = new int(n);
+  int x = *p;
+  delete p;
+  return x;
+}
+int linked(int n) { return read_value(&n); }
+void wrong_release(int n) {
+  const int* p = borrow(&n);
+  delete p;
+}
+int invalid() { return read_value(nullptr); }
+int combined(int n) { return linked(owned(n)); }
+int main() { return combined(42) == 42 ? 0 : 1; }
+""")
+    run(compiler, "-std=c++23", "-c", "value.cpp", "-o", "value.o")
+    run(archiver, "rcs", library, "value.o")
+    run(compiler, "-std=c++23", "client.cpp", library, "-o", "client")
+    run(root / "client")
+    export = [f"--receipt-out={receipt}", f"--receipt-library={library}", f"--receipt-header={header}"]
+    require(analyse("value.cpp", *export), r"read_value: stone")
+    use = f"--receipt={receipt}"
+    flags = ["--local-owners", "--trust", str(trust)]
+    require(analyse("client.cpp", *flags), r"linked: not-stone: .*read_value")
+    default = analyse("client.cpp", use)
+    require(default, r"linked: stone: .*receipt libvalue\.a")
+    require(default, r"owned: not-stone: new-expression")
+    output = analyse("client.cpp", use, *flags)
+    require(output, r"combined: stone: .*receipt libvalue\.a")
+    require(output, r"invalid: not-stone: .*null")
+    require(output, r"wrong_release: not-stone: delete-expression")
+    header.write_text(public + "\n")
+    require(analyse("client.cpp", use, *flags, expected=2), r"header .* has changed")
+    header.write_text(public)
+    (root / "value.cpp").write_text("int read_value(const int* p) { return *p + 1; }\n")
+    run(compiler, "-std=c++23", "-c", "value.cpp", "-o", "value.o")
+    run(archiver, "rs", library, "value.o")
+    require(analyse("client.cpp", use, *flags, expected=2), r"is not the library .*SHA-256 differs")

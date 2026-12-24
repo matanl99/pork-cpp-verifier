@@ -281,6 +281,9 @@ add_test(NAME corpus_reasons
 
 # Receipts (STN-228): a library's receipt with --receipt-out, and a program
 # that sees only its header analysed with --receipt.
+add_test(NAME local_owner_receipt
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_owner_receipt.py
+          $<TARGET_FILE:pork> ${CMAKE_CXX_COMPILER} ${CMAKE_AR})
 add_test(NAME receipt
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt)
