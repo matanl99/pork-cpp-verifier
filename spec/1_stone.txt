@@ -6304,7 +6304,9 @@ variable; an instance of a template through its pattern). It belongs to
 the declaration that holds it, or else to the one it directly follows or
 precedes with nothing but attributes between them, so `[[gnu::weak]] int
 f(int);` and `int f(int) [[x]];` after the definition of f reject f and
-its callers. One that belongs to no declaration rejects every function
+its callers. One on a local declaration of a function in a body
+(`void g() { [[gnu::noipa]] int f(int); }`) rejects both the function
+whose body holds it and the function it declares. One that belongs to no declaration rejects every function
 after it in the unit (`an attribute at f.cpp:7 that the compiler ignores
 (STN-251)`).
 A pragma in the project's sources that is not on the list rejects every

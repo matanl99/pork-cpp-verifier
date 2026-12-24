@@ -59,3 +59,42 @@ int size_of_may_alias(int x) { return x + static_cast<int>(sizeof(Alias)); }
 // rules: STN-251
 // expect: stone
 int size_of_int(int x) { return x + static_cast<int>(sizeof(int)); }
+
+// An attribute on a local declaration of another function is that
+// function's too.
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int locally_marked(int x) { return x * 2; }
+// rules: STN-251
+// expect: not-stone: calls non-stone 'locally_marked'
+int use_locally_marked(int x) { return locally_marked(x); }
+// rules: STN-251
+// expect: not-stone: unsupported local declaration: Function
+int marks_locally(int x) {
+  [[gnu::noipa]] int locally_marked(int);
+  return x;
+}
+// rules: STN-251
+// expect: not-stone: on a local declaration of it that the compiler ignores
+int marked_after(int x) { return x - 1; }
+struct Marker {
+  // rules: STN-251
+  // expect: not-stone: unsupported local declaration: Function
+  int mark(int x) const {
+    {
+      int marked_after(int) [[gnu::noipa]];
+    }
+    return x;
+  }
+};
+// A plain local declaration says nothing.
+// rules: STN-251
+// expect: stone
+int plain_local(int x) { return x + 3; }
+// rules: STN-251
+// expect: not-stone: unsupported local declaration: Function
+int declares_plain(int x) {
+  [[gnu::noipa]] int y = x;
+  int plain_local(int);
+  return y + plain_local(x);
+}

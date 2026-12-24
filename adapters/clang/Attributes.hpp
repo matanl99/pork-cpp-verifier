@@ -27,6 +27,9 @@ struct UnknownPragma {
   // One on another declaration outside a function (an enumerator, a
   // variable, a field, an alias, a type) rejects the functions that use it.
   const clang::Decl* on = nullptr;
+  // One on a local declaration of another function (`void g() { [[x]] int
+  // f(int); }`) rejects that function too: it is f's attribute.
+  const clang::FunctionDecl* declares = nullptr;
 };
 
 // The first attribute not on the list that is written in the project's

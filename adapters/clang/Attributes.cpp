@@ -269,7 +269,7 @@ std::map<std::string, std::string> declarationAttributes(ASTContext& ctx, const 
       for (const ParmVarDecl* p : fd->parameters()) w.var(*p, "the parameter");
       std::optional<std::string> reason = w.found;
       for (const UnknownPragma& p : ignored)
-        if (!reason && p.name.empty() && p.owner == fd)
+        if (!reason && p.name.empty() && (p.owner == fd || p.declares == fd))
           reason = "an attribute at " + p.where + " that the compiler ignores (STN-251)";
       if (reason) out.try_emplace(usrOf(*fd), "a declaration at " + where(*fd) + ": " + *reason);
       return true;
@@ -298,6 +298,9 @@ std::optional<std::string> unknownPragma(const FunctionDecl& fd, const std::vect
       if (p.owner->getCanonicalDecl() == fd.getCanonicalDecl() ||
           (pattern != nullptr && p.owner->getCanonicalDecl() == pattern->getCanonicalDecl()))
         return "an attribute at " + p.where + " that the compiler ignores (STN-251)";
+      if (p.declares != nullptr && (p.declares->getCanonicalDecl() == fd.getCanonicalDecl() ||
+                                    (pattern != nullptr && p.declares->getCanonicalDecl() == pattern->getCanonicalDecl())))
+        return "an attribute at " + p.where + " on a local declaration of it that the compiler ignores (STN-251)";
       continue;
     }
     bool before = sm.isBeforeInTranslationUnit(p.at, end);
@@ -372,6 +375,24 @@ void placeIgnoredAttributes(ASTContext& ctx, std::vector<UnknownPragma>& ignored
   auto range = [&](const Decl& d) {
     return std::pair{sm.getExpansionLoc(d.getBeginLoc()), sm.getExpansionLoc(d.getEndLoc())};
   };
+  // An attribute in a body that belongs to a local declaration of a
+  // function (inside it, or next to it with nothing but the attribute
+  // between) is also that function's.
+  for (UnknownPragma& p : ignored) {
+    if (!p.name.empty() || p.owner == nullptr) continue;
+    for (const FunctionDecl* fd : decls.all) {
+      if (!fd->isLocalExternDecl() || fd == p.owner) continue;
+      auto [b, e] = range(*fd);
+      if (b.isInvalid() || e.isInvalid()) continue;
+      bool inside = !sm.isBeforeInTranslationUnit(p.at, b) && !sm.isBeforeInTranslationUnit(e, p.at);
+      bool after = sm.isBeforeInTranslationUnit(e, p.at) && onlyAttribute(e, p.at);
+      bool before = sm.isBeforeInTranslationUnit(p.at, b) && onlyAttribute(p.at, b);
+      if (inside || after || before) {
+        p.declares = fd;
+        break;
+      }
+    }
+  }
   for (UnknownPragma& p : ignored) {
     if (!p.name.empty() || p.owner != nullptr) continue;
     const Decl* inside = nullptr;
