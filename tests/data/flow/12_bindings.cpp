@@ -8,14 +8,14 @@ struct P {
   int y;
 };
 
-// flow: return <- p
+// flow: return <- p.x, p.y
 int ok_copy(P p) {
   auto [a, b] = p;
   return a + b;
 }
 
 // Bindningen till en kopia: skrivningen ändrar inte p.
-// flow: return <- p, p.x
+// flow: return <- p.x, p.y
 int ok_copy_write(P p) {
   auto [a, b] = p;
   a = 5;
@@ -53,4 +53,11 @@ int pair_first(const std::pair<int, int>& p) {
 void pair_write(std::pair<int, int>& p, int c) {
   auto& [first, second] = p;
   first = c;
+}
+
+// Reading one binding from a copy does not read the other input field.
+// flow: return <- p.y
+int copied_second(P p) {
+  auto [a, b] = p;
+  return b;
 }

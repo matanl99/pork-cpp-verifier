@@ -39,3 +39,48 @@ struct Chained {
   // flow: this.z <- a (always written)
   Chained(int a, int b) : x(a), y(x + 1), k(b) {}
 };
+
+// A copy from a parameter has no prior assignments to seed its fields.
+// flow: return <- p.total
+int copied_total(Totals p) {
+  Totals q = p;
+  return q.total;
+}
+
+// flow: return <- p.stamp
+int copied_stamp(const Totals& p) {
+  Totals q = p;
+  return q.stamp;
+}
+
+// flow: return <- change, p.total, replacement
+int replaced_copy(Totals p, bool change, int replacement) {
+  Totals q = p;
+  if (change) q.total = replacement;
+  return q.total;
+}
+
+// flow: return <- a
+int first_element(int a, int b) {
+  int q[2]{a, b};
+  return q[0];
+}
+
+// flow: return <- b
+int second_element(int a, int b) {
+  int q[2]{a, b};
+  return q[1];
+}
+
+// flow: return <- a, b, i
+int selected_element(int a, int b, bool i) {
+  int q[2]{a, b};
+  return q[i ? 1 : 0];
+}
+
+// flow: return <- a, b, i
+int changed_element(int a, int b, bool i) {
+  int q[2]{a, 0};
+  q[i ? 1 : 0] = b;
+  return q[0];
+}

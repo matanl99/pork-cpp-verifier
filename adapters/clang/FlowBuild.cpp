@@ -366,6 +366,34 @@ class Builder {
     return true;
   }
 
+  // A parameter may have no field entries yet in the flow state. Make
+  // those reads explicit when a trivial copy would otherwise read only
+  // the root. Restrict this to direct, same-type, scalar-field copies.
+  bool fieldwiseCopy(const VarDecl& dst, const Expr* init) {
+    const auto* copy = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
+    if (!copy || copy->getNumArgs() != 1 || !copy->getConstructor()->isCopyConstructor() ||
+        !copy->getConstructor()->isTrivial() || !partwise(dst.getType())) return false;
+    const auto* ref = dyn_cast<DeclRefExpr>(copy->getArg(0)->IgnoreParenImpCasts());
+    const auto* src = ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+    if (!src || src->getDeclContext() != &fd_ ||
+        !fd_.getASTContext().hasSameUnqualifiedType(ref->getType(), dst.getType())) return false;
+    const auto* rd = dst.getType()->getAsCXXRecordDecl();
+    if (!rd || rd->isUnion() || !rd->isAggregate() || rd->getNumBases() || rd->field_empty() ||
+        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    for (const FieldDecl* f : rd->fields())
+      if (f->getName().empty() || !f->getType()->isArithmeticType() || f->getType().isVolatileQualified()) return false;
+    auto source = place(ref);
+    if (!source) return false;
+    const std::string target = localName(&dst);
+    block_->stmts.push_back({FlowStmt::Kind::assign, target, {}, {}, initNote(dst), false});
+    for (const FieldDecl* f : rd->fields()) {
+      const auto suffix = "." + fieldId(*f);
+      block_->stmts.push_back({FlowStmt::Kind::assign, target + suffix,
+                               {FlowValue::read(*source + suffix)}, {}, {}, false, true});
+    }
+    return true;
+  }
+
   // En klammerinitiering av ett aggregat (`S s{a, b}`, `s = S{a, b}`)
   // skriver varje fält för sig: först hela platsen utan beroenden (alla fält
   // skrivs strax), sedan fält i <- element i, nästlade aggregat rekursivt och
@@ -376,11 +404,36 @@ class Builder {
   // Elementen beräknas först (anrop i dem blir satser före skrivningarna).
   // Läser något element målet (`s = S{s.y, s.x}`) skulle fältsatserna läsa
   // redan skrivna fält: då som förut.
-  bool fieldwiseList(const std::string& target, const Expr* init, const FlowNote& note) {
+  bool fieldwiseList(const std::string& target, const Expr* init, const FlowNote& note, bool local = false) {
     const InitListExpr* list = recordList(init);
-    if (list == nullptr || !listFields(*list)) return false;
     std::vector<FlowStmt> parts;
-    collectFields(target, *list, parts);
+    if (list && listFields(*list)) {
+      collectFields(target, *list, parts);
+    } else {
+      // Only local arrays have precise index places. Cap the number
+      // of statements by explicit elements, never by declared size.
+      if (!local) return false;
+      const auto* a = dyn_cast<InitListExpr>(init->IgnoreParenImpCasts());
+      if (!a) return false;
+      if (const auto* rd = a->getType()->getAsCXXRecordDecl()) {
+        // std::array with a single backing C array, not arbitrary records.
+        if (a->getNumInits() != 1 || rd->getQualifiedNameAsString() != "std::array" ||
+            !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+        a = dyn_cast_or_null<InitListExpr>(a->getInit(0));
+      }
+      if (!a || !a->getType()->isConstantArrayType() || a->getNumInits() > 32 || a->getNumInits() == 0)
+        return false;
+      const auto* type = fd_.getASTContext().getAsConstantArrayType(a->getType());
+      if (!type->getElementType()->isArithmeticType()) return false;
+      if (a->hasArrayFiller()) {
+        if (!isa<ImplicitValueInitExpr>(a->getArrayFiller())) return false;
+      } else if (type->getSize() != a->getNumInits()) return false;
+      for (const Expr* e : a->inits())
+        if (!e || !e->getType()->isArithmeticType()) return false;
+      for (unsigned i = 0; i < a->getNumInits(); ++i)
+        parts.push_back({FlowStmt::Kind::assign, target + "[" + std::to_string(i) + "]",
+                         eval(a->getInit(i)), {}, {}, false, true});
+    }
     auto overlaps = [&](const std::string& q) {
       auto in = [](const std::string& a, const std::string& b) {
         return a == b || (a.size() > b.size() && a.starts_with(b) && (a[b.size()] == '.' || a[b.size()] == '['));
@@ -3375,7 +3428,8 @@ class Builder {
         return;
       }
     }
-    if (fieldwiseList(localName(vd), init, initNote(*vd))) return;
+    if (fieldwiseCopy(*vd, init)) return;
+    if (fieldwiseList(localName(vd), init, initNote(*vd), true)) return;
     FlowValues v = eval(init);
     block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
   }
