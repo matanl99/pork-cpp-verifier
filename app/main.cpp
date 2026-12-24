@@ -18,6 +18,7 @@
 #include "CompileCheckProver.hpp"
 #include "FuzzReachProver.hpp"
 #include "HuntFirstProver.hpp"
+#include "Prepass.hpp"
 #include "WithEvaProver.hpp"
 #include "EvaProver.hpp"
 #include "ClangFactsSource.hpp"
@@ -188,6 +189,9 @@ llvm::cl::opt<bool> silverCheckC(
     llvm::cl::desc("Compile every proof program with cc -fsyntax-only before it is proved; one that does not "
                    "compile is an error in pork (SLV-170; default on when cc is found)"),
     llvm::cl::cat(category));
+llvm::cl::opt<std::string> silverPrepass(
+    "silver-prepass", llvm::cl::desc("Experimental CBMC prepass: off, samples, interval or quick"),
+    llvm::cl::init("off"), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> silverHunt(
     "silver-hunt",
     llvm::cl::desc("Search pass before Eva and the proof (cbmc): unwind this many iterations, loops with a known "
@@ -713,6 +717,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                    << (silverFuzzReach ? ", random reachability runs" : "") << ")\n";
   }
 
+  if (silverPrepass != "off" &&
+      (!silverOpt || silverProver != "cbmc" ||
+       (silverPrepass != "samples" && silverPrepass != "interval" && silverPrepass != "quick"))) {
+    llvm::errs() << fatal << "--silver-prepass requires Silver with CBMC and off, samples, interval or quick\n";
+    return pork::analysisFailed;
+  }
   if (silverSmallWitness && (!silverOpt || silverProver != "cbmc")) {
     llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
     return pork::analysisFailed;
@@ -967,6 +977,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::unique_ptr<pork::IProver> proverPtr;
   pork::CbmcProver* portfolio = nullptr;
+  std::unique_ptr<pork::CbmcProver> samplePtr;
   std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
   if (silverProver == "cbmc") {
     pork::CbmcProver::Options options;
@@ -998,6 +1009,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         return pork::analysisFailed;
       }
       options.conflicts = silverConflicts;
+    }
+    if (silverPrepass == "samples" || silverPrepass == "quick") {
+      auto probe = options;
+      probe.timeoutSeconds = proverTimeout ? std::min<unsigned>(proverTimeout, 1) : 1;
+      probe.keepDir.clear();
+      samplePtr = std::make_unique<pork::CbmcProver>(std::move(probe));
     }
     if (silverHunt != 0) {
       // Sökpasset: samma kontroller, högst --unwind varv (så att porks
@@ -1075,6 +1092,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     huntFirstPtr = std::make_unique<pork::HuntFirstProver>(*huntPtr, *inner);
     inner = huntFirstPtr.get();
   }
+  std::unique_ptr<pork::Prepass> prepass;
+  if (silverPrepass != "off") {
+    prepass = std::make_unique<pork::Prepass>(silverPrepass, samplePtr.get(), *inner);
+    inner = prepass.get();
+  }
   std::unique_ptr<pork::FuzzReachProver> fuzzPtr;
   if (silverFuzzReach) {
     pork::FuzzReachProver::Options options;
@@ -1105,6 +1127,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {
+    if (prepass)
+      llvm::errs() << "pork: silver: prepass " << silverPrepass << " (proof programs): "
+                   << prepass->confirmed.load() << " confirmed, " << prepass->proved.load() << " proved, "
+                   << prepass->forwarded.load() << " forwarded, " << prepass->probes.load() << " probes\n";
     if (portfolio && portfolio->arithmeticQueries())
       llvm::errs() << "pork: silver: auto: Bitwuzla selections for variable divisors or unsigned products: "
                    << portfolio->arithmeticQueries() << "\n";

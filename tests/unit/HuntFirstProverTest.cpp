@@ -1,6 +1,7 @@
 // Sökpasset före Eva och beviset (HuntFirstProver): vad som blir svaret, vilka
 // program som får passet, och att konfigurationen (cachens nyckel) är resten.
 #include "HuntFirstProver.hpp"
+#include "Prepass.hpp"
 
 #include <gtest/gtest.h>
 
@@ -116,3 +117,38 @@ TEST(HuntFirstProver, TheNoteComesFromWhicheverAnswered) {
 }
 
 }  // namespace
+
+
+namespace {
+const std::string floating = "void foo(void){}\nvoid pork_harness(void)\n{\n"
+    "  double pork_a0 = __VERIFIER_nondet_pork_double();\n  f__entry(pork_a0);\n}\n";
+
+TEST(Prepass, OnlyTheOriginalAnswerEscapes) {
+  Fake probe(kFinding), rest(kTimeout);
+  pork::Prepass p("samples", &probe, rest);
+  EXPECT_EQ(p.prove(floating), kTimeout);
+  rest.answer = kProved;
+  EXPECT_EQ(p.prove(floating), kProved);
+  rest.answer = kFinding;
+  EXPECT_EQ(p.prove(floating), kFinding);
+  probe.answer = kTimeout;
+  EXPECT_EQ(p.prove(floating), kFinding);
+  probe.answer = kFinding;
+  probe.answer->front().line++;
+  EXPECT_EQ(p.prove(floating), kFinding);
+  EXPECT_EQ(p.confirmed.load(), 1u);
+  EXPECT_EQ(p.forwarded.load(), 4u);
+  EXPECT_EQ(rest.calls, 5);
+  EXPECT_NE(p.configuration(), rest.configuration());
+}
+
+TEST(Prepass, SkipWitnessesAndOtherDomains) {
+  Fake probe(kFinding), rest(kProved);
+  pork::Prepass p("quick", &probe, rest);
+  p.prove("#define PORK_REACH_f 1\n" + floating);
+  p.prove(kProgram);
+  EXPECT_EQ(p.probes.load(), 0u);
+  EXPECT_EQ(p.forwarded.load(), 1u);
+  EXPECT_EQ(rest.calls, 2);
+}
+}

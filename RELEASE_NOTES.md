@@ -147,6 +147,13 @@ Changes since 0.15.0.
   markers, are first tried with one element and a short limit. When that
   does not answer, the original question runs. The safety proof always
   uses the whole model. Off by default and not part of `--silver-auto`.
+- **`--silver-prepass=off|samples|interval|quick`: an optional stage
+  before the Silver proof chain.** With CBMC, `samples` first asks an
+  extra, short question with the floating-point inputs restricted to
+  simple values. A finding counts only when the ordinary chain reports
+  the same file, line and diagnostic, so the verdicts are those of the
+  ordinary chain. Off by default and not part of `--silver-auto`. See
+  [Experimental Silver prepass](docs/reference.md#experimental-silver-prepass).
 
 ### Receipts for libraries
 

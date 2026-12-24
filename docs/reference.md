@@ -1061,3 +1061,19 @@ error. [Inventory, build profile and JSON fields](shield.md)
 The corpus is the specification in executable form. How a case is written
 (`// expect:`, `// rules:`, trust and contract files per case) is described
 in [corpus/README.md](../corpus/README.md).
+
+### Experimental Silver prepass
+
+With CBMC, `--silver-prepass=off|samples|interval|quick` selects an optional
+stage before hunt, Eva and the full proof. The default is off, including
+with `--silver-auto`. Samples restricts scalar floating inputs to simple
+values for an extra CBMC query (one second per eligible program). Only the
+original chain's result is reported. A matching source file, line and
+diagnostic counts as confirmation. This may cost more than ordinary hunt.
+Interval forwards unsupported programs. Quick tries samples then interval.
+Keep the usual time and model limits for the ordinary chain.
+
+Counts are for proof program executions, including retries, not functions.
+Confirmed, proved and forwarded are disjoint. Probes counts extra queries.
+Reachability, small witnesses and cache hits are separate. Each enabled
+mode has a separate cache identity. A successful sample cannot prove safety.
