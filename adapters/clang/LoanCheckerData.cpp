@@ -21,6 +21,13 @@ static bool optionalOwner(QualType t) {
   return rd && inStd(*rd) && hasName(rd, "optional");
 }
 
+// STN-175: engagement is tracked only for an optional whose value holds no
+// owner. For one that does, the emptiness of its place also stands for the
+// owners inside it, and a held value says nothing about those.
+bool LoanChecker::tracksEngagement(QualType t) {
+  return optionalOwner(t) && !containsUnique(t) && !reachesUnique(t);
+}
+
 // At a visible, pure slot transfer the destination inherits the entry
 // state of the source. Never relax requirements of arbitrary move bodies.
 static bool slotTransfer(const CXXMethodDecl* m, OwningFields& fields) {
@@ -470,7 +477,10 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
 
 std::vector<Place> LoanChecker::testedPlaces(const Expr* e, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
-  if (x->isGLValue() && (isUniquePtr(x->getType()) || optionalOwner(x->getType()))) return trackedPlaces(x, s);
+  if (x->isGLValue() && (isUniquePtr(x->getType()) || tracksEngagement(x->getType()))) return trackedPlaces(x, s);
+  // A test of an optional that holds an owner refines nothing: the owner
+  // inside may still be empty.
+  if (optionalOwner(x->getType())) return {};
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x))
     if (libraryRuleImpl(ctx_.lib, mc->getMethodDecl()).resultNullIfEmpty && !viewData(mc))
       return trackedPlaces(mc->getImplicitObjectArgument(), s);
@@ -1081,7 +1091,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     // STN-175 tracks explicit engagement changes. General optional
     // value preconditions still belong to Silver (STN-198).
-    if (amd && !ops.empty() && ops.front().object && optionalOwner(ops.front().e->getType())) {
+    if (amd && !ops.empty() && ops.front().object && tracksEngagement(ops.front().e->getType())) {
       auto targets = trackedPlaces(ops.front().e, s);
       auto op = amd->getOverloadedOperator();
       if (op == OO_Star || op == OO_Arrow) {

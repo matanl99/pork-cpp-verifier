@@ -540,6 +540,7 @@ class LoanChecker {
   };
   std::optional<NullTest> nullTest(const Expr* c) const;
   std::vector<Place> testedPlaces(const Expr* e, const State& s);
+  bool tracksEngagement(QualType t);
   void refineWith(State& e, const Expr* c, bool truth);
   bool selfMoveEdge(const CFGBlock& pred, const CFGBlock& b);
   std::optional<unsigned> assertKey(SourceLocation loc) const;

@@ -5149,7 +5149,10 @@ destructor rethrows when its handler ends, and is rejected.
   interval between destruction and construction in emplace. Dereferencing
   after such a loss requires a successful engagement test or a known
   replacement. This rule does not establish engagement of arbitrary
-  optional values (STN-198).
+  optional values (STN-198). It applies only to an optional whose value
+  holds no owner: an engaged std::optional<std::unique_ptr<T>> may hold
+  an empty pointer, so emplace, an assigned value and a successful
+  engagement test establish nothing about the owner inside (STN-89).
 - Locals without a value. A local declared without an initializer outside
   the try block and assigned in it may be read unassigned in a handler or
   after the try statement (an exception may come before the assignment); a
