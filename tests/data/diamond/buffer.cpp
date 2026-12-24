@@ -85,3 +85,18 @@ int excluded(std::span<const int> s) {
   PORK_PRE(s[2] != 777);
   return 0;
 }
+
+int sum_ptr(const int* p, std::size_t n) {
+  PORK_PRE(n <= 4);
+  PORK_PRE(n == 0 || p != nullptr);
+  int s = 0;
+  for (std::size_t i = 0; i < n; i++) s += p[i] % 100;
+  return s;
+}
+PORK_EQUIVALENT(sum_ptr)
+int sum_span(std::span<const int> v) {
+  PORK_PRE(v.size() <= 4);
+  int s = 0;
+  for (int x : v) s += x % 100;
+  return s;
+}

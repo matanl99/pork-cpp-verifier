@@ -13,6 +13,13 @@ build/pork --diamond --verdict=word examples/diamond/replacement.cpp -- -std=c++
 | different | Stone | At 42 the implementation returns 43 and the reference returns 42 |
 | narrower | Stone | The implementation excludes negative arguments |
 
+Choose a reference that expresses the intended result independently.
+For example, compare an optimized shift with a simple specification
+that shifts one bit at a time. Both bodies need independent Silver
+evidence. If the original code falls outside Stone, run both versions
+on the same inputs to check a migration. Exhaust small domains and
+sample larger ones. The results cover only the inputs tested.
+
 Put `PORK_EQUIVALENT(identity)` on the first declaration or on the
 definition of the replacement. Clang can discard a marker added after
 the definition, which stops analysis with exit 2. If the reference
@@ -94,6 +101,12 @@ int head(std::span<const int> s) {
   return s.empty() ? 0 : s[0];
 }
 ```
+
+A span alone does not prevent comparison. The example above can reach
+Diamond. A range-for or indexed loop over the span can lead Silver to
+generate induction assumptions. Diamond cannot use that body to compare
+return values, even if Silver proved the loop safe. In that case the
+comparison stays `unknown`.
 
 The reference still follows the observing-pointer rules (STN-112).
 It may read the pointed-to value. Pointer indexing, pointer arithmetic

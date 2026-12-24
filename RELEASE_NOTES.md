@@ -38,6 +38,11 @@ Changes since 0.15.0.
   `std::span<const T>` over the same integer elements, and a difference
   names the index and value of each element (DIA-1, DIA-3).
   [Pork Diamond](docs/diamond.md)
+- **Diamond says first when the reference is not Stone.** When the
+  reference of a `PORK_EQUIVALENT` is not Stone, the comparison names the
+  reference and its reason, in the text and in `--verdicts-out`, before
+  any limit of the replacement's own body. What a proof needs is the
+  same. [Pork Diamond](docs/diamond.md)
 - **Pork Shield (`--shield=DIR`).** The level of one built executable: a
   builder (`app/shield_build.py`) records every object and function the
   linker put into it, Pork analyses the reproduced build, and the

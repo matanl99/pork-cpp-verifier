@@ -14,6 +14,12 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
                                              const FunctionFacts& impl, DiamondResult& report) {
   const auto& b = report.binding;
   if (!b.error.empty()) return std::unexpected(b.error);
+  // Report an ineligible reference before checking the replacement body.
+  if (auto ref = verdicts.find(b.reference);
+      ref != verdicts.end() && ref->second.kind == Verdict::Kind::notStone) {
+    if (auto f = facts.find(b.reference); f != facts.end())
+      return std::unexpected("reference " + f->second.name + " is not Stone: " + ref->second.reason);
+  }
   Pair pair;
   std::set<std::string> left, right, active;
   auto visit = [&](this auto&& self, const std::string& id, std::set<std::string>& seen,
