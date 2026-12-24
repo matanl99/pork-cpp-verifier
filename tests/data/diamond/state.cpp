@@ -44,3 +44,24 @@ class Mixed {
  private:
   int hidden;
 };
+
+struct Box { Pair left, right; };
+int original_box(Box b) { return b.left.a; }
+PORK_EQUIVALENT(original_box) int same_box(Box b) { return b.left.a; }
+PORK_EQUIVALENT(original_box) int other_box(Box b) { return b.right.a; }
+PORK_EQUIVALENT(original_box) int narrow_box(Box b) {
+  PORK_PRE(b.right.b != 0);
+  return b.left.a;
+}
+
+int read_box(const Box& b) { return b.left.a; }
+PORK_EQUIVALENT(read_box) int copy_box(const Box& b) { return b.left.a; }
+
+struct Group { Box box; };
+struct Page { Group group; };
+struct Book { Page page; };
+int read_page(Page p) { return p.group.box.right.b; }
+PORK_EQUIVALENT(read_page) int same_page(Page p) { return p.group.box.right.b; }
+PORK_EQUIVALENT(read_page) int other_page(Page p) { return p.group.box.right.a; }
+int read_book(Book b) { return b.page.group.box.right.b; }
+PORK_EQUIVALENT(read_book) int same_book(Book b) { return b.page.group.box.right.b; }

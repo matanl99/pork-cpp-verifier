@@ -75,6 +75,17 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
     assert "unsupported replacement parameter" in rows["keep_too"]["diamond"]["detail"], text
     assert "unsupported receiver" in rows["Mixed::read"]["diamond"]["detail"], text
 
+    assert rows["same_box"]["level"] == "diamond", text
+    assert rows["other_box"]["diamond"]["status"] == "different", text
+    assert "input 0.left.a" in text and "input 0.right.a" in text, text
+    assert rows["narrow_box"]["diamond"]["domain"] == "uncovered", text
+    assert "unsupported replacement parameter" in rows["copy_box"]["diamond"]["detail"], text
+
+    assert rows["same_page"]["level"] == "diamond", text
+    assert rows["other_page"]["diamond"]["status"] == "different", text
+    assert "input 0.group.box.right.b" in text, text
+    assert "unsupported replacement parameter" in rows["same_book"]["diamond"]["detail"], text
+
     buffer = root / "tests/data/diamond/buffer.cpp"
     rows, text = check(folder, {"buffer.cpp": buffer.read_text()})
     assert rows["head"]["level"] == "diamond", text

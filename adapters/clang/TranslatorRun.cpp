@@ -1078,7 +1078,7 @@ std::expected<CFunction, std::string> Translator::run() {
   pair.result = ret;
   pair.arguments = args;
   pair.copiedArguments = renamedForB(args);
-  auto plain = [&](QualType t, bool receiver = false) {
+  auto plain = [&](this auto&& self, QualType t, bool receiver = false, unsigned nested = 0) -> bool {
     if (t.isVolatileQualified()) return false;
     if (t->isIntegerType() || binary(t)) return true;
     const auto* rd = t->getAsCXXRecordDecl();
@@ -1089,9 +1089,14 @@ std::expected<CFunction, std::string> Translator::run() {
     // without constructing it or assuming the constructor's initial values.
     if (!(rd->isAggregate() && rd->isTrivial()) &&
         !(receiver && rd->isStandardLayout() && rd->isTriviallyCopyable())) return false;
-    for (const auto* field : rd->fields())
-      if (!field->getType()->isIntegerType() || field->isBitField() || field->isMutable() ||
-          field->getType().isVolatileQualified() || field->getType().isConstQualified()) return false;
+    for (const auto* field : rd->fields()) {
+      QualType ft = field->getType();
+      if (field->isBitField() || field->isMutable() || ft.isVolatileQualified() || ft.isConstQualified()) return false;
+      // Only a by-value input may contain nested records. oracleLeaves
+      // already equates every scalar leaf of the two independent inputs.
+      if (!ft->isIntegerType() &&
+          (!nested || !ft->isRecordType() || !self(ft, false, nested - 1))) return false;
+    }
     return true;
   };
   if ((!out_.oracle && pair.buffer == Comparison::Buffer::none) || fd_.isVariadic() ||
@@ -1105,7 +1110,8 @@ std::expected<CFunction, std::string> Translator::run() {
   }
   for (const auto* p : fd_.parameters()) {
     if (pair.buffer == Comparison::Buffer::none &&
-        (!plain(p->getType().getNonReferenceType()) || p->getType()->isRValueReferenceType()))
+        (!plain(p->getType().getNonReferenceType(), false, p->getType()->isReferenceType() ? 0 : 3) ||
+         p->getType()->isRValueReferenceType()))
       pair.unsupported = "unsupported replacement parameter";
     if (p->getType()->isReferenceType()) ++places;
   }
@@ -1180,9 +1186,13 @@ std::expected<CFunction, std::string> Translator::run() {
         if (input) pair.inputs += record("input", a);
         if (output) pair.copies += record("implementation", a) + record("reference", b);
       };
-      if (auto* rd = t->getAsCXXRecordDecl()) {
-        for (auto* field : rd->getDefinition()->fields()) emit("." + field->getNameAsString());
-      } else emit("");
+      auto fields = [&](this auto&& self, QualType type, const std::string& path) -> void {
+        if (const auto* rd = type->getAsCXXRecordDecl()) {
+          for (const auto* f : rd->getDefinition()->fields())
+            self(f->getType(), path + "." + f->getNameAsString());
+        } else emit(path);
+      };
+      fields(t, "");
     };
     if (auto* md = dyn_cast<CXXMethodDecl>(&fd_); md && objectMember(md))
       trace(selfTypeOf(*md), " this", "self", "pork_bself", true, !md->isConst());

@@ -51,7 +51,7 @@ the cap. A user PRE defines the allowed inputs.
 | Read-only buffer | Matching array references or spans, or one dynamic span in place of a const pointer and a size_t count |
 | One lvalue reference or receiver | No other potentially aliasing place |
 | Method receivers | Also standard-layout, trivially copyable classes with flat integer fields, including private fields and user-defined constructors |
-| Trivial aggregates | Flat integer fields, no bases, unions or bit fields |
+| Trivial aggregates | Integer fields, no bases, unions or bit fields. By-value parameters may nest up to four record levels including the outer record. Other aggregates must be flat |
 | void | All mutable fields and output parameters are checked |
 | IEEE binary32 and binary64 on x86-64 | Literal, copy and unary sign operations under supported Silver flags |
 
