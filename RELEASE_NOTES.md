@@ -344,6 +344,11 @@ Changes since 0.15.0.
   `std::chars_format` where supported. A default-constructed string view
   field is empty, and a constant table may hold views of whole string
   literals.
+- **`PORK_PROVED_FOR` when the check of the preconditions times out.**
+  The check that some input satisfies the preconditions could run into
+  the limit before the bounded proof was tried. A witness already
+  verified for the range, which assumes every precondition, is now
+  reused in the same model. The safety and reachability checks are kept.
 
 ### Fixes
 

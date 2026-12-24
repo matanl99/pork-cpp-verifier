@@ -751,6 +751,17 @@ std::vector<ContractProbe> silver(
            sat->front().missingFunction.empty();
   };
   auto witnessed = [&](const Job& job) { return hasWitness(witnesses[*job.domainTest]); };
+  // The domain harness assumes every precondition before the extra bound.
+  // Its marker therefore also witnesses the ordinary preconditions, but
+  // only in the same model. Keep definitive answers and tool failures.
+  auto recoverSelfTest = [&](ProofResult& self, const ProofResult& domain) {
+    if (!self && !self.error().notRun && !self.error().outOfMemoryAt &&
+        (self.error().timedOut || self.error().gaveUpAt) && hasWitness(domain))
+      self = domain;
+  };
+  for (const auto& job : work)
+    if (job.selfTest && job.domainTest && checkDomain[*job.domainTest])
+      recoverSelfTest(results[*job.selfTest], witnesses[*job.domainTest]);
   {
     std::vector<Job*> pending;
     std::vector<bool> selected;
@@ -1190,6 +1201,7 @@ std::vector<ContractProbe> silver(
       Job& job = work[b.job];
       Verdict& v = *job.verdict;
       if (b.self) {
+        if (b.domain) recoverSelfTest(proved[*b.self], proved[*b.domain]);
         const ProofResult& sat = proved[*b.self];
         if (!sat) continue;
         if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {

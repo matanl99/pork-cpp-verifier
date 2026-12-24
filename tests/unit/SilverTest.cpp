@@ -446,6 +446,41 @@ Verdict withSelfTest(std::vector<ProofFailure> sat, std::vector<ProofFailure> pr
 
 }  // namespace
 
+TEST(Silver, DomainWitnessOnlyRecoversInconclusiveSelfTests) {
+  struct Prover : pork::IProver {
+    pork::ProofResult self, domain;
+    std::string configuration() const override { return "domain"; }
+    pork::ProofResult prove(const std::string& p) override {
+      if (!p.ends_with("<sat>")) return std::vector<ProofFailure>{};
+      return p.starts_with(pork::kApplyProofBound) ? domain : self;
+    }
+  } prover;
+  auto f = fn("a");
+  (**f.c).satisfiable = "<sat>";
+  (**f.c).proofDomain = "x < 4";
+  FactsMap facts{{f.usr, f}};
+  auto check = [&]() {
+    std::map<std::string, Verdict> verdicts{{f.usr, Verdict::stone()}};
+    pork::silver(facts, verdicts, prover);
+    return verdicts.at(f.usr).kind;
+  };
+  const ProofFailure marker{pork::kSatisfiableMarker, "a.cpp", 1, ""};
+  prover.domain = std::vector{marker};
+  prover.self = std::unexpected(pork::ProverError{"conflicts", false, 50});
+  EXPECT_EQ(check(), Verdict::Kind::silver);
+  prover.self = std::vector<ProofFailure>{};
+  EXPECT_EQ(check(), Verdict::Kind::stone);
+  prover.self = std::unexpected(pork::ProverError{"tool failed"});
+  EXPECT_EQ(check(), Verdict::Kind::stone);
+  prover.self = std::unexpected(pork::ProverError{"memory", false, 0, 100});
+  EXPECT_EQ(check(), Verdict::Kind::stone);
+  prover.self = std::unexpected(pork::ProverError{"timeout", true});
+  prover.domain = std::vector{marker, ProofFailure{"error", "a.cpp", 1, ""}};
+  EXPECT_EQ(check(), Verdict::Kind::stone);
+  prover.domain = std::vector<ProofFailure>{};
+  EXPECT_EQ(check(), Verdict::Kind::stone);
+}
+
 TEST(Silver, SelfTestThatFailsMeansThePreconditionsCanHold) {
   Verdict v = withSelfTest({{pork::kSatisfiableMarker, "x.cpp", 1, ""}});
   EXPECT_EQ(v.kind, Verdict::Kind::silver);

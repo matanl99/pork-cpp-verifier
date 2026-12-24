@@ -16,6 +16,7 @@ if not cbmc:
 source = r"""
 #include <pork/annotations.hpp>
 unsigned limited(unsigned x, unsigned y) {
+  PORK_PRE(x < 1000000);
   PORK_PROVED_FOR(x <= 4000 && y <= 4000 && x * y <= 160000);
   PORK_POST(unsigned r, r == x + y);
   return x + y;
@@ -43,6 +44,7 @@ PORK_EQUIVALENT(ref)
 int wrong(int x) { PORK_PROVED_FOR(x < 100); return x == 101 ? 102 : x; }
 PORK_EQUIVALENT(ref)
 int complete(int x) { PORK_PROVED_FOR(x < 100); return x; }
+int recover(int x) { PORK_PRE(x >= 0); PORK_PROVED_FOR(x <= 4); return x; }
 """
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -62,6 +64,12 @@ if [ -f "$1" ] && grep -q ' f_slow_.*__entry(' "$1" && ! grep -q '^#define PORK_
   exec sleep 15
 fi
 if [ -f "$1" ] && ! grep -q '^#define PORK_APPLY_PROOF_BOUND\|^#define PORK_REACH_' "$1"; then
+  # Force an inconclusive ordinary self-test for a restricted and a full
+  # proof. Only the matching domain harness can establish satisfiability.
+  if grep -Eq ' f_(limited|recover)_.*__sat[(]' "$1"; then
+    echo self >> "$PROOF_LOG"
+    exec sleep 15
+  fi
   if grep -Eq ' f_(limited|all)_.*__entry[(]' "$1" ||
      { grep -q 'pork_ra = f_partial_' "$1" && ! grep -q 'assume(f_partial_.*__scope(' "$1"; }; then
     echo "$1" >> "$PROOF_LOG"
@@ -98,6 +106,7 @@ exec "$REAL_CBMC" "$@"
         assert rows["partial"]["level"] == "gold" and rows["partial"]["proved_for"] == "x < 100"
         assert not rows["partial"]["diamond"]["proved"]
         assert rows["complete"]["level"] == "diamond" and not rows["complete"]["proved_for"]
+        assert rows["recover"]["level"] == "silver" and not rows["recover"]["proved_for"]
         assert rows["wrong"]["diamond"]["status"] == "different"
         for name in ("inside", "outside"):
             assert rows[name]["level"] == "silver" and not rows[name]["proved_for"], name
@@ -108,7 +117,8 @@ exec "$REAL_CBMC" "$@"
         assert "PORK_PROVED_FOR is not needed" in text
         entry = receipt.read_text().split("  name limited\n")[1].split("\nfunction ")[0]
         assert "  level stone" in entry and "  assuming proved for x <= 4000" in entry and "\n  c " not in entry
-        assert len((d/"calls").read_text().splitlines()) == 3
+        calls = (d/"calls").read_text().splitlines()
+        assert calls.count("self") == 2 and len(calls) == 5, calls
 
     # A larger budget can replace the cached timeout with complete evidence.
     cmd[cmd.index("--silver-timeout=2")] = "--silver-timeout=5"

@@ -166,6 +166,11 @@ A finding remains visible even outside the range. Pork checks that the range
 admits an input and reports when the full proof made the annotation redundant.
 Cached full proofs take precedence over bounded ones.
 
+If the ordinary precondition check times out or reaches its conflict limit,
+a confirmed input satisfying both the preconditions and the range also
+establishes that the preconditions can hold in that model. The safety
+query and reachability checks still have to succeed.
+
 A restricted proof gives **no guarantee outside the printed range**. The
 full attempt and the search for errors can both miss a defect there. For
 example, `silver (proved for ticks <= 4)` leaves ticks 5 through 600
