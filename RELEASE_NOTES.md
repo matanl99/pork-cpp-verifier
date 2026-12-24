@@ -143,6 +143,8 @@ Changes since 0.15.0.
   promises nothing, and `examples/showcase/diamond.cpp`, a fast version of
   a function that differs from its reference at one input. A test runs
   every showcase file.
+- The quick start explains when a local scalar needs an initializer and
+  when an assignment on every path is enough.
 
 ### Stone
 

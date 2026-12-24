@@ -98,7 +98,13 @@ practice, new code stays Stone if it follows these rules:
 - **Never pass the same object twice when one of the two is written.**
   `copy_into(buf, buf)` and `update(s, s.items[0])` are rejected, because the
   callee might see one object through two names.
-- **Initialize every variable where it is declared.**
+- **Initialize variables when you declare them** unless a local scalar
+  gets its value from a branch. You can write `int digit;` if every path
+  that reaches a read first assigns it with `=`. A branch that returns
+  early needs no assignment. Keep the variable local and avoid taking
+  its address, binding a reference or capturing it in a lambda.
+  If every path overwrites an initial value such as `0`, Pork warns
+  that the initialization has no effect (BRZ-7).
 - **Ownership with `std::unique_ptr` and `std::make_unique`, and std
   containers.** No `new` or `delete`.
 - **Use the std library freely.** The common containers, algorithms,
