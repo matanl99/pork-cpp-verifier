@@ -321,7 +321,7 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
   // (`the contract of half`), each with its --contracts file and its hash.
   for (const auto& [key, ev] : report.evidence)
     for (const auto& a : ev.verdict.assumptions)
-      if (assumptionKind(a.text) == AssumptionKind::contract) {
+      if (a.kind == AssumptionKind::contract) {
         std::string name = a.text.substr(kContractOf.size());
         auto file = run.contractOf.find(name);
         r.contracts.emplace(name, file != run.contractOf.end()
@@ -396,7 +396,7 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
     row.preconditions = ev.preconditions;
     row.assumptions = fullAssumptions(v.assumptions);
     row.assumesContract = std::ranges::any_of(
-        v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::contract; });
+        v.assumptions, [](const Assumption& a) { return a.kind == AssumptionKind::contract; });
     row.interface = run.interface.contains(key.usr);
     if (auto it = report.uncovered.find(key); it != report.uncovered.end()) row.uncovered = demangled(it->second);
     if (auto it = report.unlisted.find(key); it != report.unlisted.end()) row.unlisted = demangled(it->second);

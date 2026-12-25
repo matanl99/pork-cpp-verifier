@@ -151,6 +151,17 @@ AssumptionKind assumptionKind(std::string_view a) {
   return AssumptionKind::unknown;
 }
 
+std::string_view sourceName(AssumptionSource source) {
+  switch (source) {
+    case AssumptionSource::analysis: return "analysis";
+    case AssumptionSource::attribute: return "attribute";
+    case AssumptionSource::trustList: return "trust list";
+    case AssumptionSource::contract: return "contract";
+    case AssumptionSource::receipt: return "receipt";
+  }
+  return "analysis";
+}
+
 std::string_view kindName(AssumptionKind kind) {
   switch (kind) {
     case AssumptionKind::trusted: return "trusted";

@@ -1169,7 +1169,7 @@ std::vector<ContractProbe> silver(
       // SLV-70: with no input of a bounded size the size bounds of the types
       // are not assumptions of the proof.
       if (!boundedInputs(work[i]))
-        std::erase_if(v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::bound; });
+        std::erase_if(v.assumptions, [](const Assumption& a) { return a.kind == AssumptionKind::bound; });
     }
     else {
       v.reason = reasonFor(*failures, work[i].contracts);

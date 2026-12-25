@@ -1100,7 +1100,7 @@ class TypeRules {
       switch (kind) {
         case FieldKind::trusted:  // STN-257, as for a value type
           if (auto w = whyNotTrustedField(*f, *rd)) return field + " is marked PORK_TRUSTED, but " + *w + " (STN-257)";
-          assumed_.insert("trusted field " + f->getQualifiedNameAsString());
+          assumed_.insert(Assumption("trusted field " + f->getQualifiedNameAsString()).from(AssumptionSource::attribute));
           continue;
         case FieldKind::portReference:
         case FieldKind::portArray: continue;

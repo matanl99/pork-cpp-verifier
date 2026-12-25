@@ -309,7 +309,8 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       auto parts = fields();
       if (parts.empty() || parts.size() > 3 || parts[0].empty()) return bad("invalid assumption");
       e->assumptions.insert(Assumption(std::string(parts[0]), parts.size() > 1 ? std::string(parts[1]) : "",
-                                       parts.size() > 2 ? std::string(parts[2]) : ""));
+                                       parts.size() > 2 ? std::string(parts[2]) : "")
+                                .from(AssumptionSource::receipt));
     }
     else if (key == "dispatch") e->dispatches.insert(value);
     else if (key == "requires") e->requirements.push_back(value);

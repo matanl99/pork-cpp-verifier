@@ -135,3 +135,29 @@ TEST(Assumptions, OperatorNamesAreFunctionNames) {
   EXPECT_FALSE(pork::isFunctionName("type std::vector"));
   EXPECT_FALSE(pork::isFunctionName(""));
 }
+
+// An assumption is one object: its kind is decided once, when it is made,
+// and it says where it comes from. Where it came from does not make two
+// assumptions of one text: the first stands.
+TEST(Assumptions, OneObjectWithItsKindAndSource) {
+  using pork::AssumptionKind;
+  using pork::AssumptionSource;
+  const Assumption bound("std::vector size <= 16");
+  EXPECT_EQ(bound.kind, AssumptionKind::bound);
+  EXPECT_EQ(bound.source, AssumptionSource::analysis);
+  const Assumption listed("std::vector::size", "std::vector");
+  EXPECT_EQ(listed.kind, AssumptionKind::trusted);
+  EXPECT_EQ(listed.source, AssumptionSource::trustList);
+  const auto contract = Assumption::contractOf("half");
+  EXPECT_EQ(contract.text, "the contract of half");
+  EXPECT_EQ(contract.kind, AssumptionKind::contract);
+  EXPECT_EQ(contract.source, AssumptionSource::contract);
+  const auto body = Assumption::trusted("raw_peek", {}, {}, AssumptionSource::attribute);
+  EXPECT_EQ(body.kind, AssumptionKind::trusted);
+  EXPECT_EQ(body.source, AssumptionSource::attribute);
+  EXPECT_EQ(Assumption("receipt libgeo.a").from(AssumptionSource::receipt).source, AssumptionSource::receipt);
+  Assumptions set{body, Assumption("raw_peek")};
+  ASSERT_EQ(set.size(), 1u);
+  EXPECT_EQ(set.begin()->source, AssumptionSource::attribute);
+  EXPECT_EQ(pork::sourceName(AssumptionSource::trustList), "trust list");
+}

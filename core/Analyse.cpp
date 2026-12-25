@@ -199,7 +199,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       if (v.kind != Verdict::Kind::silver) continue;
       Assumptions renamed;
       for (const Assumption& a : v.assumptions)
-        if (contracted.contains(a.text) && a.claim.empty()) renamed.insert(Assumption(std::string(kContractOf) + a.text));
+        if (contracted.contains(a.text) && a.claim.empty()) renamed.insert(Assumption::contractOf(a.text));
         else renamed.insert(a);
       v.assumptions = std::move(renamed);
     }

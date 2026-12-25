@@ -62,6 +62,11 @@ Changes since 0.16.0.
 
 ### Changes to the output
 
+- **Each assumption in `--verdicts-out` says where it comes from.** Every
+  entry of `assuming` has a `source` beside its `kind`: `analysis`,
+  `attribute` (`PORK_TRUSTED`, a trusted field), `trust list`, `contract`
+  or `receipt`. The report text is unchanged.
+
 - **An inherited constructor is named as the constructor it is.** With
   `using Base::Base;` in `Derived`, the constructor was named
   `Derived::Base` in verdicts, callers' reasons and Shield rows, which

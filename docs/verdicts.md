@@ -17,9 +17,9 @@ file cannot be written: then pork says so and exits with 2, as for
 {"name": "parse", "loc": "src/parse.cpp:12:6", "level": "silver",
  "verdict": "silver (up to 16 elements): assuming std::vector::size, std::vector size <= 16, type std::vector",
  "size_bound": 16, "declared_proved_for": "", "proved_for": "", "no_answer": false,
- "assuming": [{"text": "std::vector size <= 16", "kind": "bound"},
-              {"text": "std::vector::size", "kind": "trusted"},
-              {"text": "type std::vector", "kind": "trusted"}],
+ "assuming": [{"text": "std::vector size <= 16", "kind": "bound", "source": "analysis"},
+              {"text": "std::vector::size", "kind": "trusted", "source": "trust list"},
+              {"text": "type std::vector", "kind": "trusted", "source": "trust list"}],
  "derived": [], "findings": [], "unchecked": [], "help": []}
 ```
 
@@ -78,6 +78,20 @@ file cannot be written: then pork says so and exits with 2, as for
     function's name;
   - `unknown`: a form pork does not classify yet. The corpus test fails on
     one, so a new form of assumption gets its kind (`core/Assumptions.cpp`).
+
+  and with where it comes from, its `source`, who vouches for it:
+  - `analysis`: pork's own model (a bound, input and output, a derived
+    bound);
+  - `attribute`: the source says so: a `PORK_TRUSTED` body or
+    declaration, a trusted field;
+  - `trust list`: a trust list names it (`--trust`, or pork's data for the
+    standard library);
+  - `contract`: a `--contracts` file promises it (`the contract of half`);
+  - `receipt`: another library's receipt (`receipt libgeo.a`, and what
+    that library's verdict assumed).
+
+  An assumption reached through two sources is listed once, with the
+  first.
 - **`limit`** appears only on a verdict that is not silver for want of an
   answer, at a bound of the model, or for a form that is not translated
   (SLV-188). It says what stopped Silver, as the `limit:` line under the

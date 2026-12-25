@@ -258,7 +258,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     if (trustedField(a)) trustedFields_.insert(a.text);
   // SLV-21: a proof that assumed the contract of a trusted function.
   const bool contracted = std::ranges::any_of(
-      v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::contract; });
+      v.assumptions, [](const Assumption& a) { return a.kind == AssumptionKind::contract; });
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::diamond:
       ++diamondCount_;
@@ -391,7 +391,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     for (const Assumption& a : v.assumptions) {
       std::string shown = a.shown();
       if (shown == last) continue;
-      *json_ << sep << "{\"text\": " << jsonString(shown) << ", \"kind\": \"" << kindName(assumptionKind(a.text)) << "\"}";
+      *json_ << sep << "{\"text\": " << jsonString(shown) << ", \"kind\": \"" << kindName(a.kind)
+             << "\", \"source\": \"" << sourceName(a.source) << "\"}";
       sep = ", ";
       last = std::move(shown);
     }

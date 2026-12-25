@@ -275,7 +275,7 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
     // or a text from another form of receipt, such as a name with its
     // declared effect appended) is not carried over: unknown is rejected.
     for (const Assumption& a : received->assumptions)
-      if (assumptionKind(a.text) == AssumptionKind::unknown)
+      if (a.kind == AssumptionKind::unknown)
         return {{"calls '" + callee.name + "', whose receipt from " + library + " assumes '" + a.text +
                      "', which is of no kind this run knows (STN-228)",
                  ""}};
@@ -636,7 +636,8 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
         }
         for (const std::string& target : dispatchTargets(impl, calleeUsr)) {
           const Verdict& t = v.at(target);
-          if (t.kind == Kind::trusted) found.insert(facts.at(target).name);
+          if (t.kind == Kind::trusted)
+            found.insert(Assumption::trusted(facts.at(target).name, {}, {}, AssumptionSource::attribute));
           else found.insert(t.assumptions.begin(), t.assumptions.end());
         }
         auto it = v.find(calleeUsr);
@@ -646,22 +647,26 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
         if (received != nullptr) {
           // STN-228: the receipt, what the library's verdict assumes, and
           // what the overrides here that it may dispatch to assume.
-          found.insert(receiptAssumption(library));
-          if (received->level == "trusted") found.insert(received->name);
+          found.insert(Assumption(receiptAssumption(library)).from(AssumptionSource::receipt));
+          if (received->level == "trusted")
+            found.insert(Assumption::trusted(received->name, {}, {}, AssumptionSource::receipt));
           found.insert(received->assumptions.begin(), received->assumptions.end());
           for (const std::string& d : received->dispatches)
             for (const std::string& target : dispatchTargets(impl, std::string(kDispatchPrefix) + d)) {
               const Verdict& t = v.at(target);
-              if (t.kind == Kind::trusted) found.insert(facts.at(target).name);
+              if (t.kind == Kind::trusted)
+                found.insert(Assumption::trusted(facts.at(target).name, {}, {}, AssumptionSource::attribute));
               else found.insert(t.assumptions.begin(), t.assumptions.end());
             }
         } else if (it == v.end())
           // betrodd utan definition: namnet som betros (STN-152: med "arguments")
           found.insert(argumentsOnly(callee, trust)
                            ? Assumption("arguments " + callee.qualifiedName)
-                           : Assumption(callee.qualifiedName, callee.group, callee.claim));
-        else if (it->second.kind == Kind::trusted)
-          found.insert(Assumption(callee.name, {}, callee.claim));  // betrodd definition (pork::trusted)
+                           : Assumption::trusted(callee.qualifiedName, callee.group, callee.claim,
+                                                 callee.trusted ? AssumptionSource::attribute
+                                                                : AssumptionSource::trustList));
+        else if (it->second.kind == Kind::trusted)  // betrodd definition (pork::trusted)
+          found.insert(Assumption::trusted(callee.name, {}, callee.claim, AssumptionSource::attribute));
         else
           found.insert(it->second.assumptions.begin(), it->second.assumptions.end());
       }
