@@ -251,13 +251,20 @@ int half__int(int x) {
         assert contract["name"] == "half" and contract["file"] == "half.contracts.c", contract
         assert re.fullmatch("[0-9a-f]{64}", contract["sha256"]), contract
 
-        # A lambda's code joins the row of the function that writes it, at
-        # most Stone: a proof of the function covers only its own calls of
-        # the lambda, not the ones other code of the product may make.
-        (root / "lambda.cpp").write_text("int half(int x) {\n  auto f = [](int y) { return y / 2; };\n  return f(x);\n}\n")
-        build("lambda", sources=["lambda.cpp"], product="library")
-        report = json.loads(command(pork, "--shield=lambda", "--silver", "--silver-jobs=1", "--no-silver-cache",
-                                    "--shield-json"))
-        [row] = report["functions"]
-        assert report["level"] == "stone" and not report["gaps"] and row["name"] == "half", report
-        assert "a lambda it writes is code of the product" in row["reason"], row
+        # A lambda's code joins the row of the function that writes it. A
+        # lambda that stays there (called where it is written, or a local
+        # only called) keeps the function's proof, which covers every call
+        # of it; a run-time error at one of them is found.
+        for name, text, level in (
+                ("lambda", "int half(int x) {\n  auto f = [](int y) { return y / 2; };\n  return f(x);\n}\n", "silver"),
+                ("lambda_direct", "int tenth(int x) {\n  return [](int y) { return y / 10; }(x);\n}\n", "silver"),
+                ("lambda_error", "int odd(int x) {\n  auto f = [](int y) { return 100 / y; };\n"
+                                 "  int a = f(1);\n  int b = f(x - x);\n  return a > b ? a : b;\n}\n", "stone")):
+            (root / "lambda.cpp").write_text(text)
+            build(name, sources=["lambda.cpp"], product="library")
+            report = json.loads(command(pork, "--shield=" + name, "--silver", "--silver-jobs=1", "--no-silver-cache",
+                                        "--shield-json"))
+            [row] = report["functions"]
+            assert report["level"] == level and not report["gaps"], (name, report)
+            assert "a lambda it writes" not in row.get("reason", ""), (name, row)
+        assert "division by zero" in row["reason"], row

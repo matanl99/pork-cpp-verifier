@@ -46,6 +46,12 @@ Changes since 0.16.0.
   writes it, whose analysis read the lambda's body. That row is Stone at
   most. A generic lambda and a lambda converted to a function pointer
   still give no level.
+- **A lambda that stays in its function keeps that function's Shield
+  level.** A lambda called right where it is written, or a local lambda
+  that is only called, can be reached by no other code, and the
+  function's Silver or Gold proof checks it at each of its calls. Such a
+  row is no longer capped at Stone. One lambda that leaves the function,
+  such as one given to std code, keeps the cap.
 - **A client of a Shield library matches its receipt with the host's
   default target.** The receipt recorded `x86_64-unknown-linux-gnu`, and a
   client built for the default `x86_64-pc-linux-gnu` got "receipt

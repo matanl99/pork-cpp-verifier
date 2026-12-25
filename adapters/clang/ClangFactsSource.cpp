@@ -1689,18 +1689,61 @@ class Visitor : public DynamicRecursiveASTVisitor {
       // as part of this function, captures included. Its linker names go
       // with this function's usr, so that its row covers the object's code
       // of the lambda. A generic lambda's instances are not recorded.
+      //
+      // The lambdas stay in the function when each is called right where it
+      // is written, or is the initializer of a local variable (not a
+      // reference) every use of which is a call of it: no other code can
+      // then reach the closure. One lambda that leaves (returned, stored,
+      // passed, copied, captured, converted to a function pointer), or a
+      // generic one, and none of them stays.
       if (fd->doesThisDeclarationHaveABody()) {
         struct Lambdas : DynamicRecursiveASTVisitor {
           std::vector<const LambdaExpr*> found;
+          bool generic = false;
+          std::set<const LambdaExpr*> placed;
+          std::set<const VarDecl*> vars;
+          std::set<const DeclRefExpr*> called;
+          std::vector<const DeclRefExpr*> refs;
           bool VisitLambdaExpr(LambdaExpr* l) override {
-            if (!l->isGenericLambda()) found.push_back(l);
+            if (l->isGenericLambda()) generic = true;
+            else found.push_back(l);
             return true;
+          }
+          bool VisitVarDecl(VarDecl* v) override {
+            if (v->getInit() != nullptr && !v->getType()->isReferenceType())
+              if (const auto* l = dyn_cast<LambdaExpr>(v->getInit()->IgnoreImplicit())) {
+                placed.insert(l);
+                vars.insert(v);
+              }
+            return true;
+          }
+          bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* c) override {
+            if (c->getOperator() != OO_Call || c->getNumArgs() == 0) return true;
+            const Expr* callee = c->getArg(0)->IgnoreImplicit()->IgnoreParens()->IgnoreImplicit();
+            if (const auto* l = dyn_cast<LambdaExpr>(callee)) placed.insert(l);
+            if (const auto* r = dyn_cast<DeclRefExpr>(callee)) called.insert(r);
+            return true;
+          }
+          bool VisitDeclRefExpr(DeclRefExpr* r) override {
+            refs.push_back(r);
+            return true;
+          }
+          bool stay() const {
+            return !generic && std::ranges::all_of(found, [&](const LambdaExpr* l) { return placed.contains(l); }) &&
+                   std::ranges::all_of(refs, [&](const DeclRefExpr* r) {
+                     const auto* v = dyn_cast<VarDecl>(r->getDecl());
+                     return v == nullptr || !vars.contains(v) || called.contains(r);
+                   });
           }
         } lambdas;
         lambdas.TraverseStmt(fd->getBody());
+        const bool stay = lambdas.stay();
         for (const LambdaExpr* l : lambdas.found)
-          for (std::string& name : names.getAllManglings(l->getCallOperator()))
+          for (std::string& name : names.getAllManglings(l->getCallOperator())) {
+            if (auto [it, fresh] = notes_.delivery.lambdaStays.try_emplace(name, stay); !fresh)
+              it->second = it->second && stay;
             notes_.delivery.lambdaWriters[std::move(name)].insert(usr);
+          }
       }
       DeliveredFunction& delivered = notes_.delivery.functions[usr];
       bool bad = false;

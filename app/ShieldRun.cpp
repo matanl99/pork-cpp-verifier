@@ -177,7 +177,11 @@ void Run::match(const ClangFactsSource& source) {
       };
       add(functions[usr].references, calls);
       add(functions[usr].unlisted, outside);
-      if (joinedLambdas.contains(entry.symbol)) functions[usr].lambdaCode = true;
+      // SHD-15: Stone at most, unless every lambda its writer writes stays there.
+      if (joinedLambdas.contains(entry.symbol)) {
+        auto stays = source.delivery.lambdaStays.find(entry.symbol);
+        if (stays == source.delivery.lambdaStays.end() || !stays->second) functions[usr].lambdaCode = true;
+      }
       if (entry.exported) interface.insert(usr);
       continue;
     }

@@ -461,6 +461,23 @@ int call(const S& s) { return take(s); }
             assert any(gap in g for g in report["gaps"]), report["gaps"]
         else:
             assert not report["gaps"], report["gaps"]
+    # A lambda given to std code, written there or as a local, leaves the
+    # function that writes it: Silver proves the function, and its row
+    # stays Stone, since the product's std code may call the lambda with
+    # other values than the proof saw.
+    for name, text in (
+            ("lambda_std", "bool small(const std::array<int, 4>& a) {\n"
+                           "  return std::all_of(a.begin(), a.end(), [](int v) { return v < 10; });\n}\n"),
+            ("lambda_std_local", "bool small(const std::array<int, 4>& a) {\n  auto lt = [](int v) { return v < 10; };\n"
+                                 "  return std::all_of(a.begin(), a.end(), lt);\n}\n")):
+        (root / "lambda.cpp").write_text(head + text)
+        p = build(name, sources=["lambda.cpp"], product="library", stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--silver", "--silver-jobs=1", "--no-silver-cache",
+                                    "--shield-json"))
+        [row] = report["functions"]
+        assert report["level"] == "stone" and not report["gaps"], (name, report)
+        assert "a lambda it writes is code of the product" in row["reason"], (name, row)
     # A lambda in an inline function of a header two units include: one
     # row for the inline function, the lambda's copies with it.
     (root / "top.hpp").write_text("#pragma once\n#include <algorithm>\n#include <array>\n"

@@ -376,7 +376,13 @@ __cxxabiv1). The classes:
    function, its first copy). Such a row is Stone at most: Stone's rules
    hold whatever the lambda is called with, but a proof of the function
    (Bronze, Silver, Gold) covers only its own calls of the lambda, not the
-   ones other code of the product may make. A generic lambda's instances,
+   ones other code of the product may make. When every lambda the function
+   writes stays there, the row keeps the function's level: each lambda is
+   called right where it is written, or is the initializer of a local
+   variable (not a reference) that is only called, so no other code can
+   reach it, and the proof translates it at each of those calls (SLV-2).
+   One lambda that leaves (given to std code, for example), or a generic
+   one, and the row is Stone at most. A generic lambda's instances,
    a lambda's conversion to a function pointer and its static invoker, and
    a lambda outside a function body have no row to join: no level
    (`no verdict of its own (a lambda is analysed as part of the function

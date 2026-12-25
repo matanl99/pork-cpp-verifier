@@ -73,6 +73,10 @@ struct DeliveryFacts {
   // usr of that function (one, or the name is ambiguous): the analysis
   // reads the lambda's body as part of it.
   std::map<std::string, std::set<std::string>> lambdaWriters;
+  // SHD-15: of those, the ones that stay in their writer: each lambda the
+  // function writes is called only there, true in every unit that writes
+  // it. A proof of the writer then covers every call of it.
+  std::map<std::string, bool> lambdaStays;
   // A unit's facts into the run's: a function an earlier unit delivered
   // keeps that unit's facts; a member's linker name collects the usrs of
   // every unit.
@@ -81,6 +85,8 @@ struct DeliveryFacts {
     projectCode.merge(unit.projectCode);
     for (auto& [name, usrs] : unit.memberSymbols) memberSymbols[name].merge(usrs);
     for (auto& [name, usrs] : unit.lambdaWriters) lambdaWriters[name].merge(usrs);
+    for (const auto& [name, stays] : unit.lambdaStays)
+      if (auto [it, fresh] = lambdaStays.try_emplace(name, stays); !fresh) it->second = it->second && stays;
   }
 };
 
