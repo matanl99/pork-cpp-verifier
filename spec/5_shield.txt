@@ -335,10 +335,18 @@ __cxxabiv1). The classes:
    Reached code of the project the analysis has no verdict of its own
    for gives no level, named: `reaches twice(int), code of the project
    that is no product function`, its row having `unlisted`, also when the
-   function that reaches it is trusted. A lambda's call operator is such
-   code: the analysis reads its body as part of the function that writes
-   it, so the product has no level (`no verdict of its own (a lambda is
-   analysed as part of the function that writes it)`). A function of an
+   function that reaches it is trusted. A lambda's call operator has no
+   verdict of its own: the analysis reads its body, captures included, as
+   part of the function whose body writes it. Its code joins that
+   function's row when the row is from the same object (for an inline
+   function, its first copy). Such a row is Stone at most: Stone's rules
+   hold whatever the lambda is called with, but a proof of the function
+   (Bronze, Silver, Gold) covers only its own calls of the lambda, not the
+   ones other code of the product may make. A generic lambda's instances,
+   a lambda's conversion to a function pointer and its static invoker, and
+   a lambda outside a function body have no row to join: no level
+   (`no verdict of its own (a lambda is analysed as part of the function
+   that writes it)`). A function of an
    object that no product function reaches stops the build.
 7. Trusted code: the library calls of a `PORK_TRUSTED` product function
    are not checked; whoever delivers the product vouches for them with

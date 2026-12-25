@@ -52,13 +52,22 @@ void Run::match(const ClangFactsSource& source) {
       return nullptr;
     return &*it->second.begin();
   };
+  // SHD-15: the function whose body writes a lambda, by the linker name of
+  // the lambda's call operator: one, or none.
+  auto writer = [&](const std::string& name) -> const std::string* {
+    auto it = source.delivery.lambdaWriters.find(name);
+    return it == source.delivery.lambdaWriters.end() || it->second.size() != 1 ? nullptr : &*it->second.begin();
+  };
+  // The lambdas whose code joins their writer's row (below).
+  std::set<std::string> joinedLambdas;
   auto usrOf = [&](const Entry& entry) -> const std::string* {
     auto unit = source.symbols.find(entry.source);
     if (unit != source.symbols.end()) {
       auto symbol = unit->second.find(entry.symbol);
       if (symbol != unit->second.end()) return symbol->second.size() == 1 ? &*symbol->second.begin() : nullptr;
     }
-    return member(entry.symbol);
+    if (const auto* m = member(entry.symbol)) return m;
+    return joinedLambdas.contains(entry.symbol) ? writer(entry.symbol) : nullptr;
   };
   // SHD-15: reached code the analysis gave a verdict as the project's is a
   // product function of its own; the functions that reach it no longer
@@ -79,6 +88,27 @@ void Run::match(const ClangFactsSource& source) {
       listed.insert(*usr);
       all.push_back(e);
     }
+  // A lambda's call operator joins the row of the function that writes it
+  // when that row is from the same object (its first copy, as above): the
+  // analysis read its body as part of that function. Else it is a gap.
+  std::map<std::string, const Entry*> firstOf;
+  for (const auto* e : all)
+    if (const auto* usr = usrOf(*e); usr != nullptr && !deletingDestructor(e->symbol)) firstOf.try_emplace(*usr, e);
+  // The builder lists one as a symbol of its object, or as code reached.
+  auto joins = [&](const Entry* e) {
+    const auto* w = writer(e->symbol);
+    return w != nullptr && member(e->symbol) == nullptr && !joinedLambdas.contains(e->symbol) &&
+           firstOf.contains(*w) && firstOf.at(*w)->object == e->object;
+  };
+  for (const auto& e : entries)
+    if (joins(&e)) joinedLambdas.insert(e.symbol);
+  for (const auto* e : reached)
+    if (joins(e)) {
+      joinedLambdas.insert(e->symbol);
+      all.push_back(e);
+    }
+  // Each row is from its function's own code, the lambdas' after it.
+  std::ranges::stable_partition(all, [&](const Entry* e) { return !joinedLambdas.contains(e->symbol); });
   std::set<std::string> inventoried;
   for (const auto* e : all)
     if (usrOf(*e) != nullptr && !deletingDestructor(e->symbol)) inventoried.insert(e->symbol);
@@ -103,8 +133,9 @@ void Run::match(const ClangFactsSource& source) {
         // one definition, both among the linker names the analysis gives
         // it: one row, whose references are those of both.
         const auto* same = member(entry.symbol);
-        if (same == nullptr || *same != usr || rowObject.at(usr)->object != entry.object ||
-            !structorPair(rowObject.at(usr)->symbol, entry.symbol)) {
+        if (!joinedLambdas.contains(entry.symbol) &&
+            (same == nullptr || *same != usr || rowObject.at(usr)->object != entry.object ||
+             !structorPair(rowObject.at(usr)->symbol, entry.symbol))) {
           inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
           continue;
         }
@@ -129,6 +160,7 @@ void Run::match(const ClangFactsSource& source) {
       };
       add(functions[usr].references, calls);
       add(functions[usr].unlisted, outside);
+      if (joinedLambdas.contains(entry.symbol)) functions[usr].lambdaCode = true;
       if (entry.exported) interface.insert(usr);
       continue;
     }
@@ -222,7 +254,15 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
     auto it = run.functions.find(item.function.usr);
     if (it != run.functions.end() && it->second.result && item.role == Role::product) {
       const Run::Function& f = it->second;
-      evidence.push_back({item.function, f.result->first, f.result->second, f.references, f.analysedCalls, f.unlisted});
+      Verdict verdict = f.result->first;
+      if (f.lambdaCode && levelOf(verdict) && *levelOf(verdict) != Level::stone) {
+        verdict.kind = Verdict::Kind::stone;
+        verdict.bronze.reset();
+        verdict.gold = {};
+        verdict.reason = "a lambda it writes is code of the product, which may run it with other values than the "
+                         "function's own calls do: its proof does not cover them (SHD-15)";
+      }
+      evidence.push_back({item.function, verdict, f.result->second, f.references, f.analysedCalls, f.unlisted});
     }
   }
   const auto report = assess(run.inventory, evidence);

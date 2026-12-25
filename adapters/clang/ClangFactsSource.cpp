@@ -1675,6 +1675,23 @@ class Visitor : public DynamicRecursiveASTVisitor {
           notes_.delivery.memberSymbols[std::move(name)].insert(usr);
       else
         notes_.delivery.memberSymbols[names.getName(fd)].insert(usr);
+      // A lambda's call operator has no verdict of its own: its body is read
+      // as part of this function, captures included. Its linker names go
+      // with this function's usr, so that its row covers the object's code
+      // of the lambda. A generic lambda's instances are not recorded.
+      if (fd->doesThisDeclarationHaveABody()) {
+        struct Lambdas : DynamicRecursiveASTVisitor {
+          std::vector<const LambdaExpr*> found;
+          bool VisitLambdaExpr(LambdaExpr* l) override {
+            if (!l->isGenericLambda()) found.push_back(l);
+            return true;
+          }
+        } lambdas;
+        lambdas.TraverseStmt(fd->getBody());
+        for (const LambdaExpr* l : lambdas.found)
+          for (std::string& name : names.getAllManglings(l->getCallOperator()))
+            notes_.delivery.lambdaWriters[std::move(name)].insert(usr);
+      }
       DeliveredFunction& delivered = notes_.delivery.functions[usr];
       bool bad = false;
       llvm::StringRef text = Lexer::getSourceText(

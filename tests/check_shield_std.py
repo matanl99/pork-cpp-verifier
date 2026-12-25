@@ -228,9 +228,8 @@ int main() {{ return fill() - 1; }}
         assert rows["last"]["level"] == ("stone" if level else "not-stone"), rows["last"]
         assert not any("unlisted" in r for r in rows.values()), rows
 
-    # A lambda passed to a std algorithm: the analysis reads its body as
-    # part of the function that writes it and gives it no verdict of its
-    # own, so there is no level, named.
+    # A lambda passed to a std algorithm in a program: the analysis reads
+    # its body as part of the function that writes it, whose row it joins.
     (root / "main.cpp").write_text("""#include <algorithm>
 #include <array>
 int order(std::array<int, 4>& a) { std::sort(a.begin(), a.end(), [](int x, int y) { return x > y; }); return a[0]; }
@@ -238,11 +237,9 @@ int main() { std::array<int, 4> a{1, 2, 3, 4}; return order(a) - 4; }
 """)
     p = build("cxx_lambda", sources=["main.cpp"], stdlib="libstdc++")
     assert p.returncode == 0, p.stderr
-    report = json.loads(command(pork, "--shield=cxx_lambda", "--shield-json", expected=1))
-    assert report["level"] is None, report
-    text = command(pork, "--shield=cxx_lambda", expected=1)
-    assert ("order(std::array<int, 4ul>&)::$_0::operator()(int, int) const: no verdict of its own "
-            "(a lambda is analysed as part of the function that writes it) (SHD-15)") in text, text
+    report = json.loads(command(pork, "--shield=cxx_lambda", "--shield-json"))
+    assert report["level"] == "stone" and not report["gaps"], report
+    assert {r["name"] for r in report["functions"]} == {"order", "main"}, report["functions"]
 
     # The same with a named function object: its call operator has a
     # verdict of its own, so the product has a level.
@@ -423,4 +420,51 @@ int call(const S& s) { return take(s); }
     assert p.returncode == 0, p.stderr
     report = json.loads(command(pork, "--shield=defaulted", "--shield-json"))
     assert report["level"] == "stone" and {"S::S", "S::~S"} <= {r["name"] for r in report["functions"]}, report
+    # A lambda passed to a std algorithm: its call operator in the object
+    # joins the row of the function that writes it, whose verdict covers
+    # its body, captures included. One that breaks a rule makes that
+    # function not-stone. A generic lambda's instance, and a lambda's
+    # conversion to a function pointer, have no verdict: gaps.
+    head = "#include <algorithm>\n#include <array>\nint g = 0;\n"
+    cases = (
+        ("lambda", "int order(std::array<int, 4>& a) {\n"
+                   "  std::sort(a.begin(), a.end(), [](int x, int y) { return x > y; });\n  return a[0];\n}\n",
+         "stone", {"order": "stone"}, None),
+        ("lambda_capture", "int count(const std::array<int, 4>& a, int limit) {\n  int n = 0;\n"
+                           "  std::for_each(a.begin(), a.end(), [&n, limit](int x) { if (x > limit) ++n; });\n"
+                           "  return n;\n}\n", "stone", {"count": "stone"}, None),
+        ("lambda_global", "int order(std::array<int, 4>& a) {\n"
+                          "  std::sort(a.begin(), a.end(), [](int x, int y) { ++g; return x > y; });\n"
+                          "  return a[0];\n}\n", None, {"order": "not-stone"}, None),
+        ("lambda_generic", "int order(std::array<int, 4>& a) {\n"
+                           "  std::sort(a.begin(), a.end(), [](auto x, auto y) { return x > y; });\n"
+                           "  return a[0];\n}\n", None, {}, "a lambda is analysed as part of the function"),
+        ("lambda_pointer", "using F = int (*)(int);\nstatic int apply(F f, int x) { return f(x); }\n"
+                           "int twice(int x) { return apply([](int y) { return y * 2; }, x); }\n",
+         None, {}, "__invoke(int): no verdict of its own"),
+    )
+    for name, text, level, rows, gap in cases:
+        (root / "lambda.cpp").write_text(head + text)
+        p = build(name, sources=["lambda.cpp"], product="library", stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        assert report["level"] == level, report
+        assert {r["name"]: r["level"] for r in report["functions"]} == rows, report["functions"]
+        if gap:
+            assert any(gap in g for g in report["gaps"]), report["gaps"]
+        else:
+            assert not report["gaps"], report["gaps"]
+    # A lambda in an inline function of a header two units include: one
+    # row for the inline function, the lambda's copies with it.
+    (root / "top.hpp").write_text("#pragma once\n#include <algorithm>\n#include <array>\n"
+                                  "inline int top(std::array<int, 4> a) {\n"
+                                  "  std::sort(a.begin(), a.end(), [](int x, int y) { return x > y; });\n"
+                                  "  return a[0];\n}\n")
+    (root / "u1.cpp").write_text('#include "top.hpp"\nint one(const std::array<int, 4>& a) { return top(a); }\n')
+    (root / "u2.cpp").write_text('#include "top.hpp"\nint two(const std::array<int, 4>& a) { return top(a) + 1; }\n')
+    p = build("lambda_inline", sources=["u1.cpp", "u2.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=lambda_inline", "--shield-json"))
+    assert report["level"] == "stone" and not report["gaps"], report
+    assert sorted(r["name"] for r in report["functions"]) == ["one", "top", "two"], report["functions"]
 

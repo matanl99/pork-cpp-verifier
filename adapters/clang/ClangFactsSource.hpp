@@ -65,6 +65,11 @@ struct DeliveryFacts {
   // template instances with a verdict, over all units, each with the usr
   // (one, or the name is ambiguous).
   std::map<std::string, std::set<std::string>> memberSymbols;
+  // SHD-15: the linker names of the call operator of each lambda the
+  // project writes in a function's body (not a generic one), each with the
+  // usr of that function (one, or the name is ambiguous): the analysis
+  // reads the lambda's body as part of it.
+  std::map<std::string, std::set<std::string>> lambdaWriters;
   // A unit's facts into the run's: a function an earlier unit delivered
   // keeps that unit's facts; a member's linker name collects the usrs of
   // every unit.
@@ -72,6 +77,7 @@ struct DeliveryFacts {
     functions.merge(unit.functions);
     projectCode.merge(unit.projectCode);
     for (auto& [name, usrs] : unit.memberSymbols) memberSymbols[name].merge(usrs);
+    for (auto& [name, usrs] : unit.lambdaWriters) lambdaWriters[name].merge(usrs);
   }
 };
 

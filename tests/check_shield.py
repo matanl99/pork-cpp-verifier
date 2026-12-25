@@ -233,3 +233,14 @@ int half__int(int x) {
         [contract] = report["trusted"]["contracts"]
         assert contract["name"] == "half" and contract["file"] == "half.contracts.c", contract
         assert re.fullmatch("[0-9a-f]{64}", contract["sha256"]), contract
+
+        # A lambda's code joins the row of the function that writes it, at
+        # most Stone: a proof of the function covers only its own calls of
+        # the lambda, not the ones other code of the product may make.
+        (root / "lambda.cpp").write_text("int half(int x) {\n  auto f = [](int y) { return y / 2; };\n  return f(x);\n}\n")
+        build("lambda", sources=["lambda.cpp"], product="library")
+        report = json.loads(command(pork, "--shield=lambda", "--silver", "--silver-jobs=1", "--no-silver-cache",
+                                    "--shield-json"))
+        [row] = report["functions"]
+        assert report["level"] == "stone" and not report["gaps"] and row["name"] == "half", report
+        assert "a lambda it writes is code of the product" in row["reason"], row

@@ -187,8 +187,12 @@ its own and counts for the level:
 
 One inline function in several objects is one row. A lambda's call
 operator has no verdict of its own (the analysis reads it as part of the
-function that writes it), so a product that passes a lambda to a std
-algorithm has no level; pass a named function object instead.
+function that writes it): its code joins that function's row, which is
+then Stone at most, since a proof of the function covers only its own
+calls of the lambda. A generic lambda (`[](auto x) …`) or a lambda
+converted to a function pointer has no row to join, so the product has
+no level; pass a lambda with typed parameters, or a named function
+object, which also keeps a higher level.
 
 ## Static archives
 

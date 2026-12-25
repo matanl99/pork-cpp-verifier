@@ -26,6 +26,12 @@ struct Run {
     // SHD-6: the SHA-256 of its definition's text and its PORK_EFFECT,
     // shown for the product's trusted functions.
     std::optional<std::string> text, effect;
+    // SHD-15: the object's code of a lambda it writes joined its row. The
+    // analysis checked the lambda's body as part of it, which holds for
+    // Stone whatever the lambda is called with; a proof (Bronze, Silver,
+    // Gold) covers only the calls this function makes, so the row is
+    // Stone at most.
+    bool lambdaCode = false;
     // SHD-15: its library references, the calls the analysis saw, and the
     // project code outside the inventory it reaches (class 6).
     std::vector<std::string> references;

@@ -9,6 +9,13 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **A lambda passed to a std algorithm no longer costs a Shield product
+  its level.** The lambda's call operator, which std code calls, gave
+  "no verdict of its own". It now joins the row of the function that
+  writes it, whose analysis read the lambda's body. That row is Stone at
+  most. A generic lambda and a lambda converted to a function pointer
+  still give no level.
+
 - **Code a virtual table alone refers to no longer stops a Shield
   build.** The project's virtual tables are roots of the builder's walk:
   a virtual destructor only its table names has a row of its own when the
