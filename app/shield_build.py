@@ -110,9 +110,66 @@ def check_runtime_calls(work):
     require("ud2" in mnemonics, "pork runtime __assert_fail does not trap")
 
 
+# SHD-15, SHD-16: a product that links the standard library starts as the
+# C library starts a program, and links the library's archives statically.
+STARTUP = ["crt1.o", "crti.o", "crtbeginT.o"]
+FINISH = ["crtend.o", "crtn.o"]
+LIBRARIES = {"glibc": ["libgcc.a", "libgcc_eh.a", "libc.a"],
+             "libstdc++": ["libstdc++.a", "libgcc.a", "libgcc_eh.a", "libc.a"]}
+STARTUP_NOTE = "crt1.o, crti.o, crtbeginT.o, crtend.o, crtn.o (C library startup and exit)"
+
+
+def external_calls(work, obj):
+    """Per function of the object, the functions its code refers to that the
+    object does not define (the relocations of its .text.<name> section)."""
+    local = {line.split()[0] for line in
+             run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines()}
+    calls, section = {}, None
+    for line in run(work, "llvm-objdump", "-r", obj).decode().splitlines():
+        if m := re.match(r"RELOCATION RECORDS FOR \[\.text\.(\S+)\]:", line):
+            section = calls.setdefault(m.group(1), set())
+        elif line.startswith("RELOCATION RECORDS"):
+            section = None
+        elif section is not None and (m := re.match(r"[0-9a-f]+\s+\S+\s+(\S+?)(?:[+-]0x[0-9a-f]+)?$", line)):
+            if not m.group(1).startswith(".") and m.group(1) not in local:
+                section.add(m.group(1))
+    return {name: sorted(targets) for name, targets in sorted(calls.items()) if targets}
+
+
+def no_static_initialisation(work, obj):
+    """SHD-16: the product's own objects run nothing before or after main."""
+    for line in run(work, "llvm-objdump", "-h", obj).decode().splitlines():
+        parts = line.split()
+        require(len(parts) < 2 or not parts[1].startswith((".init_array", ".fini_array", ".ctors", ".dtors")),
+                f"static initialisation in {obj} ({parts[1] if len(parts) > 1 else ''})")
+
+
+def library_file(work, name):
+    path = run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-print-file-name=" + name).decode().strip()
+    require(Path(path).is_absolute() and Path(path).is_file(), f"standard library file {name} not found")
+    return str(Path(path).resolve())
+
+
+def library_versions(work, stdlib):
+    versions = ["glibc " + run(work, "getconf", "GNU_LIBC_VERSION").decode().split()[-1]]
+    if stdlib == "libstdc++":
+        gcc = run(work, "gcc", "-dumpfullversion").decode().strip()
+        versions.insert(0, "libstdc++ " + gcc)
+    return versions
+
+
+def text_sections(work, map_file):
+    """The input files of every code section the link placed, from its map."""
+    files = set()
+    for line in (work / map_file).read_text().splitlines():
+        if m := re.match(r"\s+[0-9a-f]+\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+\s+(\S.*):\((\.text[^)]*)\)$", line):
+            files.add(m.group(1))
+    return files
+
+
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
-    require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime"},
+    require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib"},
             "unsupported build option")
     with_runtime = plan.get("runtime", False)
     require(isinstance(with_runtime, bool), "runtime is true or false")
@@ -120,13 +177,20 @@ def produce(plan_path, work, pork):
     language = plan.get("language", "c++23")
     require(language in ("c++23", "c11", "c23"), "unsupported language")
     cxx = language == "c++23"
+    stdlib = plan.get("stdlib")
+    require(stdlib in (None, "glibc", "libstdc++"), "unsupported standard library")
+    require(stdlib != "libstdc++" or cxx, "libstdc++ needs a C++ product")
+    require(not (stdlib and with_runtime), "pork's runtime and a standard library exclude each other")
     driver, suffix = ("clang++", ".cpp") if cxx else ("clang", ".c")
     root = plan_path.parent
     defines = plan.get("defines", [])
     require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
             and not d.startswith("PORK_") for d in defines), "unsupported macro")
+    # SHD-16: with a standard library the always-inliner runs, since the
+    # library relies on always-inline functions it does not define.
+    passes = [] if stdlib else ["-Xclang", "-disable-llvm-passes"]
     flags = ["--target=x86_64-unknown-linux-gnu", "-std=" + language, "-O0", "-fno-inline",
-             "-Xclang", "-disable-llvm-passes", "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
+             *passes, "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
              "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines]]
     compiler = run(work, driver, "--version").decode().splitlines()[0]
     require("clang version 23." in compiler, "requires matching Clang 23")
@@ -150,6 +214,9 @@ def produce(plan_path, work, pork):
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
         units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj))
+        if stdlib:
+            no_static_initialisation(work, obj)
+            units[obj]["calls"] = external_calls(work, obj)
         return obj
 
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
@@ -169,11 +236,19 @@ def produce(plan_path, work, pork):
             *[units[m]["source"] for m in members], "--", *flags)
         record(receipt)
         archives[name] = members
-    run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-c", "-",
-        "-o", "start.o", data=START)
-    record("start.o")
+    std = None
+    if stdlib:
+        startup = [library_file(work, name) for name in STARTUP]
+        finish = [library_file(work, name) for name in FINISH]
+        libraries = [library_file(work, name) for name in LIBRARIES[stdlib]]
+        std = dict(library=stdlib, versions=library_versions(work, stdlib),
+                   files={p: digest(Path(p).read_bytes()) for p in [*startup, *libraries, *finish]})
+    else:
+        run(work, "clang", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-c", "-",
+            "-o", "start.o", data=START)
+        record("start.o")
     runtime = None
-    fixed = ["start.o"]
+    fixed = startup if stdlib else ["start.o"]
     if with_runtime:
         command, prover, hashes, source, proof = runtime_unit(work, flags)
         record("runtime.o")
@@ -182,6 +257,9 @@ def produce(plan_path, work, pork):
                        not_stone=RUNTIME_NOT_STONE)
         fixed.append("runtime.o")
     link = ["ld.lld", "--threads=1", "--trace", "-e", "_start", "-o", "product", *fixed, *objects, *archives]
+    if stdlib:
+        link = ["ld.lld", "--threads=1", "-static", "--trace", "-Map=product.map", "-e", "_start", "-o", "product",
+                *fixed, *objects, *archives, "--start-group", *libraries, "--end-group", *finish]
     try:
         trace = run(work, *link).decode().splitlines()
     except ValueError as error:
@@ -192,28 +270,59 @@ def produce(plan_path, work, pork):
     require(trace[:len(fixed) + len(objects)] == [*fixed, *objects], "unexpected linker contribution")
     possible = {f"{a}({m})": m for a, members in archives.items() for m in members}
     selected = trace[len(fixed) + len(objects):]
+    if stdlib:
+        # The library's members and the startup objects that close the link.
+        std["members"] = [line for line in selected if line in finish or
+                          any(line.startswith(lib + "(") and line.endswith(")") for lib in libraries)]
+        selected = [line for line in selected if line not in std["members"]]
+        require(all(f in trace for f in finish), "C library startup objects missing from the link")
     require(all(line in possible for line in selected) and len(set(selected)) == len(selected),
             "unknown archive contribution")
     objects.extend(possible[line] for line in selected)
     unused = sorted(set(units) - set(objects))
     units = {obj: units[obj] for obj in objects}
+    if stdlib:
+        # A call of another product function is no library call.
+        own = {s for unit in units.values() for s in unit["symbols"]}
+        for unit in units.values():
+            unit["calls"] = {f: kept for f, targets in unit["calls"].items()
+                             if (kept := [t for t in targets if t not in own])}
     record("product")
-    # Weak unresolved references can survive a successful static link.
-    unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
-    require(not unresolved, f"unresolved product symbols: {unresolved}")
-    expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
-    actual = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
-                                             "product").decode().splitlines() if line.split()[1] in ("T", "t", "W")]
-    require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
+    defined = {line.split()[0]: line.split()[1] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
+                                                                "product").decode().splitlines()}
+    if stdlib:
+        # Every code section comes from the product's objects or the library;
+        # every reference of the product's objects is defined in the result.
+        record("product.map")
+        sources = text_sections(work, "product.map")
+        own = set(objects) | {f"{a}({m})" for a, members in archives.items() for m in members if m in objects}
+        library = set(fixed) | set(std["members"])
+        stray = sorted(s for s in sources - own - library if not s.startswith("<internal>"))
+        require(not stray, f"unaccounted code from {', '.join(stray)}")
+        for obj in objects:
+            require(all(defined.get(s) in ("T", "t") for s in units[obj]["symbols"]),
+                    f"linked function inventory differs from {obj}")
+            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+            missing = sorted(r for r in refs if r not in defined)
+            require(not missing, f"unresolved product symbols: {', '.join(missing)}")
+    else:
+        # Weak unresolved references can survive a successful static link.
+        unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
+        require(not unresolved, f"unresolved product symbols: {unresolved}")
+        expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
+        actual = [name for name, kind in defined.items() if kind in ("T", "t", "W")]
+        require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
     if runtime:
         check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
     result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
                   files=files, archives=archives, unused=unused, specification=specs,
-                  external=["start.o (_start, Linux exit)"])
+                  external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"])
     if runtime:
         result["runtime"] = runtime
+    if std:
+        result["std"] = std
     return result
 
 

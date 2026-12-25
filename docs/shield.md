@@ -66,7 +66,8 @@ trusted, stable local sources. It requires Clang 23, llvm-nm, llvm-objdump
 and ld.lld. Use ordinary non-inline free functions, including an
 `int main()` with no arguments. The fixed entry stub calls main and exits
 through Linux. It is an explicit external assumption. There is no runtime
-startup, constructor runner, standard library link or dynamic loading.
+startup, constructor runner, standard library link or dynamic loading,
+unless the plan names a standard library (below).
 
 Create a plan next to the sources, for example in `plan.json`.
 
@@ -119,6 +120,46 @@ The profile disables optimization passes, inlining and LTO. Unsupported
 flags, unaccounted sections or missing symbol mappings prevent a level.
 The profile does not import arbitrary prebuilt executables.
 
+## The standard library
+
+A plan with `"stdlib": "glibc"` (C or C++) or `"stdlib": "libstdc++"`
+(C++) links that library statically, with the C library's startup in
+place of the fixed stub: crt1.o, crti.o, crtbeginT.o, crtend.o and
+crtn.o, which run the library's own initialisation, call `main` and run
+the `atexit` handlers. That startup and the library's archive members
+(about 440 for a small C program) are listed in the result and not
+analysed; the SHA-256 of each library file is part of the build
+identity. The product's own objects may still run nothing before `main`.
+Such a product is built with the always-inliner on, which libstdc++
+needs to link.
+
+```json
+{"sources":["main.c"],"language":"c11","stdlib":"glibc"}
+```
+
+The analysis decides which library calls are covered (SHD-15 in the
+[specification](../spec/5_shield.txt)): a call of a product function to
+the library is covered when the analysis saw it and the function is
+Stone or higher, so it rests on the built-in std trust list or the trust
+file given with `--trust=FILE`. What the compiler emits for the language
+(operator new and delete, the exception runtime, `memcpy`, `memmove` and
+`memset` for copies, 128-bit division) is covered as the library's
+runtime. Any other call gives no level:
+
+```text
+Shield: unavailable
+  ...
+  unit1.o widen: stone (limiting)
+    calls __fixdfti, which the analysis of widen did not see (SHD-15)
+```
+
+With a level, the line counts the library functions and names the
+library: `Shield: stone, 1 library function, assuming glibc 2.44`. The
+JSON has them under `std`, and `trust_files` names each trust file with
+its SHA-256. Instances of std templates in the product's own objects
+(`std::string`, `std::vector`) are not supported yet: the build stops
+with "unsupported inline definitions".
+
 ## Static archives
 
 Add `"archives":[["get.cpp","unused.cpp"]]` to the build plan. Supply
@@ -148,7 +189,8 @@ build/pork --shield=out --gold --vector-bound=8 --shield-json
 The default checks Stone and declared Bronze requirements. Use `--silver`
 or `--gold` for additional proofs. Other supported options are `--jobs=N`,
 `--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N`,
-`--contracts=FILE` (the contracts of trusted functions, SHD-13) and
+`--contracts=FILE` (the contracts of trusted functions, SHD-13),
+`--trust=FILE` (named with its SHA-256 in the result) and
 `--color=auto|always|never`, which turns the marks on and off as in an
 ordinary run. Sources and compiler options come from the reproduced
 delivery. No filters apply.

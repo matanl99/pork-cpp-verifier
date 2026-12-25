@@ -44,6 +44,17 @@ std::optional<Level> levelOf(const Verdict& verdict) {
   return verdict.bronze ? Level::bronze : Level::stone;
 }
 
+bool languageSupport(const std::string& s) {
+  for (const char* prefix : {"__cxa_", "_Unwind_", "_Znwm", "_Znam", "_ZdlPv", "_ZdaPv"})
+    if (s.starts_with(prefix)) return true;
+  // Copies and zeroing of objects (as pork's runtime supplies them without a
+  // C library), and the 128-bit integer division of libgcc.
+  static const std::set<std::string> emitted{"__gxx_personality_v0", "_ZSt9terminatev", "__clang_call_terminate",
+                                             "memcpy", "memmove", "memset", "__divti3", "__udivti3",
+                                             "__modti3", "__umodti3"};
+  return emitted.contains(s);
+}
+
 Assessment assess(const Inventory& inventory, const std::vector<Evidence>& results) {
   Assessment out;
   std::vector<Function> keys;
@@ -55,11 +66,19 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     const auto& key = result.function;
     if (!out.coverage.product.contains(key)) continue;
     out.evidence.emplace(key, result);
+    // A trusted body is not analysed: whoever delivers it vouches for what
+    // it calls too (SHD-6).
     if (result.verdict.kind == Verdict::Kind::trusted) {
       out.trusted.insert(key);
       continue;
     }
-    auto level = levelOf(result.verdict);
+    // SHD-15, class 2: a library call is covered when the analysis saw it,
+    // since the function's verdict then rests on what covers the callee.
+    std::vector<std::string> outside;
+    for (const auto& r : result.references)
+      if (!languageSupport(r) && (!result.verdict.isStone() || !result.analysedCalls.contains(r))) outside.push_back(r);
+    if (!outside.empty()) out.uncovered.emplace(key, std::move(outside));
+    auto level = out.uncovered.contains(key) ? std::nullopt : levelOf(result.verdict);
     if (!level) {
       out.unverified.insert(key);
       continue;

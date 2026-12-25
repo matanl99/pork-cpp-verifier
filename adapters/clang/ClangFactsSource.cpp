@@ -73,6 +73,66 @@ bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::strin
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
+// SHD-15: the linker names of the functions fd's body calls, as the analysis
+// sees them: named calls, constructors, destructors of locals and
+// temporaries, new and delete. The body of an always-inline callee is
+// followed too: the always-inliner copies it, and what it calls, into fd.
+std::set<std::string> calledSymbols(ASTContext& ctx, const FunctionDecl& fd) {
+  struct Calls : DynamicRecursiveASTVisitor {
+    ASTNameGenerator names;
+    std::set<std::string> out;
+    std::set<const FunctionDecl*> followed;
+    explicit Calls(ASTContext& c) : names(c) { ShouldVisitImplicitCode = true; }
+    void add(const FunctionDecl* f) {
+      if (f == nullptr) return;
+      if (isa<CXXConstructorDecl, CXXDestructorDecl>(f))
+        for (const auto& n : names.getAllManglings(f)) out.insert(n);
+      else
+        out.insert(names.getName(f));
+      const FunctionDecl* def = nullptr;
+      if (f->hasAttr<AlwaysInlineAttr>() && f->hasBody(def) && followed.insert(def).second)
+        TraverseStmt(def->getBody());
+    }
+    void destructorOf(QualType t) {
+      if (const auto* rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+          rd != nullptr && rd->hasDefinition() && !rd->hasTrivialDestructor())
+        add(rd->getDestructor());
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* e) override {
+      add(dyn_cast<FunctionDecl>(e->getDecl()));
+      return true;
+    }
+    bool VisitMemberExpr(MemberExpr* e) override {
+      add(dyn_cast<FunctionDecl>(e->getMemberDecl()));
+      return true;
+    }
+    bool VisitCXXConstructExpr(CXXConstructExpr* e) override {
+      add(e->getConstructor());
+      return true;
+    }
+    bool VisitCXXNewExpr(CXXNewExpr* e) override {
+      add(e->getOperatorNew());
+      add(e->getOperatorDelete());
+      return true;
+    }
+    bool VisitCXXDeleteExpr(CXXDeleteExpr* e) override {
+      add(e->getOperatorDelete());
+      destructorOf(e->getDestroyedType());
+      return true;
+    }
+    bool VisitCXXBindTemporaryExpr(CXXBindTemporaryExpr* e) override {
+      add(e->getTemporary()->getDestructor());
+      return true;
+    }
+    bool VisitVarDecl(VarDecl* v) override {
+      if (v->hasLocalStorage()) destructorOf(v->getType());
+      return true;
+    }
+  } calls(ctx);
+  if (fd.hasBody()) calls.TraverseStmt(fd.getBody());
+  return calls.out;
+}
+
 // STN-62: rounds of loan summaries over units (collect()): a chain of calls
 // through this many units gets the summaries of all of them.
 constexpr int kLoanRounds = 3;
@@ -1581,6 +1641,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
         notes_.definitionTexts[usr] = llvm::toHex(sha.final(), /*LowerCase=*/true);
       }
       if (auto effect = declaredEffect(*fd); effect && *effect) notes_.declaredEffects[usr] = effectText(**effect);
+      notes_.calledSymbols[usr] = calledSymbols(ctx_, *fd);
       if (const auto* body = dyn_cast<CompoundStmt>(fd->getBody()))
         for (const Stmt* stmt : body->body())
           if (const auto* condition = preCondition(stmt)) {
@@ -2849,11 +2910,13 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     symbols.clear();
     preconditions.clear();
     definitionTexts.clear();
+    calledSymbols.clear();
     declaredEffects.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
       definitionTexts.insert(namesPerFile[i].definitionTexts.begin(), namesPerFile[i].definitionTexts.end());
+      calledSymbols.insert(namesPerFile[i].calledSymbols.begin(), namesPerFile[i].calledSymbols.end());
       declaredEffects.insert(namesPerFile[i].declaredEffects.begin(), namesPerFile[i].declaredEffects.end());
     }
   }

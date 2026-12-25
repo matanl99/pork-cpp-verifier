@@ -367,6 +367,8 @@ if(PORK_OPENCL)
 endif()
 add_test(NAME shield_archive COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_archive.py $<TARGET_FILE:pork>)
 add_test(NAME shield_build COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_build.py)
+# SHD-15, SHD-16: a product that links the C library statically.
+add_test(NAME shield_std COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_std.py $<TARGET_FILE:pork>)
 # Proves the runtime with cbmc (twice: build and replay).
 add_test(NAME shield_runtime COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield_runtime.py)
 set_tests_properties(shield_runtime PROPERTIES LABELS silver)

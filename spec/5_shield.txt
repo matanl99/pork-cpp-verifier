@@ -63,9 +63,10 @@ Implemented. Each inventory entry has exactly one role:
   reference that is not linked in). It is listed apart;
 - runtime: Pork's own C runtime (SHD-7).
 An unknown role gives no level.
-Planned: a role std for code of the standard library a product links
-(SHD-5, SHD-15): the library's archive members and startup objects the
-linker selects, listed in the result and not counted for the level.
+The standard library a product links (SHD-5, SHD-15, SHD-16) has a role
+of its own: the archive members and startup objects the linker selects
+from it are listed in the result (`std.members`) and are not counted for
+the level.
 
 SHD-4  Accounted for  [test: Shield.RejectsMissingAmbiguousOrStaleEvidence]
 Implemented. Every product entry shall have exactly one matching
@@ -74,8 +75,9 @@ USR in another object or another build does not count. A missing or
 ambiguous observation is a gap and gives no level. Observations of code
 outside the product neither add to it nor fill a gap.
 
-SHD-5  The standard library through the trust list
-Planned. A product may depend on the standard library as far as the
+SHD-5  The standard library through the trust list  [test: shield_std]
+Implemented for the library's functions a product calls; planned for the
+instances of std templates in the product's own objects. A product may depend on the standard library as far as the
 trust list of the run names it: the built-in std trust list and the
 lines of the trust file the run was given. This covers both undefined
 references to the standard library and instances of std templates and
@@ -84,9 +86,13 @@ neither in the product nor covered by the trust list gives no level. An
 instance of a std template the trust list does not cover gives no level.
 SHD-15 says how this is decided for a symbol in an object file, SHD-16
 what the startup of such a product is. A product that does not name a
-standard library keeps the profile and the verdict it has today.
-Today the build profile links no standard library, so a product cannot
-use one.
+standard library keeps the profile and the verdict it has today. The
+trust file of the run (`--shield=DIR --trust=FILE`) counts as it does for
+an ordinary run, and the result names each trust file with its SHA-256
+(`trust_files`). Today a product's own objects may not yet hold
+instances of std templates or inline functions: the build stops with
+"unsupported inline definitions", as for the project's own (SHD-15,
+classes 3 and 6, planned).
 
 SHD-6  Trusted code in a product  [test: Shield.TrustedCodeHasNoLevelAndKeepsTheProductLevel, shield_cli]
 Implemented. Code that whoever delivers the product marks `PORK_TRUSTED`
@@ -127,9 +133,10 @@ A not-stone function gives no level. Every function at the product's
 level is listed as limiting. Preconditions, assumptions and input
 bounds stay attached to each function, also above the minimum: complete
 coverage can stand next to a proof limited to eight elements.
-Trusted code (SHD-6) has no level: it neither raises nor lowers the
-product's level and is never limiting. Planned: the same for code covered
-by the trust list (SHD-5).
+Trusted code (SHD-6) and the standard library (SHD-15) have no level:
+they neither raise nor lower the product's level and are never limiting.
+A product function with a library call that is not covered (SHD-15)
+gives no level, as a not-stone function does.
 
 SHD-9  Static archives  [test: shield_archive]
 Implemented. An archive linked into the product is built from its member
@@ -158,9 +165,14 @@ The report lists each trusted function and field and each declared
 effect by name, `PORK_EFFECT` apart from `PORK_TRUSTED`; the JSON form has
 them under `trusted` (`functions`, `fields`, `effects`), and a trusted
 function's row carries `body_sha256` and `declared_effect`.
-Planned: the line shall also name the std entries the product depends on
-(or their count, with the list on request), together with the standard
-library the product was built against (SHD-5).
+With a standard library (SHD-15), the line also counts the library
+functions the product calls and names the library and its version:
+`Shield: stone, 1 library function, assuming glibc 2.44`. The report
+lists each library function with its callers and the number of archive
+members and startup objects; the JSON form has `std` (`library`,
+`versions`, `members`, `functions`). A product function with a call that
+is not covered shows it, `calls __fixdfti, which the analysis of widen
+did not see (SHD-15)`, and its row has `uncovered`.
 
 SHD-11  What a receipt of a product says
 Planned. A receipt of a Shield product shall say what the verdict says
@@ -210,77 +222,96 @@ and system headers are exempt. STN-128 rejects such code in the
 ordinary analysis; Shield requires the agreement also where STN-128
 allows a definition.
 
-SHD-15  A symbol covered by the trust list
-Planned. For a product that links the standard library, the builder
-classifies every function symbol defined in the product's objects or
-referenced from their code (the relocations of each function's code
-section and of the unwind tables). A symbol is read by its trust name:
-the Itanium name demangled, without return type, parameters, template
-arguments, qualifiers, ABI tags and inline namespaces, so
+SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, shield_std]
+Implemented for classes 1, 2 and 4 and for the library's archive members;
+classes 3, 5 and 6 (code of the library inside the product's own
+objects) are planned. For a product that links the standard library,
+the builder classifies every function symbol defined in the product's
+objects or referenced from their code (the relocations of each
+function's code section). A call of another product function is no
+library call. A symbol is read by its trust name: the Itanium name
+demangled, without return type, parameters, template arguments,
+qualifiers, ABI tags and inline namespaces, so
 `std::__cxx11::basic_string<char>::size() const` is
 `std::basic_string::size`. The implementation namespaces of the library
 the plan names count as std (for libstdc++: std, __gnu_cxx,
 __cxxabiv1). The classes:
 1. Product function: an entry of the inventory (SHD-2), analysed.
-2. Entry: a std function referenced directly from the code of a product
-   function F. It is covered when F's verdict is Stone or higher and
-   names it in its full assumptions (--assumptions=full): by its trust
-   name (`std::vector::push_back`), by its class with `type C`, or by an
-   input or output assumption (`output std::ofstream`). A class covers
-   its members and those of its std base classes (`std::basic_ios::good`
-   under `output std::ofstream`), and a std operator whose first
-   parameter is such a class (`std::operator<<` on a
-   `std::basic_ostream&`). The standard's aliases count as the class they
-   name (std::string is std::basic_string, std::ofstream
-   std::basic_ofstream). The trust list is not matched again: what the
-   analysis assumed for F is what F may reach, and the analysis, which
-   knows the classes, decides it. An entry F's verdict does not name
-   gives no level, with the symbol and F in the reason.
+2. Entry: a library function referenced directly from the code of a
+   product function F. It is covered when F's verdict is Stone or higher
+   and the analysis saw F call it: a named call, a constructor, a
+   destructor of a local or a temporary, new or delete, also inside the
+   body of an always-inline callee, which the always-inliner copies into
+   F. A Stone verdict accepted each call it saw, so it rests on what
+   covers the callee: its full assumptions (--assumptions=full) name it
+   by its trust name (`std::vector::push_back`), its class (`type C`, the
+   members of the class's std base classes included) or an input or
+   output assumption (`output std::ofstream`). The builder does not match
+   the trust list again. An entry the analysis did not see gives no
+   level, named with F: `calls __fixdfti, which the analysis of widen did
+   not see`.
 3. Implementation: a std function reached only from covered std code
    (an entry or another implementation function) is covered as part of
    the entry that reaches it (`std::vector::_M_realloc_append` under
    `std::vector::push_back`). It is counted per entry, not named in the
-   verdict.
+   verdict. A function is reached also through data: a virtual table or
+   the control block of a shared pointer that covered code refers to
+   reaches the functions it holds.
 4. Language support: the functions the compiler emits for the language
    itself, which no source names: operator new and delete, `__cxa_*`,
-   `_Unwind_*`, `__gxx_personality_v0`, `std::terminate` and
-   `__clang_call_terminate`. They are covered as the C++ runtime of the
-   named library, an assumption the verdict names (SHD-16).
+   `_Unwind_*`, `__gxx_personality_v0`, `std::terminate`,
+   `__clang_call_terminate`, the copies and zeroing of objects (`memcpy`,
+   `memmove`, `memset`, which pork's runtime supplies without a library,
+   SHD-7) and libgcc's 128-bit integer division (`__divti3`, `__udivti3`,
+   `__modti3`, `__umodti3`). They are covered as the runtime of the named
+   library. Another function the compiler emits is not covered (class
+   2).
 5. C library: a C library function reached only from covered std code
-   (`memcpy`, `strlen` under `std::basic_string`) is covered as part of
-   it. Called from product code it is an entry (2): the verdict names it
-   (`std::strlen`).
-6. Anything else gives no level, with its name in the reason: a function
-   outside the implementation namespaces that std code reaches and that
-   is not a product function (a lambda or comparator instance passed to
-   a std algorithm), an instance or inline function of the project (a
-   weak definition outside std), and a std function defined in an object
-   that neither a product function nor covered std code reaches.
+   (`strlen` under `std::basic_string`) is covered as part of it. Called
+   from product code it is an entry (2).
+6. Anything else gives no level, with its name in the reason: an
+   instance or inline function of the project (a weak definition outside
+   std), and a std function defined in an object that neither a product
+   function nor covered std code reaches. Std code that calls back into
+   the project, a lambda or comparator instance passed to a std
+   algorithm, reaches a function outside the implementation namespaces:
+   it is covered only as a product function with an observation of its
+   own (SHD-4), which the analysis checked where it was passed.
+7. Trusted code: the library calls of a `PORK_TRUSTED` product function
+   are not checked; whoever delivers the product vouches for them with
+   the function (SHD-6).
 Data (string literals, `__PRETTY_FUNCTION__`, the personality pointer)
 belongs to the code that refers to it and is not classified by name.
 The archive members the linker selects from the named library
 (libstdc++.a, libc.a, libgcc.a, libgcc_eh.a) and its startup objects have
 the role std (SHD-3): not analysed, not counted for the level, and listed
-in the result by archive with their number. The verdict names the
-library and its version, `assuming libstdc++ 16.2.1, glibc 2.44`, and the
-entries (2) the product depends on, or their number with the list on
-request (SHD-10).
+in the result. The verdict names the library and its version,
+`assuming libstdc++ 16.2.1, glibc 2.44`, and counts the library
+functions the product calls, with the list in the report (SHD-10).
+Every code section of the linked product comes from the product's
+objects, its archives' selected members or the library's files (from
+the link map), and every reference of the product's objects is defined
+in it; otherwise there is no build.
 
-SHD-16  Startup and exit with the standard library
-Planned. A product without a standard library keeps the fixed entry stub
-of today's profile. A product that links one starts as the C library
-starts a program: crt1.o, crti.o, crtbeginT.o, crtend.o and crtn.o, with
+SHD-16  Startup and exit with the standard library  [test: shield_std]
+Implemented. A product without a standard library keeps the fixed entry
+stub of today's profile. A product that links one (`"stdlib": "glibc"`,
+or `"libstdc++"` for C++) starts as the C library starts a program:
+crt1.o, crti.o, crtbeginT.o, crtend.o and crtn.o, with
 `__libc_start_main`, which sets up thread-local storage, runs the
 library's own static constructors (`.init_array`: the locale and stream
 objects of libstdc++), calls `main`, and runs the `atexit` handlers at
 exit. This is an explicit external assumption, named in the result.
+The library is linked statically from the files the compiler driver
+names (`clang -print-file-name`); pork's runtime (SHD-7) and a standard
+library exclude each other.
 - The product's own objects shall still have no static constructors or
-  destructors (no `.init_array`, `.ctors` or `.fini_array` section, no
-  `thread_local` with dynamic initialisation); one gives no level.
+  destructors (no `.init_array`, `.ctors`, `.fini_array` or `.dtors`
+  section); one stops the build.
 - Exceptions: the product's objects carry unwind tables, and the unwinder
   comes from the library (libgcc_eh). An exception that leaves `main`
-  ends in `std::terminate`. This is part of the C++ runtime assumption;
-  what Stone says about exceptions does not change.
+  ends in `std::terminate`. This is part of the runtime assumption; what
+  Stone says about exceptions does not change.
 - Build flags: such a product is built without `-Xclang
   -disable-llvm-passes`. libstdc++ relies on always-inline functions it
   does not define (`std::allocator<char>::allocate` in libstdc++ 16), so
@@ -289,8 +320,8 @@ exit. This is an explicit external assumption, named in the result.
   the product functions that call them, so a product function's code
   then holds std code. That code is a call the analysis saw, covered by
   the function's verdict as an entry is (SHD-15, class 2); a product
-  function of the project marked always-inline gives no level.
-- The plan names the library (for example `"stdlib": "libstdc++"`). Its
-  version and the C library's are part of the build identity, so another
-  installed version is another build.
-
+  function of the project marked always-inline is no product entry.
+- The SHA-256 of each library file and startup object is part of the
+  build identity, so another installed version is another build. The
+  versions shown come from the C library (`getconf GNU_LIBC_VERSION`) and
+  for libstdc++ from GCC (`gcc -dumpfullversion`).

@@ -3,7 +3,10 @@
 #include "Assumptions.hpp"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
+#include <llvm/Demangle/Demangle.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/JSON.h>
+#include <llvm/Support/SHA256.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
@@ -27,6 +30,7 @@ void Run::match(const ClangFactsSource& source) {
         const auto& usr = *symbol->second.begin();
         if (seen.insert(usr).second) {
           inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
+          if (!entry.calls.empty()) references[usr] = entry.calls;
           continue;
         }
       }
@@ -51,6 +55,8 @@ void Report::function(const FunctionFacts& f, const Verdict& v) {
       for (const auto& [cname, callee] : (*c)->contracts)
         if (auto it = delivery->contractFiles.find(cname); it != delivery->contractFiles.end())
           delivery->contractOf.emplace(callee, it->second);
+  if (auto it = source->calledSymbols.find(f.usr); it != source->calledSymbols.end())
+    delivery->analysedCalls.emplace(f.usr, it->second);
   delivery->results.emplace(f.usr, std::make_pair(v, std::move(pre)));
 }
 
@@ -100,12 +106,26 @@ int unavailable(bool json, bool color, const std::string& reason, int code) {
   return code;
 }
 
-int summarize(const Run& run, const Object& data, bool json, bool color, bool gold) {
+// SHD-5: a trust file the analysis read, by its SHA-256.
+std::string fileDigest(const std::string& path) {
+  auto buffer = llvm::MemoryBuffer::getFile(path);
+  if (!buffer) return "unreadable";
+  llvm::SHA256 sha;
+  sha.update((*buffer)->getBuffer());
+  return llvm::toHex(sha.final(), /*LowerCase=*/true);
+}
+
+int summarize(const Run& run, const Object& data, bool json, bool color, bool gold,
+              const std::vector<std::string>& trustFiles) {
   std::vector<Evidence> results;
   for (const auto& item : run.inventory.items) {
     auto it = run.results.find(item.function.usr);
     if (it != run.results.end() && item.role == Role::product)
-      results.push_back({item.function, it->second.first, it->second.second});
+      results.push_back({item.function, it->second.first, it->second.second,
+                         run.references.contains(item.function.usr) ? run.references.at(item.function.usr)
+                                                                    : std::vector<std::string>{},
+                         run.analysedCalls.contains(item.function.usr) ? run.analysedCalls.at(item.function.usr)
+                                                                       : std::set<std::string>{}});
   }
   const auto report = assess(run.inventory, results);
   Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
@@ -144,6 +164,28 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     contracts.push_back(Object{{"name", name}, {"file", file},
                                {"sha256", hash != run.contractHashes.end() ? Value(hash->second) : Value(nullptr)}});
   }
+  // SHD-15: the library functions the product's analysed functions call,
+  // with their callers, and the library itself with its version.
+  const auto* std = data.getObject("std");
+  std::map<std::string, std::set<std::string>> libraryCalls;
+  for (const auto& [key, ev] : report.evidence)
+    if (!report.trusted.contains(key) && !report.uncovered.contains(key))
+      for (const auto& r : ev.references)
+        if (!languageSupport(r)) libraryCalls[llvm::demangle(r)].insert(run.names.at(key.usr));
+  std::vector<std::string> versions;
+  if (std) {
+    for (const auto& v : *std->getArray("versions")) versions.push_back(v.getAsString()->str());
+    if (!libraryCalls.empty()) trust += counted(libraryCalls.size(), "library function");
+    trust += ", assuming " + llvm::join(versions, ", ");
+    Array calls;
+    for (const auto& [name, callers] : libraryCalls)
+      calls.push_back(Object{{"name", name}, {"callers", Array(std::vector<std::string>(callers.begin(), callers.end()))}});
+    out["std"] = Object{{"library", *std->get("library")}, {"versions", Array(versions)},
+                        {"members", *std->get("members")}, {"functions", std::move(calls)}};
+  }
+  Array trustOut;
+  for (const auto& file : trustFiles) trustOut.push_back(Object{{"file", file}, {"sha256", fileDigest(file)}});
+  out["trust_files"] = std::move(trustOut);
   Array effects;
   for (const auto& [name, effect] : declared) effects.push_back(Object{{"name", name}, {"effect", effect}});
   out["trusted"] = Object{{"functions", Array(std::vector<std::string>(trustedFunctions.begin(), trustedFunctions.end()))},
@@ -162,6 +204,12 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       std::cout << "  trusted contract: " << name << " (" << (file.empty() ? "unknown file" : file)
                 << (hash != run.contractHashes.end() ? " sha256 " + hash->second : "") << ")\n";
     }
+    if (std)
+      std::cout << "  standard library: " << llvm::join(versions, ", ") << " (" << std->getArray("members")->size()
+                << " archive members and startup objects)\n";
+    for (const auto& [name, callers] : libraryCalls)
+      std::cout << "  library function: " << name << " (called by " << llvm::join(callers, ", ") << ")\n";
+    for (const auto& file : trustFiles) std::cout << "  trust file: " << file << " sha256 " << fileDigest(file) << '\n';
   }
   // The summary as in an ordinary run: per level the product functions that
   // reached it or a higher one, then trusted and not-stone.
@@ -209,6 +257,12 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                                {"reason", v.reason}, {"gold_detail", v.gold.detail},
                                {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
     const bool trusted = report.trusted.contains(key);
+    const auto outside = report.uncovered.find(key);
+    if (outside != report.uncovered.end()) {
+      Array names;
+      for (const auto& s : outside->second) names.push_back(llvm::demangle(s));
+      (*functions.back().getAsObject())["uncovered"] = std::move(names);
+    }
     const auto text = run.texts.find(key.usr);
     const auto effect = run.effects.find(key.usr);
     if (trusted) {
@@ -226,6 +280,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       if (v.bronze && !v.bronze->empty()) std::cout << "    " << *v.bronze << '\n';
       if (trusted && text != run.texts.end()) std::cout << "    definition sha256 " << text->second << '\n';
       if (trusted && effect != run.effects.end()) std::cout << "    declares " << effect->second << '\n';
+      if (outside != report.uncovered.end())
+        for (const auto& s : outside->second)
+          std::cout << "    calls " << llvm::demangle(s) << ", which the analysis of " << name << " did not see (SHD-15)\n";
       for (const auto& p : ev.preconditions) std::cout << "    requires " << p << '\n';
       for (const auto& a : assumptions) std::cout << "    assumes " << a << '\n';
     }
@@ -284,12 +341,19 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   const bool color = colorOpt == "always" ||
                      (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0') && isatty(1) != 0);
   std::vector<std::string> args{argv[0], "--color=never", "--progress=no"};
+  std::vector<std::string> trustFiles;
   for (int i = 2; i < argc; ++i) {
     std::string option(argv[i]);
     if (option == "--shield-json" || option.starts_with("--color=")) continue;
     else if (option == "--silver" || option == "--gold" || option == "--no-silver-cache" ||
              option.starts_with("--jobs=") || option.starts_with("--silver-jobs=") ||
              option.starts_with("--vector-bound=") || option.starts_with("--contracts=")) args.push_back(option);
+    // SHD-5: the trust file's lines count for a product, as the built-in
+    // std trust list does; the file is named with its SHA-256 in the result.
+    else if (option.starts_with("--trust=")) {
+      args.push_back(option);
+      trustFiles.push_back(option.substr(8));
+    }
     else return unavailable(json, color, "unsupported Shield option " + option, 2);
   }
   std::string directory = std::string(argv[1]).substr(9);
@@ -350,7 +414,14 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     auto source = unit.getString("source")->str();
     sources.insert(source);
     for (const auto& symbol : *unit.getArray("symbols"))
-      run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str()});
+    {
+      std::vector<std::string> calls;
+      if (const auto* all = unit.getObject("calls"))
+        if (const auto* list = all->getArray(*symbol.getAsString()))
+          for (const auto& c : *list) calls.push_back(c.getAsString()->str());
+      run.entries.push_back(
+          {source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(), std::move(calls)});
+    }
   }
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");
@@ -361,6 +432,6 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   rc = analyze(static_cast<int>(args.size()), raw.data(), &run);
   if (rc != 0) return unavailable(json, color, "analysis failed or a required check failed", rc);
   if (!run.matched) return unavailable(json, color, "no analyzed functions", 1);
-  return summarize(run, data, json, color, gold);
+  return summarize(run, data, json, color, gold, trustFiles);
 }
 }  // namespace pork::shield

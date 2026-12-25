@@ -153,6 +153,33 @@ TEST(Shield, TrustedCodeHasNoLevelAndKeepsTheProductLevel) {
   EXPECT_EQ(rejected.unverified, std::set<Function>{mainFn});
 }
 
+// SHD-15: a library call of a product function is covered when the
+// analysis saw it (classes 2 and 5) or the compiler emits it for the
+// language (class 4); otherwise the function gives no level, named with
+// the call. A trusted function's calls are vouched for with it (SHD-6).
+TEST(Shield, LibraryCallsAreCoveredByWhatTheAnalysisSaw) {
+  Evidence seen{mainFn, Verdict::stone(), {}, {"strlen", "_Znwm", "__cxa_throw"}, {"strlen"}};
+  auto result = assess(app, {seen});
+  EXPECT_EQ(result.level, Level::stone);
+  EXPECT_TRUE(result.uncovered.empty());
+  Evidence unseen{mainFn, Verdict::stone(), {}, {"strlen", "getenv"}, {"strlen"}};
+  result = assess(app, {unseen});
+  EXPECT_FALSE(result.level);
+  EXPECT_EQ(result.uncovered.at(mainFn), std::vector<std::string>{"getenv"});
+  EXPECT_EQ(result.unverified, std::set<Function>{mainFn});
+  // Seen, but by a function that is not Stone: not covered.
+  Evidence rejected{mainFn, Verdict::notStone("loan"), {}, {"strlen"}, {"strlen"}};
+  EXPECT_EQ(assess(app, {rejected}).uncovered.at(mainFn), std::vector<std::string>{"strlen"});
+  auto inv = app;
+  inv.items.push_back({ref, Role::product});
+  Evidence trusted{ref, Verdict::trust(), {}, {"getenv"}, {}};
+  result = assess(inv, {trusted, {mainFn, Verdict::stone(), {}}});
+  EXPECT_EQ(result.level, Level::stone);
+  EXPECT_TRUE(result.uncovered.empty());
+  EXPECT_TRUE(languageSupport("_ZdlPvm") && languageSupport("__gxx_personality_v0") && languageSupport("memcpy"));
+  EXPECT_TRUE(languageSupport("__divti3") && !languageSupport("malloc") && !languageSupport("__fixdfti"));
+}
+
 TEST(Shield, RuntimeIsSilverAndNeedsNoAnalysis) {
   auto inv = app;
   const Function copy{"runtime.o", "build-r", "memcpy"};

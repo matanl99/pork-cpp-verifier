@@ -7,6 +7,7 @@ namespace pork::shield {
 struct Run {
   struct Entry {
     std::string source, object, build, symbol;
+    std::vector<std::string> calls{};  // SHD-15: what its code refers to outside the product
   };
   std::vector<Entry> entries;
   std::map<std::string, std::string> names;
@@ -18,6 +19,10 @@ struct Run {
   // file, each file's SHA-256, and per trusted function (C++ name) whose
   // contract a product function's translation calls, the file.
   std::map<std::string, std::string> contractFiles, contractHashes, contractOf;
+  // SHD-15: per function (usr) its library references and the calls the
+  // analysis saw.
+  std::map<std::string, std::vector<std::string>> references;
+  std::map<std::string, std::set<std::string>> analysedCalls;
   Inventory inventory;
   bool matched = false;
   void match(const ClangFactsSource& source);

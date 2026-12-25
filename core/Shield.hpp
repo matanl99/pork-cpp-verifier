@@ -54,11 +54,23 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
 
 enum class Level { stone, bronze, silver, gold };
 
+// SHD-15: references is what the function's code refers to outside the
+// product (its library calls, by linker name), analysedCalls what the
+// analysis saw it call. Empty references: a product without a library.
 struct Evidence {
   Function function;
   Verdict verdict;
   std::vector<std::string> preconditions;
+  std::vector<std::string> references{};
+  std::set<std::string> analysedCalls{};
 };
+
+// SHD-15, class 4: what the compiler emits for the language itself, which
+// no source names: operator new and delete, the exception runtime, the
+// copies and zeroing of objects (memcpy, memmove, memset) and libgcc's
+// 128-bit integer division. Any other call the analysis did not see is
+// not covered.
+bool languageSupport(const std::string& symbol);
 
 // SHD-6: a product function marked PORK_TRUSTED is part of the product
 // without a level: whoever delivers the product vouches for it. It neither
@@ -71,6 +83,9 @@ struct Assessment {
   std::set<Function> limiting;
   std::set<Function> unverified;
   std::set<Function> trusted;
+  // SHD-15: per function the library references that are not covered: the
+  // analysis did not see the call. Such a function gives no level.
+  std::map<Function, std::vector<std::string>> uncovered;
 };
 
 std::optional<Level> levelOf(const Verdict& verdict);

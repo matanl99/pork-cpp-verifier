@@ -30,6 +30,17 @@ Changes since 0.16.0.
   row has `body_sha256` and `declared_effect`. A product of trusted
   functions only still has no level. A script that reads the level from
   the line has to allow the counts after it.
+- **A Shield product may link the C library, and libstdc++.** A plan
+  with `"stdlib": "glibc"` or `"stdlib": "libstdc++"` links the library
+  statically with the C library's startup. A call of a product function
+  into the library counts when the analysis saw it and the function is
+  Stone or higher; another call gives no level, named in the report.
+  The line counts the library functions and names the library, as in
+  `Shield: stone, 1 library function, assuming glibc 2.44`;
+  `--shield-json` has a new `std` object, `trust_files` and, on a row
+  with a call that is not covered, `uncovered`. `--shield=DIR` now takes
+  `--trust=FILE`. Instances of std templates in the product's own
+  objects (`std::string`, `std::vector`) are not supported yet.
 
 - **A proof over the contract of a trusted function says so (SLV-21).**
   When a Silver or Gold proof calls the contract a `--contracts` file
