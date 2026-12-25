@@ -9,6 +9,14 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # ASan/UBSan för hela bygget (preset debug-asan, ./cmasan.sh).
 option(ENABLE_SANITIZERS "Enable Address/UB sanitizers" OFF)
+# The warnings of pork's own code. PORK_WERROR makes each an error: the
+# test round turns it on, so that a build with a warning fails there. It is
+# off by default, so that a newer compiler with new warnings still builds.
+option(PORK_WERROR "Treat the compiler warnings of pork's code as errors" OFF)
+set(PORK_WARNINGS -Wall -Wextra -Wpedantic)
+if(PORK_WERROR)
+  list(APPEND PORK_WARNINGS -Werror)
+endif()
 if(ENABLE_SANITIZERS)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
   add_link_options(-fsanitize=address,undefined)
@@ -37,7 +45,7 @@ add_library(pork_core STATIC
   core/Receipt.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
 target_include_directories(pork_core PUBLIC core)
-target_compile_options(pork_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_core PRIVATE ${PORK_WARNINGS})
 
 # --- Utgående adapter: textrapport ---
 # summaries/std.trust byggs in i binären (inbyggd std-trust, --no-std-trust).
@@ -60,7 +68,7 @@ add_library(pork_text STATIC adapters/text/TextReport.cpp adapters/text/TrustFil
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdTrust.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/HelpEntries.cpp)
 target_include_directories(pork_text PUBLIC adapters/text)
 target_link_libraries(pork_text PUBLIC pork_core)
-target_compile_options(pork_text PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_text PRIVATE ${PORK_WARNINGS})
 
 # --- Inkommande adapter: clang/LibTooling ---
 find_package(Clang REQUIRED CONFIG)
@@ -184,7 +192,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS include/pork/anno
 target_include_directories(pork_clang PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(pork_clang SYSTEM PUBLIC ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_clang PUBLIC pork_core clang-cpp LLVM PRIVATE pork_process)
-target_compile_options(pork_clang PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_clang PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_clang PRIVATE -fno-rtti)
 endif()
@@ -194,7 +202,7 @@ add_library(pork_process STATIC adapters/process/ProverProcess.cpp)
 target_include_directories(pork_process PUBLIC adapters/process)
 target_include_directories(pork_process SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_process PUBLIC pork_core PRIVATE LLVM)
-target_compile_options(pork_process PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_process PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_process PRIVATE -fno-rtti)
 endif()
@@ -204,7 +212,7 @@ add_library(pork_cbmc STATIC adapters/cbmc/CbmcProver.cpp adapters/cbmc/HuntFirs
 target_include_directories(pork_cbmc PUBLIC adapters/cbmc)
 target_include_directories(pork_cbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cbmc PUBLIC pork_core PRIVATE pork_process LLVM)
-target_compile_options(pork_cbmc PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_cbmc PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_cbmc PRIVATE -fno-rtti)
 endif()
@@ -216,7 +224,7 @@ add_library(pork_esbmc STATIC adapters/esbmc/EsbmcProver.cpp adapters/esbmc/CppP
 target_include_directories(pork_esbmc PUBLIC adapters/esbmc)
 target_include_directories(pork_esbmc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_esbmc PUBLIC pork_core pork_process PRIVATE LLVM)
-target_compile_options(pork_esbmc PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_esbmc PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_esbmc PRIVATE -fno-rtti)
 endif()
@@ -226,7 +234,7 @@ add_library(pork_fuzz STATIC adapters/fuzz/FuzzReachProver.cpp adapters/fuzz/Com
 target_include_directories(pork_fuzz PUBLIC adapters/fuzz)
 target_include_directories(pork_fuzz SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_fuzz PUBLIC pork_core PRIVATE pork_process LLVM)
-target_compile_options(pork_fuzz PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_fuzz PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_fuzz PRIVATE -fno-rtti)
 endif()
@@ -236,7 +244,7 @@ add_library(pork_eva STATIC adapters/eva/EvaProver.cpp adapters/eva/WithEvaProve
 target_include_directories(pork_eva PUBLIC adapters/eva)
 target_include_directories(pork_eva SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_eva PUBLIC pork_core PRIVATE pork_process LLVM)
-target_compile_options(pork_eva PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_eva PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_eva PRIVATE -fno-rtti)
 endif()
@@ -246,7 +254,7 @@ add_library(pork_cache STATIC adapters/cache/CachingProver.cpp adapters/cache/Co
 target_include_directories(pork_cache PUBLIC adapters/cache)
 target_include_directories(pork_cache SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(pork_cache PUBLIC pork_core PRIVATE LLVM)
-target_compile_options(pork_cache PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork_cache PRIVATE ${PORK_WARNINGS})
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(pork_cache PRIVATE -fno-rtti)
 endif()
@@ -263,7 +271,7 @@ if(PORK_OPENCL)
   add_executable(pork-gpu-hunt adapters/opencl/Hunt.cpp)
   target_include_directories(pork-gpu-hunt SYSTEM PRIVATE ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
   target_link_libraries(pork-gpu-hunt PRIVATE clang-cpp LLVM OpenCL::OpenCL)
-  target_compile_options(pork-gpu-hunt PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(pork-gpu-hunt PRIVATE ${PORK_WARNINGS})
   target_compile_definitions(pork PRIVATE PORK_OPENCL=1)
   add_dependencies(pork pork-gpu-hunt)
 endif()
@@ -274,7 +282,7 @@ target_compile_definitions(pork PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RE
   PORK_VERSION="${PROJECT_VERSION}"
   PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts"
   PORK_CONTRACTS_REL="${PORK_CONTRACTS_REL}")
-target_compile_options(pork PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pork PRIVATE ${PORK_WARNINGS})
 
 # --- Tester ---
 enable_testing()
@@ -324,6 +332,11 @@ target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache por
 target_compile_definitions(pork_unit_tests PRIVATE PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_include_directories(pork_unit_tests PRIVATE app)
+# The unit tests keep the compiler's default warnings, as errors with
+# PORK_WERROR.
+if(PORK_WERROR)
+  target_compile_options(pork_unit_tests PRIVATE -Werror)
+endif()
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 # Exercise the adapter without pulling Clang into the core unit tests.
