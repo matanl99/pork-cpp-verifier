@@ -53,8 +53,9 @@ std::string contractSources(const std::vector<std::string>& contracts, const std
 
 struct Limits {
   unsigned timeoutSeconds = 120;  // 0 = ingen
-  // Mjuk RLIMIT_DATA per process (LLVM:s ExecuteNoWait), 0 = ingen. Gäller var
-  // för sig: cbmc och en extern lösare kan ta var sin gräns (fynd 7).
+  // Soft RLIMIT_DATA (and RLIMIT_RSS) per process, 0 = none: set by prlimit
+  // for the program it starts, or by ExecuteNoWait when there is no prlimit.
+  // Per process: cbmc and an external solver may each take the limit.
   unsigned memoryLimitMB = 4096;
   // What the run proves, for the time log (PORK_PROOF_TIMES): the C name of
   // the function, empty when not known.

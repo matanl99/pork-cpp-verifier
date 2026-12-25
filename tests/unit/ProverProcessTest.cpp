@@ -73,6 +73,25 @@ TEST(ProverProcess, NoCoreFiles) {
   EXPECT_EQ((*buf)->getBuffer().trim(), "0");
 }
 
+// The memory limit is the started program's soft data limit. With prlimit it
+// is set there, not in the forked copy of pork before execve, where a
+// sanitizer build's next mapping would fail.
+TEST(ProverProcess, MemoryLimitIsTheProgramsDataLimit) {
+  auto sh = llvm::sys::findProgramByName("sh");
+  ASSERT_TRUE(static_cast<bool>(sh));
+  if (!llvm::sys::findProgramByName("prlimit")) GTEST_SKIP() << "no prlimit";
+  llvm::SmallString<128> out;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("pork-test", "txt", out));
+  llvm::StringRef args[] = {*sh, "-c", "ulimit -S -d"};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(out), std::nullopt};
+  auto r = pork::process::run("test-sh", *sh, args, redirects, {10, 300});
+  ASSERT_TRUE(r.has_value());
+  auto buf = llvm::MemoryBuffer::getFile(out);
+  llvm::sys::fs::remove(out);
+  ASSERT_TRUE(static_cast<bool>(buf));
+  EXPECT_EQ((*buf)->getBuffer().trim(), std::to_string(300 * 1024));  // ulimit -d counts KiB
+}
+
 // PR1 (granskning 2026-12-04): en header som kontraktet inkluderar ingår i
 // konfigurationen, så att cachen inte återanvänder ett svar efter en ändring.
 TEST(ProverProcess, ContractSourcesFollowIncludes) {

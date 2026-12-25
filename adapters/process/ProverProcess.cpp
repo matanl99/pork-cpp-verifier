@@ -442,10 +442,27 @@ Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef
   installTerminateHandler();
   std::vector<llvm::StringRef> argv;
   llvm::StringRef exe = program;
+  // The memory limit goes to prlimit when there is one, so that only the
+  // programs it starts have it. ExecuteNoWait sets it in the forked copy of
+  // pork before execve, where that copy still allocates: in a sanitizer
+  // build, whose shadow memory is far above any limit, a new mapping there
+  // fails and the child ends with the sanitizer's "out of memory" instead
+  // of starting the prover.
+  unsigned forkLimitMB = limits.memoryLimitMB;
+  std::string dataLimit, rssLimit;
   if (prlimit) {
     exe = *prlimit;
     argv.push_back(*prlimit);
     argv.push_back("--core=0");
+    if (limits.memoryLimitMB != 0) {
+      // Soft limits only, as ExecuteNoWait sets them.
+      const std::string bytes = std::to_string(static_cast<unsigned long long>(limits.memoryLimitMB) * 1048576);
+      dataLimit = "--data=" + bytes + ":";
+      rssLimit = "--rss=" + bytes + ":";
+      argv.push_back(dataLimit);
+      argv.push_back(rssLimit);
+      forkLimitMB = 0;
+    }
   }
   if (setsid) {
     if (!prlimit) exe = *setsid;
@@ -456,7 +473,7 @@ Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef
   std::string err;
   bool failed = false;
   llvm::sys::ProcessInfo pi =
-      llvm::sys::ExecuteNoWait(exe, argv, llvm::ArrayRef<llvm::StringRef>(env), redirects, limits.memoryLimitMB, &err,
+      llvm::sys::ExecuteNoWait(exe, argv, llvm::ArrayRef<llvm::StringRef>(env), redirects, forkLimitMB, &err,
                                &failed);
   if (failed || pi.Pid == llvm::sys::ProcessInfo::InvalidPid)
     return {Ending::notStarted, 0, "cannot run " + name.str() + ": " + err};

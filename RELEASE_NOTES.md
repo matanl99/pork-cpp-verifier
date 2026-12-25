@@ -307,6 +307,14 @@ to the function whose verdict covers it, or named as a gap.
 
 ### Fixes
 
+- **The prover's memory limit is set on the prover, not on a copy of
+  pork.** The limit was set in the forked copy of pork just before it
+  became the prover, and that copy still allocates. In a sanitizer build,
+  whose reserved memory is far above any limit, that allocation now and
+  then failed, and a function got "no answer" with the sanitizer's "out of
+  memory". When prlimit is installed it now sets the limit for the program
+  it starts; the limit itself is unchanged.
+
 - **The Shield builder checks that `__assert_fail` itself traps.** It
   looked for a `ud2` anywhere in the linked runtime, so one in `memset`
   would have passed an `__assert_fail` that returns. It now follows
