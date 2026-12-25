@@ -136,6 +136,31 @@ int rows_add(std::vector<int>& rows, int x) { rows.push_back(x); return static_c
     report = json.loads(command(pork, "--shield=cxx", "--shield-json"))
     assert report["level"] == "stone" and report["std"]["implementation"], report
 
+    # Data one member defines and another uses is the library's own, not a
+    # dependency outside it: a constant table, and a virtual table (in the
+    # member with the key function, used where an object is made).
+    (root / "table.c").write_text("extern const int k[2];\nconst int k[2] = {1, 2};\nint one(void) { return k[1]; }\n")
+    (root / "first.c").write_text("extern const int k[2];\nint first(void) { return k[0]; }\n")
+    for name, stdlib in (("data", None), ("data_std", "glibc")):
+        p = build(name, sources=["table.c", "first.c"], language="c11", product="library",
+                  **({"stdlib": stdlib} if stdlib else {}))
+        assert p.returncode == 0, p.stderr
+        # The build goes through; that first reads a table whose initializer
+        # it cannot see is the analysis's verdict, not the builder's stop.
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=1))
+        rows = {r["name"]: r for r in report["functions"]}
+        assert report["complete"] and set(rows) == {"one", "first"} and rows["one"]["level"] == "stone", report
+        assert "static storage" in rows["first"]["reason"], rows["first"]
+    # The constructors are written (an implicit one has no verdict yet).
+    (root / "port.hpp").write_text("struct Port { virtual int get() const = 0; protected: Port() {} ~Port() = default; };\n"
+                                   "struct Impl final : Port { Impl() {} int get() const override; };\n")
+    (root / "impl.cpp").write_text('#include "port.hpp"\nint Impl::get() const { return 1; }\n')
+    (root / "make.cpp").write_text('#include "port.hpp"\nint make() { Impl i; const Port& p = i; return p.get(); }\n')
+    p = build("vtable", sources=["impl.cpp", "make.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=vtable", "--shield-json"))
+    assert report["level"] == "stone" and {r["name"] for r in report["functions"]} >= {"Impl::get", "make"}, report
+
     # The same function in two members cannot be linked by a client.
     (root / "again.c").write_text("""#include <stdint.h>
 uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }

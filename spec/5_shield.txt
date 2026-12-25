@@ -381,7 +381,9 @@ SHA-256). There is no link, so nothing selects members:
   assumptions and size bound stay with it in the result: they are the
   client's to meet. The same function defined in two members stops the
   build, since no client could link both.
-- A reference outside the archive is a dependency. With a standard
+- A reference outside the archive is a dependency. What a member
+  defines is the archive's own, data too: a virtual table or a constant
+  table one member defines and another uses is no dependency. With a standard
   library in the plan (`"stdlib"`), it is decided as for a program
   (SHD-15), from the members' own objects; the library is not linked,
   its version is named, and the report says the client links it. Each

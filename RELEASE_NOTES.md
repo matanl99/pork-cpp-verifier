@@ -7,6 +7,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 Changes since 0.16.0.
 
+### Fixes
+
+- **A Shield library product whose members share data builds.** A
+  virtual table or a constant table defined in one member and used in
+  another stopped the build as a dependency outside the library; it is
+  the library's own.
+
 ### Changes to the output
 
 - **Inline code of the project counts in a Shield product when the

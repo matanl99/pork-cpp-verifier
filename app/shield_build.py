@@ -287,6 +287,12 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
     run(work, *command)
     record("product.a")
     own = {s for obj in objects for s in units[obj]["symbols"]}
+    # What any member defines, data too (a virtual table, a constant table),
+    # is the library's own for the dependency check below; the functions
+    # among it stay the inventory.
+    defined = {line for obj in objects
+               for line in run(work, "llvm-nm", "--defined-only", "--format=just-symbols", obj).decode().splitlines()
+               if line}
     interface = {}
     for obj in objects:
         exported = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--extern-only",
@@ -317,13 +323,14 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
                          if line and not line.endswith(":")}
         for obj in objects:
             refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
-            outside = sorted(r for r in refs if r not in own and r not in provided)
+            outside = sorted(r for r in refs if r not in own and r not in defined and r not in provided)
             require(not outside, f"{obj} depends on {', '.join(outside)}, which neither the library nor {stdlib} "
                                  "defines")
     else:
         for obj in objects:
             refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
-            outside = sorted(r for r in refs if r not in own and r not in SUPPORT and not r.startswith(SUPPORT_PREFIX))
+            outside = sorted(r for r in refs if r not in own and r not in defined and r not in SUPPORT
+                             and not r.startswith(SUPPORT_PREFIX))
             require(not outside, f"{obj} depends on {', '.join(outside)} outside the library: "
                                  "name the standard library in the plan")
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
