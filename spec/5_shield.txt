@@ -188,7 +188,13 @@ lists each library function with its callers and the number of archive
 members and startup objects; the JSON form has `std` (`library`,
 `versions`, `members`, `functions`). A product function with a call that
 is not covered shows it, `calls __fixdfti, which the analysis of widen
-did not see (SHD-15)`, and its row has `uncovered`.
+did not see (SHD-15)`, and its row has `uncovered`. Only a call the
+analysis did not see is listed: a function that is not Stone has no
+level for the reason its verdict gives, and the calls it was seen to
+make are not repeated under it. Two rows that would read the same (a
+copy constructor beside another constructor, overloads) are named with
+their parameter types, `Row::Row(int)` and `Row::Row(const Row &)`, in
+the report and the JSON form.
 
 SHD-11  What a receipt of a product says  [test: Receipt.TheShieldLineAgreesWithTheFunctions, shield_library]
 Implemented for a library product (SHD-17): `--shield=DIR

@@ -67,6 +67,15 @@ Changes since 0.16.0.
   `Derived::Base` in verdicts, callers' reasons and Shield rows, which
   reads like a member called `Base`. It is now `Derived::Derived
   (inherited from Base::Base)`.
+- **Shield rows that read the same are told apart.** Two constructors
+  of one class, or overloads, were both shown as `Row::Row`. Such rows
+  now carry their parameter types, `Row::Row(int)` and
+  `Row::Row(const Row &)`, in the report and the JSON form.
+- **A function that is not Stone no longer lists the library calls the
+  analysis saw as unseen.** Every library call of such a function was
+  shown as `calls ..., which the analysis of fill did not see`. It had
+  no level for its verdict's reason. Only a call the analysis did not
+  see is listed now.
 
 - **The special members the compiler writes for a project type count in
   a Shield product.** An implicit or defaulted copy, move, destructor or

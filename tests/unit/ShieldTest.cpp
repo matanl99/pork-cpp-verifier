@@ -167,9 +167,13 @@ TEST(Shield, LibraryCallsAreCoveredByWhatTheAnalysisSaw) {
   EXPECT_FALSE(result.level);
   EXPECT_EQ(result.uncovered.at(mainFn), std::vector<std::string>{"getenv"});
   EXPECT_EQ(result.unverified, std::set<Function>{mainFn});
-  // Seen, but by a function that is not Stone: not covered.
-  Evidence rejected{mainFn, Verdict::notStone("loan"), {}, {"strlen"}, {"strlen"}};
-  EXPECT_EQ(assess(app, {rejected}).uncovered.at(mainFn), std::vector<std::string>{"strlen"});
+  // Seen, by a function that is not Stone: no level, for the verdict's
+  // reason; only a call the analysis did not see is listed.
+  Evidence rejected{mainFn, Verdict::notStone("loan"), {}, {"strlen", "getenv"}, {"strlen"}};
+  result = assess(app, {rejected});
+  EXPECT_FALSE(result.level);
+  EXPECT_EQ(result.unverified, std::set<Function>{mainFn});
+  EXPECT_EQ(result.uncovered.at(mainFn), std::vector<std::string>{"getenv"});
   auto inv = app;
   inv.items.push_back({ref, Role::product});
   Evidence trusted{ref, Verdict::trust(), {}, {"getenv"}, {}};

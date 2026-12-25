@@ -1712,6 +1712,13 @@ class Visitor : public DynamicRecursiveASTVisitor {
       }
       if (auto effect = declaredEffect(*fd); effect && *effect) delivered.declaredEffect = effectText(**effect);
       delivered.calledSymbols = calledSymbols(ctx_, *fd);
+      {
+        llvm::raw_string_ostream os(delivered.parameters);
+        os << "(";
+        for (unsigned i = 0; i < fd->getNumParams(); ++i)
+          os << (i == 0 ? "" : ", ") << fd->getParamDecl(i)->getType().getAsString(ctx_.getPrintingPolicy());
+        os << (fd->isVariadic() ? (fd->getNumParams() == 0 ? "..." : ", ...") : "") << ")";
+      }
       if (const auto* body = dyn_cast<CompoundStmt>(fd->getBody()))
         for (const Stmt* stmt : body->body())
           if (const auto* condition = preCondition(stmt)) {

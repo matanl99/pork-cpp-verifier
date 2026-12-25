@@ -79,9 +79,11 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     }
     // SHD-15, class 2: a library call is covered when the analysis saw it,
     // since the function's verdict then rests on what covers the callee.
+    // Only a call it did not see is listed: a function that is not Stone
+    // has no level anyway, for the reason its verdict gives.
     std::vector<std::string> outside;
     for (const auto& r : result.references)
-      if (!languageSupport(r) && (!result.verdict.isStone() || !result.analysedCalls.contains(r))) outside.push_back(r);
+      if (!languageSupport(r) && !result.analysedCalls.contains(r)) outside.push_back(r);
     if (!outside.empty()) out.uncovered.emplace(key, std::move(outside));
     auto level = out.uncovered.contains(key) ? std::nullopt : levelOf(result.verdict);
     if (!level) {

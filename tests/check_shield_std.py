@@ -202,7 +202,7 @@ int main() {{ return fill() - 1; }}
         p = build(name, sources=["main.cpp"], stdlib="libstdc++")
         assert p.returncode == 0, p.stderr
         report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
-        rows = [r for r in report["functions"] if r["name"] == "Row::Row"]
+        rows = [r for r in report["functions"] if r["name"] in ("Row::Row(int)", "Row::Row(const Row &)")]
         assert report["level"] == level and len(rows) == 2, report["functions"]
         assert {r["level"] for r in rows} == ({"stone"} if level else {"stone", "not-stone"}), rows
 
@@ -479,3 +479,30 @@ int call(const S& s) { return take(s); }
     assert report["level"] == "stone" and not report["gaps"] and "std" not in report, report
     assert {r["name"] for r in report["functions"]} == {"main", "twice", "S::S", "S::get"}, report["functions"]
 
+
+    # Two constructors of one class read apart, by their parameters; a
+    # function that is not Stone does not list the library calls the
+    # analysis saw as unseen.
+    (root / "main.cpp").write_text("""#include <vector>
+int copies = 0;
+struct Row {
+  int v;
+  explicit Row(int x) : v(x) {}
+  Row(const Row& o) : v(o.v) { ++copies; }
+};
+int fill(int n) {
+  std::vector<Row> rows;
+  rows.reserve(4);
+  for (int i = 0; i < n && i < 4; ++i) rows.push_back(Row(i));
+  return static_cast<int>(rows.size());
+}
+int main() { return fill(2) - 2; }
+""")
+    p = build("overloads", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=overloads", "--shield-json", expected=1))
+    rows = {r["name"]: r for r in report["functions"]}
+    assert "Row::Row(int)" in rows and "Row::Row(const Row &)" in rows and "Row::Row" not in rows, rows.keys()
+    assert rows["fill"]["level"] == "not-stone" and "uncovered" not in rows["fill"], rows["fill"]
+    text = command(pork, "--shield=overloads", expected=1)
+    assert "did not see" not in text, text

@@ -252,6 +252,7 @@ void Report::function(const FunctionFacts& f, const Verdict& v) {
     run.text = d.definitionText;
     run.effect = d.declaredEffect;
     run.analysedCalls = d.calledSymbols;
+    run.parameters = d.parameters;
   }
   run.result = std::make_pair(v, std::move(pre));
 }
@@ -404,6 +405,12 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
     row.declaredEffect = function.effect;
     r.rows.push_back(std::move(row));
   }
+  // Rows that would read the same (overloads, a copy constructor beside
+  // another constructor) show their parameter types: Row::Row(int).
+  std::map<std::string, unsigned> named;
+  for (const auto& row : r.rows) ++named[row.name];
+  for (auto& row : r.rows)
+    if (named[row.name] > 1) row.name += run.functions.at(row.usr).parameters;
   if (const auto* runtime = data.getObject("runtime"))
     for (const auto& f : report.coverage.runtime)
       r.runtime.push_back({f.usr, f.object, f.build, runtime->getObject("functions")->getString(f.usr)->str(),

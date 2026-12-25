@@ -48,6 +48,9 @@ struct DeliveredFunction {
   // also those the bodies of always-inline callees call (the
   // always-inliner copies them into it).
   std::set<std::string> calledSymbols;
+  // Its parameter types as clang prints them, "(int, const Row &)": shown
+  // where two rows of a product would otherwise read the same (overloads).
+  std::string parameters;
 };
 
 // What the analysis records for a delivery (--shield), per unit and, merged,

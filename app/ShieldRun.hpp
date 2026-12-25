@@ -38,6 +38,8 @@ struct Run {
     // Gold) covers only the calls this function makes, so the row is
     // Stone at most.
     bool lambdaCode = false;
+    // Its parameter types, "(const Row &)", for telling overloads apart.
+    std::string parameters;
     // SHD-15: its library references, the calls the analysis saw, and the
     // project code outside the inventory it reaches (class 6).
     std::vector<std::string> references;
