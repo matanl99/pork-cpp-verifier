@@ -161,6 +161,23 @@ int rows_add(std::vector<int>& rows, int x) { rows.push_back(x); return static_c
     report = json.loads(command(pork, "--shield=vtable", "--shield-json"))
     assert report["level"] == "stone" and {r["name"] for r in report["functions"]} >= {"Impl::get", "make"}, report
 
+    # The project's virtual tables are roots: a destructor written in its
+    # class that only the table names has a row of its own; an implicit
+    # one has no verdict, a gap with its name, never silently left out.
+    for name, impl, level in (("virtual", "~Impl() override {} ", "stone"), ("virtual_implicit", "", None)):
+        (root / "port.cpp").write_text("struct Port { virtual ~Port() {} virtual int get() const = 0; };\n"
+                                       f"struct Impl : Port {{ {impl}int get() const override; }};\n"
+                                       "int Impl::get() const { return 1; }\nint use(const Port& p) { return p.get(); }\n")
+        p = build(name, sources=["port.cpp"], product="library", stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        rows = {r["name"] for r in report["functions"]}
+        assert report["level"] == level, report
+        if level:
+            assert {"Port::~Port", "Impl::~Impl", "Impl::get", "use"} <= rows, rows
+        else:
+            assert any("Impl::~Impl(): no verdict of its own" in g for g in report["gaps"]), report["gaps"]
+
     # The same function in two members cannot be linked by a client.
     (root / "again.c").write_text("""#include <stdint.h>
 uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }

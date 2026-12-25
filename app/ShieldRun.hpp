@@ -11,6 +11,7 @@ struct Run {
     std::vector<std::string> unlisted{};  // SHD-15, class 6: project code it reaches outside the inventory
     std::vector<std::string> stdCode{};   // the code with a name in std's namespaces it reaches
     bool exported = false;                // SHD-17: part of a library's interface
+    bool stdName = false;                 // reached code with a name in std's namespaces
   };
   std::vector<Entry> entries;
   // SHD-15: the other functions of the product's objects that its code

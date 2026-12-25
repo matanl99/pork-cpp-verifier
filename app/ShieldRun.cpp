@@ -31,9 +31,11 @@ bool structorPair(const std::string& a, const std::string& b) {
   return (kind == 'C' || kind == 'D') && ((a[i] == '1' && b[i] == '2') || (a[i] == '2' && b[i] == '1'));
 }
 
-// The deleting destructor (D0) runs the destructor and frees the object:
-// code the destructor's verdict does not cover. A name that merely contains
-// the letters loses its row too, which costs a level and nothing else.
+// The deleting destructor (D0) runs the destructor and frees the object
+// with operator delete, which is language support. It joins the
+// destructor's row when its own code reaches nothing else (below); then
+// the destructor's verdict covers it. A name that merely contains the
+// letters is held to the same test, which costs a level and nothing else.
 bool deletingDestructor(const std::string& name) { return name.find("D0E") != std::string::npos; }
 }  // namespace
 
@@ -69,8 +71,11 @@ void Run::match(const ClangFactsSource& source) {
   std::vector<const Entry*> reached;
   for (const auto& entry : reachedCode) reached.push_back(&entry);
   std::ranges::sort(reached, {}, [](const Entry* e) { return std::tie(e->object, e->symbol); });
+  std::vector<const Entry*> deleting;
   for (const auto* e : reached)
-    if (const auto* usr = member(e->symbol); usr != nullptr && !listed.contains(*usr)) {
+    if (const auto* usr = member(e->symbol); usr != nullptr && deletingDestructor(e->symbol))
+      deleting.push_back(e);  // its row is the destructor's, below
+    else if (usr != nullptr && !listed.contains(*usr)) {
       listed.insert(*usr);
       all.push_back(e);
     }
@@ -86,7 +91,7 @@ void Run::match(const ClangFactsSource& source) {
     if (const auto* found = usrOf(entry)) {
       const auto& usr = *found;
       if (deletingDestructor(entry.symbol)) {
-        inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
+        deleting.push_back(&entry);
         continue;
       }
       if (seen.insert(usr).second) {
@@ -129,6 +134,41 @@ void Run::match(const ClangFactsSource& source) {
     }
     inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
   }
+  // A deleting destructor joins its destructor's row in the same object
+  // when what its code reaches is that destructor's linker names alone
+  // (operator delete is language support, not listed); else it is a gap.
+  for (const auto* e : deleting) {
+    const auto* usr = usrOf(*e);
+    auto own = [&](const std::string& n) {
+      const auto* other = member(n);
+      return other != nullptr && *other == *usr && !deletingDestructor(n);
+    };
+    const bool joins = rowObject.contains(*usr) && rowObject.at(*usr)->object == e->object &&
+                       std::ranges::all_of(e->calls, own) && std::ranges::all_of(e->unlisted, own) &&
+                       e->stdCode.empty();
+    if (!joins) inventory.items.push_back({{e->object, e->build, e->symbol}, Role::unknown});
+  }
+  // SHD-15: reached code of the project that no product function names as
+  // outside the inventory (a virtual table's entry, an implicit virtual
+  // destructor) and that has no row of its own is a gap too.
+  std::set<std::string> named;
+  for (const auto& [usr, f] : functions) named.insert(f.unlisted.begin(), f.unlisted.end());
+  // What named code reaches in turn is named with it (the base-object
+  // variant an implicit complete-object constructor calls).
+  std::map<std::string, const Entry*> bySymbol;
+  for (const auto* e : reached) bySymbol.emplace(e->symbol, e);
+  for (std::vector<std::string> todo(named.begin(), named.end()); !todo.empty();) {
+    auto it = bySymbol.find(todo.back());
+    todo.pop_back();
+    if (it != bySymbol.end())
+      for (const auto& n : it->second->unlisted)
+        if (named.insert(n).second) todo.push_back(n);
+  }
+  std::set<std::string> gapped;
+  for (const auto* e : reached)
+    if (!inventoried.contains(e->symbol) && !named.contains(e->symbol) && !deletingDestructor(e->symbol) &&
+        (!e->stdName || source.delivery.projectCode.contains(e->symbol)) && gapped.insert(e->symbol).second)
+      inventory.items.push_back({{e->object, e->build, e->symbol}, Role::unknown});
 }
 
 void Report::function(const FunctionFacts& f, const Verdict& v) {
@@ -252,6 +292,8 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
       reason = gap.function.object + " " + name + ": no verdict of its own" +
                (name.find("$_") != std::string::npos || name.find("{lambda") != std::string::npos
                     ? " (a lambda is analysed as part of the function that writes it)"
+                : deletingDestructor(gap.function.usr)
+                    ? " (the deleting destructor reaches more than the destructor and operator delete)"
                     : "") +
                " (SHD-15)";
     }
@@ -436,7 +478,8 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
           return names;
         };
         run.reachedCode.push_back({source, obj.str(), unit.getString("build")->str(), name.str(), field("calls"),
-                                   field("outside"), field("std_code"), false});
+                                   field("outside"), field("std_code"), false,
+                                   walk.getAsObject()->getBoolean("std").value_or(false)});
       }
   }
   args.insert(args.end(), sources.begin(), sources.end());

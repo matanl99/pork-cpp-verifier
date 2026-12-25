@@ -328,8 +328,10 @@ int make(int x) { return Box(x).v; }
         names = sorted(r["name"] for r in report["functions"])
         assert report["level"] == "stone", (name, report)
         assert names.count("Box::Box") == 1 and names.count("Box::~Box") == 1, (name, names)
-    # The deleting destructor (D0) of a virtual one frees the object too:
-    # code the destructor's verdict does not cover, so no level.
+    # The deleting destructor (D0) of a virtual one frees the object with
+    # operator delete (language support) and otherwise only runs the
+    # destructor: it joins the destructor's row. The implicit constructor
+    # has no verdict yet, so no level, named on the row of count.
     (root / "main.cpp").write_text("""struct Shape { virtual ~Shape(); int n = 0; };
 Shape::~Shape() {}
 int count() { Shape s; return s.n; }
@@ -339,7 +341,30 @@ int main() { return count(); }
     assert p.returncode == 0, p.stderr
     report = json.loads(command(pork, "--shield=box_virtual", "--shield-json", expected=1))
     assert report["level"] is None, report
-    assert report["gaps"] == ["unit1.o Shape::~Shape(): no verdict of its own (SHD-15)"], report["gaps"]
+    assert not report["gaps"], report["gaps"]
+    rows = {r["name"]: r for r in report["functions"]}
+    assert rows["Shape::~Shape"]["level"] == "stone" and rows["count"].get("unlisted"), rows
+    (root / "main.cpp").write_text("""struct Shape { Shape() {} virtual ~Shape(); int n = 0; };
+Shape::~Shape() {}
+int count() { Shape s; return s.n; }
+int main() { return count(); }
+""")
+    p = build("box_virtual_ctor", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=box_virtual_ctor", "--shield-json"))
+    assert report["level"] == "stone" and "Shape::~Shape" in {r["name"] for r in report["functions"]}, report
+    # A class's own operator delete is more than language support: the
+    # deleting destructor stays a gap.
+    (root / "main.cpp").write_text("""#include <cstddef>
+#include <new>
+struct Shape { virtual ~Shape(); static void operator delete(void* p, std::size_t n) { ::operator delete(p, n); } };
+Shape::~Shape() {}
+int main() { return 0; }
+""")
+    p = build("box_virtual_delete", sources=["main.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=box_virtual_delete", "--shield-json", expected=1))
+    assert any("deleting destructor reaches more" in g for g in report["gaps"]), report["gaps"]
     (root / "main.cpp").write_text(box.replace("v(x) {}", "v(x) { ++made; }").replace("struct Box", "int made = 0;\nstruct Box", 1)
                                    + "int main() { return make(0); }\n")
     p = build("box_side", sources=["main.cpp"])

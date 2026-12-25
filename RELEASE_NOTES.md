@@ -9,6 +9,12 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **Code a virtual table alone refers to no longer stops a Shield
+  build.** The project's virtual tables are roots of the builder's walk:
+  a virtual destructor only its table names has a row of its own when the
+  analysis has a verdict for it, and is a gap with its name when it has
+  none (an implicit one).
+
 - **A Shield library product whose members share data builds.** A
   virtual table or a constant table defined in one member and used in
   another stopped the build as a dependency outside the library; it is
@@ -40,8 +46,9 @@ Changes since 0.16.0.
   "unaccounted code or unsupported inline definitions". It now compiles
   them as two functions, which are one row (SHD-2). A library function
   called in a constructor's member initializers counts as a call the
-  analysis saw, as one in its body does. A virtual destructor still gives
-  no level: its deleting form also frees the object.
+  analysis saw, as one in its body does. A virtual destructor's deleting
+  form joins its row when it only runs the destructor and operator
+  delete.
 
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:

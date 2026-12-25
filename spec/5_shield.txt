@@ -51,7 +51,10 @@ same file name are different objects. The complete-object and the
 base-object constructor or destructor of one definition (C1 and C2, D1
 and D2) are one entry with the references of both; the producer compiles
 them as two functions rather than one an alias of the other. The deleting
-destructor (D0) also frees the object and is no such entry. The producer shall mark the
+destructor (D0) runs the destructor and frees the object with operator
+delete, which is language support: it joins the destructor's entry when
+its code reaches nothing else (a class's own operator delete is more, and
+leaves it a gap, named). The producer shall mark the
 inventory incomplete when it cannot account for every function the
 artifact contains, including inline and link-time contributions. An
 incomplete inventory, a missing artifact identity, an entry without a
@@ -301,7 +304,11 @@ __cxxabiv1). The classes:
    `std::hash<Mine>`) and that a product function's code reaches,
    directly, through std code or through other such code (a constructor
    that calls an inline helper): the builder walks each reached function
-   in turn, to a fixpoint. What decides is whether the analysis
+   in turn, to a fixpoint. The project's virtual tables in an object are
+   roots of the walk as well, since a client or a dispatch may call any
+   entry: a virtual destructor its table alone names is reached code, and
+   one without a verdict of its own is a gap with its name. A project
+   table that names library code stops the build. What decides is whether the analysis
    has a verdict for it, not how the linker laid it out: the analysis
    records the linker names of each such definition it gives a verdict,
    in the project's sources (not a system header), and a reached function

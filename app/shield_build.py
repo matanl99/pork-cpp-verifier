@@ -226,6 +226,15 @@ def classify(work, obj, product, own):
             outside[f] = sorted(beyond)
         if in_std_names:
             named_std[f] = sorted(in_std_names)
+    # The project's virtual tables in the object are roots too: a client of
+    # a library, or a dispatch elsewhere in a program, may call any entry
+    # (an implicit virtual destructor is referred to by its table alone).
+    # An entry the library defines would run library code no analysed
+    # call names; it stops the build.
+    for table in sorted(t for t, (_, c) in kind.items() if c == "data" and t.startswith("_ZTV")
+                        and not STD.match("_Z" + t[4:])):
+        entries, _, _ = walk(table, True)
+        require(not entries, f"the virtual table {table} in {obj} names library code: {', '.join(sorted(entries))}")
     # Each reached function is walked too, to a fixpoint: a function the
     # project's inline code reaches (a constructor calling an inline
     # helper) is reached as well.
@@ -237,6 +246,8 @@ def classify(work, obj, product, own):
         entries, beyond, in_std_names = walk(f, True)
         inline[f] = {k: sorted(v) for k, v in (("calls", entries), ("outside", beyond), ("std_code", in_std_names))
                      if v}
+        if STD.match(f):
+            inline[f]["std"] = True
         todo.extend(sorted(t for t in beyond | in_std_names if t not in inline))
     other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
     unreached = sorted(other - reached - SUPPORT)
