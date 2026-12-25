@@ -130,6 +130,12 @@ Changes since 0.16.0.
   no level with the same reason. The inventory
   holds each object's symbols and relocations (format 2), and Pork draws
   the classes of SHD-15 from them; the results are otherwise unchanged.
+- **A Shield delivery has its symbol table.** `symbols.json` lists each
+  global name the product's objects define or refer to, with the objects
+  that define it and refer to it, whether it is exported, and the named
+  library file (or `start.o`, `runtime.o`) that provides it, so a reader
+  can see why `strlen` counted as glibc's. The inventory format is 3:
+  rebuild a delivery of format 2.
 
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:

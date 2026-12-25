@@ -11,7 +11,7 @@ namespace {
 
 // A small program inventory as app/shield_build.py writes it, with the
 // given text in place of the marker.
-std::string program(const std::string& format = "2", const std::string& extra = "",
+std::string program(const std::string& format = "3", const std::string& extra = "",
                     const std::string& unitExtra = "") {
   return R"({"format": )" + format + R"(, "plan": "/p/plan.json", "compiler": "clang version 23",
   "product": "program", "flags": ["-O0"], "link": ["ld.lld"], "trace": ["unit1.o"],
@@ -61,17 +61,17 @@ TEST(ShieldInventory, AnotherFormatSaysSoBeforeAnythingElse) {
   // format is the reason given, not the first key that differs.
   auto old = read(R"({"plan": "/p/plan.json", "units": {}})");
   EXPECT_FALSE(old.inventory);
-  EXPECT_EQ(old.error, "built by another inventory format (none, this pork reads 2): rebuild the directory");
-  auto earlier = read(program("1"));
+  EXPECT_EQ(old.error, "built by another inventory format (none, this pork reads 3): rebuild the directory");
+  auto earlier = read(program("2"));
   EXPECT_FALSE(earlier.inventory);
-  EXPECT_EQ(earlier.error, "built by another inventory format (1, this pork reads 2): rebuild the directory");
+  EXPECT_EQ(earlier.error, "built by another inventory format (2, this pork reads 3): rebuild the directory");
 }
 
 TEST(ShieldInventory, UnknownMissingOrMistypedKeysAreNamed) {
-  auto unknown = read(program("2", R"( "extra": [],)"));
+  auto unknown = read(program("3", R"( "extra": [],)"));
   EXPECT_FALSE(unknown.inventory);
   EXPECT_EQ(unknown.error, "inventory: unknown key 'extra'");
-  auto inUnit = read(program("2", "", R"(, "new_fact": {})"));
+  auto inUnit = read(program("3", "", R"(, "new_fact": {})"));
   EXPECT_FALSE(inUnit.inventory);
   EXPECT_EQ(inUnit.error, "inventory units.unit1.o: unknown key 'new_fact'");
   std::string text = program();

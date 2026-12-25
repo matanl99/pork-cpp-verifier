@@ -17,7 +17,7 @@ namespace pork::shield {
 // app/shield_build.py writes it and docs/shield.md "The inventory"
 // describes it. Read in one place: a key that is missing, unknown or of
 // another type makes the inventory unreadable.
-inline constexpr int kInventoryFormat = 2;
+inline constexpr int kInventoryFormat = 3;
 
 struct InventoryFile {
   // One compiled source of the product.

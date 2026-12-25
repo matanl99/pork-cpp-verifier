@@ -337,7 +337,7 @@ build with other settings requires its own inventory and verification.
 
 The builder writes `inventory.json` into the delivery directory, and
 `--shield` reads the copy verification reproduces, never the file
-itself. Its `format` is a number, 2 today. A key added, removed or given
+itself. Its `format` is a number, 3 today. A key added, removed or given
 another meaning is a new number. An inventory of another format, or of
 none (one an older Pork built), gives `Shield: unavailable` with "built
 by another inventory format (N, this pork reads M): rebuild the
@@ -345,7 +345,7 @@ directory". Pork reads the inventory in one place,
 `app/ShieldInventory.cpp`: a key that is missing, unknown or of another
 type gives no level, with the key named.
 
-Format 2 has these keys. Names of functions are linker names.
+Format 3 has these keys. Names of functions are linker names.
 
 - `format`, `plan` (the plan's path), `compiler` (its version line),
   `product` (`program` or `library`); a library also has `archive`, its
@@ -357,7 +357,8 @@ Format 2 has these keys. Names of functions are linker names.
   definitions its link took, inline code a walk of one of its objects
   must have reached.
 - `files`: each delivery file with its SHA-256; `product`, or the
-  library's `archive`, is the artifact.
+  library's `archive`, is the artifact, and `symbols.json` the product's
+  symbol table (below).
 - `archives`: each archive of the plan with the members it gives;
   `unused`: the objects the link left out; `specification`: the
   specification-only sources; `external`: the startup code outside the
@@ -375,6 +376,16 @@ Format 2 has these keys. Names of functions are linker names.
   `prover`, `functions` (each with what it does) and `not_stone`.
 
 Every key is written, empty or not, except `std` and `runtime`.
+
+`symbols.json` is the product's symbol table, for a reader who wants to
+see why a name counted as the library's: each global name a product
+object defines or refers to (without defining it), with the objects
+that define it (`defined_in`), those that refer to it (`referenced_by`),
+whether a library product exports it (`exported`), and what outside the
+product's objects provides it (`provided_by`: a named library's file
+such as `libc.a`, or `start.o` and `runtime.o`). A call inside one
+object is resolved there and is no reference. The builder reads each
+object's and the product's symbols once.
 
 The inventory holds facts, not classes. With a standard library, Pork
 draws the classes of SHD-15 from each object's graph

@@ -71,6 +71,9 @@ artifact contains, including inline and link-time contributions. An
 incomplete inventory, a missing artifact identity, an entry without a
 full identity, a duplicate entry, conflicting build identities of one
 object or an empty product give no level, each with its own reason. The
+delivery has the product's symbol table, symbols.json: per global name,
+the objects that define it and that refer to it, whether it is exported,
+and what outside the objects provides it. The
 inventory file has a format number (docs/shield.md, "The inventory"): one
 of another format, or of none, gives no level and says to rebuild the
 directory, and a key that is missing, unknown or of another type gives

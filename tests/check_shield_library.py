@@ -111,6 +111,12 @@ int name_length(const char* s) { return (int)strlen(s); }
     assert p.returncode != 0 and "depends on strlen outside the library" in p.stderr, p.stderr
     p = build("withlib", sources=["len.c"], language="c11", product="library", stdlib="glibc")
     assert p.returncode == 0, p.stderr
+    # The symbol table says why strlen is the library's (SHD-2).
+    table = json.loads((root / "withlib/symbols.json").read_text())["symbols"]
+    assert table["strlen"] == dict(defined_in=[], referenced_by=["unit1.o"], exported=False,
+                                   provided_by=["libc.a"]), table
+    assert table["name_length"] == dict(defined_in=["unit1.o"], referenced_by=[], exported=True,
+                                        provided_by=[]), table
     (root / "trust.txt").write_text("strlen\n")
     text = command(pork, "--shield=withlib", "--trust=trust.txt").splitlines()
     assert text[0].startswith("Shield: stone, 1 library function, assuming glibc "), text

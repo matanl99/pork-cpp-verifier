@@ -1,5 +1,6 @@
 """Build or reproduce a small, closed x86-64 Linux delivery for Shield."""
 import argparse
+import collections
 import hashlib
 import json
 from pathlib import Path
@@ -34,13 +35,96 @@ def encode(value):
 # The format of inventory.json, as docs/shield.md "The inventory" describes
 # it and app/ShieldInventory.cpp reads it. A key added, removed or given
 # another meaning is a new number.
-FORMAT = 2
+FORMAT = 3
 
 
 # SHD-15: the implementation namespaces of the standard library (std,
 # __gnu_cxx, __cxxabiv1), by the Itanium name, also for local entities of
 # their functions (_ZZ).
 STD = re.compile(r"_ZZ?(St|N[rVKRO]*St|N[rVKRO]*9__gnu_cxx|N[rVKRO]*10__cxxabiv1|9__gnu_cxx)")
+
+
+Symbol = collections.namedtuple("Symbol", "name letter extern defined value size")
+_TABLES = {}
+
+
+def symbol_table(work, path):
+    """SHD-2: the symbols of an object, an archive or the linked product,
+    from one llvm-readobj pass, per archive member (a plain file under
+    None). Each symbol has its llvm-nm letter where the builder reads one
+    (T, t, W, V, i, u, U, w, v; another defined symbol has ? or ?l),
+    whether it is global, whether it is defined, its value and its size.
+    Read once per file: the files do not change after they are made."""
+    key = str((Path(work) / path).resolve())
+    if key in _TABLES:
+        return _TABLES[key]
+    tables = {}
+    for f in json.loads(run(work, "llvm-readobj", "--elf-output-style=JSON", "--sections", "--symbols", path)):
+        file = f["FileSummary"]["File"]
+        member = file[file.index("(") + 1:-1] if file.endswith(")") and "(" in file else None
+        executable = {s["Section"]["Name"]["Name"] for s in f.get("Sections", [])
+                      if any(flag["Name"] == "SHF_EXECINSTR" for flag in s["Section"]["Flags"]["Flags"])}
+        table = tables.setdefault(member, [])
+        for entry in f.get("Symbols", []):
+            sym = entry["Symbol"]
+            name, kind, binding = sym["Name"]["Name"], sym["Type"]["Name"], sym["Binding"]["Name"]
+            section = sym["Section"]["Name"]
+            if not name or kind in ("Section", "File"):
+                continue
+            defined = section != "Undefined"
+            if not defined:
+                letter = ("v" if kind == "Object" else "w") if binding == "Weak" else "U"
+            elif kind == "GNU_IFunc":
+                letter = "i"
+            elif binding == "Weak":
+                letter = "V" if kind == "Object" else "W"
+            elif binding == "Unique":
+                letter = "u"
+            elif section in executable:
+                letter = "T" if binding == "Global" else "t"
+            else:
+                letter = "?" if binding == "Global" else "?l"
+            table.append(Symbol(name, letter, binding != "Local", defined, sym["Value"], sym["Size"]))
+    _TABLES[key] = tables
+    return tables
+
+
+def write_symbols(work, objects, units, providers, record):
+    """SHD-2: the product's symbol table, symbols.json in the delivery, for
+    a reader to see why a name counted as the library's: each global name
+    a product object defines or refers to, with the objects that define
+    it, those that refer to it, whether a library exports it, and what
+    outside the product's objects provides it (providers: each a label,
+    such as a named library's file, with the names it defines)."""
+    table = {}
+    for obj in objects:
+        for s in symbol_table(work, obj).get(None, []):
+            if s.defined and not s.extern:
+                continue
+            entry = table.setdefault(s.name, dict(defined_in=[], referenced_by=[], exported=False, provided_by=[]))
+            (entry["defined_in"] if s.defined else entry["referenced_by"]).append(obj)
+            entry["exported"] = entry["exported"] or s.name in units[obj].get("interface", [])
+    for label, names in providers:
+        for name in names & table.keys():
+            table[name]["provided_by"].append(label)
+    (Path(work) / "symbols.json").write_bytes(encode(dict(symbols=table)))
+    record("symbols.json")
+
+
+def library_defines(work, path):
+    """The global symbols a named library's archive defines, from one
+    llvm-nm pass (its binding, not the case of its letter: an ifunc such
+    as strlen prints as i). Read once per archive."""
+    key = ("library", path)
+    if key not in _TABLES:
+        _TABLES[key] = {line for line in run(work, "llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols",
+                                             path).decode().splitlines() if line and not line.endswith(":")}
+    return _TABLES[key]
+
+
+def undefined_refs(work, path):
+    """The names a file refers to and does not define."""
+    return {s.name for s in symbol_table(work, path).get(None, []) if not s.defined}
 
 
 def symbols(work, obj, stdlib=False, weak=False):
@@ -50,11 +134,10 @@ def symbols(work, obj, stdlib=False, weak=False):
     functions without one (weak): the walk in core (core/ShieldClasses.cpp)
     accounts for them."""
     code, product = {}, []
-    for line in run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines():
-        name, kind, offset, size = line.split()
-        if kind in "Tt" or ((stdlib or weak) and kind == "W"):
-            require(name not in code and int(offset, 16) == 0, f"ambiguous symbol {name}")
-            code[name] = int(size, 16)
+    for name, kind, _, defined, offset, size in symbol_table(work, obj).get(None, []):
+        if defined and (kind in ("T", "t") or ((stdlib or weak) and kind == "W")):
+            require(name not in code and offset == 0, f"ambiguous symbol {name}")
+            code[name] = size
             if kind in "Tt" and not (stdlib and STD.match(name)):
                 product.append(name)
     sections = {}
@@ -153,12 +236,9 @@ def freestanding(work, objects):
     """SHD-16: C++ without a standard library refers to no C++ support
     name the product's objects do not define (a pure virtual function's
     entry, operator delete of a deleting destructor)."""
-    defined = {line for obj in objects
-               for line in run(work, "llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols",
-                               obj).decode().splitlines()}
+    defined = {s.name for obj in objects for s in symbol_table(work, obj).get(None, []) if s.defined and s.extern}
     for obj in objects:
-        refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
-        support = sorted(r for r in refs if r.startswith(CXX_SUPPORT) and r not in defined)
+        support = sorted(r for r in undefined_refs(work, obj) if r.startswith(CXX_SUPPORT) and r not in defined)
         require(not support, f"{obj} refers to the C++ support library ({', '.join(support)}), which a product "
                              "without a standard library does not have: define them in the product's sources, "
                              "or name the standard library in the plan")
@@ -290,14 +370,11 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
     # What any member defines, data too (a virtual table, a constant table),
     # is the library's own for the dependency check below; the functions
     # among it stay the inventory.
-    defined = {line for obj in objects
-               for line in run(work, "llvm-nm", "--defined-only", "--format=just-symbols", obj).decode().splitlines()
-               if line}
+    defined = {s.name for obj in objects for s in symbol_table(work, obj).get(None, []) if s.defined}
     interface = {}
     for obj in objects:
-        exported = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--extern-only",
-                                                     "--format=posix", obj).decode().splitlines()
-                    if line.split()[1] == "T" and line.split()[0] in units[obj]["symbols"]]
+        exported = sorted(s.name for s in symbol_table(work, obj).get(None, [])
+                          if s.defined and s.extern and s.letter == "T" and s.name in units[obj]["symbols"])
         for name in exported:
             require(name not in interface, f"{name} is defined in more than one member")
             interface[name] = obj
@@ -310,13 +387,9 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
         # Nothing is linked, so the named library's files themselves must
         # define every reference outside the archive: one they do not is a
         # dependency on something else, which the plan does not name.
-        provided = set()
-        for path in libraries:
-            provided |= {line for line in run(work, "llvm-nm", "--defined-only", "--extern-only",
-                                              "--format=just-symbols", path).decode().splitlines()
-                         if line and not line.endswith(":")}
+        provided = {name for path in libraries for name in library_defines(work, path)}
         for obj in objects:
-            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+            refs = undefined_refs(work, obj)
             outside = sorted(r for r in refs if r not in own and r not in defined and r not in provided)
             require(not outside, f"{obj} depends on {', '.join(outside)}, which neither the library nor {stdlib} "
                                  "defines")
@@ -325,7 +398,7 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
         # SHD-15: a C++ product's inline code is walked in core as with a
         # standard library; nothing outside the archive is named for it.
         for obj in objects:
-            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+            refs = undefined_refs(work, obj)
             outside = sorted(r for r in refs if r not in own and r not in defined and r not in SUPPORT
                              and not r.startswith(SUPPORT_PREFIX))
             require(not outside, f"{obj} depends on {', '.join(outside)} outside the library: "
@@ -336,6 +409,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
             support |= {r for r in refs if r not in own and r not in defined}
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    write_symbols(work, objects, units, [(Path(p).name, library_defines(work, p)) for p in libraries] if stdlib else [],
+                  record)
     result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[],
                   units=units, files=files, archives={}, unused=[], specification=specs,
                   external=[f"{', '.join(sorted(support))} (code the compiler emits for the language, "
@@ -347,6 +422,7 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
 
 
 def produce(plan_path, work, pork):
+    _TABLES.clear()
     plan = json.loads(plan_path.read_text())
     require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib",
                           "product", "includes", "archive"}, "unsupported build option")
@@ -499,8 +575,7 @@ def produce(plan_path, work, pork):
     unused = sorted(set(units) - set(objects))
     units = {obj: units[obj] for obj in objects}
     record("product")
-    defined = {line.split()[0]: line.split()[1] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
-                                                                "product").decode().splitlines()}
+    defined = {s.name: s.letter for s in symbol_table(work, "product").get(None, []) if s.defined}
     if stdlib:
         # Every code section comes from the product's objects or the library;
         # every reference of the product's objects is defined in the result.
@@ -513,13 +588,12 @@ def produce(plan_path, work, pork):
         for obj in objects:
             require(all(defined.get(s) in ("T", "t") for s in units[obj]["symbols"]),
                     f"linked function inventory differs from {obj}")
-            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
-            missing = sorted(r for r in refs if r not in defined)
+            missing = sorted(r for r in undefined_refs(work, obj) if r not in defined)
             require(not missing, f"unresolved product symbols: {', '.join(missing)}")
     else:
         # Weak unresolved references can survive a successful static link.
-        unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
-        require(not unresolved, f"unresolved product symbols: {unresolved}")
+        unresolved = sorted(undefined_refs(work, "product"))
+        require(not unresolved, f"unresolved product symbols: {', '.join(unresolved)}")
         expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
         actual = [name for name, kind in defined.items() if kind in ("T", "t")]
         require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
@@ -530,6 +604,12 @@ def produce(plan_path, work, pork):
         check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    # What provides the names the product's objects do not define: the
+    # named library, or the minimal startup, and pork's runtime.
+    providers = [(Path(p).name, library_defines(work, p)) for p in libraries] if stdlib else []
+    for obj in ([] if stdlib else ["start.o"]) + (["runtime.o"] if runtime else []):
+        providers.append((obj, {s.name for s in symbol_table(work, obj).get(None, []) if s.defined and s.extern}))
+    write_symbols(work, objects, units, providers, record)
     result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace,
                   units=units, files=files, archives=archives, unused=unused, specification=specs,
                   external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"], product="program",

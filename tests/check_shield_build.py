@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
         plan.write_text(json.dumps(initial | change))
         call("out", ok=False)
     plan.write_text(json.dumps(initial))
-    for name in ("unit2.o", "product", "inventory.json"):
+    for name in ("unit2.o", "product", "symbols.json", "inventory.json"):
         path = root / "out" / name
         original = path.read_bytes()
         if name == "inventory.json":
@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(json.dumps(old))
         error = call("out", ok=False)
         named = "none" if format is None else format
-        assert f"built by another inventory format ({named}, this pork reads 2): rebuild the directory" in error, error
+        assert f"built by another inventory format ({named}, this pork reads 3): rebuild the directory" in error, error
     path.write_bytes(original)
     call("out")
     plan.write_text(json.dumps(dict(sources=[*initial["sources"], "ref.cpp"], defines=["VALUE=0"])))
