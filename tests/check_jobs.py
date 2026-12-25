@@ -24,8 +24,16 @@ def has_error_case(p):
     """A file with an `// expect-error:` line may hold an error that stops the
     compilation of the whole run, which then has no verdicts for any file."""
     return "// expect-error:" in pathlib.Path(p).read_text(encoding="utf-8", errors="replace")
+def classified_alone(p):
+    """pork on the file alone produces a classification: its errors do not
+    stop the compilation (`396_user_view_errors.cpp`), so it may join the
+    shared run. Without one (exit 2, `1040_declared_effect_errors.cpp`) it
+    would leave the whole run without verdicts."""
+    r = subprocess.run([pork, "--jobs=1", "--no-std-trust", str(p), "--", "-std=c++23",
+                        f"-I{corpus.parent / 'include'}"], capture_output=True, text=True)
+    return r.returncode != 2 and r.stdout.strip() != ""
 def usable(p):
-    return compiles_as_cxx23(p) and not has_error_case(p)
+    return compiles_as_cxx23(p) and (not has_error_case(p) or classified_alone(p))
 
 if "--all" in sys.argv:
     files = sorted(str(p) for p in corpus.rglob("*.cpp") if usable(p))
