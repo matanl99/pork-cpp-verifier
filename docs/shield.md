@@ -1,5 +1,8 @@
 # Delivery coverage
 
+The rules of Shield, what holds today and what is decided but not built,
+are in the [specification](../spec/5_shield.txt) (SHD-n).
+
 Shield starts with an independent inventory of one identified artifact.
 The producer must account for all included code, including inline and
 link-time contributions. It must leave the inventory incomplete whenever

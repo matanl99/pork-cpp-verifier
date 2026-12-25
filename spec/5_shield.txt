@@ -1,0 +1,180 @@
+Shield – the level of a delivered product
+
+Stone, Bronze, Silver, Gold and Diamond are properties of a function.
+Shield is a property of a collection of functions: one delivered product.
+It says that every function of the product was observed, and gives the
+product the lowest level among them. Shield has its own definition of
+what may be part of a product (SHD-4, SHD-5); it does not change the
+definition of any function level. A trusted function is not Stone, and
+a Stone function that calls it still says `assuming trusted f`.
+
+IDs (SHD-n) are stable: never renumbered or reused. A removed rule stays
+as "(removed)". Each rule says whether it holds today (Implemented) or is
+decided and not built yet (Planned). A planned rule says what a future
+version shall do; until then the implemented rules decide, and where
+they differ the planned rule says so. `[test: A.B]` names the tests that
+cover an implemented rule. docs/shield.md describes the build profile and
+how to run it; the rules here say what a level means.
+
+Verdicts: `Pork Shield: <level>` (stone, bronze, silver or gold), then
+each function with its object and level, or `Pork Shield: unavailable`
+with the reason. `--shield-json` writes the same as one JSON object, with
+a null `level` for no level.
+
+== Rules ==
+
+SHD-1  What a product is  [test: shield_build, shield_archive]
+A product is one identified artifact, named by its SHA-256, together
+with the build that made it. Implemented:
+- a statically linked executable built under the reproducible build
+  profile (docs/shield.md), from C++23 or C (c11, c23) sources;
+- static archives linked into such an executable, each built from
+  sources the delivery keeps (SHD-9).
+Planned:
+- a static archive delivered on its own as a library;
+- a set of source files under one build configuration (a folder);
+- a set of headers (a header-only library), with the template instances
+  the delivery lists;
+- shared libraries (open).
+Shield shall not import an arbitrary prebuilt executable or archive: the
+artifact is rebuilt from the delivered sources and compared.
+
+SHD-2  The inventory  [test: Shield.RequiresIndependentCompleteInventory, Shield.StableGapsForMalformedInventory, shield_build]
+Implemented. The level shall rest on an inventory of the product made
+independently of the analysis: from the linker trace, the defined and
+linked symbols and the per-function text sections, not from the list of
+analysed files. Each entry names the contributing object, its build
+inputs and settings, and the function's USR; two contributions with the
+same file name are different objects. The producer shall mark the
+inventory incomplete when it cannot account for every function the
+artifact contains, including inline and link-time contributions. An
+incomplete inventory, a missing artifact identity, an entry without a
+full identity, a duplicate entry, conflicting build identities of one
+object or an empty product give no level, each with its own reason.
+
+SHD-3  Roles  [test: Shield.DistinguishesSpecificationAndLinkedReference, Shield.RuntimeIsSilverAndNeedsNoAnalysis, Shield.DiamondKeepsTheProductInventory]
+Implemented. Each inventory entry has exactly one role:
+- product: code linked into the artifact. A reference that a
+  specification also uses has this role when it is linked in;
+- external: code the artifact depends on that is not part of the
+  product, such as the fixed entry stub of the build profile. It is
+  listed in the result and is an assumption of the profile;
+- specification: code that only a specification uses (a Diamond
+  reference that is not linked in). It is listed apart;
+- runtime: Pork's own C runtime (SHD-7).
+An unknown role gives no level.
+Planned: a role for code accounted for by the trust list (SHD-5), listed
+in the result and not counted for the level.
+
+SHD-4  Accounted for  [test: Shield.RejectsMissingAmbiguousOrStaleEvidence]
+Implemented. Every product entry shall have exactly one matching
+observation in the analysis: the same object, build and USR. The same
+USR in another object or another build does not count. A missing or
+ambiguous observation is a gap and gives no level. Observations of code
+outside the product neither add to it nor fill a gap.
+
+SHD-5  The standard library through the trust list
+Planned. A product may depend on the standard library as far as the
+trust list of the run names it: the built-in std trust list and the
+lines of the trust file the run was given. This covers both undefined
+references to the standard library and instances of std templates and
+inline functions compiled into the product's own objects. Code that is
+neither in the product nor covered by the trust list gives no level. An
+instance of a std template the trust list does not cover gives no level.
+Today the build profile links no standard library, so a product cannot
+use one.
+
+SHD-6  Trusted code in a product
+Planned. Code that whoever delivers the product marks `PORK_TRUSTED`
+(functions, operators, fields), and effects declared with `PORK_EFFECT`
+(STN-258), may be part of a product. Pork does not analyse a trusted
+body; whoever delivers it takes the responsibility that it does what it
+says. Everything else in the product shall be Stone or higher, or the
+product has no level (SHD-8).
+Today a trusted function inside a fully observed product gives no level
+(it is counted as unverified, as a not-stone function is).
+
+SHD-7  Pork's runtime  [test: Shield.RuntimeIsSilverAndNeedsNoAnalysis, shield_runtime]
+Implemented. A product built with `"runtime": true` links Pork's own C
+runtime (memcpy, memmove, memset, __assert_fail). Its functions are not
+analysed as product code: the builder proves each body with cbmc for
+every length against the C standard's meaning, checks that broken bodies
+fail their proofs, and checks that the linked runtime makes no calls. The
+runtime counts as Silver: it never lets a product be Gold.
+
+SHD-8  Deriving the level  [test: Shield.MixedLevelsIdentifyEveryLimitingFunction, Shield.BronzeRequiresExplicitEvidence, Shield.OnlyProvedWitnessRaisesSilver, Shield.PartialProofDoesNotCertifyUnrestrictedCalls]
+Implemented. With complete coverage (SHD-2, SHD-4) the product's level is
+the lowest level among its product functions, from their final verdicts:
+- a Stone function is Bronze only on an explicit successful flow check;
+  a failed flow requirement leaves it Stone;
+- Silver keeps its own proof requirements; a function proved only for
+  some inputs (`proved for`) counts as Stone;
+- Gold needs a proved witness; a missing, inconclusive or nonrestricting
+  witness leaves Silver;
+- the runtime counts as Silver (SHD-7).
+A not-stone function gives no level. Every function at the product's
+level is listed as limiting. Preconditions, assumptions and input
+bounds stay attached to each function, also above the minimum: complete
+coverage can stand next to a proof limited to eight elements.
+Planned: trusted code (SHD-6) and code covered by the trust list (SHD-5)
+have no level, and neither raise nor lower the product's level.
+
+SHD-9  Static archives  [test: shield_archive]
+Implemented. An archive linked into the product is built from its member
+sources in link order with the settings of the delivery. The linker
+trace selects the members that take part; unselected members are listed
+apart and are not product code. Every selected member is analysed again
+next to the client, internal functions included. A receipt alone
+(STN-228) does not stand in for this analysis.
+
+SHD-10  What the verdict says  [test: shield_cli]
+Implemented: the level, or the reason there is none; each product
+function with its object and level, the limiting ones marked; what each
+function's verdict assumes, the inputs it was proved for and the size
+bound; the gaps of an incomplete coverage; external code, specification
+inputs and unselected archive members in lists of their own. The JSON
+form names the artifact by its SHA-256. Exit 0 means a level, which may
+be lower than the proof asked for; exit 1 no level, also after a failed
+reproduction; exit 2 a usage or analysis error.
+Planned: the verdict line itself shall carry the counts of trusted code,
+so that a product with trust never reads like one without, for example
+`Shield: stone, 3 trusted functions, 1 trusted field, 2 declared
+effects`, and name the std entries the product depends on (or their
+count, with the list on request), together with the standard library
+the product was built against. A product with neither keeps a line
+without them. Each trusted function, operator and field and each
+declared effect shall be listed by name in the report, `PORK_EFFECT`
+apart from `PORK_TRUSTED`.
+
+SHD-11  What a receipt of a product says
+Planned. A receipt of a Shield product shall say what the verdict says
+(SHD-10): the level, the trusted functions, operators and fields and the
+declared effects by name, the std entries it depends on and the standard
+library it was built against. A trusted body is not analysed but is
+inventoried with the SHA-256 of its body, so a change to it is seen and
+makes the receipt invalid. The receipt of a library (STN-228) already
+names the library and its headers by their SHA-256.
+
+SHD-12  Using a receipt with trust in it  [test: Receipt.DoesNotWidenTheTrustOfTheRun, Receipt.ATrustedFieldIsTrustedHereToo, receipt]
+Implemented for the receipt of a library (STN-228): a client that reads
+a receipt accepts what it gives trusted only with its own trust for it.
+An entry that assumes trust the client's run does not have is a reason
+(`whose receipt from libchan.a assumes ...`), and a trusted field is
+trusted in the client only with the client's own trust line (STN-257).
+A receipt does not widen the trust of the run. Planned: the same for the
+trusted code and declared effects of a Shield product's receipt (SHD-11).
+
+SHD-13  Contracts of trusted code under Silver
+Open. A `PORK_TRUSTED` function may carry `PORK_PRE` and `PORK_POST`; its
+callers are proved against a postcondition nobody proved. Whether a
+product may then be Silver or Gold, and how the verdict and the receipt
+name such contracts, is not decided.
+
+SHD-14  Conditionals of the analysis  [test: shield_cli]
+Implemented. Shield shall reject project conditionals controlled by
+`PORK_ANALYSIS`, including whole functions that the ordinary analysis can
+leave out of its scope: such a conditional can change what the analysis
+sees without changing the product's symbol list. The annotation header
+and system headers are exempt. STN-128 rejects such code in the
+ordinary analysis; Shield requires the agreement also where STN-128
+allows a definition.

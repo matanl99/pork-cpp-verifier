@@ -81,7 +81,7 @@ the reference and the helpers both functions call.
 | Archives | Only the archive members the linker selected count, and each is analysed again with its client. | The [archive test](../tests/check_shield_archive.py) checks the linker trace and that a changed archive, receipt, inventory or header makes the check fail. | Members must come with reproducible sources; a receipt alone is not enough. |
 | Level of the executable | The lowest level among the linked functions, with every limiting function named, and no level while any function is unobserved, trusted or rejected. | The [end-to-end test](../tests/check_shield.py) builds a product with an archive, an unused member and a specification reference, checks Stone, Bronze, Silver and Gold levels, a size bound carried into the report, the same result with one and four jobs, and no level for a changed product, an unknown function, a global or `main` with arguments. | Each function's verdict has the conditions of its own level. The fixed startup code is an explicit external assumption. |
 
-[Shield: inventory, build profile and options](shield.md)
+[Shield: inventory, build profile and options](shield.md) · [Specification](../spec/5_shield.txt)
 
 ## Recording evidence
 

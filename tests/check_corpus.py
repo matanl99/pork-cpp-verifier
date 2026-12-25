@@ -136,7 +136,7 @@ RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
 LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/check_loans.py
 # En rubrik har två blanksteg efter id:t; en brödtextrad som börjar med ett id
 # (radbrytning mitt i en mening) är ingen rubrik.
-RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA)-\d+)\s{2,}(\S.*)$")
+RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA|SHD)-\d+)\s{2,}(\S.*)$")
 VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
 
