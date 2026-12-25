@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <optional>
 #include <set>
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -24,12 +25,12 @@ const VarDecl* localVar(const Stmt* s) {
   return v && v->hasLocalStorage() && v->hasInit() && !v->hasAttrs() && !isa<DecompositionDecl>(v) ? v : nullptr;
 }
 
-bool library(const CallExpr* call, llvm::StringRef id, unsigned arity) {
+bool libraryCall(const CallExpr* call, llvm::StringRef id, unsigned arity) {
   if (!call || call->getNumArgs() != arity ||
       !isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts())) return false;
   const auto* f = call->getDirectCallee();
   return f && f->getIdentifier() && f->getName() == id && f->isExternC() &&
-         f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) &&
+         pork::library::systemDeclaration(*f) &&
          !f->getDefinition() && f->getBuiltinID();
 }
 
@@ -98,7 +99,7 @@ struct Storage {
     if (!failure || failure->size() != 2 || !exits(failure->body_back()))
       return "realloc failure must release the original owner and return";
     const auto* cleanup = dyn_cast<CallExpr>(failure->body_front());
-    if (!library(cleanup, "free", 1) || var(cleanup->getArg(0)) != owner)
+    if (!libraryCall(cleanup, "free", 1) || var(cleanup->getArg(0)) != owner)
       return "realloc failure retains the original owner";
     calls.push_back(call->getDirectCallee());
     calls.push_back(cleanup->getDirectCallee());
@@ -130,7 +131,7 @@ struct Storage {
 
   std::string step(const Stmt* s) {
     const auto* call = dyn_cast<CallExpr>(s);
-    if (library(call, "free", 1)) {
+    if (libraryCall(call, "free", 1)) {
       if (!live) return "second free";
       if (var(call->getArg(0)) != owner) return "free requires the original base";
       live = false;
@@ -189,15 +190,15 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (!body || body->body_empty()) return false;
   const auto* first = body->body_front();
-  if (const auto* call = dyn_cast<CallExpr>(first); body->size() == 1 && library(call, "free", 1) &&
+  if (const auto* call = dyn_cast<CallExpr>(first); body->size() == 1 && libraryCall(call, "free", 1) &&
       isa<CXXNullPtrLiteralExpr>(call->getArg(0)->IgnoreParenImpCasts())) {
     calls.push_back(call->getDirectCallee());
     return true;
   }
   const auto* owner = localVar(first);
   const auto* call = allocation(owner);
-  const bool zeroed = library(call, "calloc", 2);
-  if (!zeroed && !library(call, "malloc", 1)) return false;
+  const bool zeroed = libraryCall(call, "calloc", 2);
+  if (!zeroed && !libraryCall(call, "malloc", 1)) return false;
   ASTContext& ctx = fd.getASTContext();
   if (!ctx.hasSameType(owner->getType(), ctx.getPointerType(ctx.IntTy)) || !intSize(call->getArg(zeroed ? 1 : 0), ctx)) {
     reason = "requires int storage of the matching size";
@@ -225,7 +226,7 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
   }
   for (auto it = body->body_begin() + 2; it != body->body_end(); ++it) {
     const auto* candidate = localVar(*it);
-    if (const auto* resize = allocation(candidate); library(resize, "realloc", 2)) {
+    if (const auto* resize = allocation(candidate); libraryCall(resize, "realloc", 2)) {
       if (++it == body->body_end()) {
         reason = "realloc failure requires cleanup";
         return true;

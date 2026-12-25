@@ -1,6 +1,7 @@
 // The translation to C: list edits, iterators, std algorithms, scans, valid inputs.
 #include "Translator.hpp"
 #include "TranslationHarness.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -813,7 +814,7 @@ bool Translator::readOnlyCapture(const VarDecl& vd, const Stmt* body) {
 std::optional<std::expected<const CXXMethodDecl*, std::string>> Translator::functionObjectOperator(QualType t) {
   using Result = std::expected<const CXXMethodDecl*, std::string>;
   const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
-  if (rd == nullptr || rd->isLambda() || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getLocation()))
+  if (rd == nullptr || rd->isLambda() || !rd->hasDefinition() || pork::library::systemDeclaration(*rd))
     return std::nullopt;
   const std::string what = "std::transform with the function object " + recordName(*rd);
   const CXXMethodDecl* op = nullptr;
@@ -1335,7 +1336,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   if ((!plain && na != 4) || (plain && na == a0 + 4)) {
     const CXXRecordDecl* rd = c.getArg(a0 + (two ? 4 : 3))->getType().getNonReferenceType()->getAsCXXRecordDecl();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
-    bool plus = spec != nullptr && sm_.isInSystemHeader(spec->getLocation()) &&
+    bool plus = spec != nullptr && pork::library::systemDeclaration(*spec) &&
                 spec->getQualifiedNameAsString() == "std::plus" && spec->getTemplateArgs().size() == 1 &&
                 spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type;
     if (plus) {
@@ -1552,7 +1553,7 @@ std::string Translator::reduceLoop(const AlgoRange& r, const std::string& n, Qua
 // std::greater, false for std::less, nothing for another comparator.
 std::optional<bool> Translator::orderObject(const Expr* e) const {
   const CXXRecordDecl* rd = e->getType().getNonReferenceType()->getAsCXXRecordDecl();
-  if (rd == nullptr || !sm_.isInSystemHeader(rd->getLocation())) return std::nullopt;
+  if (rd == nullptr || pork::library::projectDeclaration(*rd)) return std::nullopt;
   std::string q = rd->getQualifiedNameAsString();
   if (q == "std::greater") return true;
   if (q == "std::less") return false;
@@ -1577,7 +1578,7 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
   // in T or in the common type of the operands. Only types of int's rank
   // or above, whose + is the one of C without promotion.
   if (const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
-      rd != nullptr && sm_.isInSystemHeader(rd->getLocation()) && rd->getQualifiedNameAsString() == "std::plus") {
+      rd != nullptr && pork::library::systemDeclaration(*rd) && rd->getQualifiedNameAsString() == "std::plus") {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
     if (spec == nullptr || spec->getTemplateArgs().size() != 1) return fail(n + " with this std::plus (not translated yet)");
     QualType pt = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
@@ -1605,8 +1606,8 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     named = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
     if (named != nullptr) {
-      if (isa<CXXMethodDecl>(named) || sm_.isInSystemHeader(named->getLocation()) || !named->isDefined() ||
-          isTrustedCallee(*named, sm_))
+      if (isa<CXXMethodDecl>(named) || pork::library::systemDeclaration(*named) || !named->isDefined() ||
+          isTrustedCallee(*named))
         return fail(n + " with the function '" + named->getNameAsString() + "' (not translated yet)");
       var = nullptr;
     } else if (var == nullptr || !lambdaVars_.contains(var)) {
@@ -2280,7 +2281,7 @@ const Expr* Translator::throughIterConversions(const Expr* e) const {
     else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
     else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
              ce != nullptr && ce->getNumArgs() == 1 &&
-             ctx_.getSourceManager().isInSystemHeader(ce->getConstructor()->getLocation()))
+             pork::library::systemDeclaration(*ce->getConstructor()))
       e = ce->getArg(0);
     else
       return e;
@@ -2296,7 +2297,7 @@ std::optional<std::expected<std::pair<const Expr*, std::string>, std::string>> T
   const auto* mc = dyn_cast<CXXMemberCallExpr>(&c);
   const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
   if (md == nullptr || md->getNameAsString() != "erase" || mc->getNumArgs() != 2 ||
-      !ctx_.getSourceManager().isInSystemHeader(md->getLocation()))
+      pork::library::projectDeclaration(*md))
     return std::nullopt;
   const auto* alg = dyn_cast<CallExpr>(throughIterConversions(mc->getArg(0)));
   const FunctionDecl* af = alg != nullptr ? alg->getDirectCallee() : nullptr;
@@ -2830,7 +2831,7 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
     return each(optionalValue(*spec), "((" + *et + " *)(" + value + ").data)", "(" + value + ").size",
                 seqLimit(*spec));
   }
-  if (sm_.isInSystemHeader(rd->getLocation())) return "";
+  if (pork::library::systemDeclaration(*rd)) return "";
   std::string out;
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
     if (owning_.owning(f)) continue;

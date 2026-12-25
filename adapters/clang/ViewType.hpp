@@ -24,6 +24,7 @@
 
 #include "Facts.hpp"
 #include "Lookup.hpp"
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -96,8 +97,7 @@ inline std::optional<ViewInfo> viewOf(const clang::CXXRecordDecl& decl, const Tr
   using namespace clang;
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr) return std::nullopt;
-  const SourceManager& sm = rd->getASTContext().getSourceManager();
-  if (sm.isInSystemHeader(rd->getLocation())) return std::nullopt;
+  if (pork::library::systemDeclaration(*rd)) return std::nullopt;
   std::string name = view_detail::viewName(*rd);
   ViewInfo info;
   std::string kind;
@@ -381,7 +381,7 @@ inline std::optional<std::string> viewMemberProblem(const clang::CXXMethodDecl& 
       auto call = [&](const Expr* e, StringRef want) -> const ParmVarDecl* {
         const auto* mc = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
         if (mc == nullptr || !hasName(mc->getMethodDecl(), want)) return nullptr;
-        if (!ctx.getSourceManager().isInSystemHeader(mc->getMethodDecl()->getLocation())) return nullptr;
+        if (pork::library::projectDeclaration(*mc->getMethodDecl())) return nullptr;
         return paramRef(mc->getImplicitObjectArgument());
       };
       const ParmVarDecl* a = call(pInit, "data");

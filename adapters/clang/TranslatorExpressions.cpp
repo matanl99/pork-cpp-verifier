@@ -149,7 +149,7 @@ Text Translator::constant(const APValue& v, QualType t) {
   }
   if (v.isStruct()) {
     const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
-    if (rd == nullptr || !rd->hasDefinition() || v.getStructNumBases() != 0 || sm_.isInSystemHeader(rd->getLocation()))
+    if (rd == nullptr || !rd->hasDefinition() || v.getStructNumBases() != 0 || pork::library::systemDeclaration(*rd))
       return fail("constant of type " + t.getAsString() + " is not supported");
     TRY(ct, cType(t));
     std::string parts;

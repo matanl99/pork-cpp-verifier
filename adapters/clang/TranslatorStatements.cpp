@@ -266,14 +266,14 @@ std::optional<Text> Translator::streamStateQuery(const Expr* e) {
   const Expr* x = e->IgnoreParenImpCasts();
   const Expr* object = nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
-                                                       sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+                                                       pork::library::systemDeclaration(*mc->getMethodDecl())) {
     std::string m = mc->getMethodDecl()->getNameAsString();
     if (isa<CXXConversionDecl>(mc->getMethodDecl()) || m == "good" || m == "fail" || m == "bad" || m == "eof" ||
         m == "is_open")
       object = mc->getImplicitObjectArgument();
   } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(x); oc != nullptr && oc->getOperator() == OO_Exclaim &&
                                                                 oc->getNumArgs() == 1 && oc->getDirectCallee() != nullptr &&
-                                                                sm_.isInSystemHeader(oc->getDirectCallee()->getLocation())) {
+                                                                pork::library::systemDeclaration(*oc->getDirectCallee())) {
     object = oc->getArg(0);
   }
   if (object == nullptr) return std::nullopt;
@@ -297,7 +297,7 @@ std::optional<Text> Translator::streamMemberCall(const Expr* e) {
   const Expr* x = e->IgnoreParenImpCasts();
   if (const auto* w = dyn_cast<ExprWithCleanups>(x)) x = w->getSubExpr()->IgnoreParenImpCasts();
   const auto* mc = dyn_cast<CXXMemberCallExpr>(x);
-  if (mc == nullptr || mc->getMethodDecl() == nullptr || !sm_.isInSystemHeader(mc->getMethodDecl()->getLocation()))
+  if (mc == nullptr || mc->getMethodDecl() == nullptr || pork::library::projectDeclaration(*mc->getMethodDecl()))
     return std::nullopt;
   std::string m = mc->getMethodDecl()->getNameAsString();
   if (m != "close" && m != "flush" && m != "put" && m != "str" && m != "clear") return std::nullopt;
@@ -352,7 +352,7 @@ std::optional<Text> Translator::streamMemberCall(const Expr* e) {
 // an object of its own, as a C string parameter (SLV-45): the proof can
 // rely on nothing in it but its end.
 bool Translator::isSourceLocation(const CXXRecordDecl& rd) const {
-  return rd.getQualifiedNameAsString() == "std::source_location" && sm_.isInSystemHeader(rd.getLocation());
+  return rd.getQualifiedNameAsString() == "std::source_location" && pork::library::systemDeclaration(rd);
 }
 
 bool Translator::isSourceLocation(QualType t) const {
@@ -405,12 +405,12 @@ Text Translator::insertedValue(const Expr* v) {
   // stream; nothing in the model follows it.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(x); mc != nullptr && mc->getMethodDecl() != nullptr &&
                                                        mc->getMethodDecl()->getNameAsString() == "rdbuf" &&
-                                                       sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+                                                       pork::library::systemDeclaration(*mc->getMethodDecl())) {
     TRY(sp, inputStreamPointer(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()));
     return "(void)" + sp + "; ";
   }
   if (const auto* m = dyn_cast<CallExpr>(v->IgnoreImplicit()); m != nullptr && m->getNumArgs() == 1)
-    if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && sm_.isInSystemHeader(fd->getLocation())) {
+    if (const FunctionDecl* fd = m->getDirectCallee(); fd != nullptr && pork::library::systemDeclaration(*fd)) {
       std::string mn = fd->getQualifiedNameAsString();
       if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
     }
@@ -467,7 +467,7 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   }
   if (const auto* call = dyn_cast<CallExpr>(e)) {
     const FunctionDecl* fd = call->getDirectCallee();
-    if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation())) return std::nullopt;
+    if (fd == nullptr || pork::library::projectDeclaration(*fd)) return std::nullopt;
     std::string n = fd->getQualifiedNameAsString();
     if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
     if (call->getNumArgs() > 0 && streamParameter(call->getArg(0)) == "std::iostream&")
@@ -796,7 +796,7 @@ bool scanRead(const Expr* e, const VarDecl* text, const SourceManager& sm) {
   }
   if (const auto* call = dyn_cast<CallExpr>(e)) {
     const auto* fd = call->getDirectCallee();
-    return fd && fd->isExternC() && hasName(fd, "isspace") && sm.isInSystemHeader(fd->getLocation()) &&
+    return fd && fd->isExternC() && hasName(fd, "isspace") && pork::library::systemDeclaration(*fd) &&
            call->getNumArgs() == 1 && isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts()) &&
            scanRead(call->getArg(0), text, sm);
   }
@@ -1322,7 +1322,7 @@ std::optional<Text> Translator::caughtObject(const Expr* e) {
 bool Translator::ownWhat(const CXXRecordDecl* c) const {
   if (c == nullptr || !c->hasDefinition()) return false;
   c = c->getDefinition();
-  if (sm_.isInSystemHeader(c->getLocation())) return false;
+  if (pork::library::systemDeclaration(*c)) return false;
   for (const CXXMethodDecl* m : c->methods())
     if (m->getNameAsString() == "what" && m->getNumParams() == 0 && !m->isImplicit()) return true;
   for (const CXXBaseSpecifier& b : c->bases())
@@ -1406,10 +1406,10 @@ bool Translator::quietConstruction(const Expr* e) const {
   const auto* ce = dyn_cast<CXXConstructExpr>(e);
   if (ce == nullptr) return false;
   const CXXConstructorDecl* ctor = ce->getConstructor();
-  if (sm_.isInSystemHeader(sm_.getExpansionLoc(ctor->getLocation()))) return true;
+  if (pork::library::systemLocation(sm_, sm_.getExpansionLoc(ctor->getLocation()))) return true;
   if (ctor->isInheritingConstructor()) {
     const CXXConstructorDecl* from = ctor->getInheritedConstructor().getConstructor();
-    return from != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(from->getLocation()));
+    return from != nullptr && pork::library::systemLocation(sm_, sm_.getExpansionLoc(from->getLocation()));
   }
   const auto* body = dyn_cast_or_null<CompoundStmt>(ctor->getBody());
   if (body == nullptr || !body->body_empty()) return false;
@@ -1429,7 +1429,7 @@ bool Translator::quietConstruction(const Expr* e) const {
     if (const auto* ew = dyn_cast<ExprWithCleanups>(x)) x = ew->getSubExpr();
     if (init->isBaseInitializer()) {
       const auto* bc = dyn_cast<CXXConstructExpr>(x->IgnoreImplicit());
-      if (bc == nullptr || !sm_.isInSystemHeader(sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
+      if (bc == nullptr || !pork::library::systemLocation(sm_, sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
         return false;
       for (unsigned i = 0; i < bc->getNumArgs(); ++i)
         if (!isa<CXXDefaultArgExpr>(bc->getArg(i)) && !plain(bc->getArg(i), bc->getConstructor()->getParamDecl(i)->getType()))

@@ -8,6 +8,7 @@
 #include <clang/Basic/SourceManager.h>
 
 #include <llvm/ADT/StringRef.h>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -40,7 +41,7 @@ inline bool hasName(const clang::NamedDecl* d, llvm::StringRef name) {
 inline bool objectMember(const clang::CXXMethodDecl* md) {
   if (md == nullptr || md->isStatic()) return false;
   if (!md->isExplicitObjectMemberFunction()) return true;
-  return md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation());
+  return pork::library::systemDeclaration(*md);
 }
 inline bool objectMember(const clang::CXXMethodDecl& md) { return objectMember(&md); }
 

@@ -1,5 +1,6 @@
 // C types, arrays, bitsets and indexed positions.
 #include "Translator.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -129,7 +130,7 @@ Text Translator::arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   if (objectType->isPointerType()) objectType = objectType->getPointeeType();  // a->size()
   const ConstantArrayType* at = ownedArray(objectType);
   if (at == nullptr) return fail("std::array::" + member + " on an empty array");
-  if (out_.comparison.buffer == Comparison::Buffer::fixed && sm_.isInSystemHeader(md.getLocation()) &&
+  if (out_.comparison.buffer == Comparison::Buffer::fixed && pork::library::systemDeclaration(md) &&
       (member == "operator[]" || member == "at" || member == "front" || member == "back" ||
        member == "size" || member == "max_size" || member == "empty"))
     out_.comparison.arrayAccesses.insert(usrOf(md));

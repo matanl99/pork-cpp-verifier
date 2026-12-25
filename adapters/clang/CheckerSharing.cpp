@@ -19,7 +19,7 @@ Reason Checker::shallowConst(const CallParts& c) {
   // (`const lib::Vector<int> w; w[0] = 2;` som med en const std::span<int>).
   bool viewMember = false;
   if (auto v = viewOf(*md->getParent(), types_.trust()); v && matchesViewMember(*md, *v)) viewMember = true;
-  if (!viewMember && !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return std::nullopt;
+  if (!viewMember && pork::library::projectDeclaration(*md)) return std::nullopt;
   QualType rt = md->getReturnType();
   bool access = rt->isLValueReferenceType() || rt->isPointerType();
   if (access && rt->getPointeeType().isConstQualified()) return std::nullopt;
@@ -105,7 +105,7 @@ bool Checker::throughSharedOwner(const Expr* e) {
 // cv): no casts between classes yet.
 Reason Checker::sharedAccess(const CallParts& c) {
   const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
-  if (md == nullptr || !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
+  if (md == nullptr || pork::library::projectDeclaration(*md))
     return std::nullopt;
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(md); ctor != nullptr || md->getOverloadedOperator() == OO_Equal) {
     if (!isSharedOwnerType(md->getASTContext().getCanonicalTagType(md->getParent()))) return std::nullopt;
@@ -272,7 +272,7 @@ bool Checker::becomesReadView(const VarDecl& v) {
   // Bara en std-klass utan publika fält (iterator, span): allt genom den är
   // anrop, som granskas. Ett fält i en egen struct (`c.s[0] = 1`) vore det inte.
   const CXXRecordDecl* rd = v.getType()->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition() || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+  if (rd == nullptr || !rd->hasDefinition() || pork::library::projectDeclaration(*rd))
     return false;
   for (const FieldDecl* f : rd->fields())
     if (f->getAccess() == AS_public) return false;
@@ -338,7 +338,7 @@ bool Checker::stdComparisonObject(const CXXRecordDecl* rd, const std::vector<con
       "std::equal_to",    "std::not_equal_to",   "std::ranges::less",      "std::ranges::greater",
       "std::ranges::less_equal", "std::ranges::greater_equal", "std::ranges::equal_to",
       "std::ranges::not_equal_to", "std::compare_three_way"};
-  if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) ||
+  if (pork::library::projectDeclaration(*rd) ||
       !names.contains(rd->getQualifiedNameAsString()))
     return false;
   for (const FunctionDecl* op : ops)
@@ -367,7 +367,7 @@ bool Checker::readingCallable(const Expr* a) const {
   callOperators(rd, ops);
   if (ops.empty()) return false;
   if (stdComparisonObject(rd, ops)) return true;
-  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (pork::library::systemDeclaration(*rd)) return false;
   for (const FunctionDecl* op : ops) {
     std::vector<QualType> params;
     for (const ParmVarDecl* p : op->parameters()) params.push_back(p->getType());
@@ -581,7 +581,7 @@ bool Checker::positionCopy(const CallExpr& call, const FunctionDecl& f, unsigned
   const auto* mc = dyn_cast<CXXMemberCallExpr>(&call);
   const auto* md = dyn_cast<CXXMethodDecl>(&f);
   if (mc == nullptr || md == nullptr || !objectMember(md) || md->isConst() ||
-      !f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation()))
+      pork::library::projectDeclaration(f))
     return false;
   const Expr* object = mc->getImplicitObjectArgument();
   if (object == nullptr || object->getType().getNonReferenceType().isConstQualified()) return false;
@@ -1170,7 +1170,7 @@ bool Checker::inertArgument(const Expr* e, const std::set<const VarDecl*>& named
   }
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) {
     const CXXConstructorDecl* k = c->getConstructor();
-    if (k == nullptr || !k->getASTContext().getSourceManager().isInSystemHeader(k->getLocation())) return false;
+    if (k == nullptr || pork::library::projectDeclaration(*k)) return false;
     for (const Expr* a : c->arguments())
       if (!inertArgument(a, named)) return false;
     return true;

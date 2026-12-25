@@ -337,7 +337,7 @@ class TypeRules {
   }
 
   static bool inSystemHeader(const CXXRecordDecl& rd) {
-    return rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation());
+    return pork::library::systemDeclaration(rd);
   }
 
   // Whether a union makes the library type `rd` no value type, through its
@@ -391,7 +391,7 @@ class TypeRules {
     while (!todo.empty()) {
       const CXXRecordDecl* c = todo.back();
       todo.pop_back();
-      if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return false;
+      if (pork::library::systemDeclaration(*c)) return false;
       for (const FieldDecl* f : c->fields())
         if (whyNotValue(f->getType())) return false;
       for (const CXXBaseSpecifier& b : c->bases()) {
@@ -461,7 +461,7 @@ class TypeRules {
     if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
         out = out || borrows(a, depth + 1, open);
-    if (!out && !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+    if (!out && pork::library::projectDeclaration(*rd)) {
       for (const FieldDecl* f : rd->fields()) {
         // STN-106 a: an owning field carries the loans of what it owns.
         QualType ft = f->getType();
@@ -478,7 +478,7 @@ class TypeRules {
   static bool isStopToken(QualType t) {
     const CXXRecordDecl* rd = t.isNull() ? nullptr : t.getCanonicalType()->getAsCXXRecordDecl();
     return rd != nullptr && rd->getQualifiedNameAsString() == "std::stop_token" &&
-           rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+           pork::library::systemDeclaration(*rd);
   }
 
   // a closure whose every capture is a copy of a value type (no
@@ -507,7 +507,7 @@ class TypeRules {
   static bool stdFunction(QualType t) {
     const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
     return rd != nullptr && rd->getQualifiedNameAsString() == "std::function" &&
-           rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+           pork::library::systemDeclaration(*rd);
   }
 
   // a closure whose captures are references or copies of values,
@@ -553,7 +553,7 @@ class TypeRules {
     while (!todo.empty()) {
       const CXXRecordDecl* c = todo.back();
       todo.pop_back();
-      if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return false;
+      if (pork::library::systemDeclaration(*c)) return false;
       for (const FieldDecl* f : c->fields())
         if (whyNotValue(f->getType())) return false;
       for (const CXXBaseSpecifier& b : c->bases()) {
@@ -596,7 +596,7 @@ class TypeRules {
     const auto* md = dyn_cast<CXXMethodDecl>(&fd);
     if (summaries_ == nullptr || md == nullptr || !objectMember(md) || md->isConst() ||
         !md->getReturnType()->isLValueReferenceType() ||
-        !md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()))
+        pork::library::projectDeclaration(*md))
       return false;
     LoanRule rule = libraryRule(*summaries_, &fd);
     return !rule.origin.empty() && (rule.effect == LoanEffect::insert || rule.effect == LoanEffect::writeAccess);
@@ -771,7 +771,7 @@ class TypeRules {
     if (rd == nullptr || !rd->hasDefinition()) return false;
     // STN-173: en egen vytyp (`view U S`) är ett
     // lånevärde som S.
-    if (!ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return viewOf(*rd, trust_).has_value();
+    if (pork::library::projectDeclaration(*rd)) return viewOf(*rd, trust_).has_value();
     if (isGslPointerRecord(*rd)) return true;
     // STN-39: from_chars_result och to_chars_result, ett lånevärde
     // som pair<iterator, bool>: ptr lånar intervallets objekt, ec är ett värde.
@@ -838,7 +838,7 @@ class TypeRules {
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (!seen.insert(c.getTypePtr()).second) return false;
-    bool system = ctx_.getSourceManager().isInSystemHeader(rd->getLocation());
+    bool system = pork::library::systemDeclaration(*rd);
     // En biblioteksklass: bara dess publika gränssnitt räknas, inte privata
     // pekarfält. En klass i projektet granskas på sina fält (STN-4).
     std::string name = rd->getQualifiedNameAsString();
@@ -907,7 +907,7 @@ class TypeRules {
       return nullptr;
     llvm::StringRef name = md->getName();
     if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return nullptr;
-    if (md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return nullptr;  // the program's
+    if (pork::library::systemDeclaration(*md)) return nullptr;  // the program's
     const auto* body = dyn_cast_or_null<CompoundStmt>(md->getBody());
     if (body == nullptr || body->size() != 1) return nullptr;
     const auto* ret = dyn_cast<ReturnStmt>(body->body_front());
@@ -919,7 +919,7 @@ class TypeRules {
     const auto* call = dyn_cast<CXXMemberCallExpr>(value->IgnoreParens());
     const CXXMethodDecl* callee = call ? call->getMethodDecl() : nullptr;
     if (callee == nullptr || !callee->getIdentifier() || callee->getName() != name ||
-        !md->getASTContext().getSourceManager().isInSystemHeader(callee->getLocation()))
+        pork::library::projectDeclaration(*callee))
       return nullptr;
     const auto* member = dyn_cast<MemberExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts());
     const auto* field = member ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
@@ -945,7 +945,7 @@ class TypeRules {
     // libstdc++'s flat_map iterator, as in the loan model.
     if (const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
         rd.getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
-        library::inStdNamespace(*outer) && rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
+        library::inStdNamespace(*outer) && pork::library::systemDeclaration(rd))
       return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
     return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();
@@ -1172,7 +1172,7 @@ class TypeRules {
   bool collectBadFields(const CXXRecordDecl& decl, std::set<const FieldDecl*>& bad) {
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr || rd->isLambda() || rd->isUnion() || rd->getNumVBases() != 0) return false;
-    if (ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    if (pork::library::systemDeclaration(*rd)) return false;
     if (repeatedBase(*rd)) return false;
     // Without the bad fields the class is at most an object type when it is
     // polymorphic or has port or context references: then owning and
@@ -1252,7 +1252,7 @@ class TypeRules {
     for (const char* n : kConcurrency)
       if (name == n) return true;
     if (name.starts_with("std::__") || name.find("::__") != std::string::npos) return false;
-    if (ctx_.getSourceManager().isInSystemHeader(rd->getLocation())) {
+    if (pork::library::systemDeclaration(*rd)) {
       // A library class: its private fields are the library's (std::vector's
       // pointers); only the types it names above and its arguments count.
       return false;
@@ -1414,7 +1414,7 @@ class TypeRules {
   std::optional<std::string> untrustedStdTemplate(const CXXRecordDecl& decl) const {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&decl);
     if (spec == nullptr) return std::nullopt;
-    if (!decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) return std::nullopt;
+    if (pork::library::projectDeclaration(decl)) return std::nullopt;
     std::string tmpl = withoutTemplateArgs(spec->getSpecializedTemplate()->getQualifiedNameAsString());
     if (!tmpl.starts_with("std::") || tmpl.find("::_") != std::string::npos) return std::nullopt;
     if (trust_.types.contains(tmpl) || tmpl == "std::initializer_list" || sharedOwnership(tmpl)) return std::nullopt;
@@ -1453,7 +1453,7 @@ class TypeRules {
     // Only a trust file's `type std::thread` covers it.
     if (std::string qn = decl.getQualifiedNameAsString();
         (qn == "std::thread" || qn == "std::jthread") && !trust_.types.contains(qn) &&
-        decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation()))
+        pork::library::systemDeclaration(decl))
       // std::thread: point to the form that is allowed. Its destructor
       // calls std::terminate on a thread that was not joined, also when
       // something throws before join(); std::jthread's joins.
@@ -1471,7 +1471,7 @@ class TypeRules {
       // constructed it may hold no shared state, and get() is then undefined
       // ([futures.unique.future]/3).
       if ((tmpl == "std::future" || tmpl == "std::__basic_future") &&
-          decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+          pork::library::systemDeclaration(decl)) {
         if (inProgress_.size() > 1)
           return name + " inside another type, where it may hold no shared state (STN-190)";
         const TemplateArgumentList& args = spec->getTemplateArgs();
@@ -1497,7 +1497,7 @@ class TypeRules {
       // fält pork inte ska tolka. En typ i projektet prövas på sina fält som
       // vilken typ som helst: trust-filen kan inte göra ett handtag
       // (`std::vector<int>* p_`) till en värdetyp.
-      if (trust_.types.contains(tmpl) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+      if (trust_.types.contains(tmpl) && pork::library::systemDeclaration(decl)) {
         // STN-177: en ordnad behållare med <=, >=, == eller != som jämförare.
         if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
                                             spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
@@ -1507,7 +1507,7 @@ class TypeRules {
         if (int k = orderingArgument(tmpl); k >= 0 && static_cast<unsigned>(k) < spec->getTemplateArgs().size() &&
                                             spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
           if (const CXXRecordDecl* cmp = spec->getTemplateArgs()[k].getAsType()->getAsCXXRecordDecl();
-              cmp != nullptr && !decl.getASTContext().getSourceManager().isInSystemHeader(cmp->getLocation()))
+              cmp != nullptr && pork::library::projectDeclaration(*cmp))
             for (const FunctionDecl* op : comparingFunctions(cmp))
               if (auto bad = writingParameter(*op))
                 return name + " orders by '" + cmp->getQualifiedNameAsString() + "::operator()' (" + *bad + ")" +
@@ -1542,7 +1542,7 @@ class TypeRules {
                                             spec->getTemplateArgs()[k].getKind() == TemplateArgument::Type)
           if (const CXXRecordDecl* cmp = spec->getTemplateArgs()[k].getAsType()->getAsCXXRecordDecl();
               cmp != nullptr && !cmp->isLambda() &&
-              !decl.getASTContext().getSourceManager().isInSystemHeader(cmp->getLocation()))
+              pork::library::projectDeclaration(*cmp))
             assumed_.insert("strict weak order '" + cmp->getQualifiedNameAsString() + "::operator()'");
         // STN-89: std::unique_ptr<T, D> with T a class without a
         // definition (the opaque handle of a C library) and D a deleter
@@ -1557,7 +1557,7 @@ class TypeRules {
         return std::nullopt;
       }
     } else if (std::string qn = decl.getQualifiedNameAsString();
-               trust_.types.contains(qn) && decl.getASTContext().getSourceManager().isInSystemHeader(decl.getLocation())) {
+               trust_.types.contains(qn) && pork::library::systemDeclaration(decl)) {
       // STN-4: `type X` för en vanlig klass i en
       // systemheader (std::filesystem::path): hela klassen, inga typargument.
       assumed_.insert("type " + qn);
@@ -1662,7 +1662,7 @@ class TypeRules {
       return "";
     // Bara egna klasser: en std-typs pekarfält är dess implementation
     // (std::span<const T, N>, __normal_iterator), som STN-4 inte tolkar.
-    if (ctx_.getSourceManager().isInSystemHeader(rd.getLocation())) return "";
+    if (pork::library::systemDeclaration(rd)) return "";
     if (rd.isUnion()) return " (a pointer field in a union)";
     if (const CXXRecordDecl* prd = pointee->getAsCXXRecordDecl();
         prd != nullptr && prd->hasDefinition() && prd->getDefinition()->isPolymorphic())
@@ -1892,7 +1892,7 @@ class TypeRules {
   static bool stdIteratorType(QualType t) {
     const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition() || !isGslPointerRecord(*rd)) return false;
-    if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    if (pork::library::projectDeclaration(*rd)) return false;
     std::string n = rd->getQualifiedNameAsString();
     if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return false;
     return !rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty();
@@ -1901,7 +1901,7 @@ class TypeRules {
   // std::locale::facet or a facet of the library's (std::numpunct<char>):
   // its state is private to the library's locale code.
   static bool localeFacet(const CXXRecordDecl& rd) {
-    if (!rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation())) return false;
+    if (pork::library::projectDeclaration(rd)) return false;
     if (rd.getQualifiedNameAsString() == "std::locale::facet") return true;
     const CXXRecordDecl* def = rd.getDefinition();
     if (def == nullptr) return false;
@@ -2039,7 +2039,7 @@ class TypeRules {
     const CXXRecordDecl* t = args[0].getAsType()->getAsCXXRecordDecl();
     const CXXRecordDecl* d = args[1].getAsType()->getAsCXXRecordDecl();
     return t != nullptr && t->getDefinition() == nullptr && !isa<ClassTemplateSpecializationDecl>(t) && d != nullptr &&
-           !ctx_.getSourceManager().isInSystemHeader(d->getLocation());
+           pork::library::projectDeclaration(*d);
   }
 
   static std::optional<std::string> userProvidedSpecialMember(const CXXRecordDecl& rd) {

@@ -19,7 +19,6 @@ bool unknownTarget(const FunctionDecl& f) {
 
 class HelperEffects : public DynamicRecursiveASTVisitor {
  public:
-  explicit HelperEffects(const SourceManager& sm) : scan_(sm) {}
   LockHazard effect = LockHazard::indirect;
   bool VisitCXXConstructExpr(CXXConstructExpr* ctor) override {
     if (!waitsForThread(*ctor)) return true;
@@ -269,8 +268,8 @@ class RegionWalk : public DynamicRecursiveASTVisitor {
   const FieldDecl& mutex_;
   TypeRules& types_;
   LockRegion& result_;
-  UserCodeScan lockedCode_{method_.getASTContext().getSourceManager(), UserCodeScan::Lambdas::ReportCalls};
-  UserCodeScan unlockedCode_{method_.getASTContext().getSourceManager(), UserCodeScan::Lambdas::ReportCalls};
+  UserCodeScan lockedCode_{UserCodeScan::Lambdas::ReportCalls};
+  UserCodeScan unlockedCode_{UserCodeScan::Lambdas::ReportCalls};
   std::set<const CXXMethodDecl*> activeLambdas_;
   const CompoundStmt* scope_ = nullptr;
   std::map<const Stmt*, std::pair<const VarDecl*, const CompoundStmt*>> guards_;
@@ -302,7 +301,7 @@ Reason inspectLocks(const FunctionDecl& fd, TypeRules& types, Checker& checker, 
   const auto* mutex = m ? selfLockingMutexOf(*m->getParent()) : nullptr;
   if (!mutex) {
     if (facts) {
-      HelperEffects calls(fd.getASTContext().getSourceManager());
+      HelperEffects calls;
       if (!calls.TraverseStmt(fd.getBody())) facts->failureWhenHeld = calls.effect;
     }
     return std::nullopt;

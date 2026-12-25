@@ -281,7 +281,7 @@ std::vector<const CallExpr*> Translator::roundSteps(const Stmt* round, const std
     const auto* c = dyn_cast<CallExpr>(s);
     if (c == nullptr || isa<CXXOperatorCallExpr, CXXMemberCallExpr>(c)) return;
     const FunctionDecl* fn = c->getDirectCallee();
-    if (fn == nullptr || isa<CXXMethodDecl>(fn) || isTrustedCallee(*fn, sm_)) return;
+    if (fn == nullptr || isa<CXXMethodDecl>(fn) || isTrustedCallee(*fn)) return;
     bool given = false;
     for (const Expr* a : c->arguments())
       for (const VarDecl* v : state)
@@ -627,7 +627,7 @@ bool Translator::inductionRound(const Stmt* body, Induction& ind) const {
   }
   ind.step = ind.call->getDirectCallee();
   if (ind.step == nullptr || (isa<CXXMethodDecl>(ind.step) && !ind.selfStep) || ind.step->isVariadic() ||
-      isTrustedCallee(*ind.step, sm_) || ind.call->getNumArgs() != ind.step->getNumParams() ||
+      isTrustedCallee(*ind.step) || ind.call->getNumArgs() != ind.step->getNumParams() ||
       (ind.contract = stepContract(*ind.step)) == nullptr ||
       (ind.state != nullptr && !ctx_.hasSameUnqualifiedType(ind.step->getReturnType(), ind.state->getType())))
     return false;
@@ -936,7 +936,7 @@ bool Translator::invariantOnEntry(const FunctionDecl& fn, QualType t, unsigned d
   if (rd == nullptr || !rd->hasDefinition()) return false;
   if (const auto* spec = optionalSpec(rd)) return invariantOnEntry(fn, optionalValue(*spec), depth + 1);
   if (const auto* spec = sequenceSpec(rd)) return invariantOnEntry(fn, optionalValue(*spec), depth + 1);
-  if (sm_.isInSystemHeader(rd->getLocation())) return false;
+  if (pork::library::systemDeclaration(*rd)) return false;
   for (const FieldDecl* f : allFields(*rd->getDefinition()))
     if (!f->getType()->isReferenceType() && invariantOnEntry(fn, f->getType(), depth + 1)) return true;
   return false;
@@ -1228,7 +1228,7 @@ void Translator::wholeSpanNote(const ForStmt& f) {
   const auto* call = round != nullptr ? dyn_cast<CallExpr>(stripped(round)) : nullptr;
   const FunctionDecl* step = call != nullptr ? call->getDirectCallee() : nullptr;
   if (call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call) || step == nullptr ||
-      isa<CXXMethodDecl>(step) || !step->isDefined() || isTrustedCallee(*step, sm_) || !hasPost(*step))
+      isa<CXXMethodDecl>(step) || !step->isDefined() || isTrustedCallee(*step) || !hasPost(*step))
     return;
   for (unsigned i = 0; i < call->getNumArgs() && i < step->getNumParams(); ++i) {
     QualType pt = step->getParamDecl(i)->getType();

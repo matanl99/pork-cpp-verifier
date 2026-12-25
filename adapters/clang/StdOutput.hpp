@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlainChar.hpp"
+#include "LibraryOrigin.hpp"
 
 // STN-170: utskrift till standardströmmarna. Delas av LocalCheck (Stone) och
 // LoanCheck (lånemodellen).
@@ -38,7 +39,7 @@ inline bool inputFromStream(const clang::Expr* e) {
   const auto* call = dyn_cast<CallExpr>(e->IgnoreParens());
   const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
   if (fd == nullptr || call->getNumArgs() < 2 ||
-      !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+      pork::library::projectDeclaration(*fd))
     return false;
   bool extract = false;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(call)) extract = oc->getOperator() == OO_GreaterGreater;
@@ -86,7 +87,7 @@ inline std::string standardStream(const clang::Expr* e) {
   using namespace clang;
   const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return {};
+  if (vd == nullptr || pork::library::projectDeclaration(*vd)) return {};
   std::string name = vd->getQualifiedNameAsString();
   // the wide standard streams, [wide.stream.objects].
   return name == "std::cout" || name == "std::cerr" || name == "std::clog" || name == "std::wcout" ||
@@ -98,7 +99,7 @@ inline std::string standardStream(const clang::Expr* e) {
 // STN-170: a constructor of std::ostream_iterator<T, char> from the library.
 inline bool ostreamIteratorCtor(const clang::CXXConstructorDecl& ctor) {
   using namespace clang;
-  if (!ctor.getASTContext().getSourceManager().isInSystemHeader(ctor.getLocation())) return false;
+  if (pork::library::projectDeclaration(ctor)) return false;
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor.getParent());
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::ostream_iterator" ||
       spec->getTemplateArgs().size() < 2)
@@ -126,7 +127,7 @@ inline bool isOutputStreamRef(clang::QualType t) {
 inline bool userInserter(const clang::FunctionDecl& fd) {
   using namespace clang;
   if (fd.getOverloadedOperator() != OO_LessLess || fd.getNumParams() != 2 || isa<CXXMethodDecl>(fd) ||
-      fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()))
+      pork::library::systemDeclaration(fd))
     return false;
   QualType second = fd.getParamDecl(1)->getType();
   if (second->isReferenceType() && !second->getPointeeType().isConstQualified()) return false;
@@ -138,7 +139,7 @@ inline bool userInserter(const clang::FunctionDecl& fd) {
 // the stream it may return; null otherwise.
 inline const clang::ParmVarDecl* returnedStreamParameter(const clang::FunctionDecl& fd) {
   if (!isOutputStreamRef(fd.getReturnType()) || fd.isOverloadedOperator() ||
-      fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()))
+      pork::library::systemDeclaration(fd))
     return nullptr;
   const clang::ParmVarDecl* found = nullptr;
   for (const clang::ParmVarDecl* p : fd.parameters()) {
@@ -188,7 +189,7 @@ inline const clang::CXXOperatorCallExpr* insertionStep(const clang::Expr* e) {
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
   const FunctionDecl* fd = oc != nullptr ? oc->getDirectCallee() : nullptr;
   if (fd == nullptr || oc->getOperator() != OO_LessLess || oc->getNumArgs() != 2) return nullptr;
-  if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()) && !userInserter(*fd))
+  if (pork::library::projectDeclaration(*fd) && !userInserter(*fd))
     return nullptr;
   return oc;
 }
@@ -276,7 +277,7 @@ inline std::string inputStream(const clang::Expr* e) {
     return isInputStreamRef(pv->getType()) ? "std::istream&" : isIOStreamRef(pv->getType()) ? "std::iostream&" : "";
   const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
   if (vd == nullptr) return {};
-  if (vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation()))
+  if (pork::library::systemDeclaration(*vd))
     return vd->getQualifiedNameAsString() == "std::cin" ? "std::cin" : "";
   return localInStream(e);
 }
@@ -294,7 +295,7 @@ struct InputExpr {
 };
 
 inline bool inSystem(const clang::FunctionDecl& fd) {
-  return fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation());
+  return pork::library::systemDeclaration(fd);
 }
 
 inline const clang::CXXOperatorCallExpr* extractionStep(const clang::Expr* e) {

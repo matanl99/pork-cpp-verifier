@@ -46,7 +46,7 @@ inline bool isBitIteratorDeref(const clang::CXXOperatorCallExpr& oc) {
     return false;
   const CXXRecordDecl* rd = md->getParent();
   return rd->getName() == "_Bit_iterator" && library::inStdNamespace(*rd) &&
-         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::systemDeclaration(*rd);
 }
 
 // STN-242, [vector.bool]: emplace_back on std::vector<bool> returns the

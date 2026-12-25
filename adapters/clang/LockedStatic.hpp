@@ -12,9 +12,11 @@
 #include <clang/AST/Stmt.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/Basic/SourceManager.h>
+#include "LibraryOrigin.hpp"
 
 #include <functional>
 #include <string>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 namespace localcheck {
@@ -55,20 +57,18 @@ inline bool libraryOnlyInit(const clang::Stmt* s) {
     QualType t = v != nullptr ? v->getType().getCanonicalType() : QualType();
     return v != nullptr && v->isConstexpr() && (t->isArithmeticType() || t->isEnumeralType());
   }
-  const SourceManager* sm = nullptr;
   const FunctionDecl* fd = nullptr;
   if (const auto* c = dyn_cast<CallExpr>(e)) {
     fd = c->getDirectCallee();
     if (fd == nullptr || isa<CXXMemberCallExpr>(c) || isa<CXXOperatorCallExpr>(c)) return false;
-    sm = &fd->getASTContext().getSourceManager();
-    if (!sm->isInSystemHeader(fd->getLocation())) return false;
+    if (pork::library::projectDeclaration(*fd)) return false;
     for (const Expr* a : c->arguments())
       if (!libraryOnlyInit(a)) return false;
     return true;
   }
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) {
     fd = c->getConstructor();
-    if (fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
+    if (fd == nullptr || pork::library::projectDeclaration(*fd)) return false;
     for (const Expr* a : c->arguments())
       if (!libraryOnlyInit(a)) return false;
     return true;
@@ -113,7 +113,7 @@ inline bool defaultConstructionRunsNoProgramCode(clang::QualType t, const clang:
   rd = rd->getDefinition();
   if (rd->isUnion() || rd->isLambda()) return false;
   if (rd->hasTrivialDefaultConstructor()) return true;
-  if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
     std::string name = spec != nullptr ? spec->getSpecializedTemplate()->getQualifiedNameAsString()
                                        : rd->getQualifiedNameAsString();

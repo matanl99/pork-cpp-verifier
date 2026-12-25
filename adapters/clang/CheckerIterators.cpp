@@ -398,7 +398,7 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
       if (u.mode != Mode::mutRef || u.e == nullptr || !temporary(u)) continue;
       const CXXRecordDecl* rd = useType(u)->getAsCXXRecordDecl();
       if (rd == nullptr || rd->isLambda() ||
-          rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) || !types_.borrows(useType(u)))
+          pork::library::systemDeclaration(*rd) || !types_.borrows(useType(u)))
         continue;
       return "side effect inside expression: call to " + callee +
              " may write through a reference, pointer or view held by a temporary" + oneCallSuffix();
@@ -625,7 +625,7 @@ bool Checker::iteratorStep(const Expr* pointer, const Expr* offset) const {
 }
 
 bool Checker::inSystemHeader(const FunctionDecl& fd) {
-  return fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation());
+  return pork::library::systemDeclaration(fd);
 }
 
 // --- Lambdor ---------------------------------------------------------------
@@ -1095,7 +1095,7 @@ std::optional<std::vector<const FunctionDecl*>> Checker::elementOrdering(const C
     if (isa<CXXDefaultArgExpr>(arg->IgnoreImplicit())) continue;
     if (callable(arg)) {
       const CXXRecordDecl* rd = arg->getType().getNonReferenceType()->getAsCXXRecordDecl();
-      if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return std::nullopt;
+      if (rd == nullptr || pork::library::projectDeclaration(*rd)) return std::nullopt;
       std::string n = rd->getQualifiedNameAsString();
       if (n == "std::greater" || n == "std::ranges::greater") greater = true;
       else if (n != "std::less" && n != "std::ranges::less" && n != "std::identity") return std::nullopt;
@@ -1132,7 +1132,7 @@ std::vector<std::pair<const FunctionDecl*, std::string>> Checker::comparatorsOfT
   std::vector<std::pair<const FunctionDecl*, std::string>> out;
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() ||
-      rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      pork::library::systemDeclaration(*rd))
     return out;
   if (rd->isLambda()) {
     std::string at = "'lambda at line " +

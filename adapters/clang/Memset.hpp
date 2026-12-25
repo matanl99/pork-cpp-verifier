@@ -25,7 +25,7 @@ using namespace clang;
 inline const clang::FunctionDecl* memsetFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
-      !hasName(fd, "memset") || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+      !hasName(fd, "memset") || pork::library::projectDeclaration(*fd))
     return nullptr;
   return fd;
 }
@@ -163,7 +163,7 @@ inline const clang::FunctionDecl* memcpyFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
       (!hasName(fd, "memcpy") && !hasName(fd, "memmove")) ||
-      !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+      pork::library::projectDeclaration(*fd))
     return nullptr;
   return fd;
 }

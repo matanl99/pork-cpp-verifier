@@ -81,7 +81,7 @@ Reason Checker::exprStmt(const Expr* e) {
 // function returning `T&` into its only writable reference parameter).
 bool Checker::pathCallAssign(const CXXOperatorCallExpr* oc) const {
   if (!oc->isAssignmentOp() || oc->getNumArgs() != 2 || oc->getDirectCallee() == nullptr ||
-      !oc->getDirectCallee()->getASTContext().getSourceManager().isInSystemHeader(oc->getDirectCallee()->getLocation()))
+      pork::library::projectDeclaration(*oc->getDirectCallee()))
     return false;
   const auto* call = dyn_cast<CallExpr>(stripNoOp(oc->getArg(0)));
   const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
@@ -414,7 +414,7 @@ bool Checker::readsThroughPointersOnly(const FunctionDecl* fd) const {
 // model follows the borrow.
 bool Checker::accessorCall(const FunctionDecl* fd) const {
   if (fd == nullptr || fd->isVariadic()) return false;
-  if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return false;
+  if (pork::library::projectDeclaration(*fd)) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
     if (!objectMember(md) || md->isVirtual()) return false;
     // [range.access]: std::ranges::begin(r), end, cbegin, cend
@@ -436,7 +436,7 @@ bool Checker::accessorCall(const FunctionDecl* fd) const {
 
 static bool stdOptional(const CXXRecordDecl* rd) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
-  return spec && spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation()) &&
+  return spec && pork::library::systemDeclaration(*spec) &&
          spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::optional";
 }
 
@@ -478,7 +478,7 @@ bool Checker::readAccess(const CallExpr& c) {
                oc != nullptr && !(oc->getOperator() == OO_Call && oc->getDirectCallee() != nullptr &&
                                   !niebloid(*oc->getDirectCallee()).empty())) {
       const FunctionDecl* f = oc->getDirectCallee();
-      if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
+      if (f == nullptr || pork::library::projectDeclaration(*f)) return false;
       switch (oc->getOperator()) {
         case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater:
         case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship: case OO_Minus:
@@ -493,7 +493,7 @@ bool Checker::readAccess(const CallExpr& c) {
       // with f taking `int&` writes through the iterators.
       // A niebloid (std::ranges::distance) is a free function too.
       return f != nullptr && (!isa<CXXMethodDecl>(f) || !niebloid(*f).empty()) && call->getCallee() != child &&
-             f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()) && readingStdCall(*call, *f);
+             pork::library::systemDeclaration(*f) && readingStdCall(*call, *f);
     } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
       return false;
     }
@@ -589,7 +589,7 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
 bool Checker::iteratorConversion(const CXXConstructExpr& c) {
   const CXXConstructorDecl* ctor = c.getConstructor();
   if (ctor == nullptr || c.getNumArgs() != 1 ||
-      !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+      pork::library::projectDeclaration(*ctor))
     return false;
   const auto* to = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
   const auto* from = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
@@ -610,7 +610,7 @@ bool Checker::plainCopy(const CXXConstructorDecl* ctor, int depth) {
   if (ctor->getNumParams() < 1 ||
       !ctor->getParamDecl(0)->getType().getNonReferenceType().isConstQualified())
     return false;
-  if (ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) return true;
+  if (pork::library::systemDeclaration(*ctor)) return true;
   if (!ctor->isDefaulted()) return false;
   const CXXRecordDecl* rd = ctor->getParent();
   auto copies = [&](QualType t) {

@@ -2071,7 +2071,7 @@ bool LoanChecker::isArgvCopy(const VarDecl* vd) const {
 bool LoanChecker::futureLocal(const VarDecl* vd) {
   if (vd == nullptr || !vd->hasLocalStorage() || vd->getType()->isReferenceType()) return false;
   const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (rd == nullptr || pork::library::projectDeclaration(*rd)) return false;
   std::string n = rd->getQualifiedNameAsString();
   return n == "std::future" || pork::taskThreadRecord(rd) || threadVector(vd) || futureVector(vd);  // STN-249
 }
@@ -2086,7 +2086,7 @@ bool LoanChecker::futureVector(const VarDecl* vd) {
     return false;
   const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
   return e != nullptr && e->getQualifiedNameAsString() == "std::future" &&
-         e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
+         pork::library::systemDeclaration(*e);
 }
 
 // STN-210: the vector of a join loop (JoinLoop.hpp), else nullptr.
@@ -2101,7 +2101,7 @@ bool LoanChecker::threadVector(const VarDecl* vd) {
     return false;
   const CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
   return e != nullptr && e->getQualifiedNameAsString() == "std::jthread" &&
-         e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
+         pork::library::systemDeclaration(*e);
 }
 
 // STN-206: the constructor that starts the thread of a local std::jthread.

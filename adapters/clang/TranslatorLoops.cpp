@@ -138,7 +138,7 @@ bool Translator::searchRound(const Stmt* body, const VarDecl* element, std::set<
     QualType t = e->getType().getNonReferenceType();
     if (t->isPointerType()) return false;
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    if (rd == nullptr || !sm_.isInSystemHeader(rd->getLocation())) return false;
+    if (rd == nullptr || pork::library::projectDeclaration(*rd)) return false;
     static const std::set<std::string> streams = {
         "std::basic_ostream",  "std::basic_istream",       "std::basic_iostream",      "std::basic_ios",
         "std::basic_ofstream", "std::basic_ifstream",      "std::basic_fstream",       "std::basic_ostringstream",
@@ -940,7 +940,7 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
   std::vector<const Stmt*> loops;
   std::vector<const Stmt*> declLoops;
   bool afterDecl = false;
-  auto userCode = [&](const FunctionDecl* f) { return f == nullptr || !isTrustedCallee(*f, sm_); };
+  auto userCode = [&](const FunctionDecl* f) { return f == nullptr || !isTrustedCallee(*f); };
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
     if (st == nullptr) return;
     if (const auto* ds = dyn_cast<DeclStmt>(st))
@@ -1211,7 +1211,7 @@ Text Translator::local(const VarDecl& vd) {
     if (const auto* call = dyn_cast<CallExpr>(target)) {
       const FunctionDecl* callee = call->getDirectCallee();
       if (callee != nullptr && t.isConstant(ctx_) && callee->getReturnType()->isLValueReferenceType() &&
-          !isTrustedCallee(*callee, sm_)) {
+          !isTrustedCallee(*callee)) {
         if (auto why = copyChangesMeaning(vd, *call))
           return fail("const reference '" + vd.getNameAsString() + "' to the result of '" +
                       callee->getNameAsString() + "' would be a copy in C, " + *why);
@@ -1295,7 +1295,7 @@ bool Translator::hasRefFields(const CXXRecordDecl* rd, int depth) {
   if (rd == nullptr || !rd->hasDefinition() || depth > 16 || sequenceSpec(rd) || optionalSpec(rd) || variantSpec(rd))
     return false;
   // Ett fält av std-typ: dess C-struct är porks modell, inte fälten i libstdc++.
-  if (depth > 0 && sm_.isInSystemHeader(rd->getDefinition()->getLocation())) return false;
+  if (depth > 0 && pork::library::systemDeclaration(*rd->getDefinition())) return false;
   for (const FieldDecl* f : allFields(*rd->getDefinition()))
     if (f->getType()->isReferenceType() ||
         hasRefFields(f->getType().getCanonicalType()->getAsCXXRecordDecl(), depth + 1))
@@ -1891,7 +1891,7 @@ Text Translator::targetsCall(const std::vector<const FunctionDecl*>& targets, co
     if (callee.getCanonicalDecl() == fd_.getCanonicalDecl() && at.isValid())
       openRound("the recursive call", lineOf(at));
     std::string name;
-    if (isTrustedCallee(callee, sm_)) {
+    if (isTrustedCallee(callee)) {
       TRY(n, contractFor(callee));
       name = n;
     } else {
@@ -1999,7 +1999,7 @@ const Expr* peelView(const Expr* e) {
 std::string viewName(const Expr* e) {
   const auto* dr = dyn_cast<DeclRefExpr>(peelView(e));
   const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return "";
+  if (vd == nullptr || pork::library::projectDeclaration(*vd)) return "";
   std::string n = vd->getQualifiedNameAsString();
   return n.starts_with("std::ranges::views::") ? n.substr(20) : "";
 }
@@ -2047,7 +2047,7 @@ Text Translator::viewCallable(const Expr* callable, const std::string& element, 
     named = u->getSubExpr()->IgnoreParenImpCasts();
   const auto* dr = dyn_cast<DeclRefExpr>(named);
   const auto* f = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
-  if (f == nullptr || isTrustedCallee(*f, sm_) ||
+  if (f == nullptr || isTrustedCallee(*f) ||
       (isa<CXXMethodDecl>(f) && objectMember(cast<CXXMethodDecl>(f))))
     return fail("function of a view that is neither a lambda nor a function of the program (not translated yet)");
   std::string name = cFunctionName(*f);
@@ -2064,7 +2064,7 @@ std::optional<Text> Translator::viewRangeFor(const CXXForRangeStmt& rf, const st
   if (oc == nullptr) return std::nullopt;
   bool iota = oc->getOperator() == OO_Call && oc->getNumArgs() == 3 && viewName(oc->getArg(0)) == "iota";
   bool pipe = oc->getOperator() == OO_Pipe && oc->getNumArgs() == 2 && oc->getDirectCallee() != nullptr &&
-              sm_.isInSystemHeader(oc->getDirectCallee()->getLocation());
+              pork::library::systemDeclaration(*oc->getDirectCallee());
   if (!iota && !pipe) return std::nullopt;
   const VarDecl& var = *rf.getLoopVariable();
   std::string x = varName(var);

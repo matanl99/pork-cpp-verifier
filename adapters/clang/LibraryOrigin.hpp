@@ -9,14 +9,65 @@
 
 namespace pork::library {
 
-// Keep the questions separate. A program specialization in std can be a
-// library call for flow and still have a body whose exceptions we inspect.
+// Where a declaration comes from: the one place pork asks clang. Every
+// rule reads the origin through the named queries below, never clang's
+// isInSystemHeader or isInStdNamespace itself.
+//
+// The questions stay separate. "In a system header" (the library's code,
+// whose body is not the project's to check), "in namespace std" (the
+// library's names, also a program's specialization of a std template)
+// and "the project's" are different answers: a program specialization in
+// std is a library call for flow, and its body is still inspected.
+enum class Origin {
+  project,                // declared outside a system header
+  projectSpecialization,  // in namespace std, declared outside a system header
+  std,                    // in namespace std or __gnu_cxx, in a system header
+  libc,                   // in a system header, at namespace scope outside a namespace
+  outside,                // in a system header, any other library
+};
+
+struct OriginOf {
+  Origin origin;
+  const char* reason;  // what decided it, for a message
+};
+
+// A location in a system header (a header found through a system include
+// path, -isystem, or marked with #pragma GCC system_header).
+inline bool systemLocation(const clang::SourceManager& sm, clang::SourceLocation at) {
+  return sm.isInSystemHeader(at);
+}
+
 inline bool inStdNamespace(const clang::Decl& d) {
   return d.isInStdNamespace();
 }
 
+// The context is namespace std itself (not one nested in it).
+inline bool stdContext(const clang::DeclContext& dc) {
+  return dc.isStdNamespace();
+}
+
 inline bool systemDeclaration(const clang::Decl& d) {
-  return d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation());
+  return systemLocation(d.getASTContext().getSourceManager(), d.getLocation());
+}
+
+inline bool loanNamespace(const clang::Decl& d);
+
+inline OriginOf origin(const clang::Decl& d) {
+  if (!systemDeclaration(d))
+    return inStdNamespace(d) ? OriginOf{Origin::projectSpecialization, "in namespace std, outside a system header"}
+                             : OriginOf{Origin::project, "outside a system header"};
+  if (loanNamespace(d)) return {Origin::std, "in namespace std or __gnu_cxx, in a system header"};
+  if (d.getDeclContext()->getRedeclContext()->isTranslationUnit())
+    return {Origin::libc, "at namespace scope in a system header"};
+  return {Origin::outside, "in a system header"};
+}
+
+// The named queries. Each is what origin() would answer, asked without
+// building the whole answer where it is on a hot path.
+
+// The project's own declaration: project or projectSpecialization.
+inline bool projectDeclaration(const clang::Decl& d) {
+  return !systemDeclaration(d);
 }
 
 inline bool loanNamespace(const clang::Decl& d) {
@@ -76,7 +127,7 @@ inline bool rangesNamespace(const clang::DeclContext* dc) {
     if (!inl->isInline()) break;
     parent = inl->getParent();
   }
-  return parent->isStdNamespace();
+  return stdContext(*parent);
 }
 
 inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {

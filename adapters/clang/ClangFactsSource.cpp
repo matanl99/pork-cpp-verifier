@@ -33,6 +33,7 @@
 #include "StdintGroup.hpp"
 #include "WindowsCondition.hpp"
 #include "ViewType.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/DeclFriend.h>
 #include <clang/AST/ASTConsumer.h>
@@ -422,7 +423,7 @@ class CompilerMacros : public PPCallbacks {
     std::string where, macro, name;
   };
   bool project(SourceLocation at) const {
-    if (at.isInvalid() || sm_.isInSystemHeader(at)) return false;
+    if (at.isInvalid() || pork::library::systemLocation(sm_, at)) return false;
     SourceLocation e = sm_.getExpansionLoc(at);
     PresumedLoc p = sm_.getPresumedLoc(e);
     return p.isValid() && !annotationHeader(p.getFilename(), sm_.getBufferData(sm_.getFileID(e)));
@@ -530,7 +531,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     for (const FunctionDecl* d : base->redecls()) {
       SourceRange dr = d->getSourceRange();
       SourceLocation db = sm_.getExpansionLoc(dr.getBegin()), de = sm_.getExpansionLoc(dr.getEnd());
-      if (db.isInvalid() || sm_.isInSystemHeader(db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
+      if (db.isInvalid() || pork::library::systemLocation(sm_, db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
       FileID f = sm_.getFileID(db);
       unsigned lo = sm_.getFileOffset(db), hi = sm_.getFileOffset(de), from = leadOf(*d, f, lo);
       for (const CompilerCode::Group& g : code_.groups)
@@ -578,7 +579,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
   std::map<std::string, std::pair<std::string, unsigned>> declHashes() const {
     std::map<std::string, std::pair<std::string, unsigned>> out;
     for (const Decl* d : texts_) {
-      if (sm_.isInSystemHeader(d->getLocation())) continue;
+      if (pork::library::systemDeclaration(*d)) continue;
       const auto* nd = dyn_cast<NamedDecl>(d);
       if (nd == nullptr || nd->getDeclName().isEmpty()) continue;
       std::optional<unsigned> h;
@@ -681,7 +682,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     // CF6: en egen post: fältens typer, arraygränser och initierare, baser
     // och mallargument (en gång per post).
     if (const auto* rd = dyn_cast<CXXRecordDecl>(d); rd != nullptr && rd->hasDefinition() &&
-                                                     !sm_.isInSystemHeader(rd->getLocation()) &&
+                                                     pork::library::projectDeclaration(*rd) &&
                                                      seen_.insert(rd->getDefinition()).second) {
       const CXXRecordDecl* def = rd->getDefinition();
       for (const FieldDecl* f : def->fields()) {
@@ -745,7 +746,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     SourceLocation e = sm_.getExpansionRange(text->getEndLoc()).getEnd();
     if (const auto* rd = dyn_cast<RecordDecl>(text); rd != nullptr && rd->getBraceRange().getBegin().isValid())
       e = sm_.getExpansionLoc(rd->getBraceRange().getBegin());
-    if (b.isInvalid() || e.isInvalid() || sm_.isInSystemHeader(b) || sm_.getFileID(b) != sm_.getFileID(e))
+    if (b.isInvalid() || e.isInvalid() || pork::library::systemLocation(sm_, b) || sm_.getFileID(b) != sm_.getFileID(e))
       return std::nullopt;
     FileID f = sm_.getFileID(b);
     // A class's or enum's own attributes come after its keyword; what stands
@@ -799,7 +800,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
       explicit Finder(const SourceManager& s) : sm(s) {}
       void body(const FunctionDecl& f) {
         const FunctionDecl* def = f.getDefinition();
-        if (def == nullptr || def->getBody() == nullptr || sm.isInSystemHeader(def->getLocation()) ||
+        if (def == nullptr || def->getBody() == nullptr || pork::library::systemDeclaration(*def) ||
             !seen.insert(def).second)
           return;
         TraverseStmt(def->getBody());
@@ -838,7 +839,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
       explicit Finder(const SourceManager& s) : sm(s) {}
       void body(const FunctionDecl& f) {
         const FunctionDecl* def = f.getDefinition();
-        if (def == nullptr || def->getBody() == nullptr || sm.isInSystemHeader(def->getLocation()) ||
+        if (def == nullptr || def->getBody() == nullptr || pork::library::systemDeclaration(*def) ||
             !seen.insert(def).second)
           return;
         TraverseStmt(def->getBody());
@@ -1519,7 +1520,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       return true;
     const SourceManager& sm = ctx_.getSourceManager();
     SourceLocation loc = sm.getExpansionLoc(v->getLocation());
-    if (sm.isInSystemHeader(loc)) return true;
+    if (pork::library::systemLocation(sm, loc)) return true;
     std::string usr = usrOf(*v);
     if (usr.empty()) return true;
     usr = "init:" + usr;
@@ -1555,11 +1556,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
         // One inherited from a library class (a std exception, STN-83) is
         // checked at its call, as before.
         if (const CXXConstructorDecl* base = c->getInheritedConstructor().getConstructor();
-            base != nullptr && !ctx_.getSourceManager().isInSystemHeader(base->getLocation()))
+            base != nullptr && pork::library::projectDeclaration(*base))
           VisitFunctionDecl(c);
     // SHD-15: for a delivery, the special members the compiler defined for
     // a type of the project (VisitFunctionDecl takes those with a body).
-    if (notes_.forDelivery && !ctx_.getSourceManager().isInSystemHeader(rd->getLocation()))
+    if (notes_.forDelivery && pork::library::projectDeclaration(*rd))
       for (Decl* d : rd->decls())
         if (auto* m = dyn_cast<CXXMethodDecl>(d); m != nullptr && m->isImplicit() && m->hasBody())
           VisitFunctionDecl(m);
@@ -1568,7 +1569,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
   bool VisitFunctionDecl(FunctionDecl* fd) override {
     if (trust_.receipts && !fd->isTemplated() && fd->isExternallyVisible() &&
-        !ctx_.getSourceManager().isInSystemHeader(fd->getLocation())) {
+        pork::library::projectDeclaration(*fd)) {
       auto key = usrOf(*fd);
       if (const auto* entry = trust_.receipts->find(key)) {
         comparedReceipts_.insert(key);
@@ -1630,7 +1631,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
     const SourceManager& sm = ctx_.getSourceManager();
     SourceLocation loc = sm.getExpansionLoc(fd->getLocation());
-    if (sm.isInSystemHeader(loc)) return true;
+    if (pork::library::systemLocation(sm, loc)) return true;
 
     std::string usr = usrOf(*fd);
     if (usr.empty()) return true;
@@ -2083,7 +2084,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     for (const CallExpr* c : everyRequirement_) {
       if (owned_.contains(c)) continue;
       SourceLocation loc = sm.getExpansionLoc(c->getBeginLoc());
-      if (sm.isInSystemHeader(loc)) continue;
+      if (pork::library::systemLocation(sm, loc)) continue;
       PresumedLoc p = sm.getPresumedLoc(loc);
       stray_.push_back({p.getFilename(), p.getLine(), p.getColumn(), placeOf(*c), "is outside a function body", false,
                         occurrenceOf(c, ""), scopePath(sm, p.getFilename())});
@@ -2115,7 +2116,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     const SourceManager& sm = ctx_.getSourceManager();
     for (const CallExpr* c : misplacedRequirements(fd)) {
       SourceLocation loc = sm.getExpansionLoc(c->getBeginLoc());
-      if (sm.isInSystemHeader(loc)) continue;
+      if (pork::library::systemLocation(sm, loc)) continue;
       PresumedLoc p = sm.getPresumedLoc(loc);
       stray_.push_back({p.getFilename(), p.getLine(), p.getColumn(), "the body of '" + displayName(fd) + "'",
                         "must come before all other statements", true, occurrenceOf(c, usrOf(fd)),
@@ -2190,7 +2191,7 @@ class Consumer : public SemaConsumer {
       DiagnosticsEngine& diag;
       unsigned id;
       Marks(const SourceManager& s, DiagnosticsEngine& d, unsigned i) : sm(s), diag(d), id(i) {}
-      bool mine(SourceLocation at) const { return at.isValid() && !sm.isInSystemHeader(at); }
+      bool mine(SourceLocation at) const { return at.isValid() && !pork::library::systemLocation(sm, at); }
       bool VisitDecl(Decl* d) override {
         for (const auto* a : d->specific_attrs<AnnotateAttr>())
           if (mine(a->getLocation()))
@@ -2279,7 +2280,7 @@ class Consumer : public SemaConsumer {
         // Resolve deferred cleanup promises while Sema still owns this AST.
         bool VisitCXXNewExpr(CXXNewExpr* expr) override {
           if (!sema || expr->isTypeDependent() || expr->getAllocatedType()->isDependentType() ||
-              sema->getSourceManager().isInSystemHeader(expr->getExprLoc())) return true;
+              pork::library::systemLocation(sema->getSourceManager(), expr->getExprLoc())) return true;
           const auto* rd = expr->getAllocatedType()->getAsCXXRecordDecl();
           if (!rd || !rd->hasDefinition() || rd->isDependentContext()) return true;
           const auto* dtor = rd->getDefinition()->getDestructor();
@@ -2327,7 +2328,7 @@ class Consumer : public SemaConsumer {
             names.replacements.emplace_back(usrOf(*fd), std::move(b));
           }
           if (const auto* label = fd->getAttr<AsmLabelAttr>(); label &&
-              !fd->getASTContext().getSourceManager().isInSystemHeader(label->getLocation()))
+              !pork::library::systemLocation(fd->getASTContext().getSourceManager(), label->getLocation()))
             if (auto key = usrOf(*fd); !key.empty()) names.asmLabels.insert(key);
           const auto* md = dyn_cast<CXXMethodDecl>(fd);
           if (fd->isNoReturn() && ((names.multipleUnits && fd->isExternallyVisible()) ||
@@ -2400,7 +2401,7 @@ class Consumer : public SemaConsumer {
       }
       void note(const std::string& n, SourceLocation at) {
         if (!wanted.contains(n)) return;
-        (sm.isInSystemHeader(at) ? out.system : out.project).insert(n);
+        (pork::library::systemLocation(sm, at) ? out.system : out.project).insert(n);
       }
     } names(ctx.getSourceManager(), trust_.userTypes, names_);
     names.TraverseDecl(ctx.getTranslationUnitDecl());
@@ -2444,7 +2445,7 @@ class HiddenCode : public PPCallbacks {
     auto group = open_.back();
     open_.pop_back();
     last_ = group.at.isValid();
-    if (!last_ || sm_.isInSystemHeader(group.at)) return;
+    if (!last_ || pork::library::systemLocation(sm_, group.at)) return;
     const auto path = sm_.getFilename(group.at);
     auto buf = sm_.getBufferData(sm_.getFileID(group.at));
     if (annotationHeader(path, buf)) return;
@@ -2464,7 +2465,7 @@ class HiddenCode : public PPCallbacks {
   void SourceRangeSkipped(SourceRange range, SourceLocation) override {
     if (!last_) return;
     SourceLocation at = range.getBegin();
-    if (at.isInvalid() || sm_.isInSystemHeader(at)) return;
+    if (at.isInvalid() || pork::library::systemLocation(sm_, at)) return;
     SourceLocation e = sm_.getExpansionLoc(at);
     PresumedLoc p = sm_.getPresumedLoc(e);
     if (p.isInvalid()) return;

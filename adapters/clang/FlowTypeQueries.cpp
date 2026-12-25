@@ -28,13 +28,13 @@ std::optional<std::string> ownershipQuery(const FunctionDecl& f) {
 bool stdIterator(const CXXRecordDecl* rd) {
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
-  return rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
+  return pork::library::systemDeclaration(*rd) &&
          !lookupName(*rd, "iterator_category").empty();
 }
 
 // A comparison or difference operator declared in a system header.
 bool iteratorOperator(const FunctionDecl& f) {
-  if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return false;
+  if (pork::library::projectDeclaration(f)) return false;
   switch (f.getOverloadedOperator()) {
     case OO_EqualEqual:
     case OO_ExclaimEqual:

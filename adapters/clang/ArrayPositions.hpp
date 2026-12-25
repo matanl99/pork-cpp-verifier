@@ -531,7 +531,7 @@ class Finder : public DynamicRecursiveASTVisitor {
   }
   bool VisitCallExpr(CallExpr* call) override {
     const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !ctx_.getSourceManager().isInSystemHeader(f->getLocation())) return true;
+    if (f == nullptr || pork::library::projectDeclaration(*f)) return true;
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
       stringCopy(*mc);
       return true;
@@ -554,7 +554,7 @@ class Finder : public DynamicRecursiveASTVisitor {
   // the array (checked here), of the element type T.
   bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
     const CXXConstructorDecl* ctor = ce->getConstructor();
-    if (ctor == nullptr || ce->getNumArgs() != 1 || !ctx_.getSourceManager().isInSystemHeader(ctor->getLocation()))
+    if (ctor == nullptr || ce->getNumArgs() != 1 || pork::library::projectDeclaration(*ctor))
       return true;
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
     if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::mdspan" ||

@@ -2,6 +2,7 @@
 // std::vector<std::jthread>, with optional scalar work in the body.
 #pragma once
 #include "ThreadFlow.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
@@ -19,7 +20,7 @@ inline bool localThreadVector(const clang::VarDecl* vd) {
     return false;
   const clang::CXXRecordDecl* e = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
   return e != nullptr && e->getQualifiedNameAsString() == "std::jthread" &&
-         e->getASTContext().getSourceManager().isInSystemHeader(e->getLocation());
+         pork::library::systemDeclaration(*e);
 }
 
 inline bool joinsLoopElement(const clang::Stmt* body, const clang::VarDecl* t) {

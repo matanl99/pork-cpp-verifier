@@ -3,6 +3,7 @@
 #include "OwnerSlot.hpp"
 #include "LocalCheck.hpp"
 #include "PureExchange.hpp"
+#include "LibraryOrigin.hpp"
 #include <clang/Basic/SourceManager.h>
 
 namespace pork {
@@ -97,7 +98,7 @@ struct Execution {
     if (field && literalExchange(e, field == &size)) {
       const auto* call = cast<CallExpr>(e);
       if (!fromPeer(call->getArg(0), *field) || row.same ||
-          !method.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation()))
+          pork::library::projectDeclaration(*call->getDirectCallee()))
         return fail("invalid exchange");
       if (field == &size) {
         self.length = std::exchange(other.length, Extent{});
@@ -224,7 +225,7 @@ struct Execution {
     if (const auto* call = dyn_cast<CallExpr>(s); call && call->getNumArgs() == 2 &&
         call->getDirectCallee() && call->getDirectCallee()->getQualifiedNameAsString() == "std::swap" &&
         isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts()) &&
-        method.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation())) {
+        pork::library::systemDeclaration(*call->getDirectCallee())) {
       const auto* a = call->getArg(0);
       const auto* b = call->getArg(1);
       if (isThisField(a, pointer) && fromPeer(b, pointer) && self.data.slot.valid() && source().data.slot.valid()) {

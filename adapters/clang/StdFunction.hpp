@@ -21,6 +21,7 @@
 #include <set>
 #include <utility>
 #include <vector>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -29,7 +30,7 @@ inline const clang::ClassTemplateSpecializationDecl* stdFunctionClass(const clan
   using namespace clang;
   const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(dc);
   if (rd == nullptr || rd->getQualifiedNameAsString() != "std::function") return nullptr;
-  if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return nullptr;
+  if (pork::library::projectDeclaration(*rd)) return nullptr;
   return rd;
 }
 
@@ -208,7 +209,7 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
       callee = ce->getConstructor();
       args.assign(ce->arg_begin(), ce->arg_end());
     }
-    if (callee == nullptr || ctx.getSourceManager().isInSystemHeader(callee->getLocation())) return std::nullopt;
+    if (callee == nullptr || pork::library::systemDeclaration(*callee)) return std::nullopt;
     for (unsigned j = 0; j < args.size() && j < callee->getNumParams(); ++j)
       if (args[j]->IgnoreImplicit() == e->IgnoreImplicit() && callableParameter(*callee->getParamDecl(j)))
         return std::pair{callee, j};
@@ -289,7 +290,7 @@ inline CallableUses callableUses(const clang::FunctionDecl& fd) {
       // STN-202: a local std::function that borrows, handed to a parameter of
       // the program's own function, borrows as a callback does.
       if (const VarDecl* local = borrowingFunctionArgument(args[j]);
-          local != nullptr && !ctx.getSourceManager().isInSystemHeader(callee->getLocation()) &&
+          local != nullptr && pork::library::projectDeclaration(*callee) &&
           callableParameter(*callee->getParamDecl(j))) {
         out.borrowed.emplace_back(callee, j);
         continue;

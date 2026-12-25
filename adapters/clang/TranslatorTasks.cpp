@@ -94,7 +94,7 @@ static bool plainValue(QualType t, int depth = 0) {
   if (t->isArithmeticType() || t->isEnumeralType()) return true;
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || rd->isUnion() || rd->isLambda() ||
-      rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      pork::library::systemDeclaration(*rd))
     return false;
   rd = rd->getDefinition();
   if (!rd->isTriviallyCopyable() || rd->isPolymorphic()) return false;
@@ -149,7 +149,7 @@ std::optional<std::string> Translator::taskForm(Task& task) const {
     if (le->getLambdaClass()->isGenericLambda()) return head + "a generic lambda" + tail;
     task.lambda = le;
     fn = le->getCallOperator();
-  } else if (fn == nullptr || sm_.isInSystemHeader(fn->getLocation()) ||
+  } else if (fn == nullptr || pork::library::systemDeclaration(*fn) ||
              (isa<CXXMethodDecl>(fn) && !cast<CXXMethodDecl>(fn)->isStatic())) {
     return head + "a callable that is not a function of the program or a lambda" + tail;
   } else if (fn->getCanonicalDecl() == fd_.getCanonicalDecl()) {
@@ -464,7 +464,7 @@ std::string Translator::stopSeen() {
 // any other member of it, so nothing assigns it).
 bool Translator::stopState(const ParmVarDecl& p) const {
   const auto* rd = p.getType().getNonReferenceType()->getAsCXXRecordDecl();
-  if (rd == nullptr || rd->getQualifiedNameAsString() != "std::stop_token" || !sm_.isInSystemHeader(rd->getLocation()))
+  if (rd == nullptr || rd->getQualifiedNameAsString() != "std::stop_token" || pork::library::projectDeclaration(*rd))
     return false;
   return llvm::is_contained(fd_.parameters(), &p) && (!p.getType()->isReferenceType() || p.getType().getNonReferenceType().isConstQualified());
 }

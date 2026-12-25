@@ -431,7 +431,7 @@ bool LoanChecker::stdExceptionFromMessage(const Expr* op) {
   if (ce == nullptr || ce->getNumArgs() != 1) return false;
   const CXXRecordDecl* rd = ce->getConstructor()->getParent();
   if (!types.contains(rd->getQualifiedNameAsString()) ||
-      !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      pork::library::projectDeclaration(*rd))
     return false;
   QualType param = ce->getConstructor()->getParamDecl(0)->getType().getNonReferenceType();
   if (param->isPointerType()) return isa<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
@@ -617,7 +617,7 @@ void LoanChecker::collectInit(const Expr* i, std::vector<PlaceRef>& out, const S
 // std::swap of two lvalues of a trivially copyable (non-class or
 // trivially copyable class) type: a swap with itself is defined.
 bool LoanChecker::selfSwapDefined(const FunctionDecl* fd, const Stmt* call, const Expr* a, const Expr* b) const {
-  if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || fd->getQualifiedNameAsString() != "std::swap")
+  if (fd == nullptr || pork::library::projectDeclaration(*fd) || fd->getQualifiedNameAsString() != "std::swap")
     return false;
   const auto* c = dyn_cast<CallExpr>(call);
   if (c == nullptr || c->getNumArgs() != 2 || a == nullptr || b == nullptr) return false;
@@ -761,14 +761,14 @@ std::vector<LoanChecker::Operand> LoanChecker::operands(const CallExpr* c, const
     if (i == 0 && fd != nullptr &&
         (standardFile(c->getArg(0)) || !standardStream(c->getArg(0)).empty() ||
          !streamParameter(c->getArg(0)).empty()) &&
-        sm_.isInSystemHeader(fd->getLocation()) &&
+        pork::library::systemDeclaration(*fd) &&
         (fd->getQualifiedNameAsString() == "std::print" || fd->getQualifiedNameAsString() == "std::println" ||
          fd->getQualifiedNameAsString() == "fmt::print" || fd->getQualifiedNameAsString() == "fmt::println" ||
          (fd->getIdentifier() != nullptr && fd->getName() == "fprintf" && standardFile(c->getArg(0)))))
       continue;
     // std::cout, std::cerr, std::clog or std::cin for a stream
     // parameter is no place in the program's data either.
-    if (fd != nullptr && !sm_.isInSystemHeader(fd->getLocation()) && p < fd->getNumParams() &&
+    if (fd != nullptr && pork::library::projectDeclaration(*fd) && p < fd->getNumParams() &&
         (isOutputStreamRef(fd->getParamDecl(p)->getType()) || isInputStreamRef(fd->getParamDecl(p)->getType())) &&
         (!standardStream(c->getArg(i)).empty() || inputStream(c->getArg(i)) == "std::cin"))
       continue;
@@ -1417,7 +1417,7 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
   // stream, its left operand, and holds nothing of what it writes or reads
   // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
-      oc != nullptr && fd != nullptr && sm_.isInSystemHeader(fd->getLocation()) && oc->getNumArgs() == 2 &&
+      oc != nullptr && fd != nullptr && pork::library::systemDeclaration(*fd) && oc->getNumArgs() == 2 &&
       (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater)) {
     QualType st = c->getCallReturnType(fd_.getASTContext());
     if (isOutputStreamRef(st) || isInputStreamRef(st)) {

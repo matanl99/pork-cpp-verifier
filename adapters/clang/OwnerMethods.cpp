@@ -2,6 +2,7 @@
 #include "OwnerSlot.hpp"
 #include "LocalCheck.hpp"
 #include "PureExchange.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/Basic/SourceManager.h>
 #include <functional>
@@ -145,7 +146,7 @@ class Method {
     OwnerSlot* source = nullptr;
     if (literalExchange(e)) {
       const auto* call = cast<CallExpr>(e);
-      if (evidence && !field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation()))
+      if (evidence && pork::library::projectDeclaration(*call->getDirectCallee()))
         return fail(e, "non-library exchange");
       source = slot(p, call->getArg(0));
       permit(call->getArg(0)->IgnoreParenImpCasts());
@@ -220,7 +221,7 @@ class Method {
     const auto* source = dyn_cast<MemberExpr>(call->getArg(0)->IgnoreParenImpCasts());
     return source && !source->isArrow() && source->getMemberDecl() == member &&
            variable(source->getBase()) == peer &&
-           field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation());
+           pork::library::systemDeclaration(*call->getDirectCallee());
   }
 
   bool walk(Path& p, const Stmt* s) {
@@ -301,7 +302,7 @@ class Method {
       auto* a = slot(p, call->getArg(0));
       auto* b = slot(p, call->getArg(1));
       if (a && b) {
-        if (evidence && !field.getASTContext().getSourceManager().isInSystemHeader(call->getDirectCallee()->getLocation()))
+        if (evidence && pork::library::projectDeclaration(*call->getDirectCallee()))
           return fail(call, "non-library swap");
         return a->swapWith(*b) || fail(call, "swap of invalid fields");
       }

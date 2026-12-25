@@ -64,7 +64,7 @@ bool refLike(QualType t) {
   // En egen klass är det också om ett fält eller en bas är det (en struct med
   // ett std::span<T>-fält). I std är fälten intern representation (vector
   // har pekare): där räknas bara typerna ovan.
-  bool system = rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+  bool system = pork::library::systemDeclaration(*rd);
   // std::valarray owns the array its pointer field holds ([valarray.cons]):
   // a write through it is a write of the valarray itself; a
   // std::initializer_list's array is const ([support.initlist]): nothing is
@@ -106,7 +106,7 @@ bool holdsView(QualType t, unsigned depth = 0) {
   std::string name = rd->getQualifiedNameAsString();
   if (name == "std::basic_string_view" || name == "std::span" || name == "std::reference_wrapper") return true;
   if (!lookupName(*rd, "iterator_category").empty()) return true;
-  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (pork::library::systemDeclaration(*rd)) return false;
   for (const FieldDecl* f : rd->fields())
     if (holdsView(f->getType(), depth + 1)) return true;
   for (const CXXBaseSpecifier& b : rd->bases())
@@ -125,7 +125,7 @@ bool holdsReference(QualType t, std::set<const CXXRecordDecl*>& seen) {
   rd = rd->getDefinition();
   if (!seen.insert(rd).second || rd->isLambda()) return false;  // lambdor: egen hantering
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
-      spec != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+      spec != nullptr && pork::library::systemDeclaration(*rd)) {
     for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<R, int>
       if (holdsReference(a, seen)) return true;
     return false;
@@ -159,7 +159,7 @@ bool stdComparison(const FunctionDecl& f) {
     case OO_Greater:
     case OO_GreaterEqual:
     case OO_Spaceship:
-      return f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation());
+      return pork::library::systemDeclaration(f);
     default:
       return false;
   }
@@ -879,10 +879,10 @@ class Builder {
     }
     if (const auto* c = dyn_cast<CallExpr>(e)) {
       const FunctionDecl* f = c->getDirectCallee();
-      if (f == nullptr || !f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation())) return false;
+      if (f == nullptr || pork::library::projectDeclaration(*f)) return false;
       const DeclContext* dc = f->getDeclContext();
-      while (dc != nullptr && !dc->isStdNamespace() && !dc->isTranslationUnit()) dc = dc->getParent();
-      if (dc == nullptr || !dc->isStdNamespace()) return false;
+      while (dc != nullptr && !pork::library::stdContext(*dc) && !dc->isTranslationUnit()) dc = dc->getParent();
+      if (dc == nullptr || !pork::library::stdContext(*dc)) return false;
       bool any = false;
       for (unsigned i = isa<CXXOperatorCallExpr>(c) ? 1 : 0; i < c->getNumArgs(); ++i) {
         const Expr* a = c->getArg(i);
@@ -1101,7 +1101,7 @@ class Builder {
       return false;
     const FunctionDecl* def = f->getDefinition();
     if (def == nullptr || !def->hasBody() || hasAnnotation(*def, Annotation::trusted) ||
-        def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
+        pork::library::systemDeclaration(*def))
       return false;
     auto object = [&](const Expr* o) {
       if (o->getType()->isPointerType()) return addTargets(o, out);
@@ -3136,7 +3136,7 @@ class Builder {
       const Expr* v = a;
       if (const auto* call = dyn_cast<CallExpr>(a->IgnoreImplicit()); call != nullptr && call->getNumArgs() == 1)
         if (const FunctionDecl* fd = call->getDirectCallee();
-            fd != nullptr && fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+            fd != nullptr && pork::library::systemDeclaration(*fd))
           v = call->getArg(0);  // std::setw(n): manipulatorn läser n
       if (isa<DeclRefExpr>(v->IgnoreParenImpCasts()) && isa<FunctionDecl>(cast<DeclRefExpr>(v->IgnoreParenImpCasts())->getDecl()))
         continue;  // std::endl, std::hex: inget värde
@@ -3480,7 +3480,7 @@ class Builder {
     return false;
   }
   static bool fd_inSystem(const FunctionDecl* f) {
-    return f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation());
+    return pork::library::systemDeclaration(*f);
   }
 
   const FunctionDecl& fd_;

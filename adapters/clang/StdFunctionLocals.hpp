@@ -9,6 +9,7 @@
 
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ExprCXX.h>
@@ -146,7 +147,6 @@ inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFun
   std::map<const VarDecl*, std::shared_ptr<StdFunctionGroup>> out;
   const Stmt* body = fd.getBody();
   if (body == nullptr) return out;
-  const SourceManager& sm = fd.getASTContext().getSourceManager();
   std::set<const DeclRefExpr*> used;
   std::map<const VarDecl*, std::vector<StdFunctionSource>> sources;
   std::map<const VarDecl*, std::string> bad;
@@ -197,7 +197,7 @@ inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFun
         localOf(mc->getImplicitObjectArgument());
     if (const auto* ce = dyn_cast<CallExpr>(s); ce != nullptr && ce->getNumArgs() >= 3)
       if (const FunctionDecl* f = ce->getDirectCallee();
-          f != nullptr && sm.isInSystemHeader(f->getLocation()) &&
+          f != nullptr && pork::library::systemDeclaration(*f) &&
           (f->getQualifiedNameAsString() == "std::transform" || f->getQualifiedNameAsString() == "std::for_each"))
         if (const VarDecl* v = localOf(callableArgument(ce->getArg(ce->getNumArgs() - 1)))) inAlgorithm.insert(v);
     if (const auto* dr = dyn_cast<DeclRefExpr>(s)) refs.push_back(dr);

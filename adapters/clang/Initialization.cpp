@@ -8,6 +8,7 @@
 #include "TryPaths.hpp"
 #include "TypeRules.hpp"
 #include "StdOutput.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/ParentMap.h>
 #include <clang/Analysis/Analyses/PostOrderCFGView.h>
@@ -332,7 +333,7 @@ std::optional<std::set<std::string>> initParts(QualType t) {
 std::optional<unsigned> outArgument(const CallExpr& c, const Expr* arg, QualType varType) {
   if (isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const FunctionDecl* fd = c.getDirectCallee();
-  if (fd == nullptr || fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return std::nullopt;
+  if (fd == nullptr || pork::library::systemDeclaration(*fd)) return std::nullopt;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return std::nullopt;
   for (unsigned i = 0; i < c.getNumArgs() && i < fd->getNumParams(); ++i) {
     if (c.getArg(i) != arg) continue;
@@ -498,7 +499,7 @@ std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDe
 std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsWhole(
     const CallExpr& c, const std::map<const VarDecl*, InitTarget>& targets, const LoanSummaries* lib) {
   const FunctionDecl* fd = c.getDirectCallee();
-  if (lib == nullptr || fd == nullptr || !fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation()))
+  if (lib == nullptr || fd == nullptr || pork::library::projectDeclaration(*fd))
     return std::nullopt;
   LoanRule rule = libraryRule(*lib, fd);
   if (rule.origin.empty() || !rule.fills) return std::nullopt;

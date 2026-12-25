@@ -95,7 +95,7 @@ bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   // view of the elements its data handle (a pointer) points to, as
   // std::span is ([[gsl::Pointer]] there, not here).
   if (spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::mdspan" &&
-      rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && spec->getTemplateArgs().size() == 4 &&
+      pork::library::systemDeclaration(rd) && spec->getTemplateArgs().size() == 4 &&
       spec->getTemplateArgs()[3].getKind() == TemplateArgument::Type)
     if (const CXXRecordDecl* acc = spec->getTemplateArgs()[3].getAsType()->getAsCXXRecordDecl();
         acc != nullptr && acc->getQualifiedNameAsString() == "std::default_accessor")
@@ -105,13 +105,13 @@ bool isStdIteratorWrapper(const CXXRecordDecl& rd) {
   // _Bit_iterator, _Bit_const_iterator and their base _Bit_iterator_base)
   // point to a bit in the vector's storage.
   if ((n == "_Bit_iterator" || n == "_Bit_const_iterator" || n == "_Bit_iterator_base") && library::inStdNamespace(rd) &&
-      rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()))
+      pork::library::systemDeclaration(rd))
     return true;
   const auto* outer = dyn_cast<CXXRecordDecl>(rd.getDeclContext());
   if ((n != "_Iterator" && n != "_Sentinel") || outer == nullptr) return false;
   const auto* ns = dyn_cast<NamespaceDecl>(outer->getDeclContext()->getRedeclContext());
   return ns != nullptr && ns->getQualifiedNameAsString() == "std::ranges" && outer->getName().ends_with("_view") &&
-         rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation());
+         pork::library::systemDeclaration(rd);
 }
 
 std::string niebloid(const FunctionDecl& fd) {
@@ -168,7 +168,7 @@ struct LambdaOperators : DynamicRecursiveASTVisitor {
   bool VisitCXXConstructExpr(CXXConstructExpr* ce) override {
     const CXXConstructorDecl* ctor = ce->getConstructor();
     if (ctor == nullptr || !ctor->isDefaultConstructor() || ctor->isUserProvided() ||
-        ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+        pork::library::systemDeclaration(*ctor))
       return true;
     if (const FunctionDecl* def = nullptr; ctor->isDefined(def)) ctor = cast<CXXConstructorDecl>(def);
     if (!defaults.insert(ctor).second) return true;

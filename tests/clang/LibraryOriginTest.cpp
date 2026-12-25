@@ -4,6 +4,9 @@
 #include <clang/Tooling/Tooling.h>
 #include <gtest/gtest.h>
 
+#include <map>
+#include <string>
+
 namespace pork::library {
 namespace {
 
@@ -71,6 +74,56 @@ TEST(LibraryOrigin, NamespaceDeclarationAndDefinitionAreIndependent) {
     }
   }
   EXPECT_EQ(checked, 6u);
+}
+
+// One classifier: each declaration's origin, with what decided it. A
+// program's specialization of a std template is in namespace std and
+// still the project's.
+TEST(LibraryOrigin, EachDeclarationHasOneOrigin) {
+  using namespace clang;
+  constexpr auto header = R"(
+    #pragma clang system_header
+    namespace std { template<class T> struct hash; void ordinary(); }
+    namespace __gnu_cxx { void extension(); }
+    namespace other { void outside(); }
+    void platform();
+  )";
+  constexpr auto source = R"(
+    #include "origin.h"
+    struct Key {};
+    template<> struct std::hash<Key> { int operator()(Key) const { return 1; } };
+    void local() {}
+  )";
+  auto ast = tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp", "clang-tool",
+      std::make_shared<PCHContainerOperations>(), tooling::getClangStripDependencyFileAdjuster(),
+      {{"origin.h", header}});
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  std::map<std::string, Origin> seen;
+  auto record = [&](const NamedDecl& d) {
+    const OriginOf o = origin(d);
+    EXPECT_NE(std::string(o.reason), "");
+    EXPECT_EQ(projectDeclaration(d), o.origin == Origin::project || o.origin == Origin::projectSpecialization)
+        << d.getQualifiedNameAsString();
+    seen[d.getQualifiedNameAsString()] = o.origin;
+  };
+  for (const auto* d : ast->getASTContext().getTranslationUnitDecl()->decls()) {
+    if (const auto* ns = dyn_cast<NamespaceDecl>(d)) {
+      for (const auto* member : ns->decls())
+        if (const auto* f = dyn_cast<FunctionDecl>(member)) record(*f);
+    } else if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(d)) {
+      record(*spec);
+    } else if (const auto* nd = dyn_cast<NamedDecl>(d); nd != nullptr && !isa<NamespaceDecl>(d)) {
+      record(*nd);
+    }
+  }
+  EXPECT_EQ(seen.at("std::ordinary"), Origin::std);
+  EXPECT_EQ(seen.at("__gnu_cxx::extension"), Origin::std);
+  EXPECT_EQ(seen.at("other::outside"), Origin::outside);
+  EXPECT_EQ(seen.at("platform"), Origin::libc);
+  EXPECT_EQ(seen.at("Key"), Origin::project);
+  EXPECT_EQ(seen.at("local"), Origin::project);
+  EXPECT_EQ(seen.at("std::hash"), Origin::projectSpecialization);
 }
 
 }  // namespace

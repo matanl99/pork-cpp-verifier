@@ -9,6 +9,7 @@
 // what a call may change.
 
 #include "PorkHeader.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
@@ -86,7 +87,7 @@ inline void forEachBody(const clang::DeclContext& dc, const std::function<void(c
   using namespace clang;
   const SourceManager& sm = cast<Decl>(dc).getASTContext().getSourceManager();
   for (const Decl* d : dc.decls()) {
-    if (d->getLocation().isValid() && sm.isInSystemHeader(sm.getExpansionLoc(d->getLocation()))) continue;
+    if (d->getLocation().isValid() && pork::library::systemLocation(sm, sm.getExpansionLoc(d->getLocation()))) continue;
     if (const auto* fd = dyn_cast<FunctionDecl>(d); fd != nullptr && fd->doesThisDeclarationHaveABody())
       f(fd->getBody());
     if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d))
@@ -170,7 +171,7 @@ inline std::expected<std::vector<const clang::FunctionDecl*>, std::string> point
     if (f == nullptr) return name + " is given something other than the name of a function";
     // [namespace.std]/6: the address of a standard library function is
     // unspecified (it may not exist).
-    if (sm.isInSystemHeader(sm.getExpansionLoc(f->getLocation())))
+    if (pork::library::systemLocation(sm, sm.getExpansionLoc(f->getLocation())))
       return name + " is given '" + f->getQualifiedNameAsString() + "', a function of the standard library";
     f = f->getCanonicalDecl();
     if (std::ranges::find(targets, f) == targets.end()) targets.push_back(f);
@@ -319,7 +320,7 @@ inline std::optional<std::string> pointerUseProblem(
         // (Checker::callArgument) requires each to be Stone and not throw.
         if (const auto* c = dyn_cast_or_null<CallExpr>(q); c != nullptr && c->getCallee()->IgnoreParens() != rv)
           if (const FunctionDecl* f = c->getDirectCallee();
-              f != nullptr && !sm.isInSystemHeader(sm.getExpansionLoc(f->getLocation())))
+              f != nullptr && !pork::library::systemLocation(sm, sm.getExpansionLoc(f->getLocation())))
             for (unsigned k = 0; k < c->getNumArgs() && k < f->getNumParams(); ++k)
               if (c->getArg(k)->IgnoreParens() == rv &&
                   ((f->getDefinition() != nullptr && localFunctionPointer(*f->getDefinition()->getParamDecl(k))) ||
@@ -330,7 +331,7 @@ inline std::optional<std::string> pointerUseProblem(
         // take it (it calls it before it returns) is the caller's check.
         if (const auto* c = dyn_cast_or_null<CallExpr>(q); c != nullptr && c->getCallee()->IgnoreParens() != rv)
           if (const FunctionDecl* f = c->getDirectCallee();
-              f != nullptr && sm.isInSystemHeader(sm.getExpansionLoc(f->getLocation())) &&
+              f != nullptr && pork::library::systemLocation(sm, sm.getExpansionLoc(f->getLocation())) &&
               std::ranges::any_of(c->arguments(), [&](const Expr* a) { return a->IgnoreParens() == rv; }))
             return;
       }

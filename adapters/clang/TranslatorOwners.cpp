@@ -18,7 +18,7 @@ bool Translator::runsUserDestructor(QualType t, std::set<const CXXRecordDecl*>& 
   if (rd == nullptr) return false;
   rd = rd->getDefinition();
   if (rd == nullptr || !seen.insert(rd).second) return false;
-  if (sm_.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
         if (a.getKind() == TemplateArgument::Type && runsUserDestructor(a.getAsType(), seen)) return true;
@@ -48,7 +48,7 @@ bool Translator::userMove(QualType t, int depth) {
   while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 16) return false;
-  if (sm_.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     // SLV-76: också elementen i ett pack (std::tuple<M>, std::variant<M, int>).
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : tupleElements(*spec))
@@ -71,7 +71,7 @@ bool Translator::userAssign(QualType t, int depth) {
   while (const auto* at = ctx_.getAsArrayType(t)) t = at->getElementType().getCanonicalType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 16) return false;
-  if (sm_.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : tupleElements(*spec))
         if (userAssign(a, depth + 1)) return true;
@@ -90,7 +90,7 @@ bool Translator::userAssign(QualType t, int depth) {
 // egna destruktorer: destruktionen är ett anrop av den. Annars nullptr.
 const CXXDestructorDecl* Translator::directDestructor(QualType t) {
   const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
-  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || sm_.isInSystemHeader(rd->getLocation()))
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || pork::library::systemDeclaration(*rd))
     return nullptr;
   const CXXDestructorDecl* d = rd->getDestructor();
   if (d == nullptr || !d->isUserProvided() || d->isVirtual()) return nullptr;
@@ -120,7 +120,7 @@ bool Translator::calleeDestroys(QualType t) {
 std::optional<std::string> Translator::memberDestruction(QualType t, const std::string& self, int depth) {
   const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || rd->isUnion() ||
-      sm_.isInSystemHeader(rd->getLocation()))
+      pork::library::systemDeclaration(*rd))
     return std::nullopt;
   const CXXDestructorDecl* d = rd->getDestructor();
   if (d != nullptr && (d->isUserProvided() || d->isVirtual())) return std::nullopt;
@@ -223,7 +223,7 @@ bool Translator::calleeDestroysArgument(const Expr* call, unsigned i) {
     fd = c->getDirectCallee();
   else if (const auto* k = dyn_cast<CXXConstructExpr>(call))
     fd = k->getConstructor();
-  if (fd == nullptr || i >= fd->getNumParams() || !fd->hasBody() || sm_.isInSystemHeader(fd->getLocation()))
+  if (fd == nullptr || i >= fd->getNumParams() || !fd->hasBody() || pork::library::systemDeclaration(*fd))
     return false;
   if (const auto* m = dyn_cast<CXXMethodDecl>(fd); m != nullptr && m->isVirtual()) return false;
   return calleeDestroys(fd->getParamDecl(i)->getType());
@@ -507,7 +507,7 @@ std::optional<std::string> Translator::destroysInStd(const CallExpr& c, const Fu
 bool Translator::destroysOnAssign(QualType t) {
   const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
-  if (sm_.isInSystemHeader(rd->getLocation())) return destroys(t);
+  if (pork::library::systemDeclaration(*rd)) return destroys(t);
   for (const CXXBaseSpecifier& b : rd->bases())
     if (destroysOnAssign(b.getType())) return true;
   for (const FieldDecl* f : rd->fields())
@@ -760,7 +760,7 @@ std::optional<std::string> Translator::sharedLifetime() {
         static const std::set<std::string> accessors{"operator[]", "at", "front", "back", "begin", "end",
                                                      "rbegin", "rend", "data", "find", "value", "operator*",
                                                      "operator->"};
-        if (callee != nullptr && sm_.isInSystemHeader(callee->getLocation()) &&
+        if (callee != nullptr && pork::library::systemDeclaration(*callee) &&
             !(isa<CXXMethodDecl>(callee) && accessors.contains(memberName(*cast<CXXMethodDecl>(callee))))) {
           const auto* m = dyn_cast<CXXMethodDecl>(callee);
           unsigned first = 0;
@@ -993,7 +993,7 @@ bool Translator::hasUniqueParts(QualType t, int depth) {
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
-  if (sm_.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     // Andra std-typer (vector<unique_ptr<T>> ...): flyttade har ospecificerat
     // innehåll, som Stone inte låter läsas; inga delar att tömma här.
     return false;
@@ -1026,7 +1026,7 @@ Text Translator::clearMoved(QualType t, const std::string& path, int depth) {
     return out;
   }
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getDefinition()->getLocation())) return out;
+  if (rd == nullptr || !rd->hasDefinition() || pork::library::systemDeclaration(*rd->getDefinition())) return out;
   for (const FieldDecl* f : allFields(*rd->getDefinition()))
     if (!f->getType()->isReferenceType()) {
       TRY(x, clearMoved(f->getType(), path + "." + f->getNameAsString(), depth + 1));
@@ -1166,7 +1166,7 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
     // SLV-77: en egen konstruktor av T med argumenten.
     if (const auto* ce = makeUniqueConstruct(callee); ce != nullptr && ce->getConstructor()->isUserProvided() &&
                                                      !ce->getConstructor()->isCopyOrMoveConstructor() &&
-                                                     !sm_.isInSystemHeader(ce->getConstructor()->getLocation())) {
+                                                     pork::library::projectDeclaration(*ce->getConstructor())) {
       auto vt = cType(t);
       if (!vt) return Text(std::unexpected(vt.error()));
       std::string tmp = "pork_mu" + std::to_string(++loops_);
@@ -1513,7 +1513,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr) return fail("incomplete type " + recordName(decl));
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
-      spec != nullptr && sm_.isInSystemHeader(rd->getLocation()))  // SLV-76
+      spec != nullptr && pork::library::systemDeclaration(*rd))  // SLV-76
     for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)
       // SLV-74: std::optional<T> over an owner T (calleeDestroys): its
       // construction from a T moves by T's constructor, its destruction
@@ -1568,10 +1568,10 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (isStdAllocator(*rd)) return unitStruct();
   // SLV-158: a std::stop_token carries nothing that the proof follows:
   // whether a stop was requested is an unknown value at every query.
-  if (rd->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(rd->getLocation()))
+  if (rd->getQualifiedNameAsString() == "std::stop_token" && pork::library::systemDeclaration(*rd))
     return unitStruct();
   if (isSourceLocation(*rd)) return sourceLocationStruct();  // SLV-198
-  if (sm_.isInSystemHeader(rd->getLocation()))
+  if (pork::library::systemDeclaration(*rd))
     return fail("type " + recordName(*rd) + " (trusted type) is not supported yet");
   // SLV-40: i C är en kopia alltid bitvis. En egen kopierings-/flyttfunktion
   // (STN-72) körs i C++ vid varje kopia, också i ett yttre objekts implicita

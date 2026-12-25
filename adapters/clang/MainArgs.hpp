@@ -148,7 +148,7 @@ inline bool argvTextCopied(const ArraySubscriptExpr& read, ASTContext& ctx) {
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(up); oc != nullptr && oc->getOperator() == OO_LessLess) {
         const FunctionDecl* op = oc->getDirectCallee();
         if (op == nullptr || isa<CXXMethodDecl>(op) || op->getNumParams() != 2 || oc->getNumArgs() != 2 ||
-            oc->getArg(1) != at || !ctx.getSourceManager().isInSystemHeader(op->getLocation()) ||
+            oc->getArg(1) != at || pork::library::projectDeclaration(*op) ||
             !library::inStdNamespace(*op))
           return false;
         QualType text = op->getParamDecl(1)->getType();
@@ -164,7 +164,7 @@ inline bool argvTextCopied(const ArraySubscriptExpr& read, ASTContext& ctx) {
         index = argIndex(ce->arguments());
       }
       if (f == nullptr || !index || *index >= f->getNumParams()) return false;
-      if (!ctx.getSourceManager().isInSystemHeader(f->getLocation())) return false;
+      if (pork::library::projectDeclaration(*f)) return false;
       QualType pt = f->getParamDecl(*index)->getType();
       if (!pt->isPointerType() || !pt->getPointeeType().isConstQualified() ||
           !pt->getPointeeType()->isCharType())

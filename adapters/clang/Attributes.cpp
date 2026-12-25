@@ -4,6 +4,7 @@
 // does not check it.
 #include "Attributes.hpp"
 #include "LocalCheck.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
@@ -116,7 +117,7 @@ struct Walk {
   }
   static constexpr const char* that = " that the compiler ignores";
 
-  bool system(SourceLocation at) const { return at.isValid() && sm.isInSystemHeader(sm.getExpansionLoc(at)); }
+  bool system(SourceLocation at) const { return at.isValid() && pork::library::systemLocation(sm, sm.getExpansionLoc(at)); }
 
   void attrs(const Decl& d, const char* what) {
     if (found || system(d.getLocation())) return;
@@ -264,7 +265,7 @@ std::map<std::string, std::string> declarationAttributes(ASTContext& ctx, const 
     Finder(ASTContext& c, const std::vector<UnknownPragma>& i) : ctx(c), ignored(i) {}
     bool VisitFunctionDecl(FunctionDecl* fd) override {
       if (fd->isThisDeclarationADefinition() || fd->isImplicit() ||
-          ctx.getSourceManager().isInSystemHeader(ctx.getSourceManager().getExpansionLoc(fd->getLocation())))
+          pork::library::systemLocation(ctx.getSourceManager(), ctx.getSourceManager().getExpansionLoc(fd->getLocation())))
         return true;
       Walk w{ctx};
       w.attrs(*fd, "the function");
@@ -523,7 +524,7 @@ std::string pragmaName(std::string_view text) {
 
 void PragmaWatch::PragmaDirective(SourceLocation loc, PragmaIntroducerKind introducer) {
   SourceLocation at = sm_.getExpansionLoc(loc);
-  if (at.isInvalid() || sm_.isInSystemHeader(at)) return;
+  if (at.isInvalid() || pork::library::systemLocation(sm_, at)) return;
   std::string_view text;
   // The lexer the preprocessor reads the pragma from stands at its text:
   // after `pragma` in the file, at the start of the destringified
@@ -586,7 +587,7 @@ class IgnoredAttributes : public DiagnosticConsumer {
     if (watched_.contains(id) && info.hasSourceManager() && info.getLocation().isValid()) {
       const SourceManager& sm = info.getSourceManager();
       SourceLocation at = sm.getExpansionLoc(info.getLocation());
-      if (!sm.isInSystemHeader(at)) {
+      if (!pork::library::systemLocation(sm, at)) {
         PresumedLoc p = sm.getPresumedLoc(at);
         std::string where = p.isValid() ? std::string(p.getFilename()) + ":" + std::to_string(p.getLine()) : "";
         out_.push_back({at, "", where});

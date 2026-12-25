@@ -3,6 +3,7 @@
 
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -27,7 +28,7 @@ inline bool plainAggregate(const clang::CXXRecordDecl& decl) {
 inline bool referenceFieldClass(const clang::CXXRecordDecl& decl) {
   const clang::CXXRecordDecl* rd = decl.getDefinition();
   return rd != nullptr && !rd->isLambda() && !rd->isUnion() &&
-         !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::projectDeclaration(*rd);
 }
 
 // STN-14: en lokal klassdefinition (`int f() { struct Q { P p; int z; }; ... }`)

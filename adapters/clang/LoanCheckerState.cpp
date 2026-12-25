@@ -694,7 +694,7 @@ bool LoanChecker::assignedBeforeUse(const Stmt* move, const Place& moved, const 
     const auto* oc = dyn_cast<CXXOperatorCallExpr>(x);
     if (oc == nullptr || oc->getOperator() != OO_Equal || oc->getNumArgs() != 2 || !covers(oc->getArg(0))) return false;
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
-    return md != nullptr && (sm_.isInSystemHeader(md->getLocation()) || !md->isUserProvided());
+    return md != nullptr && (pork::library::systemDeclaration(*md) || !md->isUserProvided());
   };
   std::vector<std::pair<const CFGBlock*, unsigned>> todo;
   for (const CFGBlock* b : *cfg_)
@@ -1032,13 +1032,13 @@ bool LoanChecker::heldTypes(QualType t, std::set<const Type*>& out, std::set<con
     }
     // A container of the library (std::vector, std::array, std::optional,
     // a map): its elements are its parts.
-    if (isGslOwner(rd) && sm_.isInSystemHeader(rd->getLocation())) {
+    if (isGslOwner(rd) && pork::library::systemDeclaration(*rd)) {
       for (QualType a : typeArguments(*spec))
         if (!heldTypes(a, out, seen)) return false;
       return true;
     }
   }
-  if (sm_.isInSystemHeader(rd->getLocation())) return false;  // a library type not followed
+  if (pork::library::systemDeclaration(*rd)) return false;  // a library type not followed
   for (const CXXBaseSpecifier& b : rd->bases())
     if (!heldTypes(b.getType(), out, seen)) return false;
   for (const FieldDecl* f : rd->fields()) {

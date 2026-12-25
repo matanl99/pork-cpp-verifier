@@ -23,7 +23,7 @@ Reason Checker::singularIterator(const CXXConstructExpr& ce) {
   if (ctor == nullptr || !ctor->isDefaultConstructor()) return std::nullopt;
   const CXXRecordDecl* rd = ce.getType().getCanonicalType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() ||
-      !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+      pork::library::projectDeclaration(*rd))
     return std::nullopt;
   std::string n = rd->getQualifiedNameAsString();
   if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return std::nullopt;
@@ -115,7 +115,7 @@ Reason Checker::expr(const Expr* e) {
     const auto* base = dyn_cast<DeclRefExpr>(me->getBase()->IgnoreParenImpCasts());
     const auto* f = dyn_cast<FieldDecl>(me->getMemberDecl());
     if (base != nullptr && f != nullptr && caughtNames_.contains(dyn_cast<VarDecl>(base->getDecl())) &&
-        !types_.context().getSourceManager().isInSystemHeader(f->getLocation()))
+        pork::library::projectDeclaration(*f))
       return std::nullopt;
   }
   // STN-175: undantagsobjektet bara i e.what() (caughtWhat).
@@ -617,12 +617,12 @@ Reason Checker::expr(const Expr* e) {
     // av en egen typ) standardinitierar delarna; obestämda skalärer i dem
     // underkänns som i egen kod.
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && !ce->requiresZeroInitialization() &&
-        ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+        pork::library::systemDeclaration(*ctor))
       if (auto r = systemUninitialized(*ctor->getParent())) return r;
     // Implicit standardkonstruktor i egen kod: fältinitierarna granskas.
     // I en systemheader (std::vector<T>{}) är den betrodd som andra medlemmar.
     if (ctor->isDefaultConstructor() && !ctor->isUserProvided() &&
-        !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) {
+        pork::library::projectDeclaration(*ctor)) {
       // STN-66/67: den implicita konstruktorn kör fältens och basernas egna
       // konstruktorer (`Outer o;` med ett fält vars standardkonstruktor är egen).
       // recordUserCode granskar också standardargumenten som den
@@ -963,7 +963,7 @@ Reason Checker::constructorCall(const CXXConstructExpr& ce) {
   if (auto r = viewCopy(ce)) return r;  // STN-123
   if (ctor->isTrivial()) return args(ce.arguments());
   if (ctor->isDefaultConstructor() && !ctor->isUserProvided() &&
-      !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation())) {
+      pork::library::projectDeclaration(*ctor)) {
     if (auto r = recordUserCode(*ctor)) return r;  // STN-66/67, som ovan
     return defaultInit(*ctor->getParent(), ce.requiresZeroInitialization());  // LocalCheck 5: A()
   }
@@ -998,7 +998,7 @@ Reason Checker::systemUninitialized(const CXXRecordDecl& rd) {
 Reason Checker::partUninitialized(const CXXRecordDecl& part) {
   if (!part.hasDefinition()) return "default-initialized " + recordName(part) + " (no definition)";
   const CXXRecordDecl& d = *part.getDefinition();
-  if (d.getASTContext().getSourceManager().isInSystemHeader(d.getLocation())) return systemUninitialized(d);
+  if (pork::library::systemDeclaration(d)) return systemUninitialized(d);
   for (const CXXConstructorDecl* ctor : d.ctors())
     if (ctor->isDefaultConstructor() && ctor->isUserProvided()) return std::nullopt;  // granskas i sin kropp
   if (d.hasTrivialDefaultConstructor()) {
@@ -1033,7 +1033,7 @@ Reason Checker::defaultInit(const CXXRecordDecl& rd, bool zeroed) {
     // STN-75: ett arrayfält utan initierare initieras element för element,
     // som ett fält av elementtypen.
     const CXXRecordDecl* sub = o.type()->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
-    if (sub != nullptr && sub->getASTContext().getSourceManager().isInSystemHeader(sub->getLocation())) {
+    if (sub != nullptr && pork::library::systemDeclaration(*sub)) {
       // En std-typ initierar sig själv bara med en egen standardkonstruktor
       // (vector, string, pair). Aggregat (std::array, std::div_t) granskas
       // genom sina delar.
@@ -1084,7 +1084,7 @@ const Expr* Checker::accessorObject(const Expr* e) const {
     // ger T& in i sitt enda argument, med access i std.txt, som t.first.
     const FunctionDecl* fd = fc->getDirectCallee();
     if (fd == nullptr || isa<CXXMethodDecl>(fd) || !fd->getReturnType()->isLValueReferenceType()) return nullptr;
-    if (!fd->getASTContext().getSourceManager().isInSystemHeader(fd->getLocation())) return nullptr;
+    if (pork::library::projectDeclaration(*fd)) return nullptr;
     if (!fc->getArg(0)->isLValue() || !types_.libraryReads(*fd)) return nullptr;
     return fc->getArg(0);
   }
@@ -1093,7 +1093,7 @@ const Expr* Checker::accessorObject(const Expr* e) const {
   if (!rt->isLValueReferenceType() && !(md->getOverloadedOperator() == OO_Arrow && rt->isPointerType()) &&
       !isVectorBoolProxyAccessor(*md))  // v[i] på vector<bool>: proxyn räknas som elementet
     return nullptr;
-  if (!md->getASTContext().getSourceManager().isInSystemHeader(md->getLocation())) return nullptr;
+  if (pork::library::projectDeclaration(*md)) return nullptr;
   if (!md->isConst() && !types_.libraryReads(*md)) return nullptr;
   return sharedOwnerObject(object);
 }
@@ -1278,7 +1278,7 @@ bool Checker::staticStringInit(const Expr* e, QualType field) {
 // initialized on first use, once (staticLocal).
 bool Checker::dynamicConstGlobal(const VarDecl& vd) const {
   if (vd.hasLocalStorage() || vd.isStaticLocal() || vd.getTLSKind() != VarDecl::TLS_None) return false;
-  if (vd.getASTContext().getSourceManager().isInSystemHeader(vd.getLocation())) return false;
+  if (pork::library::systemDeclaration(vd)) return false;
   return libraryInitializedConstant(vd);
 }
 
@@ -1295,7 +1295,7 @@ bool Checker::libraryInitializedConstant(const VarDecl& vd) const {
   const Expr* init = vd.getAnyInitializer(def);
   if (init == nullptr) return false;
   const auto inLibrary = [&](const FunctionDecl* fd) {
-    return fd != nullptr && vd.getASTContext().getSourceManager().isInSystemHeader(fd->getLocation());
+    return fd != nullptr && pork::library::systemDeclaration(*fd);
   };
   std::set<const VarDecl*> scanned;
   bool ok = true;
@@ -1391,7 +1391,7 @@ Reason Checker::declRef(const DeclRefExpr* dr) {
 // En metod på en std-typ märkt [[gsl::Pointer]], eller en fri std-operator
 // vars parametrar alla är sådana (iteratorjämförelser).
 bool Checker::stdLoanOperation(const FunctionDecl& fd) {
-  if (!fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation())) return false;
+  if (pork::library::projectDeclaration(fd)) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && objectMember(md))
     return TypeRules::isGslPointerRecord(*md->getParent());
   if (fd.getOverloadedOperator() == OO_None || fd.getNumParams() == 0) return false;
@@ -1435,16 +1435,15 @@ Reason Checker::member(const MemberExpr* m) {
 // STN-128: deklarerad i projektet, inte i en systemheader.
 // Implicita deklarationer (den globala `operator delete`) har ingen plats.
 bool Checker::inProject(const FunctionDecl& f) const {
-  SourceLocation at = f.getCanonicalDecl()->getLocation();
-  if (at.isInvalid() || f.isImplicit()) return false;
-  return !types_.context().getSourceManager().isInSystemHeader(at);
+  if (f.getCanonicalDecl()->getLocation().isInvalid() || f.isImplicit()) return false;
+  return pork::library::projectDeclaration(*f.getCanonicalDecl());
 }
 
 // STN-174: ett std::filesystem-anrop som frågar eller ändrar filsystemet:
 // en fri funktion med en path-parameter (utom operatorer, swap, hash_value),
 // medlemmar i katalogiteratorerna och directory_entry:s frågor.
 bool Checker::touchesFilesystem(const FunctionDecl& f) {
-  if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return false;
+  if (pork::library::projectDeclaration(f)) return false;
   std::string q = f.getQualifiedNameAsString();
   if (!q.starts_with("std::filesystem::")) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
@@ -1474,7 +1473,7 @@ bool Checker::touchesFilesystem(const FunctionDecl& f) {
 // virtuella metoder; tomt för allt annat (value(), operator bool, ==
 // mellan två error_code).
 std::vector<const CXXMethodDecl*> Checker::errorCategoryCalls(const FunctionDecl& f) {
-  if (!f.getASTContext().getSourceManager().isInSystemHeader(f.getLocation())) return {};
+  if (pork::library::projectDeclaration(f)) return {};
   auto isRec = [](QualType t, const char* name) {
     const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
     return rd != nullptr && rd->getQualifiedNameAsString() == name;
@@ -1513,7 +1512,7 @@ bool Checker::randomDevice(QualType t) const {
 
 bool Checker::randomDevice(const CXXRecordDecl* rd) const {
   return rd != nullptr && rd->getQualifiedNameAsString() == "std::random_device" &&
-         types_.context().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::systemDeclaration(*rd);
 }
 
 void Checker::randomDeviceInput() {
@@ -1526,7 +1525,7 @@ void Checker::randomDeviceInput() {
 bool Checker::valarrayExpression(QualType t) const {
   const auto* spec = t.isNull() ? nullptr : dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::_Expr" &&
-         types_.context().getSourceManager().isInSystemHeader(spec->getLocation());
+         pork::library::systemDeclaration(*spec);
 }
 
 bool Checker::randomDeviceObject(const Expr* e) {
@@ -1583,7 +1582,7 @@ Reason Checker::randomDeviceLocal(const VarDecl& vd) {
 QualType Checker::futureVectorElement(QualType t) const {
   if (t.isNull() || t->isReferenceType()) return {};
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()) ||
+  if (spec == nullptr || pork::library::projectDeclaration(*spec) ||
       spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector")
     return {};
   const TemplateArgumentList& args = spec->getTemplateArgs();
@@ -1751,7 +1750,7 @@ Reason Checker::futureVectorLocal(const VarDecl& vd) {
 bool Checker::jthreadVector(QualType t) const {
   if (t.isNull() || t->isReferenceType()) return false;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
-  if (spec == nullptr || !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()) ||
+  if (spec == nullptr || pork::library::projectDeclaration(*spec) ||
       spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::vector")
     return false;
   const TemplateArgumentList& args = spec->getTemplateArgs();
@@ -1896,7 +1895,8 @@ Reason Checker::futureLoop(const CXXForRangeStmt& rf) {
 }
 
 bool Checker::specialMath(const FunctionDecl& f) {
-  if (!f.getDeclContext()->getRedeclContext()->isStdNamespace() && f.getQualifiedNameAsString().rfind("std::", 0) != 0)
+  if (!pork::library::stdContext(*f.getDeclContext()->getRedeclContext()) &&
+      f.getQualifiedNameAsString().rfind("std::", 0) != 0)
     return false;
   if (!inSystemHeader(f)) return false;
   std::string n = f.getNameAsString();

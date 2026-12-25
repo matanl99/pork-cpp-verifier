@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 class ReceiptTypes {
@@ -72,7 +73,7 @@ class ReceiptTypes {
     if (q.isNull() || q->isDependentType() || !seen_.insert(q.getTypePtr()).second) return;
     if (const auto* alias = dyn_cast<TypedefType>(q.getTypePtr())) {
       const auto* d = alias->getDecl();
-      if (!ctx_.getSourceManager().isInSystemHeader(d->getLocation()))
+      if (pork::library::projectDeclaration(*d))
         entries_["alias " + d->getQualifiedNameAsString()] = q.getCanonicalType().getAsString();
       visit(d->getUnderlyingType());
       return;
@@ -96,7 +97,7 @@ class ReceiptTypes {
       for (const auto& a : spec->getTemplateArgs().asArray())
         argument(a);
     const auto* def = tag->getDefinition();
-    if (!def || def->isInvalidDecl() || ctx_.getSourceManager().isInSystemHeader(def->getLocation())) return;
+    if (!def || def->isInvalidDecl() || pork::library::systemDeclaration(*def)) return;
     std::ostringstream value;
     value << ctx_.getTypeSize(q) << '/' << ctx_.getTypeAlign(q);
     if (const auto* e = dyn_cast<EnumDecl>(def)) {

@@ -183,7 +183,7 @@ bool LoanChecker::samePosition(const LoanRule& rule, std::size_t a, std::size_t 
 bool LoanChecker::stdPositionBundle(QualType t) const {
   const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
-  if (sp == nullptr || !sm_.isInSystemHeader(sp->getLocation())) return false;
+  if (sp == nullptr || pork::library::projectDeclaration(*sp)) return false;
   std::string n = sp->getSpecializedTemplate()->getQualifiedNameAsString();
   return n == "std::pair" || (n.starts_with("std::ranges::") && n.ends_with("_result"));
 }
@@ -304,7 +304,7 @@ const Expr* LoanChecker::iteratorValue(const Expr* e) const {
     else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
     else if (const auto* t = dyn_cast<CXXBindTemporaryExpr>(e)) e = t->getSubExpr();
     else if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
-             ce != nullptr && ce->getNumArgs() == 1 && sm_.isInSystemHeader(ce->getConstructor()->getLocation()))
+             ce != nullptr && ce->getNumArgs() == 1 && pork::library::systemDeclaration(*ce->getConstructor()))
       e = ce->getArg(0);
     else
       return e;
@@ -318,7 +318,7 @@ bool LoanChecker::onlyStdCalls(const Stmt* s) const {
     if (f == nullptr || !library::usesLibraryLoanRules(*f)) return false;
   } else if (isa<CXXConstructExpr>(s) || isa<LambdaExpr>(s)) {
     const auto* ce = dyn_cast<CXXConstructExpr>(s);
-    if (ce == nullptr || !sm_.isInSystemHeader(ce->getConstructor()->getLocation())) return false;
+    if (ce == nullptr || pork::library::projectDeclaration(*ce->getConstructor())) return false;
   }
   for (const Stmt* c : s->children())
     if (!onlyStdCalls(c)) return false;
@@ -327,7 +327,7 @@ bool LoanChecker::onlyStdCalls(const Stmt* s) const {
 
 // A method of a std container ([[gsl::Owner]]).
 bool LoanChecker::isOwnerMethod(const CXXMethodDecl& md) const {
-  return sm_.isInSystemHeader(md.getLocation()) && isGslOwner(md.getParent());
+  return pork::library::systemDeclaration(md) && isGslOwner(md.getParent());
 }
 
 // The container's own iterator type (iterator, const_iterator, local_iterator
@@ -540,7 +540,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     t = t.getNonReferenceType().getCanonicalType();
     if (t->isPointerType()) return t->getPointeeType().isConstQualified();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
-    if (spec == nullptr || !spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation())) return false;
+    if (spec == nullptr || pork::library::projectDeclaration(*spec)) return false;
     std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
     const TemplateArgumentList& args = spec->getTemplateArgs();
     if (n == "std::basic_string_view") return true;
@@ -790,7 +790,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                              ? ops[0].e->getType().getNonReferenceType()->getAsCXXRecordDecl()
                              : nullptr;
   const bool typeCompare = typeInfo != nullptr && typeInfo->getQualifiedNameAsString() == "std::type_info" &&
-                           sm_.isInSystemHeader(typeInfo->getLocation());
+                           pork::library::systemDeclaration(*typeInfo);
   if (fd != nullptr && comparison(fd->getOverloadedOperator()) && compared.size() == 2 && ops.size() == 2 &&
       !typeCompare && !rangeForBounds(ops[0].e, ops[1].e)) {
     // Every possible origin must be the same object (it = c ? v.begin() :
@@ -820,7 +820,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   // STN-137: also a std member function with such a row (x.assign(first, last),
   // x.insert(p, first, last)).
   if (freeStdFunction(fd) ||
-      (fd != nullptr && sm_.isInSystemHeader(fd->getLocation()) && !rule.intervals.empty()))
+      (fd != nullptr && pork::library::systemDeclaration(*fd) && !rule.intervals.empty()))
     for (std::size_t i = 0; i < refs.size(); ++i)
       for (std::size_t j = i + 1; j < refs.size(); ++j) {
         if (!refs[i].loanSet || !refs[j].loanSet || !inInterval(rule, refs[i].operand, refs[j].operand, firstArg))
@@ -1263,7 +1263,7 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
     if (!o.object && md != nullptr && md->getIdentifier() != nullptr &&
         (md->getName() == "append_range" || md->getName() == "assign_range") &&
         md->getParent()->getNameAsString() == "basic_string" && inStd(*md) &&
-        sm_.isInSystemHeader(md->getLocation())) {
+        pork::library::systemDeclaration(*md)) {
       const auto* span = dyn_cast_or_null<ClassTemplateSpecializationDecl>(target->getAsCXXRecordDecl());
       if (span != nullptr && span->getSpecializedTemplate()->getQualifiedNameAsString() == "std::span" &&
           span->getTemplateArgs()[0].getAsType()->isAnyCharacterType())

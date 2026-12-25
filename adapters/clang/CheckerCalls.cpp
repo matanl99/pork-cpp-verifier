@@ -39,7 +39,7 @@ QualType Checker::readOnlyLoanTarget(QualType t) const {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getTemplateArgs().size() < 1 ||
       spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
-      !types_.context().getSourceManager().isInSystemHeader(spec->getLocation()))
+      pork::library::projectDeclaration(*spec))
     return QualType();
   std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
   QualType a = spec->getTemplateArgs()[0].getAsType();
@@ -146,7 +146,7 @@ static const Expr* stripCopies(const Expr* e) {
 static bool jthreadType(QualType t) {
   const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
   return rd != nullptr && rd->getQualifiedNameAsString() == "std::jthread" &&
-         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::systemDeclaration(*rd);
 }
 
 // STN-206, STN-249: std::jthread, or std::thread (only in the form
@@ -892,7 +892,7 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     if (!seen.insert(rd).second) return;
     if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : typeArguments(*s)) special(a, depth + 1);  // a pack too: std::tuple<int, M>
-    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return;
+    if (pork::library::systemDeclaration(*rd)) return;
     std::string of = " (whose thread runs '";
     // An implicit or defaulted special member is made of the members' and
     // bases' ones (followed below) and the fields' default member
@@ -1800,7 +1800,7 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   }
   callees_.emplace(usr, called);
   // STN-67: egen kod som std-funktionen kör är också anrop.
-  if (types_.context().getSourceManager().isInSystemHeader(callee.getLocation())) return recordUserCode(callee);
+  if (pork::library::systemDeclaration(callee)) return recordUserCode(callee);
   return std::nullopt;
 }
 
@@ -1858,7 +1858,7 @@ Reason Checker::destroyedMembers(const CXXRecordDecl& rd) {
 bool Checker::userCodeMayWrite(const FunctionDecl& callee, QualType t) const {
   QualType key = t.getCanonicalType().getUnqualifiedType();
   const CXXRecordDecl* rd = key->getAsCXXRecordDecl();
-  UserCodeScan scan(types_.context().getSourceManager());  // egen: userCode_ minns det redan sedda
+  UserCodeScan scan;  // egen: userCode_ minns det redan sedda
   for (const FunctionDecl* f : scan.from(callee)) {
     if (const auto* md = dyn_cast<CXXMethodDecl>(f);
         md != nullptr && rd != nullptr && objectMember(md) && !md->isConst() &&
@@ -1878,7 +1878,7 @@ bool Checker::userCodeMayWrite(const FunctionDecl& callee, QualType t) const {
 // funktion från en systemheader: behandlas som en läsning. Det ingår i att
 // lita på den funktionen (t.ex. std::optional(U&&), value_or(U&&)).
 bool Checker::isTrustedForwarding(const FunctionDecl& callee, unsigned i) {
-  if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+  if (pork::library::projectDeclaration(callee))
     return false;
   const FunctionDecl* pattern = callee.getTemplateInstantiationPattern();
   if (pattern == nullptr || pattern->getNumParams() == 0) return false;
@@ -1914,12 +1914,12 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   // with its result is the outer expression's. std::forward<T>(x) with T
   // not a reference is a move (moveArg) and does not come here.
   if (callee.getQualifiedNameAsString() == "std::forward" &&
-      callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+      pork::library::systemDeclaration(callee))
     return Mode::constRef;
   // [utility.as.const]: std::as_const(x) takes T& and gives x as a const
   // lvalue: it changes nothing in x.
   if (callee.getQualifiedNameAsString() == "std::as_const" &&
-      callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()))
+      pork::library::systemDeclaration(callee))
     return Mode::constRef;
   // P-d: en std-konstruktor bygger *this av sitt forwarding-argument (en
   // kopia, eller en vy som lånemodellen följer): bibliotekets egen effekt.
@@ -1937,7 +1937,7 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   // gives access (std::span from a std::array or a built-in array, `access`)
   // builds a view of its T& argument and changes nothing in it, as the
   // forwarding case above. The loan model follows the view.
-  if (isa<CXXConstructorDecl>(callee) && callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation()) &&
+  if (isa<CXXConstructorDecl>(callee) && pork::library::systemDeclaration(callee) &&
       types_.libraryReads(callee) && !userCodeMayWrite(callee, ref->getPointeeType()))
     return Mode::constRef;
   return Mode::mutRef;
@@ -2353,7 +2353,7 @@ static const FieldDecl* optionalField(const Expr* e, const Decl* root) {
   if (!dr || dr->getDecl() != root) return nullptr;
   const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(dr->getType()->getAsCXXRecordDecl());
   if (!rd || rd->getSpecializedTemplate()->getQualifiedNameAsString() != "std::optional" ||
-      !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) || rd->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl() != field->getParent())
+      pork::library::projectDeclaration(*rd) || rd->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl() != field->getParent())
     return nullptr;
   return field;
 }
@@ -2797,7 +2797,7 @@ const Expr* Checker::assignedFrom(const Expr* e) const {
     return nullptr;
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
   if (md == nullptr) return nullptr;
-  bool system = ctx.getSourceManager().isInSystemHeader(md->getLocation());
+  bool system = pork::library::systemDeclaration(*md);
   if (!system && md->isUserProvided()) return nullptr;
   return oc->getArg(1);
 }
@@ -3358,7 +3358,7 @@ Reason Checker::ownershipTransfer(const CallParts& c) {
   if (types_.owning().releases(md) && !handedOver_.contains(c.call) &&
       !ownerConsumer(c.call, callee.getASTContext()))
     return "released ownership requires scalar delete or direct transfer to a matching unique_ptr";
-  if (!callee.getASTContext().getSourceManager().isInSystemHeader(callee.getLocation())) return std::nullopt;
+  if (pork::library::projectDeclaration(callee)) return std::nullopt;
   if (md == nullptr || (md->getParent()->getQualifiedNameAsString() != "std::unique_ptr" &&
                         md->getParent()->getQualifiedNameAsString() != "std::shared_ptr" &&
                         md->getParent()->getQualifiedNameAsString() != "std::__shared_ptr"))

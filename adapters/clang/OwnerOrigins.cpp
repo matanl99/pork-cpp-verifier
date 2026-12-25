@@ -108,7 +108,7 @@ void collectOwnerTypes(QualType t, const ASTContext& ctx, std::set<std::string>&
     }
   if (!rd->hasDefinition()) return;
   rd = rd->getDefinition();
-  if (!intoProgram && !ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return;
+  if (!intoProgram && pork::library::projectDeclaration(*rd)) return;
   for (const FieldDecl* fd : rd->fields()) collectOwnerTypes(fd->getType(), ctx, out, seen, intoProgram);
   for (const CXXBaseSpecifier& b : rd->bases()) collectOwnerTypes(b.getType(), ctx, out, seen, intoProgram);
 }
@@ -144,7 +144,7 @@ void pointeesIn(QualType t, const ASTContext& ctx, const std::set<std::string>& 
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || !seen.insert(rd).second || uniquePtrSpec(t) != nullptr) return;
   rd = rd->getDefinition();
-  if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     // std::pair and std::tuple convert member by member into the owner;
     // iterators and other std types hold pointers std code makes no owner of.
     std::string n = rd->getQualifiedNameAsString();
@@ -201,7 +201,7 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
     // an implicit constructor of the program runs the default member
     // initializers (`std::shared_ptr<T> p{&x};`) where the object is made.
     if (const CXXConstructorDecl* ctor = e->getConstructor();
-        ctor != nullptr && ctor->isImplicit() && !ctx_.getSourceManager().isInSystemHeader(ctor->getLocation()) &&
+        ctor != nullptr && ctor->isImplicit() && pork::library::projectDeclaration(*ctor) &&
         implicitCtors_.insert(ctor).second)
       for (const CXXCtorInitializer* init : ctor->inits())
         if (init->getInit() != nullptr) TraverseStmt(const_cast<Expr*>(init->getInit()));
@@ -243,7 +243,7 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
 
  private:
   void stdCall(const FunctionDecl* fd, QualType object, llvm::ArrayRef<const Expr*> args) {
-    if (fd == nullptr || !ctx_.getSourceManager().isInSystemHeader(fd->getLocation())) return;
+    if (fd == nullptr || pork::library::projectDeclaration(*fd)) return;
     if (variantConversion(*fd)) return;
     if (!object.isNull() && uniquePtrSpec(object) != nullptr) return;  // reset and the like: VisitCXXMemberCallExpr
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && uniquePtrSpec(ctx_.getCanonicalTagType(md->getParent())))
@@ -409,14 +409,14 @@ class OwnerOriginFinder : public DynamicRecursiveASTVisitor {
 // object is in its own ownerTypes, and a caller of a function that is not
 // Stone is not Stone. Anything else (std code, implicit or defaulted members,
 // virtual dispatch, calls through pointers) counts as touching the whole object.
-bool judgedOnItsOwn(const FunctionDecl* callee, const ASTContext& ctx) {
+bool judgedOnItsOwn(const FunctionDecl* callee) {
   if (callee == nullptr || callee->isDefaulted() || !callee->isUserProvided()) return false;
   // A body that is not analysed here (none in the unit, or pork::trusted) has
   // no owner types of its own.
   if (!callee->hasBody() || hasAnnotation(*callee, Annotation::trusted)) return false;
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
     return false;
-  return !ctx.getSourceManager().isInSystemHeader(callee->getLocation());
+  return pork::library::projectDeclaration(*callee);
 }
 
 // STN-186: the owners a function receives are those reachable from what
@@ -477,17 +477,17 @@ class TouchedOwners : public DynamicRecursiveASTVisitor {
         }
         if (const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl())) {
           const auto* call = dyn_cast_or_null<CXXMemberCallExpr>(parent(m));
-          if (call != nullptr && call->getCallee()->IgnoreParens() == m && judgedOnItsOwn(md, ctx_)) return;
+          if (call != nullptr && call->getCallee()->IgnoreParens() == m && judgedOnItsOwn(md)) return;
           return collect(cur->getType());
         }
         return;  // a static member or an enumerator: the object is not used
       }
       if (const auto* call = dyn_cast<CallExpr>(up)) {
-        if (call->getCallee()->IgnoreParenImpCasts() != cur && judgedOnItsOwn(call->getDirectCallee(), ctx_)) return;
+        if (call->getCallee()->IgnoreParenImpCasts() != cur && judgedOnItsOwn(call->getDirectCallee())) return;
         return collect(cur->getType());
       }
       if (const auto* ctor = dyn_cast<CXXConstructExpr>(up)) {
-        if (judgedOnItsOwn(ctor->getConstructor(), ctx_)) return;
+        if (judgedOnItsOwn(ctor->getConstructor())) return;
         return collect(cur->getType());
       }
       return collect(cur->getType());

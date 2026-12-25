@@ -2,6 +2,7 @@
 #include "Translator.hpp"
 #include "TranslationHarness.hpp"
 #include "TranslationSignature.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -63,7 +64,7 @@ std::optional<std::string> Translator::sameValue(QualType t, const std::string& 
     if (!v) return std::nullopt;
     return "(" + a + ".size == " + b + ".size && " + forAll(k, compare ? a + ".size" : seqLimit(*spec), *v) + ")";
   }
-  if (sm_.isInSystemHeader(rd->getLocation())) return std::nullopt;
+  if (pork::library::systemDeclaration(*rd)) return std::nullopt;
   std::string out = "1";
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
     if (f->getType()->isReferenceType()) return std::nullopt;
@@ -103,7 +104,7 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
         out.push_back({l.path, forAll(k, seqLimit(*spec), l.assume), forAll(k, a + ".size", l.compare), output});
       return true;
     }
-    if (sm_.isInSystemHeader(rd->getLocation())) return false;
+    if (pork::library::systemDeclaration(*rd)) return false;
     for (const FieldDecl* f : allFields(*rd->getDefinition())) {
       if (f->getType()->isReferenceType()) return false;
       std::string name = f->getNameAsString();

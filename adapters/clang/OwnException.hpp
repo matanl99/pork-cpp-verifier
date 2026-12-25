@@ -12,6 +12,7 @@
 
 #include <set>
 #include <string>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -21,7 +22,7 @@ inline bool stdExceptionType(const clang::CXXRecordDecl& rd) {
       "std::exception",    "std::bad_alloc",     "std::logic_error",      "std::domain_error",
       "std::invalid_argument", "std::length_error", "std::out_of_range", "std::runtime_error",
       "std::range_error",  "std::overflow_error", "std::underflow_error"};
-  return rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) &&
+  return pork::library::systemDeclaration(rd) &&
          names.contains(rd.getQualifiedNameAsString());
 }
 
@@ -29,7 +30,7 @@ inline bool ownException(const clang::CXXRecordDecl* rd) {
   for (int depth = 0; rd != nullptr && depth < 32; ++depth) {
     if (!rd->hasDefinition()) return false;
     rd = rd->getDefinition();
-    if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+    if (pork::library::systemDeclaration(*rd)) return false;
     if (rd->isAbstract() || rd->isUnion() || rd->getNumBases() != 1 || rd->getNumVBases() != 0) return false;
     const clang::CXXBaseSpecifier& b = *rd->bases_begin();
     if (b.isVirtual() || b.getAccessSpecifier() != clang::AS_public) return false;

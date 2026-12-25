@@ -18,6 +18,7 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Type.h>
 #include "Lookup.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <optional>
 #include <string>
@@ -195,8 +196,7 @@ inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecord
   const clang::CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return;
   rd = rd->getDefinition();
-  const clang::SourceManager& sm = rd->getASTContext().getSourceManager();
-  if (!sm.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::projectDeclaration(*rd)) {
     if (!rd->isLambda() && std::find(out.begin(), out.end(), rd) == out.end()) out.push_back(rd);
     return;
   }
@@ -355,7 +355,7 @@ inline std::optional<std::string> nonStrictComparator(const clang::Expr* arg) {
 inline std::optional<std::string> nonStrictClosure(const clang::CXXRecordDecl* rd) {
   if (rd == nullptr) return std::nullopt;
   if (!rd->isLambda()) {
-    if (!rd->hasDefinition() || rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()))
+    if (!rd->hasDefinition() || pork::library::systemDeclaration(*rd))
       return std::nullopt;
     std::vector<const clang::FunctionDecl*> ops;
     callOperators(rd, ops);

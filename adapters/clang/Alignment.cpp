@@ -1,6 +1,7 @@
 // STN-245: scalar loads and stores carry the field alignment. Escaping
 // an address or passing a receiver requires the full type alignment.
 #include "Alignment.hpp"
+#include "LibraryOrigin.hpp"
 #include <clang/AST/Attr.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/SmallPtrSet.h>
@@ -44,7 +45,7 @@ struct AlignmentPromises {
       for (QualType p : fn->param_types()) type(p);
     }
     const auto* rd = t->getAsCXXRecordDecl();
-    if (!rd || !rd->hasDefinition() || ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return;
+    if (!rd || !rd->hasDefinition() || pork::library::systemDeclaration(*rd)) return;
     const auto* def = rd->getDefinition();
     if (def->isInvalidDecl() || !def->isCompleteDefinition() || def->isDependentContext()) return;
     for (const auto* f : def->fields()) {

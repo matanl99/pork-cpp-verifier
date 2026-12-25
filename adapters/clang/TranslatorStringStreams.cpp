@@ -9,6 +9,7 @@
 #include "Translator.hpp"
 #include "StdOutput.hpp"
 #include "StringLiteralArg.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -152,7 +153,7 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
   if (p == nullptr) return false;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(p); mc != nullptr && mc->getImplicitObjectArgument() != nullptr &&
                                                        mc->getMethodDecl() != nullptr &&
-                                                       sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+                                                       pork::library::systemDeclaration(*mc->getMethodDecl())) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     std::string n = md->getNameAsString();
     unsigned args = mc->getNumArgs();
@@ -165,10 +166,10 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
   }
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
   if (oc != nullptr && oc->getOperator() == OO_Exclaim && oc->getNumArgs() == 1 && oc->getDirectCallee() != nullptr &&
-      sm_.isInSystemHeader(oc->getDirectCallee()->getLocation()))
+      pork::library::systemDeclaration(*oc->getDirectCallee()))
     return true;
   if (oc != nullptr && oc->getNumArgs() == 2 && oc->getArg(0)->IgnoreParenImpCasts() == cast<Expr>(child)->IgnoreParenImpCasts() &&
-      oc->getDirectCallee() != nullptr && sm_.isInSystemHeader(oc->getDirectCallee()->getLocation()) &&
+      oc->getDirectCallee() != nullptr && pork::library::systemDeclaration(*oc->getDirectCallee()) &&
       (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater)) {
     bool out = oc->getOperator() == OO_LessLess;
     const Stmt* top = oc;
@@ -180,7 +181,7 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
       const Stmt* up = streamUseParent(step, &c);
       const auto* next = dyn_cast_or_null<CXXOperatorCallExpr>(up);
       if (next != nullptr && next->getOperator() == oc->getOperator() && next->getNumArgs() == 2 &&
-          next->getDirectCallee() != nullptr && sm_.isInSystemHeader(next->getDirectCallee()->getLocation()) &&
+          next->getDirectCallee() != nullptr && pork::library::systemDeclaration(*next->getDirectCallee()) &&
           next->getArg(0)->IgnoreParenImpCasts() == cast<Expr>(c)->IgnoreParenImpCasts()) {
         step = next;
         top = next;
@@ -202,7 +203,7 @@ bool Translator::knownStreamUse(const DeclRefExpr& dr) {
   }
   if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXOperatorCallExpr>(call)) {
     const FunctionDecl* fd = call->getDirectCallee();
-    if (fd == nullptr || !sm_.isInSystemHeader(fd->getLocation()) || fd->getQualifiedNameAsString() != "std::getline")
+    if (fd == nullptr || pork::library::projectDeclaration(*fd) || fd->getQualifiedNameAsString() != "std::getline")
       return false;
     if (call->getNumArgs() < 2 || call->getArg(0)->IgnoreParenImpCasts() != cast<Expr>(child)->IgnoreParenImpCasts()) return false;
     if (stringSpec(call->getArg(1)->getType()) == nullptr || !isPath(call->getArg(1)->IgnoreParenImpCasts()))
@@ -442,7 +443,7 @@ std::optional<Text> Translator::knownStreamMember(const Expr* e) {
   const Expr* object = nullptr;
   std::string n;
   const CXXMemberCallExpr* mc = dyn_cast<CXXMemberCallExpr>(x);
-  if (mc != nullptr && mc->getMethodDecl() != nullptr && sm_.isInSystemHeader(mc->getMethodDecl()->getLocation())) {
+  if (mc != nullptr && mc->getMethodDecl() != nullptr && pork::library::systemDeclaration(*mc->getMethodDecl())) {
     object = mc->getImplicitObjectArgument();
     n = isa<CXXConversionDecl>(mc->getMethodDecl()) ? "bool" : mc->getMethodDecl()->getNameAsString();
   } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(x);

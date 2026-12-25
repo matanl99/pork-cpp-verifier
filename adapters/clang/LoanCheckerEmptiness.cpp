@@ -419,7 +419,7 @@ bool LoanChecker::reachesUnique(QualType t) {
   if (singleTextView(rd)) return false;
   // An own class with observing pointer fields: the loans it holds are
   // the fields' targets (and what the other loan-carrying fields hold), not an unknown element.
-  if (!sm_.isInSystemHeader(rd->getLocation()) &&
+  if (pork::library::projectDeclaration(*rd) &&
       std::ranges::any_of(rd->fields(), [&](const FieldDecl* f) { return observingField(f) != nullptr; }) &&
       reachSeen_.insert(rd).second) {
     bool r = false;
@@ -643,7 +643,7 @@ std::optional<std::vector<Path>> LoanChecker::constructorEmptyParts(QualType t, 
                           c->isDefaultConstructor();
                  });
   if (scanned) {
-    localcheck::UserCodeScan scan(rd->getASTContext().getSourceManager());
+    localcheck::UserCodeScan scan;
     // Other user code (a conversion function that makes the element) may
     // build it with any constructor: then all of them count. A destructor
     // does not.
@@ -1286,7 +1286,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow() && e->isGLValue()) {
     std::vector<PlaceRef> at = places(e, s);
     if (at.empty()) return Null::maybe;
-    bool stdField = sm_.isInSystemHeader(m->getMemberDecl()->getLocation());
+    bool stdField = pork::library::systemDeclaration(*m->getMemberDecl());
     Null out = Null::no;
     for (const PlaceRef& r : at) {
       Place p = norm(r.place);
@@ -1465,7 +1465,7 @@ void LoanChecker::requireNonNull(const Expr* arg, const Expr* call, const std::s
 const FieldDecl* LoanChecker::observingField(const FieldDecl* f) {
   if (f == nullptr || !f->getType()->isPointerType()) return nullptr;
   const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
-  if (rd == nullptr || rd->isUnion() || rd->isLambda() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
+  if (rd == nullptr || rd->isUnion() || rd->isLambda() || pork::library::systemDeclaration(*rd)) return nullptr;
   if (types_.owning(f)) return nullptr;
   return f;
 }
@@ -1511,7 +1511,7 @@ bool LoanChecker::neverNullField(const FieldDecl& f) {
 void LoanChecker::observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
                     int depth) {
   const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
-  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || sm_.isInSystemHeader(rd->getLocation()))
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || pork::library::systemDeclaration(*rd))
     return;
   for (const CXXBaseSpecifier& b : rd->bases()) observingPaths(b.getType(), path, out, depth + 1);
   for (const FieldDecl* f : rd->fields()) {

@@ -158,7 +158,7 @@ std::expected<CFunction, std::string> Translator::run() {
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
 
   // Testramen antar giltighet bara för fält som programmet kan läsa.
-  InputReads collect(sm_);
+  InputReads collect;
   collect.function(&fd_);
   std::set<const FieldDecl*> reads = collect.run();
   reads_ = &reads;

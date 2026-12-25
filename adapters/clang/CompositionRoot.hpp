@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -102,7 +103,7 @@ inline bool borrowFree(QualType t, int depth = 0) {
     return spec != nullptr && spec->getSpecializedTemplate()->getTemplatedDecl()->hasAttr<PointerAttr>();
   };
   if (pointerAttr(*rd)) return false;
-  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     std::string name = rd->getQualifiedNameAsString();
     if (name.find("iterator") != std::string::npos || name.find("Iterator") != std::string::npos ||
         name == "std::function" || name == "std::move_only_function" || name == "std::reference_wrapper" ||

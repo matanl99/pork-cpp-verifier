@@ -1,5 +1,6 @@
 // Associative containers, bucket state and container-specific checks.
 #include "Translator.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -69,7 +70,7 @@ bool Translator::readsKey(QualType param, QualType k) const {
 // namespace, each taking two keys. Not a template.
 const FunctionDecl* Translator::keyEqualOperator(QualType k) const {
   const CXXRecordDecl* rd = k->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition() || sm_.isInSystemHeader(rd->getLocation())) return nullptr;
+  if (rd == nullptr || !rd->hasDefinition() || pork::library::systemDeclaration(*rd)) return nullptr;
   rd = rd->getDefinition();
   auto twoKeys = [&](const FunctionDecl* f) {
     return f != nullptr && f->getOverloadedOperator() == OO_EqualEqual && !isa<CXXMethodDecl>(f) &&
@@ -125,7 +126,7 @@ const CXXMethodDecl* Translator::keyHashOperator(const ClassTemplateSpecializati
   const TemplateArgumentList& args = spec.getTemplateArgs();
   if (at >= args.size() || args[at].getKind() != TemplateArgument::Type) return nullptr;
   const CXXRecordDecl* h = args[at].getAsType()->getAsCXXRecordDecl();
-  if (h == nullptr || !h->hasDefinition() || sm_.isInSystemHeader(h->getLocation())) return nullptr;
+  if (h == nullptr || !h->hasDefinition() || pork::library::systemDeclaration(*h)) return nullptr;
   for (const CXXMethodDecl* m : h->getDefinition()->methods())
     if (m->getOverloadedOperator() == OO_Call && m->isConst() && m->getNumParams() == 1) return m;
   return nullptr;
@@ -137,7 +138,7 @@ const CXXMethodDecl* Translator::keyHashOperator(const ClassTemplateSpecializati
 Text Translator::keyMethodCall(const FunctionDecl& fd, const std::string& self, const std::vector<std::string>& args) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
   if ((md != nullptr && (!objectMember(md) || !md->isConst())) || fd.getNumParams() != args.size() ||
-      isTrustedCallee(fd, sm_) || fd.isVariadic())
+      isTrustedCallee(fd) || fd.isVariadic())
     return fail("'" + displayName(fd) + "' (not translated yet)");
   if (!fd.isDefined()) return fail("'" + displayName(fd) + "' without a definition here (not translated yet)");
   // In the proof although Stone sees std's code call it, not the function.
@@ -779,7 +780,7 @@ std::optional<std::string> Translator::flatUse() {
             return;
           }
         }
-      } else if (const FunctionDecl* fn = call->getDirectCallee(); fn != nullptr && sm_.isInSystemHeader(fn->getLocation())) {
+      } else if (const FunctionDecl* fn = call->getDirectCallee(); fn != nullptr && pork::library::systemDeclaration(*fn)) {
         for (const Expr* a : call->arguments())
           if (flat(a->getType()) != nullptr) {
             why = "flat container passed to " + fn->getQualifiedNameAsString() + " (not translated yet)";
@@ -850,7 +851,7 @@ std::optional<std::string> Translator::initListUse() {
       }
       if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
         const FunctionDecl* callee = call->getDirectCallee();
-        if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+        if (callee == nullptr || isTrustedCallee(*callee)) return false;
         for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
           if (call->getArg(i) == at) {
             QualType pt = callee->getParamDecl(i)->getType();

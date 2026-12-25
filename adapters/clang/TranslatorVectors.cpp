@@ -188,7 +188,7 @@ bool Translator::modelBFits() const {
       return silverSpanSpec(ce->getType()) != nullptr && ce->getNumArgs() == 1 && ce->getArg(0) == c;
     if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
       const FunctionDecl* callee = call->getDirectCallee();
-      if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+      if (callee == nullptr || isTrustedCallee(*callee)) return false;
       for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
         if (call->getArg(i) == c) {
           QualType pt = callee->getParamDecl(i)->getType();
@@ -231,7 +231,7 @@ bool Translator::modelBFits() const {
     if (m == nullptr || m->getBase() != c) return false;
     if (isa<FieldDecl>(m->getMemberDecl())) return true;
     const auto* method = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
-    return method != nullptr && !isTrustedCallee(*method, sm_) && objectMember(method);
+    return method != nullptr && !isTrustedCallee(*method) && objectMember(method);
   };
   bool fits = true;
   std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
@@ -317,7 +317,7 @@ bool Translator::modelBSpan(const ParmVarDecl& p) const {
     const auto* call = dyn_cast_or_null<CallExpr>(q);
     if (call == nullptr || isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) return false;
     const FunctionDecl* callee = call->getDirectCallee();
-    if (callee == nullptr || isTrustedCallee(*callee, sm_)) return false;
+    if (callee == nullptr || isTrustedCallee(*callee)) return false;
     for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
       if (call->getArg(i) == c) {
         QualType pt = callee->getParamDecl(i)->getType();
@@ -742,7 +742,7 @@ Text Translator::stringReplace(const ClassTemplateSpecializationDecl& spec, cons
 // digits, with '-' first for a negative value. Straight-line C, no loop:
 // at most 20 digits.
 std::optional<Text> Translator::toStringCall(const CallExpr& c, const FunctionDecl& callee) {
-  if (!sm_.isInSystemHeader(callee.getLocation()) || callee.getNumParams() != 1 || c.getNumArgs() != 1) return std::nullopt;
+  if (pork::library::projectDeclaration(callee) || callee.getNumParams() != 1 || c.getNumArgs() != 1) return std::nullopt;
   const std::string q = callee.getQualifiedNameAsString();
   if (q != "std::to_string" && q != "std::__cxx11::to_string") return std::nullopt;
   QualType pt = callee.getParamDecl(0)->getType().getCanonicalType();
@@ -1328,7 +1328,7 @@ Text Translator::valueInit(QualType t) {
   if (rd == nullptr) return zero(t);
   rd = rd->getDefinition();
   if (rd == nullptr) return fail("incomplete type " + t.getAsString());
-  if (sm_.isInSystemHeader(rd->getLocation())) return fail("value of " + recordName(*rd));
+  if (pork::library::systemDeclaration(*rd)) return fail("value of " + recordName(*rd));
   if (rd->hasUserProvidedDefaultConstructor()) return fail("user-provided constructor of " + recordName(*rd));
   if (auto p = baseConstructorProblem(*rd)) return fail(*p);
   TRY(ct, cType(t));

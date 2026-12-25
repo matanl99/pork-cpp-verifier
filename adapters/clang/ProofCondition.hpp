@@ -2,6 +2,7 @@
 
 #include "CStdTypes.hpp"
 #include "Span.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/Basic/SourceManager.h>
@@ -10,13 +11,13 @@ namespace pork::ctranslate {
 
 // A modeled size read uses only the entry object. Reject arbitrary methods,
 // indirect receivers and user specializations, even if spelled size().
-inline bool proofSizeRead(const clang::CXXMemberCallExpr& call, const clang::SourceManager& sm, bool allowThis) {
+inline bool proofSizeRead(const clang::CXXMemberCallExpr& call, bool allowThis) {
   using namespace clang;
   const auto* method = call.getMethodDecl();
   if (!method || !method->getIdentifier() || method->getName() != "size" || !method->isConst() ||
-      method->isVirtual() || call.getNumArgs() || !sm.isInSystemHeader(method->getLocation()))
+      method->isVirtual() || call.getNumArgs() || pork::library::projectDeclaration(*method))
     return false;
-  if (const auto* body = method->getDefinition(); body && !sm.isInSystemHeader(body->getLocation()))
+  if (const auto* body = method->getDefinition(); body && pork::library::projectDeclaration(*body))
     return false;
   const Expr* object = call.getImplicitObjectArgument()->IgnoreParenImpCasts();
   QualType t = object->getType();
@@ -40,7 +41,7 @@ inline bool validProofCondition(const clang::Expr* bound, const clang::ASTContex
   auto valid = [&](this auto&& self, const Stmt* s) -> bool {
     if (const auto* ref = dyn_cast<DeclRefExpr>(s))
       return isa<ParmVarDecl, EnumConstantDecl>(ref->getDecl());
-    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s)) return proofSizeRead(*call, ctx.getSourceManager(), allowThis);
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s)) return proofSizeRead(*call, allowThis);
     if (isa<CallExpr, LambdaExpr, StmtExpr, CXXThisExpr>(s)) return false;
     // Clang conservatively flags calls and the expressions enclosing
     // them. Only let ordinary arithmetic wrappers propagate a size read.
@@ -70,11 +71,11 @@ inline std::string proofConditionProblem(const clang::Expr* bound, const clang::
     if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->isAssignmentOp())
       return "side effect in PORK_PROVED_FOR, use a pure expression";
     if (const auto* call = dyn_cast<CallExpr>(s)) {
-      if (const auto* m = dyn_cast<CXXMemberCallExpr>(call); m && proofSizeRead(*m, ctx.getSourceManager(), allowThis))
+      if (const auto* m = dyn_cast<CXXMemberCallExpr>(call); m && proofSizeRead(*m, allowThis))
         return {};
       const auto* fd = call->getDirectCallee();
       if (fd && fd->getIdentifier() && fd->getName() == "size" &&
-          ctx.getSourceManager().isInSystemHeader(fd->getLocation()))
+          pork::library::systemDeclaration(*fd))
         return "unsupported size receiver, use a modeled container parameter or an entry field";
       std::string name = fd ? "'" + fd->getQualifiedNameAsString() + "'" : "an indirect function";
       return "calls " + name + ", only .size() on a modeled standard container or view is supported";

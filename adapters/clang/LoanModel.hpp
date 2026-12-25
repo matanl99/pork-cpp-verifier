@@ -254,7 +254,7 @@ inline bool inStd(const Decl& d) { return library::loanNamespace(d); }
 inline bool stdValarray(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   return p->getName() == "valarray" && inStd(*p) &&
-         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         pork::library::systemDeclaration(*p);
 }
 // STN-88: std::shared_ptr owns its object as std::unique_ptr does (for the
 // loan model the copies are separate owners; only reads reach the object).
@@ -264,7 +264,7 @@ inline bool stdSharedPtr(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   llvm::StringRef n = p->getName();
   return (n == "shared_ptr" || n == "__shared_ptr" || n == "__shared_ptr_access") && inStd(*p) &&
-         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         pork::library::systemDeclaration(*p);
 }
 // [flat.set], [flat.map]: the flat containers own their elements in
 // containers (std::vector) of their own, but clang does not mark them
@@ -275,7 +275,7 @@ inline bool stdFlatContainer(const CXXRecordDecl* rd) {
   llvm::StringRef n = p->getName();
   return (n == "flat_set" || n == "flat_multiset" || n == "flat_map" || n == "flat_multimap" ||
           n == "_Flat_set_impl" || n == "_Flat_map_impl") &&
-         inStd(*p) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         inStd(*p) && pork::library::systemDeclaration(*p);
 }
 // STN-196, STN-197, [indirect], [polymorphic]: std::indirect and
 // std::polymorphic own one object on the heap, but clang does not mark them
@@ -283,14 +283,14 @@ inline bool stdFlatContainer(const CXXRecordDecl* rd) {
 inline bool stdValuelessOwner(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   return (p->getName() == "indirect" || p->getName() == "polymorphic") && inStd(*p) &&
-         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         pork::library::systemDeclaration(*p);
 }
 // [inplace.vector]: std::inplace_vector owns its elements, kept inside the
 // object itself, but clang does not mark it [[gsl::Owner]].
 inline bool stdInplaceVector(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   return p->getName() == "inplace_vector" && inStd(*p) &&
-         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         pork::library::systemDeclaration(*p);
 }
 // STN-241, [container.node]: a node handle owns the node of one element
 // extracted from an associative or unordered container (or nothing), but
@@ -299,7 +299,7 @@ inline bool stdInplaceVector(const CXXRecordDecl* rd) {
 inline bool stdNodeHandle(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   return (p->getName() == "_Node_handle" || p->getName() == "_Node_handle_common") && inStd(*p) &&
-         p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         pork::library::systemDeclaration(*p);
 }
 inline bool isGslOwner(const CXXRecordDecl* rd) {
   return rd->hasAttr<OwnerAttr>() || patternOf(rd)->hasAttr<OwnerAttr>() || stdValarray(rd) || stdSharedPtr(rd) ||
@@ -312,7 +312,7 @@ inline bool stdFlatMapIterator(const CXXRecordDecl* rd) {
   const CXXRecordDecl* p = patternOf(rd);
   const auto* outer = dyn_cast<CXXRecordDecl>(p->getDeclContext());
   return p->getName() == "_Iterator" && outer != nullptr && patternOf(outer)->getName() == "_Flat_map_impl" &&
-         inStd(*patternOf(outer)) && p->getASTContext().getSourceManager().isInSystemHeader(p->getLocation());
+         inStd(*patternOf(outer)) && pork::library::systemDeclaration(*p);
 }
 // in `it->second` or `(*it).first` on a std::flat_map iterator, the
 // iterator: its operator* gives a pair of references into the key and value
@@ -357,7 +357,7 @@ inline bool stdIteratorParam(QualType t) {
   if (t->isReferenceType()) return false;
   const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || !isGslPointer(rd)) return false;
-  if (!rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (pork::library::projectDeclaration(*rd)) return false;
   std::string n = rd->getQualifiedNameAsString();
   if (!n.starts_with("std::") && !n.starts_with("__gnu_cxx::")) return false;
   return !rd->lookup(&rd->getASTContext().Idents.get("iterator_category")).empty();
@@ -475,7 +475,7 @@ class Types {
     // position (shared_ptr) and own a copy of the path; they borrow nothing from the
     // program ([fs.class.directory.iterator]).
     if (std::string n = rd->getQualifiedNameAsString();
-        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation()) &&
+        pork::library::systemDeclaration(*rd) &&
         (n == "std::error_code" || n == "std::error_condition" || n == "std::filesystem::directory_iterator" ||
          // STN-211: a stop token shares the library's stop state, no data
          // of the program ([thread.stoptoken.intro]).
@@ -504,7 +504,7 @@ class Types {
     // (std::__basic_future: libstdc++'s base, where wait() and valid() are.)
     bool future = (rd->getQualifiedNameAsString() == "std::future" ||
                    rd->getQualifiedNameAsString() == "std::__basic_future") &&
-                  rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+                  pork::library::systemDeclaration(*rd);
     if (future) {
       if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
         for (QualType a : typeArguments(*s)) result = result || (!a->isVoidType() && loanBearing(a, active));

@@ -26,7 +26,7 @@ inline bool isStdIteratorPointer(clang::QualType t) {
     const TypedefNameDecl* d = td->getDecl();
     std::string name = d->getNameAsString();
     if ((name == "iterator" || name == "const_iterator") && isa<CXXRecordDecl>(d->getDeclContext()) &&
-        d->getASTContext().getSourceManager().isInSystemHeader(d->getLocation()) &&
+        pork::library::systemDeclaration(*d) &&
         library::inStdNamespace(*cast<CXXRecordDecl>(d->getDeclContext())))
       return true;
     QualType next = td->desugar();

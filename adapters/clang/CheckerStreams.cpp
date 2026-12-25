@@ -151,7 +151,7 @@ bool Checker::charPointer(QualType t) {
 }
 
 bool Checker::systemStdClass(const CXXRecordDecl* rd, const char* name) {
-  if (rd == nullptr || !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (rd == nullptr || pork::library::projectDeclaration(*rd)) return false;
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
     return spec->getSpecializedTemplate()->getQualifiedNameAsString() == name;
   return rd->getQualifiedNameAsString() == name;
@@ -358,8 +358,7 @@ bool Checker::cStringDecay(const CastExpr& c) const {
   for (unsigned i = k - shift + 1; i < callee->getNumParams(); ++i)
     if (callee->getParamDecl(i)->getType()->isIntegerType()) ++integersAfter;
   bool reads = false;
-  const SourceManager& sm = types_.context().getSourceManager();
-  if (!sm.isInSystemHeader(callee->getLocation())) {
+  if (pork::library::projectDeclaration(*callee)) {
     reads = !callee->isVariadic();  // the program's own: cStringArgument
   } else if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
              md != nullptr && (systemStdClass(md->getParent(), "std::basic_string") ||
@@ -418,7 +417,7 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
     // [support.srcloc.obs]: file_name() and function_name() are terminated
     // text with static storage (STN-215).
     if ((n == "file_name" || n == "function_name") && systemStdClass(rd, "std::source_location")) return true;
-    if (n == "what" && rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(md->getLocation()) &&
+    if (n == "what" && rd != nullptr && pork::library::systemDeclaration(*md) &&
         rd->getQualifiedNameAsString().rfind("std::", 0) == 0)
       return true;
     return false;
@@ -427,7 +426,7 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
     const FunctionDecl* fd = call->getDirectCallee();
     const FunctionDecl* def = nullptr;
     if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isVirtual()) || !fd->hasBody(def) ||
-        def->getASTContext().getSourceManager().isInSystemHeader(def->getLocation()))
+        pork::library::systemDeclaration(*def))
       return false;
     if (!cStringFunctions_.contains(def)) {
       if (cStringPending_.contains(def)) return true;  // recursion: the other returns decide
@@ -556,7 +555,7 @@ bool Checker::isFlatMapIterator(const CXXRecordDecl* rd) {
   const auto* outer = dyn_cast<CXXRecordDecl>(rd->getDeclContext());
   return rd->getName() == "_Iterator" && outer != nullptr && outer->getName() == "_Flat_map_impl" &&
          library::inStdNamespace(*outer) &&
-         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::systemDeclaration(*rd);
 }
 
 // in `it->second` or `(*it).first` on a std::flat_map iterator,
@@ -609,7 +608,7 @@ bool Checker::insertable(const Expr* arg, bool wide) {
   // STN-174, [fs.path.io]: a std::filesystem::path is written as
   // std::quoted(p.string()).
   if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-      rd != nullptr && rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) {
+      rd != nullptr && pork::library::systemDeclaration(*rd)) {
     std::string n = rd->getQualifiedNameAsString();
     if (n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path") return true;
     // [time.cal.day.nonmembers] ... [time.cal.ymwdlast.nonmembers]:
@@ -629,7 +628,7 @@ bool Checker::insertable(const Expr* arg, bool wide) {
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   if (spec == nullptr || spec->getTemplateArgs().size() == 0) return false;
   std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-  bool system = spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation());
+  bool system = pork::library::systemDeclaration(*spec);
   // [bitset.operators]: the bits as characters '0' and '1'.
   if (name == "std::bitset" && system) return true;
   // [complex.ops]: "(re,im)" with the stream's flags; only for float,
@@ -713,7 +712,7 @@ Reason Checker::streamLocal(const VarDecl& vd, const std::string& kind) {
     if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); file && rd != nullptr) {
       std::string qn = rd->getQualifiedNameAsString();
       ok = ok || ((qn == "std::filesystem::path" || qn == "std::filesystem::__cxx11::path") &&
-                  ctx.getSourceManager().isInSystemHeader(rd->getLocation()));
+                  pork::library::systemDeclaration(*rd));
     }
     if (!literal && !ok)
       return head + (file ? " is opened with a path of type " : " is constructed from a value of type ") +
@@ -1117,7 +1116,7 @@ std::optional<std::string> Checker::whyNotPunRecord(QualType t, unsigned depth) 
   if (depth > 6) return std::string("is nested too deeply");
   if (rd->isUnion()) return std::string("is or holds a union");
   if (rd->isPolymorphic()) return std::string("is or holds a polymorphic class");
-  if (ctx.getSourceManager().isInSystemHeader(rd->getLocation())) return "holds a " + types_.typeName(t);
+  if (pork::library::systemDeclaration(*rd)) return "holds a " + types_.typeName(t);
   if (!t.isTriviallyCopyableType(ctx)) return std::string("is not trivially copyable");
   for (const CXXBaseSpecifier& b : rd->bases()) {
     if (b.isVirtual()) return std::string("has a virtual base");
@@ -1139,7 +1138,7 @@ Reason Checker::punTypes(QualType to, QualType from, const std::string& what) {
   // A class on either side: a struct of integers without padding.
   for (QualType side : {from, to}) {
     QualType c = side.getCanonicalType();
-    if (!c->isRecordType() || ctx.getSourceManager().isInSystemHeader(c->getAsCXXRecordDecl()->getLocation())) continue;
+    if (!c->isRecordType() || pork::library::systemDeclaration(*c->getAsCXXRecordDecl())) continue;
     if (auto w = whyNotPunRecord(side))
       return what + (side == from ? " reinterprets" : " gives") + " a value of type " + types_.typeName(side) + ", which " +
              *w + ": a class shall have only integer and character fields (not bool), arrays of them or such classes, "

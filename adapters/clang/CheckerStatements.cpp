@@ -149,7 +149,7 @@ Reason Checker::ctorInits(const CXXConstructorDecl& ctor) {
     if (const auto* ih = dyn_cast<CXXInheritedCtorInitExpr>(e->IgnoreImplicit());
         ih != nullptr && init->isBaseInitializer()) {
       const CXXConstructorDecl* base = ih->getConstructor();
-      if (base->getASTContext().getSourceManager().isInSystemHeader(base->getLocation()))
+      if (pork::library::systemDeclaration(*base))
         return "constructor inherited from " + types_.typeName(QualType(init->getBaseClass(), 0)) +
                ", a library class (STN-217)";
       // The loan model sees no arguments here: only parameters through
@@ -538,7 +538,7 @@ bool Checker::catchableType(const CXXRecordDecl& rd) {
       "std::exception",    "std::bad_alloc",     "std::logic_error",      "std::domain_error",
       "std::invalid_argument", "std::length_error", "std::out_of_range", "std::runtime_error",
       "std::range_error",  "std::overflow_error", "std::underflow_error"};
-  if (rd.getASTContext().getSourceManager().isInSystemHeader(rd.getLocation()) && allowed.contains(rd.getQualifiedNameAsString()))
+  if (pork::library::systemDeclaration(rd) && allowed.contains(rd.getQualifiedNameAsString()))
     return true;
   return ownException(&rd);  // the thrower checked the class
 }
@@ -700,7 +700,7 @@ bool Checker::stdString(QualType t) {
   t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string" ||
-      !spec->getASTContext().getSourceManager().isInSystemHeader(spec->getLocation()))
+      pork::library::projectDeclaration(*spec))
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
   return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());
@@ -909,7 +909,7 @@ const Expr* Checker::peel(const Expr* e) {
 std::string Checker::viewObject(const Expr* e) {
   const auto* dr = dyn_cast<DeclRefExpr>(peel(e));
   const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (vd == nullptr || !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation())) return "";
+  if (vd == nullptr || pork::library::projectDeclaration(*vd)) return "";
   std::string n = vd->getQualifiedNameAsString();
   return n.starts_with("std::ranges::views::") ? n.substr(20) : "";
 }
@@ -1195,7 +1195,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // the begin and end of the same field F: the loop goes over F.
   const FieldDecl* forwarded = nullptr;
   if (const CXXRecordDecl* own = range->getType()->getAsCXXRecordDecl();
-      own != nullptr && !own->getASTContext().getSourceManager().isInSystemHeader(own->getLocation())) {
+      own != nullptr && pork::library::projectDeclaration(*own)) {
     auto rangeCall = [](const DeclStmt* ds) -> const CXXMethodDecl* {
       const auto* v = ds ? dyn_cast_or_null<VarDecl>(ds->getSingleDecl()) : nullptr;
       const Expr* init = v ? v->getInit() : nullptr;

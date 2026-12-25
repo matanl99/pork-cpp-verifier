@@ -20,6 +20,7 @@
 
 #include <optional>
 #include <string>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -152,7 +153,7 @@ inline std::optional<AssertMacro> assertMacro(const clang::Stmt* s, const clang:
   if (fail == nullptr) return std::nullopt;
   // HJ4: felfunktionen anropas från libc:s makro (skrivet i en systemheader),
   // inte från ett eget makro med samma namn som kan göra mer.
-  if (!sm.isInSystemHeader(sm.getSpellingLoc(fail->getBeginLoc()))) return std::nullopt;
+  if (!pork::library::systemLocation(sm, sm.getSpellingLoc(fail->getBeginLoc()))) return std::nullopt;
   const Expr* cond = detail::firstArgumentExpr(e, sm, fail);
   if (cond == nullptr) return std::nullopt;
   if (const Expr* converted = detail::conversionToBool(e, cond, fail)) cond = converted;

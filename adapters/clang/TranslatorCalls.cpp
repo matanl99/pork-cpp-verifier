@@ -3,6 +3,7 @@
 #include "PureExchange.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
+#include "LibraryOrigin.hpp"
 
 using namespace clang;
 
@@ -431,7 +432,7 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
     return "({ memcpy(&(" + x + "), &(" + y + "), sizeof(" + x + ")); " + check + "(void)0; })";
   }
   if (const FunctionDecl* fd = c.getDirectCallee(); fd != nullptr && c.getNumArgs() == 1 &&
-                                                     sm_.isInSystemHeader(fd->getLocation()) &&
+                                                     pork::library::systemDeclaration(*fd) &&
                                                      fd->getQualifiedNameAsString() == "std::bit_cast") {
     TRY(to, cType(c.getType()));
     TRY(from, cType(c.getArg(0)->getType().getUnqualifiedType()));
@@ -481,7 +482,7 @@ bool Translator::viaPointer(QualType param, const FunctionDecl* callee) const {
   QualType t = ref->getPointeeType();
   if (!t.isConstant(ctx_)) return true;
   std::set<const CXXRecordDecl*> seen;
-  return callee != nullptr && !isTrustedCallee(*callee, sm_) && (holdsString(t, seen) || large(t));
+  return callee != nullptr && !isTrustedCallee(*callee) && (holdsString(t, seen) || large(t));
 }
 
 // SLV-59: an object of at least kLargeObjectBytes (a std::array of 64 KiB,
@@ -498,7 +499,7 @@ bool Translator::largeObject(QualType t) const {
 // *this i en const-metod: en pekare om klassen innehåller en std::string och
 // metoden översätts (SLV-59), annars ett värde.
 bool Translator::constSelfPointer(const CXXMethodDecl& md) const {
-  if (!md.isConst() || !objectMember(md) || isTrustedCallee(md, sm_)) return false;
+  if (!md.isConst() || !objectMember(md) || isTrustedCallee(md)) return false;
   std::set<const CXXRecordDecl*> seen;
   QualType self = selfTypeOf(md);
   return holdsString(self, seen) || large(self);
@@ -514,7 +515,7 @@ bool Translator::holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) c
   if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
   if (!seen.insert(rd).second) return false;
-  if (sm_.isInSystemHeader(rd->getLocation())) {
+  if (pork::library::systemDeclaration(*rd)) {
     if (viewSpec(t) != nullptr) return false;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
@@ -550,8 +551,8 @@ Text Translator::pointerArgument(QualType param, const Expr* arg) {
 
 // Alltid kontrakt: pork::trusted och systemheaders. (Egna funktioner utan
 // definition här avgörs av Silver, se CFunction::externals.)
-bool Translator::isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm) {
-  return hasAnnotation(callee, Annotation::trusted) || sm.isInSystemHeader(callee.getLocation());
+bool Translator::isTrustedCallee(const FunctionDecl& callee) {
+  return hasAnnotation(callee, Annotation::trusted) || pork::library::systemDeclaration(callee);
 }
 
 // std::hypot(float, float) -> std__hypot__float__float
@@ -579,7 +580,7 @@ bool Translator::largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl
     const auto* call = dyn_cast<CallExpr>(e);
     if (call == nullptr || isa<CXXOperatorCallExpr>(call)) return false;
     const FunctionDecl* callee = call->getDirectCallee();
-    if (callee == nullptr || isTrustedCallee(*callee, sm_) || !callee->isDefined()) return false;
+    if (callee == nullptr || isTrustedCallee(*callee) || !callee->isDefined()) return false;
     if (!hasPost(*callee->getDefinition())) {
       withoutPost = callee;
       return false;
@@ -695,12 +696,12 @@ std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDec
                                             unsigned first) {
   const auto* md = dyn_cast<CXXMethodDecl>(&callee);
   if (md == nullptr || object == nullptr || md->getOverloadedOperator() != OO_Call ||
-      !sm_.isInSystemHeader(md->getLocation()) || c.getNumArgs() != first + 1)
+      pork::library::projectDeclaration(*md) || c.getNumArgs() != first + 1)
     return std::nullopt;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl());  // past a base (libstdc++)
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::hash" ||
-      !sm_.isInSystemHeader(spec->getLocation()))
+      pork::library::projectDeclaration(*spec))
     return std::nullopt;
   auto t = cType(c.getType());
   if (!t) return Text(std::unexpected(t.error()));
@@ -817,9 +818,9 @@ Text Translator::call(const CallExpr& c) {
       return lambdaCall(op, *lambdaVars_.at(var), var, args);
     }
   }
-  if (sm_.isInSystemHeader(callee->getLocation()))
+  if (pork::library::systemDeclaration(*callee))
     if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74
-  if (sm_.isInSystemHeader(callee->getLocation())) {
+  if (pork::library::systemDeclaration(*callee)) {
     if (auto r = variantFunction(c, *callee)) return *r;
     // SLV-35: two std::allocator objects compare equal ([allocator.globals]).
     if (const OverloadedOperatorKind k = callee->getOverloadedOperator();
@@ -931,7 +932,7 @@ Text Translator::call(const CallExpr& c) {
     }
     // SLV-158: whether a stop was requested, or could be, is an unknown
     // value at every query: another thread may request it at any time.
-    if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && sm_.isInSystemHeader(md->getLocation())) {
+    if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && pork::library::systemDeclaration(*md)) {
       std::string m = memberName(*md);
       if (m == "stop_possible" && c.getNumArgs() == first) return "((_Bool)" + nondet("_Bool") + ")";
       // SLV-159: the thread notes that it saw a stop (stopSeen).
@@ -1030,7 +1031,7 @@ Text Translator::call(const CallExpr& c) {
 
   std::string name;
   if (auto s = toStringCall(c, *callee)) return *s;  // SLV-169
-  if (isTrustedCallee(*callee, sm_)) {
+  if (isTrustedCallee(*callee)) {
     TRY(n, contractFor(*callee));
     name = n;
   } else {
@@ -1178,7 +1179,7 @@ Text Translator::call(const CallExpr& c) {
     }
   }
   // SLV-163: the call gives the address of the place it returns.
-  const bool place = returnsPath(*callee) && !isTrustedCallee(*callee, sm_);
+  const bool place = returnsPath(*callee) && !isTrustedCallee(*callee);
   if (parts.empty()) return place ? "(*" + name + "(" + args + "))" : name + "(" + args + ")";
   std::string before, after;
   for (const BasePart& b : parts) {
@@ -1331,9 +1332,9 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(c.getType())) {
     // `D d[3];` med implicit standardkonstruktor: fältinitierarna i varje
     // element; med en egen: konstruktorn för varje element i tur och ordning.
-    if (ctor->isUserProvided() && ctor->isDefaultConstructor() && !sm_.isInSystemHeader(ctor->getLocation()))
+    if (ctor->isUserProvided() && ctor->isDefaultConstructor() && pork::library::projectDeclaration(*ctor))
       return constructEach(c, *at, *ctor);
-    if (ctor->isUserProvided() || !ctor->isDefaultConstructor() || sm_.isInSystemHeader(ctor->getLocation()))
+    if (ctor->isUserProvided() || !ctor->isDefaultConstructor() || pork::library::systemDeclaration(*ctor))
       return fail("array of " + recordName(*ctor->getParent()) + " built by a constructor (not translated yet)");
     std::uint64_t n = at->getSize().getZExtValue();
     if (n > 4096) return fail("array initializer with more than 4096 elements");
@@ -1375,7 +1376,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
       at != nullptr && stdArraySpec(c.getType()) != nullptr && c.getNumArgs() == 0 && ctor->isDefaultConstructor() &&
       !ctor->isUserProvided()) {
     const CXXRecordDecl* el = at->getElementType()->getAsCXXRecordDecl();
-    if (el != nullptr && el->hasDefinition() && !sm_.isInSystemHeader(el->getLocation())) {
+    if (el != nullptr && el->hasDefinition() && pork::library::projectDeclaration(*el)) {
       for (const CXXConstructorDecl* ec : el->getDefinition()->ctors())
         if (ec->isDefaultConstructor() && ec->isUserProvided()) return constructEach(c, *at, *ec);
       TRY(ct, cType(c.getType()));
@@ -1565,7 +1566,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
   // SLV-39: egen konstruktor -> en temporär som konstruktorn fyller i
   // (SLV-76: också en egen flyttkonstruktor; källan skickas som pekare).
   if (ctor->isUserProvided() && (!ctor->isCopyOrMoveConstructor() || ctor->isMoveConstructor() || ctor->isCopyConstructor()) &&
-      !sm_.isInSystemHeader(ctor->getLocation())) {
+      pork::library::projectDeclaration(*ctor)) {
     TRY(ct, cType(c.getType()));
     std::string tmp = "pork_c" + std::to_string(++loops_);
     TRY(call, constructorCall(*ctor, c, "&" + tmp));
@@ -1580,11 +1581,11 @@ Text Translator::construct(const CXXConstructExpr& c) {
   // har krävt att varje fält skrivs innan det läses. Godtyckligt värde, aldrig
   // ett oinitierat objekt i C (cbmc: falska motexempel vid unionkopior).
   if (ctor->isDefaultConstructor() && ctor->isTrivial() && !ctor->getParent()->field_empty() &&
-      !sm_.isInSystemHeader(ctor->getLocation())) {
+      pork::library::projectDeclaration(*ctor)) {
     TRY(ct, cType(ctx_.getCanonicalTagType(ctor->getParent())));
     return nondet(ct);
   }
-  if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && !sm_.isInSystemHeader(ctor->getLocation()))
+  if (ctor->isDefaultConstructor() && !ctor->isUserProvided() && pork::library::projectDeclaration(*ctor))
     return defaultValue(*ctor->getParent());
   return fail("constructor of " + recordName(*ctor->getParent()));
 }

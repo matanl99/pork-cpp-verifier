@@ -1024,7 +1024,7 @@ Text Translator::variantDefault(const ClassTemplateSpecializationDecl& spec) {
   QualType a0 = variantAlternatives(spec).front();
   std::string v;
   if (const CXXRecordDecl* rd = a0->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() &&
-                                                           !sm_.isInSystemHeader(rd->getLocation())) {
+                                                           pork::library::projectDeclaration(*rd)) {
     TRY(x, defaultValue(*rd->getDefinition()));
     v = x;
   } else {

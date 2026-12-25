@@ -4,12 +4,13 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/Basic/SourceManager.h>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
 inline bool stdThreadRecord(const clang::CXXRecordDecl* rd, const char* name) {
   return rd != nullptr && rd->getQualifiedNameAsString() == name &&
-         rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation());
+         pork::library::systemDeclaration(*rd);
 }
 
 // std::thread of the library (STN-249).

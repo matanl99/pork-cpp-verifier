@@ -104,7 +104,7 @@ bool isMemberwiseAssign(const CXXOperatorCallExpr& oc);
 // det överallt.
 class InputReads : public DynamicRecursiveASTVisitor {
  public:
-  explicit InputReads(const SourceManager& sm) : sm_(sm) {
+  InputReads() {
     ShouldVisitImplicitCode = true;
     ShouldVisitTemplateInstantiations = true;
   }
@@ -179,7 +179,7 @@ class InputReads : public DynamicRecursiveASTVisitor {
 
  private:
   bool system(const FunctionDecl& fd) const {
-    return library::inStdNamespace(fd) || sm_.isInSystemHeader(fd.getLocation());
+    return library::inStdNamespace(fd) || pork::library::systemDeclaration(fd);
   }
 
   // std-anrop som bara läser storleken, väljer ut ett element eller flyttar
@@ -231,7 +231,7 @@ class InputReads : public DynamicRecursiveASTVisitor {
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
       for (QualType a : typeArguments(*spec)) whole(a, depth + 1);  // a pack too: std::tuple<A, B>
     // libstdc++:s egna fält är inte porks modell; mallargumenten räcker.
-    if (sm_.isInSystemHeader(rd->getLocation())) return;
+    if (pork::library::systemDeclaration(*rd)) return;
     if (rd->isLambda()) {  // fångsterna läses i kroppen, som analyseras
       if (const CXXMethodDecl* op = rd->getLambdaCallOperator()) function(op);
       return;
@@ -252,16 +252,15 @@ class InputReads : public DynamicRecursiveASTVisitor {
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return;
     rd = rd->getDefinition();
-    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && sm_.isInSystemHeader(rd->getLocation())) {
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && pork::library::systemDeclaration(*rd)) {
       for (QualType a : typeArguments(*spec)) invariantsOf(a, depth + 1);
       return;
     }
-    if (sm_.isInSystemHeader(rd->getLocation())) return;
+    if (pork::library::systemDeclaration(*rd)) return;
     for (const FieldDecl* f : rd->fields())
       if (!f->getType()->isReferenceType()) invariantsOf(f->getType(), depth + 1);
   }
 
-  const SourceManager& sm_;
   std::vector<const FunctionDecl*> todo_;
   std::set<const FunctionDecl*> done_;
   std::set<const Type*> wholeTypes_;
@@ -912,7 +911,7 @@ class Translator {
   bool largeObject(QualType t) const;
   std::string input(QualType t, const std::string& ct, const std::string& name);
   Text pointerArgument(QualType param, const Expr* arg);
-  static bool isTrustedCallee(const FunctionDecl& callee, const SourceManager& sm);
+  static bool isTrustedCallee(const FunctionDecl& callee);
   Text contractFor(const FunctionDecl& callee);
   // A call to a function not defined in this unit: its contract, or a
   // declaration without a prototype when it has none (CFunction::bodiless).
@@ -972,7 +971,7 @@ class Translator {
   // std::allocator<T> in a system header (SLV-35).
   bool isStdAllocator(const CXXRecordDecl& rd) const {
     return library::inStdNamespace(rd) && rd.getIdentifier() != nullptr && rd.getName() == "allocator" &&
-           sm_.isInSystemHeader(rd.getLocation());
+           pork::library::systemDeclaration(rd);
   }
   Text streamStruct();
   // SLV-152: input (STN-171).

@@ -17,6 +17,7 @@
 #include <clang/AST/Type.h>
 
 #include <string>
+#include "LibraryOrigin.hpp"
 
 namespace pork {
 
@@ -181,7 +182,7 @@ inline bool formatStringFromLiteral(const clang::Expr* e) {
   const auto* lit = dyn_cast<StringLiteral>(ce->getArg(0)->IgnoreParenImpCasts());
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
   if (lit == nullptr || !lit->isOrdinary() || spec == nullptr ||
-      !ctor->getASTContext().getSourceManager().isInSystemHeader(ctor->getLocation()))
+      pork::library::projectDeclaration(*ctor))
     return false;
   // fmt (fmtlib) har samma kontroll vid kompileringen: fmt::fstring (fmt 12),
   // tidigare fmt::basic_format_string.
@@ -196,7 +197,7 @@ inline bool standardFile(const clang::Expr* e) {
   const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
   const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (vd == nullptr || !vd->hasExternalStorage() || vd->getIdentifier() == nullptr ||
-      !vd->getASTContext().getSourceManager().isInSystemHeader(vd->getLocation()))
+      pork::library::projectDeclaration(*vd))
     return false;
   return vd->getName() == "stdout" || vd->getName() == "stderr";
 }

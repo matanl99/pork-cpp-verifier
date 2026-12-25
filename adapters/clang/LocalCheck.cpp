@@ -432,7 +432,7 @@ const Expr* oldValue(const Expr* e) {
 static bool reexportedByStd(const FunctionDecl& fd) {
   if (!fd.getDeclContext()->getRedeclContext()->isTranslationUnit() || fd.getDeclName().isEmpty()) return false;
   ASTContext& ctx = fd.getASTContext();
-  if (!ctx.getSourceManager().isInSystemHeader(fd.getLocation())) return false;
+  if (pork::library::projectDeclaration(fd)) return false;
   for (const NamedDecl* d : lookupName(*ctx.getTranslationUnitDecl(), "std")) {
     const auto* ns = dyn_cast<NamespaceDecl>(d);
     if (ns == nullptr) continue;
@@ -617,7 +617,7 @@ std::string assumptionClass(const CXXRecordDecl& rd, const std::string& tmpl) {
 // fria funktioner.
 std::string assumptionGroup(const FunctionDecl& fd) {
   const auto* md = dyn_cast<CXXMethodDecl>(&fd);
-  if (md == nullptr || !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation())) return "";
+  if (md == nullptr || pork::library::projectDeclaration(fd)) return "";
   std::string name = trustName(fd);
   std::size_t colon = name.rfind("::");
   if (colon == std::string::npos) return "";
@@ -671,7 +671,7 @@ bool returnsMemberRef(const FunctionDecl& fd) {
 }
 
 bool returnsMemberRefChecked(const FunctionDecl& fd) {
-  return returnsMemberRef(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
+  return returnsMemberRef(fd) && pork::library::projectDeclaration(fd) &&
          !hasAnnotation(fd, Annotation::trusted);
 }
 
@@ -681,7 +681,7 @@ bool returnsMemberRefChecked(const FunctionDecl& fd) {
 // The result points into one of them. A call of it is a path to each of
 // those arguments, written when the result is written (as STN-76).
 std::vector<unsigned> returnsParamsRefChecked(const FunctionDecl& fd) {
-  if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
+  if (isInstanceMethod(fd) || pork::library::systemDeclaration(fd) ||
       hasAnnotation(fd, Annotation::trusted))
     return {};
   const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
@@ -715,7 +715,7 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd) {
   if (ref == nullptr || !ref->getPointeeType().isConstQualified()) return false;
   for (const ParmVarDecl* p : md->parameters())
     if (p->getType()->isReferenceType() || p->getType()->isPointerType()) return false;
-  return !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
+  return pork::library::projectDeclaration(fd) &&
          !hasAnnotation(fd, Annotation::trusted);
 }
 
@@ -725,7 +725,7 @@ bool returnsConstRefIntoThis(const FunctionDecl& fd) {
 // rule), so `return f(...)` borrows one of the arguments; the loan model
 // decides which, and whether it outlives the caller.
 bool returnsConstRefOfProgram(const FunctionDecl& fd) {
-  if (isInstanceMethod(fd) || fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) ||
+  if (isInstanceMethod(fd) || pork::library::systemDeclaration(fd) ||
       hasAnnotation(fd, Annotation::trusted) || !fd.isDefined())
     return false;
   const auto* ref = fd.getReturnType()->getAs<LValueReferenceType>();
@@ -737,7 +737,7 @@ bool returnsConstRefOfProgram(const FunctionDecl& fd) {
 }
 
 bool returnsThisChecked(const FunctionDecl& fd) {
-  return returnsThis(fd) && !fd.getASTContext().getSourceManager().isInSystemHeader(fd.getLocation()) &&
+  return returnsThis(fd) && pork::library::projectDeclaration(fd) &&
          !hasAnnotation(fd, Annotation::trusted);
 }
 
@@ -1138,7 +1138,7 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   // seen_ delas mellan elementen: en användarfunktion som setts en gång har
   // antingen godkänts (finns i callees) eller redan gett avslag, så den
   // behöver inte prövas igen.
-  UserCodeScan scan(ctx.getSourceManager());
+  UserCodeScan scan;
   // Kontraktsfunktionerna känns igen på annoteringen, som i resten av
   // LocalCheck (contractArgument), inte på namnrymden: egen kod i
   // namespace pork följs som all annan kod.
@@ -1628,7 +1628,7 @@ static std::optional<std::string> promisingCallee(const FunctionDecl& fd) {
     std::optional<std::string> out;
     bool VisitCallExpr(CallExpr* c) override {
       const FunctionDecl* f = c->getDirectCallee();
-      if (out || f == nullptr || f->getASTContext().getSourceManager().isInSystemHeader(f->getLocation()))
+      if (out || f == nullptr || pork::library::systemDeclaration(*f))
         return true;
       if (auto a = promiseAttribute(*f)) out = "calls '" + f->getQualifiedNameAsString() + "', declared " + *a;
       return true;
@@ -1651,7 +1651,7 @@ static std::optional<std::string> rootTypeProblem(const CXXRecordDecl& rd, TypeR
   while (!todo.empty()) {
     const CXXRecordDecl* c = todo.back();
     todo.pop_back();
-    if (c->getASTContext().getSourceManager().isInSystemHeader(c->getLocation())) return name + " derives from std";
+    if (pork::library::systemDeclaration(*c)) return name + " derives from std";
     for (const FieldDecl* f : c->fields()) {
       if (f->getType()->isLValueReferenceType()) continue;  // a port
       if (auto w = types.whyNotValue(f->getType())) return "field '" + f->getNameAsString() + "' of " + name + *w;
@@ -1822,7 +1822,7 @@ static std::expected<std::set<const VarDecl*>, std::string> compositionRoots(con
 const FieldDecl* localcheck::selfLockingMutexOf(const CXXRecordDecl& decl) {
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr || rd->isLambda() || rd->isUnion() || rd->isPolymorphic() || rd->getNumBases() != 0) return nullptr;
-  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return nullptr;
+  if (pork::library::systemDeclaration(*rd)) return nullptr;
   if (rd->friend_begin() != rd->friend_end()) return nullptr;
   // A nested class reaches the private fields too, without the lock.
   for (const Decl* d : rd->decls())

@@ -1,6 +1,7 @@
 #include "FlowAggregates.hpp"
 #include "AggregateFields.hpp"
 #include "FieldId.hpp"
+#include "LibraryOrigin.hpp"
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
@@ -15,7 +16,7 @@ auto copyLeaves(QualType type) {
     if (t->isArithmeticType()) return FieldVisit::leaf;
     const auto* rd = t->getAsCXXRecordDecl();
     if (!rd || !rd->isAggregate() || !rd->isTriviallyCopyable() ||
-        rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return FieldVisit::reject;
+        pork::library::systemDeclaration(*rd)) return FieldVisit::reject;
     return FieldVisit::descend;
   });
 }
@@ -87,7 +88,7 @@ bool listFields(const InitListExpr& list) {
   // En std-typ (`std::array<int, 2>{a, s}`): fälten är interna (`_M_elems`)
   // och läses genom sina metoder (`arr[1]`, platsen `arr[*]`), inte som
   // fält. Listan är ett värde, som förut.
-  if (rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return false;
+  if (pork::library::systemDeclaration(*rd)) return false;
   std::vector<const FieldDecl*> fields;
   for (const FieldDecl* f : rd->fields()) {
     if (f->isUnnamedBitField()) continue;
@@ -189,7 +190,7 @@ std::optional<Plan> planList(const ASTContext& ctx, const std::string& target, c
     if (const auto* rd = a->getType()->getAsCXXRecordDecl()) {
       // std::array with a single backing C array, not arbitrary records.
       if (a->getNumInits() != 1 || rd->getQualifiedNameAsString() != "std::array" ||
-          !rd->getASTContext().getSourceManager().isInSystemHeader(rd->getLocation())) return std::nullopt;
+          pork::library::projectDeclaration(*rd)) return std::nullopt;
       a = dyn_cast_or_null<InitListExpr>(a->getInit(0));
     }
     if (!a || !a->getType()->isConstantArrayType() || a->getNumInits() > 32 || a->getNumInits() == 0)

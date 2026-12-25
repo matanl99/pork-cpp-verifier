@@ -38,6 +38,7 @@
 #include "TypeRules.hpp"
 #include "VlaPointer.hpp"
 #include "Crtp.hpp"
+#include "LibraryOrigin.hpp"
 
 #include <clang/AST/Attr.h>
 #include <clang/AST/CXXInheritance.h>
@@ -106,8 +107,7 @@ inline constexpr const char* kArrayFormsHint =
 class UserCodeScan {
  public:
   enum class Lambdas { Skip, ReportCalls };
-  explicit UserCodeScan(const SourceManager& sm, Lambdas lambdas = Lambdas::Skip)
-      : lambdas_(lambdas), sm_(sm) {}
+  explicit UserCodeScan(Lambdas lambdas = Lambdas::Skip) : lambdas_(lambdas) {}
 
   // Like seen_, this covers all library bodies visited by this scan.
   bool hasIndirectCall() const { return indirect_; }
@@ -141,11 +141,11 @@ class UserCodeScan {
       // Lock regions need the lock state at invocation, including calls
       // made inside library templates, rather than at closure creation.
       if (lambdas_ == Lambdas::ReportCalls && md->getOverloadedOperator() == OO_Call &&
-          !sm_.isInSystemHeader(f.getLocation()))
+          pork::library::projectDeclaration(f))
         out_.push_back(md);
       return;
     }
-    bool system = sm_.isInSystemHeader(f.getLocation());
+    bool system = pork::library::systemDeclaration(f);
     if (!system && (md == nullptr || md->isUserProvided())) {
       out_.push_back(&f);
       return;
@@ -195,10 +195,10 @@ class UserCodeScan {
     } else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(s)) {
       if (const CXXDestructorDecl* d = b->getTemporary()->getDestructor()) function(*d);
     } else if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) {
-      if (!sm_.isInSystemHeader(d->getParam()->getLocation())) exprs_.push_back(d->getExpr());
+      if (pork::library::projectDeclaration(*d->getParam())) exprs_.push_back(d->getExpr());
       walk(d->getExpr());
     } else if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) {
-      if (!sm_.isInSystemHeader(d->getField()->getLocation())) exprs_.push_back(d->getExpr());
+      if (pork::library::projectDeclaration(*d->getField())) exprs_.push_back(d->getExpr());
       walk(d->getExpr());
     } else if (const auto* l = dyn_cast<LambdaExpr>(s)) {
       walk(l->getBody());
@@ -211,7 +211,6 @@ class UserCodeScan {
 
   Lambdas lambdas_;
   bool indirect_ = false;
-  const SourceManager& sm_;
   std::set<const FunctionDecl*> seen_;
   std::vector<const FunctionDecl*> out_;
   std::vector<const Expr*> exprs_;
@@ -983,7 +982,7 @@ class Checker {
   // --reasons-out, se collectAll
   std::vector<DispatchCall>* dispatchCalls_ = nullptr;
   std::map<std::string, Callee>& callees_;
-  UserCodeScan userCode_{types_.context().getSourceManager()};
+  UserCodeScan userCode_;
 
   // STN-67
   const VarDecl* initializing_ = nullptr;
