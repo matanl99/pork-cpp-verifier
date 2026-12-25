@@ -307,6 +307,60 @@ int main() { std::set<int> s; return count(s, 1) - 1; }
     report = json.loads(command(pork, "--shield=cxx_less_int", "--shield-json"))
     assert report["level"] == "stone", report
 
+    # A constructor and a destructor defined outside their class (SHD-2): the
+    # complete-object and base-object functions (C1/C2, D1/D2) are one row
+    # each, in a program and in a library, with and without a standard
+    # library. A side effect in the constructor still gives no level, and a
+    # library call in its member initializers is a call the analysis saw.
+    box = """struct Box { explicit Box(int x); ~Box(); int v; };
+Box::Box(int x) : v(x) {}
+Box::~Box() {}
+int make(int x) { return Box(x).v; }
+"""
+    (root / "box.cpp").write_text(box)
+    (root / "main.cpp").write_text(box + "int main() { return make(0); }\n")
+    for name, plan in {"box_program": dict(sources=["main.cpp"]),
+                       "box_library": dict(sources=["box.cpp"], product="library"),
+                       "box_std": dict(sources=["main.cpp"], stdlib="libstdc++")}.items():
+        p = build(name, **plan)
+        assert p.returncode == 0, (name, p.stderr)
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json"))
+        names = sorted(r["name"] for r in report["functions"])
+        assert report["level"] == "stone", (name, report)
+        assert names.count("Box::Box") == 1 and names.count("Box::~Box") == 1, (name, names)
+    # The deleting destructor (D0) of a virtual one frees the object too:
+    # code the destructor's verdict does not cover, so no level.
+    (root / "main.cpp").write_text("""struct Shape { virtual ~Shape(); int n = 0; };
+Shape::~Shape() {}
+int count() { Shape s; return s.n; }
+int main() { return count(); }
+""")
+    p = build("box_virtual", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=box_virtual", "--shield-json", expected=1))
+    assert report["level"] is None, report
+    assert report["gaps"] == ["unit1.o Shape::~Shape(): no verdict of its own (SHD-15)"], report["gaps"]
+    (root / "main.cpp").write_text(box.replace("v(x) {}", "v(x) { ++made; }").replace("struct Box", "int made = 0;\nstruct Box", 1)
+                                   + "int main() { return make(0); }\n")
+    p = build("box_side", sources=["main.cpp"])
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=box_side", "--shield-json", expected=1))
+    rows = {r["name"]: r for r in report["functions"]}
+    assert report["level"] is None and rows["Box::Box"]["level"] == "not-stone", rows
+    (root / "main.cpp").write_text("""#include <cstring>
+struct Buf { explicit Buf(const char* s); ~Buf(); int n; };
+Buf::Buf(const char* s) : n(static_cast<int>(std::strlen(s))) {}
+Buf::~Buf() {}
+int length(const char* s) { return Buf(s).n; }
+int main() { return length("ab") - 2; }
+""")
+    p = build("buf_init", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    assert subprocess.run([root / "buf_init/product"]).returncode == 0
+    report = json.loads(command(pork, "--shield=buf_init", "--trust=trust_cxx.txt", "--shield-json"))
+    assert report["level"] == "stone", report
+    assert {"name": "strlen", "callers": ["Buf::Buf"]} in report["std"]["functions"], report["std"]
+
     # Unsupported combinations.
     p = build("both", sources=["main.c"], language="c11", stdlib="glibc", runtime=True)
     assert p.returncode != 0 and "exclude each other" in p.stderr, p.stderr

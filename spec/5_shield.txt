@@ -39,7 +39,7 @@ Planned:
 Shield shall not import an arbitrary prebuilt executable or archive: the
 artifact is rebuilt from the delivered sources and compared.
 
-SHD-2  The inventory  [test: Shield.RequiresIndependentCompleteInventory, Shield.StableGapsForMalformedInventory, shield_build]
+SHD-2  The inventory  [test: Shield.RequiresIndependentCompleteInventory, Shield.StableGapsForMalformedInventory, shield_build, shield_std]
 Implemented. The level shall rest on an inventory of the product made
 independently of the analysis: from the linker trace, the defined and
 linked symbols and the per-function text sections, not from the list of
@@ -47,7 +47,11 @@ analysed files. Each entry names the contributing object, its build
 inputs and settings (the plan's macros and include directories, each
 include a `-I` with its real path, whose headers are the project's), and
 the function's USR; two contributions with the
-same file name are different objects. The producer shall mark the
+same file name are different objects. The complete-object and the
+base-object constructor or destructor of one definition (C1 and C2, D1
+and D2) are one entry with the references of both; the producer compiles
+them as two functions rather than one an alias of the other. The deleting
+destructor (D0) also frees the object and is no such entry. The producer shall mark the
 inventory incomplete when it cannot account for every function the
 artifact contains, including inline and link-time contributions. An
 incomplete inventory, a missing artifact identity, an entry without a

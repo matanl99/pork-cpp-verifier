@@ -73,8 +73,8 @@ bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::strin
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
-// SHD-15: the linker names of the functions fd's body calls, as the analysis
-// sees them: named calls, constructors, destructors of locals and
+// SHD-15: the linker names of the functions fd's body (and a constructor's
+// initializers) calls, as the analysis sees them: named calls, constructors, destructors of locals and
 // temporaries, new and delete, and the global variables it names (a stream
 // such as std::cout, which the library defines). The body of an always-inline callee is
 // followed too: the always-inliner copies it, and what it calls, into fd.
@@ -133,6 +133,11 @@ std::set<std::string> calledSymbols(ASTContext& ctx, const FunctionDecl& fd) {
     }
   } calls(ctx);
   if (fd.hasBody()) calls.TraverseStmt(fd.getBody());
+  // A constructor's member and base initializers are its code too, outside
+  // the body; Stone checks them as it checks the body.
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd); ctor != nullptr && ctor->hasBody())
+    for (const CXXCtorInitializer* init : ctor->inits())
+      if (init->getInit() != nullptr) calls.TraverseStmt(init->getInit());
   return calls.out;
 }
 

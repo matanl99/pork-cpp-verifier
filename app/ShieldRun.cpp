@@ -19,6 +19,24 @@
 #include <unistd.h>
 
 namespace pork::shield {
+namespace {
+// Two linker names of one constructor or destructor that differ only in its
+// kind, complete-object (C1, D1) against base-object (C2, D2).
+bool structorPair(const std::string& a, const std::string& b) {
+  if (a.size() != b.size()) return false;
+  std::size_t i = 0;
+  while (i < a.size() && a[i] == b[i]) ++i;
+  if (i == 0 || i == a.size() || a.compare(i + 1, std::string::npos, b, i + 1) != 0) return false;
+  const char kind = a[i - 1];
+  return (kind == 'C' || kind == 'D') && ((a[i] == '1' && b[i] == '2') || (a[i] == '2' && b[i] == '1'));
+}
+
+// The deleting destructor (D0) runs the destructor and frees the object:
+// code the destructor's verdict does not cover. A name that merely contains
+// the letters loses its row too, which costs a level and nothing else.
+bool deletingDestructor(const std::string& name) { return name.find("D0E") != std::string::npos; }
+}  // namespace
+
 void Run::match(const ClangFactsSource& source) {
   matched = true;
   std::set<std::string> seen;
@@ -58,36 +76,56 @@ void Run::match(const ClangFactsSource& source) {
     }
   std::set<std::string> inventoried;
   for (const auto* e : all)
-    if (usrOf(*e) != nullptr) inventoried.insert(e->symbol);
+    if (usrOf(*e) != nullptr && !deletingDestructor(e->symbol)) inventoried.insert(e->symbol);
   for (const auto& [name, usrs] : source.delivery.memberSymbols)
     if (usrs.size() == 1 && listed.contains(*usrs.begin())) inventoried.insert(name);
+  // The entry each usr's row is from.
+  std::map<std::string, const Entry*> rowObject;
   for (const auto* e : all) {
     const auto& entry = *e;
     if (const auto* found = usrOf(entry)) {
-      {
-        const auto& usr = *found;
-        if (seen.insert(usr).second) {
-          inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
-          // SHD-15: a name in std's namespaces whose definition the
-          // analysis found in the project's sources is the project's code,
-          // outside the inventory (class 6), as the same code written as a
-          // member of the project's type is.
-          auto calls = entry.calls;
-          auto outside = entry.unlisted;
-          for (const auto& name : entry.stdCode)
-            if (source.delivery.projectCode.contains(name)) {
-              projectStd.insert(name);
-              std::erase(calls, name);
-              if (std::ranges::find(outside, name) == outside.end()) outside.push_back(name);
-            }
-          std::erase_if(calls, [&](const std::string& n) { return inventoried.contains(n); });
-          std::erase_if(outside, [&](const std::string& n) { return inventoried.contains(n); });
-          functions[usr].references = std::move(calls);
-          functions[usr].unlisted = std::move(outside);
-          if (entry.exported) interface.insert(usr);
+      const auto& usr = *found;
+      if (deletingDestructor(entry.symbol)) {
+        inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
+        continue;
+      }
+      if (seen.insert(usr).second) {
+        inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
+        rowObject.emplace(usr, &entry);
+      } else {
+        // SHD-2: the complete-object and the base-object constructor (C1,
+        // C2), or destructor (D1, D2), are two functions of one object with
+        // one definition, both among the linker names the analysis gives
+        // it: one row, whose references are those of both.
+        const auto* same = member(entry.symbol);
+        if (same == nullptr || *same != usr || rowObject.at(usr)->object != entry.object ||
+            !structorPair(rowObject.at(usr)->symbol, entry.symbol)) {
+          inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
           continue;
         }
       }
+      // SHD-15: a name in std's namespaces whose definition the analysis
+      // found in the project's sources is the project's code, outside the
+      // inventory (class 6), as the same code written as a member of the
+      // project's type is.
+      auto calls = entry.calls;
+      auto outside = entry.unlisted;
+      for (const auto& name : entry.stdCode)
+        if (source.delivery.projectCode.contains(name)) {
+          projectStd.insert(name);
+          std::erase(calls, name);
+          if (std::ranges::find(outside, name) == outside.end()) outside.push_back(name);
+        }
+      std::erase_if(calls, [&](const std::string& n) { return inventoried.contains(n); });
+      std::erase_if(outside, [&](const std::string& n) { return inventoried.contains(n); });
+      auto add = [](std::vector<std::string>& to, const std::vector<std::string>& names) {
+        for (const auto& n : names)
+          if (std::ranges::find(to, n) == to.end()) to.push_back(n);
+      };
+      add(functions[usr].references, calls);
+      add(functions[usr].unlisted, outside);
+      if (entry.exported) interface.insert(usr);
+      continue;
     }
     inventory.items.push_back({{entry.object, entry.build, entry.symbol}, Role::unknown});
   }

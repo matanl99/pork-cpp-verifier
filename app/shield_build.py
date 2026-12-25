@@ -375,8 +375,13 @@ def produce(plan_path, work, pork):
     # SHD-16: with a standard library the always-inliner runs, since the
     # library relies on always-inline functions it does not define.
     passes = [] if stdlib else ["-Xclang", "-disable-llvm-passes"]
+    # SHD-2: clang emits the complete-object constructor and destructor (C1,
+    # D1) as an alias at offset 0 of the base-object one (C2, D2), two names
+    # for one section. Each is a function of its own here, in its own
+    # section, as every other symbol of an object is.
+    aliases = ["-Xclang", "-mno-constructor-aliases"] if cxx else []
     flags = ["--target=x86_64-unknown-linux-gnu", "-std=" + language, "-O0", "-fno-inline",
-             *passes, "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
+             *passes, *aliases, "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
              "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines],
              *["-I" + str(d) for d in include_dirs]]
     compiler = run(work, driver, "--version").decode().splitlines()[0]

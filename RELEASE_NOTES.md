@@ -34,6 +34,14 @@ Changes since 0.16.0.
   inventory, as the same comparator written as a member
   `Mine::operator<` is, and the function that reaches it gets no level,
   with the specialization named in the reason (SHD-15).
+- **A constructor or destructor defined outside its class no longer stops
+  a Shield build.** Clang emits the complete-object constructor as an
+  alias of the base-object one, and the builder stopped with
+  "unaccounted code or unsupported inline definitions". It now compiles
+  them as two functions, which are one row (SHD-2). A library function
+  called in a constructor's member initializers counts as a call the
+  analysis saw, as one in its body does. A virtual destructor still gives
+  no level: its deleting form also frees the object.
 
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:
