@@ -37,6 +37,12 @@ bool structorPair(const std::string& a, const std::string& b) {
 // the destructor's verdict covers it. A name that merely contains the
 // letters is held to the same test, which costs a level and nothing else.
 bool deletingDestructor(const std::string& name) { return name.find("D0E") != std::string::npos; }
+// SHD-17: the file name of a library product's archive, as the plan names
+// it (product.a when it does not).
+std::string archiveName(const llvm::json::Object& data) {
+  const auto name = data.getString("archive");
+  return name ? name->str() : "product.a";
+}
 }  // namespace
 
 void Run::match(const ClangFactsSource& source) {
@@ -273,6 +279,7 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
   r.goldRun = gold;
   // SHD-17: a library product, its archive and its interface.
   r.library = data.getString("product") && *data.getString("product") == "library";
+  if (r.library) r.archive = archiveName(data);
   r.interfaceFunctions = run.interface.size();
   // SHD-6, SHD-10: the product's trusted functions (with the hash of each
   // definition's text), the trusted fields its functions rest on, and the
@@ -456,13 +463,13 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   if (!receiptOut.empty()) {
     if (!data.getString("product") || *data.getString("product") != "library")
       return unavailable(json, color, "--receipt-out: a receipt is written for a library product", 2);
-    args.push_back("--receipt-library=" + directory + "/product.a");
+    args.push_back("--receipt-library=" + directory + "/" + archiveName(data));
     args.push_back("--receipt-out=" + receiptOut);
   }
   Run run;
   // SHD-17: a library product is its archive.
   const bool library = data.getString("product") && *data.getString("product") == "library";
-  run.inventory.artifact = data.getObject("files")->getString(library ? "product.a" : "product")->str();
+  run.inventory.artifact = data.getObject("files")->getString(library ? archiveName(data) : "product")->str();
   run.inventory.complete = true;
   std::set<std::string> sources;
   // pork's runtime (app/shield_runtime.c): proved by the builder, which the

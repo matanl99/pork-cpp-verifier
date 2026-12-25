@@ -5743,6 +5743,13 @@ return type, receiver, fields, bases and template type arguments. Compare
 alias targets, enum and record definitions, sizes, alignments and field
 and base offsets in the consuming translation units. Missing or divergent
 entries reject calls through that receipt even with identical header bytes.
+The vendor field of a Linux target (`pc` or `unknown`) is recorded as
+`unknown`: clang compiles the same for both (predefined macros, data
+layout), so a client built for the host's default triple matches a
+library built for the other. When a type differs and the consuming unit
+cannot include `<pork/annotations.hpp>`, which a Shield library can
+(SHD-17), the reason says so: a header that tests for it with
+`__has_include` defines the type otherwise.
 
 A library built from analysed sources may come with a receipt
 (`--receipt-out=FILE --receipt-library=LIB`): for each function with

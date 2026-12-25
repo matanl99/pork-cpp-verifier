@@ -294,9 +294,10 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
     with a standard library in the plan, the library functions the
     analysis saw (SHD-15); without one, only what the compiler emits for
     the language (SHD-15, class 4), which the client's link supplies."""
-    command = ["llvm-ar", "rcsD", "product.a", *objects]
+    archive = plan.get("archive", "product.a")
+    command = ["llvm-ar", "rcsD", archive, *objects]
     run(work, *command)
-    record("product.a")
+    record(archive)
     own = {s for obj in objects for s in units[obj]["symbols"]}
     # What any member defines, data too (a virtual table, a constant table),
     # is the library's own for the dependency check below; the functions
@@ -347,7 +348,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
     result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[], units=units,
-                  files=files, archives={}, unused=[], specification=specs, external=[], product="library")
+                  files=files, archives={}, unused=[], specification=specs, external=[], product="library",
+                  archive=archive)
     if std:
         result["std"] = std
     return result
@@ -356,10 +358,16 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
     require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib",
-                          "product", "includes"}, "unsupported build option")
+                          "product", "includes", "archive"}, "unsupported build option")
     # SHD-17: a static archive as a product of its own, without a client.
     require(plan.get("product", "program") in ("program", "library"), "product is program or library")
     library = plan.get("product") == "library"
+    # SHD-17: the archive's file name, which a client's receipt names: lib,
+    # a name of letters, digits, _, - and +, and .a, so that it is no other
+    # file of the product and links as -l<name>.
+    require("archive" not in plan or (library and isinstance(plan["archive"], str)
+                                      and re.fullmatch(r"lib[A-Za-z0-9_+-]+\.a", plan["archive"])),
+            "archive names a library product's file: lib<name>.a")
     with_runtime = plan.get("runtime", False)
     require(isinstance(with_runtime, bool), "runtime is true or false")
     # One language per product: C (c11 or c23, not the GNU dialects) or C++23.

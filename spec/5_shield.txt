@@ -182,7 +182,7 @@ did not see (SHD-15)`, and its row has `uncovered`.
 SHD-11  What a receipt of a product says  [test: Receipt.TheShieldLineAgreesWithTheFunctions, shield_library]
 Implemented for a library product (SHD-17): `--shield=DIR
 --receipt-out=FILE` writes the receipt of its interface functions
-(STN-228) for the archive `product.a`, and with a level adds what the
+(STN-228) for the archive (`product.a` or the plan's `"archive"`), and with a level adds what the
 verdict says (SHD-10) after the header lines: a line with the level and
 the counts of the verdict line (trusted functions, trusted fields,
 declared effects, trusted contracts, library functions), and a line for
@@ -400,8 +400,10 @@ library exclude each other.
 SHD-17  A static archive as a product of its own  [test: shield_library]
 Implemented. A plan with `"product": "library"` delivers a static archive
 without a client and without `main`: the archive of the plan's sources,
-built under the profile, is the product (`product.a`, named by its
-SHA-256). There is no link, so nothing selects members:
+built under the profile, is the product (`product.a`, or the name the
+plan gives with `"archive": "lib<name>.a"`, a name of letters, digits,
+`_`, `-` and `+`; named by its SHA-256). Its receipt names it by that
+file name, so two libraries are told apart in a client's assumptions. There is no link, so nothing selects members:
 - Every function of every member is in the inventory, and the level is
   the lowest among them, as for a program (SHD-8). A member no other
   member calls still counts: a client may link any of them.

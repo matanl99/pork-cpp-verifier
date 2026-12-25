@@ -247,7 +247,24 @@ shield stone trusted-functions 1 trusted-fields 0 declared-effects 0 trusted-con
 shield-trusted-function raw_peek
 ```
 
-Put the receipt next to `product.a`. A client that reads it with
+Name the archive in the plan, `"archive": "libgeo.a"` (`lib`, a name of
+letters, digits, `_`, `-` and `+`, and `.a`); without it the archive is
+`product.a`. The receipt names the archive by that file name, and the
+client's assumptions say `assuming receipt libgeo.a`. Install the
+archive and its receipt in one directory, the receipt next to the file
+it names: with distinct names, the receipts of several libraries share
+one directory.
+
+A client compiles with pork's include directory (`-I<pork>/include`), as
+the Shield builder compiles the library: a header that tests for
+`<pork/annotations.hpp>` with `__has_include` otherwise defines its
+types differently, and every call into the library is refused
+(`receipt mismatch for 'struct Pt' (a Shield library is compiled with
+pork's include directory, this program is not ...)`). The client needs
+no `--target`: the builder compiles for `x86_64-unknown-linux-gnu`, and
+the host's default `x86_64-pc-linux-gnu` matches it.
+
+Put the receipt next to the archive. A client that reads it with
 `--receipt` refuses it when the Shield line disagrees with the function
 lines (a count, a trusted function it does not name, a function below
 the level). The specification is SHD-11.

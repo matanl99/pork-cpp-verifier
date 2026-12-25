@@ -178,6 +178,39 @@ int rows_add(std::vector<int>& rows, int x) { rows.push_back(x); return static_c
         else:
             assert any("Impl::~Impl(): no verdict of its own" in g for g in report["gaps"]), report["gaps"]
 
+    # The plan names the archive; its receipt and a client's assumptions
+    # name it so. A client built for the host's default triple matches the
+    # receipt; one without pork's include directory, where a header tests
+    # for <pork/annotations.hpp>, has another type and is told why.
+    (root / "geo.hpp").write_text("""#pragma once
+#if __has_include(<pork/annotations.hpp>)
+struct Pt { int x = 0; int y = 0; };
+#else
+struct Pt { int x = 0; long y = 0; };
+#endif
+int sum(const Pt& p);
+""")
+    (root / "geo.cpp").write_text('#include "geo.hpp"\nint sum(const Pt& p) { return p.x + static_cast<int>(p.y); }\n')
+    p = build("geo", sources=["geo.cpp"], product="library", stdlib="libstdc++", archive="libgeo.a")
+    assert p.returncode == 0 and (root / "geo/libgeo.a").is_file() and not (root / "geo/product.a").exists(), p.stderr
+    out = command(pork, "--shield=geo", "--receipt-out=geo/libgeo.receipt", "--color=never")
+    assert "library: libgeo.a, 1 interface function" in out, out
+    report = json.loads(command(pork, "--shield=geo", "--shield-json"))
+    assert report["archive"] == "libgeo.a", report
+    (root / "use.cpp").write_text('#include "geo.hpp"\nint twice(const Pt& p) { return sum(p) + sum(p); }\n')
+    include = Path(__file__).resolve().parent.parent / "include"
+    out = command(pork, "--no-config", "--color=never", "--receipt=geo/libgeo.receipt", "use.cpp", "--",
+                  "-std=c++23", f"-I{include}")
+    assert "twice: stone: assuming receipt libgeo.a" in out, out
+    out = command(pork, "--no-config", "--color=never", "--receipt=geo/libgeo.receipt", "use.cpp", "--",
+                  "-std=c++23")
+    assert "receipt mismatch for 'struct Pt' (a Shield library is compiled with pork's include directory" in out, out
+    for i, bad in enumerate(("product.a", "geo.a", "lib.a", "libgeo", "sub/libgeo.a", "lib geo.a")):
+        p = build(f"bad_archive{i}", sources=["geo.cpp"], product="library", archive=bad)
+        assert p.returncode != 0 and "archive names a library product's file: lib<name>.a" in p.stderr, (bad, p.stderr)
+    p = build("bad_archive_program", sources=["geo.cpp"], archive="libgeo.a")
+    assert p.returncode != 0 and "lib<name>.a" in p.stderr, p.stderr
+
     # The same function in two members cannot be linked by a client.
     (root / "again.c").write_text("""#include <stdint.h>
 uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }

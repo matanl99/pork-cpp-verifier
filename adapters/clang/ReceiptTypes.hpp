@@ -18,7 +18,13 @@ class ReceiptTypes {
   Entries collect(const clang::FunctionDecl& fd) {
     const auto& t = ctx_.getTargetInfo();
     std::ostringstream model;
-    model << t.getTriple().str() << ' ' << ctx_.getLangOpts().CharIsSigned
+    // The vendor field of a Linux triple (pc or unknown) changes nothing the
+    // compiler does for the target: the same predefined macros and data
+    // layout. It is recorded as unknown, as the Shield builder compiles, so
+    // that a client built for the host's default triple matches.
+    llvm::Triple triple = t.getTriple();
+    if (triple.isOSLinux() && triple.getVendor() == llvm::Triple::PC) triple.setVendor(llvm::Triple::UnknownVendor);
+    model << triple.str() << ' ' << ctx_.getLangOpts().CharIsSigned
           << ' ' << ctx_.getLangOpts().ShortEnums << ' ' << t.getWCharType()
           << ' ' << ctx_.getSizeType().getAsString() << ' ' << ctx_.getPointerDiffType().getAsString()
           << ' ' << llvm::APFloat::semanticsPrecision(t.getLongDoubleFormat());

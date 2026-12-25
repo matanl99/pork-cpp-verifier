@@ -166,6 +166,9 @@ struct CompilerCode {
     std::string macro;  // makrot som villkoret nämner
   };
   std::vector<Group> groups;
+  // STN-228: <pork/annotations.hpp> is on the unit's search path, as it is
+  // for a Shield library; a header may test for it with __has_include.
+  bool porkInclude = false;
   struct Use {
     SourceLocation at;  // expansionsplatsen
     std::string where, macro, name;
@@ -1575,7 +1578,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
           for (const auto& [name, value] : a) {
             auto it = b.find(name);
             if (it == b.end() || it->second != value)
-              notes_.receiptProblems.try_emplace(key, "receipt mismatch for '" + name + "'");
+              notes_.receiptProblems.try_emplace(
+                  key, "receipt mismatch for '" + name + "'" +
+                           (name == "target" || name == "signature" || compiler_.porkInclude
+                                ? ""
+                                : " (a Shield library is compiled with pork's include directory, this program is "
+                                  "not: a header that tests for <pork/annotations.hpp> defines the type otherwise)"));
           }
         };
         compare(expected, actual);
@@ -2546,6 +2554,12 @@ class Action : public ASTFrontendAction {
                                       names_.pragmas));
     watchIgnoredAttributes(ci, names_.pragmas);
     ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
+    for (const DirectoryLookup& d : ci.getPreprocessor().getHeaderSearchInfo().search_dir_range())
+      if (auto dir = d.getDirRef()) {
+        llvm::SmallString<256> header(dir->getName());
+        llvm::sys::path::append(header, "pork", "annotations.hpp");
+        compiler_.porkInclude = compiler_.porkInclude || llvm::sys::fs::exists(header);
+      }
     return true;
   }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {

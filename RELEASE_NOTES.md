@@ -15,6 +15,16 @@ Changes since 0.16.0.
   writes it, whose analysis read the lambda's body. That row is Stone at
   most. A generic lambda and a lambda converted to a function pointer
   still give no level.
+- **A client of a Shield library matches its receipt with the host's
+  default target.** The receipt recorded `x86_64-unknown-linux-gnu`, and a
+  client built for the default `x86_64-pc-linux-gnu` got "receipt
+  mismatch for 'target'" on every call. The vendor of a Linux triple is
+  now recorded as `unknown`. A type mismatch where the client cannot
+  include `<pork/annotations.hpp>` now says so.
+- **A Shield library product can name its archive**: `"archive":
+  "libgeo.a"` in the plan. The receipt and the client's assumptions name
+  it (`assuming receipt libgeo.a`), so two libraries are told apart.
+  The default stays `product.a`. The JSON result has `"archive"`.
 
 - **Code a virtual table alone refers to no longer stops a Shield
   build.** The project's virtual tables are roots of the builder's walk:

@@ -23,6 +23,7 @@ struct ShieldResult {
   bool goldRun = false;  // --gold: the Gold line of the summary is shown
   // SHD-17: a library product and the number of its interface functions.
   bool library = false;
+  std::string archive;  // SHD-17: the library's file name
   std::size_t interfaceFunctions = 0;
   // SHD-6, SHD-10: the trusted functions, the trusted fields the product's
   // functions rest on and the declared effects (name -> effect).

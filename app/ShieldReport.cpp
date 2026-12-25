@@ -62,7 +62,7 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
   verdictLine(os, color, r);
   os << "  artifact: " << r.artifact << '\n';
   if (r.library)
-    os << "  library: product.a, " << r.interfaceFunctions << " interface function"
+    os << "  library: " << r.archive << ", " << r.interfaceFunctions << " interface function"
        << (r.interfaceFunctions == 1 ? "" : "s") << ", linked by its clients\n";
   for (const auto& name : r.trustedFunctions) os << "  trusted function: " << name << '\n';
   for (const auto& name : r.trustedFields) os << "  trusted field: " << name << '\n';
@@ -143,7 +143,10 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
 void writeJson(llvm::raw_ostream& os, const ShieldResult& r) {
   Object out{{"artifact", r.artifact}, {"complete", r.complete},
              {"level", r.level ? Value(label(*r.level)) : Value(nullptr)}};
-  if (r.library) out["product"] = "library";
+  if (r.library) {
+    out["product"] = "library";
+    out["archive"] = r.archive;
+  }
   if (r.std) {
     Array calls;
     for (const auto& [name, callers] : r.libraryCalls) calls.push_back(Object{{"name", name}, {"callers", strings(callers)}});
