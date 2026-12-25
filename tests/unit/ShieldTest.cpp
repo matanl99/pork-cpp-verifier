@@ -122,13 +122,35 @@ TEST(Shield, MixedLevelsIdentifyEveryLimitingFunction) {
   EXPECT_EQ(result.limiting, std::set<Function>{mainFn});
   EXPECT_EQ(assess(inv, {{ref, v, {}}, {mainFn, v, {}}}).limiting.size(), 2u);
   EXPECT_FALSE(assess(inv, {{ref, v, {}}}).level);
-  for (auto failure : {Verdict::trust(), Verdict::notStone("loan")}) {
-    auto blocked = assess(inv, {{ref, failure, {}}, {mainFn, v, {}}});
-    EXPECT_TRUE(blocked.coverage.complete());
-    EXPECT_FALSE(blocked.level);
-    EXPECT_EQ(blocked.unverified, std::set<Function>{ref});
-    EXPECT_TRUE(blocked.limiting.empty());
-  }
+  auto blocked = assess(inv, {{ref, Verdict::notStone("loan"), {}}, {mainFn, v, {}}});
+  EXPECT_TRUE(blocked.coverage.complete());
+  EXPECT_FALSE(blocked.level);
+  EXPECT_EQ(blocked.unverified, std::set<Function>{ref});
+  EXPECT_TRUE(blocked.limiting.empty());
+}
+
+// SHD-6: trusted code is part of the product without a level. It neither
+// raises nor lowers the level, is never limiting, and a not-stone function
+// still gives no level.
+TEST(Shield, TrustedCodeHasNoLevelAndKeepsTheProductLevel) {
+  auto inv = app;
+  inv.items.push_back({ref, Role::product});
+  auto silver = Verdict::stone();
+  silver.kind = Verdict::Kind::silver;
+  auto result = assess(inv, {{ref, Verdict::trust(), {}}, {mainFn, silver, {}}});
+  EXPECT_EQ(result.level, Level::silver);
+  EXPECT_EQ(result.trusted, std::set<Function>{ref});
+  EXPECT_EQ(result.limiting, std::set<Function>{mainFn});
+  EXPECT_TRUE(result.unverified.empty());
+  EXPECT_EQ(assess(inv, {{ref, Verdict::trust(), {}}, {mainFn, Verdict::stone(), {}}}).level, Level::stone);
+  // Nothing in the product was checked: no level.
+  auto onlyTrusted = assess(inv, {{ref, Verdict::trust(), {}}, {mainFn, Verdict::trust(), {}}});
+  EXPECT_TRUE(onlyTrusted.coverage.complete());
+  EXPECT_FALSE(onlyTrusted.level);
+  EXPECT_EQ(onlyTrusted.trusted.size(), 2u);
+  auto rejected = assess(inv, {{ref, Verdict::trust(), {}}, {mainFn, Verdict::notStone("loan"), {}}});
+  EXPECT_FALSE(rejected.level);
+  EXPECT_EQ(rejected.unverified, std::set<Function>{mainFn});
 }
 
 TEST(Shield, RuntimeIsSilverAndNeedsNoAnalysis) {

@@ -27,8 +27,18 @@ inputs. It cannot certify a build or issue a command-line verdict alone.
 ## Deriving a level
 
 An assessment consumes final function verdicts. A missing observation
-prevents coverage. A trusted or rejected function inside a fully observed
-product prevents a level. The assessment retains the affected functions.
+prevents coverage. A rejected function inside a fully observed product
+prevents a level. The assessment retains the affected functions.
+
+A function marked `PORK_TRUSTED` may be part of the product: whoever
+delivers the product vouches for it, and Pork does not analyse its body
+(SHD-6). It has no level, neither raises nor lowers the product's level,
+and is never limiting. The verdict line counts the trust the product
+rests on, `Shield: stone, 2 trusted functions, 1 trusted field, 1
+declared effect`, and the report names each trusted function and field
+and each `PORK_EFFECT` apart. A trusted function is listed with the
+SHA-256 of the text of its definition, so a change to its body is seen.
+A product whose functions are all trusted has no level.
 
 For Stone functions, only an explicit successful flow check raises the
 level to Bronze. A failed flow requirement leaves Stone. Silver retains
@@ -146,8 +156,12 @@ for coverage problems. With complete coverage, `functions` lists each
 function's level, object, build identity, preconditions, assumptions and
 size bound. A zero bound means no additional input size restriction.
 `limiting` identifies the lowest level or the functions preventing a
-level. External startup code, specification inputs and unselected archive
-members appear in separate lists. Diagnostics go to stderr.
+level. `trusted` names the trusted functions, the trusted fields the
+verdicts rest on and the declared effects (`functions`, `fields`,
+`effects`); a trusted function's row in `functions` has `body_sha256` and
+`declared_effect`. External startup code, specification inputs and
+unselected archive members appear in separate lists. Diagnostics go to
+stderr.
 
 Exit 0 means a level was established, which can be lower than the requested
 proof effort. Exit 1 means no level, including a failed reproduction.

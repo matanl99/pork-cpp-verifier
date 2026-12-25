@@ -50,6 +50,8 @@ struct UnitNotes {
   bool stoneStrict = false;
   std::map<std::string, std::set<std::string>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;
+  std::map<std::string, std::string> definitionTexts;
+  std::map<std::string, std::string> declaredEffects;
   // STN-4: the names of the trust file's `type X` lines that name a class
   // template or class in a system header, and those that name the project's.
   std::set<std::string> system;
@@ -98,6 +100,11 @@ class ClangFactsSource : public IFactsSource {
   bool stoneStrict = false;
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
   std::map<std::string, std::vector<std::string>> preconditions;
+  // SHD-6, for a delivery: per delivered function (usr) the SHA-256 of the
+  // spelled text of its definition, from the start of the declaration to
+  // the closing brace, and what its PORK_EFFECT declares (STN-258).
+  std::map<std::string, std::string> definitionTexts;
+  std::map<std::string, std::string> declaredEffects;
   // Called after each translation unit (done of total, the unit's file),
   // from the thread that analysed it.
   using Progress = std::function<void(std::size_t done, std::size_t total, const std::string& file)>;

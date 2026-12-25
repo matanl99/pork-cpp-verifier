@@ -55,6 +55,10 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     const auto& key = result.function;
     if (!out.coverage.product.contains(key)) continue;
     out.evidence.emplace(key, result);
+    if (result.verdict.kind == Verdict::Kind::trusted) {
+      out.trusted.insert(key);
+      continue;
+    }
     auto level = levelOf(result.verdict);
     if (!level) {
       out.unverified.insert(key);

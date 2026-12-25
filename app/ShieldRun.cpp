@@ -41,6 +41,10 @@ void Report::function(const FunctionFacts& f, const Verdict& v) {
   if (auto it = source->preconditions.find(f.usr); it != source->preconditions.end())
     pre.insert(pre.end(), it->second.begin(), it->second.end());
   delivery->names.emplace(f.usr, f.name);
+  if (auto it = source->definitionTexts.find(f.usr); it != source->definitionTexts.end())
+    delivery->texts.emplace(f.usr, it->second);
+  if (auto it = source->declaredEffects.find(f.usr); it != source->declaredEffects.end())
+    delivery->effects.emplace(f.usr, it->second);
   delivery->results.emplace(f.usr, std::make_pair(v, std::move(pre)));
 }
 
@@ -69,10 +73,17 @@ TextReport::Badge badgeOf(const std::string& status) {
        : status == "stone" ? B::stone : status == "trusted" ? B::trusted : B::notStone;
 }
 
-// The Shield verdict of the executable: `🛡️ Shield: gold`.
-void verdictLine(bool color, const std::optional<Level>& level) {
+// SHD-10: the trust a product with a level rests on, counted on the verdict
+// line itself, so that it never reads like a product without trust.
+std::string counted(std::size_t n, const char* what) {
+  return ", " + std::to_string(n) + " " + what + (n == 1 ? "" : "s");
+}
+
+// The Shield verdict of the executable: `🛡️ Shield: gold`, or with trust
+// `🛡️ Shield: stone, 1 trusted function, 1 declared effect`.
+void verdictLine(bool color, const std::optional<Level>& level, const std::string& trust = "") {
   std::cout << leading(color, TextReport::Badge::shield) << "Shield: " << (level ? label(*level) : "unavailable")
-            << '\n';
+            << (level ? trust : "") << '\n';
 }
 
 int unavailable(bool json, bool color, const std::string& reason, int code) {
@@ -93,11 +104,36 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   const auto report = assess(run.inventory, results);
   Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
              {"level", report.level ? Value(label(*report.level)) : Value(nullptr)}};
+  // SHD-6, SHD-10: the product's trusted functions (with the hash of each
+  // definition's text), the trusted fields its functions rest on, and the
+  // declared effects, listed apart from the trusted functions.
+  std::set<std::string> trustedFunctions, trustedFields;
+  std::map<std::string, std::string> declared;
+  for (const auto& f : report.trusted) {
+    const auto& name = run.names.at(f.usr);
+    trustedFunctions.insert(name);
+    if (auto it = run.effects.find(f.usr); it != run.effects.end()) declared.emplace(name, it->second);
+  }
+  for (const auto& [key, ev] : report.evidence)
+    for (const auto& a : ev.verdict.assumptions)
+      if (trustedField(a)) trustedFields.insert(a.text.substr(std::string_view("trusted field ").size()));
+  std::string trust;
+  if (!trustedFunctions.empty()) trust += counted(trustedFunctions.size(), "trusted function");
+  if (!trustedFields.empty()) trust += counted(trustedFields.size(), "trusted field");
+  if (!declared.empty()) trust += counted(declared.size(), "declared effect");
+  Array effects;
+  for (const auto& [name, effect] : declared) effects.push_back(Object{{"name", name}, {"effect", effect}});
+  out["trusted"] = Object{{"functions", Array(std::vector<std::string>(trustedFunctions.begin(), trustedFunctions.end()))},
+                          {"fields", Array(std::vector<std::string>(trustedFields.begin(), trustedFields.end()))},
+                          {"effects", std::move(effects)}};
   // The verdict stands first, where it has always been, and again last,
   // after the summary, where the reader of a long report looks.
   if (!json) {
-    verdictLine(color, report.level);
+    verdictLine(color, report.level, trust);
     std::cout << "  artifact: " << run.inventory.artifact << '\n';
+    for (const auto& name : trustedFunctions) std::cout << "  trusted function: " << name << '\n';
+    for (const auto& name : trustedFields) std::cout << "  trusted field: " << name << '\n';
+    for (const auto& [name, effect] : declared) std::cout << "  declared effect: " << name << ": " << effect << '\n';
   }
   // The summary as in an ordinary run: per level the product functions that
   // reached it or a higher one, then trusted and not-stone.
@@ -140,6 +176,14 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                                {"preconditions", Array(ev.preconditions)}, {"assumptions", Array(assumptions)},
                                {"reason", v.reason}, {"gold_detail", v.gold.detail},
                                {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
+    const bool trusted = report.trusted.contains(key);
+    const auto text = run.texts.find(key.usr);
+    const auto effect = run.effects.find(key.usr);
+    if (trusted) {
+      auto& row = *functions.back().getAsObject();
+      row["body_sha256"] = text != run.texts.end() ? Value(text->second) : Value(nullptr);
+      row["declared_effect"] = effect != run.effects.end() ? Value(effect->second) : Value(nullptr);
+    }
     if (!json) {
       std::cout << "  " << leading(color, badgeOf(status)) << key.object << " " << name << ": " << status
                 << (limiting ? " (limiting)" : "") << '\n';
@@ -148,6 +192,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
       if (!v.gold.detail.empty()) std::cout << "    " << v.gold.detail << '\n';
       if (v.bronze && !v.bronze->empty()) std::cout << "    " << *v.bronze << '\n';
+      if (trusted && text != run.texts.end()) std::cout << "    definition sha256 " << text->second << '\n';
+      if (trusted && effect != run.effects.end()) std::cout << "    declares " << effect->second << '\n';
       for (const auto& p : ev.preconditions) std::cout << "    requires " << p << '\n';
       for (const auto& a : assumptions) std::cout << "    assumes " << a << '\n';
     }
@@ -181,7 +227,7 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     }
     for (int i = 0; i < 7; ++i) levels[i].shown = levels[i].reached != 0 || i == 6 || (gold && i == 3);
     TextReport::summary(std::cout, color, VerdictStyle::both, total, levels);
-    verdictLine(color, report.level);
+    verdictLine(color, report.level, trust);
   }
   return report.level ? 0 : 1;
 }

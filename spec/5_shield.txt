@@ -84,15 +84,22 @@ instance of a std template the trust list does not cover gives no level.
 Today the build profile links no standard library, so a product cannot
 use one.
 
-SHD-6  Trusted code in a product
-Planned. Code that whoever delivers the product marks `PORK_TRUSTED`
+SHD-6  Trusted code in a product  [test: Shield.TrustedCodeHasNoLevelAndKeepsTheProductLevel, shield_cli]
+Implemented. Code that whoever delivers the product marks `PORK_TRUSTED`
 (functions, operators, fields), and effects declared with `PORK_EFFECT`
 (STN-258), may be part of a product. Pork does not analyse a trusted
 body; whoever delivers it takes the responsibility that it does what it
 says. Everything else in the product shall be Stone or higher, or the
-product has no level (SHD-8).
-Today a trusted function inside a fully observed product gives no level
-(it is counted as unverified, as a not-stone function is).
+product has no level (SHD-8). A product whose functions are all trusted
+has no level: nothing in it was checked.
+Each trusted function of the product is listed with the SHA-256 of the
+spelled text of its definition, from the start of the declaration to the
+closing brace, so a change to a trusted body is seen. The hash covers
+that text only, not the macros it expands or the declarations it uses;
+the product's own SHA-256 covers what was built.
+The trusted fields counted are those the product's verdicts rest on (an
+assumption `trusted field C::f`); a field no function relies on is not
+counted.
 
 SHD-7  Pork's runtime  [test: Shield.RuntimeIsSilverAndNeedsNoAnalysis, shield_runtime]
 Implemented. A product built with `"runtime": true` links Pork's own C
@@ -116,8 +123,9 @@ A not-stone function gives no level. Every function at the product's
 level is listed as limiting. Preconditions, assumptions and input
 bounds stay attached to each function, also above the minimum: complete
 coverage can stand next to a proof limited to eight elements.
-Planned: trusted code (SHD-6) and code covered by the trust list (SHD-5)
-have no level, and neither raise nor lower the product's level.
+Trusted code (SHD-6) has no level: it neither raises nor lowers the
+product's level and is never limiting. Planned: the same for code covered
+by the trust list (SHD-5).
 
 SHD-9  Static archives  [test: shield_archive]
 Implemented. An archive linked into the product is built from its member
@@ -136,15 +144,17 @@ inputs and unselected archive members in lists of their own. The JSON
 form names the artifact by its SHA-256. Exit 0 means a level, which may
 be lower than the proof asked for; exit 1 no level, also after a failed
 reproduction; exit 2 a usage or analysis error.
-Planned: the verdict line itself shall carry the counts of trusted code,
-so that a product with trust never reads like one without, for example
-`Shield: stone, 3 trusted functions, 1 trusted field, 2 declared
-effects`, and name the std entries the product depends on (or their
-count, with the list on request), together with the standard library
-the product was built against. A product with neither keeps a line
-without them. Each trusted function, operator and field and each
-declared effect shall be listed by name in the report, `PORK_EFFECT`
-apart from `PORK_TRUSTED`.
+With a level, the verdict line itself carries the counts of trusted code
+(SHD-6) that are not zero, so that a product with trust never reads like
+one without: `Shield: stone, 2 trusted functions, 1 trusted field, 1
+declared effect`. A product without trust keeps the line without counts.
+The report lists each trusted function and field and each declared
+effect by name, `PORK_EFFECT` apart from `PORK_TRUSTED`; the JSON form has
+them under `trusted` (`functions`, `fields`, `effects`), and a trusted
+function's row carries `body_sha256` and `declared_effect`.
+Planned: the line shall also name the std entries the product depends on
+(or their count, with the list on request), together with the standard
+library the product was built against (SHD-5).
 
 SHD-11  What a receipt of a product says
 Planned. A receipt of a Shield product shall say what the verdict says

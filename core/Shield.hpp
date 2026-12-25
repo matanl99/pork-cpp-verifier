@@ -60,12 +60,17 @@ struct Evidence {
   std::vector<std::string> preconditions;
 };
 
+// SHD-6: a product function marked PORK_TRUSTED is part of the product
+// without a level: whoever delivers the product vouches for it. It neither
+// raises nor lowers the level and is listed in `trusted`; a product whose
+// functions are all trusted has no level (nothing in it was checked).
 struct Assessment {
   Coverage coverage;
   std::optional<Level> level;
   std::map<Function, Evidence> evidence;
   std::set<Function> limiting;
   std::set<Function> unverified;
+  std::set<Function> trusted;
 };
 
 std::optional<Level> levelOf(const Verdict& verdict);

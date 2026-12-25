@@ -131,3 +131,57 @@ int main() { return 0; }
         report = json.loads(command(pork, "--shield=" + name, "--shield-json", expected=1))
         assert report["level"] is None and (report["gaps"] or any(
             "PORK_ANALYSIS" in row["reason"] for row in report["functions"])), report
+
+    # SHD-6, SHD-10: trusted code is part of the product without a level.
+    # The verdict line counts it, the report names it, a trusted function
+    # shows the SHA-256 of its definition's text, and PORK_EFFECT is listed
+    # apart from PORK_TRUSTED.
+    trusted_source = """#include <pork/annotations.hpp>
+PORK_TRUSTED int half(int n) { return n / 2; }
+PORK_TRUSTED PORK_EFFECT(reads) int peek(int n);
+int peek(int n) { return n; }
+class Box {
+  PORK_TRUSTED int handle_;
+ public:
+  Box() = delete;
+  Box(const Box&) = delete;
+  Box& operator=(const Box&) = delete;
+};
+int open_box(const Box&) { return 1; }
+int twice(int n) { return half(n) + peek(n); }
+int main() { return twice(4); }
+"""
+    (root / "main.cpp").write_text(trusted_source)
+    build("trusted", sources=["main.cpp"])
+    line = "Shield: stone, 2 trusted functions, 1 trusted field, 1 declared effect"
+    text = command(pork, "--shield=trusted").splitlines()
+    assert text[0] == line and text[-1] == line, text
+    assert "  trusted function: half" in text and "  trusted field: Box::handle_" in text, text
+    assert "  declared effect: peek: reads its arguments, keeps no loan" in text, text
+    assert "  unit1.o half: trusted" in text and "  unit1.o twice: stone (limiting)" in text, text
+    report = json.loads(command(pork, "--shield=trusted", "--shield-json"))
+    assert report["level"] == "stone", report
+    assert report["trusted"] == {"functions": ["half", "peek"], "fields": ["Box::handle_"],
+                                 "effects": [{"name": "peek", "effect": "reads its arguments, keeps no loan"}]}, report
+    rows = {r["name"]: r for r in report["functions"]}
+    assert not rows["half"]["limiting"] and rows["half"]["declared_effect"] is None, rows["half"]
+    assert rows["peek"]["declared_effect"] == "reads its arguments, keeps no loan", rows["peek"]
+    assert re.fullmatch("[0-9a-f]{64}", rows["half"]["body_sha256"]), rows["half"]
+    assert "body_sha256" not in rows["twice"], rows["twice"]
+    # A change to a trusted body changes its hash.
+    (root / "main.cpp").write_text(trusted_source.replace("n / 2", "n / 3"))
+    build("trusted2", sources=["main.cpp"])
+    changed = {r["name"]: r for r in json.loads(command(pork, "--shield=trusted2", "--shield-json"))["functions"]}
+    assert changed["half"]["body_sha256"] != rows["half"]["body_sha256"], changed["half"]
+    assert changed["peek"]["body_sha256"] == rows["peek"]["body_sha256"], changed["peek"]
+    # Nothing checked: a product of trusted functions only has no level.
+    (root / "main.cpp").write_text("#include <pork/annotations.hpp>\nPORK_TRUSTED int main() { return 0; }\n")
+    build("all_trusted", sources=["main.cpp"])
+    report = json.loads(command(pork, "--shield=all_trusted", "--shield-json", expected=1))
+    assert report["level"] is None and report["complete"] and report["trusted"]["functions"] == ["main"], report
+    # A not-stone function still gives no level, trusted code or not.
+    (root / "main.cpp").write_text(trusted_source.replace("int twice(int n) {", "int g; int twice(int n) { ++g;"))
+    build("trusted_rejected", sources=["main.cpp"])
+    report = json.loads(command(pork, "--shield=trusted_rejected", "--shield-json", expected=1))
+    assert report["level"] is None, report
+    assert command(pork, "--shield=trusted_rejected", expected=1).splitlines()[0] == "Shield: unavailable"

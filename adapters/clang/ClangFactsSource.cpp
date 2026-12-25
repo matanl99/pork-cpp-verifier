@@ -1571,6 +1571,16 @@ class Visitor : public DynamicRecursiveASTVisitor {
         !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
       ASTNameGenerator names(ctx_);
       notes_.symbols[names.getName(fd)].insert(usr);
+      bool bad = false;
+      llvm::StringRef text = Lexer::getSourceText(
+          CharSourceRange::getTokenRange(sm.getExpansionRange(fd->getSourceRange()).getAsRange()), sm,
+          ctx_.getLangOpts(), &bad);
+      if (!bad) {
+        llvm::SHA256 sha;
+        sha.update(text);
+        notes_.definitionTexts[usr] = llvm::toHex(sha.final(), /*LowerCase=*/true);
+      }
+      if (auto effect = declaredEffect(*fd); effect && *effect) notes_.declaredEffects[usr] = effectText(**effect);
       if (const auto* body = dyn_cast<CompoundStmt>(fd->getBody()))
         for (const Stmt* stmt : body->body())
           if (const auto* condition = preCondition(stmt)) {
@@ -2838,9 +2848,13 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   if (forDelivery) {
     symbols.clear();
     preconditions.clear();
+    definitionTexts.clear();
+    declaredEffects.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
+      definitionTexts.insert(namesPerFile[i].definitionTexts.begin(), namesPerFile[i].definitionTexts.end());
+      declaredEffects.insert(namesPerFile[i].declaredEffects.begin(), namesPerFile[i].declaredEffects.end());
     }
   }
   nativeDecisions.clear();

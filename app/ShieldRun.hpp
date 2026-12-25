@@ -11,6 +11,9 @@ struct Run {
   std::vector<Entry> entries;
   std::map<std::string, std::string> names;
   std::map<std::string, std::pair<Verdict, std::vector<std::string>>> results;
+  // SHD-6: per function (usr) the SHA-256 of its definition's text and its
+  // PORK_EFFECT, shown for the product's trusted functions.
+  std::map<std::string, std::string> texts, effects;
   Inventory inventory;
   bool matched = false;
   void match(const ClangFactsSource& source);

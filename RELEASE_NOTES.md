@@ -19,6 +19,17 @@ Changes since 0.16.0.
   `--shield=DIR` takes `--color` for the marks, with the same rule as an
   ordinary run. A script that reads `Pork Shield:` has to read
   `Shield:` instead; `--shield-json` is unchanged.
+- **Trusted code may be part of a Shield product.** A `PORK_TRUSTED`
+  function inside the product no longer prevents a level: it has no
+  level, neither raises nor lowers the product's, and is not limiting.
+  With trust, the verdict line counts it, as in `Shield: stone, 2 trusted
+  functions, 1 trusted field, 1 declared effect`, and the report names
+  each trusted function and field and each `PORK_EFFECT`. A trusted
+  function is shown with the SHA-256 of its definition's text.
+  `--shield-json` has a new `trusted` object, and a trusted function's
+  row has `body_sha256` and `declared_effect`. A product of trusted
+  functions only still has no level. A script that reads the level from
+  the line has to allow the counts after it.
 
 ## 0.16.0
 
