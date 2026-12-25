@@ -276,7 +276,7 @@ and system headers are exempt. STN-128 rejects such code in the
 ordinary analysis; Shield requires the agreement also where STN-128
 allows a definition.
 
-SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, ShieldClasses.*, shield_std]
+SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, ShieldClasses.StdNames, ShieldClasses.LibraryFunctionIsAnEntry, ShieldClasses.ProductFunctionsLanguageSupportAndDataNamesStopTheWalk, ShieldClasses.VirtualTableReachedThroughData, ShieldClasses.ProjectVirtualTablesAreRoots, ShieldClasses.ProjectVirtualTableNamingLibraryCodeIsReported, ShieldClasses.StdCodeIsFollowedAndWhatItReachesIsImplementation, ShieldClasses.ProjectSpecializationInStdIsStdCodeForTheAnalysisToSettle, ShieldClasses.LambdaReachedFromStdCodeIsTheProjects, ShieldClasses.LocalSymbolNamedByItsSection, ShieldClasses.ReachedCodeIsWalkedToAFixpoint, ShieldClasses.WeakCopyInTwoObjects, ShieldClasses.CodeNoProductFunctionReachesIsNamed, shield_std]
 Implemented. For a product that links the standard library, Pork
 classifies every function symbol defined in the product's objects or
 referenced from their code, by walking from each product function the
