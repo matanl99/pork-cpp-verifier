@@ -9,6 +9,15 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **The proof above the vector bound no longer depends on the machine.**
+  A bounded Silver proof is repeated with twice the bound to find a
+  fault just above it (SLV-119). That second proof had only what the
+  function's budget left after the steps before it, often a few seconds,
+  so on a machine where those steps took a little longer it gave no
+  answer, and a function with a fault there stayed `silver (up to 16
+  elements; no answer ...)`. It now has the prover's time per program
+  (--silver-timeout) of its own; it can only take a verdict back.
+
 - **A static lambda is not a mutable lambda.** A C++23 lambda with a
   `static` call operator (`[](int y) static { ... }`) was refused as
   "mutable lambda (state between calls)", since such an operator is not

@@ -2045,7 +2045,12 @@ the verdict shall say so: `silver (no answer with inputs of up to N
 elements, above --vector-bound)` or `silver (checked only to a model bound
 with inputs of up to N elements, above --vector-bound)`. The silver verdict
 still holds only for inputs within the bound; the second proof catches
-errors just above it, not all of them.
+errors just above it, not all of them. The second proof has the prover's
+time per program (--silver-timeout), not what the function's budget
+(--silver-budget) has left after the steps before it: it can only take a
+verdict back, and those steps take longer on one machine than on another,
+so a second proof left without time would hide there a fault that the
+same source shows elsewhere.
 
 SLV-120  Parts of a large array
 `std::span<const T>(a)` over an owned array a with more elements than

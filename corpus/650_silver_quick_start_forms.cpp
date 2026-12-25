@@ -73,9 +73,12 @@ unsigned long long gcd_unbounded(unsigned long long a, unsigned long long b) {
   return b == 0 ? a : gcd_unbounded(b, a % b);
 }
 
+// The proof for every size takes close to the time limit: a faster
+// machine finishes it (`size <= PTRDIFF_MAX / element size`), a slower one
+// gives the proof up to the bound (`size <= 16`). Both are Silver under the
+// precondition, which is what the case shows.
 // rules: SLV-17
-// expect: silver: assuming std::span size <= 16
-// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size
+// expect: silver: assuming std::span size <=
 void copy_into(std::span<const int> src, std::span<int> dst) {
   PORK_PRE(dst.size() >= src.size());
   for (std::size_t i = 0; i < src.size(); ++i) dst[i] = src[i];

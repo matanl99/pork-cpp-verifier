@@ -1547,10 +1547,14 @@ std::vector<ContractProbe> silver(
   // all sizes: an error above the second bound is still not seen. A finding
   // of the model itself (a loop or growth bound, "raise --...") and a
   // prover that gives no answer leave the verdict as it is.
+  // The check can only take a verdict back, so it has a time of its own
+  // (the prover's limit per program), not what the function's budget has
+  // left: the steps before it may take seconds more on one machine than on
+  // another, and a check left without time would hide a fault there that
+  // another machine finds (SLV-119).
   {
     std::vector<std::size_t> wideJob;
     std::vector<std::string> widePrograms;
-    std::vector<ProofBudget*> wideProgramsClocks;
     for (std::size_t i = 0; i < work.size(); ++i) {
       if (work[i].verdict->kind != Verdict::Kind::silver || unboundedByB.contains(i)) continue;
       if (!run.empty() && !run[work[i].proof]) continue;
@@ -1559,10 +1563,9 @@ std::vector<ContractProbe> silver(
         if (!c->widePrefix.empty()) withBound = c;
       if (withBound == nullptr) continue;
       wideJob.push_back(i);
-      if (budgetSeconds) wideProgramsClocks.push_back(work[i].clock);
       widePrograms.push_back(withBound->widePrefix + programs[work[i].proof]);
     }
-    auto wide = proveAll(widePrograms, prover, jobs, wideProgramsClocks);
+    auto wide = proveAll(widePrograms, prover, jobs, {});
     for (std::size_t k = 0; k < wideJob.size(); ++k) {
       Job& job = work[wideJob[k]];
       unsigned bound = 0;
