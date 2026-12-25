@@ -84,6 +84,55 @@ TEST(Receipt, RejectsWhatItDoesNotKnow) {
           .has_value());
 }
 
+// SHD-11: the Shield line of a product's receipt, checked against the
+// function lines when the receipt is read.
+TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
+  const std::string head = "pork-receipt 1\nlibrary libx.a sha256 00ff\n";
+  const std::string functions =
+      "function usr:get\n  name x::get\n  signature int ()\n  level silver\n"
+      "function usr:raw\n  name x::raw\n  signature int ()\n  level trusted\n";
+  pork::ReceiptShield shield{.level = "stone", .trustedFunctions = {"x::raw"}, .libraryFunctions = {"strlen"},
+                             .effects = {{"x::raw", "reads its arguments"}}, .standardLibrary = "glibc 2.44"};
+  const std::string lines = pork::receiptShieldLines(shield);
+  auto r = pork::parseReceipt(head + lines + functions);
+  ASSERT_TRUE(r.has_value()) << r.error();
+  ASSERT_TRUE(r->shield.has_value());
+  EXPECT_EQ(r->shield->level, "stone");
+  EXPECT_EQ(r->shield->trustedFunctions, std::vector<std::string>{"x::raw"});
+  EXPECT_EQ(r->shield->effects.at(0).second, "reads its arguments");
+  EXPECT_EQ(r->shield->standardLibrary, "glibc 2.44");
+  EXPECT_EQ(r->shield->counts.at("library-functions"), 1u);
+  // Without the line the receipt says nothing about Shield.
+  r = pork::parseReceipt(head + functions);
+  ASSERT_TRUE(r.has_value()) << r.error();
+  EXPECT_FALSE(r->shield.has_value());
+  auto refused = [&](const std::string& text, const std::string& why) {
+    auto bad = pork::parseReceipt(text);
+    ASSERT_FALSE(bad.has_value()) << text;
+    EXPECT_NE(bad.error().find(why), std::string::npos) << bad.error();
+  };
+  // A level above a function's: the product's level is the lowest.
+  shield.level = "gold";
+  refused(head + pork::receiptShieldLines(shield) + functions + "function usr:low\n  name x::low\n  level stone\n",
+          "x::low is stone, below the product's level gold");
+  // A Gold product's receipt says silver: that agrees.
+  EXPECT_TRUE(pork::parseReceipt(head + pork::receiptShieldLines(shield) + functions).has_value());
+  shield.level = "stone";
+  // A count that differs from the names, a trusted function it does not
+  // name, a not-stone function, an unknown level.
+  std::string text = head + pork::receiptShieldLines(shield) + functions;
+  refused(std::string(text).replace(text.find("trusted-functions 1"), 19, "trusted-functions 2"),
+          "trusted-functions 2, but 1 named");
+  shield.trustedFunctions.clear();
+  refused(head + pork::receiptShieldLines(shield) + functions, "x::raw is trusted, but the shield line does not name it");
+  shield.trustedFunctions = {"x::raw"};
+  refused(head + pork::receiptShieldLines(shield) + functions + "function usr:bad\n  name x::bad\n  level not-stone\n",
+          "x::bad is not-stone");
+  shield.level = "diamond";
+  refused(head + pork::receiptShieldLines(shield) + functions, "unknown level 'diamond'");
+  refused(head + "shield-trusted-function x::raw\n" + functions, "a shield fact before the shield line");
+}
+
 TEST(Receipt, StoneFunctionIsAcceptedWithTheReceiptAsAssumption) {
   Receipts receipts{{parsed()}};
   TrustList trust;

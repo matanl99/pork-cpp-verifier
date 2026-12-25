@@ -58,6 +58,12 @@ Changes since 0.16.0.
   the report, `"interface"` on each row of `--shield-json`, which also
   has `"product": "library"`), and the artifact is the archive's
   SHA-256. A reference outside the archive needs `"stdlib"` in the plan.
+- **The receipt of a Shield library says Shield.** `--shield=DIR
+  --receipt-out=FILE` writes the receipt of a library product, with a
+  `shield` line (the level and the counts of the verdict line) and a
+  line for each trusted name and library function. A receipt whose
+  Shield line disagrees with its function lines is refused when read.
+  The receipt format stays `pork-receipt 1`.
 
 - **A proof over the contract of a trusted function says so (SLV-21).**
   When a Silver or Gold proof calls the contract a `--contracts` file

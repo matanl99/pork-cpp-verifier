@@ -66,6 +66,42 @@ std::string_view trim(std::string_view s) {
   return s;
 }
 
+// SHD-11: the Shield line against the rest of the receipt. The counts are
+// those of the named lines; a function line lists an interface function,
+// so its level is at least the product's (the product's level is the
+// lowest among all its functions, also those a receipt does not list),
+// a receipt says at most silver for a Gold product, and a trusted function
+// is one the Shield line names. Empty: they agree.
+std::string shieldDisagreement(const Receipt& r) {
+  const ReceiptShield& s = *r.shield;
+  static const std::map<std::string, int> rank{{"stone", 0}, {"bronze", 1}, {"silver", 2}, {"gold", 3}};
+  auto level = rank.find(s.level);
+  if (level == rank.end()) return "unknown level '" + s.level + "'";
+  const std::map<std::string, std::size_t> named{{"trusted-functions", s.trustedFunctions.size()},
+                                                 {"trusted-fields", s.trustedFields.size()},
+                                                 {"declared-effects", s.effects.size()},
+                                                 {"trusted-contracts", s.trustedContracts.size()},
+                                                 {"library-functions", s.libraryFunctions.size()}};
+  for (const auto& [key, size] : named) {
+    auto count = s.counts.find(key);
+    if (count == s.counts.end()) return "no count of " + key;
+    if (count->second != size)
+      return key + " " + std::to_string(count->second) + ", but " + std::to_string(size) + " named";
+  }
+  if (s.counts.size() != named.size()) return "an unknown count";
+  const int least = std::min(level->second, 2);
+  for (const auto& [usr, e] : r.entries) {
+    if (e.level == "trusted") {
+      if (std::ranges::find(s.trustedFunctions, e.name) == s.trustedFunctions.end())
+        return e.name + " is trusted, but the shield line does not name it";
+    } else if (e.level == "not-stone")
+      return e.name + " is not-stone";
+    else if (rank.at(e.level) < least)
+      return e.name + " is " + e.level + ", below the product's level " + s.level;
+  }
+  return "";
+}
+
 }  // namespace
 
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
@@ -224,6 +260,30 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
         } else if (ptr == end || *ptr != ' ' || ptr + 1 == end ||
                    !r.headerBodies.emplace(value.substr(ptr + 1 - value.data()), number).second)
           return bad("missing or duplicate header function");
+      } else if (key == "shield") {
+        if (r.shield) return bad("a second shield line");
+        r.shield = ReceiptShield{};
+        std::istringstream in(value);
+        in >> r.shield->level;
+        std::string name;
+        unsigned count = 0;
+        while (in >> name >> count)
+          if (!r.shield->counts.emplace(name, count).second) return bad("a count named twice");
+        if (!in.eof()) return bad("expected 'shield <level>' and counts");
+      } else if (key.starts_with("shield-")) {
+        if (!r.shield) return bad("a shield fact before the shield line");
+        if (value.empty()) return bad("an empty shield fact");
+        if (key == "shield-trusted-function") r.shield->trustedFunctions.push_back(value);
+        else if (key == "shield-trusted-field") r.shield->trustedFields.push_back(value);
+        else if (key == "shield-trusted-contract") r.shield->trustedContracts.push_back(value);
+        else if (key == "shield-library-function") r.shield->libraryFunctions.push_back(value);
+        else if (key == "shield-declared-effect") {
+          auto parts = fields();
+          if (parts.size() != 2 || parts[0].empty() || parts[1].empty()) return bad("expected a name and an effect");
+          r.shield->effects.emplace_back(parts[0], parts[1]);
+        } else if (key == "shield-standard-library" && r.shield->standardLibrary.empty())
+          r.shield->standardLibrary = value;
+        else return bad("unknown shield fact");
       } else if (key == "function") {
         if (value.empty()) return bad("a function without its usr");
         auto [it, fresh] = r.entries.try_emplace(value);
@@ -292,7 +352,25 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
     if (!levels.contains(e2.level)) return std::unexpected("function " + usr + ": no level or an unknown one ('" + e2.level + "')");
     if (e2.name.empty()) return std::unexpected("function " + usr + ": no name");
   }
+  if (r.shield) {
+    std::string why = shieldDisagreement(r);
+    if (!why.empty()) return std::unexpected("the shield line disagrees with the receipt: " + why);
+  }
   return r;
+}
+
+std::string receiptShieldLines(const ReceiptShield& s) {
+  std::ostringstream os;
+  os << "shield " << s.level << " trusted-functions " << s.trustedFunctions.size() << " trusted-fields "
+     << s.trustedFields.size() << " declared-effects " << s.effects.size() << " trusted-contracts "
+     << s.trustedContracts.size() << " library-functions " << s.libraryFunctions.size() << "\n";
+  for (const auto& n : s.trustedFunctions) os << "shield-trusted-function " << n << "\n";
+  for (const auto& n : s.trustedFields) os << "shield-trusted-field " << n << "\n";
+  for (const auto& [n, effect] : s.effects) os << "shield-declared-effect " << n << "\t" << effect << "\n";
+  for (const auto& n : s.trustedContracts) os << "shield-trusted-contract " << n << "\n";
+  for (const auto& n : s.libraryFunctions) os << "shield-library-function " << n << "\n";
+  if (!s.standardLibrary.empty()) os << "shield-standard-library " << s.standardLibrary << "\n";
+  return os.str();
 }
 
 std::string contractCName(const std::string& contract) {

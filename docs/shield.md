@@ -220,6 +220,20 @@ client is to supply) stops the build. Without it, a reference outside the archiv
 except what the compiler emits for the language (`memcpy` for a struct
 copy, for example). The specification is SHD-17.
 
+`--receipt-out=FILE` with `--shield` writes the receipt of the library's
+interface for its clients (see receipts in the reference), with the
+Shield verdict in it when the library has a level:
+
+```text
+shield stone trusted-functions 1 trusted-fields 0 declared-effects 0 trusted-contracts 0 library-functions 0
+shield-trusted-function raw_peek
+```
+
+Put the receipt next to `product.a`. A client that reads it with
+`--receipt` refuses it when the Shield line disagrees with the function
+lines (a count, a trusted function it does not name, a function below
+the level). The specification is SHD-11.
+
 ## Checking a delivery
 
 Use the same checkout and toolchain to build, reproduce and analyze the
@@ -236,7 +250,8 @@ The default checks Stone and declared Bronze requirements. Use `--silver`
 or `--gold` for additional proofs. Other supported options are `--jobs=N`,
 `--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N`,
 `--contracts=FILE` (the contracts of trusted functions, SHD-13),
-`--trust=FILE` (named with its SHA-256 in the result) and
+`--trust=FILE` (named with its SHA-256 in the result), `--receipt-out=FILE`
+(a library's receipt) and
 `--color=auto|always|never`, which turns the marks on and off as in an
 ordinary run. Sources and compiler options come from the reproduced
 delivery. No filters apply.

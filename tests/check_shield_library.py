@@ -61,6 +61,34 @@ int bits_count(uint32_t x) { int c = 0; for (uint32_t i = 0; i < 32; ++i) c += (
     assert "  library: product.a, 3 interface functions, linked by its clients" in text, text
     assert any(line.startswith("  unit1.o bits_get: stone") and line.endswith("(interface)") for line in text), text
 
+    # SHD-11: the receipt of a library product has its Shield line; a
+    # client reads it, and refuses it when the line disagrees.
+    (root / "raw.c").write_text("""#include <pork/annotations.h>
+PORK_TRUSTED int raw_peek(const int* p) { return *p; }
+""")
+    p = build("trusted", sources=["bits.c", "count.c", "raw.c"], language="c11", product="library")
+    assert p.returncode == 0, p.stderr
+    command(pork, "--shield=trusted", "--receipt-out=trusted/product.receipt")
+    receipt = (root / "trusted/product.receipt").read_text()
+    assert ("shield stone trusted-functions 1 trusted-fields 0 declared-effects 0 trusted-contracts 0 "
+            "library-functions 0\nshield-trusted-function raw_peek\n") in receipt, receipt
+    (root / "client.c").write_text("""#include <stdint.h>
+uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n);
+int client(uint32_t x) { return (int)bits_get(x, 0, 4); }
+""")
+    out = command(pork, "--no-config", "--color=never", "--receipt=trusted/product.receipt", "client.c", "--", "--target=x86_64-unknown-linux-gnu",
+                  "-std=c11")
+    assert "client: stone: assuming receipt product.a" in out, out
+    (root / "trusted/product.receipt").write_text(receipt.replace("shield stone", "shield silver"))
+    p = subprocess.run([pork, "--no-config", "--color=never", "--receipt=trusted/product.receipt", "client.c", "--", "--target=x86_64-unknown-linux-gnu",
+                        "-std=c11"], cwd=root, text=True, capture_output=True, timeout=300)
+    assert p.returncode == 2 and "the shield line disagrees with the receipt: bits_count is stone, below the " \
+        "product's level silver" in p.stdout + p.stderr, (p.stdout, p.stderr)
+    # Without a level there is no Shield line; a program has no receipt.
+    p = subprocess.run([pork, "--shield=lib", "--receipt-out=lib/x.receipt"], cwd=root, text=True,
+                       capture_output=True, timeout=300)
+    assert p.returncode == 0 and "shield stone" in (root / "lib/x.receipt").read_text(), p.stdout
+
     # A member nobody calls still counts: a not-stone function in it gives
     # no level, as no link drops it.
     (root / "spare.c").write_text("""int counter;
@@ -71,6 +99,8 @@ int spare(void) { counter = counter + 1; return counter; }
     report = json.loads(command(pork, "--shield=spare", "--shield-json", expected=1))
     rows = {r["name"]: r for r in report["functions"]}
     assert report["level"] is None and rows["spare"]["level"] == "not-stone", rows
+    command(pork, "--shield=spare", "--receipt-out=spare/product.receipt", expected=1)
+    assert "\nshield" not in (root / "spare/product.receipt").read_text()
 
     # A reference outside the archive needs the standard library in the
     # plan; with it, the call is covered when the analysis saw it (SHD-15).

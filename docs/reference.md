@@ -1649,7 +1649,8 @@ pork --shield=out [--silver | --gold] [--shield-json]
 `--shield=DIR` must come first. The sources and compiler options come
 from the delivery, so other files and filters are not given. Besides
 `--silver` and `--gold`, it takes `--jobs`, `--silver-jobs`,
-`--no-silver-cache`, `--vector-bound`, `--contracts`, `--trust` and
+`--no-silver-cache`, `--vector-bound`, `--contracts`, `--trust`,
+`--receipt-out` (for a library product, with its Shield line, SHD-11) and
 `--color`. With a standard library in the plan the line also counts the
 library functions and names the library (`Shield: stone, 1 library
 function, assuming glibc 2.44`). The first line is `🛡️ Shield: <level>`

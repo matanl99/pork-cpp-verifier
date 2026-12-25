@@ -67,7 +67,32 @@ namespace pork {
 // `flow-dep` an output and the inputs it depends on, `flow-always` an
 // output written on every normal return, `flow-effect` external, port,
 // outside or throws.
+//
+// SHD-11: the receipt of a Shield product has the product's verdict after
+// the headers, the level with the counts of the verdict line and each
+// trusted or assumed name on a line of its own:
+//
+//   shield stone trusted-functions 1 trusted-fields 0 declared-effects 0 trusted-contracts 0 library-functions 1
+//   shield-trusted-function geo::raw_copy
+//   shield-library-function strlen
+//   shield-standard-library glibc 2.44
+//
+// with `shield-trusted-field`, `shield-declared-effect <name><TAB><effect>`
+// and `shield-trusted-contract` the same way. A receipt without them says
+// nothing about Shield.
 inline constexpr std::string_view kReceiptFormat = "pork-receipt 1";
+
+// SHD-11: what a receipt says about the Shield product it was written for.
+struct ReceiptShield {
+  std::string level;  // stone, bronze, silver or gold
+  std::map<std::string, unsigned> counts;  // by key: trusted-functions, ...
+  std::vector<std::string> trustedFunctions, trustedFields, trustedContracts, libraryFunctions;
+  std::vector<std::pair<std::string, std::string>> effects;  // name, effect
+  std::string standardLibrary;  // "glibc 2.44", empty without one
+};
+
+// The lines above, for the receipt of a Shield product.
+std::string receiptShieldLines(const ReceiptShield& shield);
 
 struct ReceiptEntry {
   std::string usr;
@@ -110,6 +135,7 @@ struct Receipt {
   std::vector<std::pair<std::string, std::string>> headers;
   std::map<std::string, unsigned> headerBodies{};
   std::map<std::string, ReceiptEntry> entries;  // by usr
+  std::optional<ReceiptShield> shield{};        // SHD-11
 };
 
 // The receipts a run reads, by the usr of each function they name. A
@@ -238,7 +264,8 @@ struct ReceiptOut {
   std::vector<std::string> leftOut{};
 };
 
-// The text above; an error names the line.
+// The text above; an error names the line. A Shield line that disagrees
+// with the function lines (SHD-11) is an error too.
 std::expected<Receipt, std::string> parseReceipt(std::string_view text);
 
 // The receipt of the exported functions among `facts` that `include` takes

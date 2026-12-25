@@ -1,6 +1,7 @@
 #include "ShieldRun.hpp"
 
 #include "Assumptions.hpp"
+#include "Receipt.hpp"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
 #include <llvm/Demangle/Demangle.h>
@@ -130,7 +131,7 @@ std::string fileDigest(const std::string& path) {
 }
 
 int summarize(const Run& run, const Object& data, bool json, bool color, bool gold,
-              const std::vector<std::string>& trustFiles) {
+              const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
   std::vector<Evidence> results;
   for (const auto& item : run.inventory.items) {
     auto it = run.results.find(item.function.usr);
@@ -367,6 +368,16 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     TextReport::summary(std::cout, color, VerdictStyle::both, total, levels);
     verdictLine(color, report.level, trust);
   }
+  // SHD-11: what the receipt of the product says about it.
+  if (receipt != nullptr && report.level) {
+    receipt->level = label(*report.level);
+    receipt->trustedFunctions.assign(trustedFunctions.begin(), trustedFunctions.end());
+    receipt->trustedFields.assign(trustedFields.begin(), trustedFields.end());
+    receipt->effects.assign(declared.begin(), declared.end());
+    for (const auto& [name, file] : contracted) receipt->trustedContracts.push_back(name);
+    for (const auto& [name, callers] : libraryCalls) receipt->libraryFunctions.push_back(name);
+    receipt->standardLibrary = llvm::join(versions, ", ");
+  }
   return report.level ? 0 : 1;
 }
 }  // namespace
@@ -389,6 +400,7 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
                      (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0') && isatty(1) != 0);
   std::vector<std::string> args{argv[0], "--color=never", "--progress=no"};
   std::vector<std::string> trustFiles;
+  std::string receiptOut;
   for (int i = 2; i < argc; ++i) {
     std::string option(argv[i]);
     if (option == "--shield-json" || option.starts_with("--color=")) continue;
@@ -401,6 +413,8 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
       args.push_back(option);
       trustFiles.push_back(option.substr(8));
     }
+    // SHD-11: the receipt of a library product, with its Shield line.
+    else if (option.starts_with("--receipt-out=") && option.size() > 14) receiptOut = option.substr(14);
     else return unavailable(json, color, "unsupported Shield option " + option, 2);
   }
   std::string directory = std::string(argv[1]).substr(9);
@@ -429,6 +443,12 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   if (!parsed) return unavailable(json, color, llvm::toString(parsed.takeError()), 2);
   // This is the output of the verifier, never the unverified inventory.
   const auto& data = *parsed->getAsObject();
+  if (!receiptOut.empty()) {
+    if (!data.getString("product") || *data.getString("product") != "library")
+      return unavailable(json, color, "--receipt-out: a receipt is written for a library product", 2);
+    args.push_back("--receipt-library=" + directory + "/product.a");
+    args.push_back("--receipt-out=" + receiptOut);
+  }
   Run run;
   // SHD-17: a library product is its archive.
   const bool library = data.getString("product") && *data.getString("product") == "library";
@@ -487,6 +507,23 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   rc = analyze(static_cast<int>(args.size()), raw.data(), &run);
   if (rc != 0) return unavailable(json, color, "analysis failed or a required check failed", rc);
   if (!run.matched) return unavailable(json, color, "no analyzed functions", 1);
-  return summarize(run, data, json, color, gold, trustFiles);
+  ReceiptShield shield;
+  rc = summarize(run, data, json, color, gold, trustFiles, receiptOut.empty() ? nullptr : &shield);
+  // The analysis wrote the receipt; with a level it gets the Shield lines
+  // after its header lines, and without one it says nothing about Shield.
+  if (!receiptOut.empty() && rc == 0) {
+    auto buffer = llvm::MemoryBuffer::getFile(receiptOut);
+    if (!buffer) return unavailable(json, color, "--receipt-out: cannot read the receipt the analysis wrote", 2);
+    std::string text = (*buffer)->getBuffer().str();
+    std::size_t at = text.find("\nfunction ");
+    text.insert(at == std::string::npos ? text.size() : at + 1, receiptShieldLines(shield));
+    if (auto checked = parseReceipt(text); !checked)
+      return unavailable(json, color, "--receipt-out: " + checked.error(), 2);
+    std::error_code ec;
+    llvm::raw_fd_ostream file(receiptOut, ec);
+    if (ec) return unavailable(json, color, "--receipt-out: cannot write " + receiptOut, 2);
+    file << text;
+  }
+  return rc;
 }
 }  // namespace pork::shield

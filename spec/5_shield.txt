@@ -170,14 +170,31 @@ members and startup objects; the JSON form has `std` (`library`,
 is not covered shows it, `calls __fixdfti, which the analysis of widen
 did not see (SHD-15)`, and its row has `uncovered`.
 
-SHD-11  What a receipt of a product says
-Planned. A receipt of a Shield product shall say what the verdict says
-(SHD-10): the level, the trusted functions, operators and fields and the
-declared effects by name, the std entries it depends on and the standard
-library it was built against. A trusted body is not analysed but is
-inventoried with the SHA-256 of its body, so a change to it is seen and
-makes the receipt invalid. The receipt of a library (STN-228) already
-names the library and its headers by their SHA-256.
+SHD-11  What a receipt of a product says  [test: Receipt.TheShieldLineAgreesWithTheFunctions, shield_library]
+Implemented for a library product (SHD-17): `--shield=DIR
+--receipt-out=FILE` writes the receipt of its interface functions
+(STN-228) for the archive `product.a`, and with a level adds what the
+verdict says (SHD-10) after the header lines: a line with the level and
+the counts of the verdict line (trusted functions, trusted fields,
+declared effects, trusted contracts, library functions), and a line for
+each trusted function and field, each declared effect with its effect,
+each trusted contract, each library function the product calls and the
+standard library it was built against. A product without a level gets
+the receipt without these lines, which says nothing about Shield; a
+program gets no receipt.
+When pork reads a receipt with the line, it checks it against the
+function lines and refuses the receipt where they disagree, with the
+reason: each count is the number of names given; a function the receipt
+gives trusted is named as trusted; no function is not-stone; and no
+function is below the product's level, since that is the lowest among
+all its functions (a receipt lists only the interface, so the level is
+not computed from it; for a Gold product its functions say silver). The
+format stays `pork-receipt 1`: a receipt is read only by the pork version
+that wrote it.
+A trusted body is not analysed; a change to it changes the archive, whose
+SHA-256 the receipt is tied to, so the receipt no longer applies. The
+receipt of a library (STN-228) also names the library's headers by their
+SHA-256.
 
 SHD-12  Using a receipt with trust in it  [test: Receipt.DoesNotWidenTheTrustOfTheRun, Receipt.ATrustedFieldIsTrustedHereToo, receipt]
 Implemented for the receipt of a library (STN-228): a client that reads
