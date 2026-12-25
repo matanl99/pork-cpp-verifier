@@ -1214,7 +1214,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                 PORK_CLANG_RESOURCE_DIR, trust,
                                 silverOpt && !standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
                                           : std::nullopt,
-                                std::move(loans), analysisJobs(), flowOpt);
+                                std::move(loans), analysisJobs());
   source.stoneStrict = stoneStrict;
   std::vector<std::string> only;
   for (const std::string& d : onlyDirs) {

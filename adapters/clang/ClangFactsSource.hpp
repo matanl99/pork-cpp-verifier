@@ -125,9 +125,9 @@ class ClangFactsSource : public IFactsSource {
   ClangFactsSource(const clang::tooling::CompilationDatabase& db,
                    std::vector<std::string> files, std::string resourceDir, TrustList trust,
                    std::optional<TranslateOptions> translate = std::nullopt, LoanOptions loans = {},
-                   unsigned jobs = 1, bool flow = false)
+                   unsigned jobs = 1)
       : db_(db), files_(std::move(files)), resourceDir_(std::move(resourceDir)),
-        trust_(std::move(trust)), translate_(translate), loans_(std::move(loans)), jobs_(jobs), flow_(flow) {}
+        trust_(std::move(trust)), translate_(translate), loans_(std::move(loans)), jobs_(jobs) {}
 
   std::expected<FactsMap, std::string> collect() override;
   ReceiptOut* receiptOut = nullptr;
@@ -174,7 +174,6 @@ class ClangFactsSource : public IFactsSource {
   std::optional<TranslateOptions> translate_;
   LoanOptions loans_;
   unsigned jobs_;  // översättningsenheter som analyseras samtidigt
-  bool flow_;      // --flow: bygg flödesgrafer
   Progress progress_;
   Diagnostics diagnostics_;
   bool diagnosticColors_ = false;

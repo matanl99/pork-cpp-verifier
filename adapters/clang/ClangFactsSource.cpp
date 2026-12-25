@@ -470,7 +470,7 @@ class CompilerMacros : public PPCallbacks {
     }
     return flush();
   }
-  void open(SourceLocation at, std::string macro) { open_.push_back({at, std::move(macro), configLog_.size()}); }
+  void open(SourceLocation at, std::string macro) { open_.push_back({at, std::move(macro), configLog_.size(), {}}); }
   void mark(std::string macro) {
     if (!open_.empty() && open_.back().macro.empty()) open_.back().macro = std::move(macro);
   }
@@ -1488,8 +1488,8 @@ std::string cppProbe(const FunctionDecl& fd, const SourceManager& sm, std::strin
 
 class Visitor : public DynamicRecursiveASTVisitor {
  public:
-  Visitor(UnitNotes& notes, ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler)
-      : notes_(notes), ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
+  Visitor(UnitNotes& notes, ASTContext& ctx, const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts, std::vector<StrayRequirement>& stray, const CompilerCode& compiler)
+      : notes_(notes), ctx_(ctx), trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray),
         compiler_(compiler) {
     ShouldVisitTemplateInstantiations = true;
     loanContext_.setImports(loans.imports);
@@ -2116,7 +2116,6 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
-  bool flow_;
   const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
@@ -2210,9 +2209,9 @@ class Consumer : public SemaConsumer {
 
  public:
   Consumer(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-           std::vector<StrayRequirement>& stray, bool flow, const CompilerCode& compiler, UnitNotes& names)
-      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), flow_(flow),
-        compiler_(compiler), names_(names) {}
+           std::vector<StrayRequirement>& stray, const CompilerCode& compiler, UnitNotes& names)
+      : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), compiler_(compiler),
+        names_(names) {}
   void InitializeSema(Sema& sema) override { sema_ = &sema; }
   void ForgetSema() override { sema_ = nullptr; }
   // SLV-19: a member of a class template is instantiated only where it is
@@ -2333,7 +2332,7 @@ class Consumer : public SemaConsumer {
     placeIgnoredAttributes(ctx, names_.pragmas);
     for (auto& [key, reason] : declarationAttributes(ctx, names_.pragmas)) names_.pragmaRejects.try_emplace(key, reason);
     ArrayOwnerCache arrays(ctx);
-    Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, flow_, compiler_);
+    Visitor v(names_, ctx, trust_, translate_, loans_, facts_, stray_, compiler_);
     v.TraverseDecl(ctx.getTranslationUnitDecl());
     v.finish();
   }
@@ -2345,7 +2344,6 @@ class Consumer : public SemaConsumer {
   const LoanOptions& loans_;
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
-  bool flow_;
   const CompilerCode& compiler_;
   UnitNotes& names_;
 
@@ -2500,10 +2498,10 @@ struct DiagnosticsTo {
 class Action : public ASTFrontendAction {
  public:
   Action(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, UnitNotes& names,
+         std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, UnitNotes& names,
          DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow), names_(names), diagnostics_(diagnostics) {}
+        names_(names), diagnostics_(diagnostics) {}
   bool BeginInvocation(CompilerInstance& ci) override {
     // -w suppresses even a diagnostic promoted by the annotation header.
     // Ignore warnings by default instead so its scoped pragma can still
@@ -2534,7 +2532,7 @@ class Action : public ASTFrontendAction {
     return true;
   }
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
-    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, flow_, compiler_, names_);
+    return std::make_unique<Consumer>(trust_, translate_, loans_, facts_, stray_, compiler_, names_);
   }
 
  private:
@@ -2544,7 +2542,6 @@ class Action : public ASTFrontendAction {
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
   std::vector<std::string>& hidden_;
-  bool flow_;
   CompilerCode compiler_;  // STN-131, per översättningsenhet
   UnitNotes& names_;
   DiagnosticsTo* diagnostics_;
@@ -2553,12 +2550,12 @@ class Action : public ASTFrontendAction {
 class Factory : public FrontendActionFactory {
  public:
   Factory(const TrustList& trust, std::optional<TranslateOptions> translate, const LoanOptions& loans, FactsMap& facts,
-          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, bool flow, UnitNotes& names,
+          std::vector<StrayRequirement>& stray, std::vector<std::string>& hidden, UnitNotes& names,
           DiagnosticsTo* diagnostics)
       : trust_(trust), translate_(translate), loans_(loans), facts_(facts), stray_(stray), hidden_(hidden),
-        flow_(flow), names_(names), diagnostics_(diagnostics) {}
+        names_(names), diagnostics_(diagnostics) {}
   std::unique_ptr<FrontendAction> create() override {
-    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, flow_, names_, diagnostics_);
+    return std::make_unique<Action>(trust_, translate_, loans_, facts_, stray_, hidden_, names_, diagnostics_);
   }
 
  private:
@@ -2568,7 +2565,6 @@ class Factory : public FrontendActionFactory {
   FactsMap& facts_;
   std::vector<StrayRequirement>& stray_;
   std::vector<std::string>& hidden_;
-  bool flow_;
   UnitNotes& names_;
   DiagnosticsTo* diagnostics_;
 };
@@ -3090,12 +3086,12 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
     std::string text;
     llvm::raw_string_ostream os(text);
     DiagnosticsTo to{os, false, nullptr};
-    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
+    Factory factory(trust_, translate, loans, facts, stray, hidden, names, &to);
     tool.setPrintErrorMessage(false);
     return checked(factory);
   }
   if (!diagnostics_) {
-    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, nullptr);
+    Factory factory(trust_, translate, loans, facts, stray, hidden, names, nullptr);
     return checked(factory);
   }
   std::string text;
@@ -3103,7 +3099,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   DiagnosticsTo to{os, diagnosticColors_, nullptr};
   bool ok;
   {
-    Factory factory(trust_, translate, loans, facts, stray, hidden, flow_, names, &to);
+    Factory factory(trust_, translate, loans, facts, stray, hidden, names, &to);
     // ClangTool's own line for a unit that fails, in the same place.
     tool.setPrintErrorMessage(false);
     ok = checked(factory);
