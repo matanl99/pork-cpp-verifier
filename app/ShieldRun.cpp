@@ -7,8 +7,12 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
+#include <array>
+#include <cstdlib>
 #include <iostream>
 #include <optional>
+
+#include <unistd.h>
 
 namespace pork::shield {
 void Run::match(const ClangFactsSource& source) {
@@ -53,15 +57,33 @@ std::string label(Level level) {
   return "unknown";
 }
 
-int unavailable(bool json, const std::string& reason, int code) {
+// The marks of the text report: as in an ordinary run (--color, NO_COLOR,
+// a terminal on stdout), with the verdict words always shown.
+std::string leading(bool color, TextReport::Badge badge) {
+  return TextReport::leadingMark(color, VerdictStyle::both, badge);
+}
+
+TextReport::Badge badgeOf(const std::string& status) {
+  using B = TextReport::Badge;
+  return status == "gold" ? B::gold : status == "silver" ? B::silver : status == "bronze" ? B::bronze
+       : status == "stone" ? B::stone : status == "trusted" ? B::trusted : B::notStone;
+}
+
+// The Shield verdict of the executable: `🛡️ Shield: gold`.
+void verdictLine(bool color, const std::optional<Level>& level) {
+  std::cout << leading(color, TextReport::Badge::shield) << "Shield: " << (level ? label(*level) : "unavailable")
+            << '\n';
+}
+
+int unavailable(bool json, bool color, const std::string& reason, int code) {
   if (json)
     llvm::outs() << Value(Object{{"level", nullptr}, {"complete", false}, {"reason", reason}}) << '\n';
   else
-    std::cout << "Pork Shield unavailable: " << reason << '\n';
+    std::cout << leading(color, TextReport::Badge::shield) << "Shield unavailable: " << reason << '\n';
   return code;
 }
 
-int summarize(const Run& run, const Object& data, bool json) {
+int summarize(const Run& run, const Object& data, bool json, bool color, bool gold) {
   std::vector<Evidence> results;
   for (const auto& item : run.inventory.items) {
     auto it = run.results.find(item.function.usr);
@@ -71,9 +93,16 @@ int summarize(const Run& run, const Object& data, bool json) {
   const auto report = assess(run.inventory, results);
   Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
              {"level", report.level ? Value(label(*report.level)) : Value(nullptr)}};
-  if (!json)
-    std::cout << "Pork Shield: " << (report.level ? label(*report.level) : "unavailable")
-              << "\n  artifact: " << run.inventory.artifact << '\n';
+  // The verdict stands first, where it has always been, and again last,
+  // after the summary, where the reader of a long report looks.
+  if (!json) {
+    verdictLine(color, report.level);
+    std::cout << "  artifact: " << run.inventory.artifact << '\n';
+  }
+  // The summary as in an ordinary run: per level the product functions that
+  // reached it or a higher one, then trusted and not-stone.
+  std::array<TextReport::SummaryCount, 7> levels;
+  unsigned bounded[2] = {0, 0}, scoped[2] = {0, 0};
   for (const char* key : {"external", "specification", "unused"}) {
     out[key] = *data.get(key);
     if (!json)
@@ -93,13 +122,27 @@ int summarize(const Run& run, const Object& data, bool json) {
     auto level = levelOf(v);
     std::string status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
     bool limiting = report.limiting.contains(key) || report.unverified.contains(key);
+    using B = TextReport::Badge;
+    const B badge = badgeOf(status);
+    if (badge == B::trusted || badge == B::notStone) {
+      ++levels[static_cast<int>(badge)].reached;
+    } else {
+      for (B b : {B::stone, B::bronze, B::silver, B::gold})
+        if (static_cast<int>(b) <= static_cast<int>(badge)) ++levels[static_cast<int>(b)].reached;
+      if (badge == B::silver || badge == B::gold) {
+        const int k = badge == B::gold ? 1 : 0;
+        if (v.sizeBound) ++bounded[k];
+        if (!v.provedFor.empty()) ++scoped[k];
+      }
+    }
     functions.push_back(Object{{"name", name}, {"usr", key.usr}, {"object", key.object}, {"build", key.build},
                                {"level", status}, {"limiting", limiting}, {"size_bound", v.sizeBound}, {"proved_for", v.provedFor},
                                {"preconditions", Array(ev.preconditions)}, {"assumptions", Array(assumptions)},
                                {"reason", v.reason}, {"gold_detail", v.gold.detail},
                                {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
     if (!json) {
-      std::cout << "  " << key.object << " " << name << ": " << status << (limiting ? " (limiting)" : "") << '\n';
+      std::cout << "  " << leading(color, badgeOf(status)) << key.object << " " << name << ": " << status
+                << (limiting ? " (limiting)" : "") << '\n';
       if (!v.provedFor.empty()) std::cout << "    proved for " << v.provedFor << '\n';
       if (v.sizeBound) std::cout << "    up to " << v.sizeBound << " elements\n";
       if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
@@ -118,41 +161,67 @@ int summarize(const Run& run, const Object& data, bool json) {
                                  {"level", "silver"}, {"limiting", limiting}, {"runtime", true},
                                  {"proved", meaning}, {"not_stone", why}});
       if (!json) {
-        std::cout << "  " << f.object << " " << f.usr << ": silver" << (limiting ? " (limiting)" : "")
-                  << "\n    pork runtime, proved for every length: " << meaning << "\n    not Stone: " << why
-                  << '\n';
+        std::cout << "  " << leading(color, TextReport::Badge::silver) << f.object << " " << f.usr << ": silver"
+                  << (limiting ? " (limiting)" : "") << "\n    pork runtime, proved for every length: " << meaning
+                  << "\n    not Stone: " << why << '\n';
       }
     }
   out["gaps"] = std::move(gaps);
   out["functions"] = std::move(functions);
-  if (json) llvm::outs() << Value(std::move(out)) << '\n';
+  if (json) {
+    llvm::outs() << Value(std::move(out)) << '\n';
+  } else {
+    // Counted: the product's functions; pork's runtime is not product code.
+    unsigned total = 0;
+    for (int i : {0, 5, 6}) total += levels[i].reached;
+    for (int k = 0; k < 2; ++k) {
+      std::string& note = levels[2 + k].note;
+      if (bounded[k]) note += " (" + std::to_string(bounded[k]) + " of them only up to a size bound)";
+      if (scoped[k]) note += " (" + std::to_string(scoped[k]) + " of them only under PORK_PROVED_FOR)";
+    }
+    for (int i = 0; i < 7; ++i) levels[i].shown = levels[i].reached != 0 || i == 6 || (gold && i == 3);
+    TextReport::summary(std::cout, color, VerdictStyle::both, total, levels);
+    verdictLine(color, report.level);
+  }
   return report.level ? 0 : 1;
 }
 }  // namespace
 
 int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run*)) {
-  bool json = false;
-  for (int i = 2; i < argc; ++i)
-    if (std::string_view(argv[i]) == "--shield-json") json = true;
+  bool json = false, gold = false;
+  std::string colorOpt = "auto";
+  for (int i = 2; i < argc; ++i) {
+    std::string_view option(argv[i]);
+    if (option == "--shield-json") json = true;
+    if (option == "--gold") gold = true;
+    if (option.starts_with("--color=")) colorOpt = option.substr(8);
+  }
+  if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never")
+    return unavailable(json, false, "--color=" + colorOpt + ": expected auto, always or never", 2);
+  // As for an ordinary run: NO_COLOR set and not empty turns the marks off,
+  // except with --color=always; auto shows them on a terminal.
+  const char* noColor = std::getenv("NO_COLOR");
+  const bool color = colorOpt == "always" ||
+                     (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0') && isatty(1) != 0);
   std::vector<std::string> args{argv[0], "--color=never", "--progress=no"};
   for (int i = 2; i < argc; ++i) {
     std::string option(argv[i]);
-    if (option == "--shield-json") continue;
+    if (option == "--shield-json" || option.starts_with("--color=")) continue;
     else if (option == "--silver" || option == "--gold" || option == "--no-silver-cache" ||
              option.starts_with("--jobs=") || option.starts_with("--silver-jobs=") ||
              option.starts_with("--vector-bound=")) args.push_back(option);
-    else return unavailable(json, "unsupported Shield option " + option, 2);
+    else return unavailable(json, color, "unsupported Shield option " + option, 2);
   }
   std::string directory = std::string(argv[1]).substr(9);
-  if (directory.empty()) return unavailable(json, "missing delivery directory", 2);
+  if (directory.empty()) return unavailable(json, color, "missing delivery directory", 2);
   auto python = llvm::sys::findProgramByName("python3");
   llvm::SmallString<128> tmp;
   if (!python || llvm::sys::fs::createTemporaryFile("pork-shield", "json", tmp))
-    return unavailable(json, "cannot prepare verification", 2);
+    return unavailable(json, color, "cannot prepare verification", 2);
   llvm::FileRemover cleanup(tmp);
   llvm::SmallString<128> log;
   if (llvm::sys::fs::createTemporaryFile("pork-shield", "log", log))
-    return unavailable(json, "cannot capture verification diagnostics", 2);
+    return unavailable(json, color, "cannot capture verification diagnostics", 2);
   llvm::FileRemover removeLog(log);
   const auto pork = llvm::sys::fs::getMainExecutable(argv[0], nullptr);
   int rc = llvm::sys::ExecuteAndWait(*python, {*python, "-I", PORK_SHIELD_BUILDER, "--pork", pork, "--", directory},
@@ -161,12 +230,12 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     auto error = llvm::MemoryBuffer::getFile(log);
     std::string reason = error ? (*error)->getBuffer().trim().str() : "";
     if (reason.empty()) reason = "delivery verification failed";
-    return unavailable(json, reason, rc == 1 ? 1 : 2);
+    return unavailable(json, color, reason, rc == 1 ? 1 : 2);
   }
   auto buffer = llvm::MemoryBuffer::getFile(tmp);
-  if (!buffer) return unavailable(json, "cannot read verification result", 2);
+  if (!buffer) return unavailable(json, color, "cannot read verification result", 2);
   auto parsed = llvm::json::parse((*buffer)->getBuffer());
-  if (!parsed) return unavailable(json, llvm::toString(parsed.takeError()), 2);
+  if (!parsed) return unavailable(json, color, llvm::toString(parsed.takeError()), 2);
   // This is the output of the verifier, never the unverified inventory.
   const auto& data = *parsed->getAsObject();
   Run run;
@@ -188,12 +257,12 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     }
     int fd = -1;
     if (llvm::sys::fs::createTemporaryFile("pork-shield-runtime", "trust", fd, trust))
-      return unavailable(json, "cannot prepare the runtime trust", 2);
+      return unavailable(json, color, "cannot prepare the runtime trust", 2);
     removeTrust.emplace(trust);
     llvm::raw_fd_ostream file(fd, /*shouldClose=*/true);
     file << names;
     file.close();
-    if (file.has_error()) return unavailable(json, "cannot write the runtime trust", 2);
+    if (file.has_error()) return unavailable(json, color, "cannot write the runtime trust", 2);
     args.push_back("--trust=" + trust.str().str());
   }
   for (const auto& [obj, value] : *data.getObject("units")) {
@@ -210,8 +279,8 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   for (auto& arg : args) raw.push_back(arg.c_str());
   raw.push_back(nullptr);
   rc = analyze(static_cast<int>(args.size()), raw.data(), &run);
-  if (rc != 0) return unavailable(json, "analysis failed or a required check failed", rc);
-  if (!run.matched) return unavailable(json, "no analyzed functions", 1);
-  return summarize(run, data, json);
+  if (rc != 0) return unavailable(json, color, "analysis failed or a required check failed", rc);
+  if (!run.matched) return unavailable(json, color, "no analyzed functions", 1);
+  return summarize(run, data, json, color, gold);
 }
 }  // namespace pork::shield

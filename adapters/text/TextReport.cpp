@@ -24,7 +24,7 @@ constexpr const char* kReset = "\033[0m";
 
 // Emojis med färgen på: bara kodpunkter, utan variant-väljare (två
 // teckenrutor). En tabell, så att de är lätta att byta.
-enum class Mark { stone, bronze, silver, diamond, gold, notStone, trusted, timeout, unanswered, error, warning, pork, pig };
+enum class Mark { stone, bronze, silver, diamond, gold, notStone, trusted, timeout, unanswered, error, warning, pork, pig, shield };
 
 const char* emoji(Mark m) {
   switch (m) {
@@ -41,6 +41,9 @@ const char* emoji(Mark m) {
     case Mark::warning: return "\U0001F536";   // 🔶
     case Mark::pork: return "\U0001F4A5";      // 💥
     case Mark::pig: return "\U0001F437";       // 🐷 porks eget märke
+    // 🛡️ the Shield verdict of a built executable. With the variation
+    // selector: U+1F6E1 alone is shown as text in most terminals.
+    case Mark::shield: return "\U0001F6E1\uFE0F";
   }
   return "";
 }
@@ -626,6 +629,44 @@ void TextReport::commonReasons() {
   }
 }
 
+namespace {
+// The summary's levels and the Shield verdict, in the order of Badge.
+constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "diamond", "trusted", "not-stone"};
+constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kGreen, kYellow, kRed};
+constexpr Mark kMarks[] = {Mark::stone,   Mark::bronze,  Mark::silver,   Mark::gold,
+                           Mark::diamond, Mark::trusted, Mark::notStone, Mark::shield};
+}  // namespace
+
+std::string TextReport::leadingMark(bool color, VerdictStyle style, Badge badge) {
+  return leading(Look{color, style}, kMarks[static_cast<int>(badge)]);
+}
+
+void TextReport::summary(std::ostream& out, bool color, VerdictStyle style, unsigned total,
+                         const std::array<SummaryCount, 7>& levels) {
+  Look look{color, style};
+  std::string pig = mark(color, style);
+  out << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
+  if (look.emojis()) {
+    // With emojis one level a line, under the pig, its emoji first
+    // (`🥈 22 silver`); with --verdict=emoji without the word.
+    out << '\n';
+    for (int i = 0; i < 7; ++i) {
+      if (!levels[i].shown) continue;
+      out << emoji(kMarks[i]) << ' ' << levels[i].reached;
+      if (look.words()) out << ' ' << paint(color, kColours[i], kWords[i]);
+      out << levels[i].note << '\n';
+    }
+  } else {
+    const char* sep = " ";
+    for (int i = 0; i < 7; ++i) {
+      if (!levels[i].shown) continue;
+      out << sep << levels[i].reached << ' ' << paint(color, kColours[i], kWords[i]) << levels[i].note;
+      sep = ", ";
+    }
+    out << '\n';
+  }
+}
+
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
   clearProgress();
@@ -642,9 +683,6 @@ void TextReport::finish() {
   }
   if (summary_ && total > 0) {
     // Gold is also counted in Silver, and Diamond in Gold.
-    static constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "diamond", "trusted", "not-stone"};
-    static constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kGreen, kYellow, kRed};
-    static constexpr Mark kMarks[] = {Mark::stone, Mark::bronze, Mark::silver, Mark::gold, Mark::diamond, Mark::trusted, Mark::notStone};
     const unsigned reached[] = {counts_[0] + counts_[1] + counts_[2], counts_[0] + counts_[1],
                                 counts_[0], goldCount_, diamondCount_, counts_[3], counts_[4]};
     // SLV-89: the silver line counts the proved functions only; those the
@@ -663,28 +701,9 @@ void TextReport::finish() {
     auto shown = [&](int i) {
       return reached[i] != 0 || i == 6 || (gold_ && i == 3) || (diamond_ && i == 4) || (i == 5 && !trustedFields_.empty());
     };
-    Look look{colorOut_, style_};
-    std::string pig = mark(colorOut_, style_);
-    out_ << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
-    if (look.emojis()) {
-      // With emojis one level a line, under the pig, its emoji first
-      // (`🥈 22 silver`); with --verdict=emoji without the word.
-      out_ << '\n';
-      for (int i = 0; i < 7; ++i) {
-        if (!shown(i)) continue;
-        out_ << emoji(kMarks[i]) << ' ' << reached[i];
-        if (look.words()) out_ << ' ' << paint(colorOut_, kColours[i], kWords[i]);
-        out_ << note(i) << '\n';
-      }
-    } else {
-      const char* sep = " ";
-      for (int i = 0; i < 7; ++i) {
-        if (!shown(i)) continue;
-        out_ << sep << reached[i] << ' ' << paint(colorOut_, kColours[i], kWords[i]) << note(i);
-        sep = ", ";
-      }
-      out_ << '\n';
-    }
+    std::array<SummaryCount, 7> levels;
+    for (int i = 0; i < 7; ++i) levels[i] = {reached[i], note(i), shown(i)};
+    summary(out_, colorOut_, style_, total, levels);
   }
   if (summary_ && inductionStats_)
     err_ << "pork: silver: induction: " << loopsMatched_ << " of " << loopsSeen_

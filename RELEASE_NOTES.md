@@ -3,6 +3,23 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+Changes since 0.16.0.
+
+### Changes to the output
+
+- **The Shield report reads `🛡️ Shield: <level>`, has marks and a
+  summary, and ends with its verdict.** The line was `Pork Shield:
+  <level>` (and `Pork Shield unavailable: <reason>`). It is now
+  `🛡️ Shield: <level>` with marks and `Shield: <level>` without them,
+  and it stands both first and last. Each function line starts with the
+  mark of its level, and the summary of the product's functions
+  (`🐷 2 functions:` and one level a line) comes before the last line.
+  `--shield=DIR` takes `--color` for the marks, with the same rule as an
+  ordinary run. A script that reads `Pork Shield:` has to read
+  `Shield:` instead; `--shield-json` is unchanged.
+
 ## 0.16.0
 
 Changes since 0.15.0.

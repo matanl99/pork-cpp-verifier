@@ -2,6 +2,7 @@
 
 #include "Ports.hpp"
 
+#include <array>
 #include <map>
 #include <mutex>
 #include <ostream>
@@ -55,6 +56,25 @@ class TextReport : public IReport {
   // Porks eget märke (🐷) när emojierna är på (färg och inte --verdict=word),
   // annars tomt: `--version`, `--help` och sammanfattningen.
   static std::string mark(bool color, VerdictStyle style);
+
+  // The levels of the summary, in its order, and the Shield verdict of a
+  // built executable (the last; not a level of a function).
+  enum class Badge { stone, bronze, silver, gold, diamond, trusted, notStone, shield };
+  // The mark of `badge` and a space when the emojis are on (colour and not
+  // --verdict=word), otherwise empty: the start of a line.
+  static std::string leadingMark(bool color, VerdictStyle style, Badge badge);
+  // One level of the summary: the functions that reached it, text after the
+  // count (` (2 of them only up to a size bound)`), and whether it is shown.
+  struct SummaryCount {
+    unsigned reached = 0;
+    std::string note;
+    bool shown = false;
+  };
+  // The summary of `total` functions (`🐷 3 functions:` and one level a
+  // line with its mark; without emojis `pork: 3 functions: 1 stone, ...` on
+  // one line), for the levels stone to notStone of Badge.
+  static void summary(std::ostream& out, bool color, VerdictStyle style, unsigned total,
+                      const std::array<SummaryCount, 7>& levels);
   // Sökvägen i början av raderna som den gavs (som clang och gcc): `given`
   // = absolut sökväg -> stavningen på kommandoraden; annan fil under `cwd`
   // relativt den, annars absolut. Utan anrop: sökvägen som den kom.

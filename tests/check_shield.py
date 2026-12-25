@@ -1,5 +1,6 @@
 """End-to-end delivery levels, scope, and bounds."""
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -53,6 +54,20 @@ int f(int n) {
     assert report["complete"] and report["level"] == "stone", report
     assert report["unused"] == ["unit3.o"] and report["specification"] and report["external"]
     assert {f["name"] for f in report["functions"]} == {"bounded", "helper", "f", "main"}
+    # The text report: the Shield verdict first and last, the summary of
+    # the product's functions before the last line; marks only with colour.
+    plain = command(pork, "--shield=out").splitlines()
+    assert plain[0] == "Shield: stone" and plain[-1] == "Shield: stone", plain
+    assert plain[-2] == "pork: 4 functions: 4 stone, 0 not-stone", plain
+    assert "  unit1.o main: stone (limiting)" in plain, plain
+    # With colour the summary paints its words as in an ordinary run.
+    marked = re.sub("\x1b\\[[0-9;]*m", "", command(pork, "--shield=out", "--color=always")).splitlines()
+    assert marked[0] == "🛡️ Shield: stone" and marked[-1] == "🛡️ Shield: stone", marked
+    assert marked[-4:-1] == ["🐷 4 functions:", "🗿 4 stone", "👺 0 not-stone"], marked
+    assert "  🗿 unit1.o main: stone (limiting)" in marked, marked
+    assert command(pork, "--shield=out", "--color=never") == "\n".join(plain) + "\n"
+    bad = command(pork, "--shield=out", "--color=sometimes", expected=2)
+    assert bad == "Shield unavailable: --color=sometimes: expected auto, always or never\n", bad
     if shutil.which("cbmc"):
         options = ["--gold", "--vector-bound=8", "--silver-jobs=1", "--no-silver-cache"]
         report = json.loads(command(*args, *options))
@@ -62,7 +77,9 @@ int f(int n) {
         assert rows["bounded"]["assumptions"] and rows["f"]["preconditions"] == ["n >= 0"]
         assert rows["main"]["limiting"] and rows["helper"]["limiting"]
         text = command(pork, "--shield=out", *options)
-        assert "Pork Shield: silver" in text and "up to 8 elements" in text
+        lines = text.splitlines()
+        assert lines[0] == "Shield: silver" and lines[-1] == "Shield: silver" and "up to 8 elements" in text, text
+        assert lines[-2].startswith("pork: 4 functions: 4 stone, ") and " gold (" in lines[-2], text
     (root / "out/product").write_bytes(b"other")
     failed = json.loads(command(*args, expected=1))
     assert failed["level"] is None and not failed["complete"] and "product" in failed["reason"]

@@ -125,8 +125,17 @@ build/pork --shield=out --gold --vector-bound=8 --shield-json
 
 The default checks Stone and declared Bronze requirements. Use `--silver`
 or `--gold` for additional proofs. Other supported options are `--jobs=N`,
-`--silver-jobs=N`, `--no-silver-cache` and `--vector-bound=N`. Sources and
-compiler options come from the reproduced delivery. No filters apply.
+`--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N` and
+`--color=auto|always|never`, which turns the marks on and off as in an
+ordinary run. Sources and compiler options come from the reproduced
+delivery. No filters apply.
+
+The text report starts with the verdict (`🛡️ Shield: gold`, or
+`Shield: gold` without marks), lists each function with the mark of its
+level, ends with the summary of the product's functions that an ordinary
+run has (`🐷 2 functions:` and one level a line), and repeats the verdict
+as its last line. pork's runtime functions are listed but not counted in
+the summary. `--shield-json` is unchanged.
 
 The JSON object on stdout identifies the artifact by its SHA-256. A null
 `level` means no Shield. Check `reason` on verification failure and `gaps`
@@ -152,7 +161,8 @@ build with other settings requires its own inventory and verification.
 
 The [example plan](../examples/shield/plan.json) links a client with a
 static archive. With the Gold prover installed, both functions prove
-that their result must be zero. The first line reads `Pork Shield: gold`.
+that their result must be zero. The first and the last line read
+`🛡️ Shield: gold` (`Shield: gold` without marks).
 
 ```sh
 python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork

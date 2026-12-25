@@ -382,6 +382,7 @@ The mark first on each line shows what the function reached:
 | 🛑 🔶 💥 | on stderr: an error, a warning, pork itself stopped |
 | 🚨 | on stderr: the functions Silver got no answer for, listed last |
 | 🐷 | pork's own mark, before the summary |
+| 🛡️ | before the Shield verdict of a built executable (`🛡️ Shield: gold`), not before a function |
 
 A level that fell after the one reached is bold (`🗿 … f: stone: not
 bronze: …`). `--verdict=emoji` leaves out the verdict word, `--verdict=word`
@@ -574,12 +575,22 @@ python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --p
 ```
 
 ```
-Pork Shield: gold
+🛡️ Shield: gold
   artifact: 538a6582…
   external: start.o (_start, Linux exit)
-  unit1.o main: gold (limiting)
-  unit2.o answer: gold (limiting)
+  🥇 unit1.o main: gold (limiting)
+  🥇 unit2.o answer: gold (limiting)
+🐷 2 functions:
+🗿 2 stone
+🥉 2 bronze
+🥈 2 silver
+🥇 2 gold
+👺 0 not-stone
+🛡️ Shield: gold
 ```
+
+The verdict stands first and again last, after the summary of the
+product's functions. The marks follow `--color` as in an ordinary run.
 
 Without `--gold` the same delivery is `stone`, and with `--silver` it is
 `silver`. `--shield-json` writes the result as JSON, with each function's
