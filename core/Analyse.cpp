@@ -2,6 +2,7 @@
 
 #include "Bronze.hpp"
 #include "Gold.hpp"
+#include "Levels.hpp"
 #include "Diamond.hpp"
 #include "Receipt.hpp"
 #include "Silver.hpp"
@@ -145,7 +146,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     } else {
       auto probes = silver(*facts, verdict, *prover, jobs, wanted, targets,
                          [&](std::size_t done, std::size_t total) {
-                           report.progress("Silver proofs done (a function can need several)", done, total);
+                           report.progress(std::string(levelTitle(LevelName::silver)) +
+                                               " proofs done (a function can need several)",
+                                           done, total);
                          }, chars, silverBudget);
       if (additional) {
         for (const auto& [id, f] : *facts) {
@@ -171,7 +174,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
         }
       } else if (!probes.empty())
         gold(std::move(probes), verdict, *prover, jobs,
-           [&](std::size_t done, std::size_t total) { report.progress("Gold queries done", done, total); });
+           [&](std::size_t done, std::size_t total) {
+             report.progress(std::string(levelTitle(LevelName::gold)) + " queries done", done, total);
+           });
       if (!additional) diamond(*facts, verdict, *prover, jobs);
     }
     for (const auto& [id, f] : *facts) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Levels.hpp"
 #include "Ports.hpp"
 
 #include <algorithm>
@@ -47,8 +48,12 @@ class ProofBudget {
   static ProofBudget* current() { return current_; }
   // The deadline is immutable while a scope is active.
   static bool expired() { return current_ && Clock::now() >= current_->deadline_; }
+  // The start of the message of an exhausted budget, which the report reads.
+  static std::string exhaustedText() {
+    return std::string(levelTitle(LevelName::silver)) + " function budget exhausted after ";
+  }
   static ProverError exhausted() {
-    ProverError e{"Silver function budget exhausted after " + std::to_string(current_->seconds_) +
+    ProverError e{exhaustedText() + std::to_string(current_->seconds_) +
                   " s (raise --silver-budget)", true};
     e.budgetSeconds = current_->seconds_;
     return e;

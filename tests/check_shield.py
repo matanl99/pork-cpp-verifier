@@ -7,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 
-builder = Path(__file__).resolve().parents[1] / "app/shield_build.py"
+source = Path(__file__).resolve().parents[1]
+builder = source / "app/shield_build.py"
 pork = Path(sys.argv[1]).resolve()
 
 
@@ -68,6 +69,22 @@ int f(int n) {
     assert command(pork, "--shield=out", "--color=never") == "\n".join(plain) + "\n"
     bad = command(pork, "--shield=out", "--color=sometimes", expected=2)
     assert bad == "Shield unavailable: --color=sometimes: expected auto, always or never\n", bad
+    # A reason from the builder has the prefix once.
+    missing = command(pork, "--shield=absent", expected=1)
+    assert missing.startswith("Shield unavailable: [Errno 2] No such file or directory: ") and \
+        missing.count("Shield unavailable") == 1, missing
+
+    # The spec quotes Shield lines with the words of core/Levels.hpp: a
+    # level a Shield verdict may say, or the word of a delivery without one.
+    table = (source / "core/Levels.hpp").read_text()
+    no_level = re.search(r'kShieldNoLevel = "([a-z]+)"', table).group(1)
+    shield_words = re.findall(r'\{LevelName::\w+, "([a-z-]+)", "[^"]+", [^,]+, (?:true|false), true\}', table)
+    assert shield_words == ["stone", "bronze", "silver", "gold"], shield_words
+    quoted = re.findall(r"`Shield:\s+([^`]*)`", (source / "spec/5_shield.txt").read_text())
+    assert quoted, "no quoted Shield line in the spec"
+    for line in quoted:
+        word = re.split(r"[\s,]", line, maxsplit=1)[0]
+        assert word in shield_words or word in (no_level, "<level>"), line
     if shutil.which("cbmc"):
         options = ["--gold", "--vector-bound=8", "--silver-jobs=1", "--no-silver-cache"]
         report = json.loads(command(*args, *options))

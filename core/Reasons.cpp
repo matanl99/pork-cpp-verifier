@@ -1,6 +1,8 @@
 #include "Reasons.hpp"
 
 #include "Classify.hpp"
+#include "Levels.hpp"
+#include "ProofBudget.hpp"
 #include "Ports.hpp"
 
 #include <limits>
@@ -92,9 +94,9 @@ std::string place(const FunctionFacts& f) {
 
 std::string verdictWord(const Verdict& v) {
   switch (v.kind) {
-    case Verdict::Kind::trusted: return "trusted";
-    case Verdict::Kind::notStone: return "not-stone";
-    default: return "stone";
+    case Verdict::Kind::trusted: return std::string(levelWord(LevelName::trusted));
+    case Verdict::Kind::notStone: return std::string(levelWord(LevelName::notStone));
+    default: return std::string(levelWord(LevelName::stone));
   }
 }
 
@@ -292,7 +294,7 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
       l.kind = "tool error";
       return l;
     }
-    if (auto at = r.find("Silver function budget exhausted after "); at != r.npos) {
+    if (auto at = r.find(ProofBudget::exhaustedText()); at != r.npos) {
       // A prior solver timeout in the same message has its own limit.
       r.remove_prefix(at);
       l.tool = "pork";

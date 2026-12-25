@@ -655,4 +655,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        sys.exit(f"Shield unavailable: {error}")
+        # The reason alone: pork's Shield line adds its prefix (core/Levels.hpp).
+        sys.exit(str(error))

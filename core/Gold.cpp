@@ -1,5 +1,7 @@
 #include "Gold.hpp"
 
+#include "Levels.hpp"
+
 namespace pork {
 
 GoldResult checkGold(const ProofResult& result) {
@@ -23,7 +25,8 @@ void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& ver
     auto& v = verdicts.at(probe.usr);
     if (v.kind != Verdict::Kind::silver) continue;
     if (!probe.program) {
-      v.gold = {GoldResult::Status::unknown, "Gold needs the body of a contract helper"};
+      v.gold = {GoldResult::Status::unknown,
+                std::string(levelTitle(LevelName::gold)) + " needs the body of a contract helper"};
       continue;
     }
     programs.push_back(std::move(*probe.program));

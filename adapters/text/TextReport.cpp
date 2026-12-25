@@ -1,6 +1,7 @@
 #include "TextReport.hpp"
 
 #include "Assumptions.hpp"
+#include "Levels.hpp"
 #include "Reasons.hpp"
 
 #include <algorithm>
@@ -90,7 +91,12 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       // BRZ-4: bronze = Stone med flödeskrav som håller.
       bool bronze = v.bronze && !notBronze;
       p.mark = diamond ? Mark::diamond : gold ? Mark::gold : silver ? Mark::silver : bronze ? Mark::bronze : Mark::stone;
-      p.word = paint(look.color, kGreen, diamond ? "diamond" : gold ? "gold" : silver ? "silver" : bronze ? "bronze" : "stone");
+      const LevelName level = diamond  ? LevelName::diamond
+                              : gold   ? LevelName::gold
+                              : silver ? LevelName::silver
+                              : bronze ? LevelName::bronze
+                                       : LevelName::stone;
+      p.word = paint(look.color, kGreen, std::string(levelWord(level)));
       // a proof within the model's bound says so in the verdict, before
       // the assumptions where `std::vector size <= N` is easy to miss.
       if (silver && (v.sizeBound != 0 || !v.proverNote.empty())) {
@@ -133,11 +139,11 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
     }
     case Verdict::Kind::trusted:
       p.mark = Mark::trusted;
-      p.word = paint(look.color, kYellow, "trusted");
+      p.word = paint(look.color, kYellow, std::string(levelWord(LevelName::trusted)));
       break;
     case Verdict::Kind::notStone:
       p.mark = Mark::notStone;
-      p.word = paint(look.color, kRed, "not-stone");
+      p.word = paint(look.color, kRed, std::string(levelWord(LevelName::notStone)));
       os = ": " + v.reason;
       break;
   }
@@ -372,12 +378,13 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     where(loc, f.file, f.line, f.column);
     std::string at = loc.str();
     at = at.substr(0, at.size() - 2);  // without the ": " after the column
-    const char* level = diamond ? "diamond" : plain.mark == Mark::gold     ? "gold"
-                        : plain.mark == Mark::silver ? "silver"
-                        : plain.mark == Mark::bronze ? "bronze"
-                        : plain.mark == Mark::stone  ? "stone"
-                        : plain.mark == Mark::trusted ? "trusted"
-                                                      : "not-stone";
+    const std::string_view level = levelWord(diamond                         ? LevelName::diamond
+                                             : plain.mark == Mark::gold    ? LevelName::gold
+                                             : plain.mark == Mark::silver  ? LevelName::silver
+                                             : plain.mark == Mark::bronze  ? LevelName::bronze
+                                             : plain.mark == Mark::stone   ? LevelName::stone
+                                             : plain.mark == Mark::trusted ? LevelName::trusted
+                                                                           : LevelName::notStone);
     std::string rest = plain.rest.starts_with(": ") ? plain.rest.substr(2) : plain.rest;
     *json_ << "{\"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at) << ", \"level\": \"" << level
            << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
@@ -567,7 +574,7 @@ void TextReport::units(const char* what, const std::map<std::string, Unit>& unit
     tagWidth = 2;
   }
   if (look.words()) {
-    tag += std::string(tag.empty() ? "" : " ") + paint(look.color, kGreen, "stone");
+    tag += std::string(tag.empty() ? "" : " ") + paint(look.color, kGreen, std::string(levelWord(LevelName::stone)));
     tagWidth += (tagWidth == 0 ? 0 : 1) + 5;
   }
   const std::size_t digits = std::to_string(widest).size();
@@ -636,8 +643,20 @@ void TextReport::commonReasons() {
 }
 
 namespace {
-// The summary's levels and the Shield verdict, in the order of Badge.
-constexpr const char* kWords[] = {"stone", "bronze", "silver", "gold", "diamond", "trusted", "not-stone"};
+// The summary's levels and the Shield verdict, in the order of Badge,
+// which is that of LevelName (core/Levels.hpp) with the Shield mark last.
+constexpr bool sameOrder(TextReport::Badge badge, LevelName level) {
+  return static_cast<int>(badge) == static_cast<int>(level);
+}
+static_assert(sameOrder(TextReport::Badge::stone, LevelName::stone) &&
+              sameOrder(TextReport::Badge::bronze, LevelName::bronze) &&
+              sameOrder(TextReport::Badge::silver, LevelName::silver) &&
+              sameOrder(TextReport::Badge::gold, LevelName::gold) &&
+              sameOrder(TextReport::Badge::diamond, LevelName::diamond) &&
+              sameOrder(TextReport::Badge::trusted, LevelName::trusted) &&
+              sameOrder(TextReport::Badge::notStone, LevelName::notStone) &&
+              static_cast<std::size_t>(TextReport::Badge::shield) == kLevels.size());
+std::string word(int level) { return std::string(levelWord(static_cast<LevelName>(level))); }
 constexpr const char* kColours[] = {kGreen, kGreen, kGreen, kGreen, kGreen, kYellow, kRed};
 constexpr Mark kMarks[] = {Mark::stone,   Mark::bronze,  Mark::silver,   Mark::gold,
                            Mark::diamond, Mark::trusted, Mark::notStone, Mark::shield};
@@ -659,14 +678,14 @@ void TextReport::summary(std::ostream& out, bool color, VerdictStyle style, unsi
     for (int i = 0; i < 7; ++i) {
       if (!levels[i].shown) continue;
       out << emoji(kMarks[i]) << ' ' << levels[i].reached;
-      if (look.words()) out << ' ' << paint(color, kColours[i], kWords[i]);
+      if (look.words()) out << ' ' << paint(color, kColours[i], word(i));
       out << levels[i].note << '\n';
     }
   } else {
     const char* sep = " ";
     for (int i = 0; i < 7; ++i) {
       if (!levels[i].shown) continue;
-      out << sep << levels[i].reached << ' ' << paint(color, kColours[i], kWords[i]) << levels[i].note;
+      out << sep << levels[i].reached << ' ' << paint(color, kColours[i], word(i)) << levels[i].note;
       sep = ", ";
     }
     out << '\n';

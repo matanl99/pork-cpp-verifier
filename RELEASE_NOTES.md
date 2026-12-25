@@ -130,6 +130,10 @@ Changes since 0.16.0.
   no level with the same reason. The inventory
   holds each object's symbols and relocations (format 2), and Pork draws
   the classes of SHD-15 from them; the results are otherwise unchanged.
+- **Every level word comes from one table** (`core/Levels.hpp`): the
+  report, the JSON output, receipts and Shield print the same words. A
+  reason from the Shield builder is no longer printed with its prefix
+  twice (`Shield unavailable: Shield unavailable: ...`).
 - **A Shield delivery has its symbol table.** `symbols.json` lists each
   global name the product's objects define or refer to, with the objects
   that define it and refer to it, whether it is exported, and the named

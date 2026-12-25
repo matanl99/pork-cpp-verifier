@@ -259,7 +259,7 @@ int unavailable(bool json, bool color, const std::string& reason, int code) {
   if (json)
     llvm::outs() << Value(Object{{"level", nullptr}, {"complete", false}, {"reason", reason}}) << '\n';
   else
-    std::cout << leading(color, TextReport::Badge::shield) << "Shield unavailable: " << reason << '\n';
+    std::cout << leading(color, TextReport::Badge::shield) << kShieldUnavailablePrefix << reason << '\n';
   return code;
 }
 
@@ -375,7 +375,8 @@ ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const 
     row.object = key.object;
     row.build = key.build;
     auto level = levelOf(v);
-    row.status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
+    const LevelName other = v.kind == Verdict::Kind::trusted ? LevelName::trusted : LevelName::notStone;
+    row.status = level ? label(*level) : std::string(levelWord(other));
     row.limiting = report.limiting.contains(key) || report.unverified.contains(key);
     row.sizeBound = v.sizeBound;
     row.provedFor = v.provedFor;

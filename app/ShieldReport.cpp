@@ -8,25 +8,16 @@
 namespace pork::shield {
 using namespace llvm::json;
 
-std::string label(Level level) {
-  switch (level) {
-    case Level::stone: return "stone";
-    case Level::bronze: return "bronze";
-    case Level::silver: return "silver";
-    case Level::gold: return "gold";
-  }
-  return "unknown";
-}
+std::string label(Level level) { return std::string(levelWord(levelName(level))); }
 
 std::string leading(bool color, TextReport::Badge badge) {
   return TextReport::leadingMark(color, VerdictStyle::both, badge);
 }
 
 namespace {
+// A row's status is a level's word; the badges are in the order of LevelName.
 TextReport::Badge badgeOf(const std::string& status) {
-  using B = TextReport::Badge;
-  return status == "gold" ? B::gold : status == "silver" ? B::silver : status == "bronze" ? B::bronze
-       : status == "stone" ? B::stone : status == "trusted" ? B::trusted : B::notStone;
+  return static_cast<TextReport::Badge>(levelNamed(status).value_or(LevelName::notStone));
 }
 
 std::string counted(std::size_t n, const char* what) {
@@ -36,7 +27,7 @@ std::string counted(std::size_t n, const char* what) {
 // The Shield verdict of the executable: `🛡️ Shield: gold`, or with trust
 // `🛡️ Shield: stone, 1 trusted function, 1 declared effect`.
 void verdictLine(std::ostream& os, bool color, const ShieldResult& r) {
-  os << leading(color, TextReport::Badge::shield) << "Shield: " << (r.level ? label(*r.level) : "unavailable")
+  os << leading(color, TextReport::Badge::shield) << kShieldPrefix << (r.level ? label(*r.level) : std::string(kShieldNoLevel))
      << (r.level ? trustCounts(r) : "") << '\n';
 }
 
@@ -186,7 +177,8 @@ void writeJson(llvm::raw_ostream& os, const ShieldResult& r) {
   }
   for (const auto& f : r.runtime)
     functions.push_back(Object{{"name", f.usr}, {"usr", f.usr}, {"object", f.object}, {"build", f.build},
-                               {"level", "silver"}, {"limiting", f.limiting}, {"runtime", true},
+                               {"level", std::string(levelWord(LevelName::silver))}, {"limiting", f.limiting},
+                               {"runtime", true},
                                {"proved", f.proved}, {"not_stone", f.notStone}});
   out["functions"] = std::move(functions);
   os << Value(std::move(out)) << '\n';

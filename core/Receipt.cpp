@@ -12,12 +12,13 @@ namespace {
 
 std::string levelOf(const Verdict& v) {
   switch (v.kind) {
-    case Verdict::Kind::silver: return "silver";
-    case Verdict::Kind::stone: return v.bronze && v.bronze->empty() ? "bronze" : "stone";
-    case Verdict::Kind::trusted: return "trusted";
+    case Verdict::Kind::silver: return std::string(levelWord(LevelName::silver));
+    case Verdict::Kind::stone:
+      return std::string(levelWord(v.bronze && v.bronze->empty() ? LevelName::bronze : LevelName::stone));
+    case Verdict::Kind::trusted: return std::string(levelWord(LevelName::trusted));
     case Verdict::Kind::notStone: break;
   }
-  return "not-stone";
+  return std::string(levelWord(LevelName::notStone));
 }
 
 // The virtual methods a function may call through a dispatching call,
@@ -74,9 +75,8 @@ std::string_view trim(std::string_view s) {
 // is one the Shield line names. Empty: they agree.
 std::string shieldDisagreement(const Receipt& r) {
   const ReceiptShield& s = *r.shield;
-  static const std::map<std::string, int> rank{{"stone", 0}, {"bronze", 1}, {"silver", 2}, {"gold", 3}};
-  auto level = rank.find(s.level);
-  if (level == rank.end()) return "unknown level '" + s.level + "'";
+  const auto product = levelNamed(s.level);
+  if (!product || !levelRow(*product).shieldLevel) return "unknown level '" + s.level + "'";
   const std::map<std::string, std::size_t> named{{"trusted-functions", s.trustedFunctions.size()},
                                                  {"trusted-fields", s.trustedFields.size()},
                                                  {"declared-effects", s.effects.size()},
@@ -89,14 +89,15 @@ std::string shieldDisagreement(const Receipt& r) {
       return key + " " + std::to_string(count->second) + ", but " + std::to_string(size) + " named";
   }
   if (s.counts.size() != named.size()) return "an unknown count";
-  const int least = std::min(level->second, 2);
+  // A receipt says at most silver for a function.
+  const int least = std::min(*levelRow(*product).rank, *levelRow(LevelName::silver).rank);
   for (const auto& [usr, e] : r.entries) {
-    if (e.level == "trusted") {
+    if (isLevel(e.level, LevelName::trusted)) {
       if (std::ranges::find(s.trustedFunctions, e.name) == s.trustedFunctions.end())
         return e.name + " is trusted, but the shield line does not name it";
-    } else if (e.level == "not-stone")
-      return e.name + " is not-stone";
-    else if (rank.at(e.level) < least)
+    } else if (isLevel(e.level, LevelName::notStone))
+      return e.name + " is " + e.level;
+    else if (levelRow(levelNamed(e.level).value()).rank.value() < least)
       return e.name + " is " + e.level + ", below the product's level " + s.level;
   }
   return "";
@@ -127,7 +128,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     const Verdict& v = verdicts.at(usr);
     // A client cannot import the body to check a wider domain. Publish
     // the bound but never export its partial contract as ordinary Silver.
-    std::string level = v.provedFor.empty() ? levelOf(v) : "stone";
+    std::string level = v.provedFor.empty() ? levelOf(v) : std::string(levelWord(LevelName::stone));
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";
@@ -135,7 +136,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
       os << "  abi " << name << "\t" << fingerprint << "\n";
     os << "  level " << level << "\n";
     if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
-    if (level == "not-stone") {
+    if (isLevel(level, LevelName::notStone)) {
       os << "  reason " << v.reason << "\n";
       continue;
     }
@@ -166,7 +167,8 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // STN-228: the C contract of a silver function, one translation unit:
     // the types it needs, then the contract. Not when it calls other
     // functions (in its conditions), which the caller's proof may not have.
-    if (level == "silver" && f.c && *f.c && !(*f.c)->outside.empty() && (*f.c)->contractCallees.empty()) {
+    if (isLevel(level, LevelName::silver) && f.c && *f.c && !(*f.c)->outside.empty() &&
+        (*f.c)->contractCallees.empty()) {
       const CFunction& c = **f.c;
       std::string text = "#include \"pork_contracts.h\"\n";
       for (const auto& [key, decl] : c.decls) text += decl;
@@ -350,8 +352,9 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   if ((!r.headers.empty() && !expectedBodies) || expectedBodies.value_or(0) != r.headerBodies.size())
     return std::unexpected(std::string("incomplete header body inventory, regenerate the receipt"));
   for (const auto& [usr, e2] : r.entries) {
-    static const std::set<std::string> levels{"silver", "bronze", "stone", "trusted", "not-stone"};
-    if (!levels.contains(e2.level)) return std::unexpected("function " + usr + ": no level or an unknown one ('" + e2.level + "')");
+    const auto level = levelNamed(e2.level);
+    if (!level || !levelRow(*level).receiptFunction)
+      return std::unexpected("function " + usr + ": no level or an unknown one ('" + e2.level + "')");
     if (e2.name.empty()) return std::unexpected("function " + usr + ": no name");
   }
   if (r.shield) {
@@ -399,7 +402,7 @@ std::string receiptOwnClash(std::string_view text, const std::map<std::string, s
   auto receipt = parseReceipt(text);
   if (!receipt) return "";
   for (const auto& [usr, e] : receipt->entries) {
-    if (e.level != "silver") continue;
+    if (!isLevel(e.level, LevelName::silver)) continue;
     std::string name = contractCName(e.contract);
     if (auto it = definedIn.find(name); !name.empty() && it != definedIn.end())
       return "the contract of '" + e.name + "' is '" + name + "', which " + it->second +
@@ -435,7 +438,7 @@ std::string Receipts::contractClash() const {
   std::map<std::string, std::string> usrOfName;
   for (const Receipt& r : all)
     for (const auto& [usr, e] : r.entries) {
-      if (e.contract.empty() || e.level != "silver") continue;
+      if (e.contract.empty() || !isLevel(e.level, LevelName::silver)) continue;
       auto [it, fresh] = byUsr.try_emplace(usr, Seen{&e, r.library});
       if (!fresh) {
         if (withoutLines(it->second.entry->contract) != withoutLines(e.contract))

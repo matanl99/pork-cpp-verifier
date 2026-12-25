@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "Levels.hpp"
 #include <optional>
 #include <compare>
 #include <map>
@@ -52,7 +53,19 @@ struct Coverage {
 // Extra observations never expand the delivery or fill another object's gap.
 Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& analyzed);
 
+// The levels a product can have (a subset of LevelName, ordered: the
+// product's is the lowest of its functions').
 enum class Level { stone, bronze, silver, gold };
+
+constexpr LevelName levelName(Level level) {
+  switch (level) {
+    case Level::stone: return LevelName::stone;
+    case Level::bronze: return LevelName::bronze;
+    case Level::silver: return LevelName::silver;
+    case Level::gold: return LevelName::gold;
+  }
+  return LevelName::notStone;
+}
 
 // SHD-15: references is what the function's code refers to outside the
 // product (its library calls, by linker name), analysedCalls what the

@@ -322,6 +322,7 @@ add_executable(pork_unit_tests
   app/ShieldReport.cpp
   tests/unit/ShieldInventoryTest.cpp
   tests/unit/ShieldClassesTest.cpp
+  tests/unit/LevelsTest.cpp
   app/ShieldInventory.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp

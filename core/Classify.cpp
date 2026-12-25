@@ -264,7 +264,7 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
   const ReceiptEntry* received =
       it == v.end() && trust.receipts != nullptr ? trust.receipts->find(calleeUsr, &library) : nullptr;
   if (received != nullptr) {
-    if (!received->stoneOrBetter() && received->level != "trusted")
+    if (!received->stoneOrBetter() && !isLevel(received->level, LevelName::trusted))
       return {{"calls '" + callee.name + "', which the receipt of " + library + " gives " + received->level +
                    (received->reason.empty() ? std::string() : " (" + received->reason + ")") + " (STN-228)",
                ""}};
@@ -648,7 +648,7 @@ void collectAssumptions(const FactsMap& facts, const TrustList& trust, const Imp
           // STN-228: the receipt, what the library's verdict assumes, and
           // what the overrides here that it may dispatch to assume.
           found.insert(Assumption(receiptAssumption(library)).from(AssumptionSource::receipt));
-          if (received->level == "trusted")
+          if (isLevel(received->level, LevelName::trusted))
             found.insert(Assumption::trusted(received->name, {}, {}, AssumptionSource::receipt));
           found.insert(received->assumptions.begin(), received->assumptions.end());
           for (const std::string& d : received->dispatches)

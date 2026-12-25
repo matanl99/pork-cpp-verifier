@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "Levels.hpp"
 #include "Ports.hpp"
 
 #include <expected>
@@ -126,7 +127,12 @@ struct ReceiptEntry {
   // function that is no constructor with a body).
   bool rootBinds = false;
   std::string rootBinding;
-  bool stoneOrBetter() const { return level == "stone" || level == "bronze" || level == "silver"; }
+  // A level a receipt's function line may say that a proof orders: stone,
+  // bronze or silver.
+  bool stoneOrBetter() const {
+    const auto named = levelNamed(level);
+    return named && levelRow(*named).receiptFunction && levelRow(*named).rank;
+  }
 };
 
 struct Receipt {
@@ -168,7 +174,8 @@ struct Receipts {
     std::set<std::string> seen;
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
-        if (!e.contract.empty() && e.level == "silver" && seen.insert(usr).second) out.push_back(e.contract);
+        if (!e.contract.empty() && isLevel(e.level, LevelName::silver) && seen.insert(usr).second)
+          out.push_back(e.contract);
     return out;
   }
   // SLV-21: a function has one contract, over all receipts too. A clash:
@@ -185,7 +192,8 @@ struct Receipts {
     std::map<std::string, bool> out;
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
-        if (!e.contract.empty() && e.level == "silver") out.try_emplace(usr, charUnsigned(e.contract));
+        if (!e.contract.empty() && isLevel(e.level, LevelName::silver))
+          out.try_emplace(usr, charUnsigned(e.contract));
     return out;
   }
   const ReceiptEntry* find(const std::string& usr, std::string* library = nullptr) const {
@@ -213,7 +221,7 @@ inline std::string explainReceiptContracts(std::string text, const Receipts& rec
   static const std::string marker = "no contract for '";
   auto why = [](const std::string& name, const ReceiptEntry& e, const std::string& library) -> std::string {
     if (!e.stoneOrBetter()) return "";
-    if (e.level == "silver")
+    if (isLevel(e.level, LevelName::silver))
       return "calls '" + name + "', silver in the receipt of " + library + ", but the receipt carries no contract for it";
     return "calls '" + name + "', which is " + e.level + " but not silver in the receipt of " + library;
   };
