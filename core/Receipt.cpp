@@ -10,9 +10,13 @@ namespace pork {
 
 namespace {
 
+// A function line's level: Gold when the function is Silver and its
+// postcondition proved (SHD-11: the Shield line is checked against it).
 std::string levelOf(const Verdict& v) {
   switch (v.kind) {
-    case Verdict::Kind::silver: return std::string(levelWord(LevelName::silver));
+    case Verdict::Kind::silver:
+      return std::string(
+          levelWord(v.gold.status == GoldResult::Status::proved ? LevelName::gold : LevelName::silver));
     case Verdict::Kind::stone:
       return std::string(levelWord(v.bronze && v.bronze->empty() ? LevelName::bronze : LevelName::stone));
     case Verdict::Kind::trusted: return std::string(levelWord(LevelName::trusted));
@@ -68,11 +72,12 @@ std::string_view trim(std::string_view s) {
 }
 
 // SHD-11: the Shield line against the rest of the receipt. The counts are
-// those of the named lines; a function line lists an interface function,
-// so its level is at least the product's (the product's level is the
-// lowest among all its functions, also those a receipt does not list),
-// a receipt says at most silver for a Gold product, and a trusted function
-// is one the Shield line names. Empty: they agree.
+// those of the named lines, and a trusted function is one the Shield line
+// names. The level is derived from the function lines: a function line
+// lists an interface function, and the product's level is the lowest
+// among all its functions, also those a receipt does not list, so the
+// lowest of the lines bounds it from above. The stated level is compared
+// with that bound, never taken on its word. Empty: they agree.
 std::string shieldDisagreement(const Receipt& r) {
   const ReceiptShield& s = *r.shield;
   const auto product = levelNamed(s.level);
@@ -89,16 +94,15 @@ std::string shieldDisagreement(const Receipt& r) {
       return key + " " + std::to_string(count->second) + ", but " + std::to_string(size) + " named";
   }
   if (s.counts.size() != named.size()) return "an unknown count";
-  // A receipt says at most silver for a function.
-  const int least = std::min(*levelRow(*product).rank, *levelRow(LevelName::silver).rank);
+  const int stated = *levelRow(*product).rank;
   for (const auto& [usr, e] : r.entries) {
-    if (isLevel(e.level, LevelName::trusted)) {
+    if (e.level == LevelName::trusted) {
       if (std::ranges::find(s.trustedFunctions, e.name) == s.trustedFunctions.end())
         return e.name + " is trusted, but the shield line does not name it";
-    } else if (isLevel(e.level, LevelName::notStone))
-      return e.name + " is " + e.level;
-    else if (levelRow(levelNamed(e.level).value()).rank.value() < least)
-      return e.name + " is " + e.level + ", below the product's level " + s.level;
+    } else if (!e.stoneOrBetter())
+      return e.name + " is " + e.levelText();
+    else if (*levelRow(e.level).rank < stated)
+      return e.name + " is " + e.levelText() + ", below the product's level " + s.level;
   }
   return "";
 }
@@ -167,7 +171,8 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // STN-228: the C contract of a silver function, one translation unit:
     // the types it needs, then the contract. Not when it calls other
     // functions (in its conditions), which the caller's proof may not have.
-    if (isLevel(level, LevelName::silver) && f.c && *f.c && !(*f.c)->outside.empty() &&
+    if ((isLevel(level, LevelName::silver) || isLevel(level, LevelName::gold)) && f.c && *f.c &&
+        !(*f.c)->outside.empty() &&
         (*f.c)->contractCallees.empty()) {
       const CFunction& c = **f.c;
       std::string text = "#include \"pork_contracts.h\"\n";
@@ -206,6 +211,7 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   ReceiptEntry* e = nullptr;
   unsigned n = 0;
   bool format = false;
+  std::set<std::string> leveled;  // the functions with a level line
   std::optional<unsigned> expectedBodies;
   while (!text.empty()) {
     std::size_t end = text.find('\n');
@@ -219,7 +225,17 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       return std::unexpected("line " + std::to_string(n) + ": " + why + ": '" + std::string(line) + "'");
     };
     if (!format) {
-      if (line != kReceiptFormat) return bad("not a receipt of this version (expected '" + std::string(kReceiptFormat) + "')");
+      if (line != kReceiptFormat) {
+        // A receipt says its format first; an older one, or another file,
+        // gets a reason that says what to do.
+        constexpr std::string_view head = "pork-receipt ";
+        if (line.starts_with(head))
+          return std::unexpected("a receipt of format " + std::string(line.substr(head.size())) +
+                                 ", this pork reads format " + std::to_string(kReceiptFormatNumber) +
+                                 ": regenerate the receipt with this pork");
+        return bad("no receipt format line (expected '" + std::string(kReceiptFormat) +
+                   "'): not a receipt, or one older than its format; regenerate it with this pork");
+      }
       format = true;
       continue;
     }
@@ -305,7 +321,12 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       if (parts.size() != 2 || parts[0].empty() || parts[1].empty() ||
           !e->receiptTypes.emplace(parts[0], parts[1]).second) return bad("invalid or duplicate ABI entry");
     }
-    else if (key == "level") e->level = value;
+    else if (key == "level") {
+      const auto level = levelNamed(value);
+      if (!level || !levelRow(*level).receiptFunction || !leveled.insert(e->usr).second)
+        return bad("no level, an unknown one or two");
+      e->level = *level;
+    }
     else if (key == "reason") e->reason = value;
     else if (key == "assuming") {
       auto parts = fields();
@@ -352,9 +373,7 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   if ((!r.headers.empty() && !expectedBodies) || expectedBodies.value_or(0) != r.headerBodies.size())
     return std::unexpected(std::string("incomplete header body inventory, regenerate the receipt"));
   for (const auto& [usr, e2] : r.entries) {
-    const auto level = levelNamed(e2.level);
-    if (!level || !levelRow(*level).receiptFunction)
-      return std::unexpected("function " + usr + ": no level or an unknown one ('" + e2.level + "')");
+    if (!leveled.contains(usr)) return std::unexpected("function " + usr + ": no level");
     if (e2.name.empty()) return std::unexpected("function " + usr + ": no name");
   }
   if (r.shield) {
@@ -402,7 +421,7 @@ std::string receiptOwnClash(std::string_view text, const std::map<std::string, s
   auto receipt = parseReceipt(text);
   if (!receipt) return "";
   for (const auto& [usr, e] : receipt->entries) {
-    if (!isLevel(e.level, LevelName::silver)) continue;
+    if (!e.provedSilver()) continue;
     std::string name = contractCName(e.contract);
     if (auto it = definedIn.find(name); !name.empty() && it != definedIn.end())
       return "the contract of '" + e.name + "' is '" + name + "', which " + it->second +
@@ -438,7 +457,7 @@ std::string Receipts::contractClash() const {
   std::map<std::string, std::string> usrOfName;
   for (const Receipt& r : all)
     for (const auto& [usr, e] : r.entries) {
-      if (e.contract.empty() || !isLevel(e.level, LevelName::silver)) continue;
+      if (e.contract.empty() || !e.provedSilver()) continue;
       auto [it, fresh] = byUsr.try_emplace(usr, Seen{&e, r.library});
       if (!fresh) {
         if (withoutLines(it->second.entry->contract) != withoutLines(e.contract))

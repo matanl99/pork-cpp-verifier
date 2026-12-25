@@ -5759,8 +5759,9 @@ A library built from analysed sources may come with a receipt
 external linkage whose body runs from its definition there (not inline,
 not constexpr, not a lambda or a member of a local class, not an instance
 of a template other than an explicit instantiation definition), its
-qualified name, its type, its level (silver, bronze, stone, trusted or
-not-stone, with the reason), the verdict's assumptions, and the virtual
+qualified name, its type, its level (gold, silver, bronze, stone, trusted
+or not-stone, with the reason; gold where its postcondition was proved
+over Silver), the verdict's assumptions, and the virtual
 methods it may call through a dispatching call, directly or through what
 it calls (STN-52), except those with internal linkage (of a class in an
 unnamed namespace): no class of a program that links the library overrides

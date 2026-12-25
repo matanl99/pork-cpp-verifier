@@ -16,7 +16,7 @@ using pork::Verdict;
 namespace {
 
 constexpr const char* kText =
-    "pork-receipt 1\n"
+    "pork-receipt 2\n"
     "pork 9.9.9\n"
     "library libx.a sha256 00ff\n"
     "function usr:lib_ok\n"
@@ -74,20 +74,39 @@ TEST(Receipt, ParsesTheFunctions) {
 
 TEST(Receipt, RejectsWhatItDoesNotKnow) {
   EXPECT_FALSE(pork::parseReceipt("").has_value());
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\n").has_value());
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\npork 1\n").has_value());  // no library line
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level maybe\n")
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\n").has_value());  // no library line
+  // An older format, or a file without a format line, says what to do.
+  auto older = pork::parseReceipt("pork-receipt 1\npork 1\nlibrary a.a sha256 00\n");
+  ASSERT_FALSE(older.has_value());
+  EXPECT_EQ(older.error(), "a receipt of format 1, this pork reads format 2: regenerate the receipt with this pork");
+  auto unversioned = pork::parseReceipt("pork 1\nlibrary a.a sha256 00\n");
+  ASSERT_FALSE(unversioned.has_value());
+  EXPECT_EQ(unversioned.error(), "line 1: no receipt format line (expected 'pork-receipt 2'): not a receipt, or one "
+                                 "older than its format; regenerate it with this pork: 'pork 1'");
+  // A function line has one level, parsed once; gold is one.
+  auto gold = pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level gold\n");
+  ASSERT_TRUE(gold.has_value()) << gold.error();
+  EXPECT_EQ(gold->entries.at("u").level, pork::LevelName::gold);
+  EXPECT_TRUE(gold->entries.at("u").provedSilver());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n"
+                                  "  level gold\n")
                    .has_value());
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\n  level stone\n").has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n").has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level diamond\n")
+                   .has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\npork 1\n").has_value());  // no library line
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level maybe\n")
+                   .has_value());
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\n  level stone\n").has_value());
   EXPECT_FALSE(
-      pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n  colour red\n")
+      pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n  colour red\n")
           .has_value());
 }
 
 // SHD-11: the Shield line of a product's receipt, checked against the
 // function lines when the receipt is read.
 TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
-  const std::string head = "pork-receipt 1\nlibrary libx.a sha256 00ff\n";
+  const std::string head = "pork-receipt 2\nlibrary libx.a sha256 00ff\n";
   const std::string functions =
       "function usr:get\n  name x::get\n  signature int ()\n  level silver\n"
       "function usr:raw\n  name x::raw\n  signature int ()\n  level trusted\n";
@@ -114,11 +133,16 @@ TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
     EXPECT_NE(bad.error().find(why), std::string::npos) << bad.error();
   };
   // A level above a function's: the product's level is the lowest.
-  shield.level = "gold";
+  shield.level = "silver";
   refused(head + pork::receiptShieldLines(shield) + functions + "function usr:low\n  name x::low\n  level stone\n",
-          "x::low is stone, below the product's level gold");
-  // A Gold product's receipt says silver: that agrees.
-  EXPECT_TRUE(pork::parseReceipt(head + pork::receiptShieldLines(shield) + functions).has_value());
+          "x::low is stone, below the product's level silver");
+  shield.level = "gold";
+  // Gold over Silver lines: the lines bound the level, so it is refused.
+  refused(head + pork::receiptShieldLines(shield) + functions, "x::get is silver, below the product's level gold");
+  // Gold over Gold lines agrees.
+  std::string golden = functions;
+  golden.replace(golden.find("level silver"), 12, "level gold");
+  EXPECT_TRUE(pork::parseReceipt(head + pork::receiptShieldLines(shield) + golden).has_value());
   shield.level = "stone";
   // A count that differs from the names, a trusted function it does not
   // name, a not-stone function, an unknown level.
@@ -155,7 +179,7 @@ TEST(Receipt, DoesNotWidenTheTrustOfTheRun) {
 // name from the check: the name shall be trusted here, with or without it.
 TEST(Receipt, ADeclaredClaimIsCheckedByTheName) {
   auto r = pork::parseReceipt(
-      "pork-receipt 1\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
+      "pork-receipt 2\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
       "function usr:lib_report\n  name x::report\n  signature int ()\n  level stone\n"
       "  assuming Channel::send\t\treads its arguments, keeps no loan\n");
   ASSERT_TRUE(r.has_value()) << r.error();
@@ -174,7 +198,7 @@ TEST(Receipt, ADeclaredClaimIsCheckedByTheName) {
 // trusted here too, by a line naming it, or the call is rejected.
 TEST(Receipt, ATrustedFieldIsTrustedHereToo) {
   auto r = pork::parseReceipt(
-      "pork-receipt 1\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
+      "pork-receipt 2\npork 9.9.9\nlibrary libx.a sha256 00ff\n"
       "function usr:lib_send\n  name x::send\n  signature int ()\n  level stone\n"
       "  assuming trusted field chan::Channel::h_\n");
   ASSERT_TRUE(r.has_value()) << r.error();
@@ -242,7 +266,7 @@ TEST(Receipt, WritesTheExportedFunctions) {
   v["usr:inner"] = Verdict::stone();
   std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {}, [](const FunctionFacts&) { return true; });
   EXPECT_EQ(text,
-            "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\n"
+            "pork-receipt 2\npork 1.0\nlibrary liba.a sha256 ab\n"
             "function usr:ok\n  name ok\n  signature int (int)\n  abi target\ttest model\n  level stone\n  assuming std::abs\n");
   auto back = pork::parseReceipt(text);
   ASSERT_TRUE(back.has_value());
@@ -280,7 +304,7 @@ TEST(Receipt, CarriesTheFlow) {
 }
 
 TEST(Receipt, RejectsAFlowFactWithoutTheFlowLine) {
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n"
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level stone\n"
                                   "  flow-dep\treturn\tx\n")
                    .has_value());
 }
@@ -326,14 +350,14 @@ TEST(Receipt, KeepsHeadersAndTheClassOfAnAssumption) {
   ASSERT_EQ(back->headers.size(), 1u);
   EXPECT_EQ(back->headerBodies.at("usr:inline"), 17u);
   EXPECT_FALSE(pork::parseReceipt(text + "body 17 usr:inline\n"));
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 1\nlibrary a.a sha256 ab\nheader a.hpp sha256 cd\n"));
+  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 ab\nheader a.hpp sha256 cd\n"));
   EXPECT_EQ(back->headers[0], (std::pair<std::string, std::string>{"include/a.hpp", "cd"}));
   EXPECT_EQ(back->entries.at("usr:count").assumptions, stone.assumptions);
 }
 
 TEST(Receipt, ReadsTheContractLineByLine) {
   auto r = pork::parseReceipt(
-      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:q\n  name q\n  signature int (int)\n"
+      "pork-receipt 2\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:q\n  name q\n  signature int (int)\n"
       "  level silver\n  c #include \"pork_contracts.h\"\n  c\n  c int q__int(int b)\n  c {\n"
       "  c   return b;\n  c }\nfunction usr:s\n  name s\n  signature int (int)\n  level stone\n"
       "  c int s__int(int b);\n");
@@ -347,7 +371,7 @@ TEST(Receipt, ReadsTheContractLineByLine) {
 
 TEST(Receipt, SaysWhyAFunctionOfItHasNoContract) {
   auto r = pork::parseReceipt(
-      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:b\n  name lib::bump\n"
+      "pork-receipt 2\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:b\n  name lib::bump\n"
       "  signature int (int)\n  level stone\nfunction usr:d\n  name lib::step\n  signature int (int)\n"
       "  level silver\n");
   ASSERT_TRUE(r.has_value()) << r.error();
@@ -366,7 +390,7 @@ TEST(Receipt, SaysWhyAFunctionOfItHasNoContract) {
 
 TEST(Receipt, TellsOverloadsApartByTheUsrOfTheCall) {
   auto r = pork::parseReceipt(
-      "pork-receipt 1\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:i\n  name scale\n"
+      "pork-receipt 2\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:i\n  name scale\n"
       "  signature int (int)\n  level stone\nfunction usr:l\n  name scale\n  signature long (long)\n"
       "  level silver\n");
   ASSERT_TRUE(r.has_value()) << r.error();
@@ -388,7 +412,7 @@ TEST(Receipt, TwoReceiptsWithOneContractNameClash) {
     r.library = std::move(library);
     pork::ReceiptEntry e;
     e.name = std::move(name);
-    e.level = "silver";
+    e.level = pork::LevelName::silver;
     e.contract = std::move(contract);
     r.entries.emplace(std::move(usr), std::move(e));
     return r;
@@ -433,6 +457,6 @@ TEST(Receipt, TwoReceiptsWithOneContractNameClash) {
             std::string::npos);
   // Not silver: no contract is used, no clash.
   pork::Receipt stone = receipt("libb.a", "c:@F@half", "lib::half", five);
-  stone.entries.begin()->second.level = "stone";
+  stone.entries.begin()->second.level = pork::LevelName::stone;
   EXPECT_EQ((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", three), stone}}).contractClash(), "");
 }

@@ -675,11 +675,13 @@ pork --receipt=build/libgeo.receipt app/main.cpp
 
 The receipt is a text file next to the library file. For each function with
 external linkage whose body is in the library (not inline, not a template
-instance) it gives the full name, the type, the level (`silver`, `bronze`,
-`stone`, `trusted` or `not-stone`, with the reason), the verdict's
+instance) it gives the full name, the type, the level (`gold`, `silver`,
+`bronze`, `stone`, `trusted` or `not-stone`, with the reason), the verdict's
 assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
-namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`.
+namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`;
+its first line names it (`pork-receipt 2`), and pork refuses a receipt of
+another format with what to do: regenerate it with this pork.
 
 Pork reads the library file's symbols: a function the analysis saw but the
 library does not define as a function (a file of references or specifications analysed

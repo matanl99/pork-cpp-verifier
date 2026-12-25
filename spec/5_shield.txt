@@ -221,11 +221,17 @@ When pork reads a receipt with the line, it checks it against the
 function lines and refuses the receipt where they disagree, with the
 reason: each count is the number of names given; a function the receipt
 gives trusted is named as trusted; no function is not-stone; and no
-function is below the product's level, since that is the lowest among
-all its functions (a receipt lists only the interface, so the level is
-not computed from it; for a Gold product its functions say silver). The
-format stays `pork-receipt 1`: a receipt is read only by the pork version
-that wrote it.
+function is below the product's level. The reader derives that bound
+from the function lines and never takes the stated level on its word:
+the product's level is the lowest among all its functions, and a receipt
+lists only the interface, so the lowest of the lines bounds it from
+above. A function line says gold where its postcondition was proved, so
+a Gold product's interface says gold, and a Gold line over a Silver
+function is refused (`x::get is silver, below the product's level
+gold`). The receipt's first line is its format, `pork-receipt 2`; a
+receipt of another format is refused with what to do (`a receipt of
+format 1, this pork reads format 2: regenerate the receipt with this
+pork`), as is a file without the line.
 A trusted body is not analysed; a change to it changes the archive, whose
 SHA-256 the receipt is tied to, so the receipt no longer applies. The
 receipt of a library (STN-228) also names the library's headers by their

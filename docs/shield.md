@@ -277,7 +277,8 @@ the host's default `x86_64-pc-linux-gnu` matches it.
 Put the receipt next to the archive. A client that reads it with
 `--receipt` refuses it when the Shield line disagrees with the function
 lines (a count, a trusted function it does not name, a function below
-the level). The specification is SHD-11.
+the level: the lines bound the level, so a Gold receipt needs gold
+lines). The specification is SHD-11.
 
 ## Checking a delivery
 

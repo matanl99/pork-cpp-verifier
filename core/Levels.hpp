@@ -31,7 +31,7 @@ inline constexpr std::array<LevelRow, 7> kLevels{{
     {LevelName::stone, "stone", "Stone", 0, true, true},
     {LevelName::bronze, "bronze", "Bronze", 1, true, true},
     {LevelName::silver, "silver", "Silver", 2, true, true},
-    {LevelName::gold, "gold", "Gold", 3, false, true},
+    {LevelName::gold, "gold", "Gold", 3, true, true},
     {LevelName::diamond, "diamond", "Diamond", 4, false, false},
     {LevelName::trusted, "trusted", "Trusted", std::nullopt, true, false},
     {LevelName::notStone, "not-stone", "Not Stone", std::nullopt, true, false},

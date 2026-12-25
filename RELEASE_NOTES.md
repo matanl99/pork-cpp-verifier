@@ -130,6 +130,12 @@ Changes since 0.16.0.
   no level with the same reason. The inventory
   holds each object's symbols and relocations (format 2), and Pork draws
   the classes of SHD-15 from them; the results are otherwise unchanged.
+- **A receipt's function lines say gold.** A function whose postcondition
+  was proved over Silver is `gold` in a receipt, and the reader checks a
+  Shield line against the lowest of the function lines: a receipt that
+  claims Gold over a Silver function is refused. The format is
+  `pork-receipt 2`; a receipt of format 1 is refused with "regenerate the
+  receipt with this pork".
 - **Every level word comes from one table** (`core/Levels.hpp`): the
   report, the JSON output, receipts and Shield print the same words. A
   reason from the Shield builder is no longer printed with its prefix

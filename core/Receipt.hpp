@@ -83,7 +83,10 @@ namespace pork {
 // compiler emits for the language, which the client's link supplies) the
 // same way. A receipt without them says
 // nothing about Shield.
-inline constexpr std::string_view kReceiptFormat = "pork-receipt 1";
+// The format of a receipt, its first line (format 2: a function line may
+// say gold).
+inline constexpr int kReceiptFormatNumber = 2;
+inline constexpr std::string_view kReceiptFormat = "pork-receipt 2";
 
 // SHD-11: what a receipt says about the Shield product it was written for.
 struct ReceiptShield {
@@ -103,7 +106,8 @@ struct ReceiptEntry {
   std::string name;
   std::string signature;
   std::map<std::string, std::string> receiptTypes;
-  std::string level;
+  // Parsed once: a level a receipt's function line may say (core/Levels.hpp).
+  LevelName level = LevelName::notStone;
   std::string reason;
   Assumptions assumptions;
   std::set<std::string> dispatches;
@@ -127,12 +131,14 @@ struct ReceiptEntry {
   // function that is no constructor with a body).
   bool rootBinds = false;
   std::string rootBinding;
-  // A level a receipt's function line may say that a proof orders: stone,
-  // bronze or silver.
-  bool stoneOrBetter() const {
-    const auto named = levelNamed(level);
-    return named && levelRow(*named).receiptFunction && levelRow(*named).rank;
+  // A level that a proof orders: stone, bronze, silver or gold.
+  bool stoneOrBetter() const { return levelRow(level).rank.has_value(); }
+  // Proved free of run-time errors (silver, or gold over it): the function
+  // has a contract a caller's proof may use.
+  bool provedSilver() const {
+    return levelRow(level).rank && *levelRow(level).rank >= *levelRow(LevelName::silver).rank;
   }
+  std::string levelText() const { return std::string(levelWord(level)); }
 };
 
 struct Receipt {
@@ -174,7 +180,7 @@ struct Receipts {
     std::set<std::string> seen;
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
-        if (!e.contract.empty() && isLevel(e.level, LevelName::silver) && seen.insert(usr).second)
+        if (!e.contract.empty() && e.provedSilver() && seen.insert(usr).second)
           out.push_back(e.contract);
     return out;
   }
@@ -192,7 +198,7 @@ struct Receipts {
     std::map<std::string, bool> out;
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
-        if (!e.contract.empty() && isLevel(e.level, LevelName::silver))
+        if (!e.contract.empty() && e.provedSilver())
           out.try_emplace(usr, charUnsigned(e.contract));
     return out;
   }
@@ -221,9 +227,10 @@ inline std::string explainReceiptContracts(std::string text, const Receipts& rec
   static const std::string marker = "no contract for '";
   auto why = [](const std::string& name, const ReceiptEntry& e, const std::string& library) -> std::string {
     if (!e.stoneOrBetter()) return "";
-    if (isLevel(e.level, LevelName::silver))
-      return "calls '" + name + "', silver in the receipt of " + library + ", but the receipt carries no contract for it";
-    return "calls '" + name + "', which is " + e.level + " but not silver in the receipt of " + library;
+    if (e.provedSilver())
+      return "calls '" + name + "', " + e.levelText() + " in the receipt of " + library +
+             ", but the receipt carries no contract for it";
+    return "calls '" + name + "', which is " + e.levelText() + " but not silver in the receipt of " + library;
   };
   for (std::size_t at = text.find(marker); at != std::string::npos; at = text.find(marker, at + 1)) {
     std::size_t start = at + marker.size();
