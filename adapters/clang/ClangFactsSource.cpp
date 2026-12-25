@@ -1660,6 +1660,19 @@ class Visitor : public DynamicRecursiveASTVisitor {
           f.warnings.push_back({p.getFilename(), p.getLine(), p.getColumn(),
                                 "PORK_PROVED_FOR ignored: " + ctranslate::proofConditionProblem(bound, ctx_, allowThis)});
       }
+      // A trusted body is not analysed: a PORK_PRE or PORK_POST in it is
+      // neither checked at the calls nor assumed by the callers, which need
+      // a C contract. Say so, so that no one takes it for the contract.
+      if (hasAnnotation(*fd, Annotation::trusted))
+        for (const Stmt* st : body->body()) {
+          const char* what = preCondition(st) != nullptr ? "PORK_PRE" : postCondition(st) ? "PORK_POST" : nullptr;
+          if (what == nullptr) continue;
+          PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(st->getBeginLoc()));
+          if (p.isValid())
+            f.warnings.push_back({p.getFilename(), p.getLine(), p.getColumn(),
+                                  std::string(what) + " in the trusted function '" + fd->getQualifiedNameAsString() +
+                                      "' is not used: give its contract in a --contracts file"});
+        }
     }
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd)) {
       std::vector<const CXXMethodDecl*> todo(md->begin_overridden_methods(), md->end_overridden_methods());

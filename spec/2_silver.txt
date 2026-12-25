@@ -245,7 +245,12 @@ compiles and the prover reports the missing contract. Such a call gives any resu
 proof (a postcondition that reads the result) may come from a value no run
 has: the missing contract is the reason before any other finding, which the
 list of findings still shows (SLV-145). Contract files may include
-"pork_contracts.h" (PORK_FINITE_F/D, nondet_*). A function has one contract:
+"pork_contracts.h" (PORK_FINITE_F/D, nondet_*). A PORK_PRE or PORK_POST
+in the body of a pork::trusted function is not its contract: the body is
+not analysed, so it is neither checked at the calls nor assumed by the
+callers. Pork shall warn at each of them, in every run (`PORK_POST in the
+trusted function 'f' is not used: give its contract in a --contracts
+file`). A function has one contract:
 when a --contracts file or the contracts of a receipt define a function
 that contracts/std.c, another --contracts file or (for a --contracts file)
 the contracts of a receipt also define, pork shall stop
