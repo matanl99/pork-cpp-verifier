@@ -16,9 +16,9 @@ they differ the planned rule says so. `[test: A.B]` names the tests that
 cover an implemented rule. docs/shield.md describes the build profile and
 how to run it; the rules here say what a level means.
 
-Verdicts: `Pork Shield: <level>` (stone, bronze, silver or gold), then
-each function with its object and level, or `Pork Shield: unavailable`
-with the reason. `--shield-json` writes the same as one JSON object, with
+Verdicts: `Shield: <level>` (stone, bronze, silver or gold) after its
+mark, then each function with its object and level, or `Shield:
+unavailable` with the reason. `--shield-json` writes the same as one JSON object, with
 a null `level` for no level.
 
 == Rules ==
