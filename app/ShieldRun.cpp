@@ -23,12 +23,48 @@ namespace pork::shield {
 void Run::match(const ClangFactsSource& source) {
   matched = true;
   std::set<std::string> seen;
-  for (const auto& entry : entries) {
+  // The usr of a method, an inline function or a template instance of the
+  // project, by its linker name: one, or none (ambiguous or not the
+  // project's).
+  auto member = [&](const std::string& name) -> const std::string* {
+    auto it = source.memberSymbols.find(name);
+    if (it == source.memberSymbols.end() || it->second.size() != 1 || !source.projectCode.contains(name)) return nullptr;
+    return &*it->second.begin();
+  };
+  auto usrOf = [&](const Entry& entry) -> const std::string* {
     auto unit = source.symbols.find(entry.source);
     if (unit != source.symbols.end()) {
       auto symbol = unit->second.find(entry.symbol);
-      if (symbol != unit->second.end() && symbol->second.size() == 1) {
-        const auto& usr = *symbol->second.begin();
+      if (symbol != unit->second.end()) return symbol->second.size() == 1 ? &*symbol->second.begin() : nullptr;
+    }
+    return member(entry.symbol);
+  };
+  // SHD-15: reached code the analysis gave a verdict as the project's is a
+  // product function of its own; the functions that reach it no longer
+  // count it as outside the inventory.
+  std::set<std::string> listed;
+  std::vector<const Entry*> all;
+  for (const auto& entry : entries) all.push_back(&entry);
+  // One copy per usr, the one in the object first by name, so that the
+  // row does not depend on the order the units were read in.
+  std::vector<const Entry*> reached;
+  for (const auto& entry : reachedCode) reached.push_back(&entry);
+  std::ranges::sort(reached, {}, [](const Entry* e) { return std::tie(e->object, e->symbol); });
+  for (const auto* e : reached)
+    if (const auto* usr = member(e->symbol); usr != nullptr && !listed.contains(*usr)) {
+      listed.insert(*usr);
+      all.push_back(e);
+    }
+  std::set<std::string> inventoried;
+  for (const auto* e : all)
+    if (usrOf(*e) != nullptr) inventoried.insert(e->symbol);
+  for (const auto& [name, usrs] : source.memberSymbols)
+    if (usrs.size() == 1 && listed.contains(*usrs.begin())) inventoried.insert(name);
+  for (const auto* e : all) {
+    const auto& entry = *e;
+    if (const auto* found = usrOf(entry)) {
+      {
+        const auto& usr = *found;
         if (seen.insert(usr).second) {
           inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
           // SHD-15: a name in std's namespaces whose definition the
@@ -43,6 +79,8 @@ void Run::match(const ClangFactsSource& source) {
               std::erase(calls, name);
               if (std::ranges::find(outside, name) == outside.end()) outside.push_back(name);
             }
+          std::erase_if(calls, [&](const std::string& n) { return inventoried.contains(n); });
+          std::erase_if(outside, [&](const std::string& n) { return inventoried.contains(n); });
           if (!calls.empty()) references[usr] = std::move(calls);
           if (!outside.empty()) unlisted[usr] = std::move(outside);
           if (entry.exported) interface.insert(usr);
@@ -261,6 +299,17 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   Array gaps, functions;
   for (const auto& gap : report.coverage.gaps) {
     auto reason = gap.function.object + " " + gap.function.usr + ": " + gap.reason;
+    // SHD-15: code of the product the analysis has no verdict of its own
+    // for, named; a lambda's call operator is analysed as part of the
+    // function that writes it.
+    if (gap.reason == "unknown delivery role" && gap.function.usr.starts_with("_Z")) {
+      const auto name = llvm::demangle(gap.function.usr);
+      reason = gap.function.object + " " + name + ": no verdict of its own" +
+               (name.find("$_") != std::string::npos || name.find("{lambda") != std::string::npos
+                    ? " (a lambda is analysed as part of the function that writes it)"
+                    : "") +
+               " (SHD-15)";
+    }
     gaps.push_back(reason);
     if (!json) std::cout << "  " << reason << '\n';
   }
@@ -497,6 +546,19 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
       run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(),
                              listed("calls"), listed("outside"), listed("std_code"), exported});
     }
+    // SHD-15: the other code of the object its functions reach, with what
+    // that code reaches in turn.
+    if (const auto* reached = unit.getObject("inline"))
+      for (const auto& [name, walk] : *reached) {
+        auto field = [&](const char* key) {
+          std::vector<std::string> names;
+          if (const auto* list = walk.getAsObject()->getArray(key))
+            for (const auto& c : *list) names.push_back(c.getAsString()->str());
+          return names;
+        };
+        run.reachedCode.push_back({source, obj.str(), unit.getString("build")->str(), name.str(), field("calls"),
+                                   field("outside"), field("std_code"), false});
+      }
   }
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");

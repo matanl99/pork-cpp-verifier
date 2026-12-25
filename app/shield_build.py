@@ -168,11 +168,18 @@ def classify(work, obj, product, own):
     reaches whose name is in std's namespaces: code the project defines
     there (a specialization of std::less) has such a name too, and only
     the analysis can tell it from the library's. A product function stops the walk: it is
-    analysed itself. The unwind tables (.eh_frame) are not followed."""
+    analysed itself. The unwind tables (.eh_frame) are not followed.
+
+    The same for each other function of the object that the walks reach
+    (inline): whether it is the project's code with a verdict of its own
+    (an inline method, a specialization in std) or the library's, only the
+    analysis tells, and the code of the project's becomes a product
+    function with what its own code reaches."""
     section_of, kind, edges = code_graph(work, obj)
     code_in = {section_of[s]: s for s, (_, c) in kind.items() if c == "code"}
-    calls, outside, implementation, reached, named_std = {}, {}, set(), set(), {}
-    for f in product:
+    implementation, reached = set(), set()
+
+    def walk(f, record):
         entries, beyond, in_std_names = set(), set(), set()
         stack, seen = [(section_of[f], False)], set()
         while stack:
@@ -185,31 +192,56 @@ def classify(work, obj, product, own):
                 if t.startswith("."):  # data without a name: literals, tables
                     if t in edges and not t.startswith(".text"):
                         stack.append((t, in_std))
-                elif t in own or t in SUPPORT or t.startswith(SUPPORT_PREFIX):
+                elif t in own or t in SUPPORT or t.startswith(SUPPORT_PREFIX) or t == f:
                     continue
                 elif t not in section_of:  # defined by the library
                     if not DATA_NAME.match(t):
-                        (implementation if in_std else entries).add(t)
+                        if in_std and record:
+                            implementation.add(t)
+                        elif not in_std:
+                            entries.add(t)
                 elif kind[t][1] == "data":
                     stack.append((section_of[t], in_std))
                 elif not STD.match(t):
-                    reached.add(t)
+                    if record:
+                        reached.add(t)
                     beyond.add(t)
                 else:
-                    reached.add(t)
+                    if record:
+                        reached.add(t)
                     in_std_names.add(t)
-                    (implementation if in_std else entries).add(t)
+                    if in_std and record:
+                        implementation.add(t)
+                    elif not in_std:
+                        entries.add(t)
                     stack.append((section_of[t], True))
+        return entries, beyond, in_std_names
+
+    calls, outside, named_std = {}, {}, {}
+    for f in product:
+        entries, beyond, in_std_names = walk(f, True)
         if entries:
             calls[f] = sorted(entries)
         if beyond:
             outside[f] = sorted(beyond)
         if in_std_names:
             named_std[f] = sorted(in_std_names)
+    # Each reached function is walked too, to a fixpoint: a function the
+    # project's inline code reaches (a constructor calling an inline
+    # helper) is reached as well.
+    inline, todo = {}, sorted(reached)
+    while todo:
+        f = todo.pop()
+        if f in inline:
+            continue
+        entries, beyond, in_std_names = walk(f, True)
+        inline[f] = {k: sorted(v) for k, v in (("calls", entries), ("outside", beyond), ("std_code", in_std_names))
+                     if v}
+        todo.extend(sorted(t for t in beyond | in_std_names if t not in inline))
     other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
     unreached = sorted(other - reached - SUPPORT)
     require(not unreached, f"code no product function reaches in {obj}: {', '.join(unreached)}")
-    return calls, outside, implementation, named_std
+    return calls, outside, implementation, named_std, inline
 
 
 def no_static_initialisation(work, obj):
@@ -271,7 +303,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
                    files={p: digest(Path(p).read_bytes()) for p in libraries}, members=[])
         implementation = set()
         for obj in objects:
-            units[obj]["calls"], units[obj]["outside"], reached, units[obj]["std_code"] = classify(work, obj, units[obj]["symbols"], own)
+            (units[obj]["calls"], units[obj]["outside"], reached, units[obj]["std_code"],
+             units[obj]["inline"]) = classify(work, obj, units[obj]["symbols"], own)
             implementation |= reached
         std["implementation"] = sorted(implementation)
         # Nothing is linked, so the named library's files themselves must
@@ -429,7 +462,8 @@ def produce(plan_path, work, pork):
         for obj, unit in units.items():
             # The code in std's namespaces each function reaches: the analysis
             # tells the project's own (a specialization) from the library's.
-            unit["calls"], unit["outside"], reached, unit["std_code"] = classify(work, obj, unit["symbols"], own)
+            unit["calls"], unit["outside"], reached, unit["std_code"], unit["inline"] = classify(
+                work, obj, unit["symbols"], own)
             implementation |= reached
         std["implementation"] = sorted(implementation)
     record("product")

@@ -9,6 +9,17 @@ Changes since 0.16.0.
 
 ### Changes to the output
 
+- **Inline code of the project counts in a Shield product when the
+  analysis found it Stone.** A constructor written in its class, an
+  inline member or free function, a template instance and a
+  specialization in namespace std (`std::less<Mine>`) that the product's
+  code reaches now have a row of their own and count for the level,
+  where they gave no level before. One that is not Stone gives no level,
+  as any product function. A lambda's call operator still gives no level
+  (it has no verdict of its own), now named as such. One inline function
+  in several objects is one row. A member function defined outside its
+  class is matched the same way, also without a standard library, where
+  it gave no level before.
 - **A specialization in namespace std is the product's code in Shield.**
   Code a product defines in namespace std, such as `std::less<Mine>` or
   `std::hash<Mine>`, passed as the standard library's and was neither

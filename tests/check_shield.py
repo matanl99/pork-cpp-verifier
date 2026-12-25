@@ -84,9 +84,11 @@ int f(int n) {
     failed = json.loads(command(*args, expected=1))
     assert failed["level"] is None and not failed["complete"] and "product" in failed["reason"]
     (root / "main.cpp").write_text("struct A { static int f(); }; int A::f(){return 0;} int main(){return A::f();}")
-    build("unknown", sources=["main.cpp"])
-    failed = json.loads(command(pork, "--shield=unknown", "--shield-json", expected=1))
-    assert failed["level"] is None and failed["gaps"]
+    # A member function defined outside its class is product code with a
+    # verdict of its own (SHD-15), matched by its linker name.
+    build("member", sources=["main.cpp"])
+    report = json.loads(command(pork, "--shield=member", "--shield-json"))
+    assert report["level"] == "stone" and {r["name"] for r in report["functions"]} == {"main", "A::f"}, report
     (root / "main.cpp").write_text("int global; int main(){return global;}")
     build("unsafe", sources=["main.cpp"])
     failed = json.loads(command(pork, "--shield=unsafe", "--shield-json", expected=1))

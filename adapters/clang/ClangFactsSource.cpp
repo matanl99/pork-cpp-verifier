@@ -1635,10 +1635,19 @@ class Visitor : public DynamicRecursiveASTVisitor {
       for (std::string& name : names.getAllManglings(fd)) notes_.projectCode.insert(std::move(name));
       if (!isa<CXXConstructorDecl>(fd) && !isa<CXXDestructorDecl>(fd)) notes_.projectCode.insert(names.getName(fd));
     }
-    if (notes_.forDelivery && (!fd->isMain() || fd->getNumParams() == 0) && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
-        !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
+    // SHD-15: a method, an inline function or a template instance of the
+    // project has no symbol of its own in the way a free function has; its
+    // linker names (all of them, for a constructor or destructor) go in
+    // memberSymbols, so that an object's copy of it is matched with its
+    // verdict wherever the builder finds it.
+    const bool member = isa<CXXMethodDecl>(fd) || fd->isInlined() || fd->isTemplateInstantiation();
+    if (notes_.forDelivery && (!fd->isMain() || fd->getNumParams() == 0) && !fd->hasAttr<AlwaysInlineAttr>()) {
       ASTNameGenerator names(ctx_);
-      notes_.symbols[names.getName(fd)].insert(usr);
+      if (!member) notes_.symbols[names.getName(fd)].insert(usr);
+      else if (isa<CXXConstructorDecl, CXXDestructorDecl>(fd))
+        for (std::string& name : names.getAllManglings(fd)) notes_.memberSymbols[std::move(name)].insert(usr);
+      else
+        notes_.memberSymbols[names.getName(fd)].insert(usr);
       bool bad = false;
       llvm::StringRef text = Lexer::getSourceText(
           CharSourceRange::getTokenRange(sm.getExpansionRange(fd->getSourceRange()).getAsRange()), sm,
@@ -2921,7 +2930,9 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     calledSymbols.clear();
     declaredEffects.clear();
     projectCode.clear();
+    memberSymbols.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
+      for (auto& [name, usrs] : namesPerFile[i].memberSymbols) memberSymbols[name].merge(usrs);
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
       definitionTexts.insert(namesPerFile[i].definitionTexts.begin(), namesPerFile[i].definitionTexts.end());

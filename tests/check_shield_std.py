@@ -175,21 +175,62 @@ int main() { std::cout << "hi " << 3 << '\\n'; return 0; }
     report = json.loads(command(pork, "--shield=cxx_cout", "--shield-json"))
     assert report["level"] == "stone" and "std::cout" in {f["name"] for f in report["std"]["functions"]}, report
 
-    # Code of the project outside the inventory (class 6): an inline
-    # function gives no level, named with the function that reaches it.
+    # Inline code of the project that the analysis gives a verdict of its
+    # own (SHD-15): a product function with a row of its own, counted for
+    # the level. An inline free function:
     (root / "main.cpp").write_text("""inline int twice(int x) { return 2 * x; }
 int main() { return twice(2) - 4; }
 """)
     p = build("cxx_inline", sources=["main.cpp"], stdlib="libstdc++")
     assert p.returncode == 0, p.stderr
-    report = json.loads(command(pork, "--shield=cxx_inline", "--shield-json", expected=1))
+    report = json.loads(command(pork, "--shield=cxx_inline", "--shield-json"))
     rows = {r["name"]: r for r in report["functions"]}
-    assert report["level"] is None and rows["main"]["unlisted"] == ["twice(int)"], rows
-    text = command(pork, "--shield=cxx_inline", expected=1)
-    assert "    reaches twice(int), code of the project that is no product function (SHD-15)" in text, text
+    assert report["level"] == "stone" and rows["twice"]["level"] == "stone", rows
+    assert not any("unlisted" in r for r in rows.values()), rows
 
-    # A lambda passed to a std algorithm is reached from std code; it is no
-    # product function the analysis observed, so there is no level.
+    # Constructors written in the class, reached from std code (the copy
+    # in std::vector::push_back): a level when Stone, none when the copy
+    # constructor has a side effect.
+    for name, body, level in (("cxx_ctor", "v(o.v + 0) {}", "stone"),
+                              ("cxx_ctor_effect", "v(o.v) { ++g_copies; }", None)):
+        (root / "main.cpp").write_text(f"""#include <vector>
+int g_copies = 0;
+struct Row {{ int v; Row(int x) : v(x) {{}} Row(const Row& o) : {body} }};
+int fill() {{ std::vector<Row> rows; rows.push_back(Row(1)); return rows[0].v; }}
+int main() {{ return fill() - 1; }}
+""")
+        p = build(name, sources=["main.cpp"], stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        rows = [r for r in report["functions"] if r["name"] == "Row::Row"]
+        assert report["level"] == level and len(rows) == 2, report["functions"]
+        assert {r["level"] for r in rows} == ({"stone"} if level else {"stone", "not-stone"}), rows
+
+    # Inline code reached only through other inline code of the project,
+    # a chain: the copy constructor calls an inline helper, which calls
+    # another. Each has a row; a side effect at the end of the chain gives
+    # no level.
+    for name, last, level in (("cxx_chain", "return x + 0;", "stone"),
+                              ("cxx_chain_effect", "++g_calls; return x;", None)):
+        (root / "main.cpp").write_text(f"""#include <vector>
+int g_calls = 0;
+inline int last(int x) {{ {last} }}
+inline int bump(int x) {{ return last(x); }}
+struct Row {{ int v; Row(int x) : v(x) {{}} Row(const Row& o) : v(bump(o.v)) {{}} }};
+int fill() {{ std::vector<Row> rows; rows.push_back(Row(1)); return rows[0].v; }}
+int main() {{ return fill() - 1; }}
+""")
+        p = build(name, sources=["main.cpp"], stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        rows = {r["name"]: r for r in report["functions"]}
+        assert report["level"] == level and {"bump", "last"} <= set(rows), report["functions"]
+        assert rows["last"]["level"] == ("stone" if level else "not-stone"), rows["last"]
+        assert not any("unlisted" in r for r in rows.values()), rows
+
+    # A lambda passed to a std algorithm: the analysis reads its body as
+    # part of the function that writes it and gives it no verdict of its
+    # own, so there is no level, named.
     (root / "main.cpp").write_text("""#include <algorithm>
 #include <array>
 int order(std::array<int, 4>& a) { std::sort(a.begin(), a.end(), [](int x, int y) { return x > y; }); return a[0]; }
@@ -199,18 +240,33 @@ int main() { std::array<int, 4> a{1, 2, 3, 4}; return order(a) - 4; }
     assert p.returncode == 0, p.stderr
     report = json.loads(command(pork, "--shield=cxx_lambda", "--shield-json", expected=1))
     assert report["level"] is None, report
+    text = command(pork, "--shield=cxx_lambda", expected=1)
+    assert ("order(std::array<int, 4ul>&)::$_0::operator()(int, int) const: no verdict of its own "
+            "(a lambda is analysed as part of the function that writes it) (SHD-15)") in text, text
 
-    # Code the project defines in namespace std (a specialization of
-    # std::less) is the project's, not the library's: as the same
-    # comparator written as a member operator<, it gives no level, named
-    # in the reason; it is not counted among the library's code.
+    # The same with a named function object: its call operator has a
+    # verdict of its own, so the product has a level.
+    (root / "main.cpp").write_text("""#include <algorithm>
+#include <array>
+struct Greater { bool operator()(int x, int y) const { return x > y; } };
+int order(std::array<int, 4>& a) { std::sort(a.begin(), a.end(), Greater{}); return a[0]; }
+int main() { std::array<int, 4> a{1, 2, 3, 4}; return order(a) - 4; }
+""")
+    p = build("cxx_function_object", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_function_object", "--shield-json"))
+    assert report["level"] == "stone" and "Greater::operator()" in {r["name"] for r in report["functions"]}, report
+
+    # Both spellings of a comparator, a specialization of std::less and a
+    # member operator<, get the same result: a row of their own and the
+    # level, and neither is counted among the library's code.
     comparators = {
         "cxx_less": ("template <> struct std::less<Mine> {\n"
                      "  bool operator()(const Mine& a, const Mine& b) const { return a.v < b.v; }\n};\n",
-                     "std::less<Mine>::operator()(Mine const&, Mine const&) const"),
-        "cxx_member": ("", "Mine::operator<(Mine const&) const"),
+                     "std::less<Mine>::operator()", "std::less<Mine>::operator()(Mine const&, Mine const&) const"),
+        "cxx_member": ("", "Mine::operator<", "Mine::operator<(Mine const&) const"),
     }
-    for name, (specialization, reached) in comparators.items():
+    for name, (specialization, row, mangled) in comparators.items():
         member = "" if specialization else " bool operator<(const Mine& o) const { return v < o.v; }"
         (root / "main.cpp").write_text(f"""#include <set>
 struct Mine {{ int v;{member} }};
@@ -219,10 +275,28 @@ int main() {{ std::set<Mine> s; return count(s, 1) - 1; }}
 """)
         p = build(name, sources=["main.cpp"], stdlib="libstdc++")
         assert p.returncode == 0, p.stderr
-        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=1))
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json"))
         rows = {r["name"]: r for r in report["functions"]}
-        assert report["level"] is None and rows["count"]["unlisted"] == [reached], rows
-        assert reached not in report["std"]["implementation"], report["std"]["implementation"]
+        assert report["level"] == "stone" and rows[row]["level"] == "stone", rows
+        assert mangled not in report["std"]["implementation"], report["std"]["implementation"]
+
+    # One inline function in two units is one row: the linker name gives
+    # one function of the analysis, which compares the two definitions.
+    (root / "twice.hpp").write_text("inline int twice(int x) { return 2 * x; }\n")
+    (root / "u1.cpp").write_text('#include "twice.hpp"\nint other(int x);\nint main() { return twice(2) + other(1) - 6; }\n')
+    (root / "u2.cpp").write_text('#include "twice.hpp"\nint other(int x) { return twice(x); }\n')
+    p = build("cxx_two", sources=["u1.cpp", "u2.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_two", "--shield-json"))
+    rows = [r for r in report["functions"] if r["name"] == "twice"]
+    assert report["level"] == "stone" and len(rows) == 1 and rows[0]["object"] == "unit1.o", report["functions"]
+    # Two different definitions under one name: no level.
+    (root / "u2.cpp").write_text("inline int twice(int x) { return x + x; }\nint other(int x) { return twice(x); }\n")
+    p = build("cxx_odr", sources=["u1.cpp", "u2.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_odr", "--shield-json", expected=1))
+    assert report["level"] is None, report
+
     # The library's own std::less<int> stays the library's.
     (root / "main.cpp").write_text("""#include <set>
 int count(std::set<int>& s, int v) { s.insert(v); return static_cast<int>(s.size()); }

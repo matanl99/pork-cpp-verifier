@@ -163,18 +163,24 @@ The instances of std templates compiled into the product's own objects
 product functions. One the product function calls is a library function
 as above; the std code it reaches in turn, also through a virtual table
 such as the control block of `std::make_shared`, is covered with it and
-counted in the report (`std.implementation` in the JSON). An inline
-function or template instance of the project is no product function
-either, so reaching it gives no level:
+counted in the report (`std.implementation` in the JSON).
+
+The project's own inline code is product code when the analysis gives
+it a verdict: a constructor written in its class, an inline member or
+free function, a template instance, or a specialization such as
+`std::less<Mine>` that the product's code reaches, also from std code
+(the copy constructor `std::vector::push_back` calls). Each has a row of
+its own and counts for the level:
 
 ```text
-  unit1.o main: stone (limiting)
-    reaches twice(int), code of the project that is no product function (SHD-15)
+  unit1.o fill: stone (limiting)
+  unit1.o Row::Row: stone (limiting)
 ```
 
-Make such a function an ordinary non-inline function of the product. A
-lambda passed to a std algorithm has no observation of its own yet, so
-its product has no level.
+One inline function in several objects is one row. A lambda's call
+operator has no verdict of its own (the analysis reads it as part of the
+function that writes it), so a product that passes a lambda to a std
+algorithm has no level; pass a named function object instead.
 
 ## Static archives
 

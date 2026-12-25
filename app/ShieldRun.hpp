@@ -13,6 +13,10 @@ struct Run {
     bool exported = false;                // SHD-17: part of a library's interface
   };
   std::vector<Entry> entries;
+  // SHD-15: the other functions of the product's objects that its code
+  // reaches; those the analysis has a verdict for as the project's code
+  // become product functions (one per usr, the first object's copy).
+  std::vector<Entry> reachedCode;
   std::map<std::string, std::string> names;
   std::map<std::string, std::pair<Verdict, std::vector<std::string>>> results;
   // SHD-6: per function (usr) the SHA-256 of its definition's text and its
