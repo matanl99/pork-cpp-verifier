@@ -1,4 +1,5 @@
 #include "ShieldRun.hpp"
+#include "ShieldInventory.hpp"
 #include "ShieldReport.hpp"
 
 #include "Assumptions.hpp"
@@ -37,12 +38,6 @@ bool structorPair(const std::string& a, const std::string& b) {
 // the destructor's verdict covers it. A name that merely contains the
 // letters is held to the same test, which costs a level and nothing else.
 bool deletingDestructor(const std::string& name) { return name.find("D0E") != std::string::npos; }
-// SHD-17: the file name of a library product's archive, as the plan names
-// it (product.a when it does not).
-std::string archiveName(const llvm::json::Object& data) {
-  const auto name = data.getString("archive");
-  return name ? name->str() : "product.a";
-}
 }  // namespace
 
 void Run::match(const ClangFactsSource& source) {
@@ -279,7 +274,7 @@ std::string fileDigest(const std::string& path) {
 
 // The result of the run, from the inventory the verifier gave (data) and
 // what the analysis reported.
-ShieldResult result(const Run& run, const Object& data, bool gold, const std::vector<std::string>& trustFiles) {
+ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const std::vector<std::string>& trustFiles) {
   std::vector<Evidence> evidence;
   for (const auto& item : run.inventory.items) {
     auto it = run.functions.find(item.function.usr);
@@ -303,8 +298,8 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
   r.level = report.level;
   r.goldRun = gold;
   // SHD-17: a library product, its archive and its interface.
-  r.library = data.getString("product") && *data.getString("product") == "library";
-  if (r.library) r.archive = archiveName(data);
+  r.library = data.library();
+  if (r.library) r.archive = data.archive;
   r.interfaceFunctions = run.interface.size();
   // SHD-6, SHD-10: the product's trusted functions (with the hash of each
   // definition's text), the trusted fields its functions rest on, and the
@@ -334,27 +329,21 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
     if (!report.trusted.contains(key) && !report.uncovered.contains(key))
       for (const auto& ref : ev.references)
         if (!languageSupport(ref)) r.libraryCalls[llvm::demangle(ref)].insert(run.functions.at(key.usr).name);
-  auto stringsOf = [](const Array* array) {
-    std::vector<std::string> out;
-    if (array)
-      for (const auto& v : *array) out.push_back(v.getAsString()->str());
-    return out;
-  };
-  if (const auto* std = data.getObject("std")) {
+  if (data.std) {
     ShieldResult::Std s;
-    s.library = std->getString("library")->str();
-    s.versions = stringsOf(std->getArray("versions"));
-    s.members = stringsOf(std->getArray("members"));
+    s.library = data.std->library;
+    s.versions = data.std->versions;
+    s.members = data.std->members;
     // SHD-15, classes 3 and 5: the std code covered std code reaches.
-    for (const auto& name : stringsOf(std->getArray("implementation")))
+    for (const auto& name : data.std->implementation)
       if (!run.projectStd.contains(name)) s.implementation.push_back(llvm::demangle(name));
     r.std = std::move(s);
   }
   for (const auto& file : trustFiles) r.trustFiles.emplace_back(file, fileDigest(file));
-  r.external = stringsOf(data.getArray("external"));
-  r.support = stringsOf(data.getArray("support"));
-  r.specification = stringsOf(data.getArray("specification"));
-  r.unused = stringsOf(data.getArray("unused"));
+  r.external = data.external;
+  r.support = data.support;
+  r.specification = data.specification;
+  r.unused = data.unused;
   for (const auto& gap : report.coverage.gaps) {
     auto reason = gap.function.object + " " + gap.function.usr + ": " + gap.reason;
     // SHD-15: code of the product the analysis has no verdict of its own
@@ -411,14 +400,14 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
   for (const auto& row : r.rows) ++named[row.name];
   for (auto& row : r.rows)
     if (named[row.name] > 1) row.name += run.functions.at(row.usr).parameters;
-  if (const auto* runtime = data.getObject("runtime"))
+  if (data.runtime)
     for (const auto& f : report.coverage.runtime)
-      r.runtime.push_back({f.usr, f.object, f.build, runtime->getObject("functions")->getString(f.usr)->str(),
-                           runtime->getString("not_stone")->str(), report.limiting.contains(f)});
+      r.runtime.push_back({f.usr, f.object, f.build, data.runtime->functions.at(f.usr), data.runtime->notStone,
+                           report.limiting.contains(f)});
   return r;
 }
 
-int summarize(const Run& run, const Object& data, bool json, bool color, bool gold,
+int summarize(const Run& run, const InventoryFile& data, bool json, bool color, bool gold,
               const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
   const ShieldResult r = result(run, data, gold, trustFiles);
   if (json)
@@ -491,17 +480,18 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   auto parsed = llvm::json::parse((*buffer)->getBuffer());
   if (!parsed) return unavailable(json, color, llvm::toString(parsed.takeError()), 2);
   // This is the output of the verifier, never the unverified inventory.
-  const auto& data = *parsed->getAsObject();
+  auto read = readInventory(*parsed);
+  if (!read.inventory) return unavailable(json, color, read.error, 2);
+  const InventoryFile& data = *read.inventory;
   if (!receiptOut.empty()) {
-    if (!data.getString("product") || *data.getString("product") != "library")
+    if (!data.library())
       return unavailable(json, color, "--receipt-out: a receipt is written for a library product", 2);
-    args.push_back("--receipt-library=" + directory + "/" + archiveName(data));
+    args.push_back("--receipt-library=" + directory + "/" + data.archive);
     args.push_back("--receipt-out=" + receiptOut);
   }
   Run run;
   // SHD-17: a library product is its archive.
-  const bool library = data.getString("product") && *data.getString("product") == "library";
-  run.inventory.artifact = data.getObject("files")->getString(library ? archiveName(data) : "product")->str();
+  run.inventory.artifact = data.files.at(data.artifact());
   run.inventory.complete = true;
   std::set<std::string> sources;
   // pork's runtime (app/shield_runtime.c): proved by the builder, which the
@@ -510,12 +500,11 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   // trusts exactly these names (a C product has no other trust here).
   llvm::SmallString<128> trust;
   std::optional<llvm::FileRemover> removeTrust;
-  if (const auto* runtime = data.getObject("runtime")) {
+  if (data.runtime) {
     std::string names;
-    for (const auto& [name, meaning] : *runtime->getObject("functions")) {
-      run.inventory.items.push_back(
-          {{runtime->getString("object")->str(), runtime->getString("build")->str(), name.str()}, Role::runtime});
-      names += name.str() + "\n";
+    for (const auto& [name, meaning] : data.runtime->functions) {
+      run.inventory.items.push_back({{data.runtime->object, data.runtime->build, name}, Role::runtime});
+      names += name + "\n";
     }
     int fd = -1;
     if (llvm::sys::fs::createTemporaryFile("pork-shield-runtime", "trust", fd, trust))
@@ -527,45 +516,26 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     if (file.has_error()) return unavailable(json, color, "cannot write the runtime trust", 2);
     args.push_back("--trust=" + trust.str().str());
   }
-  for (const auto& [obj, value] : *data.getObject("units")) {
-    const auto& unit = *value.getAsObject();
-    auto source = unit.getString("source")->str();
-    sources.insert(source);
-    for (const auto& symbol : *unit.getArray("symbols"))
-    {
-      auto listed = [&](const char* key) {
-        std::vector<std::string> names;
-        if (const auto* all = unit.getObject(key))
-          if (const auto* list = all->getArray(*symbol.getAsString()))
-            for (const auto& c : *list) names.push_back(c.getAsString()->str());
-        return names;
-      };
-      bool exported = false;
-      if (const auto* names = unit.getArray("interface"))
-        for (const auto& n : *names) exported = exported || n.getAsString() == symbol.getAsString();
-      run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(),
-                             listed("calls"), listed("outside"), listed("std_code"), exported});
-    }
+  for (const auto& [obj, unit] : data.units) {
+    sources.insert(unit.source);
+    auto listed = [](const std::map<std::string, std::vector<std::string>>& all, const std::string& symbol) {
+      auto it = all.find(symbol);
+      return it == all.end() ? std::vector<std::string>{} : it->second;
+    };
+    for (const auto& symbol : unit.symbols)
+      run.entries.push_back({unit.source, obj, unit.build, symbol, listed(unit.calls, symbol),
+                             listed(unit.outside, symbol), listed(unit.stdCode, symbol),
+                             std::ranges::find(unit.interface, symbol) != unit.interface.end()});
     // SHD-15: the other code of the object its functions reach, with what
     // that code reaches in turn.
-    if (const auto* reached = unit.getObject("inline"))
-      for (const auto& [name, walk] : *reached) {
-        auto field = [&](const char* key) {
-          std::vector<std::string> names;
-          if (const auto* list = walk.getAsObject()->getArray(key))
-            for (const auto& c : *list) names.push_back(c.getAsString()->str());
-          return names;
-        };
-        run.reachedCode.push_back({source, obj.str(), unit.getString("build")->str(), name.str(), field("calls"),
-                                   field("outside"), field("std_code"), false,
-                                   walk.getAsObject()->getBoolean("std").value_or(false)});
-      }
-    if (const auto* forwarding = unit.getObject("thunks"))
-      for (const auto& [thunk, target] : *forwarding) run.thunks[obj.str()][thunk.str()] = target.getAsString()->str();
+    for (const auto& [name, walk] : unit.reached)
+      run.reachedCode.push_back(
+          {unit.source, obj, unit.build, name, walk.calls, walk.outside, walk.stdCode, false, walk.stdName});
+    if (!unit.thunks.empty()) run.thunks[obj] = unit.thunks;
   }
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");
-  for (const auto& flag : *data.getArray("flags")) args.push_back(flag.getAsString()->str());
+  args.insert(args.end(), data.flags.begin(), data.flags.end());
   std::vector<const char*> raw;
   for (auto& arg : args) raw.push_back(arg.c_str());
   raw.push_back(nullptr);

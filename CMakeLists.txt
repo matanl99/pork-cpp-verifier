@@ -264,7 +264,8 @@ endif()
 # moved or copied together with its build directory keeps finding its own.
 file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 find_package(tomlplusplus 3.3 CONFIG REQUIRED)
-add_executable(pork app/main.cpp app/Config.cpp app/ShieldRun.cpp app/ShieldReport.cpp app/SilverRace.cpp)
+add_executable(pork app/main.cpp app/Config.cpp app/ShieldRun.cpp app/ShieldInventory.cpp app/ShieldReport.cpp
+               app/SilverRace.cpp)
 option(PORK_OPENCL "Build the experimental OpenCL witness search helper" OFF)
 if(PORK_OPENCL)
   find_package(OpenCL REQUIRED)
@@ -318,6 +319,8 @@ add_executable(pork_unit_tests
   tests/unit/TextReportTest.cpp
   tests/unit/ShieldReportTest.cpp
   app/ShieldReport.cpp
+  tests/unit/ShieldInventoryTest.cpp
+  app/ShieldInventory.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp
   tests/unit/TrustFileTest.cpp

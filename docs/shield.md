@@ -333,6 +333,50 @@ every reference within the delivery, including weak references. Use this
 experimental profile only for small compatible programs. A production
 build with other settings requires its own inventory and verification.
 
+## The inventory
+
+The builder writes `inventory.json` into the delivery directory, and
+`--shield` reads the copy verification reproduces, never the file
+itself. Its `format` is a number, 1 today. A key added, removed or given
+another meaning is a new number. An inventory of another format, or of
+none (one an older Pork built), gives `Shield: unavailable` with "built
+by another inventory format (N, this pork reads M): rebuild the
+directory". Pork reads the inventory in one place,
+`app/ShieldInventory.cpp`: a key that is missing, unknown or of another
+type gives no level, with the key named.
+
+Format 1 has these keys. Names of functions are linker names.
+
+- `format`, `plan` (the plan's path), `compiler` (its version line),
+  `product` (`program` or `library`); a library also has `archive`, its
+  archive's file name, and `support`, what the compiler emits for its
+  language that the client's link supplies (SHD-17).
+- `flags`, `link` and `trace`: the compiler options, the link command and
+  what the linker took.
+- `files`: each delivery file with its SHA-256; `product`, or the
+  library's `archive`, is the artifact.
+- `archives`: each archive of the plan with the members it gives;
+  `unused`: the objects the link left out; `specification`: the
+  specification-only sources; `external`: the startup code outside the
+  inventory.
+- `units`: per object, its `source`, `build` identity, `command` and
+  `symbols` (its functions); `interface`, the functions a library
+  exports; `calls`, `outside` and `std_code`, per function the library
+  functions, the project code outside the inventory and the code with a
+  name in std's namespaces it reaches (SHD-15, only functions with any);
+  and `inline`, the other code of the object those functions reach (and
+  the entries of the project's virtual tables), each with its own
+  `calls`, `outside` and `std_code`, and `std`, whether its own name is
+  in std's namespaces; and `thunks`, each this-adjusting thunk that only
+  forwards, with the function it forwards to.
+- `std`, with a standard library: its `library`, `versions`, `files` with
+  their SHA-256, the archive `members` the link took, and
+  `implementation`, the std code covered std code reaches.
+- `runtime`, with pork's runtime: its `object`, `build`, `command`,
+  `prover`, `functions` (each with what it does) and `not_stone`.
+
+Every key is written, empty or not, except `std` and `runtime`.
+
 ## Small working example
 
 The [example plan](../examples/shield/plan.json) links a client with a

@@ -39,7 +39,7 @@ Planned:
 Shield shall not import an arbitrary prebuilt executable or archive: the
 artifact is rebuilt from the delivered sources and compared.
 
-SHD-2  The inventory  [test: Shield.RequiresIndependentCompleteInventory, Shield.StableGapsForMalformedInventory, shield_build, shield_std]
+SHD-2  The inventory  [test: Shield.RequiresIndependentCompleteInventory, Shield.StableGapsForMalformedInventory, ShieldInventory.AnotherFormatSaysSoBeforeAnythingElse, ShieldInventory.UnknownMissingOrMistypedKeysAreNamed, shield_build, shield_std]
 Implemented. The level shall rest on an inventory of the product made
 independently of the analysis: from the linker trace, the defined and
 linked symbols and the per-function text sections, not from the list of
@@ -70,7 +70,11 @@ inventory incomplete when it cannot account for every function the
 artifact contains, including inline and link-time contributions. An
 incomplete inventory, a missing artifact identity, an entry without a
 full identity, a duplicate entry, conflicting build identities of one
-object or an empty product give no level, each with its own reason.
+object or an empty product give no level, each with its own reason. The
+inventory file has a format number (docs/shield.md, "The inventory"): one
+of another format, or of none, gives no level and says to rebuild the
+directory, and a key that is missing, unknown or of another type gives
+no level with the key named.
 
 SHD-3  Roles  [test: Shield.DistinguishesSpecificationAndLinkedReference, Shield.RuntimeIsSilverAndNeedsNoAnalysis, Shield.DiamondKeepsTheProductInventory]
 Implemented. Each inventory entry has exactly one role:

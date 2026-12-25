@@ -116,6 +116,13 @@ Changes since 0.16.0.
   analysis saw, as one in its body does. A virtual destructor's deleting
   form joins its row when it only runs the destructor and operator
   delete.
+- **A Shield delivery built by an older Pork says so.** `inventory.json`
+  has a format number. Verifying a directory of another format gives
+  "built by another inventory format (N, this pork reads M): rebuild the
+  directory", where it said the build inputs or the inventory changed;
+  rebuild such a directory with `--build`. A missing, unknown or mistyped
+  key gives no level and names the key. The format is described in
+  docs/shield.md.
 
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:

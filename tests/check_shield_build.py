@@ -40,6 +40,22 @@ with tempfile.TemporaryDirectory() as tmp:
             path.write_bytes(b"changed")
         call("out", ok=False)
         path.write_bytes(original)
+    # An inventory of another format, or of none (one an older pork
+    # built), says so rather than that the inventory changed.
+    path = root / "out/inventory.json"
+    original = path.read_bytes()
+    for format in (None, 0):
+        old = json.loads(original)
+        if format is None:
+            del old["format"]
+        else:
+            old["format"] = format
+        path.write_text(json.dumps(old))
+        error = call("out", ok=False)
+        named = "none" if format is None else format
+        assert f"built by another inventory format ({named}, this pork reads 1): rebuild the directory" in error, error
+    path.write_bytes(original)
+    call("out")
     plan.write_text(json.dumps(dict(sources=[*initial["sources"], "ref.cpp"], defines=["VALUE=0"])))
     call("linked", "--build", plan)
     linked = json.loads(call("linked"))

@@ -31,6 +31,12 @@ def encode(value):
     return json.dumps(value, sort_keys=True, indent=2).encode()
 
 
+# The format of inventory.json, as docs/shield.md "The inventory" describes
+# it and app/ShieldInventory.cpp reads it. A key added, removed or given
+# another meaning is a new number.
+FORMAT = 1
+
+
 # SHD-15: the implementation namespaces of the standard library (std,
 # __gnu_cxx, __cxxabiv1), by the Itanium name, also for local entities of
 # their functions (_ZZ).
@@ -267,10 +273,8 @@ def classify(work, obj, product, own):
         if f in inline:
             continue
         entries, beyond, in_std_names = walk(f, True)
-        inline[f] = {k: sorted(v) for k, v in (("calls", entries), ("outside", beyond), ("std_code", in_std_names))
-                     if v}
-        if STD.match(f):
-            inline[f]["std"] = True
+        inline[f] = {"calls": sorted(entries), "outside": sorted(beyond), "std_code": sorted(in_std_names),
+                     "std": bool(STD.match(f))}
         todo.extend(sorted(t for t in beyond | in_std_names if t not in inline))
     other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
     unreached = sorted(other - reached - SUPPORT)
@@ -438,8 +442,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
             support |= {r for r in refs if r not in own and r not in defined}
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
-    result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[], units=units,
-                  files=files, archives={}, unused=[], specification=specs,
+    result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[],
+                  units=units, files=files, archives={}, unused=[], specification=specs,
                   external=[f"{', '.join(sorted(support))} (code the compiler emits for the language, "
                             "linked by the client)"] if support else [],
                   support=sorted(support), product="library", archive=archive)
@@ -524,7 +528,7 @@ def produce(plan_path, work, pork):
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
         units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib, cxx),
-                          thunks=thunks(work, obj))
+                          thunks=thunks(work, obj), interface=[], calls={}, outside={}, std_code={}, inline={})
         if stdlib or library:
             no_static_initialisation(work, obj)
         return obj
@@ -650,9 +654,9 @@ def produce(plan_path, work, pork):
         check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
-    result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace, units=units,
-                  files=files, archives=archives, unused=unused, specification=specs,
-                  external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"])
+    result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace,
+                  units=units, files=files, archives=archives, unused=unused, specification=specs,
+                  external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"], product="program")
     if runtime:
         result["runtime"] = runtime
     if std:
@@ -662,6 +666,9 @@ def produce(plan_path, work, pork):
 
 def verify(directory, pork):
     saved = json.loads((directory / "inventory.json").read_text())
+    found = saved.get("format") if isinstance(saved, dict) else None
+    require(found == FORMAT, f"built by another inventory format ({'none' if found is None else found}, "
+                             f"this pork reads {FORMAT}): rebuild the directory")
     with tempfile.TemporaryDirectory() as tmp:
         current = produce(Path(saved["plan"]), Path(tmp), pork)
     require(current == saved, "build inputs, commands or inventory changed")
