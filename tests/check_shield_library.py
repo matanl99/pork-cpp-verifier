@@ -1,0 +1,116 @@
+"""SHD-17: a static archive as a product of its own, without a client.
+
+Every function of every member is in the inventory, the functions with
+external linkage are the interface, and a reference outside the archive
+needs the standard library named in the plan."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+builder = Path(__file__).resolve().parents[1] / "app/shield_build.py"
+pork = Path(sys.argv[1]).resolve()
+
+
+def command(*args, expected=0):
+    p = subprocess.run(args, cwd=root, text=True, capture_output=True, timeout=300)
+    assert p.returncode == expected, (p.returncode, p.stdout, p.stderr)
+    return p.stdout
+
+
+def build(name, **plan):
+    path = root / (name + ".json")
+    path.write_text(json.dumps(plan))
+    return subprocess.run([sys.executable, "-I", builder, name, "--build", path, "--pork", pork],
+                          cwd=root, text=True, capture_output=True, timeout=300)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "bits.c").write_text("""#include <stdint.h>
+#include <pork/annotations.h>
+static uint32_t low(uint32_t x, uint32_t n) { return n >= 32 ? x : x & ((1u << n) - 1u); }
+uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return from >= 32 ? 0 : low(x >> from, n); }
+int bits_first(uint32_t x, uint32_t from) {
+  PORK_PRE(from < 32);
+  return (int)((x >> from) & 1u);
+}
+""")
+    (root / "count.c").write_text("""#include <stdint.h>
+uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n);
+int bits_count(uint32_t x) { int c = 0; for (uint32_t i = 0; i < 32; ++i) c += (int)bits_get(x, i, 1); return c; }
+""")
+    # No main, no link: the archive is the product, every member counts.
+    p = build("lib", sources=["bits.c", "count.c"], language="c11", product="library")
+    assert p.returncode == 0, p.stderr
+    inventory = json.loads((root / "lib/inventory.json").read_text())
+    assert inventory["product"] == "library" and "product.a" in inventory["files"], inventory["files"]
+    assert inventory["units"]["unit1.o"]["interface"] == ["bits_first", "bits_get"], inventory["units"]
+    report = json.loads(command(pork, "--shield=lib", "--shield-json"))
+    assert report["level"] == "stone" and report["product"] == "library", report
+    assert report["artifact"] == inventory["files"]["product.a"], report
+    rows = {r["name"]: r for r in report["functions"]}
+    assert set(rows) == {"low", "bits_get", "bits_first", "bits_count"}, rows
+    assert sorted(n for n, r in rows.items() if r["interface"]) == ["bits_count", "bits_first", "bits_get"], rows
+    assert not rows["low"]["interface"], rows
+    # The interface's preconditions are the client's to meet.
+    assert rows["bits_first"]["preconditions"], rows["bits_first"]
+    text = command(pork, "--shield=lib").splitlines()
+    assert text[0] == "Shield: stone", text
+    assert "  library: product.a, 3 interface functions, linked by its clients" in text, text
+    assert any(line.startswith("  unit1.o bits_get: stone") and line.endswith("(interface)") for line in text), text
+
+    # A member nobody calls still counts: a not-stone function in it gives
+    # no level, as no link drops it.
+    (root / "spare.c").write_text("""int counter;
+int spare(void) { counter = counter + 1; return counter; }
+""")
+    p = build("spare", sources=["bits.c", "count.c", "spare.c"], language="c11", product="library")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=spare", "--shield-json", expected=1))
+    rows = {r["name"]: r for r in report["functions"]}
+    assert report["level"] is None and rows["spare"]["level"] == "not-stone", rows
+
+    # A reference outside the archive needs the standard library in the
+    # plan; with it, the call is covered when the analysis saw it (SHD-15).
+    (root / "len.c").write_text("""#include <string.h>
+int name_length(const char* s) { return (int)strlen(s); }
+""")
+    p = build("nolib", sources=["len.c"], language="c11", product="library")
+    assert p.returncode != 0 and "depends on strlen outside the library" in p.stderr, p.stderr
+    p = build("withlib", sources=["len.c"], language="c11", product="library", stdlib="glibc")
+    assert p.returncode == 0, p.stderr
+    (root / "trust.txt").write_text("strlen\n")
+    text = command(pork, "--shield=withlib", "--trust=trust.txt").splitlines()
+    assert text[0].startswith("Shield: stone, 1 library function, assuming glibc "), text
+    assert any(line.startswith("  standard library: glibc ") and line.endswith("(linked by the client)")
+               for line in text), text
+
+    # With the library named, a reference neither the archive nor the
+    # library's files define is a dependency the plan does not name.
+    (root / "hook.c").write_text("""#include <pork/annotations.h>
+PORK_TRUSTED int client_hook(int x);
+int use_hook(int x) { return client_hook(x); }
+""")
+    p = build("hook", sources=["hook.c"], language="c11", product="library", stdlib="glibc")
+    assert p.returncode != 0 and "depends on client_hook, which neither the library nor glibc defines" \
+        in p.stderr, p.stderr
+
+    # C++ with libstdc++: std instances in the members count as in a program.
+    (root / "rows.cpp").write_text("""#include <vector>
+int rows_add(std::vector<int>& rows, int x) { rows.push_back(x); return static_cast<int>(rows.size()); }
+""")
+    p = build("cxx", sources=["rows.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx", "--shield-json"))
+    assert report["level"] == "stone" and report["std"]["implementation"], report
+
+    # The same function in two members cannot be linked by a client.
+    (root / "again.c").write_text("""#include <stdint.h>
+uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }
+""")
+    p = build("twice", sources=["bits.c", "again.c"], language="c11", product="library")
+    assert p.returncode != 0 and "bits_get is defined in more than one member" in p.stderr, p.stderr
+    p = build("bad", sources=["bits.c"], language="c11", product="archive")
+    assert p.returncode != 0 and "product is program or library" in p.stderr, p.stderr

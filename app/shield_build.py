@@ -243,10 +243,72 @@ def text_sections(work, map_file):
     return files
 
 
+def library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs, record, stdlib):
+    """SHD-17: the archive of the plan's sources is the product. No link
+    selects members, since a client may link any of them: every function of
+    every member is in the inventory. The functions with external linkage
+    are the interface. A reference outside the archive is a dependency:
+    with a standard library in the plan, the library functions the
+    analysis saw (SHD-15); without one, only what the compiler emits for
+    the language (SHD-15, class 4), which the client's link supplies."""
+    command = ["llvm-ar", "rcsD", "product.a", *objects]
+    run(work, *command)
+    record("product.a")
+    own = {s for obj in objects for s in units[obj]["symbols"]}
+    interface = {}
+    for obj in objects:
+        exported = [line.split()[0] for line in run(work, "llvm-nm", "--defined-only", "--extern-only",
+                                                     "--format=posix", obj).decode().splitlines()
+                    if line.split()[1] == "T" and line.split()[0] in units[obj]["symbols"]]
+        for name in exported:
+            require(name not in interface, f"{name} is defined in more than one member")
+            interface[name] = obj
+        units[obj]["interface"] = sorted(exported)
+    std = None
+    if stdlib:
+        libraries = [library_file(work, name) for name in LIBRARIES[stdlib]]
+        std = dict(library=stdlib, versions=library_versions(work, stdlib),
+                   files={p: digest(Path(p).read_bytes()) for p in libraries}, members=[])
+        implementation = set()
+        for obj in objects:
+            units[obj]["calls"], units[obj]["outside"], reached, units[obj]["std_code"] = classify(work, obj, units[obj]["symbols"], own)
+            implementation |= reached
+        std["implementation"] = sorted(implementation)
+        # Nothing is linked, so the named library's files themselves must
+        # define every reference outside the archive: one they do not is a
+        # dependency on something else, which the plan does not name.
+        provided = set()
+        for path in libraries:
+            provided |= {line for line in run(work, "llvm-nm", "--defined-only", "--extern-only",
+                                              "--format=just-symbols", path).decode().splitlines()
+                         if line and not line.endswith(":")}
+        for obj in objects:
+            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+            outside = sorted(r for r in refs if r not in own and r not in provided)
+            require(not outside, f"{obj} depends on {', '.join(outside)}, which neither the library nor {stdlib} "
+                                 "defines")
+    else:
+        for obj in objects:
+            refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+            outside = sorted(r for r in refs if r not in own and r not in SUPPORT and not r.startswith(SUPPORT_PREFIX))
+            require(not outside, f"{obj} depends on {', '.join(outside)} outside the library: "
+                                 "name the standard library in the plan")
+    specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
+    require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[], units=units,
+                  files=files, archives={}, unused=[], specification=specs, external=[], product="library")
+    if std:
+        result["std"] = std
+    return result
+
+
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
-    require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib"},
-            "unsupported build option")
+    require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib",
+                          "product"}, "unsupported build option")
+    # SHD-17: a static archive as a product of its own, without a client.
+    require(plan.get("product", "program") in ("program", "library"), "product is program or library")
+    library = plan.get("product") == "library"
     with_runtime = plan.get("runtime", False)
     require(isinstance(with_runtime, bool), "runtime is true or false")
     # One language per product: C (c11 or c23, not the GNU dialects) or C++23.
@@ -290,12 +352,16 @@ def produce(plan_path, work, pork):
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
         units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib))
-        if stdlib:
+        if stdlib or library:
             no_static_initialisation(work, obj)
         return obj
 
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
     objects = [compile_unit(s) for s in plan["sources"]]
+    if library:
+        require("archives" not in plan and not with_runtime, "a library product has no archives and no runtime")
+        return library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs,
+                               record, stdlib)
     archives = {}
     for i, sources in enumerate(plan.get("archives", [])):
         require(isinstance(sources, list) and sources, "empty archive")

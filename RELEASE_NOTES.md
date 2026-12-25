@@ -51,6 +51,13 @@ Changes since 0.16.0.
   objects (`std::string`, `std::vector`) are covered by the library
   function that reaches them and counted (`std.implementation`); an
   inline function of the project gives no level (`unlisted` on the row).
+- **A static archive may be a Shield product on its own.** A plan with
+  `"product": "library"` builds the archive of its sources without a
+  client and without `main`. Every function of every member counts, the
+  functions with external linkage are the interface (`(interface)` in
+  the report, `"interface"` on each row of `--shield-json`, which also
+  has `"product": "library"`), and the artifact is the archive's
+  SHA-256. A reference outside the archive needs `"stdlib"` in the plan.
 
 - **A proof over the contract of a trusted function says so (SLV-21).**
   When a Silver or Gold proof calls the contract a `--contracts` file

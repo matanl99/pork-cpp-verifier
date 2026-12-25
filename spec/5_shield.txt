@@ -23,15 +23,15 @@ a null `level` for no level.
 
 == Rules ==
 
-SHD-1  What a product is  [test: shield_build, shield_archive]
+SHD-1  What a product is  [test: shield_build, shield_archive, shield_library]
 A product is one identified artifact, named by its SHA-256, together
 with the build that made it. Implemented:
 - a statically linked executable built under the reproducible build
   profile (docs/shield.md), from C++23 or C (c11, c23) sources;
 - static archives linked into such an executable, each built from
-  sources the delivery keeps (SHD-9).
+  sources the delivery keeps (SHD-9);
+- a static archive delivered on its own as a library (SHD-17).
 Planned:
-- a static archive delivered on its own as a library;
 - a set of source files under one build configuration (a folder);
 - a set of headers (a header-only library), with the template instances
   the delivery lists;
@@ -338,3 +338,32 @@ library exclude each other.
   build identity, so another installed version is another build. The
   versions shown come from the C library (`getconf GNU_LIBC_VERSION`) and
   for libstdc++ from GCC (`gcc -dumpfullversion`).
+
+SHD-17  A static archive as a product of its own  [test: shield_library]
+Implemented. A plan with `"product": "library"` delivers a static archive
+without a client and without `main`: the archive of the plan's sources,
+built under the profile, is the product (`product.a`, named by its
+SHA-256). There is no link, so nothing selects members:
+- Every function of every member is in the inventory, and the level is
+  the lowest among them, as for a program (SHD-8). A member no other
+  member calls still counts: a client may link any of them.
+- The interface is the functions with external linkage. Each is marked
+  (`(interface)`, `"interface": true`), and its preconditions,
+  assumptions and size bound stay with it in the result: they are the
+  client's to meet. The same function defined in two members stops the
+  build, since no client could link both.
+- A reference outside the archive is a dependency. With a standard
+  library in the plan (`"stdlib"`), it is decided as for a program
+  (SHD-15), from the members' own objects; the library is not linked,
+  its version is named, and the report says the client links it. Each
+  such reference shall be defined by the named library's own files (its
+  archives, as a program links them); one they do not define, such as
+  a function the client is to supply, stops the build.
+  Without one, only what the compiler emits for the language (SHD-15,
+  class 4) may stay outside, for the client's link to supply; any other
+  reference stops the build.
+- The members may run nothing before `main` (no static initialisation,
+  SHD-16), since they would run in the client.
+- A library product has no archives of its own and no pork runtime.
+The receipt of such a product (SHD-11) and a library of headers are
+planned (SHD-1).

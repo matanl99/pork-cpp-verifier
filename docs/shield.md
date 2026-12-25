@@ -190,6 +190,36 @@ analyzed again alongside the client, including internal functions.
 This preserves dependencies and proof details that an export receipt
 alone cannot supply. A receipt without reproducible sources is insufficient.
 
+## A library on its own
+
+A plan with `"product": "library"` delivers the archive of its sources,
+without a client and without `main`:
+
+```json
+{"sources":["bits.c","count.c"],"language":"c11","product":"library"}
+```
+
+The archive (`product.a`) is the product. Nothing is linked, so every
+function of every member counts, also one no other member calls. The
+functions with external linkage are the interface, marked in the report
+with their preconditions, which are the client's to meet:
+
+```text
+Shield: stone
+  library: product.a, 3 interface functions, linked by its clients
+  unit1.o low: stone (limiting)
+  unit1.o bits_first: stone (limiting) (interface)
+    requires from < 32
+```
+
+A library that calls into the standard library names it in the plan
+(`"stdlib": "glibc"` or `"libstdc++"`); the calls are then decided as
+for a program, and the library is not linked but named, for the client
+to link. A reference the library's files do not define (a function the
+client is to supply) stops the build. Without it, a reference outside the archive stops the build,
+except what the compiler emits for the language (`memcpy` for a struct
+copy, for example). The specification is SHD-17.
+
 ## Checking a delivery
 
 Use the same checkout and toolchain to build, reproduce and analyze the

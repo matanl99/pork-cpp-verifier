@@ -10,6 +10,7 @@ struct Run {
     std::vector<std::string> calls{};     // SHD-15: what its code refers to outside the product
     std::vector<std::string> unlisted{};  // SHD-15, class 6: project code it reaches outside the inventory
     std::vector<std::string> stdCode{};   // the code with a name in std's namespaces it reaches
+    bool exported = false;                // SHD-17: part of a library's interface
   };
   std::vector<Entry> entries;
   std::map<std::string, std::string> names;
@@ -29,6 +30,7 @@ struct Run {
   // SHD-15: code with a name in std's namespaces that the project defines
   // (a specialization of std::less): class 6, not the library's code.
   std::set<std::string> projectStd;
+  std::set<std::string> interface;  // SHD-17: usr of each interface function of a library
   Inventory inventory;
   bool matched = false;
   void match(const ClangFactsSource& source);

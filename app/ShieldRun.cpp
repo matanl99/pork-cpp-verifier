@@ -44,6 +44,7 @@ void Run::match(const ClangFactsSource& source) {
             }
           if (!calls.empty()) references[usr] = std::move(calls);
           if (!outside.empty()) unlisted[usr] = std::move(outside);
+          if (entry.exported) interface.insert(usr);
           continue;
         }
       }
@@ -143,8 +144,11 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                                                                   : std::vector<std::string>{}});
   }
   const auto report = assess(run.inventory, results);
+  // SHD-17: a library product, its archive and its interface.
+  const bool library = data.getString("product") && *data.getString("product") == "library";
   Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
              {"level", report.level ? Value(label(*report.level)) : Value(nullptr)}};
+  if (library) out["product"] = "library";
   // SHD-6, SHD-10: the product's trusted functions (with the hash of each
   // definition's text), the trusted fields its functions rest on, and the
   // declared effects, listed apart from the trusted functions.
@@ -218,6 +222,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   if (!json) {
     verdictLine(color, report.level, trust);
     std::cout << "  artifact: " << run.inventory.artifact << '\n';
+    if (library)
+      std::cout << "  library: product.a, " << run.interface.size() << " interface function"
+                << (run.interface.size() == 1 ? "" : "s") << ", linked by its clients\n";
     for (const auto& name : trustedFunctions) std::cout << "  trusted function: " << name << '\n';
     for (const auto& name : trustedFields) std::cout << "  trusted field: " << name << '\n';
     for (const auto& [name, effect] : declared) std::cout << "  declared effect: " << name << ": " << effect << '\n';
@@ -227,9 +234,11 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                 << (hash != run.contractHashes.end() ? " sha256 " + hash->second : "") << ")\n";
     }
     if (std)
-      std::cout << "  standard library: " << llvm::join(versions, ", ") << " (" << std->getArray("members")->size()
-                << " archive members and startup objects"
-                << (!out.getObject("std")->getArray("implementation")->empty()
+      std::cout << "  standard library: " << llvm::join(versions, ", ") << " ("
+                << (library ? std::string("linked by the client")
+                            : std::to_string(std->getArray("members")->size()) + " archive members and startup objects")
+                << (out.getObject("std")->getArray("implementation") &&
+                            !out.getObject("std")->getArray("implementation")->empty()
                         ? ", " + std::to_string(out.getObject("std")->getArray("implementation")->size()) +
                               " functions reached from the library functions"
                         : "")
@@ -284,6 +293,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                                {"reason", v.reason}, {"gold_detail", v.gold.detail},
                                {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
     const bool trusted = report.trusted.contains(key);
+    const bool exported = run.interface.contains(key.usr);
+    if (library) (*functions.back().getAsObject())["interface"] = exported;
     const auto outside = report.uncovered.find(key);
     if (outside != report.uncovered.end()) {
       Array names;
@@ -305,7 +316,7 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     }
     if (!json) {
       std::cout << "  " << leading(color, badgeOf(status)) << key.object << " " << name << ": " << status
-                << (limiting ? " (limiting)" : "") << '\n';
+                << (limiting ? " (limiting)" : "") << (exported ? " (interface)" : "") << '\n';
       if (!v.provedFor.empty()) std::cout << "    proved for " << v.provedFor << '\n';
       if (v.sizeBound) std::cout << "    up to " << v.sizeBound << " elements\n";
       if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
@@ -419,7 +430,9 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   // This is the output of the verifier, never the unverified inventory.
   const auto& data = *parsed->getAsObject();
   Run run;
-  run.inventory.artifact = data.getObject("files")->getString("product")->str();
+  // SHD-17: a library product is its archive.
+  const bool library = data.getString("product") && *data.getString("product") == "library";
+  run.inventory.artifact = data.getObject("files")->getString(library ? "product.a" : "product")->str();
   run.inventory.complete = true;
   std::set<std::string> sources;
   // pork's runtime (app/shield_runtime.c): proved by the builder, which the
@@ -458,8 +471,11 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
             for (const auto& c : *list) names.push_back(c.getAsString()->str());
         return names;
       };
+      bool exported = false;
+      if (const auto* names = unit.getArray("interface"))
+        for (const auto& n : *names) exported = exported || n.getAsString() == symbol.getAsString();
       run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(),
-                             listed("calls"), listed("outside"), listed("std_code")});
+                             listed("calls"), listed("outside"), listed("std_code"), exported});
     }
   }
   args.insert(args.end(), sources.begin(), sources.end());
