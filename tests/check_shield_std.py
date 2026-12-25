@@ -443,6 +443,12 @@ int call(const S& s) { return take(s); }
         ("lambda_global", "int order(std::array<int, 4>& a) {\n"
                           "  std::sort(a.begin(), a.end(), [](int x, int y) { ++g; return x > y; });\n"
                           "  return a[0];\n}\n", None, {"order": "not-stone"}, None),
+        # Two lambdas, one only called, one given to std::all_of: the
+        # compiler and the analysis number them ($_N) in different orders,
+        # and the call is still the one the analysis saw.
+        ("lambda_two", "bool small(const std::array<int, 4>& a) {\n  auto lt = [](int v) { return v < 10; };\n"
+                       "  return lt(a[0]) && std::all_of(a.begin(), a.end(), [](int v) { return v > 0; });\n}\n",
+         "stone", {"small": "stone"}, None),
         ("lambda_generic", "int order(std::array<int, 4>& a) {\n"
                            "  std::sort(a.begin(), a.end(), [](auto x, auto y) { return x > y; });\n"
                            "  return a[0];\n}\n", None, {}, "a lambda is analysed as part of the function"),

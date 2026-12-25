@@ -184,6 +184,25 @@ TEST(Shield, LibraryCallsAreCoveredByWhatTheAnalysisSaw) {
   EXPECT_TRUE(languageSupport("__divti3") && !languageSupport("malloc") && !languageSupport("__fixdfti"));
 }
 
+TEST(Shield, LambdaNumbersDoNotDecideWhichCallsWereSeen) {
+  // The compiler numbers a function's lambdas ($_N) in the order it
+  // mangles them: the object may call std::all_of with the lambda the
+  // analysis numbered $_1. Seen, as a lambda of the same function; not one
+  // of another function, nor another std function.
+  const std::string object = "_ZSt6all_ofIPKiZ5smallRKSt5arrayIiLm4EEE3$_0EbT_S7_T0_";
+  const std::string analysis = "_ZSt6all_ofIPKiZ5smallRKSt5arrayIiLm4EEE3$_1EbT_S7_T0_";
+  Evidence swapped{mainFn, Verdict::stone(), {}, {object}, {analysis}};
+  auto result = assess(app, {swapped});
+  EXPECT_EQ(result.level, Level::stone);
+  EXPECT_TRUE(result.uncovered.empty());
+  Evidence otherWriter{mainFn, Verdict::stone(), {}, {object},
+                       {"_ZSt6all_ofIPKiZ5largeRKSt5arrayIiLm4EEE3$_0EbT_S7_T0_"}};
+  EXPECT_FALSE(assess(app, {otherWriter}).level);
+  Evidence otherCall{mainFn, Verdict::stone(), {}, {object},
+                     {"_ZSt6any_ofIPKiZ5smallRKSt5arrayIiLm4EEE3$_0EbT_S7_T0_"}};
+  EXPECT_FALSE(assess(app, {otherCall}).level);
+}
+
 TEST(Shield, ProjectCodeOutsideTheInventoryGivesNoLevel) {
   // An inline function of the project the product function reaches: no
   // level, also for a trusted function, and listed apart from uncovered.

@@ -52,6 +52,12 @@ Changes since 0.16.0.
   function's Silver or Gold proof checks it at each of its calls. Such a
   row is no longer capped at Stone. One lambda that leaves the function,
   such as one given to std code, keeps the cap.
+- **A function with two lambdas, one given to std code, no longer costs
+  a Shield product its level.** The compiler numbers a function's
+  lambdas in the order it first names them, and the analysis numbered
+  them differently. The std call with the lambda was then "a call the
+  analysis did not see". Calls are now matched with the lambda's number
+  left out. The name still says which function's lambda it is.
 - **A client of a Shield library matches its receipt with the host's
   default target.** The receipt recorded `x86_64-unknown-linux-gnu`, and a
   client built for the default `x86_64-pc-linux-gnu` got "receipt

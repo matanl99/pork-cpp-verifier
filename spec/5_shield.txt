@@ -276,7 +276,7 @@ and system headers are exempt. STN-128 rejects such code in the
 ordinary analysis; Shield requires the agreement also where STN-128
 allows a definition.
 
-SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, ShieldClasses.StdNames, ShieldClasses.LibraryFunctionIsAnEntry, ShieldClasses.ProductFunctionsLanguageSupportAndDataNamesStopTheWalk, ShieldClasses.VirtualTableReachedThroughData, ShieldClasses.ProjectVirtualTablesAreRoots, ShieldClasses.ProjectVirtualTableNamingLibraryCodeIsReported, ShieldClasses.StdCodeIsFollowedAndWhatItReachesIsImplementation, ShieldClasses.ProjectSpecializationInStdIsStdCodeForTheAnalysisToSettle, ShieldClasses.LambdaReachedFromStdCodeIsTheProjects, ShieldClasses.LocalSymbolNamedByItsSection, ShieldClasses.ReachedCodeIsWalkedToAFixpoint, ShieldClasses.WeakCopyInTwoObjects, ShieldClasses.CodeNoProductFunctionReachesIsNamed, shield_std]
+SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.LambdaNumbersDoNotDecideWhichCallsWereSeen, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, ShieldClasses.StdNames, ShieldClasses.LibraryFunctionIsAnEntry, ShieldClasses.ProductFunctionsLanguageSupportAndDataNamesStopTheWalk, ShieldClasses.VirtualTableReachedThroughData, ShieldClasses.ProjectVirtualTablesAreRoots, ShieldClasses.ProjectVirtualTableNamingLibraryCodeIsReported, ShieldClasses.StdCodeIsFollowedAndWhatItReachesIsImplementation, ShieldClasses.ProjectSpecializationInStdIsStdCodeForTheAnalysisToSettle, ShieldClasses.LambdaReachedFromStdCodeIsTheProjects, ShieldClasses.LocalSymbolNamedByItsSection, ShieldClasses.ReachedCodeIsWalkedToAFixpoint, ShieldClasses.WeakCopyInTwoObjects, ShieldClasses.CodeNoProductFunctionReachesIsNamed, shield_std]
 Implemented. For a product that links the standard library, Pork
 classifies every function symbol defined in the product's objects or
 referenced from their code, by walking from each product function the
@@ -386,7 +386,11 @@ __cxxabiv1). The classes:
    a lambda's conversion to a function pointer and its static invoker, and
    a lambda outside a function body have no row to join: no level
    (`no verdict of its own (a lambda is analysed as part of the function
-   that writes it)`). A function of an object that no product function
+   that writes it)`). A lambda's number in its linker name
+   (`small(...)::$_0`) is given in the order the compiler first names the
+   function's lambdas, so a call the analysis saw matches the object's
+   with that number left out; the function the lambda belongs to still
+   decides. A function of an object that no product function
    reaches gives no level (`code no product function reaches in unit1.o:
    ...`).
 7. Trusted code: the library calls of a `PORK_TRUSTED` product function

@@ -2,6 +2,36 @@
 
 namespace pork::shield {
 
+namespace {
+// SHD-15: a lambda of a function with external linkage has the linker
+// name `Z<function>E<length>$_<N>`, and N is given in the order the
+// compiler first mangles the function's lambdas, which code generation
+// and the analysis need not share. With N left out, a name still says
+// which function's lambda it is, and the analysis read every lambda of
+// that function as part of it.
+std::string unnumberedLambdas(const std::string& name) {
+  std::string out;
+  std::size_t i = 0;
+  while (i < name.size()) {
+    if (name[i] == 'E' && i + 1 < name.size() && name[i + 1] >= '0' && name[i + 1] <= '9') {
+      std::size_t j = i + 1;
+      while (j < name.size() && name[j] >= '0' && name[j] <= '9') ++j;
+      if (j + 1 < name.size() && name[j] == '$' && name[j + 1] == '_') {
+        std::size_t k = j + 2;
+        while (k < name.size() && name[k] >= '0' && name[k] <= '9') ++k;
+        if (k > j + 2 && std::stoul(name.substr(i + 1, j - i - 1)) == k - j) {
+          out += "E$_";
+          i = k;
+          continue;
+        }
+      }
+    }
+    out += name[i++];
+  }
+  return out;
+}
+}  // namespace
+
 Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& analyzed) {
   Coverage out;
   out.artifact = inventory.artifact;
@@ -82,8 +112,11 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     // Only a call it did not see is listed: a function that is not Stone
     // has no level anyway, for the reason its verdict gives.
     std::vector<std::string> outside;
+    std::set<std::string> seen;
+    for (const auto& a : result.analysedCalls) seen.insert(unnumberedLambdas(a));
     for (const auto& r : result.references)
-      if (!languageSupport(r) && !result.analysedCalls.contains(r)) outside.push_back(r);
+      if (!languageSupport(r) && !result.analysedCalls.contains(r) && !seen.contains(unnumberedLambdas(r)))
+        outside.push_back(r);
     if (!outside.empty()) out.uncovered.emplace(key, std::move(outside));
     auto level = out.uncovered.contains(key) ? std::nullopt : levelOf(result.verdict);
     if (!level) {
