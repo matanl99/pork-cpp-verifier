@@ -164,13 +164,16 @@ def classify(work, obj, product, own):
     refers to directly (class 2); the project code outside the inventory
     it reaches, also through std code (class 6). And the std code that
     covered std code reaches (classes 3 and 5), through calls and through
-    data such as virtual tables. A product function stops the walk: it is
+    data such as virtual tables. And per product function the code it
+    reaches whose name is in std's namespaces: code the project defines
+    there (a specialization of std::less) has such a name too, and only
+    the analysis can tell it from the library's. A product function stops the walk: it is
     analysed itself. The unwind tables (.eh_frame) are not followed."""
     section_of, kind, edges = code_graph(work, obj)
     code_in = {section_of[s]: s for s, (_, c) in kind.items() if c == "code"}
-    calls, outside, implementation, reached = {}, {}, set(), set()
+    calls, outside, implementation, reached, named_std = {}, {}, set(), set(), {}
     for f in product:
-        entries, beyond = set(), set()
+        entries, beyond, in_std_names = set(), set(), set()
         stack, seen = [(section_of[f], False)], set()
         while stack:
             node, in_std = stack.pop()
@@ -194,16 +197,19 @@ def classify(work, obj, product, own):
                     beyond.add(t)
                 else:
                     reached.add(t)
+                    in_std_names.add(t)
                     (implementation if in_std else entries).add(t)
                     stack.append((section_of[t], True))
         if entries:
             calls[f] = sorted(entries)
         if beyond:
             outside[f] = sorted(beyond)
+        if in_std_names:
+            named_std[f] = sorted(in_std_names)
     other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
     unreached = sorted(other - reached - SUPPORT)
     require(not unreached, f"code no product function reaches in {obj}: {', '.join(unreached)}")
-    return calls, outside, implementation
+    return calls, outside, implementation, named_std
 
 
 def no_static_initialisation(work, obj):
@@ -355,7 +361,9 @@ def produce(plan_path, work, pork):
         own = {s for unit in units.values() for s in unit["symbols"]}
         implementation = set()
         for obj, unit in units.items():
-            unit["calls"], unit["outside"], reached = classify(work, obj, unit["symbols"], own)
+            # The code in std's namespaces each function reaches: the analysis
+            # tells the project's own (a specialization) from the library's.
+            unit["calls"], unit["outside"], reached, unit["std_code"] = classify(work, obj, unit["symbols"], own)
             implementation |= reached
         std["implementation"] = sorted(implementation)
     record("product")

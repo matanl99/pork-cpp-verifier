@@ -30,8 +30,20 @@ void Run::match(const ClangFactsSource& source) {
         const auto& usr = *symbol->second.begin();
         if (seen.insert(usr).second) {
           inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
-          if (!entry.calls.empty()) references[usr] = entry.calls;
-          if (!entry.unlisted.empty()) unlisted[usr] = entry.unlisted;
+          // SHD-15: a name in std's namespaces whose definition the
+          // analysis found in the project's sources is the project's code,
+          // outside the inventory (class 6), as the same code written as a
+          // member of the project's type is.
+          auto calls = entry.calls;
+          auto outside = entry.unlisted;
+          for (const auto& name : entry.stdCode)
+            if (source.projectCode.contains(name)) {
+              projectStd.insert(name);
+              std::erase(calls, name);
+              if (std::ranges::find(outside, name) == outside.end()) outside.push_back(name);
+            }
+          if (!calls.empty()) references[usr] = std::move(calls);
+          if (!outside.empty()) unlisted[usr] = std::move(outside);
           continue;
         }
       }
@@ -188,7 +200,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     // SHD-15, classes 3 and 5: the std code covered std code reaches.
     Array implementation;
     if (const auto* reached = std->getArray("implementation"))
-      for (const auto& s : *reached) implementation.push_back(llvm::demangle(s.getAsString()->str()));
+      for (const auto& s : *reached)
+        if (!run.projectStd.contains(s.getAsString()->str()))
+          implementation.push_back(llvm::demangle(s.getAsString()->str()));
     (*out.getObject("std"))["implementation"] = std::move(implementation);
   }
   Array trustOut;
@@ -215,8 +229,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     if (std)
       std::cout << "  standard library: " << llvm::join(versions, ", ") << " (" << std->getArray("members")->size()
                 << " archive members and startup objects"
-                << (std->getArray("implementation") && !std->getArray("implementation")->empty()
-                        ? ", " + std::to_string(std->getArray("implementation")->size()) +
+                << (!out.getObject("std")->getArray("implementation")->empty()
+                        ? ", " + std::to_string(out.getObject("std")->getArray("implementation")->size()) +
                               " functions reached from the library functions"
                         : "")
                 << ")\n";
@@ -445,7 +459,7 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
         return names;
       };
       run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(),
-                             listed("calls"), listed("outside")});
+                             listed("calls"), listed("outside"), listed("std_code")});
     }
   }
   args.insert(args.end(), sources.begin(), sources.end());

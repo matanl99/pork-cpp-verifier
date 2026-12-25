@@ -53,6 +53,7 @@ struct UnitNotes {
   std::map<std::string, std::string> definitionTexts;
   std::map<std::string, std::string> declaredEffects;
   std::map<std::string, std::set<std::string>> calledSymbols;
+  std::set<std::string> projectCode;
   // STN-4: the names of the trust file's `type X` lines that name a class
   // template or class in a system header, and those that name the project's.
   std::set<std::string> system;
@@ -110,6 +111,12 @@ class ClangFactsSource : public IFactsSource {
   // of the functions the analysis sees it call, also those the bodies of
   // always-inline callees call (the always-inliner copies them into it).
   std::map<std::string, std::set<std::string>> calledSymbols;
+  // SHD-15, for a delivery: the linker names of every function definition
+  // the analysis gives a verdict, in the project's files (not a system
+  // header): also methods, inline functions, template instances and
+  // specializations the project defines in namespace std. A symbol of an
+  // object that is not here is no code of the project.
+  std::set<std::string> projectCode;
   // Called after each translation unit (done of total, the unit's file),
   // from the thread that analysed it.
   using Progress = std::function<void(std::size_t done, std::size_t total, const std::string& file)>;

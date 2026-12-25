@@ -9,6 +9,14 @@ Changes since 0.16.0.
 
 ### Changes to the output
 
+- **A specialization in namespace std is the product's code in Shield.**
+  Code a product defines in namespace std, such as `std::less<Mine>` or
+  `std::hash<Mine>`, passed as the standard library's and was neither
+  listed nor counted. It is now code of the project outside the
+  inventory, as the same comparator written as a member
+  `Mine::operator<` is, and the function that reaches it gets no level,
+  with the specialization named in the reason (SHD-15).
+
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:
   <level>` (and `Pork Shield unavailable: <reason>`). It is now

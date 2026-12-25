@@ -281,7 +281,15 @@ __cxxabiv1). The classes:
    comparator passed to a std algorithm, reaches a function of the
    project: it is covered only as a product function with an observation
    of its own (SHD-4). A lambda has none today, so its product has no
-   level (`unknown delivery role`).
+   level (`unknown delivery role`). Code the project defines in the
+   implementation namespaces, a specialization such as `std::less<Mine>`
+   or `std::hash<Mine>`, is the project's and not the library's, though
+   its name is in std: the analysis tells the two apart by where the
+   definition is (in the project's sources, not in a system header). It
+   is class 6 as the same comparator written as `Mine::operator<` is
+   (`reaches std::less<Mine>::operator()(Mine const&, Mine const&) const,
+   code of the project that is no product function`), not an entry and
+   not implementation.
 7. Trusted code: the library calls of a `PORK_TRUSTED` product function
    are not checked; whoever delivers the product vouches for them with
    the function (SHD-6). Code of the project it reaches is not (6).

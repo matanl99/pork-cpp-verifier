@@ -1630,6 +1630,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (trust_.writingReceipt && fd->isExternallyVisible())
       if (auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(fd->getLocation()))))
         notes_.definitionFiles.emplace(usr, file->getFileEntry().tryGetRealPathName().str());
+    if (notes_.forDelivery) {
+      ASTNameGenerator names(ctx_);
+      for (std::string& name : names.getAllManglings(fd)) notes_.projectCode.insert(std::move(name));
+      if (!isa<CXXConstructorDecl>(fd) && !isa<CXXDestructorDecl>(fd)) notes_.projectCode.insert(names.getName(fd));
+    }
     if (notes_.forDelivery && (!fd->isMain() || fd->getNumParams() == 0) && !isa<CXXMethodDecl>(fd) && !fd->isInlined() &&
         !fd->isTemplateInstantiation() && !fd->hasAttr<AlwaysInlineAttr>()) {
       ASTNameGenerator names(ctx_);
@@ -2915,12 +2920,14 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     definitionTexts.clear();
     calledSymbols.clear();
     declaredEffects.clear();
+    projectCode.clear();
     for (std::size_t i = 0; i < files_.size(); ++i) {
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
       preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
       definitionTexts.insert(namesPerFile[i].definitionTexts.begin(), namesPerFile[i].definitionTexts.end());
       calledSymbols.insert(namesPerFile[i].calledSymbols.begin(), namesPerFile[i].calledSymbols.end());
       declaredEffects.insert(namesPerFile[i].declaredEffects.begin(), namesPerFile[i].declaredEffects.end());
+      projectCode.insert(namesPerFile[i].projectCode.begin(), namesPerFile[i].projectCode.end());
     }
   }
   nativeDecisions.clear();

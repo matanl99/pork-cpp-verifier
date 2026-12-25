@@ -200,6 +200,39 @@ int main() { std::array<int, 4> a{1, 2, 3, 4}; return order(a) - 4; }
     report = json.loads(command(pork, "--shield=cxx_lambda", "--shield-json", expected=1))
     assert report["level"] is None, report
 
+    # Code the project defines in namespace std (a specialization of
+    # std::less) is the project's, not the library's: as the same
+    # comparator written as a member operator<, it gives no level, named
+    # in the reason; it is not counted among the library's code.
+    comparators = {
+        "cxx_less": ("template <> struct std::less<Mine> {\n"
+                     "  bool operator()(const Mine& a, const Mine& b) const { return a.v < b.v; }\n};\n",
+                     "std::less<Mine>::operator()(Mine const&, Mine const&) const"),
+        "cxx_member": ("", "Mine::operator<(Mine const&) const"),
+    }
+    for name, (specialization, reached) in comparators.items():
+        member = "" if specialization else " bool operator<(const Mine& o) const { return v < o.v; }"
+        (root / "main.cpp").write_text(f"""#include <set>
+struct Mine {{ int v;{member} }};
+{specialization}int count(std::set<Mine>& s, int v) {{ s.insert(Mine{{v}}); return static_cast<int>(s.size()); }}
+int main() {{ std::set<Mine> s; return count(s, 1) - 1; }}
+""")
+        p = build(name, sources=["main.cpp"], stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=1))
+        rows = {r["name"]: r for r in report["functions"]}
+        assert report["level"] is None and rows["count"]["unlisted"] == [reached], rows
+        assert reached not in report["std"]["implementation"], report["std"]["implementation"]
+    # The library's own std::less<int> stays the library's.
+    (root / "main.cpp").write_text("""#include <set>
+int count(std::set<int>& s, int v) { s.insert(v); return static_cast<int>(s.size()); }
+int main() { std::set<int> s; return count(s, 1) - 1; }
+""")
+    p = build("cxx_less_int", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_less_int", "--shield-json"))
+    assert report["level"] == "stone", report
+
     # Unsupported combinations.
     p = build("both", sources=["main.c"], language="c11", stdlib="glibc", runtime=True)
     assert p.returncode != 0 and "exclude each other" in p.stderr, p.stderr
