@@ -27,8 +27,10 @@ void Run::match(const ClangFactsSource& source) {
   // project, by its linker name: one, or none (ambiguous or not the
   // project's).
   auto member = [&](const std::string& name) -> const std::string* {
-    auto it = source.memberSymbols.find(name);
-    if (it == source.memberSymbols.end() || it->second.size() != 1 || !source.projectCode.contains(name)) return nullptr;
+    auto it = source.delivery.memberSymbols.find(name);
+    if (it == source.delivery.memberSymbols.end() || it->second.size() != 1 ||
+        !source.delivery.projectCode.contains(name))
+      return nullptr;
     return &*it->second.begin();
   };
   auto usrOf = [&](const Entry& entry) -> const std::string* {
@@ -58,7 +60,7 @@ void Run::match(const ClangFactsSource& source) {
   std::set<std::string> inventoried;
   for (const auto* e : all)
     if (usrOf(*e) != nullptr) inventoried.insert(e->symbol);
-  for (const auto& [name, usrs] : source.memberSymbols)
+  for (const auto& [name, usrs] : source.delivery.memberSymbols)
     if (usrs.size() == 1 && listed.contains(*usrs.begin())) inventoried.insert(name);
   for (const auto* e : all) {
     const auto& entry = *e;
@@ -74,15 +76,15 @@ void Run::match(const ClangFactsSource& source) {
           auto calls = entry.calls;
           auto outside = entry.unlisted;
           for (const auto& name : entry.stdCode)
-            if (source.projectCode.contains(name)) {
+            if (source.delivery.projectCode.contains(name)) {
               projectStd.insert(name);
               std::erase(calls, name);
               if (std::ranges::find(outside, name) == outside.end()) outside.push_back(name);
             }
           std::erase_if(calls, [&](const std::string& n) { return inventoried.contains(n); });
           std::erase_if(outside, [&](const std::string& n) { return inventoried.contains(n); });
-          if (!calls.empty()) references[usr] = std::move(calls);
-          if (!outside.empty()) unlisted[usr] = std::move(outside);
+          functions[usr].references = std::move(calls);
+          functions[usr].unlisted = std::move(outside);
           if (entry.exported) interface.insert(usr);
           continue;
         }
@@ -95,22 +97,24 @@ void Run::match(const ClangFactsSource& source) {
 void Report::function(const FunctionFacts& f, const Verdict& v) {
   if (!delivery) return TextReport::function(f, v);
   if (!delivery->matched) delivery->match(*source);
-  auto pre = f.requirements;
-  if (auto it = source->preconditions.find(f.usr); it != source->preconditions.end())
-    pre.insert(pre.end(), it->second.begin(), it->second.end());
-  delivery->names.emplace(f.usr, f.name);
-  if (auto it = source->definitionTexts.find(f.usr); it != source->definitionTexts.end())
-    delivery->texts.emplace(f.usr, it->second);
-  if (auto it = source->declaredEffects.find(f.usr); it != source->declaredEffects.end())
-    delivery->effects.emplace(f.usr, it->second);
   for (const auto* c : {f.c ? &*f.c : nullptr, f.retryC ? f.retryC.get() : nullptr})
     if (c != nullptr && *c)
       for (const auto& [cname, callee] : (*c)->contracts)
         if (auto it = delivery->contractFiles.find(cname); it != delivery->contractFiles.end())
           delivery->contractOf.emplace(callee, it->second);
-  if (auto it = source->calledSymbols.find(f.usr); it != source->calledSymbols.end())
-    delivery->analysedCalls.emplace(f.usr, it->second);
-  delivery->results.emplace(f.usr, std::make_pair(v, std::move(pre)));
+  // The first report of a function stands.
+  Run::Function& run = delivery->functions[f.usr];
+  if (run.result) return;
+  auto pre = f.requirements;
+  run.name = f.name;
+  if (auto it = source->delivery.functions.find(f.usr); it != source->delivery.functions.end()) {
+    const DeliveredFunction& d = it->second;
+    pre.insert(pre.end(), d.preconditions.begin(), d.preconditions.end());
+    run.text = d.definitionText;
+    run.effect = d.declaredEffect;
+    run.analysedCalls = d.calledSymbols;
+  }
+  run.result = std::make_pair(v, std::move(pre));
 }
 
 namespace {
@@ -172,15 +176,11 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
               const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
   std::vector<Evidence> results;
   for (const auto& item : run.inventory.items) {
-    auto it = run.results.find(item.function.usr);
-    if (it != run.results.end() && item.role == Role::product)
-      results.push_back({item.function, it->second.first, it->second.second,
-                         run.references.contains(item.function.usr) ? run.references.at(item.function.usr)
-                                                                    : std::vector<std::string>{},
-                         run.analysedCalls.contains(item.function.usr) ? run.analysedCalls.at(item.function.usr)
-                                                                       : std::set<std::string>{},
-                         run.unlisted.contains(item.function.usr) ? run.unlisted.at(item.function.usr)
-                                                                  : std::vector<std::string>{}});
+    auto it = run.functions.find(item.function.usr);
+    if (it != run.functions.end() && it->second.result && item.role == Role::product) {
+      const Run::Function& f = it->second;
+      results.push_back({item.function, f.result->first, f.result->second, f.references, f.analysedCalls, f.unlisted});
+    }
   }
   const auto report = assess(run.inventory, results);
   // SHD-17: a library product, its archive and its interface.
@@ -194,9 +194,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   std::set<std::string> trustedFunctions, trustedFields;
   std::map<std::string, std::string> declared;
   for (const auto& f : report.trusted) {
-    const auto& name = run.names.at(f.usr);
-    trustedFunctions.insert(name);
-    if (auto it = run.effects.find(f.usr); it != run.effects.end()) declared.emplace(name, it->second);
+    const Run::Function& function = run.functions.at(f.usr);
+    trustedFunctions.insert(function.name);
+    if (function.effect) declared.emplace(function.name, *function.effect);
   }
   for (const auto& [key, ev] : report.evidence)
     for (const auto& a : ev.verdict.assumptions)
@@ -207,21 +207,20 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   if (!declared.empty()) trust += counted(declared.size(), "declared effect");
   // SHD-13: the contracts of trusted functions the product's proofs assumed
   // (`the contract of half`), each with its --contracts file and its hash.
-  std::map<std::string, std::string> contracted;
+  // A contract whose file the run does not know has neither (`unknown file`).
+  std::map<std::string, std::optional<Run::ContractFile>> contracted;
   for (const auto& [key, ev] : report.evidence)
     for (const auto& a : ev.verdict.assumptions)
       if (assumptionKind(a.text) == AssumptionKind::contract) {
         std::string name = a.text.substr(kContractOf.size());
         auto file = run.contractOf.find(name);
-        contracted.emplace(name, file != run.contractOf.end() ? file->second : "");
+        contracted.emplace(name, file != run.contractOf.end() ? std::optional(file->second) : std::nullopt);
       }
   if (!contracted.empty()) trust += counted(contracted.size(), "trusted contract");
   Array contracts;
-  for (const auto& [name, file] : contracted) {
-    auto hash = run.contractHashes.find(file);
-    contracts.push_back(Object{{"name", name}, {"file", file},
-                               {"sha256", hash != run.contractHashes.end() ? Value(hash->second) : Value(nullptr)}});
-  }
+  for (const auto& [name, file] : contracted)
+    contracts.push_back(Object{{"name", name}, {"file", file ? file->file : ""},
+                               {"sha256", file ? Value(file->sha256) : Value(nullptr)}});
   // SHD-15: the library functions the product's analysed functions call,
   // with their callers, and the library itself with its version.
   const auto* std = data.getObject("std");
@@ -229,7 +228,7 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   for (const auto& [key, ev] : report.evidence)
     if (!report.trusted.contains(key) && !report.uncovered.contains(key))
       for (const auto& r : ev.references)
-        if (!languageSupport(r)) libraryCalls[llvm::demangle(r)].insert(run.names.at(key.usr));
+        if (!languageSupport(r)) libraryCalls[llvm::demangle(r)].insert(run.functions.at(key.usr).name);
   std::vector<std::string> versions;
   if (std) {
     for (const auto& v : *std->getArray("versions")) versions.push_back(v.getAsString()->str());
@@ -267,11 +266,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     for (const auto& name : trustedFunctions) std::cout << "  trusted function: " << name << '\n';
     for (const auto& name : trustedFields) std::cout << "  trusted field: " << name << '\n';
     for (const auto& [name, effect] : declared) std::cout << "  declared effect: " << name << ": " << effect << '\n';
-    for (const auto& [name, file] : contracted) {
-      auto hash = run.contractHashes.find(file);
-      std::cout << "  trusted contract: " << name << " (" << (file.empty() ? "unknown file" : file)
-                << (hash != run.contractHashes.end() ? " sha256 " + hash->second : "") << ")\n";
-    }
+    for (const auto& [name, file] : contracted)
+      std::cout << "  trusted contract: " << name << " ("
+                << (file ? file->file + " sha256 " + file->sha256 : std::string("unknown file")) << ")\n";
     if (std)
       std::cout << "  standard library: " << llvm::join(versions, ", ") << " ("
                 << (library ? std::string("linked by the client")
@@ -315,7 +312,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   }
   for (const auto& [key, ev] : report.evidence) {
     const auto& v = ev.verdict;
-    const auto& name = run.names.at(key.usr);
+    const Run::Function& function = run.functions.at(key.usr);
+    const auto& name = function.name;
     auto assumptions = fullAssumptions(v.assumptions);
     auto level = levelOf(v);
     std::string status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
@@ -357,12 +355,12 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       for (const auto& s : unlisted->second) names.push_back(llvm::demangle(s));
       (*functions.back().getAsObject())["unlisted"] = std::move(names);
     }
-    const auto text = run.texts.find(key.usr);
-    const auto effect = run.effects.find(key.usr);
+    const auto& text = function.text;
+    const auto& effect = function.effect;
     if (trusted) {
       auto& row = *functions.back().getAsObject();
-      row["body_sha256"] = text != run.texts.end() ? Value(text->second) : Value(nullptr);
-      row["declared_effect"] = effect != run.effects.end() ? Value(effect->second) : Value(nullptr);
+      row["body_sha256"] = text ? Value(*text) : Value(nullptr);
+      row["declared_effect"] = effect ? Value(*effect) : Value(nullptr);
     }
     if (!json) {
       std::cout << "  " << leading(color, badgeOf(status)) << key.object << " " << name << ": " << status
@@ -372,8 +370,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
       if (!v.gold.detail.empty()) std::cout << "    " << v.gold.detail << '\n';
       if (v.bronze && !v.bronze->empty()) std::cout << "    " << *v.bronze << '\n';
-      if (trusted && text != run.texts.end()) std::cout << "    definition sha256 " << text->second << '\n';
-      if (trusted && effect != run.effects.end()) std::cout << "    declares " << effect->second << '\n';
+      if (trusted && text) std::cout << "    definition sha256 " << *text << '\n';
+      if (trusted && effect) std::cout << "    declares " << *effect << '\n';
       if (outside != report.uncovered.end())
         for (const auto& s : outside->second)
           std::cout << "    calls " << llvm::demangle(s) << ", which the analysis of " << name << " did not see (SHD-15)\n";

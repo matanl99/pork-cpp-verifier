@@ -17,20 +17,29 @@ struct Run {
   // reaches; those the analysis has a verdict for as the project's code
   // become product functions (one per usr, the first object's copy).
   std::vector<Entry> reachedCode;
-  std::map<std::string, std::string> names;
-  std::map<std::string, std::pair<Verdict, std::vector<std::string>>> results;
-  // SHD-6: per function (usr) the SHA-256 of its definition's text and its
-  // PORK_EFFECT, shown for the product's trusted functions.
-  std::map<std::string, std::string> texts, effects;
-  // SHD-13: the C name of each contract a --contracts file defines -> the
-  // file, each file's SHA-256, and per trusted function (C++ name) whose
-  // contract a product function's translation calls, the file.
-  std::map<std::string, std::string> contractFiles, contractHashes, contractOf;
-  // SHD-15: per function (usr) its library references and the calls the
-  // analysis saw.
-  std::map<std::string, std::vector<std::string>> references;
-  std::map<std::string, std::set<std::string>> analysedCalls;
-  std::map<std::string, std::vector<std::string>> unlisted;
+  // What the run knows of one function of the product, by usr.
+  struct Function {
+    std::string name;
+    // The verdict and the preconditions, once the analysis reported it.
+    std::optional<std::pair<Verdict, std::vector<std::string>>> result;
+    // SHD-6: the SHA-256 of its definition's text and its PORK_EFFECT,
+    // shown for the product's trusted functions.
+    std::optional<std::string> text, effect;
+    // SHD-15: its library references, the calls the analysis saw, and the
+    // project code outside the inventory it reaches (class 6).
+    std::vector<std::string> references;
+    std::set<std::string> analysedCalls;
+    std::vector<std::string> unlisted;
+  };
+  std::map<std::string, Function> functions;
+  // SHD-13: a --contracts file and its SHA-256.
+  struct ContractFile {
+    std::string file, sha256;
+  };
+  // The file of each contract a --contracts file defines, by C name, and
+  // per trusted function (C++ name) whose contract a product function's
+  // translation calls, its file.
+  std::map<std::string, ContractFile> contractFiles, contractOf;
   // SHD-15: code with a name in std's namespaces that the project defines
   // (a specialization of std::less): class 6, not the library's code.
   std::set<std::string> projectStd;

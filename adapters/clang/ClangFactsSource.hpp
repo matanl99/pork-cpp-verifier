@@ -13,6 +13,7 @@
 #include <clang/Tooling/CompilationDatabase.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,47 @@ struct CppProbe {
   bool vectorSizes = false;
 };
 
+// SHD-6, SHD-15: what a Shield delivery needs of one delivered function
+// (a product function: a symbol of its own in a product object).
+struct DeliveredFunction {
+  // SHD-6: the SHA-256 of the spelled text of its definition, from the
+  // start of the declaration to the closing brace (none: unreadable).
+  std::optional<std::string> definitionText;
+  // STN-258: what its PORK_EFFECT declares (none: no PORK_EFFECT).
+  std::optional<std::string> declaredEffect;
+  // The conditions of its top-level PORK_PRE, as written.
+  std::vector<std::string> preconditions;
+  // SHD-15: the linker names of the functions the analysis sees it call,
+  // also those the bodies of always-inline callees call (the
+  // always-inliner copies them into it).
+  std::set<std::string> calledSymbols;
+};
+
+// What the analysis records for a delivery (--shield), per unit and, merged,
+// for the run.
+struct DeliveryFacts {
+  // The delivered functions by usr.
+  std::map<std::string, DeliveredFunction> functions;
+  // SHD-15: the linker names of every function definition the analysis
+  // gives a verdict, in the project's files (not a system header): also
+  // methods, inline functions, template instances and specializations the
+  // project defines in namespace std. A symbol of an object that is not
+  // here is no code of the project.
+  std::set<std::string> projectCode;
+  // SHD-15: the linker names of the project's methods, inline functions and
+  // template instances with a verdict, over all units, each with the usr
+  // (one, or the name is ambiguous).
+  std::map<std::string, std::set<std::string>> memberSymbols;
+  // A unit's facts into the run's: a function an earlier unit delivered
+  // keeps that unit's facts; a member's linker name collects the usrs of
+  // every unit.
+  void merge(DeliveryFacts&& unit) {
+    functions.merge(unit.functions);
+    projectCode.merge(unit.projectCode);
+    for (auto& [name, usrs] : unit.memberSymbols) memberSymbols[name].merge(usrs);
+  }
+};
+
 struct UnitNotes {
   std::set<unsigned> nativeMacroOffsets;
   bool collectNative = false;
@@ -48,13 +90,9 @@ struct UnitNotes {
   std::map<std::string, std::string> analysisFailures;
   bool forDelivery = false;
   bool stoneStrict = false;
+  // SHD-2: the linker name of each delivered function -> its usrs.
   std::map<std::string, std::set<std::string>> symbols;
-  std::map<std::string, std::vector<std::string>> preconditions;
-  std::map<std::string, std::string> definitionTexts;
-  std::map<std::string, std::string> declaredEffects;
-  std::map<std::string, std::set<std::string>> calledSymbols;
-  std::set<std::string> projectCode;
-  std::map<std::string, std::set<std::string>> memberSymbols;
+  DeliveryFacts delivery;
   // STN-4: the names of the trust file's `type X` lines that name a class
   // template or class in a system header, and those that name the project's.
   std::set<std::string> system;
@@ -101,27 +139,10 @@ class ClangFactsSource : public IFactsSource {
   std::map<std::string, CppProbe> cppProbes;
   bool forDelivery = false;
   bool stoneStrict = false;
+  // SHD-2, for a delivery: per source file, the linker name of each
+  // delivered function -> its usrs.
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
-  std::map<std::string, std::vector<std::string>> preconditions;
-  // SHD-6, for a delivery: per delivered function (usr) the SHA-256 of the
-  // spelled text of its definition, from the start of the declaration to
-  // the closing brace, and what its PORK_EFFECT declares (STN-258).
-  std::map<std::string, std::string> definitionTexts;
-  std::map<std::string, std::string> declaredEffects;
-  // SHD-15, for a delivery: per delivered function (usr) the linker names
-  // of the functions the analysis sees it call, also those the bodies of
-  // always-inline callees call (the always-inliner copies them into it).
-  std::map<std::string, std::set<std::string>> calledSymbols;
-  // SHD-15, for a delivery: the linker names of every function definition
-  // the analysis gives a verdict, in the project's files (not a system
-  // header): also methods, inline functions, template instances and
-  // specializations the project defines in namespace std. A symbol of an
-  // object that is not here is no code of the project.
-  std::set<std::string> projectCode;
-  // SHD-15, for a delivery: the linker names of the project's methods,
-  // inline functions and template instances with a verdict, over all
-  // units, each with the usr (one, or the name is ambiguous).
-  std::map<std::string, std::set<std::string>> memberSymbols;
+  DeliveryFacts delivery;
   // Called after each translation unit (done of total, the unit's file),
   // from the thread that analysed it.
   using Progress = std::function<void(std::size_t done, std::size_t total, const std::string& file)>;

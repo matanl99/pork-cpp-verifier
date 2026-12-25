@@ -1632,8 +1632,9 @@ class Visitor : public DynamicRecursiveASTVisitor {
         notes_.definitionFiles.emplace(usr, file->getFileEntry().tryGetRealPathName().str());
     if (notes_.forDelivery) {
       ASTNameGenerator names(ctx_);
-      for (std::string& name : names.getAllManglings(fd)) notes_.projectCode.insert(std::move(name));
-      if (!isa<CXXConstructorDecl>(fd) && !isa<CXXDestructorDecl>(fd)) notes_.projectCode.insert(names.getName(fd));
+      for (std::string& name : names.getAllManglings(fd)) notes_.delivery.projectCode.insert(std::move(name));
+      if (!isa<CXXConstructorDecl>(fd) && !isa<CXXDestructorDecl>(fd))
+        notes_.delivery.projectCode.insert(names.getName(fd));
     }
     // SHD-15: a method, an inline function or a template instance of the
     // project has no symbol of its own in the way a free function has; its
@@ -1645,9 +1646,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
       ASTNameGenerator names(ctx_);
       if (!member) notes_.symbols[names.getName(fd)].insert(usr);
       else if (isa<CXXConstructorDecl, CXXDestructorDecl>(fd))
-        for (std::string& name : names.getAllManglings(fd)) notes_.memberSymbols[std::move(name)].insert(usr);
+        for (std::string& name : names.getAllManglings(fd))
+          notes_.delivery.memberSymbols[std::move(name)].insert(usr);
       else
-        notes_.memberSymbols[names.getName(fd)].insert(usr);
+        notes_.delivery.memberSymbols[names.getName(fd)].insert(usr);
+      DeliveredFunction& delivered = notes_.delivery.functions[usr];
       bool bad = false;
       llvm::StringRef text = Lexer::getSourceText(
           CharSourceRange::getTokenRange(sm.getExpansionRange(fd->getSourceRange()).getAsRange()), sm,
@@ -1655,17 +1658,17 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!bad) {
         llvm::SHA256 sha;
         sha.update(text);
-        notes_.definitionTexts[usr] = llvm::toHex(sha.final(), /*LowerCase=*/true);
+        delivered.definitionText = llvm::toHex(sha.final(), /*LowerCase=*/true);
       }
-      if (auto effect = declaredEffect(*fd); effect && *effect) notes_.declaredEffects[usr] = effectText(**effect);
-      notes_.calledSymbols[usr] = calledSymbols(ctx_, *fd);
+      if (auto effect = declaredEffect(*fd); effect && *effect) delivered.declaredEffect = effectText(**effect);
+      delivered.calledSymbols = calledSymbols(ctx_, *fd);
       if (const auto* body = dyn_cast<CompoundStmt>(fd->getBody()))
         for (const Stmt* stmt : body->body())
           if (const auto* condition = preCondition(stmt)) {
             std::string text;
             llvm::raw_string_ostream os(text);
             condition->printPretty(os, nullptr, ctx_.getPrintingPolicy());
-            notes_.preconditions[usr].push_back(os.str());
+            delivered.preconditions.push_back(os.str());
           }
     }
     if (reservedDefinition(*fd)) notes_.reservedDefinitions.insert(usr);
@@ -2925,20 +2928,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   }
   if (forDelivery) {
     symbols.clear();
-    preconditions.clear();
-    definitionTexts.clear();
-    calledSymbols.clear();
-    declaredEffects.clear();
-    projectCode.clear();
-    memberSymbols.clear();
+    delivery = {};
     for (std::size_t i = 0; i < files_.size(); ++i) {
-      for (auto& [name, usrs] : namesPerFile[i].memberSymbols) memberSymbols[name].merge(usrs);
       symbols[files_[i]] = std::move(namesPerFile[i].symbols);
-      preconditions.insert(namesPerFile[i].preconditions.begin(), namesPerFile[i].preconditions.end());
-      definitionTexts.insert(namesPerFile[i].definitionTexts.begin(), namesPerFile[i].definitionTexts.end());
-      calledSymbols.insert(namesPerFile[i].calledSymbols.begin(), namesPerFile[i].calledSymbols.end());
-      declaredEffects.insert(namesPerFile[i].declaredEffects.begin(), namesPerFile[i].declaredEffects.end());
-      projectCode.insert(namesPerFile[i].projectCode.begin(), namesPerFile[i].projectCode.end());
+      delivery.merge(std::move(namesPerFile[i].delivery));
     }
   }
   nativeDecisions.clear();
