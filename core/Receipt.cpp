@@ -283,6 +283,7 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
           r.shield->effects.emplace_back(parts[0], parts[1]);
         } else if (key == "shield-standard-library" && r.shield->standardLibrary.empty())
           r.shield->standardLibrary = value;
+        else if (key == "shield-compiler-support") r.shield->compilerSupport.push_back(value);
         else return bad("unknown shield fact");
       } else if (key == "function") {
         if (value.empty()) return bad("a function without its usr");
@@ -370,6 +371,7 @@ std::string receiptShieldLines(const ReceiptShield& s) {
   for (const auto& n : s.trustedContracts) os << "shield-trusted-contract " << n << "\n";
   for (const auto& n : s.libraryFunctions) os << "shield-library-function " << n << "\n";
   if (!s.standardLibrary.empty()) os << "shield-standard-library " << s.standardLibrary << "\n";
+  for (const auto& n : s.compilerSupport) os << "shield-compiler-support " << n << "\n";
   return os.str();
 }
 

@@ -77,8 +77,10 @@ namespace pork {
 //   shield-library-function strlen
 //   shield-standard-library glibc 2.44
 //
-// with `shield-trusted-field`, `shield-declared-effect <name><TAB><effect>`
-// and `shield-trusted-contract` the same way. A receipt without them says
+// with `shield-trusted-field`, `shield-declared-effect <name><TAB><effect>`,
+// `shield-trusted-contract` and `shield-compiler-support` (a function the
+// compiler emits for the language, which the client's link supplies) the
+// same way. A receipt without them says
 // nothing about Shield.
 inline constexpr std::string_view kReceiptFormat = "pork-receipt 1";
 
@@ -89,6 +91,7 @@ struct ReceiptShield {
   std::vector<std::string> trustedFunctions, trustedFields, trustedContracts, libraryFunctions;
   std::vector<std::pair<std::string, std::string>> effects;  // name, effect
   std::string standardLibrary;  // "glibc 2.44", empty without one
+  std::vector<std::string> compilerSupport;  // memcpy, __divti3: the client's link supplies them
 };
 
 // The lines above, for the receipt of a Shield product.

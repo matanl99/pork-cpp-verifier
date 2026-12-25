@@ -9,6 +9,13 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **A Shield library names what the compiler emits for it.** A library
+  without `"stdlib"` may call `memcpy`, `memset`, `memmove` or the
+  128-bit division helpers, which the compiler emits for struct copies
+  and wide arithmetic, and which the client's link supplies. They passed
+  unnamed. The report and the result's `external` now name them, and
+  the receipt lists each as `shield-compiler-support`.
+
 - **C++ without a standard library can be a Shield product.** Without
   `"stdlib"` in the plan, every inline function (a method written in its
   class, an inline function in a header, a template instance) stopped

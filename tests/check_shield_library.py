@@ -327,3 +327,28 @@ uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; 
     assert p.returncode != 0 and "bits_get is defined in more than one member" in p.stderr, p.stderr
     p = build("bad", sources=["bits.c"], language="c11", product="archive")
     assert p.returncode != 0 and "product is program or library" in p.stderr, p.stderr
+
+    # SHD-17: what the compiler emits for the language in a library
+    # without a standard library (__divti3 for a 128-bit division, memcpy
+    # for a struct copy) is named in the result, the report and the
+    # receipt as what the client's link supplies.
+    (root / "wide.c").write_text("""struct Big { char a[256]; };
+void copy(struct Big* d, const struct Big* s) { *d = *s; }
+__int128 quotient(__int128 a, __int128 b) { return b == 0 ? 0 : a / (b == -1 ? 1 : b); }
+""")
+    p = build("wide", sources=["wide.c"], language="c11", product="library")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=wide", "--shield-json", expected=1))
+    assert report["external"] == ["__divti3, memcpy (code the compiler emits for the language, linked by the "
+                                  "client)"], report
+    (root / "wide.c").write_text(
+        "__int128 quotient(__int128 a, __int128 b) { return b == 0 ? 0 : a / (b == -1 ? 1 : b); }\n")
+    p = build("narrow", sources=["wide.c"], language="c11", product="library")
+    assert p.returncode == 0, p.stderr
+    text = command(pork, "--shield=narrow", "--receipt-out=narrow/product.receipt")
+    assert "  external: __divti3 (code the compiler emits" in text, text
+    receipt = (root / "narrow" / "product.receipt").read_text()
+    assert "shield-compiler-support __divti3\n" in receipt, receipt
+    # Without emitted calls, nothing is named.
+    report = json.loads(command(pork, "--shield=lib", "--shield-json"))
+    assert report["external"] == [], report

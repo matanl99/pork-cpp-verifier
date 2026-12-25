@@ -201,6 +201,7 @@ ReceiptShield receiptShield(const ShieldResult& r) {
   for (const auto& [name, file] : r.contracts) s.trustedContracts.push_back(name);
   for (const auto& [name, callers] : r.libraryCalls) s.libraryFunctions.push_back(name);
   if (r.std) s.standardLibrary = llvm::join(r.std->versions, ", ");
+  s.compilerSupport = r.support;
   return s;
 }
 }  // namespace pork::shield

@@ -47,6 +47,9 @@ struct ShieldResult {
   // SHD-5: each trust file the analysis read, with its SHA-256.
   std::vector<std::pair<std::string, std::string>> trustFiles;
   std::vector<std::string> external, specification, unused, gaps;
+  // SHD-17: the compiler support functions a library product refers to,
+  // which its client's link supplies (memcpy, __divti3).
+  std::vector<std::string> support;
   // One product function.
   struct Row {
     std::string name, usr, object, build, status;  // status: a level, trusted or not-stone

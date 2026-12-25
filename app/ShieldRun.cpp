@@ -351,6 +351,7 @@ ShieldResult result(const Run& run, const Object& data, bool gold, const std::ve
   }
   for (const auto& file : trustFiles) r.trustFiles.emplace_back(file, fileDigest(file));
   r.external = stringsOf(data.getArray("external"));
+  r.support = stringsOf(data.getArray("support"));
   r.specification = stringsOf(data.getArray("specification"));
   r.unused = stringsOf(data.getArray("unused"));
   for (const auto& gap : report.coverage.gaps) {

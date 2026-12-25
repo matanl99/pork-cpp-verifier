@@ -418,7 +418,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
             outside = sorted(r for r in refs if r not in own and r not in defined and r not in provided)
             require(not outside, f"{obj} depends on {', '.join(outside)}, which neither the library nor {stdlib} "
                                  "defines")
-    else:
+    support = set()
+    if not stdlib:
         # SHD-15: a C++ product's inline code is walked as with a standard
         # library; nothing outside the archive is named for it.
         if cxx:
@@ -431,11 +432,17 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
                              and not r.startswith(SUPPORT_PREFIX))
             require(not outside, f"{obj} depends on {', '.join(outside)} outside the library: "
                                  "name the standard library in the plan")
+            # SHD-17: what the compiler emits for the language (memcpy for
+            # a struct copy, __divti3 for a 128-bit division) is the
+            # client's link's to supply: named in the result and receipt.
+            support |= {r for r in refs if r not in own and r not in defined}
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
     result = dict(plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[], units=units,
-                  files=files, archives={}, unused=[], specification=specs, external=[], product="library",
-                  archive=archive)
+                  files=files, archives={}, unused=[], specification=specs,
+                  external=[f"{', '.join(sorted(support))} (code the compiler emits for the language, "
+                            "linked by the client)"] if support else [],
+                  support=sorted(support), product="library", archive=archive)
     if std:
         result["std"] = std
     return result

@@ -92,7 +92,8 @@ TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
       "function usr:get\n  name x::get\n  signature int ()\n  level silver\n"
       "function usr:raw\n  name x::raw\n  signature int ()\n  level trusted\n";
   pork::ReceiptShield shield{.level = "stone", .trustedFunctions = {"x::raw"}, .libraryFunctions = {"strlen"},
-                             .effects = {{"x::raw", "reads its arguments"}}, .standardLibrary = "glibc 2.44"};
+                             .effects = {{"x::raw", "reads its arguments"}}, .standardLibrary = "glibc 2.44",
+                             .compilerSupport = {"__divti3", "memcpy"}};
   const std::string lines = pork::receiptShieldLines(shield);
   auto r = pork::parseReceipt(head + lines + functions);
   ASSERT_TRUE(r.has_value()) << r.error();
@@ -101,6 +102,7 @@ TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
   EXPECT_EQ(r->shield->trustedFunctions, std::vector<std::string>{"x::raw"});
   EXPECT_EQ(r->shield->effects.at(0).second, "reads its arguments");
   EXPECT_EQ(r->shield->standardLibrary, "glibc 2.44");
+  EXPECT_EQ(r->shield->compilerSupport, (std::vector<std::string>{"__divti3", "memcpy"}));
   EXPECT_EQ(r->shield->counts.at("library-functions"), 1u);
   // Without the line the receipt says nothing about Shield.
   r = pork::parseReceipt(head + functions);

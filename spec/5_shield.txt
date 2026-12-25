@@ -198,8 +198,10 @@ verdict says (SHD-10) after the header lines: a line with the level and
 the counts of the verdict line (trusted functions, trusted fields,
 declared effects, trusted contracts, library functions), and a line for
 each trusted function and field, each declared effect with its effect,
-each trusted contract, each library function the product calls and the
-standard library it was built against. A product without a level gets
+each trusted contract, each library function the product calls, the
+standard library it was built against, and each function the compiler
+emits for the language that the client's link is to supply (SHD-17,
+`shield-compiler-support memcpy`). A product without a level gets
 the receipt without these lines, which says nothing about Shield; a
 program gets no receipt.
 When pork reads a receipt with the line, it checks it against the
@@ -449,7 +451,10 @@ file name, so two libraries are told apart in a client's assumptions. There is n
   a function the client is to supply, stops the build.
   Without one, only what the compiler emits for the language (SHD-15,
   class 4) may stay outside, for the client's link to supply; any other
-  reference stops the build.
+  reference stops the build. Each such function is named: in the
+  result's `external` and the report (`external: memcpy (code the
+  compiler emits for the language, linked by the client)`), and in the
+  receipt (SHD-11).
 - The members may run nothing before `main` (no static initialisation,
   SHD-16), since they would run in the client.
 - A library product has no archives of its own and no pork runtime.

@@ -243,7 +243,10 @@ for a program, and the library is not linked but named, for the client
 to link. A reference the library's files do not define (a function the
 client is to supply) stops the build. Without it, a reference outside the archive stops the build,
 except what the compiler emits for the language (`memcpy` for a struct
-copy, for example). The specification is SHD-17.
+copy, `__divti3` for a 128-bit division). Those are named, in the
+report and the result's `external`, and in the receipt as
+`shield-compiler-support memcpy`: the client's link supplies them. The
+specification is SHD-17.
 
 `--receipt-out=FILE` with `--shield` writes the receipt of the library's
 interface for its clients (see receipts in the reference), with the
