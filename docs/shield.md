@@ -101,9 +101,10 @@ for struct copies and zeroing) or `assert` without a C library sets
 built freestanding, and the builder proves the bodies of `memcpy`,
 `memmove` and `memset` with cbmc against the C standard's meaning for
 every length: the bytes after the call, nothing else written, the value
-returned. `__assert_fail` has no proof: the builder checks in the linked
-product that it traps. It also checks there that the runtime functions
-make no calls (no loop became a call of itself). The runtime is not
+returned. `__assert_fail` has no proof. The builder checks the linked
+product: the runtime functions make no calls (no loop became a call of
+itself), and every path through `__assert_fail`'s own instructions
+reaches its trap before it could return. The runtime is not
 analysed as product code (it defines reserved names and takes `void*`,
 STN-248): it is listed with its proofs and counts as Silver, so it limits a
 Gold product. The analysis trusts exactly these names.

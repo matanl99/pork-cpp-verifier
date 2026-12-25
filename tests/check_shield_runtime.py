@@ -1,4 +1,5 @@
 """pork's Shield runtime: built, proved for every length, linked and replayed."""
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -39,3 +40,31 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_bytes(original)
     plan.write_text(json.dumps(dict(language="c11", sources=["main.c"], runtime="yes")))
     assert "runtime is true or false" in call("yes", "--build", plan, ok=False)
+
+    # SHD-7: the builder follows __assert_fail's own instructions from its
+    # entry. A ud2 in memset does not stand for it: one that returns, or
+    # traps on one path only, is refused; the epilogue -O0 writes behind
+    # the ud2 is never reached.
+    spec = importlib.util.spec_from_file_location("shield_build", builder)
+    shield_build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shield_build)
+    body = ("#include <stddef.h>\n"
+            "void *memcpy(void *d, const void *s, size_t n) { (void)s; (void)n; return d; }\n"
+            "void *memmove(void *d, const void *s, size_t n) { (void)s; (void)n; return d; }\n"
+            "void *memset(void *d, int c, size_t n) { (void)c; if (n > 1000000) __builtin_trap(); return d; }\n"
+            "@ASSERT@\nint main(void) { return 0; }\n")
+    head = "void __assert_fail(const char *a, const char *f, unsigned l, const char *fn) "
+    for name, text, refused in (
+            ("traps", "_Noreturn " + head + "{ (void)a; (void)f; (void)l; (void)fn; __builtin_trap(); }", None),
+            ("returns", head + "{ (void)a; (void)f; (void)l; (void)fn; }", "can return"),
+            ("one_path", head + "{ (void)a; (void)f; (void)fn; if (l == 7) __builtin_trap(); }", "can return")):
+        work = root / ("trap_" + name)
+        work.mkdir()
+        (work / "rt.c").write_text(body.replace("@ASSERT@", text))
+        subprocess.run(["clang", "--target=x86_64-unknown-linux-gnu", "-O0", "-ffreestanding", "-nostdlib", "-static",
+                        "-e", "main", "rt.c", "-o", "product"], cwd=work, check=True)
+        try:
+            shield_build.check_runtime_calls(work)
+            assert refused is None, name
+        except ValueError as error:
+            assert refused is not None and refused in str(error), (name, error)

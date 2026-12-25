@@ -307,6 +307,12 @@ to the function whose verdict covers it, or named as a gap.
 
 ### Fixes
 
+- **The Shield builder checks that `__assert_fail` itself traps.** It
+  looked for a `ud2` anywhere in the linked runtime, so one in `memset`
+  would have passed an `__assert_fail` that returns. It now follows
+  `__assert_fail`'s own instructions from its entry: every path must
+  reach the trap before a return or a jump out of it (SHD-7).
+
 - **A static lambda is not a mutable lambda.** A C++23 lambda with a
   `static` call operator (`[](int y) static { ... }`) was refused as
   "mutable lambda (state between calls)", since such an operator is not
@@ -328,7 +334,8 @@ to the function whose verdict covers it, or named as a gap.
 - **The proved runtime for Shield**: the notes said the builder "proves
   each body" of the runtime. It proves `memcpy`, `memmove` and `memset`.
   The assert handler has no proof: the builder checks in the linked
-  product that it traps and makes no call. The Shield document and
+  product that it makes no call and, as of this release, that every path
+  through it reaches its trap. The Shield document and
   SHD-7 now say so.
 
 ### Building and testing pork

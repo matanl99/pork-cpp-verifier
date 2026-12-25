@@ -209,7 +209,41 @@ def check_runtime_calls(work):
     require(all(f"<{name}>:" in text for name in RUNTIME), "pork runtime functions missing from the product")
     mnemonics = [m.group(1) for m in re.finditer(r"^\s*[0-9a-f]+:\s+(\S+)", text, re.M)]
     require(mnemonics and not any(m.startswith("call") for m in mnemonics), "pork runtime makes a call")
-    require("ud2" in mnemonics, "pork runtime __assert_fail does not trap")
+    # SHD-7: __assert_fail itself traps and cannot return. Its own
+    # instructions are followed from its entry: every path reaches a ud2
+    # before a ret, a jump out of it or its end. A ud2 elsewhere (after
+    # unreachable code in memset) proves nothing, and a ret behind the ud2
+    # (the epilogue -O0 still writes) is never reached.
+    block = re.search(r"^[0-9a-f]+ <__assert_fail>:\n(.*?)(?=^[0-9a-f]+ <|\Z)", text, re.M | re.S)
+    require(block is not None, "pork runtime __assert_fail missing from the product")
+    code = {}
+    for m in re.finditer(r"^\s*([0-9a-f]+):\s+(\S+)(.*)$", block.group(1), re.M):
+        target = re.match(r"\s*(?:0x)?([0-9a-f]+)\s+<([^>+]+)", m.group(3))
+        code[int(m.group(1), 16)] = (m.group(2), target)
+    addresses = sorted(code)
+    require(addresses, "pork runtime __assert_fail has no instructions")
+    following = dict(zip(addresses, addresses[1:]))
+    seen, todo, trapped = set(), [addresses[0]], False
+    while todo:
+        at = todo.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        mnemonic, target = code[at]
+        if mnemonic == "ud2":
+            trapped = True
+            continue
+        require(not mnemonic.startswith("ret"), "pork runtime __assert_fail can return")
+        nexts = []
+        if mnemonic.startswith("j"):
+            require(target is not None and target.group(2) == "__assert_fail" and int(target.group(1), 16) in code,
+                    "pork runtime __assert_fail jumps out of itself")
+            nexts.append(int(target.group(1), 16))
+        if mnemonic not in ("jmp", "jmpq"):
+            require(at in following, "pork runtime __assert_fail runs past its end")
+            nexts.append(following[at])
+        todo.extend(nexts)
+    require(trapped, "pork runtime __assert_fail does not trap")
 
 
 # SHD-15, SHD-16: a product that links the standard library starts as the
