@@ -301,6 +301,17 @@ int sum(const Pt& p);
     assert p.returncode == 0, p.stderr
     report = json.loads(command(pork, "--shield=free_abstract_own", "--shield-json", expected=1))
     assert report["level"] is None and "std" not in report, report
+    # A definition with internal linkage in another unit is no
+    # definition the link can use: still refused.
+    (root / "own.cpp").write_text('static void spin() __asm__("__cxa_pure_virtual");\n'
+                                  "static void spin() { for (;;) {} }\nvoid (*keep)() = spin;\n")
+    (root / "free.cpp").write_text("struct Shape { virtual int area() const = 0; protected: ~Shape() = default; };\n"
+                                   "struct Sq final : Shape { int area() const override; };\n"
+                                   "int Sq::area() const { return 4; }\n"
+                                   "int use() { Sq q; const Shape& r = q; return r.area(); }\n")
+    p = build("free_abstract_static", sources=["own.cpp", "free.cpp"], product="library")
+    assert p.returncode != 0 and "unit2.o refers to the C++ support library (__cxa_pure_virtual)" in p.stderr, \
+        p.stderr
     (root / "main.cpp").write_text(shape + "int main() { return use(1) - 1; }\n")
     p = build("free_abstract_program", sources=["main.cpp"])
     assert p.returncode != 0 and "refers to the C++ support library" in p.stderr, p.stderr

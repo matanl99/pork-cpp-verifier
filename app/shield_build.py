@@ -147,7 +147,8 @@ def freestanding(work, objects):
     name the product's objects do not define (a pure virtual function's
     entry, operator delete of a deleting destructor)."""
     defined = {line for obj in objects
-               for line in run(work, "llvm-nm", "--defined-only", "--format=just-symbols", obj).decode().splitlines()}
+               for line in run(work, "llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols",
+                               obj).decode().splitlines()}
     for obj in objects:
         refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
         support = sorted(r for r in refs if r.startswith(CXX_SUPPORT) and r not in defined)
