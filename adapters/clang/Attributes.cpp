@@ -265,7 +265,7 @@ std::map<std::string, std::string> declarationAttributes(ASTContext& ctx, const 
     Finder(ASTContext& c, const std::vector<UnknownPragma>& i) : ctx(c), ignored(i) {}
     bool VisitFunctionDecl(FunctionDecl* fd) override {
       if (fd->isThisDeclarationADefinition() || fd->isImplicit() ||
-          pork::library::systemLocation(ctx.getSourceManager(), ctx.getSourceManager().getExpansionLoc(fd->getLocation())))
+          pork::library::systemCodeAt(*fd, ctx.getSourceManager().getExpansionLoc(fd->getLocation())))
         return true;
       Walk w{ctx};
       w.attrs(*fd, "the function");

@@ -1,6 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <map>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
@@ -20,8 +24,8 @@ namespace pork::library {
 // std is a library call for flow, and its body is still inspected.
 enum class Origin {
   project,                // declared outside a system header
-  projectSpecialization,  // in namespace std, declared outside a system header
-  std,                    // in namespace std or __gnu_cxx, in a system header
+  projectSpecialization,  // in namespace std, outside the implementation's headers
+  std,                    // in namespace std or __gnu_cxx, in the implementation's headers
   libc,                   // in a system header, at namespace scope outside a namespace
   outside,                // in a system header, any other library
 };
@@ -46,16 +50,86 @@ inline bool stdContext(const clang::DeclContext& dc) {
   return dc.isStdNamespace();
 }
 
-inline bool systemDeclaration(const clang::Decl& d) {
-  return systemLocation(d.getASTContext().getSourceManager(), d.getLocation());
+// STN-67: the implementation's headers. clang marks a header found
+// through any system include directory as a system header, and keeps the
+// directories the driver adds for the implementation (-internal-isystem,
+// -internal-externc-isystem: the C++ library's, the C library's, the
+// compiler's own) in the same group as every other system directory
+// (-isystem, -cxx-isystem from CPLUS_INCLUDE_PATH, -iwithprefix, a cc1
+// flag through -Xclang), and a header can declare itself a system header
+// (#pragma GCC system_header). Only the driver's job tells them apart.
+//
+// For the unit being analysed, ClangFactsSource builds the driver's job
+// for the command (`internal`, before each compile) and, once the unit's
+// search paths are known, resolves them and the unit's other system
+// directories. When the job cannot be built, none is the implementation's
+// (std code is then analysed, never trusted unseen). Outside a pork
+// analysis (a unit test, another tool) every system header is taken for
+// the implementation's, as before.
+struct ImplementationHeaders {
+  bool analysed = false;                     // a pork analysis set it for this unit
+  std::vector<std::string> internal;         // its -internal-(externc-)isystem directories
+  const clang::SourceManager* sm = nullptr;  // the unit `dirs` and `files` are for
+  std::vector<std::string> dirs;             // the implementation's: real paths, each ending in '/'
+  std::vector<std::string> namedDirs;        // the unit's other system directories, real paths
+  std::map<unsigned, bool> files;            // FileID -> an implementation header
+};
+inline thread_local ImplementationHeaders implementationHeaders;
+
+// The location is in one of the implementation's headers.
+inline bool implementationLocation(const clang::SourceManager& sm, clang::SourceLocation at) {
+  auto& h = implementationHeaders;
+  if (h.sm != &sm) return true;
+  const clang::FileID id = sm.getFileID(sm.getExpansionLoc(at));
+  auto [it, fresh] = h.files.try_emplace(id.getHashValue(), false);
+  if (fresh)
+    if (auto file = sm.getFileEntryRefForID(id)) {
+      // The deepest directory the header is under decides: a directory
+      // the command line names inside the implementation's (-isystem
+      // /usr/include/dep) is not the implementation's, and naming one of
+      // the implementation's parents (-isystem /usr/include) does not
+      // make the C++ library below it the program's.
+      const llvm::StringRef path = sm.getFileManager().getCanonicalName(*file);
+      std::size_t implementation = 0, named = 0;
+      for (const std::string& dir : h.dirs)
+        if (path.starts_with(dir)) implementation = std::max(implementation, dir.size());
+      for (const std::string& dir : h.namedDirs)
+        if (path.starts_with(dir)) named = std::max(named, dir.size());
+      it->second = implementation > named;
+    }
+  return it->second;
 }
 
 inline bool loanNamespace(const clang::Decl& d);
 
+// STN-67: a declaration in std's namespaces is the standard library's
+// only in the implementation's own headers. One in another system header
+// (a dependency through -isystem, CMake's SYSTEM include directories, or
+// #pragma GCC system_header) is the program's code, a specialization of a std template
+// most of all: its body is analysed and pork's trust in std does not
+// cover it.
+inline bool stdOutsideTheImplementation(const clang::Decl& d) {
+  return loanNamespace(d) && !implementationLocation(d.getASTContext().getSourceManager(), d.getLocation());
+}
+
+// A location of d (its expansion, the start of its range) in a system
+// header, and d the library's: what systemDeclaration asks, at a location
+// of the caller's choosing.
+inline bool systemCodeAt(const clang::Decl& d, clang::SourceLocation at) {
+  return systemLocation(d.getASTContext().getSourceManager(), at) && !stdOutsideTheImplementation(d);
+}
+
+inline bool systemDeclaration(const clang::Decl& d) {
+  return systemLocation(d.getASTContext().getSourceManager(), d.getLocation()) && !stdOutsideTheImplementation(d);
+}
+
 inline OriginOf origin(const clang::Decl& d) {
   if (!systemDeclaration(d))
-    return inStdNamespace(d) ? OriginOf{Origin::projectSpecialization, "in namespace std, outside a system header"}
-                             : OriginOf{Origin::project, "outside a system header"};
+    return !inStdNamespace(d) ? OriginOf{Origin::project, "outside a system header"}
+           : systemLocation(d.getASTContext().getSourceManager(), d.getLocation())
+               ? OriginOf{Origin::projectSpecialization,
+                          "in namespace std, in a system header that is not the implementation's"}
+               : OriginOf{Origin::projectSpecialization, "in namespace std, outside a system header"};
   if (loanNamespace(d)) return {Origin::std, "in namespace std or __gnu_cxx, in a system header"};
   if (d.getDeclContext()->getRedeclContext()->isTranslationUnit())
     return {Origin::libc, "at namespace scope in a system header"};

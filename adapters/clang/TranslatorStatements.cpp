@@ -1406,10 +1406,10 @@ bool Translator::quietConstruction(const Expr* e) const {
   const auto* ce = dyn_cast<CXXConstructExpr>(e);
   if (ce == nullptr) return false;
   const CXXConstructorDecl* ctor = ce->getConstructor();
-  if (pork::library::systemLocation(sm_, sm_.getExpansionLoc(ctor->getLocation()))) return true;
+  if (pork::library::systemCodeAt(*ctor, sm_.getExpansionLoc(ctor->getLocation()))) return true;
   if (ctor->isInheritingConstructor()) {
     const CXXConstructorDecl* from = ctor->getInheritedConstructor().getConstructor();
-    return from != nullptr && pork::library::systemLocation(sm_, sm_.getExpansionLoc(from->getLocation()));
+    return from != nullptr && pork::library::systemCodeAt(*from, sm_.getExpansionLoc(from->getLocation()));
   }
   const auto* body = dyn_cast_or_null<CompoundStmt>(ctor->getBody());
   if (body == nullptr || !body->body_empty()) return false;
@@ -1429,7 +1429,8 @@ bool Translator::quietConstruction(const Expr* e) const {
     if (const auto* ew = dyn_cast<ExprWithCleanups>(x)) x = ew->getSubExpr();
     if (init->isBaseInitializer()) {
       const auto* bc = dyn_cast<CXXConstructExpr>(x->IgnoreImplicit());
-      if (bc == nullptr || !pork::library::systemLocation(sm_, sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
+      if (bc == nullptr ||
+          !pork::library::systemCodeAt(*bc->getConstructor(), sm_.getExpansionLoc(bc->getConstructor()->getLocation())))
         return false;
       for (unsigned i = 0; i < bc->getNumArgs(); ++i)
         if (!isa<CXXDefaultArgExpr>(bc->getArg(i)) && !plain(bc->getArg(i), bc->getConstructor()->getParamDecl(i)->getType()))

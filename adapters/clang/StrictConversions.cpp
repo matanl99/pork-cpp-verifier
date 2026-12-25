@@ -83,7 +83,7 @@ struct Check {
 
   bool system(const Decl* d) const {
     const SourceManager& sm = ctx.getSourceManager();
-    return d != nullptr && pork::library::systemLocation(sm, sm.getExpansionLoc(d->getLocation()));
+    return d != nullptr && pork::library::systemCodeAt(*d, sm.getExpansionLoc(d->getLocation()));
   }
 
   // The bits a stored value is known to fit in, step by step: a

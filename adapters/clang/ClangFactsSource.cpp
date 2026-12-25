@@ -41,6 +41,7 @@
 #include <clang/AST/Mangle.h>
 #include <clang/AST/ParentMapContext.h>
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/Driver/CreateInvocationFromArgs.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/ASTUnit.h>
 #include <clang/Frontend/FrontendAction.h>
@@ -531,7 +532,7 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     for (const FunctionDecl* d : base->redecls()) {
       SourceRange dr = d->getSourceRange();
       SourceLocation db = sm_.getExpansionLoc(dr.getBegin()), de = sm_.getExpansionLoc(dr.getEnd());
-      if (db.isInvalid() || pork::library::systemLocation(sm_, db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
+      if (db.isInvalid() || pork::library::systemCodeAt(*d, db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
       FileID f = sm_.getFileID(db);
       unsigned lo = sm_.getFileOffset(db), hi = sm_.getFileOffset(de), from = leadOf(*d, f, lo);
       for (const CompilerCode::Group& g : code_.groups)
@@ -1520,7 +1521,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       return true;
     const SourceManager& sm = ctx_.getSourceManager();
     SourceLocation loc = sm.getExpansionLoc(v->getLocation());
-    if (pork::library::systemLocation(sm, loc)) return true;
+    if (pork::library::systemCodeAt(*v, loc)) return true;
     std::string usr = usrOf(*v);
     if (usr.empty()) return true;
     usr = "init:" + usr;
@@ -1631,7 +1632,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
     const SourceManager& sm = ctx_.getSourceManager();
     SourceLocation loc = sm.getExpansionLoc(fd->getLocation());
-    if (pork::library::systemLocation(sm, loc)) return true;
+    if (pork::library::systemCodeAt(*fd, loc)) return true;
 
     std::string usr = usrOf(*fd);
     if (usr.empty()) return true;
@@ -2548,6 +2549,26 @@ class Action : public ASTFrontendAction {
     return true;
   }
   bool BeginSourceFileAction(CompilerInstance& ci) override {
+    // STN-67: the implementation's headers are those under the directories
+    // the driver added (the adjuster above); the unit's other system
+    // directories are the program's. A job that could not be built gives
+    // no such directory: then no system header is the implementation's,
+    // and std code is analysed, never trusted unseen.
+    if (auto& h = pork::library::implementationHeaders; h.analysed) {
+      h.sm = &ci.getSourceManager();
+      h.dirs.clear();
+      h.namedDirs.clear();
+      h.files.clear();
+      FileManager& fm = ci.getFileManager();
+      auto add = [&](std::vector<std::string>& to, llvm::StringRef path) {
+        if (auto dir = fm.getOptionalDirectoryRef(path)) to.push_back(fm.getCanonicalName(*dir).str() + "/");
+      };
+      for (const std::string& path : h.internal) add(h.dirs, path);
+      for (const auto& entry : ci.getHeaderSearchOpts().UserEntries)
+        if (entry.Group != frontend::Quoted && entry.Group != frontend::Angled &&
+            std::ranges::find(h.internal, entry.Path) == h.internal.end())
+          add(h.namedDirs, entry.Path);
+    }
     if (names_.collectCpp) {
       for (const auto& entry : ci.getHeaderSearchOpts().UserEntries)
         if (entry.Group == frontend::Angled)
@@ -3069,6 +3090,46 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   });
   tool.appendArgumentsAdjuster(getInsertArgumentAdjuster(
       CommandLineArguments{"-Wno-error", "-Wno-unknown-warning-option"}, ArgumentInsertPosition::END));
+  // STN-67: the implementation's include directories are those the driver
+  // adds itself for the toolchain, which it passes to cc1 as
+  // -internal-isystem and -internal-externc-isystem (the C++ library, the
+  // C library, the compiler's own headers). Every other system directory
+  // (-isystem, CPLUS_INCLUDE_PATH, -iwithprefix, -Xclang -isystem, ...) is
+  // the program's. clang's header search keeps them in one group, so the
+  // driver's job for this command is built here to read them. A directory
+  // the command itself spells anywhere (as an argument, or after '=' or
+  // ',') is not the toolchain's, whatever flag carried it to cc1
+  // (-Xclang -internal-isystem). The adjuster runs right before each
+  // compile, on this thread.
+  tool.appendArgumentsAdjuster([](const CommandLineArguments& args, llvm::StringRef) {
+    std::vector<const char*> argv;
+    for (const std::string& a : args) argv.push_back(a.c_str());
+    std::vector<std::string> cc1;
+    DiagnosticOptions options;
+    IgnoringDiagConsumer ignore;
+    CreateInvocationOptions create;
+    create.Diags = CompilerInstance::createDiagnostics(*llvm::vfs::getRealFileSystem(), options, &ignore,
+                                                       /*ShouldOwnClient=*/false);
+    create.RecoverOnError = true;
+    create.CC1Args = &cc1;
+    createInvocation(argv, std::move(create));
+    std::set<std::string> spelled;
+    for (const std::string& a : args) {
+      llvm::SmallVector<llvm::StringRef, 4> parts;
+      llvm::StringRef(a).split(parts, ',');
+      for (llvm::StringRef part : parts) {
+        spelled.insert(part.str());
+        if (auto eq = part.find('='); eq != llvm::StringRef::npos) spelled.insert(part.drop_front(eq + 1).str());
+      }
+    }
+    auto& h = pork::library::implementationHeaders;
+    h = {};
+    h.analysed = true;
+    for (std::size_t i = 0; i + 1 < cc1.size(); ++i)
+      if (cc1[i] == "-internal-isystem" || cc1[i] == "-internal-externc-isystem")
+        if (const std::string& dir = cc1[++i]; !spelled.contains(dir)) h.internal.push_back(dir);
+    return args;
+  });
   // PORK_PRE blir ett anrop som pork ser (se include/pork/annotations.hpp).
   tool.appendArgumentsAdjuster(
       getInsertArgumentAdjuster("-DPORK_ANALYSIS", ArgumentInsertPosition::END));

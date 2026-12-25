@@ -9,6 +9,20 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **A specialization of a std template in an `-isystem` header is
+  analysed.** pork took code in namespace std from any system header for
+  the standard library's. A `std::less<Mine>` in a header included with
+  `-isystem`, as CMake does for a `SYSTEM` include directory, was
+  trusted unseen: a comparator that writes a global or is no strict
+  weak order left its caller Stone. Code in std's namespaces is now the
+  library's only in the directories the compiler driver adds itself
+  (`-internal-isystem`), and the same header gives the verdicts it gives
+  with `-I` however it is made a system header (STN-67). A dependency's
+  std specializations in a `SYSTEM` directory are now analysed, and a
+  build that names the C++ library's directory itself (`-nostdinc++
+  -isystem /usr/include/c++/16`) has all of the library analysed as its
+  own code: more functions are not-stone there.
+
 - **A Shield library names what the compiler emits for it.** A library
   without `"stdlib"` may call `memcpy`, `memset`, `memmove` or the
   128-bit division helpers, which the compiler emits for struct copies

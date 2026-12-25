@@ -1625,7 +1625,7 @@ types in the translation units ...`). A definition with an empty list
 (`int f() { ... }`) counts as `(void)`; exception specifications and
 qualifiers on parameters are no part of the type.
 
-STN-67  User code inside std
+STN-67  User code inside std  [test: system_includes]
 A call to a function in a system header shall also be a call (STN-23) to
 every user-provided function that its instantiated body can run, followed
 transitively through other system-header functions and implicit special
@@ -1633,6 +1633,18 @@ members: constructors (`emplace_back`, `make_unique`), operators
 (`std::less` calling `operator<`), destructors (explicit calls, `delete`,
 temporaries and locals). Trusting a std function trusts the library, not the
 user code it runs. Lambdas are checked where they are written (STN-40).
+A declaration in namespace std or __gnu_cxx is the standard library's only
+in the implementation's own headers: those under the include directories
+the compiler driver adds itself for the toolchain (`-internal-isystem`,
+`-internal-externc-isystem`). One in any other system header (`-isystem`,
+as CMake gives a `SYSTEM` include directory, `CPLUS_INCLUDE_PATH`,
+`-iwithprefix`, a cc1 flag through `-Xclang`, `--system-header-prefix`)
+shall be the program's code, as with `-I`: a specialization of a std
+template there is analysed, and pork's trust in std does not cover it.
+Where one such directory lies inside one of the implementation's, or the
+other way round, the deeper one decides. Other code in such a
+header keeps the rules of a system header: a call to it needs a trust
+file.
 
 STN-24  Trusted functions
 Where a function without definition is listed in the trust file, or a
