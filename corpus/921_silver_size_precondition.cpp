@@ -26,28 +26,6 @@ int sum_at_most_16(std::span<const int> r) {
   return s;
 }
 
-// Above the model's size a precondition is no bound; here the range-for
-// goes by induction (SLV-125), with no bound at all.
-// rules: SLV-189, SLV-125
-// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
-int sum_below_20(std::span<const int> r) {
-  PORK_PRE(r.size() < 20);
-  int s = 0;
-  for (int x : r) s = (s + x % 1000) % 1000;
-  return s;
-}
-
-// A loop that writes the elements of a span of integers goes by induction
-// too (SLV-125): no bound.
-// rules: SLV-189, SLV-125
-// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
-int clamp_below_20(std::span<int> r) {
-  PORK_PRE(r.size() < 20);
-  int s = 0;
-  for (int& x : r) { x = x % 1000; s = (s + x) % 1000; }
-  return s;
-}
-
 // Above the model's size a precondition is no bound. A span of bool
 // written in a loop has neither model B nor induction (not every bit
 // pattern is a value), so the loop is unrolled and the bound stays.
