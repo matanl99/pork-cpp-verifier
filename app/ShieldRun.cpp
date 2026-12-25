@@ -1,18 +1,17 @@
 #include "ShieldRun.hpp"
+#include "ShieldReport.hpp"
 
 #include "Assumptions.hpp"
 #include "Receipt.hpp"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
 #include <llvm/Demangle/Demangle.h>
-#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/SHA256.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
 #include <algorithm>
-#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -120,41 +119,6 @@ void Report::function(const FunctionFacts& f, const Verdict& v) {
 namespace {
 using namespace llvm::json;
 
-std::string label(Level level) {
-  switch (level) {
-    case Level::stone: return "stone";
-    case Level::bronze: return "bronze";
-    case Level::silver: return "silver";
-    case Level::gold: return "gold";
-  }
-  return "unknown";
-}
-
-// The marks of the text report: as in an ordinary run (--color, NO_COLOR,
-// a terminal on stdout), with the verdict words always shown.
-std::string leading(bool color, TextReport::Badge badge) {
-  return TextReport::leadingMark(color, VerdictStyle::both, badge);
-}
-
-TextReport::Badge badgeOf(const std::string& status) {
-  using B = TextReport::Badge;
-  return status == "gold" ? B::gold : status == "silver" ? B::silver : status == "bronze" ? B::bronze
-       : status == "stone" ? B::stone : status == "trusted" ? B::trusted : B::notStone;
-}
-
-// SHD-10: the trust a product with a level rests on, counted on the verdict
-// line itself, so that it never reads like a product without trust.
-std::string counted(std::size_t n, const char* what) {
-  return ", " + std::to_string(n) + " " + what + (n == 1 ? "" : "s");
-}
-
-// The Shield verdict of the executable: `🛡️ Shield: gold`, or with trust
-// `🛡️ Shield: stone, 1 trusted function, 1 declared effect`.
-void verdictLine(bool color, const std::optional<Level>& level, const std::string& trust = "") {
-  std::cout << leading(color, TextReport::Badge::shield) << "Shield: " << (level ? label(*level) : "unavailable")
-            << (level ? trust : "") << '\n';
-}
-
 int unavailable(bool json, bool color, const std::string& reason, int code) {
   if (json)
     llvm::outs() << Value(Object{{"level", nullptr}, {"complete", false}, {"reason", reason}}) << '\n';
@@ -172,128 +136,74 @@ std::string fileDigest(const std::string& path) {
   return llvm::toHex(sha.final(), /*LowerCase=*/true);
 }
 
-int summarize(const Run& run, const Object& data, bool json, bool color, bool gold,
-              const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
-  std::vector<Evidence> results;
+// The result of the run, from the inventory the verifier gave (data) and
+// what the analysis reported.
+ShieldResult result(const Run& run, const Object& data, bool gold, const std::vector<std::string>& trustFiles) {
+  std::vector<Evidence> evidence;
   for (const auto& item : run.inventory.items) {
     auto it = run.functions.find(item.function.usr);
     if (it != run.functions.end() && it->second.result && item.role == Role::product) {
       const Run::Function& f = it->second;
-      results.push_back({item.function, f.result->first, f.result->second, f.references, f.analysedCalls, f.unlisted});
+      evidence.push_back({item.function, f.result->first, f.result->second, f.references, f.analysedCalls, f.unlisted});
     }
   }
-  const auto report = assess(run.inventory, results);
+  const auto report = assess(run.inventory, evidence);
+  ShieldResult r;
+  r.artifact = run.inventory.artifact;
+  r.complete = report.coverage.complete();
+  r.level = report.level;
+  r.goldRun = gold;
   // SHD-17: a library product, its archive and its interface.
-  const bool library = data.getString("product") && *data.getString("product") == "library";
-  Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
-             {"level", report.level ? Value(label(*report.level)) : Value(nullptr)}};
-  if (library) out["product"] = "library";
+  r.library = data.getString("product") && *data.getString("product") == "library";
+  r.interfaceFunctions = run.interface.size();
   // SHD-6, SHD-10: the product's trusted functions (with the hash of each
   // definition's text), the trusted fields its functions rest on, and the
   // declared effects, listed apart from the trusted functions.
-  std::set<std::string> trustedFunctions, trustedFields;
-  std::map<std::string, std::string> declared;
   for (const auto& f : report.trusted) {
     const Run::Function& function = run.functions.at(f.usr);
-    trustedFunctions.insert(function.name);
-    if (function.effect) declared.emplace(function.name, *function.effect);
+    r.trustedFunctions.insert(function.name);
+    if (function.effect) r.declaredEffects.emplace(function.name, *function.effect);
   }
   for (const auto& [key, ev] : report.evidence)
     for (const auto& a : ev.verdict.assumptions)
-      if (trustedField(a)) trustedFields.insert(a.text.substr(std::string_view("trusted field ").size()));
-  std::string trust;
-  if (!trustedFunctions.empty()) trust += counted(trustedFunctions.size(), "trusted function");
-  if (!trustedFields.empty()) trust += counted(trustedFields.size(), "trusted field");
-  if (!declared.empty()) trust += counted(declared.size(), "declared effect");
+      if (trustedField(a)) r.trustedFields.insert(a.text.substr(std::string_view("trusted field ").size()));
   // SHD-13: the contracts of trusted functions the product's proofs assumed
   // (`the contract of half`), each with its --contracts file and its hash.
-  // A contract whose file the run does not know has neither (`unknown file`).
-  std::map<std::string, std::optional<Run::ContractFile>> contracted;
   for (const auto& [key, ev] : report.evidence)
     for (const auto& a : ev.verdict.assumptions)
       if (assumptionKind(a.text) == AssumptionKind::contract) {
         std::string name = a.text.substr(kContractOf.size());
         auto file = run.contractOf.find(name);
-        contracted.emplace(name, file != run.contractOf.end() ? std::optional(file->second) : std::nullopt);
+        r.contracts.emplace(name, file != run.contractOf.end()
+                                      ? std::optional(ShieldResult::Contract{file->second.file, file->second.sha256})
+                                      : std::nullopt);
       }
-  if (!contracted.empty()) trust += counted(contracted.size(), "trusted contract");
-  Array contracts;
-  for (const auto& [name, file] : contracted)
-    contracts.push_back(Object{{"name", name}, {"file", file ? file->file : ""},
-                               {"sha256", file ? Value(file->sha256) : Value(nullptr)}});
   // SHD-15: the library functions the product's analysed functions call,
   // with their callers, and the library itself with its version.
-  const auto* std = data.getObject("std");
-  std::map<std::string, std::set<std::string>> libraryCalls;
   for (const auto& [key, ev] : report.evidence)
     if (!report.trusted.contains(key) && !report.uncovered.contains(key))
-      for (const auto& r : ev.references)
-        if (!languageSupport(r)) libraryCalls[llvm::demangle(r)].insert(run.functions.at(key.usr).name);
-  std::vector<std::string> versions;
-  if (std) {
-    for (const auto& v : *std->getArray("versions")) versions.push_back(v.getAsString()->str());
-    if (!libraryCalls.empty()) trust += counted(libraryCalls.size(), "library function");
-    trust += ", assuming " + llvm::join(versions, ", ");
-    Array calls;
-    for (const auto& [name, callers] : libraryCalls)
-      calls.push_back(Object{{"name", name}, {"callers", Array(std::vector<std::string>(callers.begin(), callers.end()))}});
-    out["std"] = Object{{"library", *std->get("library")}, {"versions", Array(versions)},
-                        {"members", *std->get("members")}, {"functions", std::move(calls)}};
+      for (const auto& ref : ev.references)
+        if (!languageSupport(ref)) r.libraryCalls[llvm::demangle(ref)].insert(run.functions.at(key.usr).name);
+  auto stringsOf = [](const Array* array) {
+    std::vector<std::string> out;
+    if (array)
+      for (const auto& v : *array) out.push_back(v.getAsString()->str());
+    return out;
+  };
+  if (const auto* std = data.getObject("std")) {
+    ShieldResult::Std s;
+    s.library = std->getString("library")->str();
+    s.versions = stringsOf(std->getArray("versions"));
+    s.members = stringsOf(std->getArray("members"));
     // SHD-15, classes 3 and 5: the std code covered std code reaches.
-    Array implementation;
-    if (const auto* reached = std->getArray("implementation"))
-      for (const auto& s : *reached)
-        if (!run.projectStd.contains(s.getAsString()->str()))
-          implementation.push_back(llvm::demangle(s.getAsString()->str()));
-    (*out.getObject("std"))["implementation"] = std::move(implementation);
+    for (const auto& name : stringsOf(std->getArray("implementation")))
+      if (!run.projectStd.contains(name)) s.implementation.push_back(llvm::demangle(name));
+    r.std = std::move(s);
   }
-  Array trustOut;
-  for (const auto& file : trustFiles) trustOut.push_back(Object{{"file", file}, {"sha256", fileDigest(file)}});
-  out["trust_files"] = std::move(trustOut);
-  Array effects;
-  for (const auto& [name, effect] : declared) effects.push_back(Object{{"name", name}, {"effect", effect}});
-  out["trusted"] = Object{{"functions", Array(std::vector<std::string>(trustedFunctions.begin(), trustedFunctions.end()))},
-                          {"fields", Array(std::vector<std::string>(trustedFields.begin(), trustedFields.end()))},
-                          {"effects", std::move(effects)}, {"contracts", std::move(contracts)}};
-  // The verdict stands first, where it has always been, and again last,
-  // after the summary, where the reader of a long report looks.
-  if (!json) {
-    verdictLine(color, report.level, trust);
-    std::cout << "  artifact: " << run.inventory.artifact << '\n';
-    if (library)
-      std::cout << "  library: product.a, " << run.interface.size() << " interface function"
-                << (run.interface.size() == 1 ? "" : "s") << ", linked by its clients\n";
-    for (const auto& name : trustedFunctions) std::cout << "  trusted function: " << name << '\n';
-    for (const auto& name : trustedFields) std::cout << "  trusted field: " << name << '\n';
-    for (const auto& [name, effect] : declared) std::cout << "  declared effect: " << name << ": " << effect << '\n';
-    for (const auto& [name, file] : contracted)
-      std::cout << "  trusted contract: " << name << " ("
-                << (file ? file->file + " sha256 " + file->sha256 : std::string("unknown file")) << ")\n";
-    if (std)
-      std::cout << "  standard library: " << llvm::join(versions, ", ") << " ("
-                << (library ? std::string("linked by the client")
-                            : std::to_string(std->getArray("members")->size()) + " archive members and startup objects")
-                << (out.getObject("std")->getArray("implementation") &&
-                            !out.getObject("std")->getArray("implementation")->empty()
-                        ? ", " + std::to_string(out.getObject("std")->getArray("implementation")->size()) +
-                              " functions reached from the library functions"
-                        : "")
-                << ")\n";
-    for (const auto& [name, callers] : libraryCalls)
-      std::cout << "  library function: " << name << " (called by " << llvm::join(callers, ", ") << ")\n";
-    for (const auto& file : trustFiles) std::cout << "  trust file: " << file << " sha256 " << fileDigest(file) << '\n';
-  }
-  // The summary as in an ordinary run: per level the product functions that
-  // reached it or a higher one, then trusted and not-stone.
-  std::array<TextReport::SummaryCount, 7> levels;
-  unsigned bounded[2] = {0, 0}, scoped[2] = {0, 0}, contractedCount[2] = {0, 0};
-  for (const char* key : {"external", "specification", "unused"}) {
-    out[key] = *data.get(key);
-    if (!json)
-      for (const auto& item : *data.getArray(key))
-        std::cout << "  " << key << ": " << item.getAsString()->str() << '\n';
-  }
-  Array gaps, functions;
+  for (const auto& file : trustFiles) r.trustFiles.emplace_back(file, fileDigest(file));
+  r.external = stringsOf(data.getArray("external"));
+  r.specification = stringsOf(data.getArray("specification"));
+  r.unused = stringsOf(data.getArray("unused"));
   for (const auto& gap : report.coverage.gaps) {
     auto reason = gap.function.object + " " + gap.function.usr + ": " + gap.reason;
     // SHD-15: code of the product the analysis has no verdict of its own
@@ -307,125 +217,58 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                     : "") +
                " (SHD-15)";
     }
-    gaps.push_back(reason);
-    if (!json) std::cout << "  " << reason << '\n';
+    r.gaps.push_back(std::move(reason));
   }
+  auto demangled = [](const std::vector<std::string>& names) {
+    std::vector<std::string> out;
+    for (const auto& s : names) out.push_back(llvm::demangle(s));
+    return out;
+  };
   for (const auto& [key, ev] : report.evidence) {
     const auto& v = ev.verdict;
     const Run::Function& function = run.functions.at(key.usr);
-    const auto& name = function.name;
-    auto assumptions = fullAssumptions(v.assumptions);
+    ShieldResult::Row row;
+    row.name = function.name;
+    row.usr = key.usr;
+    row.object = key.object;
+    row.build = key.build;
     auto level = levelOf(v);
-    std::string status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
-    bool limiting = report.limiting.contains(key) || report.unverified.contains(key);
-    using B = TextReport::Badge;
-    const B badge = badgeOf(status);
-    if (badge == B::trusted || badge == B::notStone) {
-      ++levels[static_cast<int>(badge)].reached;
-    } else {
-      for (B b : {B::stone, B::bronze, B::silver, B::gold})
-        if (static_cast<int>(b) <= static_cast<int>(badge)) ++levels[static_cast<int>(b)].reached;
-      if (badge == B::silver || badge == B::gold) {
-        const int k = badge == B::gold ? 1 : 0;
-        if (v.sizeBound) ++bounded[k];
-        if (!v.provedFor.empty()) ++scoped[k];
-        if (std::ranges::any_of(v.assumptions, [](const Assumption& a) {
-              return assumptionKind(a.text) == AssumptionKind::contract;
-            }))
-          ++contractedCount[k];
-      }
-    }
-    functions.push_back(Object{{"name", name}, {"usr", key.usr}, {"object", key.object}, {"build", key.build},
-                               {"level", status}, {"limiting", limiting}, {"size_bound", v.sizeBound}, {"proved_for", v.provedFor},
-                               {"preconditions", Array(ev.preconditions)}, {"assumptions", Array(assumptions)},
-                               {"reason", v.reason}, {"gold_detail", v.gold.detail},
-                               {"flow_declared", v.bronze.has_value()}, {"flow_error", v.bronze.value_or("")}});
-    const bool trusted = report.trusted.contains(key);
-    const bool exported = run.interface.contains(key.usr);
-    if (library) (*functions.back().getAsObject())["interface"] = exported;
-    const auto outside = report.uncovered.find(key);
-    if (outside != report.uncovered.end()) {
-      Array names;
-      for (const auto& s : outside->second) names.push_back(llvm::demangle(s));
-      (*functions.back().getAsObject())["uncovered"] = std::move(names);
-    }
-    const auto unlisted = report.unlisted.find(key);
-    if (unlisted != report.unlisted.end()) {
-      Array names;
-      for (const auto& s : unlisted->second) names.push_back(llvm::demangle(s));
-      (*functions.back().getAsObject())["unlisted"] = std::move(names);
-    }
-    const auto& text = function.text;
-    const auto& effect = function.effect;
-    if (trusted) {
-      auto& row = *functions.back().getAsObject();
-      row["body_sha256"] = text ? Value(*text) : Value(nullptr);
-      row["declared_effect"] = effect ? Value(*effect) : Value(nullptr);
-    }
-    if (!json) {
-      std::cout << "  " << leading(color, badgeOf(status)) << key.object << " " << name << ": " << status
-                << (limiting ? " (limiting)" : "") << (exported ? " (interface)" : "") << '\n';
-      if (!v.provedFor.empty()) std::cout << "    proved for " << v.provedFor << '\n';
-      if (v.sizeBound) std::cout << "    up to " << v.sizeBound << " elements\n";
-      if (!v.reason.empty()) std::cout << "    " << v.reason << '\n';
-      if (!v.gold.detail.empty()) std::cout << "    " << v.gold.detail << '\n';
-      if (v.bronze && !v.bronze->empty()) std::cout << "    " << *v.bronze << '\n';
-      if (trusted && text) std::cout << "    definition sha256 " << *text << '\n';
-      if (trusted && effect) std::cout << "    declares " << *effect << '\n';
-      if (outside != report.uncovered.end())
-        for (const auto& s : outside->second)
-          std::cout << "    calls " << llvm::demangle(s) << ", which the analysis of " << name << " did not see (SHD-15)\n";
-      if (unlisted != report.unlisted.end())
-        for (const auto& s : unlisted->second)
-          std::cout << "    reaches " << llvm::demangle(s) << ", code of the project that is no product function (SHD-15)\n";
-      for (const auto& p : ev.preconditions) std::cout << "    requires " << p << '\n';
-      for (const auto& a : assumptions) std::cout << "    assumes " << a << '\n';
-    }
+    row.status = level ? label(*level) : (v.kind == Verdict::Kind::trusted ? "trusted" : "not-stone");
+    row.limiting = report.limiting.contains(key) || report.unverified.contains(key);
+    row.sizeBound = v.sizeBound;
+    row.provedFor = v.provedFor;
+    row.reason = v.reason;
+    row.goldDetail = v.gold.detail;
+    row.flow = v.bronze;
+    row.preconditions = ev.preconditions;
+    row.assumptions = fullAssumptions(v.assumptions);
+    row.assumesContract = std::ranges::any_of(
+        v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::contract; });
+    row.interface = run.interface.contains(key.usr);
+    if (auto it = report.uncovered.find(key); it != report.uncovered.end()) row.uncovered = demangled(it->second);
+    if (auto it = report.unlisted.find(key); it != report.unlisted.end()) row.unlisted = demangled(it->second);
+    row.trusted = report.trusted.contains(key);
+    row.definitionText = function.text;
+    row.declaredEffect = function.effect;
+    r.rows.push_back(std::move(row));
   }
   if (const auto* runtime = data.getObject("runtime"))
-    for (const auto& f : report.coverage.runtime) {
-      bool limiting = report.limiting.contains(f);
-      auto meaning = runtime->getObject("functions")->getString(f.usr)->str();
-      auto why = runtime->getString("not_stone")->str();
-      functions.push_back(Object{{"name", f.usr}, {"usr", f.usr}, {"object", f.object}, {"build", f.build},
-                                 {"level", "silver"}, {"limiting", limiting}, {"runtime", true},
-                                 {"proved", meaning}, {"not_stone", why}});
-      if (!json) {
-        std::cout << "  " << leading(color, TextReport::Badge::silver) << f.object << " " << f.usr << ": silver"
-                  << (limiting ? " (limiting)" : "") << "\n    pork runtime, proved for every length: " << meaning
-                  << "\n    not Stone: " << why << '\n';
-      }
-    }
-  out["gaps"] = std::move(gaps);
-  out["functions"] = std::move(functions);
-  if (json) {
-    llvm::outs() << Value(std::move(out)) << '\n';
-  } else {
-    // Counted: the product's functions; pork's runtime is not product code.
-    unsigned total = 0;
-    for (int i : {0, 5, 6}) total += levels[i].reached;
-    for (int k = 0; k < 2; ++k) {
-      std::string& note = levels[2 + k].note;
-      if (bounded[k]) note += " (" + std::to_string(bounded[k]) + " of them only up to a size bound)";
-      if (scoped[k]) note += " (" + std::to_string(scoped[k]) + " of them only under PORK_PROVED_FOR)";
-      if (contractedCount[k])
-        note += " (" + std::to_string(contractedCount[k]) + " of them assuming a trusted contract)";
-    }
-    for (int i = 0; i < 7; ++i) levels[i].shown = levels[i].reached != 0 || i == 6 || (gold && i == 3);
-    TextReport::summary(std::cout, color, VerdictStyle::both, total, levels);
-    verdictLine(color, report.level, trust);
-  }
+    for (const auto& f : report.coverage.runtime)
+      r.runtime.push_back({f.usr, f.object, f.build, runtime->getObject("functions")->getString(f.usr)->str(),
+                           runtime->getString("not_stone")->str(), report.limiting.contains(f)});
+  return r;
+}
+
+int summarize(const Run& run, const Object& data, bool json, bool color, bool gold,
+              const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
+  const ShieldResult r = result(run, data, gold, trustFiles);
+  if (json)
+    writeJson(llvm::outs(), r);
+  else
+    writeText(std::cout, r, color);
   // SHD-11: what the receipt of the product says about it.
-  if (receipt != nullptr && report.level) {
-    receipt->level = label(*report.level);
-    receipt->trustedFunctions.assign(trustedFunctions.begin(), trustedFunctions.end());
-    receipt->trustedFields.assign(trustedFields.begin(), trustedFields.end());
-    receipt->effects.assign(declared.begin(), declared.end());
-    for (const auto& [name, file] : contracted) receipt->trustedContracts.push_back(name);
-    for (const auto& [name, callers] : libraryCalls) receipt->libraryFunctions.push_back(name);
-    receipt->standardLibrary = llvm::join(versions, ", ");
-  }
-  return report.level ? 0 : 1;
+  if (receipt != nullptr && r.level) *receipt = receiptShield(r);
+  return r.level ? 0 : 1;
 }
 }  // namespace
 

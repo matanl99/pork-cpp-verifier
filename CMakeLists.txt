@@ -256,7 +256,7 @@ endif()
 # moved or copied together with its build directory keeps finding its own.
 file(RELATIVE_PATH PORK_CONTRACTS_REL "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 find_package(tomlplusplus 3.3 CONFIG REQUIRED)
-add_executable(pork app/main.cpp app/Config.cpp app/ShieldRun.cpp app/SilverRace.cpp)
+add_executable(pork app/main.cpp app/Config.cpp app/ShieldRun.cpp app/ShieldReport.cpp app/SilverRace.cpp)
 option(PORK_OPENCL "Build the experimental OpenCL witness search helper" OFF)
 if(PORK_OPENCL)
   find_package(OpenCL REQUIRED)
@@ -308,6 +308,8 @@ add_executable(pork_unit_tests
   tests/unit/DiamondTest.cpp
   tests/unit/ShieldTest.cpp
   tests/unit/TextReportTest.cpp
+  tests/unit/ShieldReportTest.cpp
+  app/ShieldReport.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp
   tests/unit/TrustFileTest.cpp
@@ -321,6 +323,7 @@ add_executable(pork_unit_tests
 target_link_libraries(pork_unit_tests PRIVATE pork_core pork_text pork_cache pork_cbmc pork_esbmc pork_eva pork_fuzz pork_process LLVM GTest::gtest_main)
 target_compile_definitions(pork_unit_tests PRIVATE PORK_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
 target_include_directories(pork_unit_tests SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_include_directories(pork_unit_tests PRIVATE app)
 include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 # Exercise the adapter without pulling Clang into the core unit tests.
