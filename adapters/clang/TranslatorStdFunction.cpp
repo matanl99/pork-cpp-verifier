@@ -182,7 +182,7 @@ Text Translator::stdFunctionInvoke(const VarDecl& vv, const std::vector<std::str
       TRY(x, targetsCall({t.fn->getDefinition() != nullptr ? t.fn->getDefinition() : t.fn}, "0", joined(""), at));
       one = x;
     } else {
-      TRY(name, lambdaFunction(*t.lambda->getCallOperator(), *t.lambda));
+      TRY(name, lambdaFunction(*t.lambda->getCallOperator(), t.lambda));
       std::string caps;
       for (const LambdaCapture& cap : t.lambda->captures())
         caps += (caps.empty() ? "" : ", ") + captureSlot(*v, j, *llvm::cast<VarDecl>(cap.getCapturedVar()));

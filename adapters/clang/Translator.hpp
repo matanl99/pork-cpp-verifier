@@ -622,7 +622,9 @@ class Translator {
   Text variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);
-  Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le);
+  // The C function of a lambda's call operator; `le`, its expression when
+  // there is one, places it (else the closure class does).
+  Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le);
   std::string captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar);
   Text lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
                   const std::vector<std::string>& args);

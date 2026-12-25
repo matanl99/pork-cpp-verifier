@@ -3648,3 +3648,15 @@ characters in an object of its own, as a C string parameter (SLV-45), so
 a proof can rely on nothing in the text but its end; the verdict shows
 `std::source_location text of size <= N`. Other members are not
 translated yet.
+
+SLV-199  A lambda called through a closure made from its type
+A call of a lambda through an empty temporary of its closure type
+(`decltype(f){}(x)`, or `F{}(x)` in a template instantiated with a lambda's
+type) shall be translated as a call of the lambda's function with the
+arguments alone: only a lambda that captures nothing has a default
+constructor ([expr.prim.lambda.closure]), so no state comes with the
+object. The lambda's body is proved as at any other call of it. A call
+through another closure object (one a function returns, a member of a
+class) is not translated: `call of a lambda through a closure object
+other than the lambda expression, a local lambda variable or an empty
+one made from its type`, never C that does not compile.

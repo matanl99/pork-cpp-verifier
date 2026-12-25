@@ -9,6 +9,15 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **A lambda called through a closure made from its type is translated.**
+  `decltype(f){}(x)`, and `F{}(x)` in a template instantiated with a
+  lambda's type, gave C that did not compile ("an error in pork's
+  translation"), so the function was Stone. Only a lambda that captures
+  nothing can be made that way, and the call is now its function of the
+  arguments; its body is proved as at any call (SLV-199). A call through
+  another closure object (one a function returns, a member) is refused
+  with that reason.
+
 - **A specialization of a std template in an `-isystem` header is
   analysed.** pork took code in namespace std from any system header for
   the standard library's. A `std::less<Mine>` in a header included with

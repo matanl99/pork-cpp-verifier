@@ -817,6 +817,23 @@ Text Translator::call(const CallExpr& c) {
       }
       return lambdaCall(op, *lambdaVars_.at(var), var, args);
     }
+    // A closure made from its type, `decltype(f){}(x)` or `F{}(x)` in a
+    // template: only a lambda that captures nothing has a default
+    // constructor, and the call is its function of the arguments alone.
+    // Another closure object (one a call returns, a member) has no C form.
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && md->getParent()->isLambda()) {
+      const auto* made = dyn_cast<CXXTemporaryObjectExpr>(obj->IgnoreParens());
+      if (made == nullptr || made->getNumArgs() != 0 || md->getParent()->capture_size() != 0)
+        return fail("call of a lambda through a closure object other than the lambda expression, a local lambda "
+                    "variable or an empty one made from its type");
+      std::vector<std::string> args;
+      for (unsigned i = 1; i < oc->getNumArgs(); ++i) {
+        TRY(a, argument(*md, i - 1, oc->getArg(i)));
+        args.push_back(a);
+      }
+      TRY(name, lambdaFunction(*md, nullptr));
+      return name + "(" + llvm::join(args, ", ") + ")";
+    }
   }
   if (pork::library::systemDeclaration(*callee))
     if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74

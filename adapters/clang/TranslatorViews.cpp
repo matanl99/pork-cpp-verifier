@@ -1119,7 +1119,8 @@ std::optional<Text> Translator::optionalCompare(const CallExpr& c, const Functio
 // --- Lambdor ---------------------------------------------------------------
 // En instans av operator() blir en C-funktion: fångster med referens som
 // pekare, kopior som värden, sedan parametrarna.
-Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
+Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le) {
+  const CXXRecordDecl& closure = *op.getParent();
   // STN-218: the closure as an explicit object parameter has no C form yet.
   if (op.isExplicitObjectMemberFunction()) return fail("lambda with an explicit object parameter");
   if (auto it = lambdaNames_.find(&op); it != lambdaNames_.end()) return it->second;
@@ -1161,7 +1162,7 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
   auto build = [&]() -> Text {
     std::string params;
     auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };
-    for (const LambdaCapture& cap : le.captures()) {
+    for (const LambdaCapture& cap : closure.captures()) {
       const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
       TRY(ct, cType(vd->getType().getNonReferenceType()));
       bool byRef = cap.getCaptureKind() == LCK_ByRef;
@@ -1188,11 +1189,11 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr& le) {
       if (preCondition(s) != nullptr) return fail("PORK_PRE in a lambda");
     const std::size_t firstReach = out_.reach.size();
     TRY(b, stmt(body));
-    lambdaDefs_ += lineOf(le.getBeginLoc()) + "static " + ret + " " + name + "(" + (params.empty() ? "void" : params) +
-                   ")\n" + b;
+    lambdaDefs_ += lineOf(le != nullptr ? le->getBeginLoc() : closure.getBeginLoc()) + "static " + ret + " " +
+                   name + "(" + (params.empty() ? "void" : params) + ")\n" + b;
     // SLV-52: a lambda that captures nothing and takes scalars is a function
     // of its arguments alone: it can be proved for every argument.
-    bool probe = le.capture_begin() == le.capture_end() && out_.reach.size() > firstReach;
+    bool probe = closure.capture_size() == 0 && out_.reach.size() > firstReach;
     std::string decls, args;
     for (unsigned i = 0; probe && i < op.getNumParams(); ++i) {
       const ParmVarDecl* p = op.getParamDecl(i);
@@ -1251,7 +1252,7 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
         return fail("lambda capture by copy of " + vd->getType().getAsString() +
                     ", which runs a user-provided copy constructor, outside a local lambda variable");
     }
-  TRY(name, lambdaFunction(op, le));
+  TRY(name, lambdaFunction(op, &le));
   std::string all = captureArgs(le, lambdaVar);
   for (const std::string& a : args) all += (all.empty() ? "" : ", ") + a;
   return name + "(" + all + ")";
