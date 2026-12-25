@@ -54,7 +54,18 @@ them as two functions rather than one an alias of the other. The deleting
 destructor (D0) runs the destructor and frees the object with operator
 delete, which is language support: it joins the destructor's entry when
 its code reaches nothing else (a class's own operator delete is more, and
-leaves it a gap, named). The producer shall mark the
+leaves it a gap, named). A this-adjusting thunk (the entry a class with
+two bases that have virtual functions gets for the second base, and the
+virtual thunks of a virtual base) joins the entry of the function it
+forwards to, a method of the project, in the same object, when its
+machine code only moves values between registers and its own stack
+frame, and ends in a jump to that function, its one reference; a
+non-virtual thunk adjusts `this` by a constant and reads nothing outside
+its frame, a virtual one may also load its offset from the table. Only
+code the compiler wrote is a thunk: a symbol the analysis has a function
+for (an asm label that gives a function a thunk's name) keeps its own
+entry. A covariant return thunk, or one whose code does more, is a gap,
+named. The producer shall mark the
 inventory incomplete when it cannot account for every function the
 artifact contains, including inline and link-time contributions. An
 incomplete inventory, a missing artifact identity, an entry without a

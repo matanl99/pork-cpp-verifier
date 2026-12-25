@@ -211,6 +211,49 @@ int sum(const Pt& p);
     p = build("bad_archive_program", sources=["geo.cpp"], archive="libgeo.a")
     assert p.returncode != 0 and "lib<name>.a" in p.stderr, p.stderr
 
+    # A class with two bases that have virtual functions: the thunk for
+    # the second base adjusts this and jumps to the override, and joins
+    # its row. A covariant return thunk adjusts the result after a call:
+    # a gap. A function given a thunk's name with code that does more is
+    # no thunk.
+    two = ("struct Reader { virtual int read() const = 0; protected: ~Reader() = default; };\n"
+           "struct Writer { virtual void write(int) = 0; protected: ~Writer() = default; };\n"
+           "struct Store final : Reader, Writer { int read() const override; void write(int x) override; int v = 0; };\n"
+           "int Store::read() const { return v; }\nvoid Store::write(int x) { v = x; }\n")
+    cases = (
+        ("thunk", two, "stone", None),
+        ("thunk_forged", "int g = 0;\n" + two + 'void other(int x) __asm__("_ZThn8_N5Store4readEv");\n'
+         "void other(int x) { g = x; }\n", None, None),
+        ("thunk_covariant", "struct A { virtual A* self() = 0; protected: ~A() = default; };\n"
+         "struct B { virtual int n() const = 0; protected: ~B() = default; };\n"
+         "struct C final : B, A { int n() const override; C* self() override; };\n"
+         "int C::n() const { return 1; }\nC* C::self() { return this; }\n", None, "covariant return thunk to C::self()"),
+    )
+    for name, text, level, gap in cases:
+        (root / "store.cpp").write_text(text)
+        p = build(name, sources=["store.cpp"], product="library", stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        rows = {r["name"]: r["level"] for r in report["functions"]}
+        assert report["level"] == level, report
+        if level:
+            assert rows == {"Store::read": "stone", "Store::write": "stone"} and not report["gaps"], report
+        if gap:
+            assert any(gap in g for g in report["gaps"]), report["gaps"]
+        if name == "thunk_forged":
+            assert rows.get("other") == "not-stone" and not any("thunk" in g for g in report["gaps"]), report
+    # A function of the project given a thunk's name, whose code has a
+    # thunk's form (adjust, jump to the target), is no thunk: the analysis
+    # has a function for it, which keeps its row and verdict.
+    (root / "store.cpp").write_text("int target(long x);\nint target(long x) { return static_cast<int>(x); }\n"
+                                    'int fake(long x) __asm__("_ZThn8_6targetl");\n'
+                                    "int fake(long x) { [[clang::musttail]] return target(x + 8); }\n")
+    p = build("thunk_named", sources=["store.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=thunk_named", "--shield-json", expected=1))
+    rows = {r["name"]: r["level"] for r in report["functions"]}
+    assert report["level"] is None and rows == {"fake": "not-stone", "target": "stone"}, report
+
     # The same function in two members cannot be linked by a client.
     (root / "again.c").write_text("""#include <stdint.h>
 uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }

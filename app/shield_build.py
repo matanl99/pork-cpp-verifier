@@ -255,6 +255,62 @@ def classify(work, obj, product, own):
     return calls, outside, implementation, named_std, inline
 
 
+THUNK = re.compile(r"_ZT(h|v)(n?\d+_)(n?\d+_)?(.+)$")
+
+
+def thunks(work, obj):
+    """SHD-15: the this-adjusting thunks of the object (a class with two
+    bases that have virtual functions), each with the function it
+    forwards to. A thunk counts as part of that function when its machine
+    code does nothing else: it only moves values between registers and
+    the stack frame, adjusts registers by constants or through a load
+    (the offset a virtual thunk reads from the table), and ends in a jump
+    to the function its name gives, the one relocation of its section.
+    Anything else, such as a call or a store outside the frame, leaves it
+    a gap. A covariant thunk (_ZTc) adjusts the result after a call and
+    is never one."""
+    section_of, kind, edges = code_graph(work, obj)
+    out = {}
+    for name, (_, c) in kind.items():
+        m = THUNK.match(name)
+        if c != "code" or not m or (m.group(1) == "h" and m.group(3)):
+            continue
+        target = "_Z" + m.group(4)
+        section = section_of[name]
+        text = run(work, "llvm-objdump", "-d", "-r", "--no-show-raw-insn", "--section=" + section, obj).decode()
+        lines = [line.strip() for line in text.splitlines() if re.match(r"\s+[0-9a-f]+:\s", line)]
+        relocations = [line.split()[-1] for line in text.splitlines() if re.match(r"\s+[0-9a-f]+:\s+R_X86_64_", line)]
+        instructions = [line.split(":", 1)[1].split() for line in lines if not re.search(r":\s+R_X86_64_", line)]
+        allowed = {"pushq", "popq", "movq", "movl", "movw", "movb", "movss", "movsd", "movaps", "movups", "addq",
+                   "subq", "leaq"}
+        frame = r"\s*-?(0x[0-9a-f]+)?\(%(rbp|rsp)\)"
+        def operands(insn):
+            text = " ".join(insn[1:])
+            return [o.strip() for o in text.split(",")] if "," in text else [text.strip()]
+        def frame_only(insn):
+            # A store goes to the thunk's own frame only.
+            destination = operands(insn)[-1]
+            return "(" not in destination or re.fullmatch(frame, destination)
+        def fixed(insn):
+            # A non-virtual thunk (_ZTh) adjusts this by its constant: it
+            # reads nothing but its frame, and the one arithmetic is a
+            # constant added to or subtracted from %rdi. A virtual one
+            # (_ZTv) loads its offset from the table, so it may read.
+            ops = operands(insn)
+            if insn[0] in ("addq", "subq"):
+                return len(ops) == 2 and ops[0].startswith("$") and ops[1] == "%rdi"
+            if insn[0] == "leaq":
+                return False
+            return all("(" not in o or re.fullmatch(frame, o) for o in ops)
+        ok = (instructions and instructions[-1][0] == "jmp"
+              and all(i[0] in allowed and frame_only(i) and (m.group(1) == "v" or fixed(i))
+                      for i in instructions[:-1])
+              and relocations == [target + "-0x4"] and edges.get(section, set()) == {target})
+        if ok:
+            out[name] = target
+    return out
+
+
 def no_static_initialisation(work, obj):
     """SHD-16: the product's own objects run nothing before or after main."""
     for line in run(work, "llvm-objdump", "-h", obj).decode().splitlines():
@@ -424,7 +480,8 @@ def produce(plan_path, work, pork):
         hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
-        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib))
+        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib),
+                          thunks=thunks(work, obj))
         if stdlib or library:
             no_static_initialisation(work, obj)
         return obj

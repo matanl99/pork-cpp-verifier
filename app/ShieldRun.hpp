@@ -1,4 +1,7 @@
 #pragma once
+#include <map>
+#include <string>
+
 #include "ClangFactsSource.hpp"
 #include "Shield.hpp"
 #include "TextReport.hpp"
@@ -18,6 +21,9 @@ struct Run {
   // reaches; those the analysis has a verdict for as the project's code
   // become product functions (one per usr, the first object's copy).
   std::vector<Entry> reachedCode;
+  // SHD-15: per object, the thunks whose code only forwards to a function
+  // (thunk name -> that function's linker name), checked by the builder.
+  std::map<std::string, std::map<std::string, std::string>> thunks;
   // What the run knows of one function of the product, by usr.
   struct Function {
     std::string name;

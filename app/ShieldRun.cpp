@@ -115,6 +115,18 @@ void Run::match(const ClangFactsSource& source) {
     }
   // Each row is from its function's own code, the lambdas' after it.
   std::ranges::stable_partition(all, [&](const Entry* e) { return !joinedLambdas.contains(e->symbol); });
+  // A thunk the builder found to only forward to a function joins that
+  // function's row in the same object, as the deleting destructor does.
+  // Only code the compiler wrote is one: a symbol the analysis has a
+  // function for (one given a thunk's name with an asm label) keeps its own
+  // row and verdict, whatever its code looks like. Its target is a method
+  // of the project.
+  auto isThunk = [&](const Entry& e) {
+    auto it = thunks.find(e.object);
+    return it != thunks.end() && it->second.contains(e.symbol) && usrOf(e) == nullptr &&
+           member(it->second.at(e.symbol)) != nullptr;
+  };
+  std::vector<const Entry*> forwarding;
   std::set<std::string> inventoried;
   for (const auto* e : all)
     if (usrOf(*e) != nullptr && !deletingDestructor(e->symbol)) inventoried.insert(e->symbol);
@@ -124,6 +136,10 @@ void Run::match(const ClangFactsSource& source) {
   std::map<std::string, const Entry*> rowObject;
   for (const auto* e : all) {
     const auto& entry = *e;
+    if (isThunk(entry)) {
+      forwarding.push_back(&entry);
+      continue;
+    }
     if (const auto* found = usrOf(entry)) {
       const auto& usr = *found;
       if (deletingDestructor(entry.symbol)) {
@@ -186,6 +202,13 @@ void Run::match(const ClangFactsSource& source) {
                        e->stdCode.empty();
     if (!joins) inventory.items.push_back({{e->object, e->build, e->symbol}, Role::unknown});
   }
+  for (const auto* e : forwarding) {
+    Entry target = *e;
+    target.symbol = thunks.at(e->object).at(e->symbol);
+    const auto* usr = usrOf(target);
+    const bool joins = usr != nullptr && rowObject.contains(*usr) && rowObject.at(*usr)->object == e->object;
+    if (!joins) inventory.items.push_back({{e->object, e->build, e->symbol}, Role::unknown});
+  }
   // SHD-15: reached code of the project that no product function names as
   // outside the inventory (a virtual table's entry, an implicit virtual
   // destructor) and that has no row of its own is a gap too.
@@ -205,6 +228,7 @@ void Run::match(const ClangFactsSource& source) {
   std::set<std::string> gapped;
   for (const auto* e : reached)
     if (!inventoried.contains(e->symbol) && !named.contains(e->symbol) && !deletingDestructor(e->symbol) &&
+        !isThunk(*e) &&
         (!e->stdName || source.delivery.projectCode.contains(e->symbol)) && gapped.insert(e->symbol).second)
       inventory.items.push_back({{e->object, e->build, e->symbol}, Role::unknown});
 }
@@ -528,6 +552,8 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
                                    field("outside"), field("std_code"), false,
                                    walk.getAsObject()->getBoolean("std").value_or(false)});
       }
+    if (const auto* forwarding = unit.getObject("thunks"))
+      for (const auto& [thunk, target] : *forwarding) run.thunks[obj.str()][thunk.str()] = target.getAsString()->str();
   }
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");

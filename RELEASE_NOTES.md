@@ -26,6 +26,12 @@ Changes since 0.16.0.
   it (`assuming receipt libgeo.a`), so two libraries are told apart.
   The default stays `product.a`. The JSON result has `"archive"`.
 
+- **A class that implements two interfaces can be a Shield product.** The
+  thunk the compiler emits for the second base, which adjusts `this` and
+  jumps to the override, gave no level ("no verdict of its own"). It now
+  joins the override's row when its machine code does only that. A
+  covariant return thunk is still a gap.
+
 - **Code a virtual table alone refers to no longer stops a Shield
   build.** The project's virtual tables are roots of the builder's walk:
   a virtual destructor only its table names has a row of its own when the
