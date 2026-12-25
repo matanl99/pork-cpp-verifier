@@ -1649,10 +1649,10 @@ pork --shield=out [--silver | --gold] [--shield-json]
 `--shield=DIR` must come first. The sources and compiler options come
 from the delivery, so other files and filters are not given. Besides
 `--silver` and `--gold`, it takes `--jobs`, `--silver-jobs`,
-`--no-silver-cache`, `--vector-bound` and `--color`. The first line is
-`🛡️ Shield: <level>` (`Shield: <level>` without marks), with the counts
-of trusted functions, trusted fields and declared effects when there are
-any (`Shield: stone, 2 trusted functions, 1 declared effect`), followed by each
+`--no-silver-cache`, `--vector-bound`, `--contracts` and `--color`. The
+first line is `🛡️ Shield: <level>` (`Shield: <level>` without marks), with
+the counts of trusted functions, trusted fields, declared effects and
+trusted contracts when there are any (`Shield: stone, 2 trusted functions, 1 declared effect`), followed by each
 function's mark, object, level and whether it limits the level, the
 summary of the product's functions, and the verdict line again last. `--shield-json` writes the same as one JSON
 object. Exit status: 0 when a level was established, 1 when none was

@@ -42,6 +42,14 @@ Changes since 0.16.0.
   function, as before. A check that matches `assuming f` for such a
   verdict has to match `assuming the contract of f`.
 
+- **Shield takes `--contracts`, and a product keeps the level its
+  proofs reach over a trusted contract (SHD-13).** A trusted function's
+  callers in a product are Silver or Gold when its contract is given;
+  the verdict line counts the trusted contracts (`Shield: silver, 1
+  trusted function, 1 trusted contract`), the report names each with its
+  file and the file's SHA-256, and `--shield-json` lists them under
+  `trusted` as `contracts`.
+
 ## 0.16.0
 
 Changes since 0.15.0.

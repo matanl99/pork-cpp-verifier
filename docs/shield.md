@@ -40,6 +40,15 @@ and each `PORK_EFFECT` apart. A trusted function is listed with the
 SHA-256 of the text of its definition, so a change to its body is seen.
 A product whose functions are all trusted has no level.
 
+Under `--silver` or `--gold`, a trusted function's callers need its C
+contract, given with `--contracts=FILE` as in an ordinary run (SLV-21).
+They are then proved against a postcondition nobody proved: their
+verdicts say `assuming the contract of half`, and the product keeps the
+level its proofs reach (SHD-13). The verdict line counts the trusted
+contracts, `Shield: silver, 1 trusted function, 1 trusted contract`, and
+the report names each with its file and the file's SHA-256. Without the
+contract the callers stay Stone (`no contract for 'half'`).
+
 For Stone functions, only an explicit successful flow check raises the
 level to Bronze. A failed flow requirement leaves Stone. Silver retains
 its existing proof requirements. Gold additionally requires a proved
@@ -138,7 +147,8 @@ build/pork --shield=out --gold --vector-bound=8 --shield-json
 
 The default checks Stone and declared Bronze requirements. Use `--silver`
 or `--gold` for additional proofs. Other supported options are `--jobs=N`,
-`--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N` and
+`--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N`,
+`--contracts=FILE` (the contracts of trusted functions, SHD-13) and
 `--color=auto|always|never`, which turns the marks on and off as in an
 ordinary run. Sources and compiler options come from the reproduced
 delivery. No filters apply.
@@ -157,8 +167,9 @@ function's level, object, build identity, preconditions, assumptions and
 size bound. A zero bound means no additional input size restriction.
 `limiting` identifies the lowest level or the functions preventing a
 level. `trusted` names the trusted functions, the trusted fields the
-verdicts rest on and the declared effects (`functions`, `fields`,
-`effects`); a trusted function's row in `functions` has `body_sha256` and
+verdicts rest on, the declared effects and the trusted contracts the
+proofs assumed (`functions`, `fields`, `effects`, and `contracts` with
+`name`, `file` and `sha256`); a trusted function's row in `functions` has `body_sha256` and
 `declared_effect`. External startup code, specification inputs and
 unselected archive members appear in separate lists. Diagnostics go to
 stderr.

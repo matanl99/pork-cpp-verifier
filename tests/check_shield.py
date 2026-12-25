@@ -162,7 +162,8 @@ int main() { return twice(4); }
     report = json.loads(command(pork, "--shield=trusted", "--shield-json"))
     assert report["level"] == "stone", report
     assert report["trusted"] == {"functions": ["half", "peek"], "fields": ["Box::handle_"],
-                                 "effects": [{"name": "peek", "effect": "reads its arguments, keeps no loan"}]}, report
+                                 "effects": [{"name": "peek", "effect": "reads its arguments, keeps no loan"}],
+                                 "contracts": []}, report
     rows = {r["name"]: r for r in report["functions"]}
     assert not rows["half"]["limiting"] and rows["half"]["declared_effect"] is None, rows["half"]
     assert rows["peek"]["declared_effect"] == "reads its arguments, keeps no loan", rows["peek"]
@@ -185,3 +186,39 @@ int main() { return twice(4); }
     report = json.loads(command(pork, "--shield=trusted_rejected", "--shield-json", expected=1))
     assert report["level"] is None, report
     assert command(pork, "--shield=trusted_rejected", expected=1).splitlines()[0] == "Shield: unavailable"
+    # SHD-13: under Silver a trusted function's contract (--contracts) is
+    # assumed by its callers; the product keeps the level its proofs reach,
+    # and the verdict line counts the trusted contracts, the report names
+    # each with its file and hash. Without the contract the callers stay
+    # Stone ("no contract for 'half'").
+    if shutil.which("cbmc"):
+        (root / "main.cpp").write_text("""#include <pork/annotations.hpp>
+PORK_TRUSTED int half(int x) { return x / 2; }
+int use(int x) {
+  PORK_PRE(x >= 0 && x <= 1000);
+  return 1000 / (half(x) + 1);
+}
+int main() { return use(4); }
+""")
+        (root / "half.contracts.c").write_text("""#include "pork_contracts.h"
+int half__int(int x) {
+  __CPROVER_assert(x >= 0, "precondition of 'half': x >= 0");
+  int r = __VERIFIER_nondet_int();
+  __CPROVER_assume(r >= 0 && r <= x);
+  return r;
+}
+""")
+        build("contract", sources=["main.cpp"])
+        silver = ["--shield=contract", "--silver", "--silver-jobs=1", "--no-silver-cache"]
+        assert command(pork, *silver).splitlines()[0] == "Shield: stone, 1 trusted function"
+        text = command(pork, *silver, "--contracts=half.contracts.c").splitlines()
+        line = "Shield: silver, 1 trusted function, 1 trusted contract"
+        assert text[0] == line and text[-1] == line, text
+        assert any(t.startswith("  trusted contract: half (half.contracts.c sha256 ") for t in text), text
+        assert "    assumes the contract of half" in text, text
+        assert "(2 of them assuming a trusted contract)" in text[-2], text
+        report = json.loads(command(pork, *silver, "--contracts=half.contracts.c", "--shield-json"))
+        assert report["level"] == "silver", report
+        [contract] = report["trusted"]["contracts"]
+        assert contract["name"] == "half" and contract["file"] == "half.contracts.c", contract
+        assert re.fullmatch("[0-9a-f]{64}", contract["sha256"]), contract

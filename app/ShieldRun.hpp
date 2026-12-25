@@ -14,6 +14,10 @@ struct Run {
   // SHD-6: per function (usr) the SHA-256 of its definition's text and its
   // PORK_EFFECT, shown for the product's trusted functions.
   std::map<std::string, std::string> texts, effects;
+  // SHD-13: the C name of each contract a --contracts file defines -> the
+  // file, each file's SHA-256, and per trusted function (C++ name) whose
+  // contract a product function's translation calls, the file.
+  std::map<std::string, std::string> contractFiles, contractHashes, contractOf;
   Inventory inventory;
   bool matched = false;
   void match(const ClangFactsSource& source);

@@ -149,9 +149,11 @@ form names the artifact by its SHA-256. Exit 0 means a level, which may
 be lower than the proof asked for; exit 1 no level, also after a failed
 reproduction; exit 2 a usage or analysis error.
 With a level, the verdict line itself carries the counts of trusted code
-(SHD-6) that are not zero, so that a product with trust never reads like
-one without: `Shield: stone, 2 trusted functions, 1 trusted field, 1
-declared effect`. A product without trust keeps the line without counts.
+(SHD-6) and the trusted contracts (SHD-13) that are not zero, so that a
+product with trust never reads like one without: `Shield: stone, 2
+trusted functions, 1 trusted field, 1 declared effect`, `Shield: silver,
+1 trusted function, 1 trusted contract`. A product without trust keeps
+the line without counts.
 The report lists each trusted function and field and each declared
 effect by name, `PORK_EFFECT` apart from `PORK_TRUSTED`; the JSON form has
 them under `trusted` (`functions`, `fields`, `effects`), and a trusted
@@ -178,11 +180,26 @@ trusted in the client only with the client's own trust line (STN-257).
 A receipt does not widen the trust of the run. Planned: the same for the
 trusted code and declared effects of a Shield product's receipt (SHD-11).
 
-SHD-13  Contracts of trusted code under Silver
-Open. A `PORK_TRUSTED` function may carry `PORK_PRE` and `PORK_POST`; its
-callers are proved against a postcondition nobody proved. Whether a
-product may then be Silver or Gold, and how the verdict and the receipt
-name such contracts, is not decided.
+SHD-13  Contracts of trusted code under Silver  [test: shield_cli]
+Implemented. A trusted function's contract is a C contract (SLV-21);
+`--shield` takes `--contracts=FILE` for it. Its callers are proved
+against a postcondition nobody proved, and their verdicts say so
+(`assuming the contract of half`, SLV-21). The product keeps the level
+its proofs reach, Gold as Silver: a single function is already silver
+over a trusted contract, and Silver rests on the contracts of the
+standard library too, so the collection is judged by the rule of its
+parts. Whoever writes a trusted contract vouches for it, as for a trusted
+body. What keeps it visible: the verdict line counts the trusted
+contracts with the other trust (SHD-10), `Shield: silver, 1 trusted
+function, 1 trusted contract`; the report names each with its function,
+its file and the file's SHA-256 (`trusted contract: half
+(half.contracts.c sha256 ...)`); the JSON form lists them under
+`trusted` as `contracts` (`name`, `file`, `sha256`); the summary counts
+the verdicts that assume one. The contracts of contracts/std.c are the
+trust of the standard library and are not counted here. Planned: the
+receipt of a product (SHD-11) carries the count; a check of a trusted
+contract against its body, where there is one, which would then no
+longer count it as trusted.
 
 SHD-14  Conditionals of the analysis  [test: shield_cli]
 Implemented. Shield shall reject project conditionals controlled by

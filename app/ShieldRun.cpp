@@ -7,6 +7,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/raw_ostream.h>
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -45,6 +46,11 @@ void Report::function(const FunctionFacts& f, const Verdict& v) {
     delivery->texts.emplace(f.usr, it->second);
   if (auto it = source->declaredEffects.find(f.usr); it != source->declaredEffects.end())
     delivery->effects.emplace(f.usr, it->second);
+  for (const auto* c : {f.c ? &*f.c : nullptr, f.retryC ? f.retryC.get() : nullptr})
+    if (c != nullptr && *c)
+      for (const auto& [cname, callee] : (*c)->contracts)
+        if (auto it = delivery->contractFiles.find(cname); it != delivery->contractFiles.end())
+          delivery->contractOf.emplace(callee, it->second);
   delivery->results.emplace(f.usr, std::make_pair(v, std::move(pre)));
 }
 
@@ -121,11 +127,28 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
   if (!trustedFunctions.empty()) trust += counted(trustedFunctions.size(), "trusted function");
   if (!trustedFields.empty()) trust += counted(trustedFields.size(), "trusted field");
   if (!declared.empty()) trust += counted(declared.size(), "declared effect");
+  // SHD-13: the contracts of trusted functions the product's proofs assumed
+  // (`the contract of half`), each with its --contracts file and its hash.
+  std::map<std::string, std::string> contracted;
+  for (const auto& [key, ev] : report.evidence)
+    for (const auto& a : ev.verdict.assumptions)
+      if (assumptionKind(a.text) == AssumptionKind::contract) {
+        std::string name = a.text.substr(kContractOf.size());
+        auto file = run.contractOf.find(name);
+        contracted.emplace(name, file != run.contractOf.end() ? file->second : "");
+      }
+  if (!contracted.empty()) trust += counted(contracted.size(), "trusted contract");
+  Array contracts;
+  for (const auto& [name, file] : contracted) {
+    auto hash = run.contractHashes.find(file);
+    contracts.push_back(Object{{"name", name}, {"file", file},
+                               {"sha256", hash != run.contractHashes.end() ? Value(hash->second) : Value(nullptr)}});
+  }
   Array effects;
   for (const auto& [name, effect] : declared) effects.push_back(Object{{"name", name}, {"effect", effect}});
   out["trusted"] = Object{{"functions", Array(std::vector<std::string>(trustedFunctions.begin(), trustedFunctions.end()))},
                           {"fields", Array(std::vector<std::string>(trustedFields.begin(), trustedFields.end()))},
-                          {"effects", std::move(effects)}};
+                          {"effects", std::move(effects)}, {"contracts", std::move(contracts)}};
   // The verdict stands first, where it has always been, and again last,
   // after the summary, where the reader of a long report looks.
   if (!json) {
@@ -134,11 +157,16 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     for (const auto& name : trustedFunctions) std::cout << "  trusted function: " << name << '\n';
     for (const auto& name : trustedFields) std::cout << "  trusted field: " << name << '\n';
     for (const auto& [name, effect] : declared) std::cout << "  declared effect: " << name << ": " << effect << '\n';
+    for (const auto& [name, file] : contracted) {
+      auto hash = run.contractHashes.find(file);
+      std::cout << "  trusted contract: " << name << " (" << (file.empty() ? "unknown file" : file)
+                << (hash != run.contractHashes.end() ? " sha256 " + hash->second : "") << ")\n";
+    }
   }
   // The summary as in an ordinary run: per level the product functions that
   // reached it or a higher one, then trusted and not-stone.
   std::array<TextReport::SummaryCount, 7> levels;
-  unsigned bounded[2] = {0, 0}, scoped[2] = {0, 0};
+  unsigned bounded[2] = {0, 0}, scoped[2] = {0, 0}, contractedCount[2] = {0, 0};
   for (const char* key : {"external", "specification", "unused"}) {
     out[key] = *data.get(key);
     if (!json)
@@ -169,6 +197,10 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
         const int k = badge == B::gold ? 1 : 0;
         if (v.sizeBound) ++bounded[k];
         if (!v.provedFor.empty()) ++scoped[k];
+        if (std::ranges::any_of(v.assumptions, [](const Assumption& a) {
+              return assumptionKind(a.text) == AssumptionKind::contract;
+            }))
+          ++contractedCount[k];
       }
     }
     functions.push_back(Object{{"name", name}, {"usr", key.usr}, {"object", key.object}, {"build", key.build},
@@ -224,6 +256,8 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       std::string& note = levels[2 + k].note;
       if (bounded[k]) note += " (" + std::to_string(bounded[k]) + " of them only up to a size bound)";
       if (scoped[k]) note += " (" + std::to_string(scoped[k]) + " of them only under PORK_PROVED_FOR)";
+      if (contractedCount[k])
+        note += " (" + std::to_string(contractedCount[k]) + " of them assuming a trusted contract)";
     }
     for (int i = 0; i < 7; ++i) levels[i].shown = levels[i].reached != 0 || i == 6 || (gold && i == 3);
     TextReport::summary(std::cout, color, VerdictStyle::both, total, levels);
@@ -255,7 +289,7 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     if (option == "--shield-json" || option.starts_with("--color=")) continue;
     else if (option == "--silver" || option == "--gold" || option == "--no-silver-cache" ||
              option.starts_with("--jobs=") || option.starts_with("--silver-jobs=") ||
-             option.starts_with("--vector-bound=")) args.push_back(option);
+             option.starts_with("--vector-bound=") || option.starts_with("--contracts=")) args.push_back(option);
     else return unavailable(json, color, "unsupported Shield option " + option, 2);
   }
   std::string directory = std::string(argv[1]).substr(9);
