@@ -570,7 +570,7 @@ set_tests_properties(corpus_runtime_selftest PROPERTIES PASS_REGULAR_EXPRESSION 
 add_test(NAME corpus_runtime_tsan
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/runtime_tsan --list)
-# Both races caught: 01 at any level, 02 only without optimization.
+# Both races caught, on every schedule (a loaded machine included).
 set_tests_properties(corpus_runtime_tsan PROPERTIES PASS_REGULAR_EXPRESSION "HOLE 0, caught 2,")
 # Självtest: ett körningsnamn som passar två överlagringar, och ett program som
 # kraschar vid listningen, fäller testet (granskning 1).
