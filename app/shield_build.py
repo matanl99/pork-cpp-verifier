@@ -345,7 +345,7 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
 def produce(plan_path, work, pork):
     plan = json.loads(plan_path.read_text())
     require(set(plan) <= {"sources", "defines", "specification", "archives", "language", "runtime", "stdlib",
-                          "product"}, "unsupported build option")
+                          "product", "includes"}, "unsupported build option")
     # SHD-17: a static archive as a product of its own, without a client.
     require(plan.get("product", "program") in ("program", "library"), "product is program or library")
     library = plan.get("product") == "library"
@@ -364,12 +364,21 @@ def produce(plan_path, work, pork):
     defines = plan.get("defines", [])
     require(isinstance(defines, list) and all(re.fullmatch(r"[A-Za-z]\w*(=-?\d+)?", d)
             and not d.startswith("PORK_") for d in defines), "unsupported macro")
+    # The project's include directories, against the plan's directory: its
+    # headers stay the project's (a system directory's would not be read).
+    includes = plan.get("includes", [])
+    require(isinstance(includes, list) and all(isinstance(d, str) and d for d in includes),
+            "includes is a list of directories")
+    include_dirs = [(root / d).resolve(strict=True) for d in includes]
+    require(all(d.is_dir() for d in include_dirs), "an include is not a directory")
+    require(len(set(include_dirs)) == len(include_dirs), "an include directory is named twice")
     # SHD-16: with a standard library the always-inliner runs, since the
     # library relies on always-inline functions it does not define.
     passes = [] if stdlib else ["-Xclang", "-disable-llvm-passes"]
     flags = ["--target=x86_64-unknown-linux-gnu", "-std=" + language, "-O0", "-fno-inline",
              *passes, "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
-             "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines]]
+             "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines],
+             *["-I" + str(d) for d in include_dirs]]
     compiler = run(work, driver, "--version").decode().splitlines()[0]
     require("clang version 23." in compiler, "requires matching Clang 23")
     units = {}

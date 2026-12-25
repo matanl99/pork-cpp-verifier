@@ -94,6 +94,15 @@ int f(int n) {
     failed = json.loads(command(pork, "--shield=unsafe", "--shield-json", expected=1))
     assert failed["level"] is None and failed["complete"] and failed["functions"][0]["limiting"]
     (root / "main.cpp").write_text("int main(int argc, char**) { return argc; }")
+    # A header in the plan's include directory is the project's: its
+    # function is analysed and is a product function of its own.
+    (root / "include/geo").mkdir(parents=True)
+    (root / "include/geo/half.hpp").write_text("static inline int half(int x) { return x / 2; }\n")
+    (root / "main.cpp").write_text('#include "geo/half.hpp"\nint main() { return half(0); }\n')
+    build("includes", sources=["main.cpp"], includes=["include"])
+    report = json.loads(command(pork, "--shield=includes", "--shield-json"))
+    assert report["level"] == "stone" and {r["name"] for r in report["functions"]} == {"main", "half"}, report
+    (root / "main.cpp").write_text("int main(int argc, char**) { return argc; }")
     build("args", sources=["main.cpp"])
     failed = json.loads(command(pork, "--shield=args", "--shield-json", expected=1))
     assert failed["level"] is None and not failed["complete"]

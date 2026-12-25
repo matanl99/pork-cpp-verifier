@@ -44,7 +44,9 @@ Implemented. The level shall rest on an inventory of the product made
 independently of the analysis: from the linker trace, the defined and
 linked symbols and the per-function text sections, not from the list of
 analysed files. Each entry names the contributing object, its build
-inputs and settings, and the function's USR; two contributions with the
+inputs and settings (the plan's macros and include directories, each
+include a `-I` with its real path, whose headers are the project's), and
+the function's USR; two contributions with the
 same file name are different objects. The producer shall mark the
 inventory incomplete when it cannot account for every function the
 artifact contains, including inline and link-time contributions. An

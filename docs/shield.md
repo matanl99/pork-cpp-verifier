@@ -75,6 +75,14 @@ Create a plan next to the sources, for example in `plan.json`.
 {"sources":["main.cpp","sum.cpp"],"defines":["COUNT=4"],"specification":["ref.cpp"]}
 ```
 
+Headers outside the sources' own folders are found through
+`"includes":["include","../other/include"]`: each a directory, against the
+plan's folder, given to the compiler as `-I` with its real path. Their
+headers are the project's: the analysis reads their functions, and the
+builder's hashes of each unit's preprocessed text bind their content.
+(`CPLUS_INCLUDE_PATH` is no substitute: the compiler takes those
+directories as system headers, whose functions are not analysed.)
+
 A C product sets `"language":"c11"` or `"language":"c23"`: its sources are
 `.c` files built with `clang` in that standard (not the GNU dialects). The
 default is `"c++23"`, `.cpp` files built with `clang++`. One product has one

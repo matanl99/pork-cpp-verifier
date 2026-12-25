@@ -69,6 +69,11 @@ Changes since 0.16.0.
   objects (`std::string`, `std::vector`) are covered by the library
   function that reaches them and counted (`std.implementation`); an
   inline function of the project gives no level (`unlisted` on the row).
+- **A Shield plan may name include directories.** `"includes":
+  ["include"]` gives each directory, against the plan's folder, to the
+  compiler as `-I`; its headers are the project's and are analysed. A
+  project with headers outside the sources' folders could not be built
+  before.
 - **A static archive may be a Shield product on its own.** A plan with
   `"product": "library"` builds the archive of its sources without a
   client and without `main`. Every function of every member counts, the

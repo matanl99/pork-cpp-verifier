@@ -65,6 +65,20 @@ with tempfile.TemporaryDirectory() as tmp:
         c = json.loads(call(language))
         assert "-std=" + language in c["flags"] and c["units"]["unit1.o"]["command"][0] == "clang"
         subprocess.run([root / language / "product"], check=True, timeout=5)
+    # Include directories: each a directory, named once; without the one
+    # a source needs, it does not compile.
+    (root / "headers").mkdir()
+    (root / "headers/value.hpp").write_text("#define VALUE 0\n")
+    (root / "uses.cpp").write_text('#include "value.hpp"\nint main() { return VALUE; }\n')
+    plan.write_text(json.dumps(dict(sources=["uses.cpp"], includes=["headers"])))
+    call("inc", "--build", plan)
+    assert any(f.endswith("/headers") for f in json.loads(call("inc"))["flags"])
+    for i, (includes, reason) in enumerate(((["headers", "./headers"], "named twice"),
+                                            (["uses.cpp"], "not a directory"), ("headers", "list of directories"))):
+        plan.write_text(json.dumps(dict(sources=["uses.cpp"], includes=includes)))
+        assert reason in call(f"inc_bad{i}", "--build", plan, ok=False)
+    plan.write_text(json.dumps(dict(sources=["uses.cpp"])))
+    call("inc_none", "--build", plan, ok=False)
     plan.write_text(json.dumps(dict(language="gnu11", sources=["main.c"])))
     assert "unsupported language" in call("gnu", "--build", plan, ok=False)
     plan.write_text(json.dumps(dict(language="c11", sources=["main.cpp"])))
