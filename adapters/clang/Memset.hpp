@@ -172,7 +172,7 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
   if (fd == nullptr) return std::nullopt;
   auto dst = byteObject(c.getArg(0), false);
   if (!dst) return std::nullopt;
-  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, hasName(fd, "memmove")};
+  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, hasName(fd, "memmove"), std::nullopt, std::nullopt};
   if (const auto* lit = dyn_cast<StringLiteral>(c.getArg(1)->IgnoreParenImpCasts())) {
     b.literal = lit;
   } else if (auto src = byteObject(c.getArg(1), true)) {

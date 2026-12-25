@@ -66,6 +66,7 @@ std::string attributeName(const Attr& a) {
 }
 
 struct Walk {
+  explicit Walk(ASTContext& c) : ctx(c) {}
   ASTContext& ctx;
   const SourceManager& sm = ctx.getSourceManager();
   llvm::SmallPtrSet<const void*, 32> seen;

@@ -178,16 +178,22 @@ class OwningFields {
           effects_[method].push_back(std::move(effect));
         inferred_.insert(&f);
       }
-      return memo_[&f] = std::nullopt;
+      return remember(f, std::nullopt);
     }
-    if (allowReset && resetField(f, uses_)) return memo_[&f] = std::nullopt;
+    if (allowReset && resetField(f, uses_)) return remember(f, std::nullopt);
     auto proof = proveOwnerMethods(f);
-    if (!proof) return memo_[&f] = proof.error();
+    if (!proof) return remember(f, proof.error());
     uses_.sanctioned.merge(proof->uses.sanctioned);
     for (auto& [method, effect] : proof->effects)
       effects_[method].push_back(std::move(effect));
     inferred_.insert(&f);
-    return memo_[&f] = std::nullopt;
+    return remember(f, std::nullopt);
+  }
+  // The answer for f, kept for the next question. It is returned from the
+  // argument, not copied back out of the map's node.
+  std::optional<std::string> remember(const clang::FieldDecl& f, std::optional<std::string> answer) {
+    memo_.insert_or_assign(&f, answer);
+    return answer;
   }
   bool inferred(const clang::CXXRecordDecl* rd) {
     if (!rd || !rd->hasDefinition()) return false;

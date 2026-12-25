@@ -523,7 +523,7 @@ class LoanChecker {
   bool declaredNonNullList(const VarDecl& v, const State& s);
   static const InitListExpr* listWrittenInPlace(const Expr* a);
   std::vector<Place> appendsNonNull(const Stmt* st, State& s);
-  std::vector<Place> clearsPointers(const Stmt* st, State& s);
+  std::vector<Place> clearsPointers(const Stmt* st);
   bool elementKnownNonNull(const Place& p, const State& s) const;
   const FieldDecl* observingMember(const Expr* e);
   bool neverNullField(const FieldDecl& f);

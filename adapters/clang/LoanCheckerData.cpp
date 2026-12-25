@@ -395,7 +395,7 @@ std::vector<Place> LoanChecker::appendsNonNull(const Stmt* st, State& s) {
 
 // STN-160: `c.clear()` on a local std::vector, std::deque or std::list of
 // pointers: it has no elements afterwards, so none is null.
-std::vector<Place> LoanChecker::clearsPointers(const Stmt* st, State& s) {
+std::vector<Place> LoanChecker::clearsPointers(const Stmt* st) {
   const auto* e = dyn_cast<Expr>(st);
   if (e == nullptr) return {};
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
@@ -425,7 +425,7 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   // container's elements known non-null, and clear() makes them so; decided
   // before the call's change is forgotten below.
   std::vector<Place> keepElements = appendsNonNull(st, s);
-  for (const Place& c : clearsPointers(st, s)) keepElements.push_back(c);
+  for (const Place& c : clearsPointers(st)) keepElements.push_back(c);
   // STN-227: the size and capacity after reserve or push_back, decided
   // before the call's change is forgotten below.
   auto sizeCap = sizeCapAfter(st, s);

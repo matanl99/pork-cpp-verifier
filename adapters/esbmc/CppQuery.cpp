@@ -437,7 +437,10 @@ Answer classify(const Expectation& expectation, llvm::StringRef output, const pr
   // A function without a body returns anything: neither a proof nor a
   // finding nor a witness of this program.
   if (!p.missingBodies.empty()) return is(AnswerClass::modelLimit, "no body for " + p.missingBodies.front());
-  if (auto row = llvm::find_if(answer.findings, unwinding); row != answer.findings.end())
+  // std::ranges::find_if, not llvm::find_if: the latter is libstdc++'s
+  // __find_if, whose `#pragma GCC unroll 4` Clang could not follow for this
+  // loop (-Wpass-failed).
+  if (auto row = std::ranges::find_if(answer.findings, unwinding); row != answer.findings.end())
     return is(AnswerClass::modelLimit, "unwinding bound reached: " + describe(*row));
   if (p.notUnwound) return is(AnswerClass::modelLimit, "a loop was not unwound to its end");
 

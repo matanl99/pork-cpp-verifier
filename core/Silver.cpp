@@ -1800,14 +1800,16 @@ std::vector<ContractProbe> silver(
   };
   auto leadsTo = [&](const FunctionFacts* from, const std::string& target) {
     std::set<std::string> seen;
-    std::vector<const FunctionFacts*> stack{from};
-    while (!stack.empty()) {
-      const FunctionFacts* g = stack.back();
-      stack.pop_back();
+    // A work list by index: GCC 16 warned of a free of a non-heap pointer
+    // (-Wfree-nonheap-object) for the stack's back()/pop_back() form, after
+    // inlining; it reads the same functions in another order.
+    std::vector<const FunctionFacts*> todo{from};
+    for (std::size_t i = 0; i < todo.size(); ++i) {
+      const FunctionFacts* g = todo[i];
       if (g->usr == target) return true;
       if (!seen.insert(g->usr).second) continue;
       if (auto it = jobOf.find(g->usr); it != jobOf.end())
-        for (const FunctionFacts* h : reliesOn(*it->second)) stack.push_back(h);
+        for (const FunctionFacts* h : reliesOn(*it->second)) todo.push_back(h);
     }
     return false;
   };

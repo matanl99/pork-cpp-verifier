@@ -789,7 +789,9 @@ Text Translator::castExpr(const CastExpr& c) {
     case CK_BitCast: {
       // STN-254: `&b` for `const T (*a)[n]`: {N, the elements of b}, or
       // another such pointer as it is (with const added).
-      if (!vlaPointerCast(c)) break;
+      // Stone accepts no other bit cast (Checker: STN-254), so neither
+      // fallback is reached from a Stone function; it fails as before.
+      if (!vlaPointerCast(c)) return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
       TRY(to, vlaStruct(vlaPointee(c.getType())));
       TRY(x, expr(sub));
       std::string v = "pork_vc" + std::to_string(++loops_);
@@ -798,7 +800,7 @@ Text Translator::castExpr(const CastExpr& c) {
         return "({ " + ft + " " + v + " = " + x + "; (" + to + "){" + v + ".size, " + v + ".data}; })";
       }
       const ConstantArrayType* at = ctx_.getAsConstantArrayType(sub->getType()->getPointeeType());
-      if (at == nullptr) break;
+      if (at == nullptr) return fail(std::string("cast ") + c.getCastKindName() + " is not supported");
       TRY(pt, pointerCType(sub->getType()));
       std::string n = llvm::toString(at->getSize(), 10, false) + "ul";
       return "({ " + pt + v + " = " + x + "; (" + to + "){" + v + " ? " + n + " : 0ul, " + v + " ? &" + v + "->v[0] : 0}; })";

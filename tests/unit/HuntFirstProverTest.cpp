@@ -150,8 +150,9 @@ TEST(Prepass, OnlyTheOriginalAnswerEscapes) {
 TEST(Prepass, SkipWitnessesAndOtherDomains) {
   Fake probe(kFinding), rest(kProved);
   pork::Prepass p("quick", &probe, rest);
-  p.prove("#define PORK_REACH_f 1\n" + floating);
-  p.prove(kProgram);
+  // Neither is probed: both answers are the rest's.
+  EXPECT_EQ(p.prove("#define PORK_REACH_f 1\n" + floating), kProved);
+  EXPECT_EQ(p.prove(kProgram), kProved);
   EXPECT_EQ(p.probes.load(), 0u);
   EXPECT_EQ(p.forwarded.load(), 1u);
   EXPECT_EQ(rest.calls, 2);
@@ -168,7 +169,7 @@ TEST(Prepass, SizeLiteralOnEitherSideAndNoTypeDigits) {
         "void pork_harness(void)\n{\n"
         "  struct v_std__basic_string_char__id pork_a0 = __VERIFIER_nondet_s();\n"
         "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n  f__entry(pork_a0);\n}\n";
-    p.prove(input);
+    EXPECT_EQ(p.prove(input), kProved) << guard;
     for (int n : {10, 11, 12})
       EXPECT_TRUE(probe.last.contains("pork_a0.size == " + std::to_string(n) + "ul")) << guard;
     EXPECT_FALSE(probe.last.contains("pork_a0.size == 5742ul"));
@@ -180,7 +181,7 @@ TEST(Prepass, SamplesKeepPrecisionAndTheOriginalBody) {
   Fake probe(kProved), rest(kProved);
   pork::Prepass p("samples", &probe, rest);
   auto program = "double f__entry(double x) { return x - 0.25; }\n" + floating;
-  p.prove(program);
+  EXPECT_EQ(p.prove(program), kProved);
   EXPECT_EQ(rest.last, program);
   EXPECT_TRUE(probe.last.contains("return x - 0.25;"));
   EXPECT_TRUE(probe.last.contains("pork_a0 == 0x1p-2"));
@@ -197,7 +198,7 @@ TEST(Prepass, CharacterClassesKeepEdgesAndArithmeticConstants) {
       "void pork_harness(void)\n{\n"
       "  struct v_std__basic_string_char__id pork_a0 = __VERIFIER_nondet_s();\n"
       "  __CPROVER_assume(pork_a0.size <= PORK_BOUND);\n  f__entry(pork_a0);\n}\n";
-  p.prove(input);
+  EXPECT_EQ(p.prove(input), kProved);
   EXPECT_EQ(rest.last, input);
   for (int n : {47, 48, 49, 52, 53, 54, 56, 57, 58, 169})
     EXPECT_TRUE(probe.last.contains("data[0ul] == " + std::to_string(n) + " ")) << n;
