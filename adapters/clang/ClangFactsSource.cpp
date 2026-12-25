@@ -1554,6 +1554,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
         if (const CXXConstructorDecl* base = c->getInheritedConstructor().getConstructor();
             base != nullptr && !ctx_.getSourceManager().isInSystemHeader(base->getLocation()))
           VisitFunctionDecl(c);
+    // SHD-15: for a delivery, the special members the compiler defined for
+    // a type of the project (VisitFunctionDecl takes those with a body).
+    if (notes_.forDelivery && !ctx_.getSourceManager().isInSystemHeader(rd->getLocation()))
+      for (Decl* d : rd->decls())
+        if (auto* m = dyn_cast<CXXMethodDecl>(d); m != nullptr && m->isImplicit() && m->hasBody())
+          VisitFunctionDecl(m);
     return true;
   }
 
@@ -1599,7 +1605,18 @@ class Visitor : public DynamicRecursiveASTVisitor {
         fd->isImplicit() && fd->isDefaulted() && fd->getOverloadedOperator() == OO_EqualEqual;
     const auto* ctor = dyn_cast<CXXConstructorDecl>(fd);
     const bool inheriting = ctor != nullptr && ctor->isImplicit() && ctor->isInheritingConstructor();  // STN-217
-    if (!fd->doesThisDeclarationHaveABody() || (fd->isImplicit() && !defaultedEquality && !inheriting)) return true;
+    // SHD-15: for a delivery, the implicit copy, move, destructor and
+    // default constructor the compiler defined for a type of the project
+    // are code of the product, with a verdict of their own: their body is
+    // what Sema wrote (the members' constructors or assignments).
+    const auto* method = dyn_cast<CXXMethodDecl>(fd);
+    const bool implicitSpecial = notes_.forDelivery && method != nullptr && fd->isImplicit() &&
+                                 (isa<CXXConstructorDecl>(fd) || isa<CXXDestructorDecl>(fd) ||
+                                  method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator()) &&
+                                 !method->getParent()->isLambda();
+    if (!fd->doesThisDeclarationHaveABody() ||
+        (fd->isImplicit() && !defaultedEquality && !inheriting && !implicitSpecial))
+      return true;
     if (fd->isTemplated()) return true;  // mönstret: bara instanserna rapporteras
     if (isContractHelper(*fd)) return true;  // kontraktens hjälpfunktioner
 
@@ -1614,6 +1631,9 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Clang can omit an instantiated body from the declaration hash.
     // Include it explicitly for both cross-unit and receipt comparisons.
     if (fd->isTemplateInstantiation() && fd->getBody()) hash.AddStmt(fd->getBody());
+    // SHD-15: an implicit special member has no text of its own; what it
+    // does follows from its class, whose definition is hashed instead.
+    if (implicitSpecial) hash.AddCXXRecordDecl(method->getParent());
     const unsigned bodyHash = hash.CalculateHash();
     if (notes_.collectNative) {
       auto [it, unique] = notes_.nativeDecisions.try_emplace(usr, nativeInteger(*fd, notes_.nativeMacroOffsets));

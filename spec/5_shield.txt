@@ -324,6 +324,14 @@ __cxxabiv1). The classes:
    of the units (one definition rule; two different definitions under one
    name are not-stone, so there is no level). A linker name that gives
    two functions of the analysis is no product function.
+   The special members the compiler writes for a type of the project
+   (an implicit or defaulted copy or move constructor or assignment,
+   destructor or default constructor) are such code with a verdict of
+   their own when the analysis serves a delivery: their body is what the
+   compiler wrote from the members' own special members, so they are
+   Stone when those are, and their text for the one definition rule is
+   the class's definition. An ordinary run reports them as before, not at
+   all.
    Reached code of the project the analysis has no verdict of its own
    for gives no level, named: `reaches twice(int), code of the project
    that is no product function`, its row having `unlisted`, also when the

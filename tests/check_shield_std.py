@@ -331,7 +331,7 @@ int make(int x) { return Box(x).v; }
     # The deleting destructor (D0) of a virtual one frees the object with
     # operator delete (language support) and otherwise only runs the
     # destructor: it joins the destructor's row. The implicit constructor
-    # has no verdict yet, so no level, named on the row of count.
+    # has a verdict of its own, as the compiler wrote it.
     (root / "main.cpp").write_text("""struct Shape { virtual ~Shape(); int n = 0; };
 Shape::~Shape() {}
 int count() { Shape s; return s.n; }
@@ -339,11 +339,10 @@ int main() { return count(); }
 """)
     p = build("box_virtual", sources=["main.cpp"], stdlib="libstdc++")
     assert p.returncode == 0, p.stderr
-    report = json.loads(command(pork, "--shield=box_virtual", "--shield-json", expected=1))
-    assert report["level"] is None, report
-    assert not report["gaps"], report["gaps"]
+    report = json.loads(command(pork, "--shield=box_virtual", "--shield-json"))
+    assert report["level"] == "stone" and not report["gaps"], report
     rows = {r["name"]: r for r in report["functions"]}
-    assert rows["Shape::~Shape"]["level"] == "stone" and rows["count"].get("unlisted"), rows
+    assert rows["Shape::~Shape"]["level"] == "stone" and rows["Shape::Shape"]["level"] == "stone", rows
     (root / "main.cpp").write_text("""struct Shape { Shape() {} virtual ~Shape(); int n = 0; };
 Shape::~Shape() {}
 int count() { Shape s; return s.n; }
@@ -391,3 +390,37 @@ int main() { return length("ab") - 2; }
     assert p.returncode != 0 and "exclude each other" in p.stderr, p.stderr
     p = build("cxx", sources=["main.c"], language="c11", stdlib="libstdc++")
     assert p.returncode != 0 and "needs a C++ product" in p.stderr, p.stderr
+
+    # The special members the compiler writes for a type of the project
+    # (copy, move, destructor, default constructor) have a verdict of their
+    # own, from their class: Stone when each member's is, as written ones.
+    slip = """#include <string>
+#include <utility>
+int g = 0;
+struct Inner { int v = 0; Inner() {} Inner(const Inner& o) : v(o.v) { BODY } };
+struct Slip { std::string name; Inner in; };
+int size_of(Slip s) { return static_cast<int>(s.name.size()) + s.in.v; }
+int call(const Slip& s) { return size_of(s); }
+int assign(Slip& a, const Slip& b) { a = b; return a.in.v; }
+"""
+    for name, body, level in (("implicit", "", "stone"), ("implicit_effect", "++g;", None)):
+        (root / "slip.cpp").write_text(slip.replace("BODY", body))
+        p = build(name, sources=["slip.cpp"], product="library", stdlib="libstdc++")
+        assert p.returncode == 0, p.stderr
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        rows = {r["name"]: r["level"] for r in report["functions"]}
+        assert report["level"] == level and not report["gaps"], report
+        assert {"Slip::Slip", "Slip::~Slip", "Slip::operator="} <= set(rows), rows
+        assert rows["Slip::Slip"] == ("stone" if level else "not-stone"), rows
+        assert not any(r.get("unlisted") for r in report["functions"]), report["functions"]
+    # Explicitly defaulted ones too.
+    (root / "slip.cpp").write_text("""#include <string>
+struct S { std::string n; S() = default; S(const S&) = default; ~S() = default; };
+int take(S s) { return static_cast<int>(s.n.size()); }
+int call(const S& s) { return take(s); }
+""")
+    p = build("defaulted", sources=["slip.cpp"], product="library", stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=defaulted", "--shield-json"))
+    assert report["level"] == "stone" and {"S::S", "S::~S"} <= {r["name"] for r in report["functions"]}, report
+

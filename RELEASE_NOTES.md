@@ -22,6 +22,13 @@ Changes since 0.16.0.
 
 ### Changes to the output
 
+- **The special members the compiler writes for a project type count in
+  a Shield product.** An implicit or defaulted copy, move, destructor or
+  default constructor of a type with a std::string member, reached from
+  the product's code, now has a row of its own, Stone when its members'
+  are, where it gave no level before ("code of the project that is no
+  product function"). Plain runs are unchanged.
+
 - **Inline code of the project counts in a Shield product when the
   analysis found it Stone.** A constructor written in its class, an
   inline member or free function, a template instance and a

@@ -162,9 +162,9 @@ int rows_add(std::vector<int>& rows, int x) { rows.push_back(x); return static_c
     assert report["level"] == "stone" and {r["name"] for r in report["functions"]} >= {"Impl::get", "make"}, report
 
     # The project's virtual tables are roots: a destructor written in its
-    # class that only the table names has a row of its own; an implicit
-    # one has no verdict, a gap with its name, never silently left out.
-    for name, impl, level in (("virtual", "~Impl() override {} ", "stone"), ("virtual_implicit", "", None)):
+    # class that only the table names has a row of its own, and so has an
+    # implicit one, as the compiler wrote it.
+    for name, impl, level in (("virtual", "~Impl() override {} ", "stone"), ("virtual_implicit", "", "stone")):
         (root / "port.cpp").write_text("struct Port { virtual ~Port() {} virtual int get() const = 0; };\n"
                                        f"struct Impl : Port {{ {impl}int get() const override; }};\n"
                                        "int Impl::get() const { return 1; }\nint use(const Port& p) { return p.get(); }\n")
