@@ -3,13 +3,18 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.17.0
 
 Changes since 0.16.0.
 
-### Fixes
+### Changes that may change a verdict or stop a run
 
-- **The proof above the vector bound no longer depends on the machine.**
+A proof that found no fault above the vector bound may now find one, std
+code in a dependency's system headers is analysed, and a receipt or a
+Shield delivery made by 0.16.0 has to be made again. Read this section
+before upgrading a project that is checked in a build.
+
+- **The proof above the vector bound has a time of its own.**
   A bounded Silver proof is repeated with twice the bound to find a
   fault just above it (SLV-119). That second proof had only what the
   function's budget left after the steps before it, often a few seconds,
@@ -17,6 +22,290 @@ Changes since 0.16.0.
   answer, and a function with a fault there stayed `silver (up to 16
   elements; no answer ...)`. It now has the prover's time per program
   (--silver-timeout) of its own; it can only take a verdict back.
+
+- **A specialization of a std template in an `-isystem` header is
+  analysed.** pork took code in namespace std from any system header for
+  the standard library's. A `std::less<Mine>` in a header included with
+  `-isystem`, as CMake does for a `SYSTEM` include directory, was
+  trusted unseen: a comparator that writes a global or is no strict
+  weak order left its caller Stone. Code in std's namespaces is now the
+  library's only in the directories the compiler driver adds itself
+  (`-internal-isystem`), and the same header gives the verdicts it gives
+  with `-I` however it is made a system header (STN-67). A dependency's
+  std specializations in a `SYSTEM` directory are now analysed, and a
+  build that names the C++ library's directory itself (`-nostdinc++
+  -isystem /usr/include/c++/16`) has all of the library analysed as its
+  own code: more functions are not-stone there.
+
+- **A proof over the contract of a trusted function says so (SLV-21).**
+  When a Silver or Gold proof calls the contract a `--contracts` file
+  gives a trusted function, the verdict reads `assuming the contract of
+  half`, not `assuming half`, and `--verdicts-out` gives the assumption
+  the kind `contract`, not `trusted`. The summary counts such verdicts
+  (`1 silver (1 of them assuming a trusted contract)`). The contracts of
+  `contracts/std.c` keep the std function's name. A receipt carries the
+  new assumption, and a client accepts it only when it trusts the
+  function, as before. A check that matches `assuming f` for such a
+  verdict has to match `assuming the contract of f`.
+
+- **A receipt's function lines say gold.** A function whose postcondition
+  was proved over Silver is `gold` in a receipt, and the reader checks a
+  Shield line against the lowest of the function lines: a receipt that
+  claims Gold over a Silver function is refused. The format is
+  `pork-receipt 2`; a receipt of format 1 is refused with "regenerate the
+  receipt with this pork".
+
+- **Diamond in receipts and Shield.** Under `--diamond` a function whose
+  equivalence with its reference was proved for every input is `diamond`
+  in a receipt's function line, in Shield's rows and as Shield's level;
+  `--shield=DIR` takes `--diamond`. The Shield line of a receipt is
+  checked against the function lines as before: Diamond over a gold line
+  is refused. A level is the function's only when the run asks for it,
+  as in the report: a receipt or Shield run under `--silver` no longer
+  says gold for a function whose equivalence witness proved its
+  postcondition. A restricted proof still says stone.
+
+- **A Shield delivery built by an older Pork says so.** `inventory.json`
+  has a format number. Verifying a directory of another format gives
+  "built by another inventory format (N, this pork reads M): rebuild the
+  directory", where it said the build inputs or the inventory changed;
+  rebuild such a directory with `--build`. A missing, unknown or mistyped
+  key gives no level and names the key. The format is described in
+  docs/shield.md.
+  This release's format is 4: a delivery built by 0.16.0 has to be
+  rebuilt.
+
+- **The Shield report reads `🛡️ Shield: <level>`, has marks and a
+  summary, and ends with its verdict.** The line was `Pork Shield:
+  <level>` (and `Pork Shield unavailable: <reason>`). It is now
+  `🛡️ Shield: <level>` with marks and `Shield: <level>` without them,
+  and it stands both first and last. Each function line starts with the
+  mark of its level, and the summary of the product's functions
+  (`🐷 2 functions:` and one level a line) comes before the last line.
+  `--shield=DIR` takes `--color` for the marks, with the same rule as an
+  ordinary run. A script that reads `Pork Shield:` has to read
+  `Shield:` instead; `--shield-json` is unchanged.
+
+- **A specialization in namespace std is the product's code in Shield.**
+  Code a product defines in namespace std, such as `std::less<Mine>` or
+  `std::hash<Mine>`, passed as the standard library's and was neither
+  listed nor counted. It is now code of the project outside the
+  inventory, as the same comparator written as a member
+  `Mine::operator<` is, and the function that reaches it gets no level,
+  with the specialization named in the reason (SHD-15).
+
+### Shield: what can be a product
+
+A Shield product was a program without a library. It can now be a static
+archive with a receipt for its clients, link the C library or libstdc++,
+and hold trusted code that is counted and named.
+
+- **A static archive may be a Shield product on its own.** A plan with
+  `"product": "library"` builds the archive of its sources without a
+  client and without `main`. Every function of every member counts, the
+  functions with external linkage are the interface (`(interface)` in
+  the report, `"interface"` on each row of `--shield-json`, which also
+  has `"product": "library"`), and the artifact is the archive's
+  SHA-256. A reference outside the archive needs `"stdlib"` in the plan.
+
+- **The receipt of a Shield library says Shield.** `--shield=DIR
+  --receipt-out=FILE` writes the receipt of a library product, with a
+  `shield` line (the level and the counts of the verdict line) and a
+  line for each trusted name and library function. A receipt whose
+  Shield line disagrees with its function lines is refused when read.
+
+- **A Shield library product can name its archive**: `"archive":
+  "libgeo.a"` in the plan. The receipt and the client's assumptions name
+  it (`assuming receipt libgeo.a`), so two libraries are told apart.
+  The default stays `product.a`. The JSON result has `"archive"`.
+
+- **A client of a Shield library matches its receipt with the host's
+  default target.** The receipt recorded `x86_64-unknown-linux-gnu`, and a
+  client built for the default `x86_64-pc-linux-gnu` got "receipt
+  mismatch for 'target'" on every call. The vendor of a Linux triple is
+  now recorded as `unknown`. A type mismatch where the client cannot
+  include `<pork/annotations.hpp>` now says so.
+
+- **A Shield product may link the C library, and libstdc++.** A plan
+  with `"stdlib": "glibc"` or `"stdlib": "libstdc++"` links the library
+  statically with the C library's startup. A call of a product function
+  into the library counts when the analysis saw it and the function is
+  Stone or higher; another call gives no level, named in the report.
+  The line counts the library functions and names the library, as in
+  `Shield: stone, 1 library function, assuming glibc 2.44`;
+  `--shield-json` has a new `std` object, `trust_files` and, on a row
+  with a call that is not covered, `uncovered`. `--shield=DIR` now takes
+  `--trust=FILE`. Instances of std templates in the product's own
+  objects (`std::string`, `std::vector`) are covered by the library
+  function that reaches them and counted (`std.implementation`); an
+  inline function of the project gives no level (`unlisted` on the row).
+
+- **C++ without a standard library can be a Shield product.** Without
+  `"stdlib"` in the plan, every inline function (a method written in its
+  class, an inline function in a header, a template instance) stopped
+  the build with "unaccounted code or unsupported inline definitions".
+  The builder now walks such code as it does with a library, and links
+  no library. A C++ product without one is freestanding, compiled with
+  `-fno-rtti -fno-exceptions`. A reference to the C++ support library
+  (`__cxa_pure_virtual`, `operator delete`) that the product does not
+  define stops the build, named.
+
+- **A Shield library names what the compiler emits for it.** A library
+  without `"stdlib"` may call `memcpy`, `memset`, `memmove` or the
+  128-bit division helpers, which the compiler emits for struct copies
+  and wide arithmetic, and which the client's link supplies. They passed
+  unnamed. The report and the result's `external` now name them, and
+  the receipt lists each as `shield-compiler-support`.
+
+- **A Shield library product whose members share data builds.** A
+  virtual table or a constant table defined in one member and used in
+  another stopped the build as a dependency outside the library; it is
+  the library's own.
+
+- **A Shield plan may name include directories.** `"includes":
+  ["include"]` gives each directory, against the plan's folder, to the
+  compiler as `-I`; its headers are the project's and are analysed. A
+  project with headers outside the sources' folders could not be built
+  before.
+
+- **Trusted code may be part of a Shield product.** A `PORK_TRUSTED`
+  function inside the product no longer prevents a level: it has no
+  level, neither raises nor lowers the product's, and is not limiting.
+  With trust, the verdict line counts it, as in `Shield: stone, 2 trusted
+  functions, 1 trusted field, 1 declared effect`, and the report names
+  each trusted function and field and each `PORK_EFFECT`. A trusted
+  function is shown with the SHA-256 of its definition's text.
+  `--shield-json` has a new `trusted` object, and a trusted function's
+  row has `body_sha256` and `declared_effect`. A product of trusted
+  functions only still has no level. A script that reads the level from
+  the line has to allow the counts after it.
+
+- **Shield takes `--contracts`, and a product keeps the level its
+  proofs reach over a trusted contract (SHD-13).** A trusted function's
+  callers in a product are Silver or Gold when its contract is given;
+  the verdict line counts the trusted contracts (`Shield: silver, 1
+  trusted function, 1 trusted contract`), the report names each with its
+  file and the file's SHA-256, and `--shield-json` lists them under
+  `trusted` as `contracts`.
+
+- **A Shield specification is analysed.** The plan's `specification`
+  sources (a Diamond reference not linked in) were listed but not given
+  to the analysis, so a product function with `PORK_EQUIVALENT` against
+  one stayed Stone under every level ("missing executable body"). They
+  are now analysed with the product, count for no level, and are bound
+  in the inventory by the digest of their text: a changed reference is a
+  changed build input.
+
+- **A Shield delivery has its symbol table.** `symbols.json` lists each
+  global name the product's objects define or refer to, with the objects
+  that define it and refer to it, whether it is exported, and the named
+  library file (or `start.o`, `runtime.o`) that provides it, so a reader
+  can see why `strlen` counted as glibc's.
+
+### Shield: the code a product reaches
+
+Code the compiler emits beside the functions a product writes is matched
+to the function whose verdict covers it, or named as a gap.
+
+- **Inline code of the project counts in a Shield product when the
+  analysis found it Stone.** A constructor written in its class, an
+  inline member or free function, a template instance and a
+  specialization in namespace std (`std::less<Mine>`) that the product's
+  code reaches now have a row of their own and count for the level,
+  where they gave no level before. One that is not Stone gives no level,
+  as any product function. One inline function in several objects is
+  one row. A member function defined outside its
+  class is matched the same way, also without a standard library, where
+  it gave no level before.
+
+- **The special members the compiler writes for a project type count in
+  a Shield product.** An implicit or defaulted copy, move, destructor or
+  default constructor of a type with a std::string member, reached from
+  the product's code, now has a row of its own, Stone when its members'
+  are, where it gave no level before ("code of the project that is no
+  product function"). Plain runs are unchanged.
+
+- **A constructor or destructor defined outside its class no longer stops
+  a Shield build.** Clang emits the complete-object constructor as an
+  alias of the base-object one, and the builder stopped with
+  "unaccounted code or unsupported inline definitions". It now compiles
+  them as two functions, which are one row (SHD-2). A library function
+  called in a constructor's member initializers counts as a call the
+  analysis saw, as one in its body does. A virtual destructor's deleting
+  form joins its row when it only runs the destructor and operator
+  delete.
+
+- **A class that implements two interfaces can be a Shield product.** The
+  thunk the compiler emits for the second base, which adjusts `this` and
+  jumps to the override, gave no level ("no verdict of its own"). It now
+  joins the override's row when its machine code does only that. A
+  covariant return thunk is still a gap.
+
+- **Code a virtual table alone refers to no longer stops a Shield
+  build.** The project's virtual tables are roots of the builder's walk:
+  a virtual destructor only its table names has a row of its own when the
+  analysis has a verdict for it, and is a gap with its name when it has
+  none (an implicit one).
+
+- **Code no product function reaches gives no level instead of stopping
+  the build.** A Shield build with a standard library stopped with "code
+  no product function reaches in unitN.o: ..." or "the virtual table ...
+  names library code: ..."; the build now succeeds, and `--shield` gives
+  no level with the same reason. The inventory
+  holds each object's symbols and relocations, and Pork draws
+  the classes of SHD-15 from them; the results are otherwise unchanged.
+
+- **A lambda passed to a std algorithm no longer costs a Shield product
+  its level.** The lambda's call operator, which std code calls, gave
+  "no verdict of its own". It now joins the row of the function that
+  writes it, whose analysis read the lambda's body. That row is Stone at
+  most. A generic lambda and a lambda converted to a function pointer
+  still give no level.
+
+- **A lambda that stays in its function keeps that function's Shield
+  level.** A lambda called right where it is written, or a local lambda
+  that is only called, can be reached by no other code, and the
+  function's Silver or Gold proof checks it at each of its calls. Such a
+  row is no longer capped at Stone. One lambda that leaves the function,
+  such as one given to std code, keeps the cap.
+
+- **A function with two lambdas, one given to std code, no longer costs
+  a Shield product its level.** The compiler numbers a function's
+  lambdas in the order it first names them, and the analysis numbered
+  them differently. The std call with the lambda was then "a call the
+  analysis did not see". Calls are now matched with the lambda's number
+  left out. The name still says which function's lambda it is.
+
+### Changes to the output
+
+- **Each assumption in `--verdicts-out` says where it comes from.** Every
+  entry of `assuming` has a `source` beside its `kind`: `analysis`,
+  `attribute` (`PORK_TRUSTED`, a trusted field), `trust list`, `contract`
+  or `receipt`. The report text is unchanged.
+
+- **An inherited constructor is named as the constructor it is.** With
+  `using Base::Base;` in `Derived`, the constructor was named
+  `Derived::Base` in verdicts, callers' reasons and Shield rows, which
+  reads like a member called `Base`. It is now `Derived::Derived
+  (inherited from Base::Base)`.
+
+- **Shield rows that read the same are told apart.** Two constructors
+  of one class, or overloads, were both shown as `Row::Row`. Such rows
+  now carry their parameter types, `Row::Row(int)` and
+  `Row::Row(const Row &)`, in the report and the JSON form.
+
+- **A function that is not Stone no longer lists the library calls the
+  analysis saw as unseen.** Every library call of such a function was
+  shown as `calls ..., which the analysis of fill did not see`. It had
+  no level for its verdict's reason. Only a call the analysis did not
+  see is listed now.
+
+- **Every level word comes from one table** (`core/Levels.hpp`): the
+  report, the JSON output, receipts and Shield print the same words. A
+  reason from the Shield builder is no longer printed with its prefix
+  twice (`Shield unavailable: Shield unavailable: ...`).
+
+### Fixes
 
 - **A static lambda is not a mutable lambda.** A C++23 lambda with a
   `static` call operator (`[](int y) static { ... }`) was refused as
@@ -34,258 +323,32 @@ Changes since 0.16.0.
   another closure object (one a function returns, a member) is refused
   with that reason.
 
-- **A specialization of a std template in an `-isystem` header is
-  analysed.** pork took code in namespace std from any system header for
-  the standard library's. A `std::less<Mine>` in a header included with
-  `-isystem`, as CMake does for a `SYSTEM` include directory, was
-  trusted unseen: a comparator that writes a global or is no strict
-  weak order left its caller Stone. Code in std's namespaces is now the
-  library's only in the directories the compiler driver adds itself
-  (`-internal-isystem`), and the same header gives the verdicts it gives
-  with `-I` however it is made a system header (STN-67). A dependency's
-  std specializations in a `SYSTEM` directory are now analysed, and a
-  build that names the C++ library's directory itself (`-nostdinc++
-  -isystem /usr/include/c++/16`) has all of the library analysed as its
-  own code: more functions are not-stone there.
+### Corrections to the 0.16.0 notes
 
-- **A Shield library names what the compiler emits for it.** A library
-  without `"stdlib"` may call `memcpy`, `memset`, `memmove` or the
-  128-bit division helpers, which the compiler emits for struct copies
-  and wide arithmetic, and which the client's link supplies. They passed
-  unnamed. The report and the result's `external` now name them, and
-  the receipt lists each as `shield-compiler-support`.
+- **The proved runtime for Shield**: the notes said the builder "proves
+  each body" of the runtime. It proves `memcpy`, `memmove` and `memset`.
+  The assert handler has no proof: the builder checks in the linked
+  product that it traps and makes no call. The Shield document and
+  SHD-7 now say so.
 
-- **C++ without a standard library can be a Shield product.** Without
-  `"stdlib"` in the plan, every inline function (a method written in its
-  class, an inline function in a header, a template instance) stopped
-  the build with "unaccounted code or unsupported inline definitions".
-  The builder now walks such code as it does with a library, and links
-  no library. A C++ product without one is freestanding, compiled with
-  `-fno-rtti -fno-exceptions`. A reference to the C++ support library
-  (`__cxa_pure_virtual`, `operator delete`) that the product does not
-  define stops the build, named.
+### Building and testing pork
 
-- **A lambda passed to a std algorithm no longer costs a Shield product
-  its level.** The lambda's call operator, which std code calls, gave
-  "no verdict of its own". It now joins the row of the function that
-  writes it, whose analysis read the lambda's body. That row is Stone at
-  most. A generic lambda and a lambda converted to a function pointer
-  still give no level.
-- **A lambda that stays in its function keeps that function's Shield
-  level.** A lambda called right where it is written, or a local lambda
-  that is only called, can be reached by no other code, and the
-  function's Silver or Gold proof checks it at each of its calls. Such a
-  row is no longer capped at Stone. One lambda that leaves the function,
-  such as one given to std code, keeps the cap.
-- **A function with two lambdas, one given to std code, no longer costs
-  a Shield product its level.** The compiler numbers a function's
-  lambdas in the order it first names them, and the analysis numbered
-  them differently. The std call with the lambda was then "a call the
-  analysis did not see". Calls are now matched with the lambda's number
-  left out. The name still says which function's lambda it is.
-- **A client of a Shield library matches its receipt with the host's
-  default target.** The receipt recorded `x86_64-unknown-linux-gnu`, and a
-  client built for the default `x86_64-pc-linux-gnu` got "receipt
-  mismatch for 'target'" on every call. The vendor of a Linux triple is
-  now recorded as `unknown`. A type mismatch where the client cannot
-  include `<pork/annotations.hpp>` now says so.
-- **A Shield library product can name its archive**: `"archive":
-  "libgeo.a"` in the plan. The receipt and the client's assumptions name
-  it (`assuming receipt libgeo.a`), so two libraries are told apart.
-  The default stays `product.a`. The JSON result has `"archive"`.
-
-- **A class that implements two interfaces can be a Shield product.** The
-  thunk the compiler emits for the second base, which adjusts `this` and
-  jumps to the override, gave no level ("no verdict of its own"). It now
-  joins the override's row when its machine code does only that. A
-  covariant return thunk is still a gap.
-
-- **Code a virtual table alone refers to no longer stops a Shield
-  build.** The project's virtual tables are roots of the builder's walk:
-  a virtual destructor only its table names has a row of its own when the
-  analysis has a verdict for it, and is a gap with its name when it has
-  none (an implicit one).
-
-- **A Shield library product whose members share data builds.** A
-  virtual table or a constant table defined in one member and used in
-  another stopped the build as a dependency outside the library; it is
-  the library's own.
-
-### Changes to the output
-
-- **Each assumption in `--verdicts-out` says where it comes from.** Every
-  entry of `assuming` has a `source` beside its `kind`: `analysis`,
-  `attribute` (`PORK_TRUSTED`, a trusted field), `trust list`, `contract`
-  or `receipt`. The report text is unchanged.
-
-- **An inherited constructor is named as the constructor it is.** With
-  `using Base::Base;` in `Derived`, the constructor was named
-  `Derived::Base` in verdicts, callers' reasons and Shield rows, which
-  reads like a member called `Base`. It is now `Derived::Derived
-  (inherited from Base::Base)`.
-- **Shield rows that read the same are told apart.** Two constructors
-  of one class, or overloads, were both shown as `Row::Row`. Such rows
-  now carry their parameter types, `Row::Row(int)` and
-  `Row::Row(const Row &)`, in the report and the JSON form.
-- **A function that is not Stone no longer lists the library calls the
-  analysis saw as unseen.** Every library call of such a function was
-  shown as `calls ..., which the analysis of fill did not see`. It had
-  no level for its verdict's reason. Only a call the analysis did not
-  see is listed now.
-
-- **The special members the compiler writes for a project type count in
-  a Shield product.** An implicit or defaulted copy, move, destructor or
-  default constructor of a type with a std::string member, reached from
-  the product's code, now has a row of its own, Stone when its members'
-  are, where it gave no level before ("code of the project that is no
-  product function"). Plain runs are unchanged.
-
-- **Inline code of the project counts in a Shield product when the
-  analysis found it Stone.** A constructor written in its class, an
-  inline member or free function, a template instance and a
-  specialization in namespace std (`std::less<Mine>`) that the product's
-  code reaches now have a row of their own and count for the level,
-  where they gave no level before. One that is not Stone gives no level,
-  as any product function. A lambda's call operator still gives no level
-  (it has no verdict of its own), now named as such. One inline function
-  in several objects is one row. A member function defined outside its
-  class is matched the same way, also without a standard library, where
-  it gave no level before.
-- **A specialization in namespace std is the product's code in Shield.**
-  Code a product defines in namespace std, such as `std::less<Mine>` or
-  `std::hash<Mine>`, passed as the standard library's and was neither
-  listed nor counted. It is now code of the project outside the
-  inventory, as the same comparator written as a member
-  `Mine::operator<` is, and the function that reaches it gets no level,
-  with the specialization named in the reason (SHD-15).
-- **A constructor or destructor defined outside its class no longer stops
-  a Shield build.** Clang emits the complete-object constructor as an
-  alias of the base-object one, and the builder stopped with
-  "unaccounted code or unsupported inline definitions". It now compiles
-  them as two functions, which are one row (SHD-2). A library function
-  called in a constructor's member initializers counts as a call the
-  analysis saw, as one in its body does. A virtual destructor's deleting
-  form joins its row when it only runs the destructor and operator
-  delete.
-- **A Shield delivery built by an older Pork says so.** `inventory.json`
-  has a format number. Verifying a directory of another format gives
-  "built by another inventory format (N, this pork reads M): rebuild the
-  directory", where it said the build inputs or the inventory changed;
-  rebuild such a directory with `--build`. A missing, unknown or mistyped
-  key gives no level and names the key. The format is described in
-  docs/shield.md.
-- **Code no product function reaches gives no level instead of stopping
-  the build.** A Shield build with a standard library stopped with "code
-  no product function reaches in unitN.o: ..." or "the virtual table ...
-  names library code: ..."; the build now succeeds, and `--shield` gives
-  no level with the same reason. The inventory
-  holds each object's symbols and relocations (format 2), and Pork draws
-  the classes of SHD-15 from them; the results are otherwise unchanged.
-- **A receipt's function lines say gold.** A function whose postcondition
-  was proved over Silver is `gold` in a receipt, and the reader checks a
-  Shield line against the lowest of the function lines: a receipt that
-  claims Gold over a Silver function is refused. The format is
-  `pork-receipt 2`; a receipt of format 1 is refused with "regenerate the
-  receipt with this pork".
-- **Diamond in receipts and Shield.** Under `--diamond` a function whose
-  equivalence with its reference was proved for every input is `diamond`
-  in a receipt's function line, in Shield's rows and as Shield's level;
-  `--shield=DIR` takes `--diamond`. The Shield line of a receipt is
-  checked against the function lines as before: Diamond over a gold line
-  is refused. A level is the function's only when the run asks for it,
-  as in the report: a receipt or Shield run under `--silver` no longer
-  says gold for a function whose equivalence witness proved its
-  postcondition. A restricted proof still says stone.
-- **A Shield specification is analysed.** The plan's `specification`
-  sources (a Diamond reference not linked in) were listed but not given
-  to the analysis, so a product function with `PORK_EQUIVALENT` against
-  one stayed Stone under every level ("missing executable body"). They
-  are now analysed with the product, count for no level, and are bound
-  in the inventory by the digest of their text: a changed reference is a
-  changed build input. The inventory format is 4: rebuild a delivery of
-  format 3.
-- **Every level word comes from one table** (`core/Levels.hpp`): the
-  report, the JSON output, receipts and Shield print the same words. A
-  reason from the Shield builder is no longer printed with its prefix
-  twice (`Shield unavailable: Shield unavailable: ...`).
-- **A Shield delivery has its symbol table.** `symbols.json` lists each
-  global name the product's objects define or refer to, with the objects
-  that define it and refer to it, whether it is exported, and the named
-  library file (or `start.o`, `runtime.o`) that provides it, so a reader
-  can see why `strlen` counted as glibc's. The inventory format is 3:
-  rebuild a delivery of format 2.
-
-- **The Shield report reads `🛡️ Shield: <level>`, has marks and a
-  summary, and ends with its verdict.** The line was `Pork Shield:
-  <level>` (and `Pork Shield unavailable: <reason>`). It is now
-  `🛡️ Shield: <level>` with marks and `Shield: <level>` without them,
-  and it stands both first and last. Each function line starts with the
-  mark of its level, and the summary of the product's functions
-  (`🐷 2 functions:` and one level a line) comes before the last line.
-  `--shield=DIR` takes `--color` for the marks, with the same rule as an
-  ordinary run. A script that reads `Pork Shield:` has to read
-  `Shield:` instead; `--shield-json` is unchanged.
-- **Trusted code may be part of a Shield product.** A `PORK_TRUSTED`
-  function inside the product no longer prevents a level: it has no
-  level, neither raises nor lowers the product's, and is not limiting.
-  With trust, the verdict line counts it, as in `Shield: stone, 2 trusted
-  functions, 1 trusted field, 1 declared effect`, and the report names
-  each trusted function and field and each `PORK_EFFECT`. A trusted
-  function is shown with the SHA-256 of its definition's text.
-  `--shield-json` has a new `trusted` object, and a trusted function's
-  row has `body_sha256` and `declared_effect`. A product of trusted
-  functions only still has no level. A script that reads the level from
-  the line has to allow the counts after it.
-- **A Shield product may link the C library, and libstdc++.** A plan
-  with `"stdlib": "glibc"` or `"stdlib": "libstdc++"` links the library
-  statically with the C library's startup. A call of a product function
-  into the library counts when the analysis saw it and the function is
-  Stone or higher; another call gives no level, named in the report.
-  The line counts the library functions and names the library, as in
-  `Shield: stone, 1 library function, assuming glibc 2.44`;
-  `--shield-json` has a new `std` object, `trust_files` and, on a row
-  with a call that is not covered, `uncovered`. `--shield=DIR` now takes
-  `--trust=FILE`. Instances of std templates in the product's own
-  objects (`std::string`, `std::vector`) are covered by the library
-  function that reaches them and counted (`std.implementation`); an
-  inline function of the project gives no level (`unlisted` on the row).
-- **A Shield plan may name include directories.** `"includes":
-  ["include"]` gives each directory, against the plan's folder, to the
-  compiler as `-I`; its headers are the project's and are analysed. A
-  project with headers outside the sources' folders could not be built
-  before.
-- **A static archive may be a Shield product on its own.** A plan with
-  `"product": "library"` builds the archive of its sources without a
-  client and without `main`. Every function of every member counts, the
-  functions with external linkage are the interface (`(interface)` in
-  the report, `"interface"` on each row of `--shield-json`, which also
-  has `"product": "library"`), and the artifact is the archive's
-  SHA-256. A reference outside the archive needs `"stdlib"` in the plan.
-- **The receipt of a Shield library says Shield.** `--shield=DIR
-  --receipt-out=FILE` writes the receipt of a library product, with a
-  `shield` line (the level and the counts of the verdict line) and a
-  line for each trusted name and library function. A receipt whose
-  Shield line disagrees with its function lines is refused when read.
-  The receipt format stays `pork-receipt 1`.
-
-- **A proof over the contract of a trusted function says so (SLV-21).**
-  When a Silver or Gold proof calls the contract a `--contracts` file
-  gives a trusted function, the verdict reads `assuming the contract of
-  half`, not `assuming half`, and `--verdicts-out` gives the assumption
-  the kind `contract`, not `trusted`. The summary counts such verdicts
-  (`1 silver (1 of them assuming a trusted contract)`). The contracts of
-  `contracts/std.c` keep the std function's name. A receipt carries the
-  new assumption, and a client accepts it only when it trusts the
-  function, as before. A check that matches `assuming f` for such a
-  verdict has to match `assuming the contract of f`.
-
-- **Shield takes `--contracts`, and a product keeps the level its
-  proofs reach over a trusted contract (SHD-13).** A trusted function's
-  callers in a product are Silver or Gold when its contract is given;
-  the verdict line counts the trusted contracts (`Shield: silver, 1
-  trusted function, 1 trusted contract`), the report names each with its
-  file and the file's SHA-256, and `--shield-json` lists them under
-  `trusted` as `contracts`.
+- **pork's own code compiles without warnings** under `-Wall -Wextra
+  -Wpedantic`. The CMake option `-DPORK_WERROR=ON` makes a warning an
+  error; it is off by default.
+- **The test suite runs where ESBMC is not installed.** The self-test of
+  the standalone Silver tests and its simulated fault groups failed
+  without it; they need no prover and now pass. The tests that run ESBMC
+  are skipped, as before.
+- **Two tests no longer depend on how busy the machine is.** The
+  ThreadSanitizer test of the runtime oracle saw one of its two races
+  only on some schedules, and two corpus proofs that take most of the
+  default time limit have a longer one. The limit itself is still wall
+  time: a Silver proof that finishes close to `--silver-timeout` can get
+  another answer on a busy or slower machine.
+- **The container notes say what differs with Podman** (the base image's
+  full name, `--user`, the SELinux mount option). They have not been
+  tried with Podman.
 
 ## 0.16.0
 
