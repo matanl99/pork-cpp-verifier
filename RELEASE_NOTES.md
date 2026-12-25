@@ -62,6 +62,12 @@ Changes since 0.16.0.
 
 ### Changes to the output
 
+- **An inherited constructor is named as the constructor it is.** With
+  `using Base::Base;` in `Derived`, the constructor was named
+  `Derived::Base` in verdicts, callers' reasons and Shield rows, which
+  reads like a member called `Base`. It is now `Derived::Derived
+  (inherited from Base::Base)`.
+
 - **The special members the compiler writes for a project type count in
   a Shield product.** An implicit or defaulted copy, move, destructor or
   default constructor of a type with a std::string member, reached from

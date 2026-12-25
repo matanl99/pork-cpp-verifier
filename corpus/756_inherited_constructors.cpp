@@ -67,7 +67,7 @@ struct Raw : Account {
 };
 
 // rules: STN-217, STN-66
-// expect: not-stone: calls non-stone 'Raw::Account'
+// expect: not-stone: calls non-stone 'Raw::Raw (inherited from Account::Account)'
 int raw() {
   Raw r(1);
   return r.balance;
@@ -88,7 +88,7 @@ struct Pump : Drain {
 
 // The argument passes through unseen: a T& parameter is not followed.
 // rules: STN-217
-// expect: not-stone: calls non-stone 'Pump::Drain'
+// expect: not-stone: calls non-stone 'Pump::Pump (inherited from Drain::Drain)'
 int pumped() {
   int water = 3;
   Pump p(water);

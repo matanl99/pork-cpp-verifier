@@ -113,6 +113,14 @@ std::string usrOf(const Decl& d) {
 std::string displayName(const FunctionDecl& fd) {
   std::string out;
   llvm::raw_string_ostream os(out);
+  // An inheriting constructor carries the name of the constructor it
+  // inherits ("Derived::Base"): it is shown as the constructor of its own
+  // class it is, with where it comes from.
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd); ctor != nullptr && ctor->isInheritingConstructor()) {
+    os << recordName(*ctor->getParent()) << "::" << ctor->getParent()->getName() << " (inherited from "
+       << displayName(*ctor->getInheritedConstructor().getConstructor()) << ")";
+    return out;
+  }
   fd.getNameForDiagnostic(os, fd.getASTContext().getPrintingPolicy(), /*Qualified=*/true);
   return out;
 }

@@ -262,7 +262,7 @@ int sum(const Pt& p);
                         "int g(const S& s) { return f(s); }\n", "stone", {"f", "g"}),
         ("free_inherit", "struct Base { explicit Base(int x); int v; };\nBase::Base(int x) : v(x) {}\n"
                          "struct Derived : Base { using Base::Base; };\nint make(int x) { return Derived(x).v; }\n",
-         "stone", {"make", "Base::Base", "Derived::Base"}),
+         "stone", {"make", "Base::Base", "Derived::Derived (inherited from Base::Base)"}),
         # Virtual functions, with the protected non-virtual destructor of
         # an interface: no deleting form, so no operator delete.
         ("free_virtual", "struct Shape { virtual int n() const { return 1; } protected: ~Shape() = default; };\n"

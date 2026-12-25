@@ -4901,7 +4901,10 @@ A constructor inherited with `using Base::Base;` shall be checked as the
 constructor the compiler defines where it is used ([class.inhctor.init]):
 the base's constructor with the same arguments, then the derived class's
 own fields with their default member initializers. It is reported with its
-own verdict; a field it leaves uninitialized rejects it (STN-66), and the
+own verdict, named as the constructor of its own class it is, with the
+one it inherits (`Derived::Derived (inherited from Base::Base)`, in the
+verdicts, in the calls of its callers, and in a Shield product's row,
+SHD-15); a field it leaves uninitialized rejects it (STN-66), and the
 base's constructor is a callee. The arguments pass through unseen, so it
 shall be allowed only when the base bears no loans and every parameter of
 the base's constructor is a value that borrows nothing, by value or const&
