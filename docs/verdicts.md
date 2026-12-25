@@ -71,6 +71,11 @@ file cannot be written: then pork says so and exits with 2, as for
     `std::span size <= 16 for 'src'`); inputs above it are not proved;
   - `derived`: a bound every run keeps (`std::span size <= PTRDIFF_MAX /
     element size`, which no object can exceed);
+  - `contract`: the contract of a trusted function from a `--contracts`
+    file (`the contract of half`): the proof assumed its postcondition,
+    which nobody proved (SLV-21). A trusted function without one is
+    `trusted`; the contracts of `contracts/std.c` stay under the std
+    function's name;
   - `unknown`: a form pork does not classify yet. The corpus test fails on
     one, so a new form of assumption gets its kind (`core/Assumptions.cpp`).
 - **`limit`** appears only on a verdict that is not silver for want of an

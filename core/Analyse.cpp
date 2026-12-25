@@ -183,6 +183,28 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
   }
 
+  // SLV-21: a proved verdict that rests on the contract of a trusted
+  // function from a --contracts file says so (`the contract of half`), not
+  // only `half` as for trust in a body: the postcondition was assumed and
+  // nobody proved it. The trusted functions whose contract the proofs call
+  // are read from the translations' contract names.
+  if (prover != nullptr && !trust.contractFiles.empty()) {
+    std::set<std::string> contracted;
+    for (const auto& [usr, f] : *facts)
+      for (const auto* c : {f.c ? &*f.c : nullptr, f.retryC ? f.retryC.get() : nullptr})
+        if (c != nullptr && *c)
+          for (const auto& [cname, name] : (*c)->contracts)
+            if (trust.contractFiles.contains(cname)) contracted.insert(name);
+    for (auto& [usr, v] : verdict) {
+      if (v.kind != Verdict::Kind::silver) continue;
+      Assumptions renamed;
+      for (const Assumption& a : v.assumptions)
+        if (contracted.contains(a.text) && a.claim.empty()) renamed.insert(Assumption(std::string(kContractOf) + a.text));
+        else renamed.insert(a);
+      v.assumptions = std::move(renamed);
+    }
+  }
+
   // STN-228/SLV-21: a function of a receipt with no contract there, and why.
   if (prover != nullptr && trust.receipts != nullptr)
     for (auto& [usr, v] : verdict) {

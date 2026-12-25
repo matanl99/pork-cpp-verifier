@@ -15,11 +15,11 @@ void print_twice(const char* s, int n);  // betrodd, kontrakt med förvillkor
 void untrusted_print(const char* s);     // inte betrodd
 
 // rules: STN-29, SLV-28
-// expect: silver: assuming print_line
+// expect: silver: assuming the contract of print_line
 void hello() { print_line("hello"); }
 
 // rules: STN-29, SLV-28
-// expect: silver: assuming print_line
+// expect: silver: assuming the contract of print_line
 int report(int x) {
   if (x > 10) print_line("x is \"large\"\n");
   return x;
@@ -30,7 +30,7 @@ int report(int x) {
 void twice_any(int n) { print_twice("tick", n); }
 
 // rules: SLV-28
-// expect: silver: assuming print_twice
+// expect: silver: assuming the contract of print_twice
 void twice_ok(int n) { print_twice("tick", n < 0 ? 0 : n); }
 
 // rules: STN-23
@@ -52,7 +52,7 @@ void via_own() { own_print("hello"); }
 // only a literal is assigned to is a known C string (STN-170). Silver
 // translates the literal as a constant array (SLV-45).
 // rules: STN-170, SLV-45
-// expect: silver: assuming print_line
+// expect: silver: assuming the contract of print_line
 void pointer_local() {
   const char* p = "hello";
   print_line(p);
@@ -64,7 +64,7 @@ void pointer_arithmetic() { print_line("hello" + 1); }
 
 // A literal choice (STN-170).
 // rules: STN-170, SLV-45
-// expect: silver: assuming print_line
+// expect: silver: assuming the contract of print_line
 void pointer_choice(bool b) { print_line(b ? "yes" : "no"); }
 
 // == between pointers (STN-39); whether the two literals are one object is

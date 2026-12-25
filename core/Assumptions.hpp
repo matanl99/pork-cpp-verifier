@@ -77,8 +77,13 @@ std::vector<std::string> shortAssumptions(const Assumptions& assumptions);
 // - derived: a bound that every run keeps (`std::vector size <= PTRDIFF_MAX /
 //   element size`, a loop with a constant count from the code, `loop at line 9:
 //   64 iterations`, whose counter the proof still checks);
+// - contract: the contract of a trusted function from a --contracts file,
+//   whose postcondition the proof assumes and nobody proved (`the contract
+//   of half`, SLV-21);
 // - unknown: none of these (a new kind pork does not classify yet).
-enum class AssumptionKind { trusted, io, bound, derived, unknown };
+enum class AssumptionKind { trusted, io, bound, derived, contract, unknown };
+// SLV-21: the assumption that a proof used the contract of `function`.
+inline constexpr std::string_view kContractOf = "the contract of ";
 AssumptionKind assumptionKind(std::string_view assumption);
 // STN-228: an assumption that is a name (a function, a class), operator
 // forms included (`C::operator int`, `operator new`): the client's trust

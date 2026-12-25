@@ -118,6 +118,11 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   EXPECT_EQ(assumptionKind("loop at line 5: at most 1000 iterations"), AssumptionKind::derived);
   EXPECT_EQ(assumptionKind("something new and odd"), AssumptionKind::unknown);
   EXPECT_EQ(pork::kindName(AssumptionKind::bound), "bound");
+  // SLV-21: the contract of a trusted function from a --contracts file.
+  EXPECT_EQ(assumptionKind("the contract of half"), AssumptionKind::contract);
+  EXPECT_EQ(assumptionKind("the contract of geo::Meter::read"), AssumptionKind::contract);
+  EXPECT_EQ(assumptionKind("the contract of something odd"), AssumptionKind::unknown);
+  EXPECT_EQ(pork::kindName(AssumptionKind::contract), "contract");
 }
 
 TEST(Assumptions, OperatorNamesAreFunctionNames) {

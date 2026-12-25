@@ -256,6 +256,9 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   }
   for (const Assumption& a : v.assumptions)
     if (trustedField(a)) trustedFields_.insert(a.text);
+  // SLV-21: a proof that assumed the contract of a trusted function.
+  const bool contracted = std::ranges::any_of(
+      v.assumptions, [](const Assumption& a) { return assumptionKind(a.text) == AssumptionKind::contract; });
   switch (p.mark) {  // sammanfattningen: högsta nivån
     case Mark::diamond:
       ++diamondCount_;
@@ -263,11 +266,13 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     case Mark::gold:
       ++goldCount_;
       if (v.sizeBound != 0) ++boundedGold_;
+      if (contracted) ++contractedGold_;
       if (!v.provedFor.empty()) ++scopedGold_;
       [[fallthrough]];
     case Mark::silver:
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
+      if (contracted) ++contractedSilver_;
       if (!v.provedFor.empty())
         scopedFunctions_.push_back(f.name + " (" + displayPath(f.file) + ":" + std::to_string(f.line) +
                                    ") proved for " + v.provedFor);
@@ -693,6 +698,8 @@ void TextReport::finish() {
       std::string text;
       if (bounded) text += " (" + std::to_string(bounded) + " of them only up to a size bound)";
       if (scoped) text += " (" + std::to_string(scoped) + " of them only under PORK_PROVED_FOR)";
+      if (const unsigned c = i == 2 ? contractedSilver_ : i == 3 ? contractedGold_ : 0)
+        text += " (" + std::to_string(c) + " of them assuming a trusted contract)";
       if (i == 5 && !trustedFields_.empty())  // STN-257
         text += " (and " + std::to_string(trustedFields_.size()) +
                 (trustedFields_.size() == 1 ? " trusted field)" : " trusted fields)");

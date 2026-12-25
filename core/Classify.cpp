@@ -17,6 +17,9 @@ using Kind = Verdict::Kind;
 // a dispatch, facts of the platform) carry over as they are. The caller
 // rejects an assumption of unknown kind first.
 bool trustedHere(std::string_view a, const TrustList& trust) {
+  // SLV-21: the library's proof assumed the contract of a trusted function;
+  // the function needs this run's trust as when it is assumed by name.
+  if (a.starts_with(kContractOf)) a.remove_prefix(kContractOf.size());
   // STN-171: a local string stream carries `type std::basic_istringstream`
   // (or ostringstream, stringstream) from pork's own rule, not from a trust
   // list, so every run accepts it as the library's run did. Its std::string

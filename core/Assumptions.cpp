@@ -130,6 +130,7 @@ std::vector<std::string> shortAssumptions(const Assumptions& assumptions) {
 }
 
 AssumptionKind assumptionKind(std::string_view a) {
+  if (a.starts_with(kContractOf) && isName(a.substr(kContractOf.size()))) return AssumptionKind::contract;
   if (a.starts_with("input ") || a.starts_with("output ") || a.starts_with("filesystem: ")) return AssumptionKind::io;
   if (a.starts_with("loop at line ") && a.ends_with(" iterations")) return AssumptionKind::derived;
   if (std::size_t p = a.find(" size <= "); p != std::string_view::npos) {
@@ -156,6 +157,7 @@ std::string_view kindName(AssumptionKind kind) {
     case AssumptionKind::io: return "io";
     case AssumptionKind::bound: return "bound";
     case AssumptionKind::derived: return "derived";
+    case AssumptionKind::contract: return "contract";
     case AssumptionKind::unknown: break;
   }
   return "unknown";

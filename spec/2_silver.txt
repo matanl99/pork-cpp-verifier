@@ -250,7 +250,18 @@ in the body of a pork::trusted function is not its contract: the body is
 not analysed, so it is neither checked at the calls nor assumed by the
 callers. Pork shall warn at each of them, in every run (`PORK_POST in the
 trusted function 'f' is not used: give its contract in a --contracts
-file`). A function has one contract:
+file`).
+A Silver or Gold verdict whose proof calls the contract of a trusted
+function from a --contracts file shall name it as an assumption of its
+own, `assuming the contract of f`, of the kind `contract` in
+--verdicts-out, not as `f` alone, which says only that the body of f is
+trusted: the proof assumed a postcondition nobody proved. The summary
+shall count such verdicts on the silver and gold lines (`1 silver (1 of
+them assuming a trusted contract)`). The contracts of contracts/std.c
+keep the std function's name (they are the trust of the standard
+library), and the contracts a receipt carries are the library's proofs.
+A receipt passes the assumption on, and a client accepts it only when it
+trusts f, as for f by name (STN-228). A function has one contract:
 when a --contracts file or the contracts of a receipt define a function
 that contracts/std.c, another --contracts file or (for a --contracts file)
 the contracts of a receipt also define, pork shall stop

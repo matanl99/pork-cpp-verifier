@@ -1585,6 +1585,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   std::map<std::string, std::string> ownDefinedIn;  // for --receipt-out
   for (std::size_t k = 0; k < definitions.size() && k < ownContracts; ++k)
     for (const std::string& name : definitions[k]) ownDefinedIn.try_emplace(name, contracts[k]);
+  // SLV-21: the contracts of the --contracts files (k 0 is contracts/std.c;
+  // a receipt's contracts come after ownContracts) are trusted contracts.
+  for (std::size_t k = 1; k < definitions.size() && k < ownContracts; ++k)
+    for (const std::string& name : definitions[k]) trust.contractFiles.try_emplace(name, contracts[k]);
   if (contracts.size() > 1) {
     std::map<std::string, std::size_t> definedIn;
     for (std::size_t k = 0; k < contracts.size(); ++k) {

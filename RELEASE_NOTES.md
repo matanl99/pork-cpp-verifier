@@ -31,6 +31,17 @@ Changes since 0.16.0.
   functions only still has no level. A script that reads the level from
   the line has to allow the counts after it.
 
+- **A proof over the contract of a trusted function says so (SLV-21).**
+  When a Silver or Gold proof calls the contract a `--contracts` file
+  gives a trusted function, the verdict reads `assuming the contract of
+  half`, not `assuming half`, and `--verdicts-out` gives the assumption
+  the kind `contract`, not `trusted`. The summary counts such verdicts
+  (`1 silver (1 of them assuming a trusted contract)`). The contracts of
+  `contracts/std.c` keep the std function's name. A receipt carries the
+  new assumption, and a client accepts it only when it trusts the
+  function, as before. A check that matches `assuming f` for such a
+  verdict has to match `assuming the contract of f`.
+
 ## 0.16.0
 
 Changes since 0.15.0.

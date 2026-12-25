@@ -189,6 +189,9 @@ class TextReport : public IReport {
   // trusted line.
   std::set<std::string> trustedFields_;
   unsigned boundedSilver_ = 0;  // silver up to --vector-bound
+  // SLV-21: silver and gold verdicts that assume a trusted contract.
+  unsigned contractedSilver_ = 0;
+  unsigned contractedGold_ = 0;
   std::map<std::string, unsigned> notSilverKinds_;  // SLV-149: not silver per kind
 };
 

@@ -752,6 +752,10 @@ struct TrustList {
   std::set<std::string> fields;
   // STN-207: `queue C`: the interface C is a queue port.
   std::set<std::string> queues;
+  // SLV-21: the C name of each contract a --contracts file defines, and the
+  // file (not contracts/std.c, not a receipt's). A Silver proof that uses
+  // one rests on a contract nobody proved: its verdict says so.
+  std::map<std::string, std::string> contractFiles;
   bool allFields = false;
   bool assumesFields(const std::string& qualifiedName) const { return allFields || fields.contains(qualifiedName); }
   // Rader som inte går att tolka ("view U" utan S); loadTrustList ger fel.
