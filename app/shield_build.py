@@ -37,14 +37,15 @@ def encode(value):
 STD = re.compile(r"_ZZ?(St|N[rVKRO]*St|N[rVKRO]*9__gnu_cxx|N[rVKRO]*10__cxxabiv1|9__gnu_cxx)")
 
 
-def symbols(work, obj, stdlib=False):
+def symbols(work, obj, stdlib=False, weak=False):
     """The product functions of an object. With a standard library, the
     instances of std templates and inline functions are code of the object
-    too, but no product functions (SHD-15)."""
+    too, but no product functions (SHD-15). So are a C++ product's inline
+    functions without one (weak): the walk of classify accounts for them."""
     code, product = {}, []
     for line in run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines():
         name, kind, offset, size = line.split()
-        if kind in "Tt" or (stdlib and kind == "W"):
+        if kind in "Tt" or ((stdlib or weak) and kind == "W"):
             require(name not in code and int(offset, 16) == 0, f"ambiguous symbol {name}")
             code[name] = int(size, 16)
             if kind in "Tt" and not (stdlib and STD.match(name)):
@@ -134,6 +135,27 @@ STARTUP_NOTE = "crt1.o, crti.o, crtbeginT.o, crtend.o, crtn.o (C library startup
 SUPPORT = {"__clang_call_terminate", "__gxx_personality_v0", "_ZSt9terminatev", "memcpy", "memmove", "memset",
            "__divti3", "__udivti3", "__modti3", "__umodti3"}
 SUPPORT_PREFIX = ("__cxa_", "_Unwind_", "_Znwm", "_Znam", "_ZdlPv", "_ZdaPv")
+# SHD-16: the C++ support library's names (libsupc++ and the unwinder),
+# which only a standard library supplies: a freestanding C++ product
+# defines what it uses of them itself.
+CXX_SUPPORT = ("__cxa_", "_Unwind_", "_Znwm", "_Znam", "_ZdlPv", "_ZdaPv", "__gxx_personality_v0",
+               "_ZSt9terminatev", "__clang_call_terminate")
+
+
+def freestanding(work, objects):
+    """SHD-16: C++ without a standard library refers to no C++ support
+    name the product's objects do not define (a pure virtual function's
+    entry, operator delete of a deleting destructor)."""
+    defined = {line for obj in objects
+               for line in run(work, "llvm-nm", "--defined-only", "--format=just-symbols", obj).decode().splitlines()}
+    for obj in objects:
+        refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
+        support = sorted(r for r in refs if r.startswith(CXX_SUPPORT) and r not in defined)
+        require(not support, f"{obj} refers to the C++ support library ({', '.join(support)}), which a product "
+                             "without a standard library does not have: define them in the product's sources, "
+                             "or name the standard library in the plan")
+
+
 # Virtual tables, type information and guard variables: data.
 DATA_NAME = re.compile(r"_Z(T[VISTHWTC]|GV)")
 
@@ -342,7 +364,8 @@ def text_sections(work, map_file):
     return files
 
 
-def library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs, record, stdlib):
+def library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs, record, stdlib,
+                    cxx):
     """SHD-17: the archive of the plan's sources is the product. No link
     selects members, since a client may link any of them: every function of
     every member is in the inventory. The functions with external linkage
@@ -395,6 +418,12 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
             require(not outside, f"{obj} depends on {', '.join(outside)}, which neither the library nor {stdlib} "
                                  "defines")
     else:
+        # SHD-15: a C++ product's inline code is walked as with a standard
+        # library; nothing outside the archive is named for it.
+        if cxx:
+            for obj in objects:
+                (units[obj]["calls"], units[obj]["outside"], _, units[obj]["std_code"],
+                 units[obj]["inline"]) = classify(work, obj, units[obj]["symbols"], own)
         for obj in objects:
             refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
             outside = sorted(r for r in refs if r not in own and r not in defined and r not in SUPPORT
@@ -455,6 +484,12 @@ def produce(plan_path, work, pork):
     # for one section. Each is a function of its own here, in its own
     # section, as every other symbol of an object is.
     aliases = ["-Xclang", "-mno-constructor-aliases"] if cxx else []
+    # SHD-16: C++ without a standard library is freestanding: no run-time
+    # type information and no exceptions, whose support (libsupc++) is part
+    # of the library. A dynamic_cast, typeid or throw then stops the build
+    # with the compiler's reason.
+    if cxx and not stdlib:
+        aliases += ["-fno-rtti", "-fno-exceptions"]
     flags = ["--target=x86_64-unknown-linux-gnu", "-std=" + language, "-O0", "-fno-inline",
              *passes, *aliases, "-ffunction-sections", "-fno-lto", "-fno-stack-protector",
              "-I" + str(Path(__file__).resolve().parents[1] / "include"), *["-D" + d for d in defines],
@@ -480,7 +515,7 @@ def produce(plan_path, work, pork):
         hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
-        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib),
+        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib, cxx),
                           thunks=thunks(work, obj))
         if stdlib or library:
             no_static_initialisation(work, obj)
@@ -488,10 +523,12 @@ def produce(plan_path, work, pork):
 
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
     objects = [compile_unit(s) for s in plan["sources"]]
+    if cxx and not stdlib and library:
+        freestanding(work, objects)
     if library:
         require("archives" not in plan and not with_runtime, "a library product has no archives and no runtime")
         return library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs,
-                               record, stdlib)
+                               record, stdlib, cxx)
     archives = {}
     for i, sources in enumerate(plan.get("archives", [])):
         require(isinstance(sources, list) and sources, "empty archive")
@@ -507,6 +544,8 @@ def produce(plan_path, work, pork):
             *[units[m]["source"] for m in members], "--", *flags)
         record(receipt)
         archives[name] = members
+    if cxx and not stdlib:
+        freestanding(work, [*objects, *(m for members in archives.values() for m in members)])
     std = None
     if stdlib:
         startup = [library_file(work, name) for name in STARTUP]
@@ -563,6 +602,13 @@ def produce(plan_path, work, pork):
                 work, obj, unit["symbols"], own)
             implementation |= reached
         std["implementation"] = sorted(implementation)
+    elif cxx:
+        # SHD-15: without a standard library, a C++ product's inline code
+        # is walked the same way; nothing is linked for it.
+        own = {s for unit in units.values() for s in unit["symbols"]}
+        for obj, unit in units.items():
+            unit["calls"], unit["outside"], _, unit["std_code"], unit["inline"] = classify(
+                work, obj, unit["symbols"], own)
     record("product")
     defined = {line.split()[0]: line.split()[1] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
                                                                 "product").decode().splitlines()}
@@ -586,8 +632,12 @@ def produce(plan_path, work, pork):
         unresolved = run(work, "llvm-nm", "--undefined-only", "product").decode().strip()
         require(not unresolved, f"unresolved product symbols: {unresolved}")
         expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
-        actual = [name for name, kind in defined.items() if kind in ("T", "t", "W")]
+        actual = [name for name, kind in defined.items() if kind in ("T", "t")]
         require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
+        # A weak definition is inline code the walk reached in an object.
+        inline = {name for obj in objects for name in units[obj].get("inline", {})}
+        weak = sorted(name for name, kind in defined.items() if kind == "W" and name not in inline)
+        require(not weak, f"linked inline code no walk reached: {', '.join(weak)}")
     if runtime:
         check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]

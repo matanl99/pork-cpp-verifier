@@ -254,6 +254,60 @@ int sum(const Pt& p);
     rows = {r["name"]: r["level"] for r in report["functions"]}
     assert report["level"] is None and rows == {"fake": "not-stone", "target": "stone"}, report
 
+    # C++ without a standard library: inline code is walked as with one,
+    # nothing is linked for it, and the product is freestanding (no RTTI,
+    # no exceptions).
+    cases = (
+        ("free_inline", "struct S { int v; };\ninline int f(const S& s) { return s.v; }\n"
+                        "int g(const S& s) { return f(s); }\n", "stone", {"f", "g"}),
+        ("free_inherit", "struct Base { explicit Base(int x); int v; };\nBase::Base(int x) : v(x) {}\n"
+                         "struct Derived : Base { using Base::Base; };\nint make(int x) { return Derived(x).v; }\n",
+         "stone", {"make", "Base::Base", "Derived::Base"}),
+        # Virtual functions, with the protected non-virtual destructor of
+        # an interface: no deleting form, so no operator delete.
+        ("free_virtual", "struct Shape { virtual int n() const { return 1; } protected: ~Shape() = default; };\n"
+                         "struct Sq final : Shape { int n() const override; };\nint Sq::n() const { return 4; }\n"
+                         "int count(const Shape& s) { return s.n(); }\nint four() { Sq q; return count(q); }\n",
+         "stone", {"count", "four", "Shape::n", "Sq::n", "Sq::Sq", "Shape::Shape"}),
+        ("free_virtual_base", "struct Base { int b; };\nstruct Mid : virtual Base { explicit Mid(int x); int m; };\n"
+                              "Mid::Mid(int x) : m(x) {}\nstruct Leaf : Mid { Leaf() : Mid(1) {} };\n"
+                              "int make() { Leaf l; return l.m; }\n", None, {"make", "Leaf::Leaf", "Mid::Mid"}),
+    )
+    for name, text, level, rows in cases:
+        (root / "free.cpp").write_text(text)
+        p = build(name, sources=["free.cpp"], product="library")
+        assert p.returncode == 0, (name, p.stderr)
+        report = json.loads(command(pork, f"--shield={name}", "--shield-json", expected=0 if level else 1))
+        assert report["level"] == level and not report["gaps"] and "std" not in report, report
+        assert {r["name"] for r in report["functions"]} == rows, report["functions"]
+        if not level:
+            assert any("virtual base classes" in r["reason"] for r in report["functions"]), report["functions"]
+    # An abstract class with a virtual destructor refers to libsupc++
+    # (__cxa_pure_virtual, operator delete): refused, named, unless the
+    # product defines them itself, as freestanding code does.
+    shape = ("struct Shape { virtual int area() const = 0; virtual ~Shape() = default; };\n"
+             "struct Sq final : Shape { int s; explicit Sq(int x) : s(x) {} int area() const override; };\n"
+             "int Sq::area() const { return s * s; }\n"
+             "int use(int x) { Sq q(x); const Shape& r = q; return r.area(); }\n")
+    (root / "free.cpp").write_text(shape)
+    p = build("free_abstract", sources=["free.cpp"], product="library")
+    assert p.returncode != 0 and "refers to the C++ support library (_ZdlPvm, __cxa_pure_virtual)" in p.stderr, \
+        p.stderr
+    (root / "free.cpp").write_text(shape + 'extern "C" void __cxa_pure_virtual() { for (;;) {} }\n'
+                                   "void operator delete(void*, unsigned long) noexcept {}\n")
+    # Defined by the product: it builds, and Stone has its say on them
+    # (an own operator delete is not stone, STN-185).
+    p = build("free_abstract_own", sources=["free.cpp"], product="library")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=free_abstract_own", "--shield-json", expected=1))
+    assert report["level"] is None and "std" not in report, report
+    (root / "main.cpp").write_text(shape + "int main() { return use(1) - 1; }\n")
+    p = build("free_abstract_program", sources=["main.cpp"])
+    assert p.returncode != 0 and "refers to the C++ support library" in p.stderr, p.stderr
+    (root / "free.cpp").write_text("struct E {};\nint f(int x) { if (x) throw E{}; return 0; }\n")
+    p = build("free_throw", sources=["free.cpp"], product="library")
+    assert p.returncode != 0 and "cannot use 'throw' with exceptions disabled" in p.stderr, p.stderr
+
     # The same function in two members cannot be linked by a client.
     (root / "again.c").write_text("""#include <stdint.h>
 uint32_t bits_get(uint32_t x, uint32_t from, uint32_t n) { return x + from + n; }

@@ -63,8 +63,15 @@ Complete coverage can coexist with a proof limited to eight elements.
 
 The first supported profile builds a static x86-64 Linux executable from
 trusted, stable local sources. It requires Clang 23, llvm-nm, llvm-objdump
-and ld.lld. Use ordinary non-inline free functions, including an
-`int main()` with no arguments. The fixed entry stub calls main and exits
+and ld.lld. Use free functions, including an `int main()` with no
+arguments; in C++ also inline functions, methods, templates and virtual
+functions, as with a standard library. C++ without a standard library is
+freestanding: the builder compiles it with `-fno-rtti -fno-exceptions`,
+so `throw`, `typeid` and `dynamic_cast` stop the build. Nor does it have
+the C++ support library: a pure virtual function (`__cxa_pure_virtual`)
+or a virtual destructor (its deleting form calls `operator delete`)
+stops the build, named, unless the product defines them. An interface
+with a protected non-virtual destructor needs neither. The fixed entry stub calls main and exits
 through Linux. It is an explicit external assumption. There is no runtime
 startup, constructor runner, standard library link or dynamic loading,
 unless the plan names a standard library (below).

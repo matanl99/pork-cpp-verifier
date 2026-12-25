@@ -9,6 +9,16 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **C++ without a standard library can be a Shield product.** Without
+  `"stdlib"` in the plan, every inline function (a method written in its
+  class, an inline function in a header, a template instance) stopped
+  the build with "unaccounted code or unsupported inline definitions".
+  The builder now walks such code as it does with a library, and links
+  no library. A C++ product without one is freestanding, compiled with
+  `-fno-rtti -fno-exceptions`. A reference to the C++ support library
+  (`__cxa_pure_virtual`, `operator delete`) that the product does not
+  define stops the build, named.
+
 - **A lambda passed to a std algorithm no longer costs a Shield product
   its level.** The lambda's call operator, which std code calls, gave
   "no verdict of its own". It now joins the row of the function that

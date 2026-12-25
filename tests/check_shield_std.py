@@ -468,3 +468,14 @@ int call(const S& s) { return take(s); }
     assert report["level"] == "stone" and not report["gaps"], report
     assert sorted(r["name"] for r in report["functions"]) == ["one", "top", "two"], report["functions"]
 
+    # A C++ program without a standard library: its inline code is walked,
+    # and the link is the entry stub and the product's objects alone.
+    (root / "main.cpp").write_text("struct S { int v = 0; int get() const { return v; } };\n"
+                                   "inline int twice(const S& s) { return s.get() * 2; }\n"
+                                   "int main() { S s; return twice(s); }\n")
+    p = build("free_program", sources=["main.cpp"])
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=free_program", "--shield-json"))
+    assert report["level"] == "stone" and not report["gaps"] and "std" not in report, report
+    assert {r["name"] for r in report["functions"]} == {"main", "twice", "S::S", "S::get"}, report["functions"]
+

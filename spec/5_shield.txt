@@ -377,7 +377,22 @@ in it; otherwise there is no build.
 
 SHD-16  Startup and exit with the standard library  [test: shield_std]
 Implemented. A product without a standard library keeps the fixed entry
-stub of today's profile. A product that links one (`"stdlib": "glibc"`,
+stub of today's profile. A C++ one is freestanding: it is compiled with
+`-fno-rtti -fno-exceptions`, since the support for both (libsupc++) is
+part of the library, so a `throw`, `typeid` or `dynamic_cast` stops the
+build with the compiler's reason. A reference to a name of the C++
+support library the product does not define itself (`__cxa_*`,
+`_Unwind_*`, `operator new` and `delete`, the personality routine,
+`std::terminate`: the entry of a pure virtual function, the deleting
+form of a virtual destructor) stops the build too, named: define it in
+the product's sources, or name the standard library. Its inline code (inline functions,
+methods written in their class, template instances, implicit members,
+virtual tables) is walked as with a library (SHD-15): every code section
+of its objects is accounted for, an inline function has a row and a
+level only when the analysis has a verdict of its own for it, and what
+has no level with a library (a virtual base, a lambda without a row)
+has none here. Every weak definition of the link is inline code a walk
+reached. A product that links one (`"stdlib": "glibc"`,
 or `"libstdc++"` for C++) starts as the C library starts a program:
 crt1.o, crti.o, crtbeginT.o, crtend.o and crtn.o, with
 `__libc_start_main`, which sets up thread-local storage, runs the
