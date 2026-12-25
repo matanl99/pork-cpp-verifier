@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LibraryOrigin.hpp"
+#include "MutableLambda.hpp"
 #include <set>
 
 #include "FunctionPointer.hpp"
@@ -500,7 +501,7 @@ class TypeRules {
       QualType self = op->getParamDecl(0)->getType();
       return rd.capture_size() == 0 || !self->isReferenceType() || self.getNonReferenceType().isConstQualified();
     }
-    return op->isConst();
+    return !mutableCallOperator(*op);
   }
 
   // STN-199: a specialization of std::function.

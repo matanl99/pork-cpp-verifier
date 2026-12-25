@@ -1,4 +1,5 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "MutableLambda.hpp"
 #include "LibraryOrigin.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
@@ -650,7 +651,7 @@ Reason Checker::captures(const LambdaExpr& le) {
       return std::string("lambda with captures and an explicit object parameter that is a non-const reference "
                          "(state between calls, STN-218)");
   }
-  if (le.isMutable() && !explicitObject) return std::string("mutable lambda (state between calls)");
+  if (mutableLambda(le) && !explicitObject) return std::string("mutable lambda (state between calls)");
   for (const LambdaCapture& c : le.captures()) {
     if (c.capturesThis()) return std::string("lambda captures 'this'");
     if (!c.capturesVariable()) return std::string("unsupported lambda capture");
@@ -1376,7 +1377,7 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       if (!variable && returnedFunction(c.call, *le, false)) return writtenCapture(*le);
       // a mutable lambda has a reason of its own: its state would change
       // through the std::function's const call operator.
-      if (le->isMutable())
+      if (mutableLambda(*le))
         return std::string("mutable lambda converted to std::function: its state would change through a const "
                            "call operator (STN-199)");
       return std::string("lambda converted to std::function that captures by reference, captures this or a type "
@@ -1416,7 +1417,7 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       const std::string others = policy == "sequenced_policy" ? "the calls, which STN-204 checks under seq as under par,"
                                  : policy == "unsequenced_policy" ? "the calls, interleaved in the calling thread,"
                                                                   : "the calls in other threads";
-      if (le->isMutable())
+      if (mutableLambda(*le))
         return "calls " + name + " with an execution policy and a mutable lambda: " + others +
                " may share its state (STN-204)";
       for (const LambdaCapture& cap : le->captures()) {

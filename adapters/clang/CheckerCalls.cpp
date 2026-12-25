@@ -1,5 +1,6 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
 #include "PositionMode.hpp"
+#include "MutableLambda.hpp"
 #include "DeclaredEffect.hpp"
 #include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
@@ -668,7 +669,7 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     }
     taskLambdas_.insert(le);
     const CXXMethodDecl* callOp = cls->getLambdaCallOperator();
-    if (callOp == nullptr || !callOp->isConst())
+    if (callOp == nullptr || mutableCallOperator(*callOp))
       return std::string(via + " with a mutable lambda: the task would share its state (STN-190)");
     for (const FieldDecl* fd : cls->fields()) {
       if (fd->getType()->isReferenceType()) continue;  // a capture by reference, above

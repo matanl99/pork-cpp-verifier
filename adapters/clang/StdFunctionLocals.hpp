@@ -8,6 +8,7 @@
 // targets (a group).
 
 #include "FunctionPointer.hpp"
+#include "MutableLambda.hpp"
 #include "StdFunction.hpp"
 #include "LibraryOrigin.hpp"
 
@@ -244,7 +245,7 @@ inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFun
       const CXXMethodDecl* op = s.lambda->getCallOperator();
       if (op == nullptr || s.lambda->getLambdaClass()->isGenericLambda())
         g.reason = "a generic lambda in a std::function (not followed yet)";
-      else if (!op->isConst())
+      else if (mutableCallOperator(*op))
         g.reason = "a mutable lambda in a std::function (not followed yet)";
       else if (auto r = sameStdFunctionSignature(*op, *sig, "a lambda"))
         g.reason = *r;

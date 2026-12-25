@@ -1,5 +1,6 @@
 // The translation to C: list edits, iterators, std algorithms, scans, valid inputs.
 #include "Translator.hpp"
+#include "MutableLambda.hpp"
 #include "TranslationHarness.hpp"
 #include "LibraryOrigin.hpp"
 
@@ -1105,7 +1106,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   }
   if (op == nullptr || op->getNumParams() != (binary ? 2u : 1u))
     return fail("no lambda call operator for " + et.getAsString());
-  if (!op->isConst()) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
+  if (mutableCallOperator(*op)) return fail(n + " with a mutable lambda (the order of the calls is not fixed)");
   // Without a policy, a capture by reference is read only: a local scalar
   // variable (not a reference, so no element of a range) that the body only
   // reads. The order of the calls then changes nothing. With a policy,
@@ -1359,7 +1360,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
         redVar = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
         if (redVar != nullptr && lambdaVars_.contains(redVar)) redLe = lambdaVars_.at(redVar);
       }
-      if (redLe != nullptr && redLe->capture_begin() == redLe->capture_end() && !redLe->isMutable())
+      if (redLe != nullptr && redLe->capture_begin() == redLe->capture_end() && !mutableLambda(*redLe))
         redOp = callOperatorFor(*redLe, rt);
       auto isT = [&](QualType t) {
         return (!t->isReferenceType() || t.getNonReferenceType().isConstQualified()) &&
@@ -1616,7 +1617,7 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
       le = lambdaVars_.at(var);
     }
   }
-  if (le != nullptr && le->isMutable()) return fail(n + " with a mutable lambda (not translated yet)");
+  if (le != nullptr && mutableLambda(*le)) return fail(n + " with a mutable lambda (not translated yet)");
   if (le != nullptr)
     for (const LambdaCapture& cap : le->captures())
       if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)

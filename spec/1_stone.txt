@@ -1989,7 +1989,10 @@ follows the result as a loan of the argument. A lambda that returns another
 reference or a pointer shall be rejected (`lambda returns const Item *`). A
 call counts by-reference captures as reference arguments. A lambda with an
 explicit object parameter (C++23 `[](this auto self, int n)`) follows
-STN-218; it is not a mutable lambda.
+STN-218; it is not a mutable lambda. Nor is a static lambda (C++23
+`[](int y) static { ... }`): it captures nothing and its call operator
+has no object, so it has no state between calls, though that operator is
+not const.
 A lambda with a parameter declared with `auto` (also `const auto&`,
 `auto&`, `auto&&`) or with a template parameter list is a template: each
 call instantiates its call operator for the argument types, and each

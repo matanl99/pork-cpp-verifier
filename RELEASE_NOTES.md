@@ -9,6 +9,13 @@ Changes since 0.16.0.
 
 ### Fixes
 
+- **A static lambda is not a mutable lambda.** A C++23 lambda with a
+  `static` call operator (`[](int y) static { ... }`) was refused as
+  "mutable lambda (state between calls)", since such an operator is not
+  const. It captures nothing and has no state, and is now judged as the
+  same lambda without `static`, also as a task, a std::function and an
+  algorithm's argument (STN-40).
+
 - **A lambda called through a closure made from its type is translated.**
   `decltype(f){}(x)`, and `F{}(x)` in a template instantiated with a
   lambda's type, gave C that did not compile ("an error in pork's

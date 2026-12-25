@@ -1,4 +1,5 @@
 // Checker's rules for const, shared owners, read views, formatted output, dispatch, polymorphism.
+#include "MutableLambda.hpp"
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "PlainChar.hpp"
@@ -556,7 +557,7 @@ bool Checker::constDestination(const Expr* e) {
       cur = up;
       continue;
     }
-    if (const auto* lambda = dyn_cast<LambdaExpr>(up)) return !lambda->isMutable();
+    if (const auto* lambda = dyn_cast<LambdaExpr>(up)) return !mutableLambda(*lambda);
     if (const auto* call = dyn_cast<CallExpr>(up)) {
       const FunctionDecl* f = call->getDirectCallee();
       if (f == nullptr) return false;
