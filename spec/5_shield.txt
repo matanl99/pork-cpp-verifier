@@ -141,9 +141,11 @@ counted.
 SHD-7  Pork's runtime  [test: Shield.RuntimeIsSilverAndNeedsNoAnalysis, shield_runtime]
 Implemented. A product built with `"runtime": true` links Pork's own C
 runtime (memcpy, memmove, memset, __assert_fail). Its functions are not
-analysed as product code: the builder proves each body with cbmc for
-every length against the C standard's meaning, checks that broken bodies
-fail their proofs, and checks that the linked runtime makes no calls. The
+analysed as product code: the builder proves the bodies of memcpy,
+memmove and memset with cbmc for every length against the C standard's
+meaning, checks that broken bodies fail their proofs, and checks that the
+linked runtime makes no calls and that __assert_fail traps (it has no
+proof). The
 runtime counts as Silver: it never lets a product be Gold or Diamond.
 
 SHD-8  Deriving the level  [test: Shield.MixedLevelsIdentifyEveryLimitingFunction, Shield.BronzeRequiresExplicitEvidence, Shield.OnlyProvedWitnessRaisesSilver, Shield.PartialProofDoesNotCertifyUnrestrictedCalls]

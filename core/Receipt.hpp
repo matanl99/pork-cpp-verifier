@@ -26,8 +26,8 @@ namespace pork {
 //
 // The text, one line per fact, a function's facts indented under it:
 //
-//   pork-receipt 1
-//   pork 0.16.0
+//   pork-receipt 2
+//   pork 0.17.0
 //   library libgeo.a sha256 12c1...
 //   header geo.hpp sha256 34ab...
 //   header-bodies 1
@@ -49,8 +49,8 @@ namespace pork {
 //     flow-always<TAB>...
 //     flow-effect<TAB>port
 //
-// `level` is silver, bronze, stone, trusted or not-stone, as in the report;
-// `reason` only for not-stone. An `assuming` line may end in a tab and the
+// `level` is diamond, gold, silver, bronze, stone, trusted or not-stone,
+// as in the report; `reason` only for not-stone. An `assuming` line may end in a tab and the
 // class the assumption belongs to (`std::vector::clear<TAB>std::vector`),
 // for the short form, and in another tab what a trusted function declares
 // (STN-258, `Channel::send<TAB><TAB>reads its arguments, keeps no loan`).

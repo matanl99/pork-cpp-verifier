@@ -98,10 +98,11 @@ language.
 A product that needs `memcpy`, `memmove`, `memset` (clang also calls them
 for struct copies and zeroing) or `assert` without a C library sets
 `"runtime":true`. Pork then links its own runtime (`app/shield_runtime.c`),
-built freestanding, and the builder proves each body with cbmc against the
-C standard's meaning for every length: the bytes after the call, nothing
-else written, the value returned; `__assert_fail` traps and does not
-return. The builder also checks the linked product: the runtime functions
+built freestanding, and the builder proves the bodies of `memcpy`,
+`memmove` and `memset` with cbmc against the C standard's meaning for
+every length: the bytes after the call, nothing else written, the value
+returned. `__assert_fail` has no proof: the builder checks in the linked
+product that it traps. It also checks there that the runtime functions
 make no calls (no loop became a call of itself). The runtime is not
 analysed as product code (it defines reserved names and takes `void*`,
 STN-248): it is listed with its proofs and counts as Silver, so it limits a
@@ -342,7 +343,7 @@ build with other settings requires its own inventory and verification.
 
 The builder writes `inventory.json` into the delivery directory, and
 `--shield` reads the copy verification reproduces, never the file
-itself. Its `format` is a number, 3 today. A key added, removed or given
+itself. Its `format` is a number, 4 today. A key added, removed or given
 another meaning is a new number. An inventory of another format, or of
 none (one an older Pork built), gives `Shield: unavailable` with "built
 by another inventory format (N, this pork reads M): rebuild the
@@ -350,7 +351,7 @@ directory". Pork reads the inventory in one place,
 `app/ShieldInventory.cpp`: a key that is missing, unknown or of another
 type gives no level, with the key named.
 
-Format 3 has these keys. Names of functions are linker names.
+Format 4 has these keys. Names of functions are linker names.
 
 - `format`, `plan` (the plan's path), `compiler` (its version line),
   `product` (`program` or `library`); a library also has `archive`, its
