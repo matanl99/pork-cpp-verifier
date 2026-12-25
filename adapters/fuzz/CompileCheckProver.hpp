@@ -3,6 +3,7 @@
 #include "Ports.hpp"
 
 #include <atomic>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,9 @@ namespace pork {
 // compile is an error in pork, not in the program checked: the answer is a
 // ProverError with the compiler's first error, and `other` is not asked.
 // The answer is not saved in the cache (an error of the run, not of the
-// program).
+// program). A check that ends for lack of memory (an out-of-memory line and
+// no compiler error, or the compiler killed by a signal) is not an error in
+// the translation: its ProverError says that memory ran out.
 class CompileCheckProver : public IProver {
  public:
   struct Options {
@@ -44,6 +47,11 @@ class CompileCheckProver : public IProver {
   // The compiler's first error in its output ("file:line:col: error: ..."
   // without the file), or the first line when there is none.
   static std::string firstError(const std::string& output);
+
+  // The line of the output that says memory ran out (a sanitizer's "out of
+  // memory", std::bad_alloc, ENOMEM, "virtual memory exhausted"), when no
+  // line is a compiler error; nullopt otherwise.
+  static std::optional<std::string> outOfMemory(const std::string& output);
 
   unsigned rejected() const { return rejected_; }
 
