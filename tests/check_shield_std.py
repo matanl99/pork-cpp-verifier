@@ -41,9 +41,6 @@ int length(const char* s) { return (int)strlen(s); }
     # The product runs: the C library's startup calls main.
     assert subprocess.run([root / "out/product"]).returncode == 0
     inventory = json.loads((root / "out/inventory.json").read_text())
-    # main's call of length (another unit of the product) is no library call.
-    assert inventory["units"]["unit1.o"]["calls"] == {}, inventory["units"]
-    assert inventory["units"]["unit2.o"]["calls"] == {"length": ["strlen"]}, inventory["units"]
     assert "-disable-llvm-passes" not in inventory["flags"], inventory["flags"]
     std = inventory["std"]
     assert std["library"] == "glibc" and re.fullmatch(r"glibc \d+\.\d+", std["versions"][0]), std
@@ -59,6 +56,8 @@ int length(const char* s) { return (int)strlen(s); }
     line = f"Shield: stone, 1 library function, assuming {std['versions'][0]}"
     assert text[0] == line and text[-1] == line, text
     assert "  library function: strlen (called by length)" in text, text
+    # main's call of length (another unit of the product) is no library call.
+    assert [l for l in text if l.startswith("  library function:")] == ["  library function: strlen (called by length)"], text
 
     # Without the trust line the analysis rejects the call: no level.
     report = json.loads(command(pork, "--shield=out", "--shield-json", expected=1))
@@ -152,16 +151,15 @@ int main() {
     # Only the project's functions are product functions.
     assert sorted(unit["symbols"]) == ["_Z3addRSt6vectorI3RowSaIS0_EEi", "_Z6lengthRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE",
                                        "_Z6sharedv", "main"], unit["symbols"]
-    assert unit["calls"]["_Z3addRSt6vectorI3RowSaIS0_EEi"] == ["_ZNKSt6vectorI3RowSaIS0_EE4sizeEv",
-                                                               "_ZNSt6vectorI3RowSaIS0_EE9push_backEOS0_"], unit["calls"]
-    implementation = inventory["std"]["implementation"]
-    # Reached only through the control block's virtual table.
-    assert any("_Sp_counted_ptr_inplace" in s and "10_M_disposeEv" in s for s in implementation), implementation
     report = json.loads(command(pork, "--shield=cxx_instances", "--shield-json"))
     assert report["level"] == "stone", report
-    names = {f["name"] for f in report["std"]["functions"]}
-    assert "std::vector<Row, std::allocator<Row>>::push_back(Row&&)" in names, names
-    assert len(report["std"]["implementation"]) == len(implementation), report["std"]
+    callers = {f["name"]: f["callers"] for f in report["std"]["functions"]}
+    for name in ("std::vector<Row, std::allocator<Row>>::size() const",
+                 "std::vector<Row, std::allocator<Row>>::push_back(Row&&)"):
+        assert "add" in callers.get(name, []), callers
+    # Reached only through the control block's virtual table.
+    implementation = report["std"]["implementation"]
+    assert any("_Sp_counted_ptr_inplace" in s and "_M_dispose()" in s for s in implementation), implementation
     assert not any("uncovered" in r or "unlisted" in r for r in report["functions"]), report["functions"]
 
     # A library variable the analysis saw (std::cout, under the output
@@ -381,6 +379,15 @@ int main() { return length("ab") - 2; }
     report = json.loads(command(pork, "--shield=buf_init", "--trust=trust_cxx.txt", "--shield-json"))
     assert report["level"] == "stone", report
     assert {"name": "strlen", "callers": ["Buf::Buf"]} in report["std"]["functions"], report["std"]
+
+    # Code of an object no product function reaches (an inline function
+    # kept by an attribute) gives no level, named (SHD-15).
+    (root / "main.cpp").write_text("[[gnu::used]] inline int spare() { return 2; }\nint main() { return 0; }\n")
+    p = build("unreached", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=unreached", "--shield-json", expected=1))
+    assert report == {"complete": False, "level": None,
+                      "reason": "code no product function reaches in unit1.o: _Z5sparev"}, report
 
     # Unsupported combinations.
     p = build("both", sources=["main.c"], language="c11", stdlib="glibc", runtime=True)

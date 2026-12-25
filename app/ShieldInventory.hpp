@@ -1,6 +1,10 @@
 #pragma once
 
+#include "ShieldClasses.hpp"
+
 #include <llvm/Support/JSON.h>
+
+#include <algorithm>
 
 #include <map>
 #include <optional>
@@ -13,16 +17,9 @@ namespace pork::shield {
 // app/shield_build.py writes it and docs/shield.md "The inventory"
 // describes it. Read in one place: a key that is missing, unknown or of
 // another type makes the inventory unreadable.
-inline constexpr int kInventoryFormat = 1;
+inline constexpr int kInventoryFormat = 2;
 
 struct InventoryFile {
-  // SHD-15: what one function's code reaches.
-  struct Walk {
-    std::vector<std::string> calls;    // library functions (class 2)
-    std::vector<std::string> outside;  // project code outside the inventory (class 6)
-    std::vector<std::string> stdCode;  // code with a name in std's namespaces
-    bool stdName = false;              // reached code whose own name is in std's namespaces
-  };
   // One compiled source of the product.
   struct Unit {
     std::string source;
@@ -30,10 +27,7 @@ struct InventoryFile {
     std::vector<std::string> command;
     std::vector<std::string> symbols;    // its functions, by linker name
     std::vector<std::string> interface;  // SHD-17: those a library exports
-    // Per function: its walk, split by kind (only functions with any).
-    std::map<std::string, std::vector<std::string>> calls, outside, stdCode;
-    // Other code of the object its functions reach, with its own walk.
-    std::map<std::string, Walk> reached;
+    CodeGraph graph;                     // SHD-15: what the classes are drawn from
     // SHD-15: each this-adjusting thunk that only forwards, with the
     // function it forwards to.
     std::map<std::string, std::string> thunks;
@@ -44,7 +38,6 @@ struct InventoryFile {
     std::vector<std::string> versions;
     std::map<std::string, std::string> files;  // path -> sha256
     std::vector<std::string> members;          // archive members the link took
-    std::vector<std::string> implementation;   // std code covered std code reaches
   };
   // pork's runtime (app/shield_runtime.c), proved by the builder.
   struct Runtime {
@@ -64,6 +57,9 @@ struct InventoryFile {
   // SHD-17: what the compiler emits for a library's language that the
   // client's link supplies (memcpy, __divti3); empty for a program.
   std::vector<std::string> support;
+  // A program linked without a standard library: the weak definitions the
+  // link took (inline code, which a walk must have reached).
+  std::vector<std::string> linkedWeak;
   std::vector<std::string> flags;
   std::vector<std::string> link;
   std::vector<std::string> trace;
@@ -77,6 +73,11 @@ struct InventoryFile {
   std::optional<Runtime> runtime;
 
   bool library() const { return product == "library"; }
+  // A C++ product (its language, -std=c++NN): its inline code is walked
+  // also without a standard library.
+  bool cxx() const {
+    return std::ranges::any_of(flags, [](const std::string& f) { return f.starts_with("-std=c++"); });
+  }
   // The delivery file that is the product.
   std::string artifact() const { return library() ? archive : "product"; }
 };

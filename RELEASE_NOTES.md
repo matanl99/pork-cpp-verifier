@@ -123,6 +123,13 @@ Changes since 0.16.0.
   rebuild such a directory with `--build`. A missing, unknown or mistyped
   key gives no level and names the key. The format is described in
   docs/shield.md.
+- **Code no product function reaches gives no level instead of stopping
+  the build.** A Shield build with a standard library stopped with "code
+  no product function reaches in unitN.o: ..." or "the virtual table ...
+  names library code: ..."; the build now succeeds, and `--shield` gives
+  no level with the same reason. The inventory
+  holds each object's symbols and relocations (format 2), and Pork draws
+  the classes of SHD-15 from them; the results are otherwise unchanged.
 
 - **The Shield report reads `🛡️ Shield: <level>`, has marks and a
   summary, and ends with its verdict.** The line was `Pork Shield:

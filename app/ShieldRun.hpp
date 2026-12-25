@@ -58,6 +58,8 @@ struct Run {
   // SHD-15: code with a name in std's namespaces that the project defines
   // (a specialization of std::less): class 6, not the library's code.
   std::set<std::string> projectStd;
+  // SHD-15, classes 3 and 5: the std code covered std code reaches.
+  std::set<std::string> implementation;
   std::set<std::string> interface;  // SHD-17: usr of each interface function of a library
   Inventory inventory;
   bool matched = false;

@@ -39,6 +39,7 @@ add_library(pork_core STATIC
   core/Gold.cpp
   core/Diamond.cpp
   core/Shield.cpp
+  core/ShieldClasses.cpp
   core/LoanSummaries.cpp
   core/Flow.cpp
   core/Assumptions.cpp
@@ -320,6 +321,7 @@ add_executable(pork_unit_tests
   tests/unit/ShieldReportTest.cpp
   app/ShieldReport.cpp
   tests/unit/ShieldInventoryTest.cpp
+  tests/unit/ShieldClassesTest.cpp
   app/ShieldInventory.cpp
   tests/unit/AssumptionsTest.cpp
   tests/unit/HuntFirstProverTest.cpp

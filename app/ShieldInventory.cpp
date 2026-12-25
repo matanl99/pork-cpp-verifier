@@ -70,31 +70,28 @@ class Reader {
 InventoryFile::Unit unit(Reader& r, const Value& value, const std::string& where) {
   InventoryFile::Unit u;
   const auto* o = r.object(&value, where);
-  if (o == nullptr ||
-      !r.keys(*o, where, {"source", "build", "command", "symbols", "interface", "calls", "outside", "std_code", "inline",
-                      "thunks"}))
+  if (o == nullptr || !r.keys(*o, where, {"source", "build", "command", "symbols", "interface", "graph", "thunks"}))
     return u;
   u.source = r.string(o->get("source"), where + ".source");
   u.build = r.string(o->get("build"), where + ".build");
   u.command = r.strings(o->get("command"), where + ".command");
   u.symbols = r.strings(o->get("symbols"), where + ".symbols");
   u.interface = r.strings(o->get("interface"), where + ".interface");
-  u.calls = r.listMap(o->get("calls"), where + ".calls");
-  u.outside = r.listMap(o->get("outside"), where + ".outside");
-  u.stdCode = r.listMap(o->get("std_code"), where + ".std_code");
   u.thunks = r.stringMap(o->get("thunks"), where + ".thunks");
-  if (const auto* reached = r.object(o->get("inline"), where + ".inline"))
-    for (const auto& [name, walk] : *reached) {
-      const std::string at = where + ".inline." + name.str();
-      const auto* w = r.object(&walk, at);
-      if (w == nullptr || !r.keys(*w, at, {"calls", "outside", "std_code", "std"})) continue;
-      auto stdName = w->getBoolean("std");
-      if (!stdName) r.fail(at + ".std", "not true or false");
-      u.reached.emplace(name.str(), InventoryFile::Walk{r.strings(w->get("calls"), at + ".calls"),
-                                                        r.strings(w->get("outside"), at + ".outside"),
-                                                        r.strings(w->get("std_code"), at + ".std_code"),
-                                                        stdName && *stdName});
+  const std::string at = where + ".graph";
+  const auto* graph = r.object(o->get("graph"), at);
+  if (graph == nullptr || !r.keys(*graph, at, {"symbols", "relocations"})) return u;
+  if (const auto* symbols = r.object(graph->get("symbols"), at + ".symbols"))
+    for (const auto& [name, value] : *symbols) {
+      const std::string sym = at + ".symbols." + name.str();
+      const auto* s = r.object(&value, sym);
+      if (s == nullptr || !r.keys(*s, sym, {"section", "code"})) continue;
+      auto code = s->getBoolean("code");
+      if (!code) r.fail(sym + ".code", "not true or false");
+      u.graph.symbols.emplace(name.str(), CodeGraph::Symbol{r.string(s->get("section"), sym + ".section"), code && *code});
     }
+  for (const auto& [section, names] : r.listMap(graph->get("relocations"), at + ".relocations"))
+    u.graph.relocations.emplace(section, std::set<std::string>(names.begin(), names.end()));
   return u;
 }
 
@@ -114,7 +111,7 @@ InventoryRead readInventory(const Value& value) {
   if (!r.keys(*o, "inventory",
               {"format", "plan", "compiler", "product", "flags", "link", "trace", "units", "files", "archives",
                "unused", "specification", "external"},
-              {"std", "runtime", "archive", "support"}))
+              {"std", "runtime", "archive", "support", "linked_weak"}))
     return {std::nullopt, r.error};
   inv.plan = r.string(o->get("plan"), "plan");
   inv.compiler = r.string(o->get("compiler"), "compiler");
@@ -122,12 +119,14 @@ InventoryRead readInventory(const Value& value) {
   if (inv.product != "program" && inv.product != "library") r.fail("product", "not program or library");
   // A library has its archive's name; a program has none.
   // A library has its archive's name and its support names; a program
-  // has neither.
+  // has neither, and the weak definitions its link took.
   if (inv.library()) {
     inv.archive = r.string(o->get("archive"), "archive");
     inv.support = r.strings(o->get("support"), "support");
+    if (o->get("linked_weak") != nullptr) r.fail("linked_weak", "only a program has linked weak definitions");
   } else if (o->get("archive") != nullptr) r.fail("archive", "only a library product has an archive");
   else if (o->get("support") != nullptr) r.fail("support", "only a library product has support names");
+  else inv.linkedWeak = r.strings(o->get("linked_weak"), "linked_weak");
   inv.flags = r.strings(o->get("flags"), "flags");
   inv.link = r.strings(o->get("link"), "link");
   inv.trace = r.strings(o->get("trace"), "trace");
@@ -142,12 +141,11 @@ InventoryRead readInventory(const Value& value) {
   if (const auto* v = o->get("std")) {
     InventoryFile::Std s;
     if (const auto* std = r.object(v, "std");
-        std != nullptr && r.keys(*std, "std", {"library", "versions", "files", "members", "implementation"})) {
+        std != nullptr && r.keys(*std, "std", {"library", "versions", "files", "members"})) {
       s.library = r.string(std->get("library"), "std.library");
       s.versions = r.strings(std->get("versions"), "std.versions");
       s.files = r.stringMap(std->get("files"), "std.files");
       s.members = r.strings(std->get("members"), "std.members");
-      s.implementation = r.strings(std->get("implementation"), "std.implementation");
     }
     inv.std = std::move(s);
   }

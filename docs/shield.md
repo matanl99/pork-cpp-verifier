@@ -337,7 +337,7 @@ build with other settings requires its own inventory and verification.
 
 The builder writes `inventory.json` into the delivery directory, and
 `--shield` reads the copy verification reproduces, never the file
-itself. Its `format` is a number, 1 today. A key added, removed or given
+itself. Its `format` is a number, 2 today. A key added, removed or given
 another meaning is a new number. An inventory of another format, or of
 none (one an older Pork built), gives `Shield: unavailable` with "built
 by another inventory format (N, this pork reads M): rebuild the
@@ -345,7 +345,7 @@ directory". Pork reads the inventory in one place,
 `app/ShieldInventory.cpp`: a key that is missing, unknown or of another
 type gives no level, with the key named.
 
-Format 1 has these keys. Names of functions are linker names.
+Format 2 has these keys. Names of functions are linker names.
 
 - `format`, `plan` (the plan's path), `compiler` (its version line),
   `product` (`program` or `library`); a library also has `archive`, its
@@ -353,6 +353,9 @@ Format 1 has these keys. Names of functions are linker names.
   language that the client's link supplies (SHD-17).
 - `flags`, `link` and `trace`: the compiler options, the link command and
   what the linker took.
+- `linked_weak`, a program's: without a standard library, the weak
+  definitions its link took, inline code a walk of one of its objects
+  must have reached.
 - `files`: each delivery file with its SHA-256; `product`, or the
   library's `archive`, is the artifact.
 - `archives`: each archive of the plan with the members it gives;
@@ -361,21 +364,25 @@ Format 1 has these keys. Names of functions are linker names.
   inventory.
 - `units`: per object, its `source`, `build` identity, `command` and
   `symbols` (its functions); `interface`, the functions a library
-  exports; `calls`, `outside` and `std_code`, per function the library
-  functions, the project code outside the inventory and the code with a
-  name in std's namespaces it reaches (SHD-15, only functions with any);
-  and `inline`, the other code of the object those functions reach (and
-  the entries of the project's virtual tables), each with its own
-  `calls`, `outside` and `std_code`, and `std`, whether its own name is
-  in std's namespaces; and `thunks`, each this-adjusting thunk that only
-  forwards, with the function it forwards to.
+  exports; `graph`, the object's code as the linker sees it: `symbols`,
+  each defined symbol with its `section` and whether it is `code`, and
+  `relocations`, per section the names its relocations refer to; and
+  `thunks`, each this-adjusting thunk that only forwards, with the
+  function it forwards to.
 - `std`, with a standard library: its `library`, `versions`, `files` with
-  their SHA-256, the archive `members` the link took, and
-  `implementation`, the std code covered std code reaches.
+  their SHA-256, and the archive `members` the link took.
 - `runtime`, with pork's runtime: its `object`, `build`, `command`,
   `prover`, `functions` (each with what it does) and `not_stone`.
 
 Every key is written, empty or not, except `std` and `runtime`.
+
+The inventory holds facts, not classes. With a standard library, Pork
+draws the classes of SHD-15 from each object's graph
+(`core/ShieldClasses.cpp`): from each product function, through data
+such as virtual tables, the library functions it refers to, the project
+code outside the inventory and the code named in std's namespaces it
+reaches, and the std code that code reaches in turn. Code of an object
+no product function reaches gives no level.
 
 ## Small working example
 

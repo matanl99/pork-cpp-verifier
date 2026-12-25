@@ -335,7 +335,7 @@ ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const 
     s.versions = data.std->versions;
     s.members = data.std->members;
     // SHD-15, classes 3 and 5: the std code covered std code reaches.
-    for (const auto& name : data.std->implementation)
+    for (const auto& name : run.implementation)
       if (!run.projectStd.contains(name)) s.implementation.push_back(llvm::demangle(name));
     r.std = std::move(s);
   }
@@ -516,23 +516,54 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     if (file.has_error()) return unavailable(json, color, "cannot write the runtime trust", 2);
     args.push_back("--trust=" + trust.str().str());
   }
+  // SHD-15: with a standard library, and for C++ without one, the classes
+  // of the code each object's functions reach, from its code graph; a call
+  // of another product function is no library call.
+  std::set<std::string> own;
+  for (const auto& [obj, unit] : data.units) own.insert(unit.symbols.begin(), unit.symbols.end());
+  auto list = [](const std::set<std::string>& names) { return std::vector<std::string>(names.begin(), names.end()); };
+  // Inline code a walk of one of the product's objects reached (the
+  // units: the plan's sources and the archive members the link took).
+  std::set<std::string> reachedInObjects;
   for (const auto& [obj, unit] : data.units) {
     sources.insert(unit.source);
-    auto listed = [](const std::map<std::string, std::vector<std::string>>& all, const std::string& symbol) {
-      auto it = all.find(symbol);
-      return it == all.end() ? std::vector<std::string>{} : it->second;
-    };
-    for (const auto& symbol : unit.symbols)
-      run.entries.push_back({unit.source, obj, unit.build, symbol, listed(unit.calls, symbol),
-                             listed(unit.outside, symbol), listed(unit.stdCode, symbol),
+    ObjectClasses classes;
+    if (data.std || data.cxx()) {
+      classes = classifyObject(unit.graph, unit.symbols, own);
+      if (!classes.tablesWithLibraryCode.empty()) {
+        const auto& [table, code] = *classes.tablesWithLibraryCode.begin();
+        std::string names;
+        for (const auto& name : code) names += (names.empty() ? "" : ", ") + name;
+        return unavailable(json, color, "the virtual table " + table + " in " + obj + " names library code: " + names,
+                           1);
+      }
+      if (!classes.unreached.empty()) {
+        std::string names;
+        for (const auto& name : classes.unreached) names += (names.empty() ? "" : ", ") + name;
+        return unavailable(json, color, "code no product function reaches in " + obj + ": " + names, 1);
+      }
+      if (data.std) run.implementation.insert(classes.implementation.begin(), classes.implementation.end());
+      for (const auto& [name, reach] : classes.reached) reachedInObjects.insert(name);
+    }
+    for (const auto& symbol : unit.symbols) {
+      const Reach& reach = classes.product[symbol];
+      run.entries.push_back({unit.source, obj, unit.build, symbol, list(reach.entries), list(reach.outside),
+                             list(reach.stdCode),
                              std::ranges::find(unit.interface, symbol) != unit.interface.end()});
-    // SHD-15: the other code of the object its functions reach, with what
-    // that code reaches in turn.
-    for (const auto& [name, walk] : unit.reached)
-      run.reachedCode.push_back(
-          {unit.source, obj, unit.build, name, walk.calls, walk.outside, walk.stdCode, false, walk.stdName});
+    }
+    // The other code of the object its functions reach, with what that
+    // code reaches in turn.
+    for (const auto& [name, reach] : classes.reached)
+      run.reachedCode.push_back({unit.source, obj, unit.build, name, list(reach.entries), list(reach.outside),
+                                 list(reach.stdCode), false, stdName(name)});
     if (!unit.thunks.empty()) run.thunks[obj] = unit.thunks;
   }
+  // A weak definition the link took is inline code the walk of one of the
+  // product's objects reached.
+  std::string weak;
+  for (const auto& name : data.linkedWeak)
+    if (!reachedInObjects.contains(name)) weak += (weak.empty() ? "" : ", ") + name;
+  if (!weak.empty()) return unavailable(json, color, "linked inline code no walk reached: " + weak, 1);
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");
   args.insert(args.end(), data.flags.begin(), data.flags.end());

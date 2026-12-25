@@ -34,7 +34,7 @@ def encode(value):
 # The format of inventory.json, as docs/shield.md "The inventory" describes
 # it and app/ShieldInventory.cpp reads it. A key added, removed or given
 # another meaning is a new number.
-FORMAT = 1
+FORMAT = 2
 
 
 # SHD-15: the implementation namespaces of the standard library (std,
@@ -47,7 +47,8 @@ def symbols(work, obj, stdlib=False, weak=False):
     """The product functions of an object. With a standard library, the
     instances of std templates and inline functions are code of the object
     too, but no product functions (SHD-15). So are a C++ product's inline
-    functions without one (weak): the walk of classify accounts for them."""
+    functions without one (weak): the walk in core (core/ShieldClasses.cpp)
+    accounts for them."""
     code, product = {}, []
     for line in run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines():
         name, kind, offset, size = line.split()
@@ -163,129 +164,32 @@ def freestanding(work, objects):
                              "or name the standard library in the plan")
 
 
-# Virtual tables, type information and guard variables: data.
-DATA_NAME = re.compile(r"_Z(T[VISTHWTC]|GV)")
-
-
 def code_graph(work, obj):
-    """The object's symbols (section, binding, code or data) and, per
-    section, what its relocations refer to."""
-    section_of, kind = {}, {}
+    """SHD-15: the facts the classes of an object's code are drawn from
+    (core/ShieldClasses.cpp): its defined symbols, each with its section
+    and whether it is code, and per section what its relocations refer
+    to (a symbol, or a section's name for a local symbol or unnamed
+    data)."""
+    defined = {}
     for line in run(work, "llvm-objdump", "-t", obj).decode().splitlines():
         m = re.match(r"^[0-9a-f]{16} (.{7}) (\S+)\t[0-9a-f]+ (?:\.hidden )?(\S+)$", line)
         if not m or m.group(2) == "*UND*" or m.group(1)[6] in "df":
             continue
         flags, section, name = m.groups()
-        section_of[name] = section
-        kind[name] = ("weak" if flags[1] == "w" else "strong", "code" if flags[6] == "F" else "data")
+        defined[name] = dict(section=section, code=flags[6] == "F")
     edges, current = {}, None
     for line in run(work, "llvm-objdump", "-r", obj).decode().splitlines():
         if m := re.match(r"RELOCATION RECORDS FOR \[(\S+)\]:", line):
             current = edges.setdefault(m.group(1), set())
         elif current is not None and (m := re.match(r"[0-9a-f]+\s+\S+\s+(\S+?)(?:[+-]0x[0-9a-f]+)?$", line)):
             current.add(m.group(1))
-    return section_of, kind, edges
-
-
-def classify(work, obj, product, own):
-    """SHD-15 for the code of one object. Per product function, from its
-    code and the data it refers to: the entries, library functions it
-    refers to directly (class 2); the project code outside the inventory
-    it reaches, also through std code (class 6). And the std code that
-    covered std code reaches (classes 3 and 5), through calls and through
-    data such as virtual tables. And per product function the code it
-    reaches whose name is in std's namespaces: code the project defines
-    there (a specialization of std::less) has such a name too, and only
-    the analysis can tell it from the library's. A product function stops the walk: it is
-    analysed itself. The unwind tables (.eh_frame) are not followed.
-
-    The same for each other function of the object that the walks reach
-    (inline): whether it is the project's code with a verdict of its own
-    (an inline method, a specialization in std) or the library's, only the
-    analysis tells, and the code of the project's becomes a product
-    function with what its own code reaches."""
-    section_of, kind, edges = code_graph(work, obj)
-    code_in = {section_of[s]: s for s, (_, c) in kind.items() if c == "code"}
-    implementation, reached = set(), set()
-
-    def walk(f, record):
-        entries, beyond, in_std_names = set(), set(), set()
-        stack, seen = [(section_of[f], False)], set()
-        while stack:
-            node, in_std = stack.pop()
-            if (node, in_std) in seen:
-                continue
-            seen.add((node, in_std))
-            for t in edges.get(node, ()):
-                t = code_in.get(t, t)  # a relocation against a local symbol names its section
-                if t.startswith("."):  # data without a name: literals, tables
-                    if t in edges and not t.startswith(".text"):
-                        stack.append((t, in_std))
-                elif t in own or t in SUPPORT or t.startswith(SUPPORT_PREFIX) or t == f:
-                    continue
-                elif t not in section_of:  # defined by the library
-                    if not DATA_NAME.match(t):
-                        if in_std and record:
-                            implementation.add(t)
-                        elif not in_std:
-                            entries.add(t)
-                elif kind[t][1] == "data":
-                    stack.append((section_of[t], in_std))
-                elif not STD.match(t):
-                    if record:
-                        reached.add(t)
-                    beyond.add(t)
-                else:
-                    if record:
-                        reached.add(t)
-                    in_std_names.add(t)
-                    if in_std and record:
-                        implementation.add(t)
-                    elif not in_std:
-                        entries.add(t)
-                    stack.append((section_of[t], True))
-        return entries, beyond, in_std_names
-
-    calls, outside, named_std = {}, {}, {}
-    for f in product:
-        entries, beyond, in_std_names = walk(f, True)
-        if entries:
-            calls[f] = sorted(entries)
-        if beyond:
-            outside[f] = sorted(beyond)
-        if in_std_names:
-            named_std[f] = sorted(in_std_names)
-    # The project's virtual tables in the object are roots too: a client of
-    # a library, or a dispatch elsewhere in a program, may call any entry
-    # (an implicit virtual destructor is referred to by its table alone).
-    # An entry the library defines would run library code no analysed
-    # call names; it stops the build.
-    for table in sorted(t for t, (_, c) in kind.items() if c == "data" and t.startswith("_ZTV")
-                        and not STD.match("_Z" + t[4:])):
-        entries, _, _ = walk(table, True)
-        require(not entries, f"the virtual table {table} in {obj} names library code: {', '.join(sorted(entries))}")
-    # Each reached function is walked too, to a fixpoint: a function the
-    # project's inline code reaches (a constructor calling an inline
-    # helper) is reached as well.
-    inline, todo = {}, sorted(reached)
-    while todo:
-        f = todo.pop()
-        if f in inline:
-            continue
-        entries, beyond, in_std_names = walk(f, True)
-        inline[f] = {"calls": sorted(entries), "outside": sorted(beyond), "std_code": sorted(in_std_names),
-                     "std": bool(STD.match(f))}
-        todo.extend(sorted(t for t in beyond | in_std_names if t not in inline))
-    other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
-    unreached = sorted(other - reached - SUPPORT)
-    require(not unreached, f"code no product function reaches in {obj}: {', '.join(unreached)}")
-    return calls, outside, implementation, named_std, inline
+    return dict(symbols=defined, relocations={section: sorted(names) for section, names in edges.items()})
 
 
 THUNK = re.compile(r"_ZT(h|v)(n?\d+_)(n?\d+_)?(.+)$")
 
 
-def thunks(work, obj):
+def thunks(work, obj, graph):
     """SHD-15: the this-adjusting thunks of the object (a class with two
     bases that have virtual functions), each with the function it
     forwards to. A thunk counts as part of that function when its machine
@@ -295,15 +199,15 @@ def thunks(work, obj):
     to the function its name gives, the one relocation of its section.
     Anything else, such as a call or a store outside the frame, leaves it
     a gap. A covariant thunk (_ZTc) adjusts the result after a call and
-    is never one."""
-    section_of, kind, edges = code_graph(work, obj)
+    is never one. graph: the object's code graph (code_graph)."""
+    edges = graph["relocations"]
     out = {}
-    for name, (_, c) in kind.items():
+    for name, symbol in graph["symbols"].items():
         m = THUNK.match(name)
-        if c != "code" or not m or (m.group(1) == "h" and m.group(3)):
+        if not symbol["code"] or not m or (m.group(1) == "h" and m.group(3)):
             continue
         target = "_Z" + m.group(4)
-        section = section_of[name]
+        section = symbol["section"]
         text = run(work, "llvm-objdump", "-d", "-r", "--no-show-raw-insn", "--section=" + section, obj).decode()
         lines = [line.strip() for line in text.splitlines() if re.match(r"\s+[0-9a-f]+:\s", line)]
         relocations = [line.split()[-1] for line in text.splitlines() if re.match(r"\s+[0-9a-f]+:\s+R_X86_64_", line)]
@@ -332,7 +236,7 @@ def thunks(work, obj):
         ok = (instructions and instructions[-1][0] == "jmp"
               and all(i[0] in allowed and frame_only(i) and (m.group(1) == "v" or fixed(i))
                       for i in instructions[:-1])
-              and relocations == [target + "-0x4"] and edges.get(section, set()) == {target})
+              and relocations == [target + "-0x4"] and edges.get(section, []) == [target])
         if ok:
             out[name] = target
     return out
@@ -403,12 +307,6 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
         libraries = [library_file(work, name) for name in LIBRARIES[stdlib]]
         std = dict(library=stdlib, versions=library_versions(work, stdlib),
                    files={p: digest(Path(p).read_bytes()) for p in libraries}, members=[])
-        implementation = set()
-        for obj in objects:
-            (units[obj]["calls"], units[obj]["outside"], reached, units[obj]["std_code"],
-             units[obj]["inline"]) = classify(work, obj, units[obj]["symbols"], own)
-            implementation |= reached
-        std["implementation"] = sorted(implementation)
         # Nothing is linked, so the named library's files themselves must
         # define every reference outside the archive: one they do not is a
         # dependency on something else, which the plan does not name.
@@ -424,12 +322,8 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
                                  "defines")
     support = set()
     if not stdlib:
-        # SHD-15: a C++ product's inline code is walked as with a standard
-        # library; nothing outside the archive is named for it.
-        if cxx:
-            for obj in objects:
-                (units[obj]["calls"], units[obj]["outside"], _, units[obj]["std_code"],
-                 units[obj]["inline"]) = classify(work, obj, units[obj]["symbols"], own)
+        # SHD-15: a C++ product's inline code is walked in core as with a
+        # standard library; nothing outside the archive is named for it.
         for obj in objects:
             refs = {line.split()[-1] for line in run(work, "llvm-nm", "--undefined-only", obj).decode().splitlines()}
             outside = sorted(r for r in refs if r not in own and r not in defined and r not in SUPPORT
@@ -527,8 +421,9 @@ def produce(plan_path, work, pork):
         hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
+        graph = code_graph(work, obj)
         units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib, cxx),
-                          thunks=thunks(work, obj), interface=[], calls={}, outside={}, std_code={}, inline={})
+                          interface=[], graph=graph, thunks=thunks(work, obj, graph))
         if stdlib or library:
             no_static_initialisation(work, obj)
         return obj
@@ -603,24 +498,6 @@ def produce(plan_path, work, pork):
     objects.extend(possible[line] for line in selected)
     unused = sorted(set(units) - set(objects))
     units = {obj: units[obj] for obj in objects}
-    if stdlib:
-        # A call of another product function is no library call.
-        own = {s for unit in units.values() for s in unit["symbols"]}
-        implementation = set()
-        for obj, unit in units.items():
-            # The code in std's namespaces each function reaches: the analysis
-            # tells the project's own (a specialization) from the library's.
-            unit["calls"], unit["outside"], reached, unit["std_code"], unit["inline"] = classify(
-                work, obj, unit["symbols"], own)
-            implementation |= reached
-        std["implementation"] = sorted(implementation)
-    elif cxx:
-        # SHD-15: without a standard library, a C++ product's inline code
-        # is walked the same way; nothing is linked for it.
-        own = {s for unit in units.values() for s in unit["symbols"]}
-        for obj, unit in units.items():
-            unit["calls"], unit["outside"], _, unit["std_code"], unit["inline"] = classify(
-                work, obj, unit["symbols"], own)
     record("product")
     defined = {line.split()[0]: line.split()[1] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
                                                                 "product").decode().splitlines()}
@@ -646,17 +523,17 @@ def produce(plan_path, work, pork):
         expected = ["_start"] + [s for obj in objects for s in units[obj]["symbols"]] + (sorted(RUNTIME) if runtime else [])
         actual = [name for name, kind in defined.items() if kind in ("T", "t")]
         require(sorted(actual) == sorted(expected), "linked function inventory differs from objects")
-        # A weak definition is inline code the walk reached in an object.
-        inline = {name for obj in objects for name in units[obj].get("inline", {})}
-        weak = sorted(name for name, kind in defined.items() if kind == "W" and name not in inline)
-        require(not weak, f"linked inline code no walk reached: {', '.join(weak)}")
+        # A weak definition is inline code: Pork checks that the walk of an
+        # object reached it (core/ShieldClasses.cpp).
+        linked_weak = sorted(name for name, kind in defined.items() if kind == "W")
     if runtime:
         check_runtime_calls(work)
     specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
     require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
     result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=link, trace=trace,
                   units=units, files=files, archives=archives, unused=unused, specification=specs,
-                  external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"], product="program")
+                  external=[STARTUP_NOTE if stdlib else "start.o (_start, Linux exit)"], product="program",
+                  linked_weak=[] if stdlib else linked_weak)
     if runtime:
         result["runtime"] = runtime
     if std:

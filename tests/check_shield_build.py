@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(json.dumps(old))
         error = call("out", ok=False)
         named = "none" if format is None else format
-        assert f"built by another inventory format ({named}, this pork reads 1): rebuild the directory" in error, error
+        assert f"built by another inventory format ({named}, this pork reads 2): rebuild the directory" in error, error
     path.write_bytes(original)
     call("out")
     plan.write_text(json.dumps(dict(sources=[*initial["sources"], "ref.cpp"], defines=["VALUE=0"])))

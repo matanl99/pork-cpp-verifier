@@ -267,12 +267,14 @@ and system headers are exempt. STN-128 rejects such code in the
 ordinary analysis; Shield requires the agreement also where STN-128
 allows a definition.
 
-SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, shield_std]
-Implemented. For a product that links the standard library, the builder
+SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, ShieldClasses.*, shield_std]
+Implemented. For a product that links the standard library, Pork
 classifies every function symbol defined in the product's objects or
 referenced from their code, by walking from each product function the
 relocations of its code section and of the data that code refers to
-(the unwind tables are not followed). A call of another product
+(the unwind tables are not followed). The builder records only each
+object's symbols and relocations (its code graph, in the inventory);
+the classes are drawn from it in Pork. A call of another product
 function is no library call, and the walk stops there: that function is
 analysed itself. A function of the object in the implementation
 namespaces is no product function, also with internal linkage (an
@@ -326,12 +328,12 @@ __cxxabiv1). The classes:
    defines in the implementation namespaces such as `std::less<Mine>` or
    `std::hash<Mine>`) and that a product function's code reaches,
    directly, through std code or through other such code (a constructor
-   that calls an inline helper): the builder walks each reached function
-   in turn, to a fixpoint. The project's virtual tables in an object are
+   that calls an inline helper): each reached function is walked in
+   turn, to a fixpoint. The project's virtual tables in an object are
    roots of the walk as well, since a client or a dispatch may call any
    entry: a virtual destructor its table alone names is reached code, and
    one without a verdict of its own is a gap with its name. A project
-   table that names library code stops the build. What decides is whether the analysis
+   table that names library code gives no level. What decides is whether the analysis
    has a verdict for it, not how the linker laid it out: the analysis
    records the linker names of each such definition it gives a verdict,
    in the project's sources (not a system header), and a reached function
@@ -369,8 +371,9 @@ __cxxabiv1). The classes:
    a lambda's conversion to a function pointer and its static invoker, and
    a lambda outside a function body have no row to join: no level
    (`no verdict of its own (a lambda is analysed as part of the function
-   that writes it)`). A function of an
-   object that no product function reaches stops the build.
+   that writes it)`). A function of an object that no product function
+   reaches gives no level (`code no product function reaches in unit1.o:
+   ...`).
 7. Trusted code: the library calls of a `PORK_TRUSTED` product function
    are not checked; whoever delivers the product vouches for them with
    the function (SHD-6). Code of the project it reaches is not (6).
