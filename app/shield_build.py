@@ -31,13 +31,24 @@ def encode(value):
     return json.dumps(value, sort_keys=True, indent=2).encode()
 
 
-def symbols(work, obj):
-    code = {}
+# SHD-15: the implementation namespaces of the standard library (std,
+# __gnu_cxx, __cxxabiv1), by the Itanium name, also for local entities of
+# their functions (_ZZ).
+STD = re.compile(r"_ZZ?(St|N[rVKRO]*St|N[rVKRO]*9__gnu_cxx|N[rVKRO]*10__cxxabiv1|9__gnu_cxx)")
+
+
+def symbols(work, obj, stdlib=False):
+    """The product functions of an object. With a standard library, the
+    instances of std templates and inline functions are code of the object
+    too, but no product functions (SHD-15)."""
+    code, product = {}, []
     for line in run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines():
         name, kind, offset, size = line.split()
-        if kind in "Tt":
+        if kind in "Tt" or (stdlib and kind == "W"):
             require(name not in code and int(offset, 16) == 0, f"ambiguous symbol {name}")
             code[name] = int(size, 16)
+            if kind in "Tt" and not (stdlib and STD.match(name)):
+                product.append(name)
     sections = {}
     for line in run(work, "llvm-objdump", "-h", obj).decode().splitlines():
         if line.endswith("TEXT"):
@@ -48,7 +59,7 @@ def symbols(work, obj):
                 sections[section] = int(size, 16)
     require(code and {".text." + k: v for k, v in code.items()} == sections,
             f"unaccounted code or unsupported inline definitions in {obj}")
-    return sorted(code)
+    return sorted(product)
 
 
 # An explicit external entry point avoids implicit runtime objects.
@@ -119,21 +130,80 @@ LIBRARIES = {"glibc": ["libgcc.a", "libgcc_eh.a", "libc.a"],
 STARTUP_NOTE = "crt1.o, crti.o, crtbeginT.o, crtend.o, crtn.o (C library startup and exit)"
 
 
-def external_calls(work, obj):
-    """Per function of the object, the functions its code refers to that the
-    object does not define (the relocations of its .text.<name> section)."""
-    local = {line.split()[0] for line in
-             run(work, "llvm-nm", "--defined-only", "--format=posix", obj).decode().splitlines()}
-    calls, section = {}, None
+# SHD-15, class 4: what the compiler emits for the language itself.
+SUPPORT = {"__clang_call_terminate", "__gxx_personality_v0", "_ZSt9terminatev", "memcpy", "memmove", "memset",
+           "__divti3", "__udivti3", "__modti3", "__umodti3"}
+SUPPORT_PREFIX = ("__cxa_", "_Unwind_", "_Znwm", "_Znam", "_ZdlPv", "_ZdaPv")
+# Virtual tables, type information and guard variables: data.
+DATA_NAME = re.compile(r"_Z(T[VISTHWTC]|GV)")
+
+
+def code_graph(work, obj):
+    """The object's symbols (section, binding, code or data) and, per
+    section, what its relocations refer to."""
+    section_of, kind = {}, {}
+    for line in run(work, "llvm-objdump", "-t", obj).decode().splitlines():
+        m = re.match(r"^[0-9a-f]{16} (.{7}) (\S+)\t[0-9a-f]+ (?:\.hidden )?(\S+)$", line)
+        if not m or m.group(2) == "*UND*" or m.group(1)[6] in "df":
+            continue
+        flags, section, name = m.groups()
+        section_of[name] = section
+        kind[name] = ("weak" if flags[1] == "w" else "strong", "code" if flags[6] == "F" else "data")
+    edges, current = {}, None
     for line in run(work, "llvm-objdump", "-r", obj).decode().splitlines():
-        if m := re.match(r"RELOCATION RECORDS FOR \[\.text\.(\S+)\]:", line):
-            section = calls.setdefault(m.group(1), set())
-        elif line.startswith("RELOCATION RECORDS"):
-            section = None
-        elif section is not None and (m := re.match(r"[0-9a-f]+\s+\S+\s+(\S+?)(?:[+-]0x[0-9a-f]+)?$", line)):
-            if not m.group(1).startswith(".") and m.group(1) not in local:
-                section.add(m.group(1))
-    return {name: sorted(targets) for name, targets in sorted(calls.items()) if targets}
+        if m := re.match(r"RELOCATION RECORDS FOR \[(\S+)\]:", line):
+            current = edges.setdefault(m.group(1), set())
+        elif current is not None and (m := re.match(r"[0-9a-f]+\s+\S+\s+(\S+?)(?:[+-]0x[0-9a-f]+)?$", line)):
+            current.add(m.group(1))
+    return section_of, kind, edges
+
+
+def classify(work, obj, product, own):
+    """SHD-15 for the code of one object. Per product function, from its
+    code and the data it refers to: the entries, library functions it
+    refers to directly (class 2); the project code outside the inventory
+    it reaches, also through std code (class 6). And the std code that
+    covered std code reaches (classes 3 and 5), through calls and through
+    data such as virtual tables. A product function stops the walk: it is
+    analysed itself. The unwind tables (.eh_frame) are not followed."""
+    section_of, kind, edges = code_graph(work, obj)
+    code_in = {section_of[s]: s for s, (_, c) in kind.items() if c == "code"}
+    calls, outside, implementation, reached = {}, {}, set(), set()
+    for f in product:
+        entries, beyond = set(), set()
+        stack, seen = [(section_of[f], False)], set()
+        while stack:
+            node, in_std = stack.pop()
+            if (node, in_std) in seen:
+                continue
+            seen.add((node, in_std))
+            for t in edges.get(node, ()):
+                t = code_in.get(t, t)  # a relocation against a local symbol names its section
+                if t.startswith("."):  # data without a name: literals, tables
+                    if t in edges and not t.startswith(".text"):
+                        stack.append((t, in_std))
+                elif t in own or t in SUPPORT or t.startswith(SUPPORT_PREFIX):
+                    continue
+                elif t not in section_of:  # defined by the library
+                    if not DATA_NAME.match(t):
+                        (implementation if in_std else entries).add(t)
+                elif kind[t][1] == "data":
+                    stack.append((section_of[t], in_std))
+                elif not STD.match(t):
+                    reached.add(t)
+                    beyond.add(t)
+                else:
+                    reached.add(t)
+                    (implementation if in_std else entries).add(t)
+                    stack.append((section_of[t], True))
+        if entries:
+            calls[f] = sorted(entries)
+        if beyond:
+            outside[f] = sorted(beyond)
+    other = {s for s, (_, c) in kind.items() if c == "code" and s not in product}
+    unreached = sorted(other - reached - SUPPORT)
+    require(not unreached, f"code no product function reaches in {obj}: {', '.join(unreached)}")
+    return calls, outside, implementation
 
 
 def no_static_initialisation(work, obj):
@@ -213,10 +283,9 @@ def produce(plan_path, work, pork):
         hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
                   for mode in ([], ["-DPORK_ANALYSIS"])]
         identity = digest(encode([compiler, command, hashes, files[obj], digest(path.read_bytes())]))
-        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj))
+        units[obj] = dict(source=str(path), build=identity, command=command, symbols=symbols(work, obj, stdlib))
         if stdlib:
             no_static_initialisation(work, obj)
-            units[obj]["calls"] = external_calls(work, obj)
         return obj
 
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
@@ -284,9 +353,11 @@ def produce(plan_path, work, pork):
     if stdlib:
         # A call of another product function is no library call.
         own = {s for unit in units.values() for s in unit["symbols"]}
-        for unit in units.values():
-            unit["calls"] = {f: kept for f, targets in unit["calls"].items()
-                             if (kept := [t for t in targets if t not in own])}
+        implementation = set()
+        for obj, unit in units.items():
+            unit["calls"], unit["outside"], reached = classify(work, obj, unit["symbols"], own)
+            implementation |= reached
+        std["implementation"] = sorted(implementation)
     record("product")
     defined = {line.split()[0]: line.split()[1] for line in run(work, "llvm-nm", "--defined-only", "--format=posix",
                                                                 "product").decode().splitlines()}

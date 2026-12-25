@@ -110,8 +110,7 @@ int main(void) { return 0; }
     assert command(pork, "--shield=plain").splitlines()[0] == "Shield: stone"
 
     # C++ with libstdc++: a call of a library function (std::strlen,
-    # trusted) is covered; instances of std templates in the product's own
-    # objects are not supported yet and give no build.
+    # trusted) is covered.
     (root / "trust_cxx.txt").write_text("std::strlen\n")
     (root / "main.cpp").write_text("""#include <cstring>
 int length(const char* s) { return static_cast<int>(std::strlen(s)); }
@@ -124,12 +123,82 @@ int main() { return length("hello") - 5; }
     assert report["level"] == "stone" and report["std"]["library"] == "libstdc++", report
     assert report["std"]["versions"][0].startswith("libstdc++ "), report["std"]
     assert report["std"]["functions"] == [{"name": "strlen", "callers": ["length"]}], report["std"]
-    (root / "main.cpp").write_text("""#include <string>
+
+    # Instances of std templates in the product's own objects (SHD-15): an
+    # entry the analysis saw (std::vector::push_back) covers the std code it
+    # reaches (class 3), also through data: the control block of a
+    # shared_ptr reaches its functions through its virtual table.
+    (root / "main.cpp").write_text("""#include <memory>
+#include <string>
+#include <vector>
+struct Row { int a; int b; };
+int add(std::vector<Row>& rows, int a) { rows.push_back(Row{a, a}); return static_cast<int>(rows.size()); }
 int length(const std::string& s) { return static_cast<int>(s.size()); }
-int main() { return length("hello") - 5; }
+int shared() { auto p = std::make_shared<int>(3); return *p; }
+int main() {
+  std::vector<Row> rows;
+  const std::string s = "hello";
+  const int n = add(rows, 1);
+  const int m = length(s);
+  const int k = shared();
+  return n + m + k - 9;
+}
 """)
     p = build("cxx_instances", sources=["main.cpp"], stdlib="libstdc++")
-    assert p.returncode != 0 and "unsupported inline definitions" in p.stderr, p.stderr
+    assert p.returncode == 0, p.stderr
+    assert subprocess.run([root / "cxx_instances/product"]).returncode == 0
+    inventory = json.loads((root / "cxx_instances/inventory.json").read_text())
+    unit = inventory["units"]["unit1.o"]
+    # Only the project's functions are product functions.
+    assert sorted(unit["symbols"]) == ["_Z3addRSt6vectorI3RowSaIS0_EEi", "_Z6lengthRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE",
+                                       "_Z6sharedv", "main"], unit["symbols"]
+    assert unit["calls"]["_Z3addRSt6vectorI3RowSaIS0_EEi"] == ["_ZNKSt6vectorI3RowSaIS0_EE4sizeEv",
+                                                               "_ZNSt6vectorI3RowSaIS0_EE9push_backEOS0_"], unit["calls"]
+    implementation = inventory["std"]["implementation"]
+    # Reached only through the control block's virtual table.
+    assert any("_Sp_counted_ptr_inplace" in s and "10_M_disposeEv" in s for s in implementation), implementation
+    report = json.loads(command(pork, "--shield=cxx_instances", "--shield-json"))
+    assert report["level"] == "stone", report
+    names = {f["name"] for f in report["std"]["functions"]}
+    assert "std::vector<Row, std::allocator<Row>>::push_back(Row&&)" in names, names
+    assert len(report["std"]["implementation"]) == len(implementation), report["std"]
+    assert not any("uncovered" in r or "unlisted" in r for r in report["functions"]), report["functions"]
+
+    # A library variable the analysis saw (std::cout, under the output
+    # assumption) is covered as a call is.
+    (root / "main.cpp").write_text("""#include <iostream>
+int main() { std::cout << "hi " << 3 << '\\n'; return 0; }
+""")
+    p = build("cxx_cout", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    assert subprocess.run([root / "cxx_cout/product"], capture_output=True, text=True).stdout == "hi 3\n"
+    report = json.loads(command(pork, "--shield=cxx_cout", "--shield-json"))
+    assert report["level"] == "stone" and "std::cout" in {f["name"] for f in report["std"]["functions"]}, report
+
+    # Code of the project outside the inventory (class 6): an inline
+    # function gives no level, named with the function that reaches it.
+    (root / "main.cpp").write_text("""inline int twice(int x) { return 2 * x; }
+int main() { return twice(2) - 4; }
+""")
+    p = build("cxx_inline", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_inline", "--shield-json", expected=1))
+    rows = {r["name"]: r for r in report["functions"]}
+    assert report["level"] is None and rows["main"]["unlisted"] == ["twice(int)"], rows
+    text = command(pork, "--shield=cxx_inline", expected=1)
+    assert "    reaches twice(int), code of the project that is no product function (SHD-15)" in text, text
+
+    # A lambda passed to a std algorithm is reached from std code; it is no
+    # product function the analysis observed, so there is no level.
+    (root / "main.cpp").write_text("""#include <algorithm>
+#include <array>
+int order(std::array<int, 4>& a) { std::sort(a.begin(), a.end(), [](int x, int y) { return x > y; }); return a[0]; }
+int main() { std::array<int, 4> a{1, 2, 3, 4}; return order(a) - 4; }
+""")
+    p = build("cxx_lambda", sources=["main.cpp"], stdlib="libstdc++")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(command(pork, "--shield=cxx_lambda", "--shield-json", expected=1))
+    assert report["level"] is None, report
 
     # Unsupported combinations.
     p = build("both", sources=["main.c"], language="c11", stdlib="glibc", runtime=True)

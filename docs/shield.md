@@ -156,9 +156,25 @@ Shield: unavailable
 With a level, the line counts the library functions and names the
 library: `Shield: stone, 1 library function, assuming glibc 2.44`. The
 JSON has them under `std`, and `trust_files` names each trust file with
-its SHA-256. Instances of std templates in the product's own objects
-(`std::string`, `std::vector`) are not supported yet: the build stops
-with "unsupported inline definitions".
+its SHA-256.
+
+The instances of std templates compiled into the product's own objects
+(`std::vector<Row>::push_back`, the members of `std::string`) are no
+product functions. One the product function calls is a library function
+as above; the std code it reaches in turn, also through a virtual table
+such as the control block of `std::make_shared`, is covered with it and
+counted in the report (`std.implementation` in the JSON). An inline
+function or template instance of the project is no product function
+either, so reaching it gives no level:
+
+```text
+  unit1.o main: stone (limiting)
+    reaches twice(int), code of the project that is no product function (SHD-15)
+```
+
+Make such a function an ordinary non-inline function of the product. A
+lambda passed to a std algorithm has no observation of its own yet, so
+its product has no level.
 
 ## Static archives
 

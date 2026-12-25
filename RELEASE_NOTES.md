@@ -40,7 +40,9 @@ Changes since 0.16.0.
   `--shield-json` has a new `std` object, `trust_files` and, on a row
   with a call that is not covered, `uncovered`. `--shield=DIR` now takes
   `--trust=FILE`. Instances of std templates in the product's own
-  objects (`std::string`, `std::vector`) are not supported yet.
+  objects (`std::string`, `std::vector`) are covered by the library
+  function that reaches them and counted (`std.implementation`); an
+  inline function of the project gives no level (`unlisted` on the row).
 
 - **A proof over the contract of a trusted function says so (SLV-21).**
   When a Silver or Gold proof calls the contract a `--contracts` file

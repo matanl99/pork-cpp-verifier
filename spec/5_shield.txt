@@ -76,8 +76,7 @@ ambiguous observation is a gap and gives no level. Observations of code
 outside the product neither add to it nor fill a gap.
 
 SHD-5  The standard library through the trust list  [test: shield_std]
-Implemented for the library's functions a product calls; planned for the
-instances of std templates in the product's own objects. A product may depend on the standard library as far as the
+Implemented. A product may depend on the standard library as far as the
 trust list of the run names it: the built-in std trust list and the
 lines of the trust file the run was given. This covers both undefined
 references to the standard library and instances of std templates and
@@ -89,10 +88,7 @@ what the startup of such a product is. A product that does not name a
 standard library keeps the profile and the verdict it has today. The
 trust file of the run (`--shield=DIR --trust=FILE`) counts as it does for
 an ordinary run, and the result names each trust file with its SHA-256
-(`trust_files`). Today a product's own objects may not yet hold
-instances of std templates or inline functions: the build stops with
-"unsupported inline definitions", as for the project's own (SHD-15,
-classes 3 and 6, planned).
+(`trust_files`).
 
 SHD-6  Trusted code in a product  [test: Shield.TrustedCodeHasNoLevelAndKeepsTheProductLevel, shield_cli]
 Implemented. Code that whoever delivers the product marks `PORK_TRUSTED`
@@ -222,14 +218,16 @@ and system headers are exempt. STN-128 rejects such code in the
 ordinary analysis; Shield requires the agreement also where STN-128
 allows a definition.
 
-SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, shield_std]
-Implemented for classes 1, 2 and 4 and for the library's archive members;
-classes 3, 5 and 6 (code of the library inside the product's own
-objects) are planned. For a product that links the standard library,
-the builder classifies every function symbol defined in the product's
-objects or referenced from their code (the relocations of each
-function's code section). A call of another product function is no
-library call. A symbol is read by its trust name: the Itanium name
+SHD-15  A symbol covered by the trust list  [test: Shield.LibraryCallsAreCoveredByWhatTheAnalysisSaw, Shield.ProjectCodeOutsideTheInventoryGivesNoLevel, shield_std]
+Implemented. For a product that links the standard library, the builder
+classifies every function symbol defined in the product's objects or
+referenced from their code, by walking from each product function the
+relocations of its code section and of the data that code refers to
+(the unwind tables are not followed). A call of another product
+function is no library call, and the walk stops there: that function is
+analysed itself. A function of the object in the implementation
+namespaces is no product function, also with internal linkage (an
+instance of a std template for a type of the project's). A symbol is read by its trust name: the Itanium name
 demangled, without return type, parameters, template arguments,
 qualifiers, ABI tags and inline namespaces, so
 `std::__cxx11::basic_string<char>::size() const` is
@@ -240,7 +238,8 @@ __cxxabiv1). The classes:
 2. Entry: a library function referenced directly from the code of a
    product function F. It is covered when F's verdict is Stone or higher
    and the analysis saw F call it: a named call, a constructor, a
-   destructor of a local or a temporary, new or delete, also inside the
+   destructor of a local or a temporary, new or delete, or a global
+   variable of the library F names (`std::cout`), also inside the
    body of an always-inline callee, which the always-inliner copies into
    F. A Stone verdict accepted each call it saw, so it rests on what
    covers the callee: its full assumptions (--assumptions=full) name it
@@ -254,9 +253,11 @@ __cxxabiv1). The classes:
    (an entry or another implementation function) is covered as part of
    the entry that reaches it (`std::vector::_M_realloc_append` under
    `std::vector::push_back`). It is counted per entry, not named in the
-   verdict. A function is reached also through data: a virtual table or
-   the control block of a shared pointer that covered code refers to
-   reaches the functions it holds.
+   verdict; the result lists them (`std.implementation`). A function is
+   reached also through data: a virtual table or the control block of a
+   shared pointer that covered code refers to reaches the functions it
+   holds (`_Sp_counted_ptr_inplace::_M_dispose` under
+   `std::make_shared`).
 4. Language support: the functions the compiler emits for the language
    itself, which no source names: operator new and delete, `__cxa_*`,
    `_Unwind_*`, `__gxx_personality_v0`, `std::terminate`,
@@ -269,17 +270,21 @@ __cxxabiv1). The classes:
 5. C library: a C library function reached only from covered std code
    (`strlen` under `std::basic_string`) is covered as part of it. Called
    from product code it is an entry (2).
-6. Anything else gives no level, with its name in the reason: an
-   instance or inline function of the project (a weak definition outside
-   std), and a std function defined in an object that neither a product
-   function nor covered std code reaches. Std code that calls back into
-   the project, a lambda or comparator instance passed to a std
-   algorithm, reaches a function outside the implementation namespaces:
-   it is covered only as a product function with an observation of its
-   own (SHD-4), which the analysis checked where it was passed.
+6. Anything else gives no level, with its name in the reason. An inline
+   function or template instance of the project (code outside the
+   implementation namespaces that is no product function) that a product
+   function reaches, directly or through std code, gives that function no
+   level, also when it is trusted: `reaches twice(int), code of the
+   project that is no product function`; its row has `unlisted`. A
+   function of an object that no product function reaches stops the
+   build. Std code that calls back into the project, a lambda or
+   comparator passed to a std algorithm, reaches a function of the
+   project: it is covered only as a product function with an observation
+   of its own (SHD-4). A lambda has none today, so its product has no
+   level (`unknown delivery role`).
 7. Trusted code: the library calls of a `PORK_TRUSTED` product function
    are not checked; whoever delivers the product vouches for them with
-   the function (SHD-6).
+   the function (SHD-6). Code of the project it reaches is not (6).
 Data (string literals, `__PRETTY_FUNCTION__`, the personality pointer)
 belongs to the code that refers to it and is not classified by name.
 The archive members the linker selects from the named library

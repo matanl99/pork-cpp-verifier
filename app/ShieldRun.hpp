@@ -7,7 +7,8 @@ namespace pork::shield {
 struct Run {
   struct Entry {
     std::string source, object, build, symbol;
-    std::vector<std::string> calls{};  // SHD-15: what its code refers to outside the product
+    std::vector<std::string> calls{};     // SHD-15: what its code refers to outside the product
+    std::vector<std::string> unlisted{};  // SHD-15, class 6: project code it reaches outside the inventory
   };
   std::vector<Entry> entries;
   std::map<std::string, std::string> names;
@@ -23,6 +24,7 @@ struct Run {
   // analysis saw.
   std::map<std::string, std::vector<std::string>> references;
   std::map<std::string, std::set<std::string>> analysedCalls;
+  std::map<std::string, std::vector<std::string>> unlisted;
   Inventory inventory;
   bool matched = false;
   void match(const ClangFactsSource& source);

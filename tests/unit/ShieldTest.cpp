@@ -180,6 +180,24 @@ TEST(Shield, LibraryCallsAreCoveredByWhatTheAnalysisSaw) {
   EXPECT_TRUE(languageSupport("__divti3") && !languageSupport("malloc") && !languageSupport("__fixdfti"));
 }
 
+TEST(Shield, ProjectCodeOutsideTheInventoryGivesNoLevel) {
+  // An inline function of the project the product function reaches: no
+  // level, also for a trusted function, and listed apart from uncovered.
+  Evidence inlineHelper{mainFn, Verdict::stone(), {}, {}, {}, {"_Z5twicei"}};
+  auto result = assess(app, {inlineHelper});
+  EXPECT_FALSE(result.level);
+  EXPECT_EQ(result.unlisted.at(mainFn), std::vector<std::string>{"_Z5twicei"});
+  EXPECT_TRUE(result.uncovered.empty());
+  EXPECT_EQ(result.unverified, std::set<Function>{mainFn});
+  auto inv = app;
+  inv.items.push_back({ref, Role::product});
+  Evidence trusted{ref, Verdict::trust(), {}, {}, {}, {"_Z5twicei"}};
+  result = assess(inv, {trusted, {mainFn, Verdict::stone(), {}}});
+  EXPECT_FALSE(result.level);
+  EXPECT_TRUE(result.trusted.empty());
+  EXPECT_EQ(result.unverified, std::set<Function>{ref});
+}
+
 TEST(Shield, RuntimeIsSilverAndNeedsNoAnalysis) {
   auto inv = app;
   const Function copy{"runtime.o", "build-r", "memcpy"};

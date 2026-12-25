@@ -75,7 +75,8 @@ namespace {
 
 // SHD-15: the linker names of the functions fd's body calls, as the analysis
 // sees them: named calls, constructors, destructors of locals and
-// temporaries, new and delete. The body of an always-inline callee is
+// temporaries, new and delete, and the global variables it names (a stream
+// such as std::cout, which the library defines). The body of an always-inline callee is
 // followed too: the always-inliner copies it, and what it calls, into fd.
 std::set<std::string> calledSymbols(ASTContext& ctx, const FunctionDecl& fd) {
   struct Calls : DynamicRecursiveASTVisitor {
@@ -100,6 +101,8 @@ std::set<std::string> calledSymbols(ASTContext& ctx, const FunctionDecl& fd) {
     }
     bool VisitDeclRefExpr(DeclRefExpr* e) override {
       add(dyn_cast<FunctionDecl>(e->getDecl()));
+      if (const auto* v = dyn_cast<VarDecl>(e->getDecl()); v != nullptr && v->hasGlobalStorage() && v->hasLinkage())
+        out.insert(names.getName(v));
       return true;
     }
     bool VisitMemberExpr(MemberExpr* e) override {

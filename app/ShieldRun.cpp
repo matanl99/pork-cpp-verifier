@@ -31,6 +31,7 @@ void Run::match(const ClangFactsSource& source) {
         if (seen.insert(usr).second) {
           inventory.items.push_back({{entry.object, entry.build, usr}, Role::product});
           if (!entry.calls.empty()) references[usr] = entry.calls;
+          if (!entry.unlisted.empty()) unlisted[usr] = entry.unlisted;
           continue;
         }
       }
@@ -125,7 +126,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
                          run.references.contains(item.function.usr) ? run.references.at(item.function.usr)
                                                                     : std::vector<std::string>{},
                          run.analysedCalls.contains(item.function.usr) ? run.analysedCalls.at(item.function.usr)
-                                                                       : std::set<std::string>{}});
+                                                                       : std::set<std::string>{},
+                         run.unlisted.contains(item.function.usr) ? run.unlisted.at(item.function.usr)
+                                                                  : std::vector<std::string>{}});
   }
   const auto report = assess(run.inventory, results);
   Object out{{"artifact", run.inventory.artifact}, {"complete", report.coverage.complete()},
@@ -182,6 +185,11 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       calls.push_back(Object{{"name", name}, {"callers", Array(std::vector<std::string>(callers.begin(), callers.end()))}});
     out["std"] = Object{{"library", *std->get("library")}, {"versions", Array(versions)},
                         {"members", *std->get("members")}, {"functions", std::move(calls)}};
+    // SHD-15, classes 3 and 5: the std code covered std code reaches.
+    Array implementation;
+    if (const auto* reached = std->getArray("implementation"))
+      for (const auto& s : *reached) implementation.push_back(llvm::demangle(s.getAsString()->str()));
+    (*out.getObject("std"))["implementation"] = std::move(implementation);
   }
   Array trustOut;
   for (const auto& file : trustFiles) trustOut.push_back(Object{{"file", file}, {"sha256", fileDigest(file)}});
@@ -206,7 +214,12 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
     }
     if (std)
       std::cout << "  standard library: " << llvm::join(versions, ", ") << " (" << std->getArray("members")->size()
-                << " archive members and startup objects)\n";
+                << " archive members and startup objects"
+                << (std->getArray("implementation") && !std->getArray("implementation")->empty()
+                        ? ", " + std::to_string(std->getArray("implementation")->size()) +
+                              " functions reached from the library functions"
+                        : "")
+                << ")\n";
     for (const auto& [name, callers] : libraryCalls)
       std::cout << "  library function: " << name << " (called by " << llvm::join(callers, ", ") << ")\n";
     for (const auto& file : trustFiles) std::cout << "  trust file: " << file << " sha256 " << fileDigest(file) << '\n';
@@ -263,6 +276,12 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       for (const auto& s : outside->second) names.push_back(llvm::demangle(s));
       (*functions.back().getAsObject())["uncovered"] = std::move(names);
     }
+    const auto unlisted = report.unlisted.find(key);
+    if (unlisted != report.unlisted.end()) {
+      Array names;
+      for (const auto& s : unlisted->second) names.push_back(llvm::demangle(s));
+      (*functions.back().getAsObject())["unlisted"] = std::move(names);
+    }
     const auto text = run.texts.find(key.usr);
     const auto effect = run.effects.find(key.usr);
     if (trusted) {
@@ -283,6 +302,9 @@ int summarize(const Run& run, const Object& data, bool json, bool color, bool go
       if (outside != report.uncovered.end())
         for (const auto& s : outside->second)
           std::cout << "    calls " << llvm::demangle(s) << ", which the analysis of " << name << " did not see (SHD-15)\n";
+      if (unlisted != report.unlisted.end())
+        for (const auto& s : unlisted->second)
+          std::cout << "    reaches " << llvm::demangle(s) << ", code of the project that is no product function (SHD-15)\n";
       for (const auto& p : ev.preconditions) std::cout << "    requires " << p << '\n';
       for (const auto& a : assumptions) std::cout << "    assumes " << a << '\n';
     }
@@ -415,12 +437,15 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
     sources.insert(source);
     for (const auto& symbol : *unit.getArray("symbols"))
     {
-      std::vector<std::string> calls;
-      if (const auto* all = unit.getObject("calls"))
-        if (const auto* list = all->getArray(*symbol.getAsString()))
-          for (const auto& c : *list) calls.push_back(c.getAsString()->str());
-      run.entries.push_back(
-          {source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(), std::move(calls)});
+      auto listed = [&](const char* key) {
+        std::vector<std::string> names;
+        if (const auto* all = unit.getObject(key))
+          if (const auto* list = all->getArray(*symbol.getAsString()))
+            for (const auto& c : *list) names.push_back(c.getAsString()->str());
+        return names;
+      };
+      run.entries.push_back({source, obj.str(), unit.getString("build")->str(), symbol.getAsString()->str(),
+                             listed("calls"), listed("outside")});
     }
   }
   args.insert(args.end(), sources.begin(), sources.end());

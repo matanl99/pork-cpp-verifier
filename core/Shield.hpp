@@ -57,12 +57,16 @@ enum class Level { stone, bronze, silver, gold };
 // SHD-15: references is what the function's code refers to outside the
 // product (its library calls, by linker name), analysedCalls what the
 // analysis saw it call. Empty references: a product without a library.
+// unlisted is the code of the project outside the inventory that the
+// function's code reaches, also through std code (an inline function, a
+// template instance of the project): class 6.
 struct Evidence {
   Function function;
   Verdict verdict;
   std::vector<std::string> preconditions;
   std::vector<std::string> references{};
   std::set<std::string> analysedCalls{};
+  std::vector<std::string> unlisted{};
 };
 
 // SHD-15, class 4: what the compiler emits for the language itself, which
@@ -86,6 +90,10 @@ struct Assessment {
   // SHD-15: per function the library references that are not covered: the
   // analysis did not see the call. Such a function gives no level.
   std::map<Function, std::vector<std::string>> uncovered;
+  // SHD-15, class 6: per function the project code outside the inventory
+  // it reaches. Such a function gives no level, also when it is trusted:
+  // that code is part of the product and nobody looked at it.
+  std::map<Function, std::vector<std::string>> unlisted;
 };
 
 std::optional<Level> levelOf(const Verdict& verdict);

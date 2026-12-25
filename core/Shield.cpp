@@ -66,6 +66,11 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     const auto& key = result.function;
     if (!out.coverage.product.contains(key)) continue;
     out.evidence.emplace(key, result);
+    if (!result.unlisted.empty()) {
+      out.unlisted.emplace(key, result.unlisted);
+      out.unverified.insert(key);
+      continue;
+    }
     // A trusted body is not analysed: whoever delivers it vouches for what
     // it calls too (SHD-6).
     if (result.verdict.kind == Verdict::Kind::trusted) {
