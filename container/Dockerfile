@@ -17,7 +17,9 @@ ARG JOBS=4
 ARG EVA=yes
 
 # --- base: a pinned Arch Linux --------------------------------------------
-FROM archlinux:base AS base
+# The full name: Docker and Podman read it the same, whatever registries a
+# machine searches for a short one.
+FROM docker.io/library/archlinux:base AS base
 ARG ARCH_SNAPSHOT
 RUN echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist \
  && sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf \

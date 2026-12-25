@@ -26,7 +26,18 @@ about 5.5 GB (3.5 GB with `EVA=no`). Build arguments, given as `--build-arg NAME
 | `EVA` | `yes` | `no` leaves out Frama-C, 2 GB of the image. Silver then runs without Eva: the verdicts are the same, proofs that Eva would have settled go to the prover instead. |
 | `ARCH_SNAPSHOT` | 2026/12/11 | The Arch Linux Archive date. Change it only together with pork's Clang version: the verdicts are tested against this one. |
 
-`podman build` works the same way.
+`podman build` works the same way. A few things differ with Podman in
+general:
+
+- The base image has its full name, `docker.io/library/archlinux:base`.
+  Docker and Podman read it the same, whatever registries the machine
+  is set up to search for a short name.
+- Rootless Podman already maps root in the container to you, so files
+  pork writes are yours without `--user` (below). With `--user` they
+  belong to a subordinate id instead: leave the flag out, or use
+  `--userns=keep-id`.
+- On a host with SELinux enforcing, the mounted directory needs a label:
+  `-v "$PWD:$PWD:Z"`.
 
 | Component | Version | Why this one |
 |---|---|---|
