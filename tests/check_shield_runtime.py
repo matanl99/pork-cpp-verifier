@@ -57,7 +57,11 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, text, refused in (
             ("traps", "_Noreturn " + head + "{ (void)a; (void)f; (void)l; (void)fn; __builtin_trap(); }", None),
             ("returns", head + "{ (void)a; (void)f; (void)l; (void)fn; }", "can return"),
-            ("one_path", head + "{ (void)a; (void)f; (void)fn; if (l == 7) __builtin_trap(); }", "can return")):
+            ("one_path", head + "{ (void)a; (void)f; (void)fn; if (l == 7) __builtin_trap(); }", "can return"),
+            # loop branches without a j: its target, the ret, is a path.
+            ("loop", "_Noreturn " + head + "{ (void)a; (void)f; (void)l; (void)fn;\n"
+                     "  __asm__ volatile(\"mov $2, %%ecx\\n loop 1f\\n ud2\\n1: ret\" ::: \"ecx\");\n"
+                     "  __builtin_trap(); }", "can return")):
         work = root / ("trap_" + name)
         work.mkdir()
         (work / "rt.c").write_text(body.replace("@ASSERT@", text))

@@ -235,7 +235,9 @@ def check_runtime_calls(work):
             continue
         require(not mnemonic.startswith("ret"), "pork runtime __assert_fail can return")
         nexts = []
-        if mnemonic.startswith("j"):
+        # A branch is a jump (indirect ones too) or any instruction with a
+        # direct target (loop, jrcxz, xbegin): its target is followed.
+        if mnemonic.startswith("j") or target is not None:
             require(target is not None and target.group(2) == "__assert_fail" and int(target.group(1), 16) in code,
                     "pork runtime __assert_fail jumps out of itself")
             nexts.append(int(target.group(1), 16))
