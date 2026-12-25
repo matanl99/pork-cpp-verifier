@@ -158,13 +158,13 @@ def crashed(p):
     return p.returncode < 0 or p.returncode >= 126
 
 
-def mode_missing(pork, mode_flags):
+def mode_missing(pork, mode_flags, env=None):
     """The message when this Pork says that it does not know the mode, else
     None. Any other failure on the probe file is an error, not a skip."""
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "probe.cpp"
         src.write_text("int probe(int x) { return x / 2; }\n")
-        p, rows = run_pork(pork, src, mode_flags, ["-std=c++23"], Path(tmp) / "cache", timeout=120)
+        p, rows = run_pork(pork, src, mode_flags, ["-std=c++23"], Path(tmp) / "cache", env=env, timeout=120)
         if rows.keys() == {"probe"} and not crashed(p):
             return None
         last = (p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]

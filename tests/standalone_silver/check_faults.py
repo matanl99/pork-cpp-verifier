@@ -205,7 +205,17 @@ def main():
         if not shutil.which(tool):
             print(f"skipped: {tool} is not installed")
             return suite.SKIP
-    missing = suite.mode_missing(a.pork, a.mode_flag or suite.PROFILES[a.profile])
+    # The simulated group runs no real ESBMC: only fake ones, and none.
+    # Pork takes the mode only with an esbmc on PATH, so without one the
+    # probe gets a stand-in that answers nothing.
+    env = None
+    with tempfile.TemporaryDirectory() as tmp:
+        if a.group == "simulated" and not shutil.which("esbmc"):
+            stand_in = Path(tmp) / "esbmc"
+            stand_in.write_text("#!/bin/sh\nexit 2\n")
+            stand_in.chmod(0o755)
+            env = dict(os.environ, PATH=os.pathsep.join([tmp, os.environ.get("PATH", "")]))
+        missing = suite.mode_missing(a.pork, a.mode_flag or suite.PROFILES[a.profile], env)
     if missing:
         print(f"skipped: this pork does not have the mode: {missing}")
         return suite.SKIP

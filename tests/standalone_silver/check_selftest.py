@@ -4,6 +4,7 @@ Fake Porks stand in for the real one. The exact one reads the expectations
 and answers as they say, and has to pass. Every other fake is wrong in one
 way, and the checks have to report exactly that.
 """
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -57,8 +58,14 @@ with open(out, "w") as f:
 KINDS = ("exact", "all-silver", "none-silver", "crashes", "drops-one", "out-of-time", "broken-tool", "probe-fails")
 
 
+# The checks skip when a prover the real Pork needs is missing. A fake Pork
+# runs none, so stand-ins on PATH answer that question; they are never run.
+STAND_INS = ("esbmc", "cbmc")
+ENV = dict(os.environ)
+
+
 def run(script, *args):
-    p = subprocess.run([sys.executable, str(HERE / script), *args], text=True, capture_output=True)
+    p = subprocess.run([sys.executable, str(HERE / script), *args], text=True, capture_output=True, env=ENV)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -80,6 +87,12 @@ def main():
                             f"{counts}\n{text[-1500:]}")
 
     with tempfile.TemporaryDirectory() as tmp:
+        stand_ins = Path(tmp) / "stand-ins"
+        stand_ins.mkdir()
+        for tool in STAND_INS:
+            (stand_ins / tool).write_text("#!/bin/sh\necho 'a stand-in of the self-test, not a prover' >&2\nexit 2\n")
+            (stand_ins / tool).chmod(0o755)
+        ENV["PATH"] = os.pathsep.join([str(stand_ins), os.environ.get("PATH", "")])
         fakes = {}
         for kind in KINDS:
             fakes[kind] = Path(tmp) / f"pork-{kind}"
