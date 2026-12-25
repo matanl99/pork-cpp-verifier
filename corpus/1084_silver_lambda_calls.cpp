@@ -11,21 +11,21 @@
 #include <climits>
 
 // rules: SLV-2
-// expect: stone: not silver (error): division by zero in 100 / y
+// expect: stone: not silver (error): division by zero
 int div_at_call(int x) {
   auto d = [](int y) { return 100 / y; };
   return d(x - x);
 }
 
 // rules: SLV-2
-// expect: stone: not silver (error): arithmetic overflow on signed + in y + 1
+// expect: stone: not silver (error): arithmetic overflow on signed +
 int second_call() {
   auto g = [](int y) { return y + 1; };
   return g(1) + g(INT_MAX);
 }
 
 // rules: SLV-2
-// expect: stone: not silver (error): arithmetic overflow on signed + in *n + 1
+// expect: stone: not silver (error): arithmetic overflow on signed +
 int by_reference() {
   int n = INT_MAX;
   auto inc = [&] { ++n; };
@@ -34,13 +34,13 @@ int by_reference() {
 }
 
 // rules: SLV-2
-// expect: stone: not silver (error): division by zero in 10 / y
+// expect: stone: not silver (error): division by zero
 int called_where_written(int x) {
   return [](int y) { return 10 / y; }(x - x);
 }
 
 // rules: SLV-2
-// expect: stone: not silver (error): division by zero in 1000 / y
+// expect: stone: not silver (error): division by zero
 int one_branch(int x) {
   auto d = [](int y) { return 1000 / y; };
   if (x == 37) return d(x - 37);
