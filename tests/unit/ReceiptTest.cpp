@@ -83,7 +83,7 @@ TEST(Receipt, RejectsWhatItDoesNotKnow) {
   ASSERT_FALSE(unversioned.has_value());
   EXPECT_EQ(unversioned.error(), "line 1: no receipt format line (expected 'pork-receipt 2'): not a receipt, or one "
                                  "older than its format; regenerate it with this pork: 'pork 1'");
-  // A function line has one level, parsed once; gold is one.
+  // A function line has one level, parsed once; gold and diamond are levels.
   auto gold = pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level gold\n");
   ASSERT_TRUE(gold.has_value()) << gold.error();
   EXPECT_EQ(gold->entries.at("u").level, pork::LevelName::gold);
@@ -92,8 +92,10 @@ TEST(Receipt, RejectsWhatItDoesNotKnow) {
                                   "  level gold\n")
                    .has_value());
   EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n").has_value());
-  EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level diamond\n")
-                   .has_value());
+  auto diamond = pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level diamond\n");
+  ASSERT_TRUE(diamond.has_value()) << diamond.error();
+  EXPECT_EQ(diamond->entries.at("u").level, pork::LevelName::diamond);
+  EXPECT_TRUE(diamond->entries.at("u").provedSilver());
   EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\npork 1\n").has_value());  // no library line
   EXPECT_FALSE(pork::parseReceipt("pork-receipt 2\nlibrary a.a sha256 00\nfunction u\n  name f\n  level maybe\n")
                    .has_value());
@@ -143,6 +145,13 @@ TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
   std::string golden = functions;
   golden.replace(golden.find("level silver"), 12, "level gold");
   EXPECT_TRUE(pork::parseReceipt(head + pork::receiptShieldLines(shield) + golden).has_value());
+  // Diamond over Gold or Silver lines is refused, over Diamond lines agrees.
+  shield.level = "diamond";
+  refused(head + pork::receiptShieldLines(shield) + golden, "x::get is gold, below the product's level diamond");
+  refused(head + pork::receiptShieldLines(shield) + functions, "x::get is silver, below the product's level diamond");
+  std::string diamonds = functions;
+  diamonds.replace(diamonds.find("level silver"), 12, "level diamond");
+  EXPECT_TRUE(pork::parseReceipt(head + pork::receiptShieldLines(shield) + diamonds).has_value());
   shield.level = "stone";
   // A count that differs from the names, a trusted function it does not
   // name, a not-stone function, an unknown level.
@@ -154,8 +163,8 @@ TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {
   shield.trustedFunctions = {"x::raw"};
   refused(head + pork::receiptShieldLines(shield) + functions + "function usr:bad\n  name x::bad\n  level not-stone\n",
           "x::bad is not-stone");
-  shield.level = "diamond";
-  refused(head + pork::receiptShieldLines(shield) + functions, "unknown level 'diamond'");
+  shield.level = "trusted";
+  refused(head + pork::receiptShieldLines(shield) + functions, "unknown level 'trusted'");
   refused(head + "shield-trusted-function x::raw\n" + functions, "a shield fact before the shield line");
 }
 
@@ -274,6 +283,42 @@ TEST(Receipt, WritesTheExportedFunctions) {
   EXPECT_EQ(back->entries.at("usr:ok").receiptTypes, ok.receiptTypes);
   EXPECT_FALSE(pork::parseReceipt(text + "  abi target\tother\n").has_value());
   EXPECT_FALSE(pork::parseReceipt(text + "  abi missing-value\n").has_value());
+}
+
+// A function line says the level the run proves, as the report does: gold
+// with --gold, diamond with --diamond, never more; a restricted proof says
+// stone (`assuming proved for`).
+TEST(Receipt, AFunctionLineSaysNoMoreThanTheRunProves) {
+  FactsMap facts;
+  FunctionFacts f = caller("f", "std::abs");
+  f.exported = true;
+  f.signature = "int (int)";
+  facts.emplace(f.usr, f);
+  std::map<std::string, Verdict> v;
+  v["usr:f"] = Verdict::stone();
+  v["usr:f"].kind = Verdict::Kind::silver;
+  v["usr:f"].gold.status = pork::GoldResult::Status::proved;
+  v["usr:f"].diamond.emplace().proved = true;
+  auto level = [&](pork::LevelName top) {
+    std::string text = pork::writeReceipt(facts, v, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                                          [](const FunctionFacts&) { return true; }, {}, top);
+    auto back = pork::parseReceipt(text);
+    EXPECT_TRUE(back.has_value()) << text;
+    return back ? back->entries.at("usr:f").level : pork::LevelName::notStone;
+  };
+  EXPECT_EQ(level(pork::LevelName::silver), pork::LevelName::silver);
+  EXPECT_EQ(level(pork::LevelName::gold), pork::LevelName::gold);
+  EXPECT_EQ(level(pork::LevelName::diamond), pork::LevelName::diamond);
+  // An equivalence that held but a postcondition not proved: silver.
+  v["usr:f"].gold = {};
+  EXPECT_EQ(level(pork::LevelName::diamond), pork::LevelName::silver);
+  // An equivalence that did not hold over the whole domain: gold.
+  v["usr:f"].gold.status = pork::GoldResult::Status::proved;
+  v["usr:f"].diamond->proved = false;
+  EXPECT_EQ(level(pork::LevelName::diamond), pork::LevelName::gold);
+  v["usr:f"].diamond->proved = true;
+  v["usr:f"].provedFor = "x < 10";
+  EXPECT_EQ(level(pork::LevelName::diamond), pork::LevelName::stone);
 }
 
 TEST(Receipt, CarriesTheFlow) {

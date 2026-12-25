@@ -106,10 +106,21 @@ TEST(Shield, DiamondKeepsTheProductInventory) {
   implementation.kind = reference.kind = Verdict::Kind::silver;
   implementation.gold.status = GoldResult::Status::proved;
   implementation.diamond.emplace().proved = true;
-  const std::vector<Evidence> results{{mainFn, implementation, {}}, {ref, reference, {}}};
-  EXPECT_EQ(assess(inv, results).level, Level::gold);
+  std::vector<Evidence> results{{mainFn, implementation, {}}, {ref, reference, {}}};
+  EXPECT_EQ(assess(inv, results).level, Level::diamond);
   inv.items[1].role = Role::product;
   EXPECT_EQ(assess(inv, results).level, Level::silver);
+  inv.items[1].role = Role::specification;
+  // Diamond needs the postcondition proved too, and the whole domain: an
+  // equivalence proved only for some inputs counts as Stone (SHD-8).
+  results[0].verdict.diamond->proved = false;
+  EXPECT_EQ(assess(inv, results).level, Level::gold);
+  results[0].verdict.diamond->proved = true;
+  results[0].verdict.gold = {};
+  EXPECT_EQ(assess(inv, results).level, Level::silver);
+  results[0].verdict.gold.status = GoldResult::Status::proved;
+  results[0].verdict.provedFor = "x < 10";
+  EXPECT_EQ(assess(inv, results).level, Level::stone);
 }
 
 TEST(Shield, MixedLevelsIdentifyEveryLimitingFunction) {

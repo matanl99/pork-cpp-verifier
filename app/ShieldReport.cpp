@@ -86,7 +86,7 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
     if (badge == B::trusted || badge == B::notStone) {
       ++levels[static_cast<int>(badge)].reached;
     } else {
-      for (B b : {B::stone, B::bronze, B::silver, B::gold})
+      for (B b : {B::stone, B::bronze, B::silver, B::gold, B::diamond})
         if (static_cast<int>(b) <= static_cast<int>(badge)) ++levels[static_cast<int>(b)].reached;
       if (badge == B::silver || badge == B::gold) {
         const int k = badge == B::gold ? 1 : 0;
@@ -126,7 +126,9 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
     if (scoped[k]) note += " (" + std::to_string(scoped[k]) + " of them only under PORK_PROVED_FOR)";
     if (contracted[k]) note += " (" + std::to_string(contracted[k]) + " of them assuming a trusted contract)";
   }
-  for (int i = 0; i < 7; ++i) levels[i].shown = levels[i].reached != 0 || i == 6 || (r.goldRun && i == 3);
+  for (int i = 0; i < 7; ++i)
+    levels[i].shown = levels[i].reached != 0 || i == 6 || (i == 3 && atLeast(r.top, LevelName::gold)) ||
+                      (i == 4 && r.top == LevelName::diamond);
   TextReport::summary(os, color, VerdictStyle::both, total, levels);
   verdictLine(os, color, r);
 }

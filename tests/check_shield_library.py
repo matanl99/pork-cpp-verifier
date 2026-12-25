@@ -4,6 +4,7 @@ Every function of every member is in the inventory, the functions with
 external linkage are the interface, and a reference outside the archive
 needs the standard library named in the plan."""
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -358,3 +359,40 @@ __int128 quotient(__int128 a, __int128 b) { return b == 0 ? 0 : a / (b == -1 ? 1
     # Without emitted calls, nothing is named.
     report = json.loads(command(pork, "--shield=lib", "--shield-json"))
     assert report["external"] == [], report
+
+    # SHD-8, SHD-11: a product function proved equivalent to a reference
+    # that only the specification has (not linked, analysed with the
+    # product) is Diamond under --diamond, Gold under --gold; its receipt
+    # line says the same, and the client takes its contract.
+    if shutil.which("cbmc"):
+        (root / "ref.cpp").write_text("unsigned limit(unsigned x) { if (x > 200) return 200; return x; }\n")
+        (root / "limit.cpp").write_text("""#include <pork/annotations.hpp>
+unsigned limit(unsigned x);
+PORK_EQUIVALENT(limit) unsigned limit_other_way(unsigned x) {
+  PORK_POST(unsigned r, r <= 200);
+  return x < 200 ? x : 200;
+}
+""")
+        (root / "client.cpp").write_text(
+            "unsigned limit_other_way(unsigned x);\n"
+            "unsigned use(unsigned v) { return limit_other_way(v) + 4294967000u; }\n")
+        p = build("equal", sources=["limit.cpp"], specification=["ref.cpp"], product="library")
+        assert p.returncode == 0, p.stderr
+        for level in ("silver", "gold", "diamond"):
+            options = ["--" + level, "--silver-jobs=1", "--no-silver-cache"]
+            report = json.loads(command(pork, "--shield=equal", "--shield-json", *options))
+            assert report["level"] == level, report
+            assert [r["level"] for r in report["functions"]] == [level], report
+        text = command(pork, "--shield=equal", "--diamond", "--silver-jobs=1", "--no-silver-cache",
+                       "--receipt-out=equal/product.receipt", "--color=never")
+        assert text.startswith("Shield: diamond\n") and "limit_other_way: diamond (limiting)" in text, text
+        receipt = (root / "equal/product.receipt").read_text()
+        assert "\nshield diamond " in receipt and "  level diamond\n" in receipt, receipt
+        out = command(pork, "--no-config", "--silver", "--no-silver-cache", "--receipt=equal/product.receipt",
+                      "client.cpp", "--", "-std=c++23")
+        assert "use: silver: assuming receipt product.a" in out, out
+        # A Diamond Shield line over a function line that says less is refused.
+        (root / "equal/edited.receipt").write_text(receipt.replace("  level diamond\n", "  level gold\n"))
+        p = subprocess.run([pork, "--no-config", "--receipt=equal/edited.receipt", "client.cpp", "--", "-std=c++23"],
+                           cwd=root, text=True, capture_output=True, timeout=300)
+        assert p.returncode != 0 and "limit_other_way is gold, below the product's level diamond" in p.stderr, p

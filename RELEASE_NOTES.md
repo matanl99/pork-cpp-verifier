@@ -162,6 +162,23 @@ Changes since 0.16.0.
   claims Gold over a Silver function is refused. The format is
   `pork-receipt 2`; a receipt of format 1 is refused with "regenerate the
   receipt with this pork".
+- **Diamond in receipts and Shield.** Under `--diamond` a function whose
+  equivalence with its reference was proved for every input is `diamond`
+  in a receipt's function line, in Shield's rows and as Shield's level;
+  `--shield=DIR` takes `--diamond`. The Shield line of a receipt is
+  checked against the function lines as before: Diamond over a gold line
+  is refused. A level is the function's only when the run asks for it,
+  as in the report: a receipt or Shield run under `--silver` no longer
+  says gold for a function whose equivalence witness proved its
+  postcondition. A restricted proof still says stone.
+- **A Shield specification is analysed.** The plan's `specification`
+  sources (a Diamond reference not linked in) were listed but not given
+  to the analysis, so a product function with `PORK_EQUIVALENT` against
+  one stayed Stone under every level ("missing executable body"). They
+  are now analysed with the product, count for no level, and are bound
+  in the inventory by the digest of their text: a changed reference is a
+  changed build input. The inventory format is 4: rebuild a delivery of
+  format 3.
 - **Every level word comes from one table** (`core/Levels.hpp`): the
   report, the JSON output, receipts and Shield print the same words. A
   reason from the Shield builder is no longer printed with its prefix

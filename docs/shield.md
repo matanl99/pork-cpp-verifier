@@ -277,8 +277,8 @@ the host's default `x86_64-pc-linux-gnu` matches it.
 Put the receipt next to the archive. A client that reads it with
 `--receipt` refuses it when the Shield line disagrees with the function
 lines (a count, a trusted function it does not name, a function below
-the level: the lines bound the level, so a Gold receipt needs gold
-lines). The specification is SHD-11.
+the level: the lines bound the level, so a Gold receipt needs gold or
+diamond lines, a Diamond receipt diamond lines). The specification is SHD-11.
 
 ## Checking a delivery
 
@@ -292,8 +292,12 @@ build/pork --shield=out
 build/pork --shield=out --gold --vector-bound=8 --shield-json
 ```
 
-The default checks Stone and declared Bronze requirements. Use `--silver`
-or `--gold` for additional proofs. Other supported options are `--jobs=N`,
+The default checks Stone and declared Bronze requirements. Use `--silver`,
+`--gold` or `--diamond` for additional proofs. Under `--diamond` a product
+function proved equivalent to a reference (`PORK_EQUIVALENT`) for every
+input is Diamond: put the reference in the plan's `specification`, which
+is analysed with the product but not linked, so the product can be
+Diamond while its reference counts for nothing. Other supported options are `--jobs=N`,
 `--silver-jobs=N`, `--no-silver-cache`, `--vector-bound=N`,
 `--contracts=FILE` (the contracts of trusted functions, SHD-13),
 `--trust=FILE` (named with its SHA-256 in the result), `--receipt-out=FILE`
@@ -362,7 +366,8 @@ Format 3 has these keys. Names of functions are linker names.
   symbol table (below).
 - `archives`: each archive of the plan with the members it gives;
   `unused`: the objects the link left out; `specification`: the
-  specification-only sources; `external`: the startup code outside the
+  specification-only sources, each with the digest of its text (they are
+  analysed with the product); `external`: the startup code outside the
   inventory.
 - `units`: per object, its `source`, `build` identity, `command` and
   `symbols` (its functions); `interface`, the functions a library

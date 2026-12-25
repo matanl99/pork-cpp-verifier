@@ -35,7 +35,7 @@ def encode(value):
 # The format of inventory.json, as docs/shield.md "The inventory" describes
 # it and app/ShieldInventory.cpp reads it. A key added, removed or given
 # another meaning is a new number.
-FORMAT = 3
+FORMAT = 4
 
 
 # SHD-15: the implementation namespaces of the standard library (std,
@@ -353,8 +353,8 @@ def text_sections(work, map_file):
     return files
 
 
-def library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs, record, stdlib,
-                    cxx):
+def library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, record, stdlib, cxx,
+                    specification):
     """SHD-17: the archive of the plan's sources is the product. No link
     selects members, since a client may link any of them: every function of
     every member is in the inventory. The functions with external linkage
@@ -407,8 +407,7 @@ def library_product(work, plan_path, root, plan, compiler, flags, units, objects
             # a struct copy, __divti3 for a 128-bit division) is the
             # client's link's to supply: named in the result and receipt.
             support |= {r for r in refs if r not in own and r not in defined}
-    specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
-    require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    specs = specification()
     write_symbols(work, objects, units, [(Path(p).name, library_defines(work, p)) for p in libraries] if stdlib else [],
                   record)
     result = dict(format=FORMAT, plan=str(plan_path), compiler=compiler, flags=flags, link=command, trace=[],
@@ -504,14 +503,28 @@ def produce(plan_path, work, pork):
             no_static_initialisation(work, obj)
         return obj
 
+    # The sources only a specification uses (a Diamond reference): not
+    # linked, but analysed with the product, so their text is bound as a
+    # unit's is, by its source and preprocessed text (SHD-3).
+    def specification():
+        out = {}
+        for name in plan.get("specification", []):
+            path = (root / name).resolve(strict=True)
+            require(str(path) not in inputs, "linked source cannot be specification-only")
+            require(path.suffix == suffix and str(path) not in out, f"invalid or duplicate specification {path}")
+            hashes = [digest(run(work, driver, *flags, *mode, "-E", str(path)))
+                      for mode in ([], ["-DPORK_ANALYSIS"])]
+            out[str(path)] = digest(encode([compiler, flags, hashes, digest(path.read_bytes())]))
+        return out
+
     require(isinstance(plan["sources"], list) and plan["sources"], "missing product sources")
     objects = [compile_unit(s) for s in plan["sources"]]
     if cxx and not stdlib and library:
         freestanding(work, objects)
     if library:
         require("archives" not in plan and not with_runtime, "a library product has no archives and no runtime")
-        return library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, inputs,
-                               record, stdlib, cxx)
+        return library_product(work, plan_path, root, plan, compiler, flags, units, objects, files, record,
+                               stdlib, cxx, specification)
     archives = {}
     for i, sources in enumerate(plan.get("archives", [])):
         require(isinstance(sources, list) and sources, "empty archive")
@@ -602,8 +615,7 @@ def produce(plan_path, work, pork):
         linked_weak = sorted(name for name, kind in defined.items() if kind == "W")
     if runtime:
         check_runtime_calls(work)
-    specs = [str((root / name).resolve(strict=True)) for name in plan.get("specification", [])]
-    require(not set(specs).intersection(inputs), "linked source cannot be specification-only")
+    specs = specification()
     # What provides the names the product's objects do not define: the
     # named library, or the minimal startup, and pork's runtime.
     providers = [(Path(p).name, library_defines(work, p)) for p in libraries] if stdlib else []

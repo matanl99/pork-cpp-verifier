@@ -32,7 +32,7 @@ inline constexpr std::array<LevelRow, 7> kLevels{{
     {LevelName::bronze, "bronze", "Bronze", 1, true, true},
     {LevelName::silver, "silver", "Silver", 2, true, true},
     {LevelName::gold, "gold", "Gold", 3, true, true},
-    {LevelName::diamond, "diamond", "Diamond", 4, false, false},
+    {LevelName::diamond, "diamond", "Diamond", 4, true, true},
     {LevelName::trusted, "trusted", "Trusted", std::nullopt, true, false},
     {LevelName::notStone, "not-stone", "Not Stone", std::nullopt, true, false},
 }};
@@ -54,6 +54,12 @@ constexpr std::optional<LevelName> levelNamed(std::string_view word) {
   for (const LevelRow& row : kLevels)
     if (row.word == word) return row.level;
   return std::nullopt;
+}
+
+// Whether a proof ordered `level` at `floor` or above (gold is at least
+// silver); trusted and not-stone are at no floor.
+constexpr bool atLeast(LevelName level, LevelName floor) {
+  return levelRow(level).rank && levelRow(floor).rank && *levelRow(level).rank >= *levelRow(floor).rank;
 }
 
 // Whether `word` is the word of `level`: a receipt keeps its levels as read.

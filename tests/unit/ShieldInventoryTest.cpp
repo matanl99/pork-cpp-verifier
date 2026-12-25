@@ -11,11 +11,12 @@ namespace {
 
 // A small program inventory as app/shield_build.py writes it, with the
 // given text in place of the marker.
-std::string program(const std::string& format = "3", const std::string& extra = "",
+std::string program(const std::string& format = std::to_string(pork::shield::kInventoryFormat),
+                    const std::string& extra = "",
                     const std::string& unitExtra = "") {
   return R"({"format": )" + format + R"(, "plan": "/p/plan.json", "compiler": "clang version 23",
   "product": "program", "flags": ["-O0"], "link": ["ld.lld"], "trace": ["unit1.o"],
-  "files": {"product": "aa", "unit1.o": "bb"}, "archives": {}, "unused": [], "specification": [],
+  "files": {"product": "aa", "unit1.o": "bb"}, "archives": {}, "unused": [], "specification": {"/p/ref.cpp": "dd"},
   "external": ["start.o"], "linked_weak": [],)" + extra + R"(
   "units": {"unit1.o": {"source": "/p/a.cpp", "build": "cc", "command": ["clang++"],
     "symbols": ["_Z1fv", "main"], "interface": [],
@@ -52,6 +53,8 @@ TEST(ShieldInventory, ReadsAProgram) {
   EXPECT_TRUE(unit.graph.symbols.at("_Z1fv").code);
   EXPECT_FALSE(unit.graph.symbols.at("_ZTV1S").code);
   EXPECT_EQ(unit.graph.relocations.at(".text._Z1fv"), std::set<std::string>{"strlen"});
+  // A specification source with the digest of its text (SHD-3).
+  EXPECT_EQ(inv.specification, (std::map<std::string, std::string>{{"/p/ref.cpp", "dd"}}));
   EXPECT_FALSE(inv.std);
   EXPECT_FALSE(inv.runtime);
 }
@@ -61,17 +64,20 @@ TEST(ShieldInventory, AnotherFormatSaysSoBeforeAnythingElse) {
   // format is the reason given, not the first key that differs.
   auto old = read(R"({"plan": "/p/plan.json", "units": {}})");
   EXPECT_FALSE(old.inventory);
-  EXPECT_EQ(old.error, "built by another inventory format (none, this pork reads 3): rebuild the directory");
+  const std::string reads = std::to_string(pork::shield::kInventoryFormat);
+  EXPECT_EQ(old.error, "built by another inventory format (none, this pork reads " + reads +
+                            "): rebuild the directory");
   auto earlier = read(program("2"));
   EXPECT_FALSE(earlier.inventory);
-  EXPECT_EQ(earlier.error, "built by another inventory format (2, this pork reads 3): rebuild the directory");
+  EXPECT_EQ(earlier.error, "built by another inventory format (2, this pork reads " + reads +
+                            "): rebuild the directory");
 }
 
 TEST(ShieldInventory, UnknownMissingOrMistypedKeysAreNamed) {
-  auto unknown = read(program("3", R"( "extra": [],)"));
+  auto unknown = read(program(std::to_string(pork::shield::kInventoryFormat), R"( "extra": [],)"));
   EXPECT_FALSE(unknown.inventory);
   EXPECT_EQ(unknown.error, "inventory: unknown key 'extra'");
-  auto inUnit = read(program("3", "", R"(, "new_fact": {})"));
+  auto inUnit = read(program(std::to_string(pork::shield::kInventoryFormat), "", R"(, "new_fact": {})"));
   EXPECT_FALSE(inUnit.inventory);
   EXPECT_EQ(inUnit.error, "inventory units.unit1.o: unknown key 'new_fact'");
   std::string text = program();

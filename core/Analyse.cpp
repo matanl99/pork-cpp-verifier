@@ -250,7 +250,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     };
     receipt->text = writeReceipt(*facts, verdict, flows, trust.receipts != nullptr ? *trust.receipts : none,
                                  receipt->porkVersion, receipt->library, receipt->sha256, receipt->headers,
-                                 inLibrary, receipt->headerBodies);
+                                 inLibrary, receipt->headerBodies, receipt->top);
   }
 
   std::vector<const FunctionFacts*> order;

@@ -69,8 +69,10 @@ std::optional<Level> levelOf(const Verdict& verdict) {
   if (!verdict.isStone()) return std::nullopt;
   if (!verdict.provedFor.empty()) return Level::stone;
   if (verdict.bronze && !verdict.bronze->empty()) return Level::stone;
-  if (verdict.kind == Verdict::Kind::silver)
-    return verdict.gold.status == GoldResult::Status::proved ? Level::gold : Level::silver;
+  if (verdict.kind == Verdict::Kind::silver) {
+    if (verdict.gold.status != GoldResult::Status::proved) return Level::silver;
+    return verdict.diamond && verdict.diamond->proved ? Level::diamond : Level::gold;
+  }
   return verdict.bronze ? Level::bronze : Level::stone;
 }
 
@@ -129,8 +131,8 @@ Assessment assess(const Inventory& inventory, const std::vector<Evidence>& resul
     }
     if (level == out.level) out.limiting.insert(key);
   }
-  // The runtime's proofs are Silver: never Gold, and limiting when the
-  // product's own functions reach Gold.
+  // The runtime's proofs are Silver: never Gold or Diamond, and limiting
+  // when the product's own functions reach Gold.
   for (const auto& f : out.coverage.runtime) {
     if (!out.level || Level::silver < *out.level) {
       out.level = Level::silver;

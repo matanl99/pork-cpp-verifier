@@ -721,7 +721,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   const std::string overview = brand + ": proves properties of C++ functions from Stone through Diamond\n"
       "       pork file.cpp checks Stone and declared Bronze dependencies without a prover\n"
       "       pork --all file.cpp also tries Silver, Gold and Diamond where applicable\n"
-      "       pork --shield=DIR [--shield-json] [--silver or --gold] checks a Shield delivery\n";
+      "       pork --shield=DIR [--shield-json] [--silver, --gold or --diamond] checks a Shield delivery\n";
   const ContractsDir contractsDirs = findContractsDir(argc > 0 ? argv[0] : "pork");
   const std::string& contractsDir = contractsDirs.found;
   llvm::cl::SetVersionPrinter([brand, contractsDir](llvm::raw_ostream& out) {
@@ -1180,6 +1180,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       return pork::analysisFailed;
     }
     receiptOutData = pork::ReceiptOut{PORK_VERSION, std::string(llvm::sys::path::filename(receiptLibrary)), *sha, {}, ""};
+    receiptOutData->top = diamondOpt ? pork::LevelName::diamond
+                          : goldOpt  ? pork::LevelName::gold
+                                     : pork::LevelName::silver;
     std::expected<std::set<std::string>, std::string> symbols = definedSymbols(receiptLibrary);
     if (!symbols) {
       llvm::errs() << fatal << "--receipt-library=" << receiptLibrary << ": " << symbols.error() << "\n";

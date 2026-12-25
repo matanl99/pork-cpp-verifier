@@ -79,7 +79,7 @@ int f(int n) {
     table = (source / "core/Levels.hpp").read_text()
     no_level = re.search(r'kShieldNoLevel = "([a-z]+)"', table).group(1)
     shield_words = re.findall(r'\{LevelName::\w+, "([a-z-]+)", "[^"]+", [^,]+, (?:true|false), true\}', table)
-    assert shield_words == ["stone", "bronze", "silver", "gold"], shield_words
+    assert shield_words == ["stone", "bronze", "silver", "gold", "diamond"], shield_words
     quoted = re.findall(r"`Shield:\s+([^`]*)`", (source / "spec/5_shield.txt").read_text())
     assert quoted, "no quoted Shield line in the spec"
     for line in quoted:

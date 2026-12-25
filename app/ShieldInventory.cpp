@@ -136,7 +136,7 @@ InventoryRead readInventory(const Value& value) {
   if (!inv.files.contains(inv.artifact())) r.fail("files", "no product file");
   inv.archives = r.listMap(o->get("archives"), "archives");
   inv.unused = r.strings(o->get("unused"), "unused");
-  inv.specification = r.strings(o->get("specification"), "specification");
+  inv.specification = r.stringMap(o->get("specification"), "specification");
   inv.external = r.strings(o->get("external"), "external");
   if (const auto* v = o->get("std")) {
     InventoryFile::Std s;

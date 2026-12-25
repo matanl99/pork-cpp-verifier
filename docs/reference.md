@@ -367,7 +367,9 @@ translation unit (STN-128).
 The annotation imposes no runtime check or obligation on callers. Pork checks
 direct callers against the implementation, which can take longer than using
 a contract. A restricted equivalence check earns at most Gold. Receipts and
-Shield report the restriction and cap the exported level at Stone. Receipts
+Shield report the restriction and cap the exported level at Stone. Under
+`--diamond` an unrestricted one is `diamond` in a receipt's function line
+and in Shield (`--shield=DIR --diamond`). Receipts
 omit the restricted contract.
 
 ### Finding a proof bound

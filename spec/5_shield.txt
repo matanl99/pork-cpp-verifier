@@ -16,7 +16,7 @@ they differ the planned rule says so. `[test: A.B]` names the tests that
 cover an implemented rule. docs/shield.md describes the build profile and
 how to run it; the rules here say what a level means.
 
-Verdicts: `Shield: <level>` (stone, bronze, silver or gold) after its
+Verdicts: `Shield: <level>` (stone, bronze, silver, gold or diamond) after its
 mark, then each function with its object and level, or `Shield:
 unavailable` with the reason. `--shield-json` writes the same as one JSON object, with
 a null `level` for no level.
@@ -87,7 +87,11 @@ Implemented. Each inventory entry has exactly one role:
   product, such as the fixed entry stub of the build profile. It is
   listed in the result and is an assumption of the profile;
 - specification: code that only a specification uses (a Diamond
-  reference that is not linked in). It is listed apart;
+  reference that is not linked in). It is listed apart. Its sources are
+  analysed with the product, so that a PORK_EQUIVALENT reference has its
+  body, and the inventory binds each by the digest of its text, as it
+  binds a unit: a changed reference is a changed build input. Its
+  functions are no product functions and count for no level;
 - runtime: Pork's own C runtime (SHD-7).
 An unknown role gives no level.
 The standard library a product links (SHD-5, SHD-15, SHD-16) has a role
@@ -140,7 +144,7 @@ runtime (memcpy, memmove, memset, __assert_fail). Its functions are not
 analysed as product code: the builder proves each body with cbmc for
 every length against the C standard's meaning, checks that broken bodies
 fail their proofs, and checks that the linked runtime makes no calls. The
-runtime counts as Silver: it never lets a product be Gold.
+runtime counts as Silver: it never lets a product be Gold or Diamond.
 
 SHD-8  Deriving the level  [test: Shield.MixedLevelsIdentifyEveryLimitingFunction, Shield.BronzeRequiresExplicitEvidence, Shield.OnlyProvedWitnessRaisesSilver, Shield.PartialProofDoesNotCertifyUnrestrictedCalls]
 Implemented. With complete coverage (SHD-2, SHD-4) the product's level is
@@ -151,6 +155,14 @@ the lowest level among its product functions, from their final verdicts:
   some inputs (`proved for`) counts as Stone;
 - Gold needs a proved witness; a missing, inconclusive or nonrestricting
   witness leaves Silver;
+- Diamond needs Gold and the equivalence with the function's reference
+  (PORK_EQUIVALENT) proved for every input the reference allows: one
+  limited by a size bound or proved only for some inputs leaves Gold, or
+  Stone for `proved for` as above;
+- a level is the function's only when the run asks for it, as in an
+  ordinary run's report: Gold under `--gold`, Diamond under `--diamond`
+  (an equivalence is checked under `--silver` too, and its witness can
+  prove a postcondition);
 - the runtime counts as Silver (SHD-7).
 A not-stone function gives no level. Every function at the product's
 level is listed as limiting. Preconditions, assumptions and input
@@ -203,7 +215,7 @@ copy constructor beside another constructor, overloads) are named with
 their parameter types, `Row::Row(int)` and `Row::Row(const Row &)`, in
 the report and the JSON form.
 
-SHD-11  What a receipt of a product says  [test: Receipt.TheShieldLineAgreesWithTheFunctions, shield_library]
+SHD-11  What a receipt of a product says  [test: Receipt.TheShieldLineAgreesWithTheFunctions, Receipt.AFunctionLineSaysNoMoreThanTheRunProves, shield_library]
 Implemented for a library product (SHD-17): `--shield=DIR
 --receipt-out=FILE` writes the receipt of its interface functions
 (STN-228) for the archive (`product.a` or the plan's `"archive"`), and with a level adds what the
@@ -225,10 +237,12 @@ function is below the product's level. The reader derives that bound
 from the function lines and never takes the stated level on its word:
 the product's level is the lowest among all its functions, and a receipt
 lists only the interface, so the lowest of the lines bounds it from
-above. A function line says gold where its postcondition was proved, so
-a Gold product's interface says gold, and a Gold line over a Silver
-function is refused (`x::get is silver, below the product's level
-gold`). The receipt's first line is its format, `pork-receipt 2`; a
+above. A function line says the level the run proves (SHD-8): gold
+where its postcondition was proved under `--gold`, diamond where also its
+equivalence was under `--diamond`; so a Gold product's interface says
+gold or diamond, a Diamond product's diamond, and a line over a function
+line below it is refused (`x::get is silver, below the product's level
+gold`). A restricted proof still says stone (STN-228). The receipt's first line is its format, `pork-receipt 2`; a
 receipt of another format is refused with what to do (`a receipt of
 format 1, this pork reads format 2: regenerate the receipt with this
 pork`), as is a file without the line.

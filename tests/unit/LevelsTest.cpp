@@ -31,14 +31,19 @@ TEST(Levels, ProofsOrderTheProvedLevels) {
   EXPECT_FALSE(levelRow(LevelName::notStone).rank);
 }
 
-// A receipt's function line says stone, bronze, silver, gold, trusted or
-// not-stone; its Shield line, like a Shield verdict, stone to gold.
+// A receipt's function line says stone, bronze, silver, gold, diamond,
+// trusted or not-stone; its Shield line, like a Shield verdict, stone to
+// diamond.
 TEST(Levels, WhereAReceiptMaySayALevel) {
   std::set<std::string_view> function, shield;
   for (const LevelRow& row : kLevels) {
     if (row.receiptFunction) function.insert(row.word);
     if (row.shieldLevel) shield.insert(row.word);
   }
-  EXPECT_EQ(function, (std::set<std::string_view>{"stone", "bronze", "silver", "gold", "trusted", "not-stone"}));
-  EXPECT_EQ(shield, (std::set<std::string_view>{"stone", "bronze", "silver", "gold"}));
+  EXPECT_EQ(function,
+            (std::set<std::string_view>{"stone", "bronze", "silver", "gold", "diamond", "trusted", "not-stone"}));
+  EXPECT_EQ(shield, (std::set<std::string_view>{"stone", "bronze", "silver", "gold", "diamond"}));
+  EXPECT_TRUE(atLeast(LevelName::diamond, LevelName::silver));
+  EXPECT_FALSE(atLeast(LevelName::bronze, LevelName::silver));
+  EXPECT_FALSE(atLeast(LevelName::trusted, LevelName::stone));
 }

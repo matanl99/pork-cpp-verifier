@@ -10,13 +10,17 @@ namespace pork {
 
 namespace {
 
-// A function line's level: Gold when the function is Silver and its
-// postcondition proved (SHD-11: the Shield line is checked against it).
-std::string levelOf(const Verdict& v) {
+// A function line's level, as the report gives it: Gold when the run
+// proves Gold, the function is Silver and its postcondition proved;
+// Diamond when the run proves Diamond and the equivalence with its
+// reference holds as well (SHD-11: the Shield line is checked against it).
+std::string levelOf(const Verdict& v, LevelName top) {
   switch (v.kind) {
-    case Verdict::Kind::silver:
-      return std::string(
-          levelWord(v.gold.status == GoldResult::Status::proved ? LevelName::gold : LevelName::silver));
+    case Verdict::Kind::silver: {
+      const bool gold = atLeast(top, LevelName::gold) && v.gold.status == GoldResult::Status::proved;
+      const bool diamond = gold && top == LevelName::diamond && v.diamond && v.diamond->proved;
+      return std::string(levelWord(diamond ? LevelName::diamond : gold ? LevelName::gold : LevelName::silver));
+    }
     case Verdict::Kind::stone:
       return std::string(levelWord(v.bronze && v.bronze->empty() ? LevelName::bronze : LevelName::stone));
     case Verdict::Kind::trusted: return std::string(levelWord(LevelName::trusted));
@@ -114,7 +118,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
                          const std::vector<std::pair<std::string, std::string>>& headers,
                          const std::function<bool(const FunctionFacts&)>& include,
-                         const std::map<std::string, unsigned>& headerBodies) {
+                         const std::map<std::string, unsigned>& headerBodies, LevelName top) {
   std::map<std::string, std::vector<std::string>> overriders;
   for (const auto& [usr, f] : facts)
     for (const std::string& base : f.overrides) overriders[base].push_back(usr);
@@ -132,7 +136,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     const Verdict& v = verdicts.at(usr);
     // A client cannot import the body to check a wider domain. Publish
     // the bound but never export its partial contract as ordinary Silver.
-    std::string level = v.provedFor.empty() ? levelOf(v) : std::string(levelWord(LevelName::stone));
+    std::string level = v.provedFor.empty() ? levelOf(v, top) : std::string(levelWord(LevelName::stone));
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";
@@ -171,7 +175,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // STN-228: the C contract of a silver function, one translation unit:
     // the types it needs, then the contract. Not when it calls other
     // functions (in its conditions), which the caller's proof may not have.
-    if ((isLevel(level, LevelName::silver) || isLevel(level, LevelName::gold)) && f.c && *f.c &&
+    if (atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::silver) && f.c && *f.c &&
         !(*f.c)->outside.empty() &&
         (*f.c)->contractCallees.empty()) {
       const CFunction& c = **f.c;

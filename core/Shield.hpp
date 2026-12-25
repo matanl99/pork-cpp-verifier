@@ -55,7 +55,7 @@ Coverage checkCoverage(const Inventory& inventory, const std::vector<Function>& 
 
 // The levels a product can have (a subset of LevelName, ordered: the
 // product's is the lowest of its functions').
-enum class Level { stone, bronze, silver, gold };
+enum class Level { stone, bronze, silver, gold, diamond };
 
 constexpr LevelName levelName(Level level) {
   switch (level) {
@@ -63,6 +63,7 @@ constexpr LevelName levelName(Level level) {
     case Level::bronze: return LevelName::bronze;
     case Level::silver: return LevelName::silver;
     case Level::gold: return LevelName::gold;
+    case Level::diamond: return LevelName::diamond;
   }
   return LevelName::notStone;
 }

@@ -278,13 +278,19 @@ std::string fileDigest(const std::string& path) {
 
 // The result of the run, from the inventory the verifier gave (data) and
 // what the analysis reported.
-ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const std::vector<std::string>& trustFiles) {
+ShieldResult result(const Run& run, const InventoryFile& data, LevelName top,
+                    const std::vector<std::string>& trustFiles) {
   std::vector<Evidence> evidence;
   for (const auto& item : run.inventory.items) {
     auto it = run.functions.find(item.function.usr);
     if (it != run.functions.end() && it->second.result && item.role == Role::product) {
       const Run::Function& f = it->second;
       Verdict verdict = f.result->first;
+      // A level the run did not ask for is not the function's, as in the
+      // report: an equivalence (PORK_EQUIVALENT) is checked under --silver
+      // too, and its witness can prove the postcondition.
+      if (!atLeast(top, LevelName::gold)) verdict.gold = {};
+      if (top != LevelName::diamond) verdict.diamond.reset();
       if (f.lambdaCode && levelOf(verdict) && *levelOf(verdict) != Level::stone) {
         verdict.kind = Verdict::Kind::stone;
         verdict.bronze.reset();
@@ -300,7 +306,7 @@ ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const 
   r.artifact = run.inventory.artifact;
   r.complete = report.coverage.complete();
   r.level = report.level;
-  r.goldRun = gold;
+  r.top = top;
   // SHD-17: a library product, its archive and its interface.
   r.library = data.library();
   if (r.library) r.archive = data.archive;
@@ -346,7 +352,7 @@ ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const 
   for (const auto& file : trustFiles) r.trustFiles.emplace_back(file, fileDigest(file));
   r.external = data.external;
   r.support = data.support;
-  r.specification = data.specification;
+  for (const auto& [source, build] : data.specification) r.specification.push_back(source);
   r.unused = data.unused;
   for (const auto& gap : report.coverage.gaps) {
     auto reason = gap.function.object + " " + gap.function.usr + ": " + gap.reason;
@@ -412,9 +418,9 @@ ShieldResult result(const Run& run, const InventoryFile& data, bool gold, const 
   return r;
 }
 
-int summarize(const Run& run, const InventoryFile& data, bool json, bool color, bool gold,
+int summarize(const Run& run, const InventoryFile& data, bool json, bool color, LevelName top,
               const std::vector<std::string>& trustFiles, ReceiptShield* receipt) {
-  const ShieldResult r = result(run, data, gold, trustFiles);
+  const ShieldResult r = result(run, data, top, trustFiles);
   if (json)
     writeJson(llvm::outs(), r);
   else
@@ -426,12 +432,15 @@ int summarize(const Run& run, const InventoryFile& data, bool json, bool color, 
 }  // namespace
 
 int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run*)) {
-  bool json = false, gold = false;
+  bool json = false;
+  // The highest level asked for: --diamond implies --gold, as for a run.
+  LevelName top = LevelName::silver;
   std::string colorOpt = "auto";
   for (int i = 2; i < argc; ++i) {
     std::string_view option(argv[i]);
     if (option == "--shield-json") json = true;
-    if (option == "--gold") gold = true;
+    if (option == "--gold" && top != LevelName::diamond) top = LevelName::gold;
+    if (option == "--diamond") top = LevelName::diamond;
     if (option.starts_with("--color=")) colorOpt = option.substr(8);
   }
   if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never")
@@ -447,7 +456,7 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   for (int i = 2; i < argc; ++i) {
     std::string option(argv[i]);
     if (option == "--shield-json" || option.starts_with("--color=")) continue;
-    else if (option == "--silver" || option == "--gold" || option == "--no-silver-cache" ||
+    else if (option == "--silver" || option == "--gold" || option == "--diamond" || option == "--no-silver-cache" ||
              option.starts_with("--jobs=") || option.starts_with("--silver-jobs=") ||
              option.starts_with("--vector-bound=") || option.starts_with("--contracts=")) args.push_back(option);
     // SHD-5: the trust file's lines count for a product, as the built-in
@@ -569,6 +578,10 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   for (const auto& name : data.linkedWeak)
     if (!reachedInObjects.contains(name)) weak += (weak.empty() ? "" : ", ") + name;
   if (!weak.empty()) return unavailable(json, color, "linked inline code no walk reached: " + weak, 1);
+  // SHD-3: a specification's sources are analysed with the product, so
+  // that a PORK_EQUIVALENT reference has its body; their functions are no
+  // product functions and count for no level.
+  for (const auto& [source, build] : data.specification) sources.insert(source);
   args.insert(args.end(), sources.begin(), sources.end());
   args.push_back("--");
   args.insert(args.end(), data.flags.begin(), data.flags.end());
@@ -579,7 +592,7 @@ int runShield(int argc, const char** argv, int (*analyze)(int, const char**, Run
   if (rc != 0) return unavailable(json, color, "analysis failed or a required check failed", rc);
   if (!run.matched) return unavailable(json, color, "no analyzed functions", 1);
   ReceiptShield shield;
-  rc = summarize(run, data, json, color, gold, trustFiles, receiptOut.empty() ? nullptr : &shield);
+  rc = summarize(run, data, json, color, top, trustFiles, receiptOut.empty() ? nullptr : &shield);
   // The analysis wrote the receipt; with a level it gets the Shield lines
   // after its header lines, and without one it says nothing about Shield.
   if (!receiptOut.empty() && rc == 0) {

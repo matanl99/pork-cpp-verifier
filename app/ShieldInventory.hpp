@@ -17,7 +17,7 @@ namespace pork::shield {
 // app/shield_build.py writes it and docs/shield.md "The inventory"
 // describes it. Read in one place: a key that is missing, unknown or of
 // another type makes the inventory unreadable.
-inline constexpr int kInventoryFormat = 3;
+inline constexpr int kInventoryFormat = 4;
 
 struct InventoryFile {
   // One compiled source of the product.
@@ -67,7 +67,9 @@ struct InventoryFile {
   std::map<std::string, std::string> files;       // delivery file -> sha256
   std::map<std::string, std::vector<std::string>> archives;  // archive -> members
   std::vector<std::string> unused;
-  std::vector<std::string> specification;
+  // SHD-3: the sources only a specification uses (a Diamond reference),
+  // analysed with the product: source -> the digest of its text.
+  std::map<std::string, std::string> specification;
   std::vector<std::string> external;
   std::optional<Std> std;
   std::optional<Runtime> runtime;

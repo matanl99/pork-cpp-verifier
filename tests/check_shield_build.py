@@ -30,6 +30,12 @@ with tempfile.TemporaryDirectory() as tmp:
         plan.write_text(json.dumps(initial | change))
         call("out", ok=False)
     plan.write_text(json.dumps(initial))
+    # A specification source is bound by its text (SHD-3): the analysis
+    # reads it, so a changed reference is a changed build input.
+    (root / "ref.cpp").write_text("int ref() { return 2; }")
+    call("out", ok=False)
+    (root / "ref.cpp").write_text("int ref() { return 1; }")
+    call("out")
     for name in ("unit2.o", "product", "symbols.json", "inventory.json"):
         path = root / "out" / name
         original = path.read_bytes()
@@ -53,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(json.dumps(old))
         error = call("out", ok=False)
         named = "none" if format is None else format
-        assert f"built by another inventory format ({named}, this pork reads 3): rebuild the directory" in error, error
+        assert f"built by another inventory format ({named}, this pork reads 4): rebuild the directory" in error, error
     path.write_bytes(original)
     call("out")
     plan.write_text(json.dumps(dict(sources=[*initial["sources"], "ref.cpp"], defines=["VALUE=0"])))

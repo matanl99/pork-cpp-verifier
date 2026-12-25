@@ -20,7 +20,9 @@ struct ShieldResult {
   std::string artifact;
   bool complete = false;
   std::optional<Level> level;
-  bool goldRun = false;  // --gold: the Gold line of the summary is shown
+  // The run's highest level: with --gold the summary shows the Gold line,
+  // with --diamond the Diamond line too, as an ordinary run's does.
+  LevelName top = LevelName::silver;
   // SHD-17: a library product and the number of its interface functions.
   bool library = false;
   std::string archive;  // SHD-17: the library's file name

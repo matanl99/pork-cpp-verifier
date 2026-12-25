@@ -77,7 +77,12 @@ Use `--verdict=word` for symbol-free output.
 
 Diamond applies to a function. Shield still measures the linked product.
 A separate reference used only for analysis supplies evidence outside the
-product inventory. A linked reference contributes its own level.
+product inventory: in a Shield plan it is a `specification` source, which
+`--shield=DIR --diamond` analyses with the product, so a product whose
+functions all prove Diamond is `Shield: diamond`. A linked reference
+contributes its own level. A receipt's function line says `diamond` under
+`--diamond` too, and a client's proof takes the function's contract as
+from a Silver or Gold line.
 Graph checks exclude delegation. Both functions can still share a faulty
 helper or implement the same mistaken requirement. Review the reference,
 shared helpers and allowed inputs independently. See spec/4_diamond.txt.

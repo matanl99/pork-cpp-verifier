@@ -131,13 +131,11 @@ struct ReceiptEntry {
   // function that is no constructor with a body).
   bool rootBinds = false;
   std::string rootBinding;
-  // A level that a proof orders: stone, bronze, silver or gold.
+  // A level that a proof orders: stone, bronze, silver, gold or diamond.
   bool stoneOrBetter() const { return levelRow(level).rank.has_value(); }
-  // Proved free of run-time errors (silver, or gold over it): the function
-  // has a contract a caller's proof may use.
-  bool provedSilver() const {
-    return levelRow(level).rank && *levelRow(level).rank >= *levelRow(LevelName::silver).rank;
-  }
+  // Proved free of run-time errors (silver, or gold or diamond over it):
+  // the function has a contract a caller's proof may use.
+  bool provedSilver() const { return atLeast(level, LevelName::silver); }
   std::string levelText() const { return std::string(levelWord(level)); }
 };
 
@@ -273,6 +271,9 @@ struct ReceiptOut {
   std::vector<std::pair<std::string, std::string>> headers;  // as in Receipt
   std::string text;
   std::set<std::string> inputHeaders{};
+  // The highest level the run proves (silver; gold with --gold, diamond
+  // with --diamond): a function line says no more, as the report does.
+  LevelName top = LevelName::silver;
   std::map<std::string, unsigned> headerBodies{};
   // The symbols the library defines: a function none of whose linker
   // names is among them is not in the library (a definition the analysis
@@ -287,12 +288,14 @@ struct ReceiptOut {
 std::expected<Receipt, std::string> parseReceipt(std::string_view text);
 
 // The receipt of the exported functions among `facts` that `include` takes
-// (the run's --only), with their final verdicts.
+// (the run's --only), with their final verdicts; a line says at most
+// `top`, the run's highest level (ReceiptOut::top).
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
                          const std::vector<std::pair<std::string, std::string>>& headers,
                          const std::function<bool(const FunctionFacts&)>& include,
-                         const std::map<std::string, unsigned>& headerBodies = {});
+                         const std::map<std::string, unsigned>& headerBodies = {},
+                         LevelName top = LevelName::silver);
 
 }  // namespace pork
