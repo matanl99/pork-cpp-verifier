@@ -3,6 +3,20 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+Changes since 0.17.0.
+
+### Stone
+
+- **`__builtin_memset`, `__builtin_memcpy` and `__builtin_memmove` are
+  judged as `std::memset`, `std::memcpy` and `std::memmove`** (STN-17).
+  The builtins are allowed in the same forms, with the same conditions,
+  and count as the library function (`assuming std::memset`). Before,
+  `__builtin_memset(&x, 0, sizeof x)` did not count as a write of `x`,
+  and a read of `x` after it was refused as uninitialized. The unit must
+  declare the library function (`<cstring>`).
+
 ## 0.17.0
 
 Changes since 0.16.0.

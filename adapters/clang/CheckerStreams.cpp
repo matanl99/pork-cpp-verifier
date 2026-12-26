@@ -1078,7 +1078,7 @@ Reason Checker::memsetStmt(const CallExpr& c) {
   if (auto r = written(m->second)) return r;
   noteWrites(m->second);
   unassigned_.erase(x);
-  return recordCallee(*memsetFunction(c));  // betrodd via std.trust (std::memset)
+  return recordCallee(*libraryDeclaration(*memsetFunction(c)));  // betrodd via std.trust (std::memset)
 }
 
 // STN-39 (omtolkning av bitar): källans skalärer har inga utfyllnadsbitar.
@@ -1224,7 +1224,7 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
     if (auto r = written(m->xRef)) return r;
     noteWrites(m->xRef);
     unassigned_.erase(m->x);
-    return recordCallee(*memcpyFunction(c));
+    return recordCallee(*libraryDeclaration(*memcpyFunction(c)));
   }
   QualType ty = m->y != nullptr ? m->y->getType().getNonReferenceType() : m->literal->getType();
   if (!m->move && m->y == m->x)
@@ -1251,7 +1251,7 @@ Reason Checker::memcpyStmt(const CallExpr& c) {
   if (auto r = written(m->xRef)) return r;
   noteWrites(m->xRef);
   unassigned_.erase(m->x);
-  return recordCallee(*memcpyFunction(c));  // betrodd via std.trust
+  return recordCallee(*libraryDeclaration(*memcpyFunction(c)));  // betrodd via std.trust
 }
 
 // STN-255: a write into a buffer of bytes, as its own statement. The
@@ -1285,7 +1285,7 @@ Reason Checker::bufferWriteStmt(const CallExpr& c, const BufferWrite& w) {
   }
   if (w.value != nullptr && !w.value->getType()->isIntegerType()) return fn + " with a value that is not an integer" + rule;
   if (w.count != nullptr && !w.count->getType()->isIntegerType()) return fn + " with a size that is not an integer" + rule;
-  return recordCallee(*c.getDirectCallee());  // betrodd via std.trust
+  return recordCallee(*libraryDeclaration(*c.getDirectCallee()));  // betrodd via std.trust
 }
 
 }  // namespace pork::localcheck

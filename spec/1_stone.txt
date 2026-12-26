@@ -1283,6 +1283,13 @@ types differ the call reinterprets bits (STN-39) and shall satisfy its
 conditions. Other forms are rejected (`memcpy other than between whole
 objects`), and so is any use of the result. The built-in trust lists
 `std::memcpy` and `std::memmove`.
+Clang's builtin spellings `__builtin_memset`, `__builtin_memcpy` and
+`__builtin_memmove` are these functions: wherever a form above or a copy
+of bytes (STN-253, STN-254, STN-255) allows memset, memcpy or memmove, it
+allows the builtin of the same name, with the same conditions, and the
+call counts as the C library's declaration (assuming std::memset). The
+unit shall declare that function (`<cstring>`); without it the builtin is
+a call of a function with no definition, as before.
 Two more forms give a local scalar x without initialiser its value, a
 deliberate exception: the local is written through the pointer or the
 lambda on every path before it is read, which the initialisation dataflow

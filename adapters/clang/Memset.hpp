@@ -3,6 +3,7 @@
 #include <clang/AST/Decl.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
 
 #include <optional>
@@ -18,6 +19,35 @@ namespace pork {
 
 using namespace clang;
 
+// STN-17: the C library's memset, memcpy and memmove, in their library
+// declaration (std:: or not) or in clang's builtin spelling
+// (__builtin_memset, __builtin_memcpy, __builtin_memmove), which means the
+// same: the name of the library function, or none.
+inline std::optional<llvm::StringRef> memoryFunction(const clang::FunctionDecl& fd) {
+  switch (fd.getBuiltinID()) {
+    case clang::Builtin::BI__builtin_memset: return llvm::StringRef("memset");
+    case clang::Builtin::BI__builtin_memcpy: return llvm::StringRef("memcpy");
+    case clang::Builtin::BI__builtin_memmove: return llvm::StringRef("memmove");
+    default: break;
+  }
+  for (llvm::StringRef name : {"memset", "memcpy", "memmove"})
+    if (hasName(&fd, name) && !pork::library::projectDeclaration(fd)) return name;
+  return std::nullopt;
+}
+// The declaration a call of fd rests on: fd itself, or for a builtin
+// spelling the C library's declaration of the same name in the unit (the
+// trust list names that one, std::memset). None when the unit does not
+// declare it: the builtin is then refused, as before.
+inline const clang::FunctionDecl* libraryDeclaration(const clang::FunctionDecl& fd) {
+  auto name = memoryFunction(fd);
+  if (!name || fd.getBuiltinID() == 0 || hasName(&fd, *name)) return &fd;
+  clang::ASTContext& ctx = fd.getASTContext();
+  for (const clang::NamedDecl* d : ctx.getTranslationUnitDecl()->lookup(&ctx.Idents.get(*name)))
+    if (const auto* f = dyn_cast<clang::FunctionDecl>(d); f != nullptr && memoryFunction(*f) == name)
+      return f;
+  return nullptr;
+}
+
 // STN-17 (memset över hela objektet): `memset(&x, c, sizeof x)` (std:: eller
 // inte), `memset(a, c, sizeof a)` för en array a, eller `sizeof(T)` med T x:s
 // typ. x är en lokal eller en referensparameter. Ger x och namnet på x i d.
@@ -25,7 +55,7 @@ using namespace clang;
 inline const clang::FunctionDecl* memsetFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
-      !hasName(fd, "memset") || pork::library::projectDeclaration(*fd))
+      memoryFunction(*fd) != llvm::StringRef("memset") || libraryDeclaration(*fd) == nullptr)
     return nullptr;
   return fd;
 }
@@ -162,8 +192,8 @@ struct ByteCopy {
 inline const clang::FunctionDecl* memcpyFunction(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXMethodDecl>(fd) || fd->getNumParams() != 3 || c.getNumArgs() != 3 ||
-      (!hasName(fd, "memcpy") && !hasName(fd, "memmove")) ||
-      pork::library::projectDeclaration(*fd))
+      (memoryFunction(*fd) != llvm::StringRef("memcpy") && memoryFunction(*fd) != llvm::StringRef("memmove")) ||
+      libraryDeclaration(*fd) == nullptr)
     return nullptr;
   return fd;
 }
@@ -172,7 +202,8 @@ inline std::optional<ByteCopy> memcpyWhole(const CallExpr& c) {
   if (fd == nullptr) return std::nullopt;
   auto dst = byteObject(c.getArg(0), false);
   if (!dst) return std::nullopt;
-  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, hasName(fd, "memmove"), std::nullopt, std::nullopt};
+  ByteCopy b{dst->first, dst->second, nullptr, nullptr, nullptr, memoryFunction(*fd) == llvm::StringRef("memmove"), std::nullopt,
+             std::nullopt};
   if (const auto* lit = dyn_cast<StringLiteral>(c.getArg(1)->IgnoreParenImpCasts())) {
     b.literal = lit;
   } else if (auto src = byteObject(c.getArg(1), true)) {
@@ -260,7 +291,7 @@ inline std::optional<BufferWrite> bufferWrite(const CallExpr& c) {
     w.count = c.getArg(2);
     return w;
   }
-  w.overlap = hasName(fd, "memmove");
+  w.overlap = memoryFunction(*fd) == llvm::StringRef("memmove");
   if (auto from = bytePlace(c.getArg(1))) {
     w.kind = BufferWrite::Kind::move;
     w.from = from;

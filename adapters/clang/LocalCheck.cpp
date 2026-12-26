@@ -1145,6 +1145,9 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
   auto contract = [](const FunctionDecl& f) { return isContractHelper(f); };
   auto runs = [&](const FunctionDecl* f) -> Reason {
     if (f == nullptr || f->isConsteval() || contract(*f) || conditionHint(*f)) return std::nullopt;
+    // STN-17: __builtin_memset (memcpy, memmove) is accounted for as the C
+    // library's declaration it was recorded as.
+    if (const FunctionDecl* lib = libraryDeclaration(*f); lib != nullptr) f = lib;
     // Redovisad själv: dess egen analys (transitivt i anropsgrafen) gäller.
     if (std::string u = usrOf(*f); callees.contains(u) || callees.contains(std::string(kDispatchPrefix) + u))
       return std::nullopt;
