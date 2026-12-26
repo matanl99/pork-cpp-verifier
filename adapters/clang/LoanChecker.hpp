@@ -467,7 +467,6 @@ class LoanChecker {
   std::map<const Decl*, std::optional<OneSlot>> oneSlots_;
   void forgetHeld(const Place& changed, State& s);
   void forgetHeld(State& s);
-  bool endsTemporaries(const Stmt* st) const;
   static bool outsideRoot(const Place& p);
   static bool constantStatic(const Root& r);
   bool maybeEmpty(const Place& p, const State& s) const;

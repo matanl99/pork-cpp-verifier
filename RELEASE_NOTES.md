@@ -15,7 +15,8 @@ Changes since 0.17.0.
   no other loan, by value, by reference or behind a pointer parameter
   the function never changes, in C and C++. What `r` points to is then
   one object while `r` is not changed: an assignment to it or to a place
-  that holds it, and any call or destructor, forget the test.
+  that holds it, any call, and a destructor that may write through what
+  its object holds, forget the test.
 
 - **Diamond: rounds written inline** (DIA-8). The loops compared by
   rounds may now have each round as the loop body itself, `acc +=
