@@ -5417,8 +5417,15 @@ parameter, a temporary), in a virtual member function or in a lambda.
 Null: the field may be null wherever it is read, also at entry to a member
 function and in a parameter, and no requirement on callers is made for it.
 A test (`f != nullptr`, `if (f)`) or an assignment of a pointer that is not
-null (`&x` for an x that is not part of the object) makes it non-null on
-that path, until the field is assigned something that may be null, or a
+null (`&x` for an x that is not part of the object; also as the field's
+element of a braced initializer of a local, `Ref r{&x, 1}`, in a nested
+struct too) makes it non-null on that path, also for the field of an
+object reached through a pointer parameter the function never changes (no
+`r = `, `++r`, `&r`; `r->f != nullptr`), as through a reference. In C
+an assignment of a whole struct (`r = z`, `*r = z`, `o.r = z`) forgets
+what was known of the observing fields under it, as C++'s operator=
+does, and a braced or compound-literal value gives them what its
+elements give, until the field is assigned something that may be null, or a
 call may write it: a call whose
 summary says it may set the field to null (`Set(nullptr)`), a call without
 a summary that may write the object, and a call that reaches a port

@@ -450,15 +450,20 @@ class LoanChecker {
 
   // e covers p: everything under e (and e itself).
   static bool covers(const Place& e, const Place& p) { return overlap(e, p) && e.path.size() <= p.path.size(); }
-  static bool strong(const Place& p);
+  bool strong(const Place& p);
+  // STN-172: a pointer parameter the function never changes (no `p = `,
+  // `++p`, `&p`): what it points to is one object, as for a reference.
+  bool fixedPointerParameter(const Decl* d);
+  void listObserving(const Place& at, const Expr* init, State& s);
+  std::map<const Decl*, bool> fixedPointers_;
   static bool outsideRoot(const Place& p);
   static bool constantStatic(const Root& r);
   bool maybeEmpty(const Place& p, const State& s) const;
   bool anyEmpty(const Place& p, const State& s) const;
   static void setEmpty(const Place& p, State& s);
   static void testedEmpty(const Place& p, State& s);
-  static void setFull(const Place& p, State& s);
-  static void clearUnder(const Place& p, State& s);
+  void setFull(const Place& p, State& s);
+  void clearUnder(const Place& p, State& s);
   std::optional<int> emptySlot(const Root& r) const;
   static Path relPath(const Place& p);
   void recordRequire(const Place& p, bool all);

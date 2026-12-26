@@ -113,6 +113,23 @@ Changes since 0.17.0.
   observing pointer field. A compound literal now holds the loans of its
   list.
 
+- **An observing pointer field is non-null after more tests** (STN-172).
+  A test through a pointer parameter that the function never changes
+  (`r->p != nullptr`) now counts, as the same test through a reference
+  did, and `&v` in a braced initializer of a local (`Ref r{&v, 1};`, in a
+  nested struct too) counts as the assignment `r.p = &v;` did. Before,
+  both reads were rejected as `dereferences a pointer, which may be
+  null`.
+
+- **In C, assigning a whole struct forgets the non-null of its observing
+  fields** (STN-172, STN-260). After `r.p = &v;`, an assignment
+  `r = *z;`, `r = (struct Ref){NULL, 2};`, `*r = ...` or `o.r = t;` kept
+  `r.p` known non-null, so a following `r.p->n` was Stone even when the
+  new value was null. It is now rejected as `dereferences a pointer,
+  which may be null`, as the same forms through C++'s operator= were. A
+  braced or compound-literal value gives the fields what its elements
+  give (`r = (struct Ref){&v, 2};` is non-null).
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

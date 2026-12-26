@@ -6,6 +6,9 @@
 #include "Lookup.hpp"
 #include "Checker.hpp"
 
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/AST/ParentMap.h>
+
 #include <limits>
 
 using namespace clang;
@@ -476,7 +479,42 @@ std::vector<Place> LoanChecker::trackedPlaces(const Expr* e, const State& s) {
 bool LoanChecker::strong(const Place& p) {
   if (p.via != nullptr) return true;
   if (p.extra != 0) return false;
-  return std::ranges::find(p.path, nullptr) == p.path.end();
+  // What a pointer parameter that is never changed points to (`*r`, the
+  // first step) is one object, as the referent of a reference parameter.
+  auto from = p.path.begin();
+  if (p.root.kind == Root::referent && !p.root.held && !p.path.empty() && p.path.front() == nullptr &&
+      fixedPointerParameter(p.root.decl))
+    ++from;
+  return std::find(from, p.path.end(), nullptr) == p.path.end();
+}
+
+bool LoanChecker::fixedPointerParameter(const Decl* d) {
+  const auto* pv = dyn_cast_or_null<ParmVarDecl>(d);
+  if (pv == nullptr || !pv->getType()->isPointerType() || fd_.getBody() == nullptr) return false;
+  if (auto it = fixedPointers_.find(d); it != fixedPointers_.end()) return it->second;
+  // Every use of the parameter reads its value (lvalue-to-rvalue); any other
+  // use (assignment, ++, &p, a reference to it, a lambda capture) may change it.
+  struct Uses : DynamicRecursiveASTVisitor {
+    const ParmVarDecl* pv;
+    const ParentMap* parents = nullptr;
+    bool fixed = true;
+    bool VisitDeclRefExpr(DeclRefExpr* e) override {
+      if (e->getDecl() != pv) return true;
+      const auto* cast = dyn_cast_or_null<ImplicitCastExpr>(parents->getParent(e));
+      if (cast == nullptr || cast->getCastKind() != CK_LValueToRValue) fixed = false;
+      return fixed;
+    }
+    bool VisitLambdaExpr(LambdaExpr* l) override {
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == pv) fixed = false;
+      return fixed;
+    }
+  } uses;
+  uses.pv = pv;
+  const ParentMap parents(fd_.getBody());
+  uses.parents = &parents;
+  uses.TraverseStmt(fd_.getBody());
+  return fixedPointers_[d] = uses.fixed;
 }
 
 bool LoanChecker::outsideRoot(const Place& p) {
@@ -1550,6 +1588,30 @@ std::vector<const VarDecl*> LoanChecker::assignedPointers(const Expr* e) const {
   }
   if (const VarDecl* v = localPointer(e)) return {v};
   return {};
+}
+
+// STN-172: a braced initializer of a local (`Ref r{&v, 1};`, in C
+// `struct Ref r = {&v, 1};`, also a compound literal) gives each observing pointer field it holds,
+// also in a nested struct, what its element gives: not null for `&x`.
+void LoanChecker::listObserving(const Place& at, const Expr* init, State& s) {
+  if (init == nullptr) return;
+  init = init->IgnoreImplicit();
+  if (const auto* cl = dyn_cast<CompoundLiteralExpr>(init->IgnoreParens())) init = cl->getInitializer();  // STN-260
+  const auto* list = dyn_cast<InitListExpr>(init->IgnoreImplicit());
+  if (list == nullptr || list->isTransparent()) return;
+  const RecordDecl* rd = list->getType()->getAsRecordDecl();
+  if (rd == nullptr || rd->isUnion() || (rd = rd->getDefinition()) == nullptr) return;
+  if (const auto* cxx = dyn_cast<CXXRecordDecl>(rd); cxx != nullptr && cxx->getNumBases() != 0) return;
+  unsigned i = 0;
+  for (const FieldDecl* f : rd->fields()) {
+    if (f->isUnnamedBitField()) continue;
+    if (i >= list->getNumInits()) break;
+    const Expr* e = list->getInit(i++);
+    Place p = at;
+    p.path.push_back(f);
+    if (observingField(f) != nullptr && pointerNull(e, s) == Null::no) setFull(p, s);
+    else if (!f->getType()->isPointerType()) listObserving(p, e, s);
+  }
 }
 
 void LoanChecker::assignObserving(const Expr* field, const Expr* value, State& s) {

@@ -965,6 +965,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       }
       if (vd->hasLocalStorage()) {
         assignOrigin(vd, init, st, s);
+        listObserving({rootOf(vd, Root::object), {}}, init, s);  // STN-172
         if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
         else if (!vd->getType()->isReferenceType() && containsUnique(vd->getType()))
           initFrom({rootOf(vd, Root::object), {}}, init, s);
@@ -1000,6 +1001,16 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
     // An observing pointer field gets the value's null state.
     if (b->getOpcode() == BO_Assign && observingMember(b->getLHS()) != nullptr) assignObserving(b->getLHS(), b->getRHS(), s);
+    // STN-172, STN-260: a struct of C assigned whole is a plain `=` (no
+    // operator= to follow): what was known of the observing fields under
+    // the place is gone, and a braced or compound-literal value gives them
+    // what its elements give (one place only: of several, one is changed).
+    if (b->getOpcode() == BO_Assign && !fd_.getASTContext().getLangOpts().CPlusPlus &&
+        b->getLHS()->getType()->isRecordType()) {
+      std::vector<Place> assigned = trackedPlaces(b->getLHS(), s);
+      for (const Place& p : assigned) clearUnder(p, s);
+      if (assigned.size() == 1) listObserving(assigned.front(), b->getRHS(), s);
+    }
     // `(c ? p : q) = v`: which one is changed is unknown, so a pointer that may
     // become null may be null afterwards (weak update).
     if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
