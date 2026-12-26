@@ -2021,7 +2021,10 @@ Reason Checker::narrowStdContract(const FunctionDecl& callee) {
       QualType t = bareType((*ta)[0].getAsType());
       if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl(); rd != nullptr && rd->getQualifiedNameAsString() == "std::any")
         return std::nullopt;
-      if (types_.isLoanValue(t))
+      // A class that holds a reference or a pointer borrows too (`B{x}`
+      // with a member `const int& r`): its loan would leave with the
+      // std::any, and its destructor could write through it.
+      if (types_.isLoanValue(t) || types_.borrows(t))
         return "std::any with " + types_.typeName(t) + ", which borrows (the loan model does not follow a loan into "
                "std::any)";
       if (auto w = types_.whyNotValue(t)) return "std::any with " + types_.typeName(t) + *w;

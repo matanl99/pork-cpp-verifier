@@ -178,6 +178,15 @@ Changes since 0.17.0.
   A destructor of an object that holds only const references changes
   nothing.
 
+- **std::any no longer holds a class that borrows** (STN-4). A value of a
+  class with a reference or pointer member (`struct B { const int& r; };`)
+  could be put into a std::any (`std::any(B{x})`, `a = B{x}`,
+  `a.emplace<B>(x)`, `std::make_any<B>(x)`), and its loan left with it: a
+  function could return a std::any that refers to a dead local, and a
+  destructor of the held value could write through its reference unseen.
+  Only views and pointers were refused. Now every borrowing value is
+  rejected as `std::any with B, which borrows`.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

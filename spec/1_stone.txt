@@ -5376,7 +5376,9 @@ an output statement (STN-170).
 std::hash of a scalar or a string, std::any and the flat containers
 (flat_set, flat_multiset, flat_map, flat_multimap) are trusted where their
 contract is wide. std::any may hold, and any_cast may take out, only a
-value without loans; the program's copy, move and destructor of that value
+value without loans (not a view, a pointer, or a class that holds a
+reference or a pointer, whatever the entry: construction, assignment,
+emplace, in_place_type, make_any); the program's copy, move and destructor of that value
 are callees. any_cast of a pointer is rejected. The flat containers own
 their elements (every insert or erase may move them all); `m[k]` on a
 flat_map is allowed as for std::map (STN-133), and the loan model ends

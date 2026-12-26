@@ -92,6 +92,53 @@ std::size_t boxed_view() {
   return box.has_value() ? 1U : 0U;
 }
 
+// A class that holds a reference borrows as a view does: its loan would
+// leave with the box, and its destructor could write through it.
+struct Borrowing {
+  const int& r;
+};
+struct Slot {
+  const int* p;
+};
+struct Clearing {
+  Slot& slot;
+  // rules: STN-172
+  // expect: Clearing::~Clearing: stone
+  ~Clearing() { slot.p = nullptr; }
+};
+
+// rules: STN-4
+// expect: boxed_reference: not-stone: std::any with Borrowing, which borrows
+std::any boxed_reference() {
+  int x = 1;
+  return std::any(Borrowing{x});
+}
+
+// rules: STN-4
+// expect: emplaced_reference: not-stone: std::any with Borrowing, which borrows
+bool emplaced_reference(const int& x) {
+  std::any box;
+  box.emplace<Borrowing>(x);
+  return box.has_value();
+}
+
+// rules: STN-4
+// expect: made_reference: not-stone: std::any with Borrowing, which borrows
+bool made_reference(const int& x) {
+  std::any box = std::make_any<Borrowing>(x);
+  return box.has_value();
+}
+
+// rules: STN-4, STN-172
+// expect: boxed_clearing: not-stone: std::any with Clearing, which borrows
+int boxed_clearing(Slot& slot) {
+  {
+    std::any box = Clearing{slot};
+    if (slot.p == nullptr) return 0;
+  }
+  return *slot.p;
+}
+
 int destroyed_count = 0;
 struct Tracked {
   int id;
