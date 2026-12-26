@@ -3,169 +3,17 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.18.0
 
 Changes since 0.17.0.
 
 ### Changes that may change a verdict or stop a run
 
-- **Stone: a field reached through a parameter's one observing field**
-  (STN-172). `c.r != nullptr && c.r->p != nullptr ? c.r->p->n : 0` is now
-  Stone when the parameter's object holds exactly one pointer, `r`, and
-  no other loan, by value, by reference or behind a pointer parameter
-  the function never changes, in C and C++. What `r` points to is then
-  one object while `r` is not changed: an assignment to it or to a place
-  that holds it, any call, and a destructor that may write through what
-  its object holds, forget the test.
-
-- **Diamond: rounds written inline** (DIA-8). The loops compared by
-  rounds may now have each round as the loop body itself, `acc +=
-  (v[k] + v[k + 1]) + (v[k + 2] + v[k + 3]);` against `acc += x;`,
-  not only as a call of a step function. The body's own translated
-  expression is the round. A pair whose rest's step differs from the
-  reference's also gets the third fact proved; before, a harness without
-  a body for its inputs made it say `the rounds differ` and stay bounded.
-
-- **Diamond: loops compared by rounds** (DIA-8). A replacement that folds
-  a step over C elements a round, then the rest one by one, against a
-  reference that folds its step one element a round, is compared for
-  every length of its span, not only up to `--vector-bound`. Three facts
-  without a loop are proved over every value: the same start, one round
-  of the replacement as C rounds of the reference, and the same step for
-  the rest. The relation then says `by induction over rounds (4 against
-  1)`. With `--diamond-bitwuzla` these queries go to Bitwuzla first; under
-  SAT they may time out, and the pair keeps the bounded comparison and its
-  wording. A difference the bounded comparison finds still stands.
-- **Diamond: a function the pair only calls may take any parameter Silver
-  translates** (DIA-2). A step taking `std::span<const T, C>` made the
-  whole pair `not silver (model limit): ... unsupported replacement
-  parameter`. Now only the pair's own signatures are checked, and a
-  called function contributes its body.
-
-- **`__builtin_memset`, `__builtin_memcpy` and `__builtin_memmove` are
-  judged as `std::memset`, `std::memcpy` and `std::memmove`** (STN-17).
-  The builtins are allowed in the same forms, with the same conditions,
-  and count as the library function (`assuming std::memset`). Before,
-  `__builtin_memset(&x, 0, sizeof x)` did not count as a write of `x`,
-  and a read of `x` after it was refused as uninitialized. The unit must
-  declare the library function (`<cstring>`).
-
-- **A for loop without an init, its counter declared right before it.**
-  `std::size_t i = 0; for (; i + 4 <= v.size(); i += 4) ...` is proved by
-  induction as the while form is (SLV-125), with `i` keeping its last
-  value after the loop; a loop by hand four at a time followed by a loop
-  over the rest is then Silver for every size instead of up to
-  --vector-bound.
-
-- **Diamond compares a loop by blocks over the span.** A replacement
-  with `for (...; i + 4 <= v.size(); i += 4)` (any positive constant) is
-  compared on its executable loop, as one with `i < v.size()` is. Before,
-  the induction proof of such a loop made the comparison refuse the body
-  (`normal return requires an assumption-free body`), with the counter
-  declared in the for or, since the change above, right before it.
-
-- **Structs of C are value types** (STN-260, SLV-200). In C, a complete
-  struct whose fields are value types, structs of C or fixed arrays of
-  them may be a parameter, a return value, a local and a pointer
-  parameter, and Silver translates it. Braced and designated initializers
-  and compound literals are allowed; a local without an initializer is
-  written field by field first. Bit-fields, flexible array members,
-  anonymous members, packed structs, `_Atomic`, `volatile`, pointer and
-  union fields stay rejected, each with a reason that names the field, as
-  do `memcmp` over a struct and reading its bytes. Before, every struct of
-  C was rejected (`a struct in C: Stone checks a struct as a value type
-  (STN-2) only in C++ so far`). `const struct E *` for a struct the unit
-  only declares is now Stone (STN-181), not Silver.
-
-- **`NULL` in C is the null pointer** (STN-18). `p != NULL`,
-  `return NULL;` and `const int *q = NULL;` were refused in C
-  (`unsupported cast: BitCast`, `expression of type void *`), since C's
-  `NULL` is `((void*)0)`; only `0` was accepted. Only that spelling is
-  taken; any other conversion from `void*` stays refused.
-
-- **`--diamond-bitwuzla` tries every equality query with Bitwuzla
-  first** (DIA-4), off by default. Without it only a comparison with
-  constant division, variable divisors or unsigned products does. It
-  applies with `--diamond` and the default solver, or with
-  `--silver-solver=auto`, when `bitwuzla` is on PATH.
-  One round of an unrolled loop against the rounds it replaces
-  (reassociated sums, a polynomial hash with folded constants) had no
-  answer within 120 s with SAT. It is now Diamond in seconds, and a
-  wrong round is refuted with the input and both results. A Bitwuzla
-  timeout or failure gives the query to the usual SAT solver, so no
-  verdict of today's run is lost; such a query can then take up to twice
-  the timeout. Without Bitwuzla, or without the option, nothing changes. A
-  new summary line counts the answers: `pork: diamond: Bitwuzla answered
-  N of M equality queries`.
-
-- **`std::midpoint` of integers has a contract** (SLV-21). A call of
-  `std::midpoint(a, b)` with integer arguments was not translated (`no
-  contract for 'std::midpoint'`); Silver now knows its value: half the
-  sum, rounded towards `a`, with no precondition and no overflow. A
-  function that averages with it is Silver where `(a + b) / 2` overflows.
-  The floating-point overload still has no contract.
-
-- **`int x; init(&x);` and `struct S s; init(&s);` are Stone** (STN-17,
-  STN-260). A local without an initializer given as `&x` to a `T *out`
-  parameter counts as assigned after the call when the callee writes all
-  of `*out` (`*out = e`, or every field with `out->f = e`) on every
-  normal return path before reading it, and uses `out` only as `*out`
-  and `out->f`: it does not store, pass on, compare or offset it. It is
-  the `T&` form of STN-17 for pointers, also across translation units,
-  in C and C++; Silver follows the writes. A callee that writes only
-  some fields, or only on some paths, is named as the reason (`which may
-  return without writing all of 'out'`) instead of `takes the address of
-  local variable 'x' without initializer before it is assigned`.
-
-- **A struct of C may hold `const T *` fields** (STN-260, STN-172). A
-  field `const T *`, T a value type, is an observing pointer, as in a C++
-  class: the struct borrows what the pointer points to, every copy too,
-  and is rejected where it would outlive it (returned or stored with a
-  loan of a local). The field may be null: a read through it needs a test
-  on that path. A field `const struct E *` to a struct the unit only
-  declares is a handle (STN-181). Other pointer fields stay rejected with
-  a reason that names the field (`T *` without const, `void *`, pointers
-  to pointers, function pointers, a list or graph). A function that uses
-  such a struct is Stone but not Silver yet, as for a C++ class with an
-  observing pointer field. A compound literal now holds the loans of its
-  list.
-
-- **An observing pointer field is non-null after more tests** (STN-172).
-  A test through a pointer parameter that the function never changes
-  (`r->p != nullptr`) now counts, as the same test through a reference
-  did, and `&v` in a braced initializer of a local (`Ref r{&v, 1};`, in a
-  nested struct too) counts as the assignment `r.p = &v;` did. Before,
-  both reads were rejected as `dereferences a pointer, which may be
-  null`.
-
-- **In C, assigning a whole struct forgets the non-null of its observing
-  fields** (STN-172, STN-260). After `r.p = &v;`, an assignment
-  `r = *z;`, `r = (struct Ref){NULL, 2};`, `*r = ...` or `o.r = t;` kept
-  `r.p` known non-null, so a following `r.p->n` was Stone even when the
-  new value was null. It is now rejected as `dereferences a pointer,
-  which may be null`, as the same forms through C++'s operator= were. A
-  braced or compound-literal value gives the fields what its elements
-  give (`r = (struct Ref){&v, 2};` is non-null).
-
-- **Silver translates observing pointer fields** (SLV-201). A field
-  `const T *` of a class (STN-172) or of a struct of C (STN-260) is a
-  pointer in C: an input's field is null or points to an object of its
-  own with any valid value, so `r.p->n / r.k` is checked (`division by
-  zero`) instead of `pointer member 'p' of type const V * (not
-  translated yet)` or `member access through pointer`. The field may be
-  given null, `&x`, another such field or a pointer parameter; a
-  constructor such as `Holder(const V& v) : p(&v)` takes `v` as a
-  pointer in C. Two such pointers compared, a `std::get_if` result
-  stored in one, and handle fields (`const struct E *`) stay not
-  translated, each with its reason.
-
-- **A Diamond inline round may name its partial sums in locals** (DIA-8).
-  `{ unsigned a = v[k] + v[k + 2]; unsigned b = v[k + 1] + v[k + 3];
-  acc += a + b; }` is compared by induction over rounds, as the same
-  round written as one expression: before, it was compared only up to
-  the size bound (`gold (up to 16 elements)`). Each local is declared in
-  the body with an initializer of the round's kind and written only
-  there.
+Two holes are closed, so code that was Stone in 0.17.0 may now be
+refused: a destructor that writes through what its object borrows, and a
+std::any that holds a borrowing value. Structs of C are value types now,
+and Diamond compares an unrolled loop for every length. Read this
+section before upgrading a project that is checked in a build.
 
 - **A destructor that writes through a reference member forgets what was
   tested** (STN-172). After `if (c.r != nullptr) { { W w{c}; } ... }`
@@ -186,6 +34,152 @@ Changes since 0.17.0.
   destructor of the held value could write through its reference unseen.
   Only views and pointers were refused. Now every borrowing value is
   rejected as `std::any with B, which borrows`.
+
+- **`__builtin_memset`, `__builtin_memcpy` and `__builtin_memmove` are
+  judged as `std::memset`, `std::memcpy` and `std::memmove`** (STN-17).
+  The builtins are allowed in the same forms, with the same conditions,
+  and count as the library function (`assuming std::memset`). Before,
+  `__builtin_memset(&x, 0, sizeof x)` did not count as a write of `x`,
+  and a read of `x` after it was refused as uninitialized. The unit must
+  declare the library function (`<cstring>`).
+
+### C
+
+- **Structs of C are value types** (STN-260, SLV-200). In C, a complete
+  struct whose fields are value types, structs of C or fixed arrays of
+  them may be a parameter, a return value, a local and a pointer
+  parameter, and Silver translates it. Braced and designated initializers
+  and compound literals are allowed; a local without an initializer is
+  written field by field first. Bit-fields, flexible array members,
+  anonymous members, packed structs, `_Atomic`, `volatile` and union
+  fields stay rejected, each with a reason that names the field, as do
+  `memcmp` over a struct and reading its bytes. Before, every struct of
+  C was rejected (`a struct in C: Stone checks a struct as a value type
+  (STN-2) only in C++ so far`). `const struct E *` for a struct the unit
+  only declares is now Stone (STN-181), not Silver.
+
+- **A struct of C may hold `const T *` fields** (STN-260, STN-172). A
+  field `const T *`, T a value type, is an observing pointer, as in a C++
+  class: the struct borrows what the pointer points to, every copy too,
+  and is rejected where it would outlive it (returned or stored with a
+  loan of a local). The field may be null: a read through it needs a test
+  on that path. Assigning a whole struct (`r = *z;`, `*r = ...`,
+  `r = (struct Ref){NULL, 2};`) forgets what was known of its fields; a
+  braced or compound-literal value gives them what its elements give
+  (`r = (struct Ref){&v, 2};` is non-null). A field `const struct E *` to
+  a struct the unit only declares is a handle (STN-181). Other pointer
+  fields stay rejected with a reason that names the field (`T *` without
+  const, `void *`, pointers to pointers, function pointers, a list or
+  graph). Silver translates the observing fields, see below. A compound
+  literal now holds the loans of its list.
+
+- **`NULL` in C is the null pointer** (STN-18). `p != NULL`,
+  `return NULL;` and `const int *q = NULL;` were refused in C
+  (`unsupported cast: BitCast`, `expression of type void *`), since C's
+  `NULL` is `((void*)0)`; only `0` was accepted. Only that spelling is
+  taken; any other conversion from `void*` stays refused.
+
+- **`int x; init(&x);` and `struct S s; init(&s);` are Stone** (STN-17,
+  STN-260). A local without an initializer given as `&x` to a `T *out`
+  parameter counts as assigned after the call when the callee writes all
+  of `*out` (`*out = e`, or every field with `out->f = e`) on every
+  normal return path before reading it, and uses `out` only as `*out`
+  and `out->f`: it does not store, pass on, compare or offset it. It is
+  the `T&` form of STN-17 for pointers, also across translation units,
+  in C and C++; Silver follows the writes. A callee that writes only
+  some fields, or only on some paths, is named as the reason (`which may
+  return without writing all of 'out'`) instead of `takes the address of
+  local variable 'x' without initializer before it is assigned`.
+
+### Stone and Silver
+
+- **Silver translates observing pointer fields** (SLV-201). A field
+  `const T *` of a class (STN-172) or of a struct of C (STN-260) is a
+  pointer in C: an input's field is null or points to an object of its
+  own with any valid value, so `r.p->n / r.k` is checked (`division by
+  zero`) instead of `pointer member 'p' of type const V * (not
+  translated yet)` or `member access through pointer`. The field may be
+  given null, `&x`, another such field or a pointer parameter; a
+  constructor such as `Holder(const V& v) : p(&v)` takes `v` as a
+  pointer in C. Two such pointers compared, a `std::get_if` result
+  stored in one, and handle fields (`const struct E *`) stay not
+  translated, each with its reason.
+
+- **An observing pointer field is non-null after more tests** (STN-172).
+  A test through a pointer parameter that the function never changes
+  (`r->p != nullptr`) now counts, as the same test through a reference
+  did, and `&v` in a braced initializer of a local (`Ref r{&v, 1};`, in a
+  nested struct too) counts as the assignment `r.p = &v;` did. Before,
+  both reads were rejected as `dereferences a pointer, which may be
+  null`.
+
+- **A field reached through a parameter's one observing field**
+  (STN-172). `c.r != nullptr && c.r->p != nullptr ? c.r->p->n : 0` is now
+  Stone when the parameter's object holds exactly one pointer, `r`, and
+  no other loan, by value, by reference or behind a pointer parameter
+  the function never changes, in C and C++. What `r` points to is then
+  one object while `r` is not changed: an assignment to it or to a place
+  that holds it, any call, and a destructor that may write through what
+  its object holds, forget the test.
+
+- **A for loop without an init, its counter declared right before it.**
+  `std::size_t i = 0; for (; i + 4 <= v.size(); i += 4) ...` is proved by
+  induction as the while form is (SLV-125), with `i` keeping its last
+  value after the loop; a loop by hand four at a time followed by a loop
+  over the rest is then Silver for every size instead of up to
+  --vector-bound.
+
+- **`std::midpoint` of integers has a contract** (SLV-21). A call of
+  `std::midpoint(a, b)` with integer arguments was not translated (`no
+  contract for 'std::midpoint'`); Silver now knows its value: half the
+  sum, rounded towards `a`, with no precondition and no overflow. A
+  function that averages with it is Silver where `(a + b) / 2` overflows.
+  The floating-point overload still has no contract.
+
+### Diamond
+
+- **Loops compared by rounds** (DIA-8). A replacement that folds C
+  elements a round, then the rest one by one, against a reference that
+  folds one element a round, is compared for every length of its span,
+  not only up to `--vector-bound`. Three facts without a loop are proved
+  over every value: the same start, one round of the replacement as C
+  rounds of the reference, and the same step for the rest. The relation
+  then says `by induction over rounds (4 against 1)`. The round may be a
+  call of a step function or the loop body itself, `acc += (v[k] +
+  v[k + 1]) + (v[k + 2] + v[k + 3]);` against `acc += x;`, and the body
+  may name its partial sums in locals (`unsigned a = v[k] + v[k + 2];`),
+  each declared there with an initializer of the round's kind and written
+  only there. A difference the bounded comparison finds still stands.
+
+- **Diamond compares a loop by blocks over the span.** A replacement
+  with `for (...; i + 4 <= v.size(); i += 4)` (any positive constant) is
+  compared on its executable loop, as one with `i < v.size()` is. Before,
+  the induction proof of such a loop made the comparison refuse the body
+  (`normal return requires an assumption-free body`), with the counter
+  declared in the for or right before it.
+
+- **A function the pair only calls may take any parameter Silver
+  translates** (DIA-2). A step taking `std::span<const T, C>` made the
+  whole pair `not silver (model limit): ... unsupported replacement
+  parameter`. Now only the pair's own signatures are checked, and a
+  called function contributes its body.
+
+- **`--diamond-bitwuzla` tries every equality query with Bitwuzla
+  first** (DIA-4), off by default. Without it only a comparison with
+  constant division, variable divisors or unsigned products does. It
+  applies with `--diamond` and the default solver, or with
+  `--silver-solver=auto`, when `bitwuzla` is on PATH.
+  One round of an unrolled loop against the rounds it replaces
+  (reassociated sums, a polynomial hash with folded constants) had no
+  answer within 120 s with SAT. It is now Diamond in seconds, and a
+  wrong round is refuted with the input and both results. A Bitwuzla
+  timeout or failure gives the query to the usual SAT solver, so no
+  verdict of today's run is lost; such a query can then take up to twice
+  the timeout. The queries of the comparison by rounds go to Bitwuzla
+  first too; under SAT they may time out, and the pair keeps the bounded
+  comparison and its wording. Without Bitwuzla, or without the option,
+  nothing changes. A new summary line counts the answers: `pork: diamond:
+  Bitwuzla answered N of M equality queries`.
 
 ### Changes to the output
 
