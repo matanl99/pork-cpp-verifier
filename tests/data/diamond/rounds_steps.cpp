@@ -39,3 +39,19 @@ unsigned hash_fast_wrong(std::span<const unsigned> v) {
   for (; k < v.size(); ++k) acc = mix(acc, v[k]);
   return acc;
 }
+
+// The same hash with the rounds written inline.
+unsigned hash_inline(std::span<const unsigned> v) {
+  unsigned acc = 7;
+  for (unsigned x : v) acc = acc * 31u + x;
+  return acc;
+}
+
+PORK_EQUIVALENT(hash_inline)
+unsigned hash_inline_fast(std::span<const unsigned> v) {
+  unsigned acc = 7;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) acc = acc * 923521u + v[k] * 29791u + v[k + 1] * 961u + v[k + 2] * 31u + v[k + 3];
+  for (; k < v.size(); ++k) acc = acc * 31u + v[k];
+  return acc;
+}

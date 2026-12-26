@@ -237,19 +237,22 @@ struct Replacement {
   bool operator==(const Replacement&) const = default;
 };
 
-// DIA-8: the loop of one function of a pair, by rounds of a step. The
-// reference folds its step over the span one element a round (chunk 0);
-// the implementation folds a step over C elements, then the rest one by
-// one.
+// DIA-8: the loop of one function of a pair, by rounds. The reference
+// folds a round over the span one element a round (chunk 0); the
+// implementation folds a round over C elements, then the rest one by one.
+// A round is a C block that sets pork_out from pork_in_acc and the
+// elements at pork_in_x: a call of a step function, or the loop body's own
+// expression (DIA-8), translated from the same AST as the
+// function.
 struct Rounds {
   std::string start;      // the accumulator's start value, in decimal
   std::string acc, elem;  // the C types of the accumulator and the element
-  std::string step, stepUsr;  // the step of one element (C name, USR)
   unsigned chunk = 0;
-  std::string chunkStep, chunkStepUsr;
-  // O2: the C harness proving that one round of chunkStep is chunk rounds
-  // of step, for every accumulator and every element.
-  std::string chunkHarness{};
+  std::string round, rest{};
+  // The USR of the step a round calls, when it is one call; empty inline.
+  std::string roundStep{}, restStep{};
+  // Every step function the rounds call: each shall be Silver on its own.
+  std::vector<std::string> steps{};
   bool operator==(const Rounds&) const = default;
 };
 

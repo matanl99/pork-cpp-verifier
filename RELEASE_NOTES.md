@@ -9,6 +9,14 @@ Changes since 0.17.0.
 
 ### Changes that may change a verdict or stop a run
 
+- **Diamond: rounds written inline** (DIA-8). The loops compared by
+  rounds may now have each round as the loop body itself, `acc +=
+  (v[k] + v[k + 1]) + (v[k + 2] + v[k + 3]);` against `acc += x;`,
+  not only as a call of a step function. The body's own translated
+  expression is the round. A pair whose rest's step differs from the
+  reference's also gets the third fact proved; before, a harness without
+  a body for its inputs made it say `the rounds differ` and stay bounded.
+
 - **Diamond: loops compared by rounds** (DIA-8). A replacement that folds
   a step over C elements a round, then the rest one by one, against a
   reference that folds its step one element a round, is compared for

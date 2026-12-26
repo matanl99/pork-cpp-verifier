@@ -170,6 +170,30 @@ loop never reaches is reported as `size bound limits coverage; the
 rounds differ (4 against 1) at` with the values, and the relation stays
 bounded.
 
+The rounds may also be written inline, as the loop body itself:
+
+```cpp
+unsigned sum(std::span<const unsigned> v) {
+  unsigned acc = 0;
+  for (unsigned x : v) acc += x;
+  return acc;
+}
+
+PORK_EQUIVALENT(sum)
+unsigned sum_by_fours(std::span<const unsigned> v) {
+  unsigned acc = 0;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) acc += (v[k] + v[k + 1]) + (v[k + 2] + v[k + 3]);
+  for (; k < v.size(); ++k) acc += v[k];
+  return acc;
+}
+```
+
+An inline round reads only the accumulator, `v[k + j]` with constant `j`
+(or the range-for's element) and constants, through integer operations.
+A round that reads `k` itself, calls a function or writes anything else
+is compared as before.
+
 The steps take their values by value, have no `PORK_PRE`, and are Silver
 on their own. The round reads its part only as `part[j]` with a constant
 `j`. Any other spelling of the loops is compared as before. The exact

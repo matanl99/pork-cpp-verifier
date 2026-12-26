@@ -225,15 +225,16 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
             assert "Bitwuzla answered" not in log[0], log[0]
 
         # DIA-8: a hash folded one element a round against four elements a
-        # round, by step functions. With --diamond-bitwuzla the rounds are
+        # round, by step functions and with the rounds written inline. With --diamond-bitwuzla the rounds are
         # proved for every value, so the pair is Diamond for every length;
         # a wrong round is still refuted, with the input and both results.
         steps = (root / "tests/data/diamond/rounds_steps.cpp").read_text()
         (folder / "steps").mkdir()
         rows, text = check(folder / "steps", {"rounds_steps.cpp": steps}, "--silver-hunt=0", "--diamond-bitwuzla")
-        fast = rows["hash_fast"]
-        assert fast["level"] == "diamond" and fast["size_bound"] == 0, text
-        assert "by induction over rounds (4 against 1)" in fast["diamond"]["detail"], text
+        for name in ("hash_fast", "hash_inline_fast"):
+            fast = rows[name]
+            assert fast["level"] == "diamond" and fast["size_bound"] == 0, text
+            assert "by induction over rounds (4 against 1)" in fast["diamond"]["detail"], text
         wrong = rows["hash_fast_wrong"]["diamond"]
         assert wrong["status"] == "different" and "implementation = " in wrong["detail"], text
         # Without the option, and with it but without Bitwuzla, the rounds
@@ -244,8 +245,9 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
             (folder / where).mkdir()
             rows, text = check(folder / where, {"rounds_steps.cpp": steps}, "--silver-hunt=0",
                                "--silver-timeout=2", *flags, env=environment)
-            line = next(l for l in text.splitlines() if " hash_fast: " in l)
-            assert rows["hash_fast"]["level"] == "stone" and "PORK_EQUIVALENT: timeout" in line, text
+            for name in ("hash_fast", "hash_inline_fast"):
+                line = next(l for l in text.splitlines() if f" {name}: " in l)
+                assert rows[name]["level"] == "stone" and "PORK_EQUIVALENT: timeout" in line, text
             assert "induction over rounds" not in text, text
             assert rows["hash_fast_wrong"]["diamond"]["status"] == "different", text
 

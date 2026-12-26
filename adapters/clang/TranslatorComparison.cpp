@@ -60,13 +60,6 @@ bool sizeCall(const Expr* e, const ParmVarDecl& v) {
          call->getMethodDecl()->getName() == "size" && variable(call->getImplicitObjectArgument()) == &v;
 }
 
-// `v[k]`.
-bool element(const Expr* e, const ParmVarDecl& v, const VarDecl& k) {
-  const auto* call = dyn_cast_or_null<CXXOperatorCallExpr>(bare(e));
-  return call != nullptr && call->getOperator() == OO_Subscript && call->getNumArgs() == 2 &&
-         variable(call->getArg(0)) == &v && variable(call->getArg(1)) == &k;
-}
-
 // `++k` or `k++`.
 bool increment(const Expr* e, const VarDecl& k) {
   const auto* op = dyn_cast_or_null<UnaryOperator>(bare(e));
@@ -272,8 +265,9 @@ void Translator::buildComparison(const TranslationSignature& signature, const Tr
 
 
 // DIA-8: the reference's form (one element a round) or the
-// implementation's (C elements a round, then the rest one by one). Only
-// the exact forms of the rule; anything else leaves rounds empty.
+// implementation's (C elements a round, then the rest one by one), with
+// each round a call of a step function or written inline. Only the exact
+// forms of the rule; anything else leaves rounds empty.
 void Translator::buildRounds() {
   if (fd_.getNumParams() != 1 || isa<CXXMethodDecl>(fd_) || !fd_.hasBody()) return;
   const ParmVarDecl& v = *fd_.getParamDecl(0);
@@ -289,40 +283,133 @@ void Translator::buildRounds() {
   auto start = declared(s[0], acc, a, ctx_);
   const auto* ret = dyn_cast<ReturnStmt>(s.back());
   if (!start || ret == nullptr || variable(ret->getRetValue()) != a) return;
-  // r (or r2, or q's part) takes the accumulator and an element by value.
+  auto accText = cType(acc);
+  auto elemText = cType(elem);
+  auto spanText = cType(v.getType().getUnqualifiedType());
+  auto sizeText = cType(ctx_.getSizeType());
+  if (!accText || !elemText || !spanText || !sizeText) return;
+  Rounds rounds;
+  rounds.acc = *accText;
+  rounds.elem = *elemText;
+  rounds.start = llvm::toString(*start, 10);
+  // A step takes the accumulator and a part by value and returns A.
   auto step = [&](const FunctionDecl* f, QualType second) {
     return f != nullptr && f->getReturnType().getCanonicalType() == acc.getCanonicalType() &&
            f->getParamDecl(0)->getType().getCanonicalType() == acc.getCanonicalType() &&
            f->getParamDecl(1)->getType().getCanonicalType() == second.getCanonicalType();
   };
-  Rounds rounds;
-  auto accText = cType(acc);
-  auto elemText = cType(elem);
-  if (!accText || !elemText) return;
-  rounds.acc = *accText;
-  rounds.elem = *elemText;
-  rounds.start = llvm::toString(*start, 10);
+  // How a round reaches its elements: the range-for's variable x, or v[k]
+  // (and in the fast loop v[k + j], j < chunk).
+  struct Reach {
+    const VarDecl* x = nullptr;
+    const VarDecl* k = nullptr;
+    unsigned chunk = 1;
+  };
+  auto leaf = [&](const Expr* e, const Reach& at) {
+    e = bare(e);
+    if (at.x != nullptr) return variable(e) == at.x;
+    const auto* call = dyn_cast_or_null<CXXOperatorCallExpr>(e);
+    if (call == nullptr || call->getOperator() != OO_Subscript || call->getNumArgs() != 2 ||
+        variable(call->getArg(0)) != &v)
+      return false;
+    const Expr* index = bare(call->getArg(1));
+    if (variable(index) == at.k) return true;
+    const auto* plus = dyn_cast<BinaryOperator>(index);
+    if (plus == nullptr || plus->getOpcode() != BO_Add || variable(plus->getLHS()) != at.k) return false;
+    auto j = intValue(plus->getRHS(), ctx_);
+    return j && j->isNonNegative() && j->getZExtValue() < at.chunk;
+  };
+  // An inline round reads only the accumulator, its elements and
+  // constants, through integer operations: its value depends on the values
+  // of the elements and not on where they are.
+  auto pure = [&](this auto&& self, const Expr* e, const Reach& at) -> bool {
+    if (e == nullptr) return false;
+    if (leaf(e, at)) return true;
+    e = e->IgnoreParens();
+    if (isa<IntegerLiteral, CharacterLiteral>(e)) return true;
+    if (const auto* ref = dyn_cast<DeclRefExpr>(e)) return ref->getDecl() == a;
+    if (const auto* cast = dyn_cast<CastExpr>(e)) {
+      if (!cast->getType()->isIntegerType() || cast->getType()->isBooleanType()) return false;
+      const auto kind = cast->getCastKind();
+      if (kind != CK_LValueToRValue && kind != CK_IntegralCast && kind != CK_NoOp) return false;
+      return self(cast->getSubExpr(), at);
+    }
+    if (const auto* op = dyn_cast<UnaryOperator>(e))
+      return (op->getOpcode() == UO_Not || op->getOpcode() == UO_Minus || op->getOpcode() == UO_Plus) &&
+             self(op->getSubExpr(), at);
+    if (const auto* op = dyn_cast<BinaryOperator>(e)) {
+      switch (op->getOpcode()) {
+        case BO_Add: case BO_Sub: case BO_Mul: case BO_And: case BO_Or: case BO_Xor: case BO_Shl: case BO_Shr:
+          return self(op->getLHS(), at) && self(op->getRHS(), at);
+        default:
+          return false;
+      }
+    }
+    return false;
+  };
+  // The C text of a round: a call of a step, or the body's expression.
+  struct Round {
+    std::string block, step;
+    const FunctionDecl* callee = nullptr;
+  };
+  const std::string accName = varName(*a);
+  auto inlineRound = [&](const Stmt* stmt, const Reach& at) -> std::optional<Round> {
+    stmt = single(stmt);
+    const auto* assign = dyn_cast_or_null<BinaryOperator>(stmt);
+    if (assign == nullptr || !assign->isAssignmentOp() || variable(assign->getLHS()) != a ||
+        !pure(assign->getRHS(), at))
+      return std::nullopt;
+    std::string op;
+    switch (assign->getOpcode()) {
+      case BO_Assign: break;
+      case BO_AddAssign: op = "+"; break;
+      case BO_SubAssign: op = "-"; break;
+      case BO_MulAssign: op = "*"; break;
+      case BO_AndAssign: op = "&"; break;
+      case BO_OrAssign: op = "|"; break;
+      case BO_XorAssign: op = "^"; break;
+      default: return std::nullopt;
+    }
+    auto text = expr(assign->getRHS());
+    if (!text) return std::nullopt;
+    std::string block = "{\n";
+    if (at.x != nullptr) block += rounds.elem + " " + varName(*at.x) + " = pork_in_x[0];\n";
+    else
+      block += *spanText + " " + varName(v) + " = {" + std::to_string(at.chunk) + "ul, pork_in_x};\n" + *sizeText +
+               " " + varName(*at.k) + " = 0;\n";
+    block += rounds.acc + " " + accName + " = pork_in_acc;\n" + accName + " = (" + rounds.acc + ")(" +
+             (op.empty() ? "" : accName + " " + op + " ") + "(" + *text + "));\npork_out = " + accName + ";\n}\n";
+    return Round{block, {}, nullptr};
+  };
+  // `acc = r(acc, x)` or `acc = r(acc, v[k])`, or written inline.
+  auto elementRound = [&](const Stmt* stmt, const Reach& at) -> std::optional<Round> {
+    auto [f, arg] = fold(stmt, *a);
+    if (f != nullptr && leaf(arg, at) && step(f, elem))
+      return Round{"pork_out = " + cFunctionName(*f) + "(pork_in_acc, pork_in_x[0]);\n", usrOf(*f), f};
+    if (f != nullptr) return std::nullopt;
+    return inlineRound(stmt, at);
+  };
+  auto keep = [&](const Round& r) {
+    if (r.callee != nullptr) rounds.steps.push_back(usrOf(*r.callee));
+  };
   if (s.size() == 3) {
-    const FunctionDecl* r = nullptr;
+    std::optional<Round> r;
     if (const auto* range = dyn_cast<CXXForRangeStmt>(s[1])) {
       const VarDecl* x = range->getLoopVariable();
       if (variable(range->getRangeInit()) != &v || x == nullptr || x->getType()->isReferenceType() ||
           x->getType().getCanonicalType().getUnqualifiedType() != elem.getCanonicalType())
         return;
-      auto [f, arg] = fold(range->getBody(), *a);
-      if (variable(arg) != x) return;
-      r = f;
+      r = elementRound(range->getBody(), Reach{x, nullptr, 1});
     } else if (const auto* loop = dyn_cast<ForStmt>(s[1])) {
       const VarDecl* k = nullptr;
       auto zero = declared(loop->getInit(), ctx_.getSizeType(), k, ctx_);
       if (!zero || !zero->isZero() || !below(loop->getCond(), *k, v) || !increment(loop->getInc(), *k)) return;
-      auto [f, arg] = fold(loop->getBody(), *a);
-      if (!element(arg, v, *k)) return;
-      r = f;
+      r = elementRound(loop->getBody(), Reach{nullptr, k, 1});
     }
-    if (!step(r, elem)) return;
-    rounds.step = cFunctionName(*r);
-    rounds.stepUsr = usrOf(*r);
+    if (!r) return;
+    keep(*r);
+    rounds.round = r->block;
+    rounds.roundStep = r->step;
     out_.comparison.rounds = std::move(rounds);
     return;
   }
@@ -345,49 +432,46 @@ void Translator::buildRounds() {
   auto by = intValue(inc->getRHS(), ctx_);
   if (!c || !by || *c != *by || c->getZExtValue() < 2 || c->getZExtValue() > 64) return;
   const unsigned chunk = static_cast<unsigned>(c->getZExtValue());
-  // `acc = q(acc, v.subspan(k).first<C>())`.
+  // `acc = q(acc, v.subspan(k).first<C>())`, or the round inline.
+  std::optional<Round> round;
   auto [q, part] = fold(fast->getBody(), *a);
-  const auto* first = dyn_cast_or_null<CXXMemberCallExpr>(bare(part));
-  const auto* sub = first != nullptr ? dyn_cast<CXXMemberCallExpr>(bare(first->getImplicitObjectArgument())) : nullptr;
-  if (q == nullptr || first == nullptr || first->getNumArgs() != 0 || first->getMethodDecl()->getName() != "first" ||
-      sub == nullptr || sub->getMethodDecl()->getName() != "subspan" || sub->getNumArgs() < 1 ||
-      variable(sub->getArg(0)) != k || variable(sub->getImplicitObjectArgument()) != &v)
-    return;
-  for (unsigned n = 1; n < sub->getNumArgs(); ++n)
-    if (!isa<CXXDefaultArgExpr>(sub->getArg(n))) return;
-  const QualType partType = q->getParamDecl(1)->getType();
-  const auto* partSpec = silverSpanSpec(partType);
-  if (partSpec == nullptr || partType->isReferenceType() || constSpanSpec(partType) != nullptr ||
-      !partSpec->getTemplateArgs()[0].getAsType().isConstQualified() ||
-      partSpec->getTemplateArgs()[0].getAsType().getUnqualifiedType().getCanonicalType() != elem.getCanonicalType() ||
-      spanExtent(*partSpec) != chunk || !step(q, partType) || !readsByIndex(*q, chunk, ctx_))
-    return;
-  // `acc = r2(acc, v[k])` for the rest.
-  if (!below(rest->getCond(), *k, v) || !increment(rest->getInc(), *k)) return;
-  auto [r2, arg] = fold(rest->getBody(), *a);
-  if (!element(arg, v, *k) || !step(r2, elem)) return;
-  auto partText = cType(partType.getUnqualifiedType());
-  if (!partText) return;
-  rounds.chunk = chunk;
-  rounds.step = cFunctionName(*r2);
-  rounds.stepUsr = usrOf(*r2);
-  rounds.chunkStep = cFunctionName(*q);
-  rounds.chunkStepUsr = usrOf(*q);
-  // O2 for every accumulator and every element: q's part is a fresh
-  // array, which q reads only by value (readsByIndex).
-  std::string h = "void pork_harness(void) {\n" + rounds.acc + " pork_ra = " + nondet(rounds.acc) + ";\n" +
-                  "__CPROVER_input(\"input acc\", pork_ra);\n" + rounds.elem + " pork_rx[" +
-                  std::to_string(chunk) + "];\n";
-  for (unsigned j = 0; j < chunk; ++j) {
-    const auto at = "pork_rx[" + std::to_string(j) + "]";
-    h += at + " = " + nondet(rounds.elem) + ";\n__CPROVER_input(\"input x" + std::to_string(j) + "\", " + at + ");\n";
+  if (q != nullptr) {
+    const auto* first = dyn_cast_or_null<CXXMemberCallExpr>(bare(part));
+    const auto* sub = first != nullptr ? dyn_cast<CXXMemberCallExpr>(bare(first->getImplicitObjectArgument())) : nullptr;
+    if (first == nullptr || first->getNumArgs() != 0 || first->getMethodDecl()->getName() != "first" ||
+        sub == nullptr || sub->getMethodDecl()->getName() != "subspan" || sub->getNumArgs() < 1 ||
+        variable(sub->getArg(0)) != k || variable(sub->getImplicitObjectArgument()) != &v)
+      return;
+    for (unsigned n = 1; n < sub->getNumArgs(); ++n)
+      if (!isa<CXXDefaultArgExpr>(sub->getArg(n))) return;
+    const QualType partType = q->getParamDecl(1)->getType();
+    const auto* partSpec = silverSpanSpec(partType);
+    if (partSpec == nullptr || partType->isReferenceType() || constSpanSpec(partType) != nullptr ||
+        !partSpec->getTemplateArgs()[0].getAsType().isConstQualified() ||
+        partSpec->getTemplateArgs()[0].getAsType().getUnqualifiedType().getCanonicalType() != elem.getCanonicalType() ||
+        spanExtent(*partSpec) != chunk || !step(q, partType) || !readsByIndex(*q, chunk, ctx_))
+      return;
+    auto partText = cType(partType.getUnqualifiedType());
+    if (!partText) return;
+    // q's part is a fresh array, which q reads only by value (readsByIndex).
+    round = Round{"pork_out = " + cFunctionName(*q) + "(pork_in_acc, (" + *partText + "){" + std::to_string(chunk) +
+                      "ul, pork_in_x});\n",
+                  usrOf(*q), q};
+  } else {
+    round = inlineRound(fast->getBody(), Reach{nullptr, k, chunk});
   }
-  h += *partText + " pork_rp = {" + std::to_string(chunk) + "ul, pork_rx};\n" + rounds.acc + " pork_rq = " +
-       rounds.chunkStep + "(pork_ra, pork_rp);\n" + rounds.acc + " pork_rr = pork_ra;\n";
-  for (unsigned j = 0; j < chunk; ++j)
-    h += "pork_rr = " + rounds.step + "(pork_rr, pork_rx[" + std::to_string(j) + "]);\n";
-  h += "__CPROVER_assert(pork_rq == pork_rr, \"" + std::string(kDiamondRounds) + "\");\n}\n";
-  rounds.chunkHarness = std::move(h);
+  if (!round) return;
+  // `acc = r2(acc, v[k])` for the rest, or inline.
+  if (!below(rest->getCond(), *k, v) || !increment(rest->getInc(), *k)) return;
+  auto tail = elementRound(rest->getBody(), Reach{nullptr, k, 1});
+  if (!tail) return;
+  keep(*round);
+  keep(*tail);
+  rounds.chunk = chunk;
+  rounds.round = round->block;
+  rounds.roundStep = round->step;
+  rounds.rest = tail->block;
+  rounds.restStep = tail->step;
   out_.comparison.rounds = std::move(rounds);
 }
 

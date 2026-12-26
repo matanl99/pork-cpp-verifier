@@ -129,15 +129,18 @@ bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
   return true;
 }
 
-// DIA-8: both functions have the loop forms, the steps are proved Silver
-// on every value without a precondition, and the starts agree (O1). The
-// programs of O2 and O3 then decide; none when the forms do not hold.
+// DIA-8: both functions have the loop forms, the steps they call are
+// proved Silver on every value without a precondition, and the starts
+// agree (O1). The programs of O2 and O3 then decide; none when the forms
+// do not hold.
 std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence& verdicts, const CFunction& impl,
                                           const CFunction& ref, const std::string& program, std::string& words) {
   const auto& i = impl.comparison.rounds;
   const auto& r = ref.comparison.rounds;
-  if (!i || !r || i->chunk < 2 || r->chunk != 0 || i->acc != r->acc || i->elem != r->elem || i->start != r->start)
-    return {};
+  if (!i || !r || i->chunk < 2 || r->chunk != 0 || i->acc != r->acc || i->elem != r->elem || i->start != r->start ||
+      i->rest.empty()) {
+      return {};
+  }
   auto unbounded = [&](const std::string& usr) {
     auto f = facts.find(usr);
     auto v = verdicts.find(usr);
@@ -145,20 +148,44 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
            v->second.kind == Verdict::Kind::silver && v->second.provedFor.empty() && v->second.sizeBound == 0 &&
            (**f->second.c).satisfiable.empty() && !(**f->second.c).bodyBounded;
   };
-  for (const auto* usr : {&i->stepUsr, &i->chunkStepUsr, &r->stepUsr})
-    if (!unbounded(*usr)) return {};
+  for (const auto* rounds : {&*i, &*r})
+    for (const auto& usr : rounds->steps)
+      if (!unbounded(usr)) return {};
   for (const auto* c : {&impl, &ref})
     if (!c->satisfiable.empty() || !c->proofDomain.empty()) return {};
-  const std::string marker = std::string(kDiamondEquality) + "\n";
-  std::vector<std::string> programs{program + marker + i->chunkHarness};
-  if (i->stepUsr != r->stepUsr) {
-    programs.push_back(program + marker + i->acc + " pork_rounds_acc(void);\n" + i->elem +
-                       " pork_rounds_elem(void);\nvoid pork_harness(void) {\n" + i->acc +
-                       " pork_ra = pork_rounds_acc();\n__CPROVER_input(\"input acc\", pork_ra);\n" + i->elem +
-                       " pork_rx = pork_rounds_elem();\n__CPROVER_input(\"input x\", pork_rx);\n"
-                       "__CPROVER_assert(" + i->step + "(pork_ra, pork_rx) == " + r->step + "(pork_ra, pork_rx), \"" +
-                       std::string(kDiamondRounds) + "\");\n}\n");
-  }
+  // A harness gives each round its accumulator and elements and reads the
+  // accumulator it leaves.
+  const std::string& acc = i->acc;
+  const std::string& elem = i->elem;
+  auto harness = [&](unsigned count, const std::string& body) {
+    std::string h = program + std::string(kDiamondEquality) + "\n" + acc + " __VERIFIER_nondet_pork_rounds_acc(void);\n" + elem +
+                    " __VERIFIER_nondet_pork_rounds_elem(void);\nvoid pork_harness(void) {\n" + acc +
+                    " pork_ra = __VERIFIER_nondet_pork_rounds_acc();\n__CPROVER_input(\"input acc\", pork_ra);\n" + elem + " pork_rx[" +
+                    std::to_string(count) + "];\n";
+    for (unsigned j = 0; j < count; ++j) {
+      const auto at = "pork_rx[" + std::to_string(j) + "]";
+      h += at + " = __VERIFIER_nondet_pork_rounds_elem();\n__CPROVER_input(\"input x" + std::to_string(j) + "\", " + at + ");\n";
+    }
+    return h + acc + " pork_in_acc;\nconst " + elem + " *pork_in_x;\n" + acc + " pork_out;\n" + body +
+           "}\n";
+  };
+  auto run = [&](const std::string& block, const std::string& from, const std::string& at, const std::string& into) {
+    return "pork_in_acc = " + from + ";\npork_in_x = " + at + ";\n" + block + acc + " " + into + " = pork_out;\n";
+  };
+  // O2: one round of I is chunk rounds of I's rest.
+  std::string o2 = run(i->round, "pork_ra", "pork_rx", "pork_rq") + acc + " pork_rr0 = pork_ra;\n";
+  for (unsigned j = 0; j < i->chunk; ++j)
+    o2 += run(i->rest, "pork_rr" + std::to_string(j), "&pork_rx[" + std::to_string(j) + "]",
+              "pork_rr" + std::to_string(j + 1));
+  o2 += "__CPROVER_assert(pork_rq == pork_rr" + std::to_string(i->chunk) + ", \"" + std::string(kDiamondRounds) +
+        "\");\n";
+  std::vector<std::string> programs{harness(i->chunk, o2)};
+  // O3: I's rest is R's round; nothing to prove when both call one step.
+  if (i->restStep.empty() || i->restStep != r->roundStep)
+    programs.push_back(harness(1, run(i->rest, "pork_ra", "pork_rx", "pork_rs") +
+                                      run(r->round, "pork_ra", "pork_rx", "pork_rt") +
+                                      "__CPROVER_assert(pork_rs == pork_rt, \"" + std::string(kDiamondRounds) +
+                                      "\");\n"));
   words = std::to_string(i->chunk) + " against 1";
   return programs;
 }
@@ -266,9 +293,11 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         byRounds = true;
         for (const auto& program : q.rounds) {
           auto o = prover.prove(program);
-          if (o && o->empty()) continue;
+                  if (o && o->empty()) continue;
           byRounds = false;
-          if (o) {
+          // Only the property of the rounds refutes them; any other
+          // failure in the harness leaves them without an answer.
+          if (o && o->size() == 1 && o->front().description == kDiamondRounds) {
             const auto& failure = o->front();
             roundsNote = "the rounds differ (" + q.roundsWords + ")";
             if (auto inputs = failure.modelInputs; !inputs.empty()) {
