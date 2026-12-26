@@ -9,7 +9,8 @@ each function (`  loans: ok; local: ok`). The model is implemented in
 
 In C++, prefer `nullptr` for a null pointer. Stone also accepts `p == NULL`
 when the header expands `NULL` to GNU `__null`. That extension has integer
-type, so it can select a different overload from `nullptr`.
+type, so it can select a different overload from `nullptr`. In C, `NULL`
+is `((void*)0)`, and Stone accepts it as the null pointer, as `0`.
 
 ## Why a model
 

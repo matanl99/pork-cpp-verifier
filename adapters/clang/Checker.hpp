@@ -691,6 +691,11 @@ class Checker {
         // lengths shall be equal (C11 6.7.6.2p6), which Silver checks at
         // the call.
         if (vlaPointerCast(*c)) return pass(c->getSubExpr());
+        // STN-18: C's NULL, `((void*)0)`, converted to another pointer type
+        // is the null pointer, as `0` is. Only that spelling: a cast to
+        // `void*` of the literal 0 (C11 6.3.2.3p3); any other conversion
+        // from `void*` stays rejected.
+        if (!types_.context().getLangOpts().CPlusPlus && cNullPointer(c->getSubExpr())) return std::nullopt;
         return std::string("unsupported cast: ") + c->getCastKindName();
       case CK_BaseToDerived:
         // STN-7: `static_cast<const D&>(*this)` in a CRTP base B = Base<D>:

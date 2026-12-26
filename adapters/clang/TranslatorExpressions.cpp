@@ -793,6 +793,8 @@ Text Translator::castExpr(const CastExpr& c) {
       return "(" + x + " != 0)";
     }
     case CK_BitCast: {
+      // STN-18: C's NULL converted to another pointer type: the null pointer.
+      if (!ctx_.getLangOpts().CPlusPlus && cNullPointer(sub)) return std::string("0");
       // STN-254: `&b` for `const T (*a)[n]`: {N, the elements of b}, or
       // another such pointer as it is (with const added).
       // Stone accepts no other bit cast (Checker: STN-254), so neither

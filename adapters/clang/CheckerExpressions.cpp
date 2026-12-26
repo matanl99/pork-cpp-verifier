@@ -350,6 +350,9 @@ Reason Checker::expr(const Expr* e) {
   // An ordinary string literal as an array (`larger(s, "Z")` binds it to
   // `const T&` with T = char[2]): static storage, never changed.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return std::nullopt;
+  // STN-18: C's NULL, `((void*)0)`, where a pointer is expected (a return
+  // value, an initializer) is the null pointer, as `0` is.
+  if (!types_.context().getLangOpts().CPlusPlus && cNullPointer(e)) return std::nullopt;
   // [expr.typeid]: `typeid(x)` only asked (typeInfoQuery: name(),
   // hash_code(), before(), == and !=; STN-212): an object with static
   // storage owned by the program's runtime. An operand

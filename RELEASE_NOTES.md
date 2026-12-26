@@ -44,6 +44,12 @@ Changes since 0.17.0.
   (STN-2) only in C++ so far`). `const struct E *` for a struct the unit
   only declares is now Stone (STN-181), not Silver.
 
+- **`NULL` in C is the null pointer** (STN-18). `p != NULL`,
+  `return NULL;` and `const int *q = NULL;` were refused in C
+  (`unsupported cast: BitCast`, `expression of type void *`), since C's
+  `NULL` is `((void*)0)`; only `0` was accepted. Only that spelling is
+  taken; any other conversion from `void*` stays refused.
+
 ### Changes to the output
 
 - **A refused C union says why.** In C, a function that returns a union

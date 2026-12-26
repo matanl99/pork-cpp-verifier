@@ -64,4 +64,14 @@ inline bool objectBeforeParameters(const clang::Expr& call, const clang::Decl& c
   return objectBeforeParameters(&call, &callee);
 }
 
+// STN-18: C's NULL, `(void*)0`, in parentheses or not: a cast to void* of
+// the literal 0, the null pointer constant of C11 6.3.2.3p3.
+inline bool cNullPointer(const clang::Expr* e) {
+  const auto* cast = llvm::dyn_cast<clang::CStyleCastExpr>(e->IgnoreParens());
+  if (cast == nullptr || cast->getCastKind() != clang::CK_NullToPointer || !cast->getType()->isVoidPointerType())
+    return false;
+  const auto* zero = llvm::dyn_cast<clang::IntegerLiteral>(cast->getSubExpr()->IgnoreParens());
+  return zero != nullptr && zero->getValue().isZero();
+}
+
 }  // namespace pork
