@@ -15,6 +15,7 @@ struct H { const struct E *h; int k; };
 
 // rules: STN-260, SLV-200, SLV-201
 // expect: stone: not silver (error): division by zero in r.p->n / r.k
+// expect[esbmc]: stone: not silver (error): arithmetic overflow on signed /
 int get(struct Ref r) { return r.p != NULL ? r.p->n / r.k : 0; }
 
 // rules: STN-260, SLV-200, SLV-201
@@ -27,6 +28,7 @@ int checked(const struct Ref *r) { return r->p != NULL && r->k > 0 ? r->p->n / r
 
 // rules: STN-260, SLV-200, SLV-201
 // expect: stone: not silver (error): division by zero in 100 / r.p->n
+// expect[esbmc]: stone: not silver (error): dereference failure: pointer NULL
 int through(struct Ref r) { return r.p != NULL ? 100 / r.p->n : 0; }
 
 // rules: STN-260, SLV-200, SLV-201

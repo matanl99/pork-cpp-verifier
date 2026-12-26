@@ -29,6 +29,7 @@ struct P make_literal(int x) { return (struct P){.y = x}; }
 
 // rules: SLV-200
 // expect: stone: not silver (error): division by zero in 10 / p.y at
+// expect[esbmc]: stone: not silver (error): division by zero at
 int divide(struct P p) { return 10 / p.y; }
 
 // rules: SLV-200
@@ -40,6 +41,7 @@ int divide_checked(struct P p) {
 
 // rules: SLV-200
 // expect: stone: not silver (error): arithmetic overflow on signed + in p->x + 1 at
+// expect[esbmc]: stone: not silver (error): arithmetic overflow on signed + at
 void bump(struct P *p) { p->x = p->x + 1; }
 
 // rules: SLV-200
@@ -78,6 +80,7 @@ int zeroed(void) {
 
 // rules: SLV-200
 // expect: stone: not silver (error): array index out of bounds at
+// expect[esbmc]: stone: not silver (error): array bounds violated
 int name_at(struct Name n, int i) { return n.s[i]; }
 
 // rules: SLV-200

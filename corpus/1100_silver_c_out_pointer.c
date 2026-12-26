@@ -35,6 +35,7 @@ int use_set(void) {
 // The value written is the one the caller divides by.
 // rules: STN-17
 // expect: stone: not silver (error): division by zero in 10 / x
+// expect[esbmc]: stone: not silver (error): division by zero at
 int use_zero(void) {
   int x;
   set(&x, 0);
