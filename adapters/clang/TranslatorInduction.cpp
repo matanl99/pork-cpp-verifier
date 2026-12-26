@@ -1109,8 +1109,16 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
     if (const auto* range = dyn_cast<CXXForRangeStmt>(&loop))
       direct = refTo(range->getRangeInit(), span) != nullptr;
     if (const auto* f = dyn_cast<ForStmt>(&loop); f && f->getCond()) {
+      // k < v.size(), or k + c <= v.size() with a positive constant c (a
+      // loop by blocks of c): either runs at most v.size() rounds.
       const auto* test = dyn_cast<BinaryOperator>(f->getCond()->IgnoreParenImpCasts());
-      if (test && test->getOpcode() == BO_LT) {
+      auto blockBound = [&](const BinaryOperator& le) {
+        const auto* sum = dyn_cast<BinaryOperator>(le.getLHS()->IgnoreParenImpCasts());
+        if (sum == nullptr || sum->getOpcode() != BO_Add) return false;
+        const auto* c = dyn_cast<IntegerLiteral>(sum->getRHS()->IgnoreParenImpCasts());
+        return c != nullptr && c->getValue().isStrictlyPositive();
+      };
+      if (test && (test->getOpcode() == BO_LT || (test->getOpcode() == BO_LE && blockBound(*test)))) {
         const auto* size = dyn_cast<CXXMemberCallExpr>(test->getRHS()->IgnoreParenImpCasts());
         direct = size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span);
       }

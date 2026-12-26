@@ -140,7 +140,8 @@ int head(std::span<const int> s) {
 }
 ```
 
-A range-for over the span or an indexed loop with `i < s.size()`
+A range-for over the span, an indexed loop with `i < s.size()`, or
+a loop by blocks with `i + 4 <= s.size()` (any positive constant)
 can use induction for its Silver proof. Diamond runs the executable
 loop after checking that every reference input fits the model. If the
 translation has no executable loop or the body still contains

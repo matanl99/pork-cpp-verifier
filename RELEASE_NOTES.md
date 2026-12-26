@@ -24,6 +24,13 @@ Changes since 0.17.0.
   over the rest is then Silver for every size instead of up to
   --vector-bound.
 
+- **Diamond compares a loop by blocks over the span.** A replacement
+  with `for (...; i + 4 <= v.size(); i += 4)` (any positive constant) is
+  compared on its executable loop, as one with `i < v.size()` is. Before,
+  the induction proof of such a loop made the comparison refuse the body
+  (`normal return requires an assumption-free body`), with the counter
+  declared in the for or, since the change above, right before it.
+
 ### Changes to the output
 
 - **A refused C struct says why.** In C, a function that returns a
