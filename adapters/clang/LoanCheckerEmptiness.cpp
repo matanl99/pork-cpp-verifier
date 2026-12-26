@@ -481,11 +481,84 @@ bool LoanChecker::strong(const Place& p) {
   if (p.extra != 0) return false;
   // What a pointer parameter that is never changed points to (`*r`, the
   // first step) is one object, as the referent of a reference parameter.
+  // And what the one pointer field of a parameter's object points to
+  // (`c.r->p`), while the field is not changed (forgetHeld).
   auto from = p.path.begin();
-  if (p.root.kind == Root::referent && !p.root.held && !p.path.empty() && p.path.front() == nullptr &&
-      fixedPointerParameter(p.root.decl))
-    ++from;
+  if (p.root.kind == Root::referent && !p.path.empty() && p.path.front() == nullptr) {
+    if (!p.root.held && fixedPointerParameter(p.root.decl)) ++from;
+    else if (const auto& one = oneSlot(p.root.decl); one && one->held == p.root) ++from;
+  }
   return std::find(from, p.path.end(), nullptr) == p.path.end();
+}
+
+// STN-172: the object of a parameter (by value, by reference, or behind a
+// pointer parameter that is never changed) whose struct holds one pointer
+// and no other loan: an observing pointer field, also in a nested struct
+// member, and no base, union, array, reference or library type.
+const std::optional<LoanChecker::OneSlot>& LoanChecker::oneSlot(const Decl* d) {
+  if (auto it = oneSlots_.find(d); it != oneSlots_.end()) return it->second;
+  std::optional<OneSlot>& out = oneSlots_[d];
+  const auto* pv = dyn_cast_or_null<ParmVarDecl>(d);
+  if (pv == nullptr) return out;
+  QualType t = pv->getType();
+  OneSlot one{Place{rootOf(pv, Root::referent), {}}, Root{Root::referent, pv, nullptr}};
+  if (t->isReferenceType()) {
+    one.held.held = true;
+    t = t.getNonReferenceType();
+  } else if (t->isPointerType()) {
+    if (!fixedPointerParameter(pv)) return out;
+    one.held.held = true;
+    one.slot.path.push_back(nullptr);
+    t = t->getPointeeType();
+  } else {
+    one.slot.root = rootOf(pv, Root::object);
+  }
+  unsigned count = 0;
+  bool plain = true;
+  auto walk = [&](this auto&& self, QualType type, Path path) -> void {
+    const auto* rd = type->getAsRecordDecl();
+    if (rd == nullptr || rd->isUnion() || (rd = rd->getDefinition()) == nullptr ||
+        pork::library::systemDeclaration(*rd)) {
+      plain = false;
+      return;
+    }
+    if (const auto* cxx = dyn_cast<CXXRecordDecl>(rd); cxx != nullptr && (cxx->getNumBases() != 0 || cxx->isLambda())) {
+      plain = false;
+      return;
+    }
+    for (const FieldDecl* f : rd->fields()) {
+      const QualType ft = f->getType();
+      Path at = path;
+      at.push_back(f);
+      if (ft->isPointerType()) {
+        if (observingField(f) == nullptr || ft->getPointeeType()->isFunctionType()) plain = false;
+        else if (++count == 1) one.slot.path.insert(one.slot.path.end(), at.begin(), at.end());
+      } else if (ft->isRecordType()) {
+        self(ft, at);
+      } else if (!ft->isIntegralOrEnumerationType() && !ft->isRealFloatingType()) {
+        plain = false;
+      }
+    }
+  };
+  walk(t, {});
+  if (plain && count == 1) out = std::move(one);
+  return out;
+}
+
+// The pointer field of oneSlot changes (with all the place, or a call that
+// may write it): what was known non-null under what it pointed to is gone.
+void LoanChecker::forgetHeld(const Place& changed, State& s) {
+  const auto& one = oneSlot(changed.root.decl);
+  if (!one || changed.root != one->slot.root || !overlap(changed, one->slot)) return;
+  std::erase_if(s.full, [&](const Place& f) { return f.root == one->held; });
+}
+
+void LoanChecker::forgetHeld(State& s) {
+  std::erase_if(s.full, [&](const Place& f) {
+    if (f.root.kind != Root::referent || f.path.empty() || f.path.front() != nullptr) return false;
+    const auto& one = oneSlot(f.root.decl);
+    return one && one->held == f.root;
+  });
 }
 
 bool LoanChecker::fixedPointerParameter(const Decl* d) {
@@ -549,6 +622,7 @@ bool LoanChecker::anyEmpty(const Place& p, const State& s) const {
 }
 
 void LoanChecker::setEmpty(const Place& p, State& s) {
+  forgetHeld(p, s);
   std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
   s.empty.insert(p);
   s.emptied.insert(p);
@@ -569,6 +643,7 @@ void LoanChecker::setFull(const Place& p, State& s) {
 
 void LoanChecker::clearUnder(const Place& p, State& s) {
   if (!strong(p)) return;
+  forgetHeld(p, s);
   std::erase_if(s.empty, [&](const Place& e) { return covers(p, e); });
   std::erase_if(s.full, [&](const Place& f) { return covers(p, f); });
 }
@@ -1617,6 +1692,7 @@ void LoanChecker::listObserving(const Place& at, const Expr* init, State& s) {
 void LoanChecker::assignObserving(const Expr* field, const Expr* value, State& s) {
   bool nonNull = pointerNull(value, s) == Null::no;
   for (const Place& p : trackedPlaces(field, s)) {
+    forgetHeld(p, s);  // the field points elsewhere
     if (nonNull) setFull(p, s);
     else setEmpty(p, s);
   }

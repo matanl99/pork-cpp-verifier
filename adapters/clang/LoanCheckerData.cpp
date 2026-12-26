@@ -1903,15 +1903,24 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       stmt(cs->getStmt(), s);
       afterStmt(cs->getStmt(), s);
       temporariesEnd(cs->getStmt(), s);
+      if (endsTemporaries(cs->getStmt())) forgetHeld(s);  // STN-172: their destructors run
       exceptionEdge(cs->getStmt(), s);
       if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
       last = cs->getStmt();
     } else if (auto ci = e.getAs<CFGInitializer>()) {
       initializer(*ci->getInitializer(), s);
+    } else if (e.getAs<CFGImplicitDtor>()) {
+      // STN-172: a destructor is a call: it may point the one pointer
+      // field of a parameter elsewhere (forgetHeld at calls).
+      forgetHeld(s);
     } else if (auto le = e.getAs<CFGLifetimeEnds>()) {
       const VarDecl* vd = le->getVarDecl();
       if (vd == nullptr) continue;
       destructorEffects(*vd, s);
+      if (const CXXRecordDecl* rd =
+              vd->getType().getNonReferenceType()->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+          rd != nullptr && rd->hasDefinition() && !rd->hasTrivialDestructor())
+        forgetHeld(s);  // STN-172: the destructor runs here
       if (checking_ && !error_) {
         std::set<const VarDecl*, SrcLess> live = last ? liveAt(last, s) : std::set<const VarDecl*, SrcLess>{};
         // STN-57: in a block of only ends of lifetimes, what lives where it
@@ -2476,6 +2485,27 @@ void LoanChecker::futureUse(const DeclRefExpr& d, State& s) {
             if (DynTypedNodeList loop = ctx.getParents(*ds); loop.size() == 1)
               if (const auto* rf = loop[0].get<CXXForRangeStmt>(); rf != nullptr && joinLoopVector(*rf) == vd) return;
   fail(&d, name(vd) + " holds loans of its task, so it may only be waited for with get() or wait() (STN-192)");
+}
+
+// The end of a full-expression that holds a temporary with a destructor
+// (CXXBindTemporaryExpr): the destructors run there.
+bool LoanChecker::endsTemporaries(const Stmt* st) const {
+  ASTContext& ctx = fd_.getASTContext();
+  for (const Stmt* at = st;;) {
+    auto parents = ctx.getParents(*at);
+    if (parents.empty()) break;
+    const auto* e = parents[0].get<Expr>();
+    if (e == nullptr) break;
+    // Parentheses and implicit conversions add nothing to evaluate.
+    if (!isa<ExprWithCleanups, ParenExpr, ImplicitCastExpr, ConstantExpr>(e)) return false;
+    at = e;
+  }
+  auto holds = [](this auto&& self, const Stmt* x) -> bool {
+    if (x == nullptr || isa<LambdaExpr>(x)) return false;
+    if (isa<CXXBindTemporaryExpr>(x)) return true;
+    return std::ranges::any_of(x->children(), [&](const Stmt* c) { return self(c); });
+  };
+  return holds(st);
 }
 
 }  // namespace pork::loancheck

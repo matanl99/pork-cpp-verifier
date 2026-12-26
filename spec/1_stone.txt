@@ -5421,7 +5421,16 @@ null (`&x` for an x that is not part of the object; also as the field's
 element of a braced initializer of a local, `Ref r{&x, 1}`, in a nested
 struct too) makes it non-null on that path, also for the field of an
 object reached through a pointer parameter the function never changes (no
-`r = `, `++r`, `&r`; `r->f != nullptr`), as through a reference. In C
+`r = `, `++r`, `&r`; `r->f != nullptr`), as through a reference, and
+for the field of the object that a parameter's one observing field points
+to (`c.r->p`, `c->r->p`): when the parameter's object (by value, by
+reference, or behind a pointer parameter the function never changes)
+holds exactly one pointer, that field, and no other loan (no second
+pointer field, no base, union, mutable field, array, reference or library
+type, also in nested struct members), what the field points to is one
+object while the field is not changed. An assignment to the field or to
+a place that holds it, and any call, also a destructor (of a local, a
+temporary or an extended temporary), forget what was known under it. In C
 an assignment of a whole struct (`r = z`, `*r = z`, `o.r = z`) forgets
 what was known of the observing fields under it, as C++'s operator=
 does, and a braced or compound-literal value gives them what its

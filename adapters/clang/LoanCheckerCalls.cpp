@@ -410,6 +410,10 @@ static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl&
 
 // Effects of a call: what is written, and do the reference operands overlap (G3)?
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
+  // STN-172: any call may point the one pointer field of a parameter
+  // (oneSlot) elsewhere: through an argument, or through a lambda that
+  // captures the parameter by reference, whose summary does not say so.
+  forgetHeld(s);
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   const Effect effect = rule.effect;
   if (effect == Effect::identity) {

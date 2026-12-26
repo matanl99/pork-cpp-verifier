@@ -9,6 +9,14 @@ Changes since 0.17.0.
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a field reached through a parameter's one observing field**
+  (STN-172). `c.r != nullptr && c.r->p != nullptr ? c.r->p->n : 0` is now
+  Stone when the parameter's object holds exactly one pointer, `r`, and
+  no other loan, by value, by reference or behind a pointer parameter
+  the function never changes, in C and C++. What `r` points to is then
+  one object while `r` is not changed: an assignment to it or to a place
+  that holds it, and any call or destructor, forget the test.
+
 - **Diamond: rounds written inline** (DIA-8). The loops compared by
   rounds may now have each round as the loop body itself, `acc +=
   (v[k] + v[k + 1]) + (v[k + 2] + v[k + 3]);` against `acc += x;`,

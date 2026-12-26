@@ -456,11 +456,23 @@ class LoanChecker {
   bool fixedPointerParameter(const Decl* d);
   void listObserving(const Place& at, const Expr* init, State& s);
   std::map<const Decl*, bool> fixedPointers_;
+  // STN-172: a parameter whose object holds exactly one pointer, an
+  // observing field: the place of the field and the root of what it points
+  // to. That is one object at a time, as long as the field is not changed.
+  struct OneSlot {
+    Place slot;
+    Root held;
+  };
+  const std::optional<OneSlot>& oneSlot(const Decl* d);
+  std::map<const Decl*, std::optional<OneSlot>> oneSlots_;
+  void forgetHeld(const Place& changed, State& s);
+  void forgetHeld(State& s);
+  bool endsTemporaries(const Stmt* st) const;
   static bool outsideRoot(const Place& p);
   static bool constantStatic(const Root& r);
   bool maybeEmpty(const Place& p, const State& s) const;
   bool anyEmpty(const Place& p, const State& s) const;
-  static void setEmpty(const Place& p, State& s);
+  void setEmpty(const Place& p, State& s);
   static void testedEmpty(const Place& p, State& s);
   void setFull(const Place& p, State& s);
   void clearUnder(const Place& p, State& s);
