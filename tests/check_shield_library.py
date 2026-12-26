@@ -345,7 +345,10 @@ __int128 quotient(__int128 a, __int128 b) { return b == 0 ? 0 : a / (b == -1 ? 1
 """)
     p = build("wide", sources=["wide.c"], language="c11", product="library")
     assert p.returncode == 0, p.stderr
-    report = json.loads(command(pork, "--shield=wide", "--shield-json", expected=1))
+    # Both functions are Stone (a struct of C is a value type), so the
+    # library has a level.
+    report = json.loads(command(pork, "--shield=wide", "--shield-json"))
+    assert report["level"] == "stone", report
     assert report["external"] == ["__divti3, memcpy (code the compiler emits for the language, linked by the "
                                   "client)"], report
     (root / "wide.c").write_text(
