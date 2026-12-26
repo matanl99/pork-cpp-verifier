@@ -157,6 +157,8 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
     compare = std::string(kDiamondDivision) + "\n" + compare;
   else if (a.variableArithmetic || r.comparison.variableArithmetic)
     compare = std::string(kDiamondArithmetic) + "\n" + compare;
+  else
+    compare = std::string(kDiamondEquality) + "\n" + compare;
   const auto spanBound = shared ? r.comparison.spanBound : std::nullopt;
   std::string scope;
   if (!i.proofDomain.empty())

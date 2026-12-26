@@ -1464,6 +1464,19 @@ installed, otherwise built-in MiniSAT. The summary counts uncached
 Bitwuzla attempts for the extra rule. The constant-divisor rule takes
 precedence when both apply.
 
+With `--diamond-bitwuzla` (off by default), every other Diamond equality
+check also goes to Bitwuzla first, under the same conditions as the
+constant-divisor rule. This covers reassociated
+sums and folded polynomial constants, such as one round of an unrolled
+loop against the rounds it replaces. CBMC's SAT back end often times out
+there. When Bitwuzla gives no answer within the timeout, or fails, the same
+query runs with the usual SAT solver. Its answer and wording are then the
+ones Pork gives without Bitwuzla, and the query can take up to twice the
+timeout. A difference found by Bitwuzla is
+reported with the same inputs and both results. The summary line `pork:
+diamond: Bitwuzla answered N of M equality queries` counts these
+attempts.
+
 The default order for an uncached query depends on what Pork is checking.
 
 1. For reachability, random runs can supply witnesses when a C compiler

@@ -1,5 +1,6 @@
 """Compare the analyzer with ordinary compiled executions over every byte."""
 import json
+import os
 import re
 from pathlib import Path
 import shutil
@@ -14,7 +15,7 @@ if not shutil.which("cbmc"):
     sys.exit(77)
 
 
-def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word"):
+def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word", env=None, log=None):
     report = folder / "report"
     paths = []
     for name, body in sources.items():
@@ -22,10 +23,14 @@ def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word"):
         path.write_text(body if name.endswith(".c") else "#include <pork/annotations.hpp>\n" + body)
         paths.append(path)
     standard = "-std=c11" if all(name.endswith(".c") for name in sources) else "-std=c++23"
-    text = subprocess.check_output(
+    run = subprocess.run(
         [binary, mode, f"--silver-cache={folder / 'cache'}", "--silver-eva=false",
          f"--jobs={jobs}", f"--silver-jobs={jobs}", f"--verdict={style}", "--color=always" if style == "emoji" else "--color=never",
-         f"--verdicts-out={report}", *flags, *paths, "--", standard, include], text=True)
+         f"--verdicts-out={report}", *flags, *paths, "--", standard, include], text=True, env=env,
+        stdout=subprocess.PIPE, stderr=None if log is None else subprocess.PIPE, check=True)
+    text = run.stdout
+    if log is not None:
+        log.append(run.stderr)
     return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, text
 
 
@@ -177,6 +182,47 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
             assert ("/* pork: diamond constant division */" in equality[0]) == (name in marked), name
         wrong = rows["wrong_divisor"]["diamond"]
         assert wrong["status"] == "different" and "input 1" in wrong["detail"], text
+
+        # DIA-4: with --diamond-bitwuzla every equality query goes to
+        # Bitwuzla first. Without the search pass the wrong rounds can only be
+        # refuted by the equality query itself, and the summary shows that
+        # Bitwuzla answered all four.
+        rounds = (root / "tests/data/diamond/rounds.cpp").read_text()
+        log = []
+        (folder / "rounds").mkdir()
+        rows, text = check(folder / "rounds", {"rounds.cpp": rounds}, "--silver-hunt=0", "--diamond-bitwuzla", log=log)
+        for name in ("eight_paired", "hash_folded"):
+            assert rows[name]["level"] == "diamond", text
+        for name in ("eight_one_lost", "hash_one_off"):
+            result = rows[name]["diamond"]
+            assert result["status"] == "different", text
+            assert "input 0" in result["detail"] and "implementation = " in result["detail"], text
+            assert "reference = " in result["detail"], text
+        assert "pork: diamond: Bitwuzla answered 4 of 4 equality queries" in log[0], log[0]
+
+        # Without the option (the default), and with the option but without
+        # Bitwuzla, the same pairs get today's comparison and wording: the
+        # wrong ones are still refuted, the equal ones time out.
+        hidden = folder / "no-bitwuzla"
+        hidden.mkdir()
+        solver_dir = Path(shutil.which("bitwuzla")).parent
+        for tool in solver_dir.iterdir():
+            if tool.name != "bitwuzla" and tool.is_file() and tool.stat().st_mode & 0o111:
+                (hidden / tool.name).symlink_to(tool)
+        path = [str(hidden)] + [d for d in os.environ["PATH"].split(":") if d and Path(d) != solver_dir]
+        env = dict(os.environ, PATH=":".join(path))
+        for where, flags, environment in (("rounds-default", (), None),
+                                          ("rounds-sat", ("--diamond-bitwuzla",), env)):
+            log = []
+            (folder / where).mkdir()
+            rows, text = check(folder / where, {"rounds.cpp": rounds}, "--silver-hunt=0", "--silver-timeout=2",
+                               *flags, env=environment, log=log)
+            for name in ("eight_one_lost", "hash_one_off"):
+                assert rows[name]["diamond"]["status"] == "different", text
+            for name in ("eight_paired", "hash_folded"):
+                line = next(l for l in text.splitlines() if f" {name}: " in l)
+                assert rows[name]["level"] == "stone" and "PORK_EQUIVALENT: timeout" in line, text
+            assert "Bitwuzla answered" not in log[0], log[0]
 
     readonly = root / "tests/data/diamond/readonly.cpp"
     rows, text = check(folder, {"readonly.cpp": readonly.read_text()}, "--vector-bound=4")

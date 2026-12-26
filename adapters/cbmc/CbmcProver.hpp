@@ -54,6 +54,8 @@ class CbmcProver : public IProver {
     // (SLV-81) aldrig når sin gräns i passet (HuntFirstProver).
     unsigned hunt = 0;
     bool diamondBitwuzla = false;
+    // --diamond-bitwuzla: every other PORK_EQUIVALENT equality query to Bitwuzla first (DIA-4).
+    bool diamondEquality = false;
     bool portfolio = false;  // retry a timed-out proof with MiniSAT without preprocessing
   };
 
@@ -81,6 +83,9 @@ class CbmcProver : public IProver {
   unsigned conflictLimit() const override { return options_.conflicts; }
   unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
   unsigned arithmeticQueries() const { return arithmeticQueries_.load(); }
+  // DIA-4: PORK_EQUIVALENT equality queries tried with Bitwuzla, and those it answered.
+  unsigned equalityQueries() const { return equalityQueries_.load(); }
+  unsigned equalityAnswers() const { return equalityAnswers_.load(); }
   unsigned retries() const { return retries_.load(); }
   unsigned retryAnswers() const { return retryAnswers_.load(); }
   unsigned huntRounds() const { return options_.hunt; }
@@ -126,7 +131,7 @@ class CbmcProver : public IProver {
   ProofResult proveWritten(const std::string& program, const std::string& text);
 
   ProofResult finish(const std::string& program, const std::string& path, ProofResult result);
-  std::atomic<unsigned> arithmeticQueries_{0}, retries_{0}, retryAnswers_{0};
+  std::atomic<unsigned> arithmeticQueries_{0}, retries_{0}, retryAnswers_{0}, equalityQueries_{0}, equalityAnswers_{0};
   Options options_;
   mutable std::mutex notesMutex_;
   std::map<std::string, std::string> notes_;  // program -> anmärkning

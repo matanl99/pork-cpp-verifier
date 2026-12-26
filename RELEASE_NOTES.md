@@ -50,6 +50,21 @@ Changes since 0.17.0.
   `NULL` is `((void*)0)`; only `0` was accepted. Only that spelling is
   taken; any other conversion from `void*` stays refused.
 
+- **`--diamond-bitwuzla` tries every equality query with Bitwuzla
+  first** (DIA-4), off by default. Without it only a comparison with
+  constant division, variable divisors or unsigned products does. It
+  applies with `--diamond` and the default solver, or with
+  `--silver-solver=auto`, when `bitwuzla` is on PATH.
+  One round of an unrolled loop against the rounds it replaces
+  (reassociated sums, a polynomial hash with folded constants) had no
+  answer within 120 s with SAT. It is now Diamond in seconds, and a
+  wrong round is refuted with the input and both results. A Bitwuzla
+  timeout or failure gives the query to the usual SAT solver, so no
+  verdict of today's run is lost; such a query can then take up to twice
+  the timeout. Without Bitwuzla, or without the option, nothing changes. A
+  new summary line counts the answers: `pork: diamond: Bitwuzla answered
+  N of M equality queries`.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

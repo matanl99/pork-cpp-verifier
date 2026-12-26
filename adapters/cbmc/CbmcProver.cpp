@@ -274,7 +274,9 @@ std::string CbmcProver::configuration() const {
     if (options_.hunt != 0) out += " hunt " + std::to_string(options_.hunt);
     else out += " (loops first with PORK_CAP + 1 rounds)";  // SLV-81: the short pass
     if (options_.proverUnwind() != options_.unwind) out += " (pork " + std::to_string(options_.unwind) + ")";
-    if (options_.diamondBitwuzla) out += "\ndiamond constant division: bitwuzla " + versionOf("bitwuzla");
+    if (options_.diamondBitwuzla)
+      out += "\ndiamond constant division: bitwuzla " + versionOf("bitwuzla");
+    if (options_.diamondEquality) out += " diamond-equality-v1";
     if (options_.portfolio) {
       out += " portfolio-v1 timeout -> minisat-raw";
       if (options_.diamondBitwuzla) out += " diamond-variable-arithmetic-v1";
@@ -383,13 +385,18 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
     return std::move(answer.result);
   }
   const bool arithmetic = options_.portfolio && program.contains(kDiamondArithmetic);
-  if (options_.diamondBitwuzla && (arithmetic || program.contains(kDiamondDivision))) {
+  const bool equality = options_.diamondEquality && program.contains(kDiamondEquality);
+  if (options_.diamondBitwuzla && (arithmetic || equality || program.contains(kDiamondDivision))) {
     if (arithmetic) ++arithmeticQueries_;
+    if (equality) ++equalityQueries_;
     Options smt = options_;
     smt.solver = "bitwuzla";
     Attempt first = CbmcProver(std::move(smt)).attemptAll(program, source.path.str().str(), true);
-    if (first.crash.empty() && first.result) return std::move(first.result);
-    if (first.crash.empty() && first.result.error().timedOut)
+    if (first.crash.empty() && first.result) {
+      if (equality) ++equalityAnswers_;
+      return std::move(first.result);
+    }
+    if (first.crash.empty() && first.result.error().timedOut && !equality)
       return finish(program, source.path.str().str(), std::move(first.result));
     // An incompatible SMT backend must not prevent the regular CBMC run.
   }

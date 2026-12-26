@@ -54,6 +54,11 @@ inline bool modelFinding(std::string_view d) {
 
 inline constexpr std::string_view kDiamondArithmetic = "/* pork: diamond variable arithmetic */";
 inline constexpr std::string_view kDiamondDivision = "/* pork: diamond constant division */";
+// DIA-4: every other equality query of PORK_EQUIVALENT. With
+// --diamond-bitwuzla and Bitwuzla installed it is tried there first; a
+// timeout or a crash there goes on to the usual SAT run, so that no answer
+// of that run is lost.
+inline constexpr std::string_view kDiamondEquality = "/* pork: diamond equality */";
 
 // SLV-81, SLV-86: en loop med ett konstant antal varv K över --unwind
 // får gränsen K, och programmet säger hur många varv bevisaren behöver med

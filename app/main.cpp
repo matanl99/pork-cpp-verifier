@@ -200,11 +200,17 @@ llvm::cl::opt<std::string> silverSolver(
                    "or unsigned products of two nonconstant operands, retry timeout with minisat-raw), cadical (first if installed), "
                    "minisat (built in, first otherwise), minisat-raw (no SAT preprocessing), another "
                    "DIMACS SAT solver, or an SMT solver: z3, cvc5, bitwuzla. Default and auto prefer Bitwuzla when installed "
-                   "for Diamond equality with integer division or remainder by a non-power-of-two constant. esbmc: bitwuzla (default), z3, ..."),
+                   "for Diamond equality with integer division or remainder by a non-power-of-two constant (every equality query "
+                   "with --diamond-bitwuzla). esbmc: bitwuzla (default), z3, ..."),
     llvm::cl::value_desc("name"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> silverLoopGenerator(
     "silver-loop-generator", llvm::cl::init("off"),
     llvm::cl::desc("Search and store induction: off, builtin (default for CBMC), eldarica, golem or spacer"),
+    llvm::cl::cat(category));
+llvm::cl::opt<bool> diamondBitwuzlaOpt(
+    "diamond-bitwuzla",
+    llvm::cl::desc("Try every PORK_EQUIVALENT equality query with Bitwuzla first (CBMC, bitwuzla on PATH, where Bitwuzla is "
+                   "already preferred for constant division); a Bitwuzla timeout or failure goes on to the usual SAT run"),
     llvm::cl::cat(category));
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
@@ -1616,6 +1622,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::unique_ptr<pork::IProver> proverPtr;
   pork::CbmcProver* portfolio = nullptr;
+  pork::CbmcProver* diamondSmt = nullptr;  // DIA-4: Bitwuzla first for equality queries
   pork::CbmcProver::Options raceOptions;
   std::unique_ptr<pork::CbmcProver> samplePtr;
   std::unique_ptr<pork::CbmcProver> huntPtr;  // sökpasset, bara med cbmc
@@ -1670,8 +1677,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     options.diamondBitwuzla = ((diamondOpt && silverSolver.empty()) || options.portfolio) && !options.conflicts &&
                                llvm::sys::findProgramByName("bitwuzla");
     if (racing) raceOptions = options;
+    options.diamondEquality = diamondBitwuzlaOpt && options.diamondBitwuzla;
+    const bool smtFirst = options.diamondEquality;
     auto cbmc = std::make_unique<pork::CbmcProver>(std::move(options));
     if (silverSolver == "auto") portfolio = cbmc.get();
+    if (smtFirst) diamondSmt = cbmc.get();
     proverPtr = std::move(cbmc);
   } else if (silverProver == "esbmc") {
     if (silverConflicts != 0) {
@@ -1808,6 +1818,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       llvm::errs() << "pork: silver: prepass " << silverPrepass << " (proof programs): "
                    << prepass->confirmed.load() << " confirmed, " << prepass->proved.load() << " proved, "
                    << prepass->forwarded.load() << " forwarded, " << prepass->probes.load() << " probes\n";
+    if (diamondSmt && diamondSmt->equalityQueries())
+      llvm::errs() << "pork: diamond: Bitwuzla answered " << diamondSmt->equalityAnswers() << " of "
+                   << diamondSmt->equalityQueries() << " equality queries; the rest went to SAT\n";
     if (portfolio && portfolio->arithmeticQueries())
       llvm::errs() << "pork: silver: auto: Bitwuzla selections for variable divisors or unsigned products: "
                    << portfolio->arithmeticQueries() << "\n";
