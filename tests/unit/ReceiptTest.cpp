@@ -505,3 +505,17 @@ TEST(Receipt, TwoReceiptsWithOneContractNameClash) {
   stone.entries.begin()->second.level = pork::LevelName::stone;
   EXPECT_EQ((pork::Receipts{{receipt("liba.a", "c:@F@half", "lib::half", three), stone}}).contractClash(), "");
 }
+
+// STN-228: a contract's `#line` paths are rewritten, in a receipt after
+// `  c ` and in a contract at the line's start; other lines stay.
+TEST(Receipt, MapsTheLinePathsOfAContract) {
+  auto rel = [](const std::string& p) { return "../" + p.substr(p.rfind('/') + 1); };
+  EXPECT_EQ(pork::mapLinePaths("function x\n  c #line 5 \"/tmp/a/src/geo.cpp\"\n  c int f(void);\n#line 1 \"/x.c\"\n",
+                               "  c ", rel),
+            "function x\n  c #line 5 \"../geo.cpp\"\n  c int f(void);\n#line 1 \"/x.c\"\n");
+  EXPECT_EQ(pork::mapLinePaths("#line 5 \"../geo.cpp\"\nint f(void);", "",
+                               [](const std::string& p) { return "/lib/" + p; }),
+            "#line 5 \"/lib/../geo.cpp\"\nint f(void);");
+  // A path with an escape is kept: it is not a plain file name.
+  EXPECT_EQ(pork::mapLinePaths("#line 5 \"a\\\\b.c\"\n", "", rel), "#line 5 \"a\\\\b.c\"\n");
+}

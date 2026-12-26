@@ -283,6 +283,12 @@ struct ReceiptOut {
   std::vector<std::string> leftOut{};
 };
 
+// STN-228: `text` with the path of each `#line N "path"` line that follows
+// `prefix` (`"  c "` in a receipt, `""` in a contract) replaced by
+// `path(old)`. A path with a backslash or a quote inside is kept as it is.
+std::string mapLinePaths(std::string_view text, std::string_view prefix,
+                         const std::function<std::string(const std::string&)>& path);
+
 // The text above; an error names the line. A Shield line that disagrees
 // with the function lines (SHD-11) is an error too.
 std::expected<Receipt, std::string> parseReceipt(std::string_view text);

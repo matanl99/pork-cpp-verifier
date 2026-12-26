@@ -455,6 +455,16 @@ std::expected<pork::Receipts, std::string> loadReceipts() {
     if (r->porkVersion != PORK_VERSION)
       return std::unexpected("--receipt=" + file + ": written by pork " + r->porkVersion + ", not " + PORK_VERSION +
                              ": write it again with this version");
+    // STN-228: a relative `#line` path in a contract is the library's
+    // source next to the receipt, where the client's findings point.
+    for (auto& [usr, e] : r->entries)
+      e.contract = pork::mapLinePaths(e.contract, "", [&](const std::string& path) {
+        if (!llvm::sys::path::is_relative(path)) return path;
+        llvm::SmallString<256> at(llvm::sys::path::parent_path(file));
+        llvm::sys::path::append(at, path);
+        llvm::sys::path::remove_dots(at, /*remove_dot_dot=*/true);
+        return std::string(at);
+      });
     llvm::SmallString<256> lib(llvm::sys::path::parent_path(file));
     llvm::sys::path::append(lib, r->library);
     std::optional<std::string> sha = sha256Of(std::string(lib));
@@ -500,7 +510,8 @@ llvm::SmallString<256> resolvedPath(llvm::StringRef path) {
 // the receipt's directory (STN-228), also when it lies outside it
 // (../include/x.hpp): the receipt then checks the header next to it wherever
 // the tree is moved or copied, not the one where it was written. Absolute
-// only when no relative path leads there (another root).
+// only when no relative path leads there (another root). The same for the
+// library's source in a contract's `#line` lines.
 std::string receiptHeaderName(const std::string& header) {
   llvm::SmallString<256> dirIn(llvm::sys::path::parent_path(receiptOut.getValue()));
   if (dirIn.empty()) dirIn = ".";
@@ -531,7 +542,9 @@ int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef co
   std::error_code ec;
   llvm::raw_fd_ostream file(receiptOut, ec);
   if (!ec) {
-    file << receipt->text << contractHashes;
+    // STN-228: the contracts' `#line` paths relative to the receipt, so
+    // that the receipt is the same wherever the library is built.
+    file << pork::mapLinePaths(receipt->text, "  c ", receiptHeaderName) << contractHashes;
     file.close();
     ec = file.error();
     file.clear_error();  // reported here, not again (fatally) when the stream goes

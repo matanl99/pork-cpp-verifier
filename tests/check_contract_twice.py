@@ -280,10 +280,12 @@ def main():
 
         same = with_receipts([v1, v1], work / "v1" / "use.cpp")
         check(same.returncode == 0 and "use: silver" in same.stdout, f"one receipt twice: {same.stdout}{same.stderr}")
-        # The same library analysed in another directory: its contract
-        # differs only by the path in #line.
+        # The same library analysed in another directory: its receipt is
+        # the same (#line names the source relative to the receipt), and
+        # read, its contract differs only by the path in #line, resolved
+        # against each receipt's directory.
         moved = library("moved", half, '#include "lib.hpp"\nint lib::half(int x) { return x / 2; }\n', "libhalf.a")
-        check(moved.exists() and moved.read_text() != v1.read_text(), "a moved library's receipt differs")
+        check(moved.exists() and moved.read_text() == v1.read_text(), "a moved library's receipt differs")
         two = with_receipts([v1, moved], work / "v1" / "use.cpp")
         check(two.returncode == 0 and "use: silver" in two.stdout,
               f"one library in two directories: {two.stdout}{two.stderr}")

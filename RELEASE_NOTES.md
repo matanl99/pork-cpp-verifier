@@ -85,6 +85,17 @@ Changes since 0.17.0.
   the verdict line, and the counterexample follows it. No verdict
   changes.
 
+- **A receipt names the library's source relative to itself.** The C
+  contract of a silver function in a receipt (`--receipt-out` with
+  `--silver`) placed its lines with the absolute path of the source it
+  was analysed from (`#line 5 "/home/.../src/geo.cpp"`), so the same
+  library built in two directories gave two receipts, and every receipt
+  showed the directory it was built in. The path is now relative to the
+  receipt, as a `--receipt-header` is (`#line 5 "../src/geo.cpp"`), and
+  a client resolves it from the receipt's directory. Findings at a call
+  name the same place as before (STN-228). Write receipts again: one
+  written before still reads, with its absolute paths.
+
 ### Documentation
 
 - **README: the Shield section describes Shield as it is.** The 0.17.0

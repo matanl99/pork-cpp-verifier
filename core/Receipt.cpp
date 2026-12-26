@@ -434,6 +434,32 @@ std::string receiptOwnClash(std::string_view text, const std::map<std::string, s
   return "";
 }
 
+std::string mapLinePaths(std::string_view text, std::string_view prefix,
+                         const std::function<std::string(const std::string&)>& path) {
+  std::string out;
+  std::size_t at = 0;
+  const std::string lead = std::string(prefix) + "#line ";
+  while (at < text.size()) {
+    std::size_t end = text.find('\n', at);
+    end = end == std::string_view::npos ? text.size() : end + 1;
+    std::string_view line = text.substr(at, end - at);
+    at = end;
+    std::size_t open = line.find('"');
+    std::size_t close = line.rfind('"');
+    if (!line.starts_with(lead) || open == std::string_view::npos || close <= open) {
+      out += line;
+      continue;
+    }
+    std::string old(line.substr(open + 1, close - open - 1));
+    if (old.find_first_of("\\\"") != std::string::npos) {
+      out += line;
+      continue;
+    }
+    out += std::string(line.substr(0, open + 1)) + path(old) + std::string(line.substr(close));
+  }
+  return out;
+}
+
 namespace {
 // A contract without its `#line` lines: they only place the prover's
 // messages in the library's source, whose path differs between two

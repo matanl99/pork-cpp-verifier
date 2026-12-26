@@ -5854,7 +5854,11 @@ the program. A receipt written with --silver carries, for each free
 function the library proved silver whose conditions call no other
 function, its contract in C: the precondition checked, the postcondition
 assumed, and what the function may write (its result, `T&` parameters,
-the objects behind its pointers) arbitrary otherwise. A Silver proof of a
+the objects behind its pointers) arbitrary otherwise. Its #line lines name
+the library's source by its path relative to the receipt, as a header is
+named, so that the same library built from the same sources in two
+directories has one receipt; the client reads the path from the receipt's
+directory. A Silver proof of a
 caller uses it as the contract of a trusted function: a call that breaks
 the precondition is an error (`precondition of 'geo::div_by'`), and
 nothing the body does beyond its postcondition is known. A function the

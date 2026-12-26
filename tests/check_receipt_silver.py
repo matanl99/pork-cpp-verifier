@@ -92,6 +92,36 @@ def c_receipt_reasons(pork, d, include):
                            "but the receipt carries no contract for it")
 
 
+def two_directories(pork, d, src, include):
+    """The same library built from the same sources in two directories gives
+    the same receipt: a contract's `#line` names the source relative to the
+    receipt, never the directory it was built in."""
+    receipts = []
+    for name in ["one", "two"]:
+        root = d / name
+        (root / "src").mkdir(parents=True)
+        (root / "build").mkdir()
+        for f in ["divide.hpp", "divide.cpp"]:
+            shutil.copy(src / f, root / "src" / f)
+        cxx = shutil.which("clang++") or "c++"
+        subprocess.run([cxx, "-std=c++23", "-I", "src", "-I", include, "-c", "src/divide.cpp", "-o",
+                        "build/divide.o"], cwd=root, check=True, timeout=60)
+        subprocess.run([shutil.which("llvm-ar") or "ar", "rcs", "build/libdivide.a", "build/divide.o"], cwd=root,
+                       check=True, timeout=60)
+        p = subprocess.run([pork, "--hints=no", "--color=never", "--silver", "--silver-jobs=2", "--no-silver-cache",
+                            "--receipt-out=build/libdivide.receipt", "--receipt-library=build/libdivide.a",
+                            "src/divide.cpp", "--", "-std=c++23", "-I", "src", "-I", include],
+                           capture_output=True, text=True, cwd=root)
+        receipt = root / "build" / "libdivide.receipt"
+        check(p.returncode == 0 and receipt.exists(), f"{name}: --receipt-out: exit {p.returncode}: {p.stderr}")
+        receipts.append(receipt.read_text() if receipt.exists() else "")
+    lines = [line for line in receipts[0].splitlines() if line.startswith("  c #line ")]
+    check(lines and all('"../src/divide.cpp"' in line for line in lines),
+          f"receipt: #line not relative to the receipt: {lines[:2]}")
+    check(str(d) not in receipts[0], "receipt: shows the directory it was built in")
+    check(receipts[0] == receipts[1], "receipts of the same library built in two directories differ")
+
+
 def main():
     if shutil.which("cbmc") is None:
         print("receipt_silver: SKIP (no cbmc)")
@@ -159,6 +189,7 @@ def main():
                   f"{name}: with the sources {w.get(name)!r}, with the receipt {v.get(name)!r}")
 
         c_receipt_reasons(pork, d / "c", include)
+        two_directories(pork, d / "two", src, include)
 
     for f in failures:
         print("FAIL " + f)
