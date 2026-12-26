@@ -32,7 +32,7 @@ that the flow holds.
 | Initialization before reading | Stone: a read before assignment is rejected |
 | No aliasing | Stone, G3 (the [loan model](stone_model.md), STN-62) |
 | Frame conditions (`Global`) | Stone: no globals, and the signature is the frame condition. Only non-const reference parameters can change, and G4 makes sure the signature does not lie |
-| `out` parameters | Stricter: an uninitialized local may not be bound to `T&`, not even for a function that always writes it |
+| `out` parameters | As SPARK's `out`: an uninitialized local may be passed to a `T&` or `T *` parameter when the callee writes all of it on every normal return path before reading it (STN-17). A partial write is refused. Narrower in what it covers: a scalar or a struct of scalar fields, and a non-virtual callee whose body is analysed |
 | `Depends` | Pork's Bronze, below |
 
 So Pork's levels do not match SPARK's exactly: Pork's Stone is roughly
