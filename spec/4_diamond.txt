@@ -29,6 +29,10 @@ shared project helpers separately from trusted assumptions. Shared code
 can reproduce a common mistake. A reviewer must establish that R is an
 appropriate specification. Graph checks cannot establish authorship or
 algorithmic independence.
+The signature rules of DIA-1 and DIA-7 apply to I and R. A function
+they only call contributes its translated body and may take any parameter
+Silver translates (a step taking std::span<const T, C>); its body shall
+still return normally without an assumption (DIA-4).
 
 DIA-3  Domain and safety
 Let D be the common valid input states with the reported model bounds.
@@ -127,3 +131,57 @@ require non-null, a pointer to another type and a second place (another
 such pointer, a reference or a receiver) keep the earlier answers:
 `unsupported replacement parameter` and `possible aliasing between input
 objects`.
+
+DIA-8  Loops compared by rounds  [allows]
+A pair under DIA-1 whose two functions are free functions taking one
+parameter v of type std::span<const T> (dynamic extent, by value) and
+returning A, with T and A unsigned integer types other than bool, shall be
+compared for every length of v instead of up to --vector-bound when both
+bodies have these forms and nothing else:
+- R: `A acc = c0;` then `for (T x : v) acc = r(acc, x);` or
+  `for (std::size_t k = 0; k < v.size(); ++k) acc = r(acc, v[k]);`, then
+  `return acc;`;
+- I: `A acc = c1;` `std::size_t k = 0;` then
+  `for (; k + C <= v.size(); k += C) acc = q(acc, v.subspan(k).first<C>());`
+  then `for (; k < v.size(); ++k) acc = r2(acc, v[k]);`, then
+  `return acc;`;
+where C is an integer constant from 2 to 64, the same in the condition,
+the step and the extent; c0 and c1 are constant expressions; a loop body
+is the one statement, with or without braces; and r, q and r2 are free
+functions defined in the unit of the function that calls them, not variadic, whose parameters
+are A and T (q: A and std::span<const T, C>) by value and whose result is
+A. q shall use its part only as `part[j]` with a constant j < C (no
+data(), begin(), subspan or other use), so that its result depends on the
+values of the elements and not on where they are. r, q and r2 are the
+declarations the calls name, bound by USR as in the Silver proofs of R and
+I. The steps shall be Silver on their own without PORK_PRE, without a size
+bound and without a proof for some inputs only; R and I shall have no
+PORK_PRE and no PORK_PROVED_FOR.
+The pair is equal for every v when three loop-free obligations hold for
+every value of their variables:
+  O1  c0 == c1 (the values, compared without a solver);
+  O2  q(a, {x0, ..., x(C-1)}) == r2(...r2(r2(a, x0), x1)..., x(C-1)), q's
+      part a fresh array;
+  O3  r2(a, x) == r(a, x)   (none when r2 is r).
+O2 and O3 are equality queries (DIA-4), sent first to Bitwuzla under
+--diamond-bitwuzla. Then the relation is equal without the size bound of
+DIA-3, with the line `by induction over rounds (C against 1)` under it,
+also when the bounded comparison timed out. A difference the bounded
+comparison found stands: the induction adds a verdict and never takes one
+away. A refuted O2 or O3 is not by itself a different result, since its
+accumulator need not be reachable: the bounded comparison gives the
+verdict, and a relation equal up to the size bound says `size bound limits
+coverage; the rounds differ (C against 1) at` with the values of the
+refuting round. An obligation without an answer changes nothing: the pair
+keeps the bounded comparison and its wording.
+Why this is sound: let F(a, []) = a and F(a, x·xs) = F(r(a, x), xs). R
+returns F(c0, v). After m rounds of I's first loop, k = mC and acc =
+F(c0, v[0, mC)): m = 0 is O1, and one more round gives q(acc, v[mC,
+mC+C)), which by O2 and O3 is C rounds of r from acc, F(acc, v[mC,
+mC+C)), so F(c0, v[0, (m+1)C)). The loop ends with k = n - n % C, each
+round of the second loop extends F by one element (O3), and at k = n acc =
+F(c0, v), R's result. v is not written (a const span; the steps take
+values), the steps are functions of their arguments (Stone; their only
+output is the result), every round is defined on every value (the steps
+are Silver without a precondition), and k + C cannot wrap (k + C <= n
+<= PTRDIFF_MAX).

@@ -237,9 +237,28 @@ struct Replacement {
   bool operator==(const Replacement&) const = default;
 };
 
+// DIA-8: the loop of one function of a pair, by rounds of a step. The
+// reference folds its step over the span one element a round (chunk 0);
+// the implementation folds a step over C elements, then the rest one by
+// one.
+struct Rounds {
+  std::string start;      // the accumulator's start value, in decimal
+  std::string acc, elem;  // the C types of the accumulator and the element
+  std::string step, stepUsr;  // the step of one element (C name, USR)
+  unsigned chunk = 0;
+  std::string chunkStep, chunkStepUsr;
+  // O2: the C harness proving that one round of chunkStep is chunk rounds
+  // of step, for every accumulator and every element.
+  std::string chunkHarness{};
+  bool operator==(const Rounds&) const = default;
+};
+
 struct Comparison {
   std::string executable{};  // Optional definition without induction branches.
   std::string predicate, inputs, arguments, result, signature, unsupported;
+  // Why the body alone cannot run in a comparison. A function the pair
+  // only calls needs no more; unsupported also covers the signature.
+  std::string bodyUnsupported{};
   std::string copies, copiedArguments, observations, model;
   bool alternative = false;
   // Equal read-only signatures share one input. Dynamic spans also
@@ -254,6 +273,7 @@ struct Comparison {
   Buffer buffer = Buffer::none;
   bool variableArithmetic = false;  // auto solver hint for Diamond equality
   bool constantDivision = false;  // solver hint only, no change to the executable body
+  std::optional<Rounds> rounds{};
   bool operator==(const Comparison&) const = default;
 };
 

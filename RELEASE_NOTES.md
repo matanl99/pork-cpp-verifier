@@ -9,6 +9,22 @@ Changes since 0.17.0.
 
 ### Changes that may change a verdict or stop a run
 
+- **Diamond: loops compared by rounds** (DIA-8). A replacement that folds
+  a step over C elements a round, then the rest one by one, against a
+  reference that folds its step one element a round, is compared for
+  every length of its span, not only up to `--vector-bound`. Three facts
+  without a loop are proved over every value: the same start, one round
+  of the replacement as C rounds of the reference, and the same step for
+  the rest. The relation then says `by induction over rounds (4 against
+  1)`. With `--diamond-bitwuzla` these queries go to Bitwuzla first; under
+  SAT they may time out, and the pair keeps the bounded comparison and its
+  wording. A difference the bounded comparison finds still stands.
+- **Diamond: a function the pair only calls may take any parameter Silver
+  translates** (DIA-2). A step taking `std::span<const T, C>` made the
+  whole pair `not silver (model limit): ... unsupported replacement
+  parameter`. Now only the pair's own signatures are checked, and a
+  called function contributes its body.
+
 - **`__builtin_memset`, `__builtin_memcpy` and `__builtin_memmove` are
   judged as `std::memset`, `std::memcpy` and `std::memmove`** (STN-17).
   The builtins are allowed in the same forms, with the same conditions,

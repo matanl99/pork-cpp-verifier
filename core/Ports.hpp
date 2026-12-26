@@ -59,6 +59,8 @@ inline constexpr std::string_view kDiamondDivision = "/* pork: diamond constant 
 // timeout or a crash there goes on to the usual SAT run, so that no answer
 // of that run is lost.
 inline constexpr std::string_view kDiamondEquality = "/* pork: diamond equality */";
+// DIA-8: the property of the loop-free round obligations O2 and O3.
+inline constexpr std::string_view kDiamondRounds = "pork: the rounds differ";
 
 // SLV-81, SLV-86: en loop med ett konstant antal varv K över --unwind
 // får gränsen K, och programmet säger hur många varv bevisaren behöver med

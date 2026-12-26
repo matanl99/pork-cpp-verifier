@@ -224,6 +224,31 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
                 assert rows[name]["level"] == "stone" and "PORK_EQUIVALENT: timeout" in line, text
             assert "Bitwuzla answered" not in log[0], log[0]
 
+        # DIA-8: a hash folded one element a round against four elements a
+        # round, by step functions. With --diamond-bitwuzla the rounds are
+        # proved for every value, so the pair is Diamond for every length;
+        # a wrong round is still refuted, with the input and both results.
+        steps = (root / "tests/data/diamond/rounds_steps.cpp").read_text()
+        (folder / "steps").mkdir()
+        rows, text = check(folder / "steps", {"rounds_steps.cpp": steps}, "--silver-hunt=0", "--diamond-bitwuzla")
+        fast = rows["hash_fast"]
+        assert fast["level"] == "diamond" and fast["size_bound"] == 0, text
+        assert "by induction over rounds (4 against 1)" in fast["diamond"]["detail"], text
+        wrong = rows["hash_fast_wrong"]["diamond"]
+        assert wrong["status"] == "different" and "implementation = " in wrong["detail"], text
+        # Without the option, and with it but without Bitwuzla, the rounds
+        # time out under SAT and the pair keeps the bounded comparison and
+        # its wording.
+        for where, flags, environment in (("steps-default", (), None),
+                                          ("steps-sat", ("--diamond-bitwuzla",), env)):
+            (folder / where).mkdir()
+            rows, text = check(folder / where, {"rounds_steps.cpp": steps}, "--silver-hunt=0",
+                               "--silver-timeout=2", *flags, env=environment)
+            line = next(l for l in text.splitlines() if " hash_fast: " in l)
+            assert rows["hash_fast"]["level"] == "stone" and "PORK_EQUIVALENT: timeout" in line, text
+            assert "induction over rounds" not in text, text
+            assert rows["hash_fast_wrong"]["diamond"]["status"] == "different", text
+
     readonly = root / "tests/data/diamond/readonly.cpp"
     rows, text = check(folder, {"readonly.cpp": readonly.read_text()}, "--vector-bound=4")
     for name in ("array_loop", "fixed_loop", "ranged"):

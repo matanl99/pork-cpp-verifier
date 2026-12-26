@@ -119,6 +119,62 @@ Diamond. A limit on the implementation alone does not extend coverage.
 Fixed extents use the exact element count. A fixed span must fit the
 comparison storage (`--vector-bound` plus `--vector-growth`).
 
+## Loops compared by rounds
+
+A dynamic span without such a bound can still be compared for every
+length when both functions fold a step over it (DIA-8). The reference
+takes one element a round, and the replacement takes C elements a round,
+then the rest one by one:
+
+```cpp
+unsigned mix(unsigned acc, unsigned x) { return acc * 31u + x; }
+
+unsigned mix_four(unsigned acc, std::span<const unsigned, 4> part) {
+  return acc * 923521u + part[0] * 29791u + part[1] * 961u + part[2] * 31u + part[3];
+}
+
+unsigned hash(std::span<const unsigned> v) {
+  unsigned acc = 7;
+  for (unsigned x : v) acc = mix(acc, x);
+  return acc;
+}
+
+PORK_EQUIVALENT(hash)
+unsigned hash_fast(std::span<const unsigned> v) {
+  unsigned acc = 7;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) acc = mix_four(acc, v.subspan(k).first<4>());
+  for (; k < v.size(); ++k) acc = mix(acc, v[k]);
+  return acc;
+}
+```
+
+Pork then proves three facts without a loop, over every value: the two
+start values are the same, one round of `mix_four` is four rounds of
+`mix`, and the rest's step is the reference's. The induction over the
+rounds is written once, in the rule. With `--diamond-bitwuzla` and
+Bitwuzla installed, these queries take a fraction of a second:
+
+```
+hash_fast: diamond: assuming std::span size <= PTRDIFF_MAX / element size, std::span
+  equivalent to hash [...] at hash.cpp:18:1, domain covered, equal
+  shared helper mix
+  by induction over rounds (4 against 1)
+```
+
+Without the option, SAT may not prove the rounds of a product within the
+time limit. The pair then keeps the bounded comparison and its wording.
+A round that is wrong is still found by the bounded comparison, with the
+input and both results. A round that differs only for an accumulator the
+loop never reaches is reported as `size bound limits coverage; the
+rounds differ (4 against 1) at` with the values, and the relation stays
+bounded.
+
+The steps take their values by value, have no `PORK_PRE`, and are Silver
+on their own. The round reads its part only as `part[j]` with a constant
+`j`. Any other spelling of the loops is compared as before. The exact
+forms are in [spec/4_diamond.txt](../spec/4_diamond.txt), DIA-8.
+
 ## Replacing a pointer and count
 
 A free function taking a dynamic `std::span<const T>` by value may name

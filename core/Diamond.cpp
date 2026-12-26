@@ -38,13 +38,19 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (id != impl.usr && !verdicts.at(id).provedFor.empty())
       return "requires unrestricted Silver evidence for " + f.name;
     const auto& c = **f.c;
-    if (!c.comparison.unsupported.empty()) return f.name + ": " + c.comparison.unsupported;
+    // DIA-1: the pair's own signatures are compared; a function they only
+    // call contributes its body, so its parameters may be of any form Silver
+    // translates (a step taking std::span<const T, C>).
+    const bool called = id != impl.usr && id != b.reference;
+    if (const auto& why = called ? c.comparison.bodyUnsupported : c.comparison.unsupported; !why.empty())
+      return f.name + ": " + why;
     const bool buffer = !b.bufferReferenceSignature.empty();
     const auto role = sameBuffer && (id == impl.usr || id == b.reference) ? (**impl.c).comparison.buffer
                     : buffer && id == impl.usr ? Comparison::Buffer::span
                     : buffer && id == b.reference ? Comparison::Buffer::pointer
                     : Comparison::Buffer::none;
-    if (c.comparison.buffer != role || (sameBuffer && role != Comparison::Buffer::none && c.comparison.sharedInputs.empty()))
+    if (!called && (c.comparison.buffer != role ||
+                    (sameBuffer && role != Comparison::Buffer::none && c.comparison.sharedInputs.empty())))
       return f.name + ": unsupported buffer signature";
     if (id == impl.usr && c.comparison.signature != b.signature) return "definition signature mismatch";
     if (id == b.reference && c.comparison.signature != (buffer ? b.bufferReferenceSignature : b.signature))
@@ -85,6 +91,10 @@ struct Query {
   bool bounded, alternative;
   unsigned spanBound;
   std::string scope, domain;
+  // DIA-8: the loop-free obligations O2 and O3, and how the rounds compare
+  // ("4 against 1"); empty when the pair does not have the forms.
+  std::vector<std::string> rounds{};
+  std::string roundsWords{};
 
   std::string program(Stage stage) const {
     if (stage == Stage::witness)
@@ -117,6 +127,40 @@ bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
   if (stage == Stage::witness) d.domain = "nonempty";
   if (stage == Stage::coverage) d.domain = "covered";
   return true;
+}
+
+// DIA-8: both functions have the loop forms, the steps are proved Silver
+// on every value without a precondition, and the starts agree (O1). The
+// programs of O2 and O3 then decide; none when the forms do not hold.
+std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence& verdicts, const CFunction& impl,
+                                          const CFunction& ref, const std::string& program, std::string& words) {
+  const auto& i = impl.comparison.rounds;
+  const auto& r = ref.comparison.rounds;
+  if (!i || !r || i->chunk < 2 || r->chunk != 0 || i->acc != r->acc || i->elem != r->elem || i->start != r->start)
+    return {};
+  auto unbounded = [&](const std::string& usr) {
+    auto f = facts.find(usr);
+    auto v = verdicts.find(usr);
+    return f != facts.end() && v != verdicts.end() && f->second.c && *f->second.c &&
+           v->second.kind == Verdict::Kind::silver && v->second.provedFor.empty() && v->second.sizeBound == 0 &&
+           (**f->second.c).satisfiable.empty() && !(**f->second.c).bodyBounded;
+  };
+  for (const auto* usr : {&i->stepUsr, &i->chunkStepUsr, &r->stepUsr})
+    if (!unbounded(*usr)) return {};
+  for (const auto* c : {&impl, &ref})
+    if (!c->satisfiable.empty() || !c->proofDomain.empty()) return {};
+  const std::string marker = std::string(kDiamondEquality) + "\n";
+  std::vector<std::string> programs{program + marker + i->chunkHarness};
+  if (i->stepUsr != r->stepUsr) {
+    programs.push_back(program + marker + i->acc + " pork_rounds_acc(void);\n" + i->elem +
+                       " pork_rounds_elem(void);\nvoid pork_harness(void) {\n" + i->acc +
+                       " pork_ra = pork_rounds_acc();\n__CPROVER_input(\"input acc\", pork_ra);\n" + i->elem +
+                       " pork_rx = pork_rounds_elem();\n__CPROVER_input(\"input x\", pork_rx);\n"
+                       "__CPROVER_assert(" + i->step + "(pork_ra, pork_rx) == " + r->step + "(pork_ra, pork_rx), \"" +
+                       std::string(kDiamondRounds) + "\");\n}\n");
+  }
+  words = std::to_string(i->chunk) + " against 1";
+  return programs;
 }
 
 std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence& verdicts,
@@ -163,8 +207,10 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   std::string scope;
   if (!i.proofDomain.empty())
     scope = "__CPROVER_assume(" + i.name + "__scope(" + a.arguments + "));\n";
-  return Query{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative,
-               spanBound.value_or(0), scope, i.proofDomain};
+  Query q{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative,
+          spanBound.value_or(0), scope, i.proofDomain};
+  q.rounds = roundObligations(facts, verdicts, i, r, *program, q.roundsWords);
+  return q;
 }
 
 }  // namespace
@@ -210,10 +256,39 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
           if (answers[k] && answers[k]->empty()) v.provedFor = q.domain;
         }
       }
+      // DIA-8: the rounds decide for every length when O2 and O3 hold. A
+      // difference the bounded comparison found stands; a refuted round is
+      // a note, and the bounded comparison gives the verdict.
+      bool byRounds = false;
+      std::string roundsNote;
+      if (stage == Stage::equality && !q.rounds.empty() &&
+          !(answers[k] && !answers[k]->empty())) {
+        byRounds = true;
+        for (const auto& program : q.rounds) {
+          auto o = prover.prove(program);
+          if (o && o->empty()) continue;
+          byRounds = false;
+          if (o) {
+            const auto& failure = o->front();
+            roundsNote = "the rounds differ (" + q.roundsWords + ")";
+            if (auto inputs = failure.modelInputs; !inputs.empty()) {
+              while (inputs.ends_with('\n')) inputs.pop_back();
+              roundsNote += " at\n" + inputs;
+            }
+          }
+          break;
+        }
+        if (byRounds) answers[k] = std::vector<ProofFailure>{};
+      }
       // A failed stage keeps whether the prover stopped at a limit, so the
       // report names the limit and not a tool error.
       if (!answers[k] && !answers[k].error().notRun) v.limitHit = hitLimit(answers[k].error());
       if (!accept(stage, answers[k], d)) continue;
+      if (byRounds) {
+        v.limitHit = false;
+        q.bounded = false;
+        q.spanBound = 0;
+      }
       if (stage != Stage::equality) next.push_back(std::move(q));
       else {
         d.status = "equal";
@@ -223,6 +298,8 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         d.proved = !q.bounded && v.provedFor.empty() && v.gold.status == GoldResult::Status::proved;
         if (!v.provedFor.empty()) d.detail = "proved for " + v.provedFor;
         if (q.bounded) d.detail = "size bound limits coverage";
+        if (byRounds) d.detail = "by induction over rounds (" + q.roundsWords + ")";
+        else if (!roundsNote.empty() && q.bounded) d.detail = "size bound limits coverage; " + roundsNote;
         if (q.spanBound && (!v.sizeBound || q.spanBound < v.sizeBound)) v.sizeBound = q.spanBound;
       }
     }

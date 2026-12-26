@@ -299,6 +299,7 @@ class Translator {
   void buildOracle(const TranslationSignature&, const TranslationHarness&);
   void buildComparison(const TranslationSignature&, const TranslationHarness&, const std::vector<Cond>&,
                        const std::string& proofConditionText);
+  void buildRounds();  // DIA-8
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");

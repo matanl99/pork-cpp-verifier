@@ -520,6 +520,7 @@ def run_case(pork, case, files, extra, prover):
     counted = {}  # domord -> antal domrader, mot sammanfattningen
     summary = None
     difference = False  # under a verdict whose reason is a PORK_EQUIVALENT difference
+    relation = False  # under the `  equivalent to` line of a Diamond relation
     for line in proc.stdout.splitlines():
         # Sammanfattningen sist (`pork: 4 functions: 1 stone, 3 not-stone`):
         # ingen dom, men dess tal ska stämma med domraderna.
@@ -548,7 +549,13 @@ def run_case(pork, case, files, extra, prover):
         # and under a PORK_EQUIVALENT reason the input and the two results
         # of a difference, ending in an empty line: no verdict.
         if line.startswith("  equivalent to "):
+            relation = True
             continue
+        # The lines under the relation (`  shared helper f`, `  size bound
+        # limits coverage`, DIA-8's rounds and their inputs): no verdict.
+        if relation and line.startswith("  "):
+            continue
+        relation = False
         if difference and (line.startswith("    ") or not line):
             continue
         m = OUTPUT.match(line)
