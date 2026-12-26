@@ -2132,7 +2132,10 @@ stop`), and the condition is assumed and checked whole. The same loop as a
 while loop
   std::size_t k = K0; while (<condition>) { <round> <step of k>; }
 with the declaration of k right before the loop (k keeps its last value
-after it), a loop down
+after it), the same for loop without an init
+  std::size_t k = K0; for (; <condition>; <step of k>) <round>
+with the declaration of k right before it (k also keeps its last value),
+a loop down
   for (std::size_t k = E; k-- > 0;) <round>   (or k-- != 0)
   std::size_t k = E; while (k-- > 0) <round>
 with E of the forms of a fixed bound, read once before the first round

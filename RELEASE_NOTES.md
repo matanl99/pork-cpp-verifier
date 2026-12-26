@@ -7,7 +7,7 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 Changes since 0.17.0.
 
-### Stone
+### Changes that may change a verdict or stop a run
 
 - **`__builtin_memset`, `__builtin_memcpy` and `__builtin_memmove` are
   judged as `std::memset`, `std::memcpy` and `std::memmove`** (STN-17).
@@ -16,6 +16,13 @@ Changes since 0.17.0.
   `__builtin_memset(&x, 0, sizeof x)` did not count as a write of `x`,
   and a read of `x` after it was refused as uninitialized. The unit must
   declare the library function (`<cstring>`).
+
+- **A for loop without an init, its counter declared right before it.**
+  `std::size_t i = 0; for (; i + 4 <= v.size(); i += 4) ...` is proved by
+  induction as the while form is (SLV-125), with `i` keeping its last
+  value after the loop; a loop by hand four at a time followed by a loop
+  over the rest is then Silver for every size instead of up to
+  --vector-bound.
 
 ## 0.17.0
 

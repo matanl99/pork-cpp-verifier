@@ -160,6 +160,20 @@ std::optional<Translator::Induction> Translator::induction(const ForStmt& f) con
     if (!countedDown(ind, *d, f.getCond())) return std::nullopt;
     return ind;
   }
+  // SLV-125: `std::size_t k = K0; for (; <condition>; <step of k>)`, the
+  // declaration right before the loop, as in the while form: k lives on
+  // after the loop with the value it ends with.
+  if (k == nullptr && f.getInit() == nullptr) {
+    DynTypedNodeList ps = ctx_.getParentMapContext().getParents(f);
+    const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
+    if (outer == nullptr) return std::nullopt;
+    const Stmt* before = nullptr;
+    for (const Stmt* c : outer->body()) {
+      if (c == &f) break;
+      before = c;
+    }
+    k = counterDecl(before);
+  }
   if (k == nullptr) return std::nullopt;
   Induction ind;
   ind.init = f.getInit();
