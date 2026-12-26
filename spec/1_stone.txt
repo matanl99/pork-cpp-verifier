@@ -38,7 +38,10 @@ initialise), the object as a base (`Coordinates& c = p`) is the whole
 object for aliasing, and a field hidden by one of the same name is another
 field. Silver translates a class with bases as a flat C struct, the base
 fields first; a base initializer or a braced list with the base as an
-element is not translated (SLV-2).
+element is not translated (SLV-2). In a C program this rule is not applied yet: a
+struct or union of C is no value type, and the reason says so (`(a struct
+in C: Stone checks a struct as a value type (STN-2) only in C++ so far)`,
+`(U is a union)`) rather than naming the type alone.
 
 STN-3  Non-value types  [rejects]
 Pointers, references, arrays and volatile-qualified types shall not be

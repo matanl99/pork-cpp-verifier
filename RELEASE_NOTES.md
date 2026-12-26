@@ -24,6 +24,14 @@ Changes since 0.17.0.
   over the rest is then Silver for every size instead of up to
   --vector-bound.
 
+### Changes to the output
+
+- **A refused C struct says why.** In C, a function that returns a
+  struct or takes a pointer to one was refused with only the type
+  (`return type struct S`, `parameter 'p' has type struct P *`). Stone
+  does not yet treat a C struct as a value type, and the reason now says
+  so and names STN-2; a C union is named as a union. No verdict changes.
+
 ## 0.17.0
 
 Changes since 0.16.0.

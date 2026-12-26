@@ -309,6 +309,13 @@ class TypeRules {
       }
       return std::nullopt;
     }
+    // A struct or union of C is a RecordDecl but not a CXXRecordDecl: the
+    // rules for classes above have not been carried over to it, so it is
+    // no value type. The reason says that, not some flaw of its own.
+    if (const RecordDecl* rd = c->getAsRecordDecl()) {
+      if (rd->isUnion()) return " (" + typeName(c) + " is a union)";
+      return " (a struct in C: Stone checks a struct as a value type (STN-2) only in C++ so far)";
+    }
     return "";
   }
 
