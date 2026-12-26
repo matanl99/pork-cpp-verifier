@@ -325,10 +325,13 @@ class TypeRules {
   // A struct of C holds no pointer, so the walk ends.
   std::optional<std::string> cStructReason(const RecordDecl& decl) {
     const RecordDecl* rd = decl.getDefinition();
-    // `typedef struct { ... } T;` is named by its typedef.
+    // `typedef struct { ... } T;` is named by its typedef. A struct with
+    // neither a tag nor a typedef (`struct { int *p; } in;`) is the field's
+    // type, which the reason around this one has just named with its place.
     auto nameOf = [](const RecordDecl& r) {
       if (const TypedefNameDecl* td = r.getTypedefNameForAnonDecl()) return td->getNameAsString();
-      return r.getNameAsString();
+      std::string tag = r.getNameAsString();
+      return tag.empty() ? std::string("the unnamed struct") : tag;
     };
     std::string name = nameOf(rd != nullptr ? *rd : decl);
     if (rd == nullptr) return name + " is incomplete";

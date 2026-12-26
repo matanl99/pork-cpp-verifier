@@ -52,6 +52,12 @@ Changes since 0.17.0.
 
 ### Changes to the output
 
+- **A refused C struct without a tag or a typedef is named.** The reason
+  for a field of `struct Outer { struct { int *p; } in; }` said `field
+  'p' of  is a pointer`, with the name left empty. It now says `field 'p'
+  of the unnamed struct`, after the type has been given with its place
+  (STN-260).
+
 - **A refused C union says why.** In C, a function that returns a union
   or takes one was refused with only the type (`return type union U`);
   the reason now names it as a union (`U is a union`). No verdict

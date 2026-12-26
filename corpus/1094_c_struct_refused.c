@@ -51,3 +51,16 @@ int union_field(struct HasU h) { return h.u.i; }
 // rules: STN-260
 // expect: not-stone: parameter 'u' has type union U (U is a union)
 int union_itself(union U u) { return u.i; }
+
+// A struct without a tag or a typedef is named as the unnamed struct, once
+// its type has been given with its place.
+struct Nested { struct { int *p; } in; };
+struct NestedUnion { struct { union { int i; float x; } u; } in; };
+
+// rules: STN-260
+// expect: not-stone: (field 'p' of the unnamed struct is a pointer (STN-260: not yet in a struct of C)))
+int unnamed_pointer(struct Nested s) { return s.in.p != 0; }
+
+// rules: STN-260
+// expect: not-stone: (field 'u' of the unnamed struct is a union (STN-260)))
+int unnamed_union(struct NestedUnion s) { return s.in.u.i; }
