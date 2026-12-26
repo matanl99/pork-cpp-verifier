@@ -1237,6 +1237,10 @@ pass it on, compare it or offset it (`which uses 'out' other than as
 '*out' or 'out->f'`). After the call the local counts as assigned, and
 `&x` there is no address taken before assignment. All or nothing: a
 callee that writes only some fields gives the local no value.
+A path that ends in a call that does not return (a failed assert's
+`__assert_fail`, a trusted `abort`, a `[[noreturn]]` function, STN-113)
+is no return path, in both forms: `assert(a >= 0); e = a;` writes all of
+`e`.
 A `for` loop `for (int i = c0; i < c1; ++i)` (also `<=`, `i++`) with integer
 constants c0 < c1 (c0 <= c1 for `<=`), where i is only read in the body and
 the loop has no condition variable, runs at least once. A local scalar

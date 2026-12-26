@@ -1008,10 +1008,16 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     }
     return s;
   };
-  // Written: the intersection over the paths in.
+  // Written: the intersection over the paths in. A block that ends in a
+  // call that does not return (a failed assert's __assert_fail, abort, a
+  // [[noreturn]] function, which STN-113 holds to that) reaches the exit
+  // in the CFG, but it is no return: the path writes everything there.
   auto entry = dataflow::mustEntries<Set>(
       *cfg, [&](const CFGBlock& b, const Set& s) { return transfer(b, s, false); },
-      [](const CFGBlock&, const CFGBlock&, Set&) {});
+      [&](const CFGBlock& from, const CFGBlock& to, Set& s) {
+        if (from.hasNoReturnElement() && &to == &cfg->getExit())
+          for (const auto& [v, t] : targets) all(s, v);
+      });
   for (const CFGBlock* b : *order)
     if (auto it = entry.find(b); it != entry.end()) transfer(*b, it->second, true);
   if (auto exit = entry.find(&cfg->getExit()); exit != entry.end())

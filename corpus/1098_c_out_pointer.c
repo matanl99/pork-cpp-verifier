@@ -5,6 +5,8 @@
 // callee uses the pointer only as `*out` and `out->f`: it does not store,
 // pass on, compare or offset it.
 
+#include <assert.h>
+
 struct P { int x; int y; };
 struct Q { struct P in; int z; };
 
@@ -229,4 +231,38 @@ int read_before(void) {
   int y = x;
   set(&x);
   return x + y;
+}
+
+// A failed assert does not return (__assert_fail): the path is no return
+// path, and the callee still writes all of *out on every one. A plain
+// return before the write still leaves it unwritten.
+// rules: STN-17, STN-130
+// expect: stone: requires non-null 'out'
+void checked(int a, int *out) {
+  assert(a >= 0);
+  *out = a;
+}
+
+// rules: STN-17
+// expect: stone
+int use_checked(int a) {
+  int x;
+  checked(a, &x);
+  return x;
+}
+
+// rules: STN-17, STN-130
+// expect: stone: requires non-null 'out'
+void checked_early(int a, int *out) {
+  assert(a != 3);
+  if (a < 0) return;
+  *out = a;
+}
+
+// rules: STN-17
+// expect: not-stone: local variable 'x' without initializer is passed to 'checked_early', which may return without writing all of 'out'
+int use_checked_early(int a) {
+  int x;
+  checked_early(a, &x);
+  return x;
 }

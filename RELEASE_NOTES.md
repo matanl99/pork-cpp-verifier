@@ -93,6 +93,15 @@ section before upgrading a project that is checked in a build.
 
 ### Stone and Silver
 
+- **An assert before the write of an out parameter** (STN-17). A callee
+  that asserts and then writes its `T&` or `T *out` parameter
+  (`assert(a >= 0); e = a;`) wrote it on every return, but its callers
+  were refused with `which may return without writing all of 'e'`: the
+  failed assert's path was counted as a return. A path that ends in a
+  call that does not return (`__assert_fail`, a trusted `abort`, a
+  `[[noreturn]]` function) is now no return path, so the local counts as
+  assigned after the call.
+
 - **Silver translates observing pointer fields** (SLV-201). A field
   `const T *` of a class (STN-172) or of a struct of C (STN-260) is a
   pointer in C: an input's field is null or points to an object of its

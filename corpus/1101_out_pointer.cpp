@@ -3,6 +3,8 @@
 // that writes all of it first and uses the pointer only as `*out` and
 // `out->f`.
 
+#include <cassert>
+
 struct P {
   int x;
   int y;
@@ -73,4 +75,31 @@ int use_virtual(const Base& b) {
   int x;
   b.put(&x);
   return x;
+}
+
+// A failed assert does not return, in either form (T& and T *out), also
+// for a static member function.
+struct Checks {
+  // rules: STN-17, STN-130
+  // expect: stone
+  static void to_ref(int a, int& e) {
+    assert(a >= 0);
+    e = a;
+  }
+  // rules: STN-17, STN-130
+  // expect: stone: requires non-null 'e'
+  static void to_pointer(int a, int* e) {
+    assert(a >= 0);
+    *e = a;
+  }
+};
+
+// rules: STN-17
+// expect: stone
+int use_checks(int a) {
+  int r;
+  int p;
+  Checks::to_ref(a, r);
+  Checks::to_pointer(a, &p);
+  return r + p;
 }
