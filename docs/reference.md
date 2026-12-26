@@ -114,6 +114,161 @@ Diagnostics and broken requirements go to stderr.
 (`PORK_STONE` or `PORK_DEPENDS`), and 2 when the analysis could not run (a
 compile error, a missing trust file).
 
+### Marks, summary and progress
+
+The mark first on each line shows what the function reached:
+
+| Mark | Means |
+|---|---|
+| 🗿 🥉 🥈 🥇 💎 | the highest level reached, Stone, Bronze, Silver, Gold or Diamond (green) |
+| 👺 | not Stone (red) |
+| 📦 | trusted: the body is not analysed (yellow) |
+| ⏳ | after the first mark: the prover gave no answer (timeout, out of memory) |
+| 🛑 🔶 💥 | on stderr: an error, a warning, pork itself stopped |
+| 🚨 | on stderr: the functions Silver got no answer for, listed last |
+| 🐷 | pork's own mark, before the summary |
+| 🛡️ | before the Shield verdict of a built executable (`🛡️ Shield: gold`), not before a function |
+
+A level that fell after the one reached is bold (`🗿 … f: stone: not
+bronze: …`). `--verdict=emoji` leaves out the verdict word, `--verdict=word`
+leaves out the marks, and `--verdict=both` (default) shows both.
+`--color=never` turns colour and marks off and `--color=always` turns them on
+also when the output is not a terminal; stdout and stderr are decided each on
+its own. Setting `NO_COLOR` ([no-color.org](https://no-color.org)) has the
+same effect as `never` unless `--color=always` is given. Redirected to a file
+or a pipe, the output is plain text whatever `--verdict` says, so scripts can
+read it.
+
+The last line on stdout counts, for each level, the functions that reached
+it or a higher one: a silver function is also bronze and stone, so
+`pork: 4 functions: 3 stone, 2 bronze, 1 silver, 1 not-stone` means three
+of the four are stone, two of those at least bronze, one silver. Trusted and
+not-stone are counted apart, so stone, trusted and not-stone add up to all
+the functions. The words are coloured as in the verdicts. A level no
+function reached is left out, except not-stone, which always stands there:
+`0 not-stone` is the news, gold with `--gold` and diamond with
+`--diamond` or `--all`. A silver proof that holds only for inputs up to
+`--vector-bound` elements says `silver (up to 16 elements)`, and the summary
+says how many of the silver ones that is: `2 silver (1 of them only up to a
+size bound)` (SLV-128). A
+`std::vector` of integers that the proof only takes by reference and uses in
+place is proved for every size (SLV-130). With emojis it is one level a line under
+🐷, pork's own mark (as in `--version` and the overview in `--help`), each
+with its emoji first:
+
+```
+🐷 4 functions:
+🗿 3 stone
+🥉 2 bronze
+🥈 1 silver
+👺 1 not-stone
+```
+
+`--summary=no` leaves the summary out. It never starts with
+`file:line:column:`, so a script that reads the verdict lines does not see
+it. A function Silver got no answer for is not proved either way: it
+counts at the level it reached, and the silver count is the proved
+functions only. Those without an answer are counted and named last on
+stderr, out of all the functions (`21 of the 60 functions got no answer
+within the limits: …`), with 🚨 first when emojis are on, and each of
+their verdict lines has ⏳.
+
+Stone does not check values (index bounds, overflow, division by zero and
+the like); Silver does. A run without `--silver` says so once, last on
+stderr, whenever a function is Stone: `pork: stone checks lifetimes, loans
+and ownership, not values: index bounds, overflow, division by zero and
+other run-time errors are checked by --silver` (STN-198). `--summary=no`
+leaves that line in place.
+A function that Silver gave no answer for, or whose proof stopped at a
+bound of the model or at a form that is not translated, has a line under
+its verdict with the checks of its own code that are not done, as the
+prover lists them before it proves anything: `unchecked: precondition of
+'std::span::operator[]' (lines 6, 7), overflow (line 9)`, `unchecked
+beyond the model: …` after a bound, `unchecked: unknown` when there is no
+program to list them from (SLV-150).
+
+On a terminal pork shows how far it has come on one line of stderr
+(`pork: [3/9] files analysed, last src/a.cpp`, then the Silver proofs:
+they are counted as programs, and one function can need several), written over in
+place and erased before the verdicts. `--progress=no` turns it off and
+`--progress=yes` on; by default it is on when stderr is a terminal that may
+get escape sequences (not with `--color=never` or `NO_COLOR`). Piped or
+redirected, the output is byte for byte the same as without it.
+
+`--summary=units` writes, before that line, the classes and the files whose
+functions all reached Stone (or a higher level), each with the union of what
+they assume; a unit that lacks a single function names it:
+
+```
+pork: classes: 1 of 2 wholly stone
+pork:  stone 3/3  ns::Ring; assuming std::array
+pork:        1/2  ns::Parser; all but ns::Parser::feed
+pork: files: 0 of 1 wholly stone
+pork:        4/5  ring.cpp; all but ns::Parser::feed
+pork: reasons: 1 own not-stone reason
+pork:  1  global (STN-22): uses variable '…' with static storage
+pork: 5 functions: 4 stone, 1 not-stone
+```
+
+With emojis 🗿 marks a wholly Stone unit. A class template counts all its
+analysed instances together; a trusted function is not Stone (its body is
+not analysed). After the files come the three most common kinds of
+not-stone reason (the kinds of `--reasons-out`), counting only the functions'
+own reasons: `calls non-stone 'f'` only passes one on. Each kind shows its
+most common text with the names left out (`'…'`) and without the
+explanation in parentheses. These lines start with `pork:` too.
+
+A line starts with the file path as it was given on the command line, as in
+compiler diagnostics. Assumptions are written per class: trusted members of
+`std::basic_string<char>` become `std::string`, and `std::allocator` or
+`std::char_traits` are left out when a type that owns them is in the list
+(`assuming output std::cout, std::string, std::vector`). Other kinds of
+assumption, such as `output std::cout` or `throws E`, come first.
+`--assumptions=full` lists every trusted name as it stands in the trust files
+(`std::basic_string::size, type std::allocator`).
+
+### Generated files
+
+| When | Files | How they are used |
+|---|---|---|
+| Configure and build Pork | `build/pork`, `build/pork_unit_tests`, and `build/compile_commands.json` | Run `pork` to analyze code and use CTest to run the test suite. The compilation database records the compiler flags for Pork's own sources. To analyze another project, use that project's database. |
+| Configure Pork | `build/generated/std.txt` and `build/generated/StdSummaries.cpp` | CMake copies the standard-library loan summaries and embeds their contents in the executable through the generated C++ source. Edit `summaries/std.txt` to change the build input. |
+| Run Silver | Temporary C programs and prover output | Pork passes the generated C to CBMC or ESBMC and reads the prover's result before cleaning up the temporary files. ESBMC also receives a temporary compatibility header. |
+| Run Silver with caching enabled | JSON files under `$XDG_CACHE_HOME/pork/silver`, or `~/.cache/pork/silver` by default | Pork reuses stored prover results for matching inputs and settings. Use `--no-silver-cache` to prove everything again: nothing is read, and only proofs and findings are saved. |
+
+Pork prints analysis verdicts to standard output and diagnostics to standard
+error. To inspect the exact C input sent to the prover, run a file with `--keep-c`:
+
+```sh
+./build/pork --silver --keep-c build/proof-inputs example.cpp -- -std=c++20 -Iinclude
+```
+
+This keeps numbered files such as `build/proof-inputs/silver_1.c`. Use them
+to inspect the translation or investigate a Silver finding. With
+`--keep-c`, Pork bypasses the cache so the C files are actually generated.
+Use a fresh output directory to retain files from multiple runs.
+
+## A CMake project
+
+For a CMake project using Ninja, generate a compilation database and run
+Pork from the target project's root:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+/path/to/pork/build/pork -p build src/main.cpp src/core/*.cpp
+```
+
+`-p build` points to the directory containing `compile_commands.json`.
+The file arguments select the translation units to analyze. Include all
+relevant source files to cover the whole project. Add `--flow` to show
+inferred dependencies or `--silver` to check for runtime errors. Pork also
+warns about statements and conditions in Stone functions that have no effect,
+such as `if (valid);` or a check whose result is discarded (`--no-warnings`
+turns this off). The compiler's own warnings from the project's flags
+(`-Wall` and the like) are not shown, as they are not Pork's findings;
+`--compiler-warnings` shows them. Compile errors are always shown. Run
+`pork --help` for more options.
+
 ## Annotations
 
 Include `<pork/annotations.hpp>` (C: `<pork/annotations.h>`, [below](#in-c)). In an ordinary build every annotation
@@ -386,6 +541,22 @@ Shield report the restriction and cap the exported level at Stone. Under
 and in Shield (`--shield=DIR --diamond`). Receipts
 omit the restricted contract.
 
+In [the multiplication example](../examples/proved_for.cpp),
+`PORK_PROVED_FOR(y <= 10)` lets Pork retry a hard proof for small values
+of `y`. Calls with larger values remain legal.
+
+```sh
+./build/pork --gold --silver-timeout=3 examples/proved_for.cpp -- -std=c++23 -Iinclude
+```
+
+A complete proof gets the usual verdict. If only the retry succeeds, expect
+a label such as `gold (proved for y <= 10)`. A counterexample at any input
+allowed by the contract still counts as a finding.
+
+A restricted proof gives no guarantee for inputs outside its range. Check
+the summary for the functions and ranges affected. If you keep a local
+copy of `pork/annotations.hpp`, update it with the Pork executable.
+
 ### Finding a proof bound
 
 With CBMC, auto enables `--silver-find-bound`. It searches after a Silver safety
@@ -433,6 +604,22 @@ limit in place. A call contract can admit results the implementation never
 returns, so a failed probe under that assumption could report a spurious
 counterexample. The search therefore keeps this exclusion.
 It does not search for Gold witnesses or Diamond equivalence bounds.
+
+Try it on [an example with two integer parameters](../examples/find_bound.cpp):
+
+```sh
+./build/release/pork --silver --silver-find-bound --silver-timeout=2 examples/find_bound.cpp -- -std=c++23 -Iinclude
+```
+
+A line such as `with PORK_PROVED_FOR(x <= 16384) the Silver proof holds`
+means Pork checked that condition separately.
+After a successful first probe Pork tries larger ranges within the search budget.
+Pork explains skipped searches and lists the conditions tried when the
+search is inconclusive. A suggestion leaves the original verdict in place.
+If the search finds an error, Pork reports the error.
+Review the range, add the annotation if useful and rerun. The search
+costs extra solver calls and may yield a different suggestion on another
+machine.
 
 ### `PORK_POST`: postconditions and modular proof
 
@@ -956,8 +1143,8 @@ for where flow sits in a run.
 Silver translates each Stone function, with everything it calls, to C and
 asks a bounded model checker to prove that no run-time error can happen for
 inputs that meet the preconditions. See [the Silver implementation](silver.md)
-for the translation, and the [README](../README.md#why-silver-translates-c-to-c)
-for why it goes through C.
+for the translation, and
+[why it goes through C](silver.md#why-c).
 
 ### What is checked
 
@@ -1426,6 +1613,17 @@ On a safety timeout, an unmatched loop can prompt a suggestion to
 The loop may be only one of several costs in the query.
 `--summary=no` hides the counts and `--hints=no` hides the suggestion.
 
+Run the same input with the combined preset off and with it on. The
+second command also tries accumulator and slice induction and the built-in
+generator:
+
+```sh
+./build/release/pork --silver --silver-auto=false --silver-induction-stats examples/one_operation.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver examples/one_operation.cpp -- -std=c++23 -Iinclude
+```
+
+A loop can reach Silver by unrolling even when no form matches.
+
 ### Provers and solvers
 
 | Option | Default | |
@@ -1515,6 +1713,23 @@ and follows the timeout retry policy. A separate solver failure still
 invalidates the answer. Every prover runs in its own process group, which is
 killed when it ends, so no solver is left running.
 
+To try the solver selection, run the same example at two levels and then
+select Bitwuzla directly, if it is installed:
+
+```sh
+./build/release/pork --silver --silver-solver=auto examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+./build/release/pork --diamond --silver-solver=auto examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-solver=bitwuzla examples/diamond/arithmetic.cpp -- -std=c++23 -Iinclude
+```
+
+Silver checks both functions and the declared equivalence. Diamond also
+reports the level for the proved relation. The last command selects
+Bitwuzla directly. For the equality check, the default
+`auto` mode selects Bitwuzla if `bitwuzla` is on PATH. The summary counts
+these selections on uncached queries. Without Bitwuzla, CBMC uses its
+usual SAT solver and the comparison may time out. See the
+selection rules and retry order above.
+
 ### Time, memory and effort
 
 | Option | Default | |
@@ -1528,7 +1743,16 @@ killed when it ends, so no solver is left running.
 | `--silver-conflicts` | 0 (no limit) | Conflicts per solver call (cbmc with CaDiCaL only). Unlike a timeout, the result does not depend on machine load. |
 | `--silver-gpu=hunt` | off | Experimental OpenCL search for counterexamples. CBMC checks every candidate. |
 | `--silver-hunt`, `--silver-hunt-timeout` | 4 iterations, 3 s | A short search pass for errors before the proof. Finding nothing says nothing. 0 turns it off. |
-| `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See the [README](../README.md#silver-provers-and-solvers). |
+| `--silver-eva`, `--silver-fuzz-reach` | on when found, by effort | Frama-C/Eva first, and random runs for the reachability check. See [Levels and what they need](levels.md#provers-and-solvers-for-silver). |
+
+Try the default, give one function more time, or turn the combined
+preset off:
+
+```sh
+./build/release/pork --silver examples/find_bound.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-function=split_product --silver-budget=60 --silver-timeout=15 examples/find_bound.cpp -- -std=c++23 -Iinclude
+./build/release/pork --silver --silver-auto=false examples/find_bound.cpp -- -std=c++23 -Iinclude
+```
 
 With auto, the shared limit is three times the per-attempt timeout, at
 least 30 seconds. Quick, normal and thorough therefore give 30, 90 and

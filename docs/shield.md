@@ -415,6 +415,30 @@ python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --p
 build/pork --shield=shield-demo --gold --silver-jobs=1
 ```
 
+```
+🛡️ Shield: gold
+  artifact: 538a6582…
+  external: start.o (_start, Linux exit)
+  🥇 unit1.o main: gold (limiting)
+  🥇 unit2.o answer: gold (limiting)
+🐷 2 functions:
+🗿 2 stone
+🥉 2 bronze
+🥈 2 silver
+🥇 2 gold
+👺 0 not-stone
+🛡️ Shield: gold
+```
+
+The verdict stands first and again last, after the summary of the
+product's functions. The marks follow `--color` as in an ordinary run.
+
+Without `--gold` the same delivery is `stone`, and with `--silver` it is
+`silver`. `--shield-json` writes the result as JSON, with each function's
+preconditions, assumptions and size bound. Exit status 0 means a level was
+established.
+
+
 Shield rejects project conditionals controlled by `PORK_ANALYSIS`,
 including whole functions that ordinary analysis can leave outside its
 scope. The annotation header and system headers are exempt. A conditional

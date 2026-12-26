@@ -256,6 +256,21 @@ accident (provable_code.md, section 14).
 None of them says that the function computes the right thing. Tests are
 still needed.
 
+### A check an assistant can make pass by weakening it
+
+An assistant can make a check pass by weakening it, for
+example by adding entries to the trust file, adding `PORK_PRE`
+preconditions, or removing `PORK_STONE` and `PORK_DEPENDS`. Pork reports
+assumptions in every verdict, but the trust file and the annotations should
+be reviewed by a person and protected in CI. With `--gold`, a
+postcondition weakened until it promises nothing shows as `silver: not
+gold`. When an assistant rewrites a function for speed, keep the old one as
+the reference with `PORK_EQUIVALENT` and run `--diamond`: any input where
+the two differ is an error. The assumptions can come from
+the built-in std trust list (`summaries/std.trust`, shown by
+`pork --print-std-trust`), which applies without a flag; `--trust` files add
+to it and `--no-std-trust` turns it off.
+
 ## Appendix: forms that work
 
 Each form below was run through Pork. The verdicts are kept in

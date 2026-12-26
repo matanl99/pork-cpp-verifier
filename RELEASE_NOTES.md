@@ -105,6 +105,19 @@ Changes since 0.17.0.
 
 ### Documentation
 
+- **A shorter README.** The front page now covers the levels, a short
+  quick start, Shield, receipts, the annotations, what Pork handles, the
+  use with an AI assistant, and the installation, with an example per
+  level. The long walk-through moved to the new
+  [docs/tutorial.md](docs/tutorial.md), and the provers, solvers and
+  optional tools to the new [docs/levels.md](docs/levels.md). The output
+  marks, the summary, the generated files, the time budget, the solver
+  and induction examples, proof bounds and analysing a CMake project
+  moved to the [reference](docs/reference.md). Silver's run time and why
+  it translates to C moved to [docs/silver.md](docs/silver.md). A new
+  example, [examples/receipt](examples/receipt/README.md), shows a
+  library and its receipt.
+
 - **README: the Shield section describes Shield as it is.** The 0.17.0
   README said that Diamond does not raise a product's level, and spoke
   of one executable without a C runtime. A product function proved

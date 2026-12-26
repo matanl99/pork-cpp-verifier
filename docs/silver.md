@@ -12,6 +12,36 @@ function with an explicit `PORK_POST`, and [Diamond](diamond.md)
 (`--diamond`) for a comparison of a function with its `PORK_EQUIVALENT`
 reference.
 
+## Why C
+
+Clang resolves C++ types, overloads, template instantiations, and implicit
+conversions. [`CTranslate.cpp`](../adapters/clang/CTranslate.cpp) uses that
+typed AST to express supported operations as C. ESBMC can also analyze C++
+directly through its own Clang frontend. Silver uses the generated C
+with either prover so that CBMC and ESBMC check the same model, including
+Pork's contracts and library bounds. Some constructs in the Stone subset
+still lack a Silver translation.
+In those cases Pork reports why the translation could not be made.
+
+For example, a writable `T&` parameter becomes a C pointer, and a supported
+`std::optional<T>` becomes a struct with a presence flag and a value field.
+A proof harness supplies arbitrary inputs subject to the function's
+preconditions and the model's bounds. At analyzed calls those preconditions
+are checked. Source locations in the generated C let Pork report findings
+against the original C++.
+
+A Silver verdict relies on the translation preserving the behavior relevant
+to the checks. Use `--keep-c` to inspect the prover's input.
+
+Two checks run separately from Silver and compare the translation with
+the original, function by function: [check_equivalence.py](../tests/check_equivalence.py)
+with ESBMC over every input within the bounds, and
+[check_native.py](../tests/check_native.py) with the C version built by gcc and
+the original by g++ against libstdc++, on random inputs. Each ESBMC
+counterexample is replayed natively before it counts as a difference.
+
+More in the [equivalence notes](equivalence.md).
+
 ## The translation (`adapters/clang/CTranslate.cpp`)
 
 The translation starts from clang's AST, not from the source text: types,
@@ -503,6 +533,37 @@ own for floating-point division by zero; the same error is found as NaN or
 overflow, so the corpus has `// expect[esbmc]: ...` for that case. ESBMC's
 C++ frontend is also used in the equivalence prototype
 ([equivalence.md](equivalence.md)).
+
+## Running Silver
+
+Silver can take several minutes on a larger project, especially with an
+empty cache or when the prover has to unwind many loop iterations.
+By default Silver runs at `--silver-effort=quick`: 10 seconds and 4 GB per
+proof attempt (and Frama-C/Eva and random reachability runs when they are
+found). A proof that hits a limit is inconclusive, never Silver, and the
+report ends with the functions that had no answer and the command that
+proves one of them alone with more time or memory, for example
+`--silver-function=solve --silver-effort=thorough` (120 s) or a higher
+`--silver-timeout` or `--silver-memory`. Completed proofs and findings can be reused. A depleted
+function budget is never saved as a per-attempt timeout.
+
+Before Eva and the proof, Silver runs a short search pass with cbmc: 4
+iterations of every loop (also loops with a known count), 3 seconds per
+program. An error it finds is a real execution and becomes the verdict at
+once, so an error early in a long loop does not cost a timeout. Finding
+nothing says nothing: the proof still runs, and only it (or Eva) gives
+Silver. `--silver-hunt=N` sets the iterations (0 turns the pass off) and
+`--silver-hunt-timeout` its time. With `--silver-prover=esbmc` there is no
+search pass.
+
+A verdict names the first finding of a proof and counts the others,
+`(+2 more)`. `--silver-findings=all` writes each one on a line of its own
+under the verdict (`  finding: cache.cpp:30: division by zero in …`).
+
+A vector or string built with a constant size larger than the model
+(`std::vector<int> v(256)` with the default 16 + 8 elements) is declined
+without running the prover, with the `--vector-bound` that would fit it.
+[Options for time, memory and the cache](reference.md#time-memory-and-effort)
 
 ## Eva, random runs and effort (SLV-87, SLV-88, SLV-89)
 
