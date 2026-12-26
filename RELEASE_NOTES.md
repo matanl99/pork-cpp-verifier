@@ -65,6 +65,13 @@ Changes since 0.17.0.
   new summary line counts the answers: `pork: diamond: Bitwuzla answered
   N of M equality queries`.
 
+- **`std::midpoint` of integers has a contract** (SLV-21). A call of
+  `std::midpoint(a, b)` with integer arguments was not translated (`no
+  contract for 'std::midpoint'`); Silver now knows its value: half the
+  sum, rounded towards `a`, with no precondition and no overflow. A
+  function that averages with it is Silver where `(a + b) / 2` overflows.
+  The floating-point overload still has no contract.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

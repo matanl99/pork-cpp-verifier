@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <vector>
 
@@ -383,6 +384,41 @@ TEST(MathContracts, Abs) {
       ASSERT_EQ(std__abs__double(x), std::abs(x)) << x;
       ASSERT_EQ(std::signbit(std__fabs__double(x)), std::signbit(std::fabs(x))) << x;  // -0.0
     }
+}
+
+// [numeric.ops.midpoint]: the contract is std::midpoint, for every pair of
+// 8-bit values and for the extremes and random pairs of the wider types.
+template <typename T>
+void expectMidpoint(T (*contract)(T, T)) {
+  using L = std::numeric_limits<T>;
+  std::vector<T> in = {L::min(), T(L::min() + 1), T(L::min() / 2), T(-1), T(0), T(1), T(2), T(3),
+                       T(L::max() / 2),          T(L::max() - 1), L::max()};
+  std::mt19937_64 random(7);
+  for (int k = 0; k < 2000; ++k) in.push_back(static_cast<T>(random()));
+  for (T a : in)
+    for (T b : in) ASSERT_EQ(contract(a, b), std::midpoint(a, b)) << +a << " " << +b;
+}
+
+TEST(MathContracts, Midpoint) {
+  for (int a = -128; a < 128; ++a)
+    for (int b = -128; b < 128; ++b) {
+      auto x = static_cast<signed char>(a), y = static_cast<signed char>(b);
+      ASSERT_EQ(std__midpoint__signed_char__signed_char(x, y), std::midpoint(x, y)) << a << " " << b;
+    }
+  for (int a = 0; a < 256; ++a)
+    for (int b = 0; b < 256; ++b) {
+      auto x = static_cast<unsigned char>(a), y = static_cast<unsigned char>(b);
+      ASSERT_EQ(std__midpoint__unsigned_char__unsigned_char(x, y), std::midpoint(x, y)) << a << " " << b;
+    }
+  expectMidpoint<char>(std__midpoint__char__char);
+  expectMidpoint<short>(std__midpoint__short__short);
+  expectMidpoint<unsigned short>(std__midpoint__unsigned_short__unsigned_short);
+  expectMidpoint<int>(std__midpoint__int__int);
+  expectMidpoint<unsigned int>(std__midpoint__unsigned_int__unsigned_int);
+  expectMidpoint<long>(std__midpoint__long__long);
+  expectMidpoint<unsigned long>(std__midpoint__unsigned_long__unsigned_long);
+  expectMidpoint<long long>(std__midpoint__long_long__long_long);
+  expectMidpoint<unsigned long long>(std__midpoint__unsigned_long_long__unsigned_long_long);
 }
 
 }  // namespace

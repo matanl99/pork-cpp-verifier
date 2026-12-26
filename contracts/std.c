@@ -420,6 +420,35 @@ PORK_CLAMP(char, char)
 PORK_CLAMP(signed char, signed_char)
 PORK_CLAMP(unsigned char, unsigned_char)
 
+// --- midpoint of integers ([numeric.ops.midpoint]) ---------------------------
+// Half the sum, rounded towards a when it is odd; no precondition. Exact and
+// without arithmetic that wraps: the halves are summed, then the two
+// remainders (each -1, 0 or 1) decide the last step. The floating-point and
+// pointer overloads have no contract.
+
+#define PORK_MIDPOINT(T, N)                                                    \
+  T std__midpoint__##N##__##N(T a, T b) {                                      \
+    T q = a / 2 + b / 2;                                                       \
+    int r = (int)(a % 2) + (int)(b % 2);                                       \
+    if (r == 2) return q + 1;                                                  \
+    if (r == -2) return q - 1;                                                 \
+    if (r == 1) return a < b ? q : q + 1;                                      \
+    if (r == -1) return a < b ? q - 1 : q;                                     \
+    return q;                                                                  \
+  }
+
+PORK_MIDPOINT(int, int)
+PORK_MIDPOINT(long, long)
+PORK_MIDPOINT(unsigned long, unsigned_long)
+PORK_MIDPOINT(long long, long_long)
+PORK_MIDPOINT(unsigned long long, unsigned_long_long)
+PORK_MIDPOINT(unsigned int, unsigned_int)
+PORK_MIDPOINT(short, short)
+PORK_MIDPOINT(unsigned short, unsigned_short)
+PORK_MIDPOINT(char, char)
+PORK_MIDPOINT(signed char, signed_char)
+PORK_MIDPOINT(unsigned char, unsigned_char)
+
 // --- <bit>: popcount, countl_zero, countr_zero, countl_one, countr_one, ----
 // bit_width, has_single_bit, bit_floor, bit_ceil, rotl, rotr ([bit])
 // Exact, without loops or builtins, and without arithmetic that wraps (the
