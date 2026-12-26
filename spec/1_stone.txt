@@ -5428,8 +5428,16 @@ does, and a braced or compound-literal value gives them what its
 elements give, until the field is assigned something that may be null, or a
 call may write it: a call whose
 summary says it may set the field to null (`Set(nullptr)`), a call without
-a summary that may write the object, and a call that reaches a port
-(STN-54), since the implementation may hold a reference back to the object.
+a summary that may write the object, a call that reaches a port
+(STN-54), since the implementation may hold a reference back to the object,
+and a destructor that runs program code (its own body, or that of a base,
+a field or a standard container's element) where a local's lifetime ends,
+also a temporary's at the end of its full-expression (in an initializer
+or a condition too) or of the declaration that extends it (a reference,
+a range-for's range): when the object can write through what it holds (a
+reference or pointer to non-const), everything under what it borrows
+exclusively may be null afterwards (`~W() { c.r = nullptr; }` with a
+member `Chain& c`).
 A dereference (`*f`, `f->m`) of a field that may be null is rejected
 (`not-stone: loans: dereferences a pointer, which may be null`). A field
 `const T* const` of a class that is not an aggregate, which every

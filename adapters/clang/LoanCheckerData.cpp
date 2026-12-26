@@ -1902,6 +1902,7 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       exceptionEdge(cs->getStmt(), s);
       stmt(cs->getStmt(), s);
       afterStmt(cs->getStmt(), s);
+      temporariesEnd(cs->getStmt(), s);
       exceptionEdge(cs->getStmt(), s);
       if (k && detail::findAssertFail(cs->getStmt()) != nullptr) leaveAssert(s, *k);
       last = cs->getStmt();
@@ -1910,6 +1911,7 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
     } else if (auto le = e.getAs<CFGLifetimeEnds>()) {
       const VarDecl* vd = le->getVarDecl();
       if (vd == nullptr) continue;
+      destructorEffects(*vd, s);
       if (checking_ && !error_) {
         std::set<const VarDecl*, SrcLess> live = last ? liveAt(last, s) : std::set<const VarDecl*, SrcLess>{};
         // STN-57: in a block of only ends of lifetimes, what lives where it
@@ -1922,6 +1924,137 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       }
       s.erase(vd);
     }
+  }
+}
+
+// A destructor that runs program code (its own body, or one of a base, a
+// field or a standard container's element), or nullptr. A destructor of
+// the standard library itself only frees what the object owns.
+const CXXDestructorDecl* LoanChecker::userDestructor(QualType t, std::set<const CXXRecordDecl*>& seen) const {
+  t = t.getNonReferenceType();
+  while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return nullptr;
+  rd = rd->getDefinition();
+  if (!seen.insert(rd).second) return nullptr;
+  const CXXDestructorDecl* dtor = rd->getDestructor();
+  if (dtor == nullptr || dtor->isTrivial()) return nullptr;
+  auto found = [&](QualType sub) { return userDestructor(sub, seen) != nullptr; };
+  if (pork::library::systemDeclaration(*dtor)) {
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+        if (a.getKind() == TemplateArgument::Type && found(a.getAsType())) return dtor;
+        if (a.getKind() == TemplateArgument::Pack)
+          for (const TemplateArgument& p : a.pack_elements())
+            if (p.getKind() == TemplateArgument::Type && found(p.getAsType())) return dtor;
+      }
+    return nullptr;
+  }
+  if (!dtor->isDefaulted()) return dtor;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (found(b.getType())) return dtor;
+  for (const CXXBaseSpecifier& b : rd->vbases())
+    if (found(b.getType())) return dtor;
+  for (const FieldDecl* f : rd->fields())
+    if (found(f->getType())) return dtor;
+  return nullptr;
+}
+
+// Can an object of type t write through what it holds: a reference or a
+// pointer to non-const in it (in its own classes), or a standard type that
+// carries loans (a std::span<int>, a container of such objects; cautious)?
+bool LoanChecker::writesThroughHeld(QualType t, std::set<const CXXRecordDecl*>& seen) const {
+  t = t.getCanonicalType();
+  while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
+  if (t->isReferenceType() || t->isPointerType()) return !t->getPointeeType().isConstQualified();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (pork::library::systemDeclaration(*rd)) return types_.loanBearing(t);
+  if (!seen.insert(rd).second) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (writesThroughHeld(b.getType(), seen)) return true;
+  for (const FieldDecl* f : rd->fields())
+    if (writesThroughHeld(f->getType(), seen)) return true;
+  return false;
+}
+
+// STN-172, STN-17: a local whose destructor runs program code is the
+// operand of a call of that destructor where its lifetime ends: the
+// destructor may write what the object borrows (`~W() { c.r = nullptr; }`
+// with a member `Chain& c`), so what was known there is forgotten as
+// after any such call. Also a reference that extends a temporary's life.
+void LoanChecker::destructorEffects(const VarDecl& vd, State& s) {
+  // The temporaries whose life the declaration extends (`const X& w =
+  // X{x};`, also inside the initializer: a range-for's range in C++23).
+  std::function<void(const Stmt*, bool)> walk = [&](const Stmt* x, bool extended) {
+    if (x == nullptr || isa<LambdaExpr>(x)) return;
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) extended = m->getExtendingDecl() == &vd;
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x); b != nullptr && extended) destroy(b, s);
+    for (const Stmt* c : x->children()) walk(c, extended);
+  };
+  walk(vd.getInit(), false);
+  QualType t = vd.getType();
+  if (t->isReferenceType()) return;
+  ASTContext& ctx = fd_.getASTContext();
+  auto* object = DeclRefExpr::Create(ctx, NestedNameSpecifierLoc(), SourceLocation(), const_cast<VarDecl*>(&vd), false,
+                                     vd.getLocation(), t, VK_LValue);
+  destroy(object, s);
+}
+
+// STN-172, STN-17: the temporaries of a full-expression are destroyed at
+// its end (`X{x};`, `f(X{x})`), unless a reference extends their life (as
+// a local, above). `st` ends one when it is the expression of an
+// ExprWithCleanups (the CFG has no element for that node itself).
+void LoanChecker::temporariesEnd(const Stmt* st, State& s) {
+  const auto* e = dyn_cast<Expr>(st);
+  if (e == nullptr) return;
+  // Parentheses have no element of their own: the last element of the
+  // full-expression is the first node under them.
+  const FullExpr* full = nullptr;
+  const Stmt* at = e;
+  for (bool up = true; up && full == nullptr;) {
+    up = false;
+    for (const DynTypedNode& p : fd_.getASTContext().getParents(*at)) {
+      if (const auto* f = p.get<ExprWithCleanups>()) full = f;
+      else if (const auto* paren = p.get<ParenExpr>()) at = paren, up = true;
+    }
+  }
+  if (full == nullptr) return;
+  std::vector<const CXXBindTemporaryExpr*> bound;
+  std::function<void(const Stmt*, bool)> walk = [&](const Stmt* x, bool extended) {
+    if (x == nullptr || isa<LambdaExpr>(x)) return;
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) extended = extended || m->getExtendingDecl() != nullptr;
+    if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x); b != nullptr && !extended) bound.push_back(b);
+    for (const Stmt* c : x->children()) walk(c, extended);
+  };
+  walk(full->getSubExpr(), false);
+  for (const CXXBindTemporaryExpr* b : bound) destroy(b, s);
+}
+
+// The destructor of `object` (a local or a temporary) runs.
+void LoanChecker::destroy(const Expr* object, State& s) {
+  QualType t = object->getType().getNonReferenceType();
+  std::set<const CXXRecordDecl*> seen;
+  const CXXDestructorDecl* dtor = userDestructor(t, seen);
+  if (dtor == nullptr) return;
+  std::vector<PlaceRef> borrowed = object->isGLValue() ? heldBy(object, s) : values(object, s);
+  std::set<const CXXRecordDecl*> classes;
+  if (!writesThroughHeld(t, classes)) return;
+  // What the destructor may write: everything under what the object
+  // borrows exclusively may be empty or null afterwards.
+  for (const PlaceRef& r : borrowed) {
+    if (!r.exclusive) continue;
+    Place p = r.place;
+    widen(p);
+    auto under = [&](const Place& f) { return covers(p, f) || overlap(p, f); };
+    std::erase_if(s.full, under);
+    std::erase_if(s.nonEmpty, under);
+    std::erase_if(s.backFull, under);
+    std::erase_if(s.elementsFull, under);
+    std::erase_if(s.atEnd, under);
+    s.empty.insert(p);
+    s.emptied.insert(p);
   }
 }
 

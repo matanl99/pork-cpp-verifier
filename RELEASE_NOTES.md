@@ -158,6 +158,17 @@ Changes since 0.17.0.
   the body with an initializer of the round's kind and written only
   there.
 
+- **A destructor that writes through a reference member forgets what was
+  tested** (STN-172). After `if (c.r != nullptr) { { W w{c}; } ... }`
+  with `~W() { c.r = nullptr; }`, the read `c.r->k` was Stone; the
+  destructor that runs at the end of the inner scope was not seen as a
+  write. Now a local, a temporary or a lifetime-extended temporary whose
+  destructor runs program code, and which holds a reference or pointer
+  to non-const, makes what it borrows may-be-null where it is destroyed:
+  the read is rejected as `dereferences a pointer, which may be null`.
+  A destructor of an object that holds only const references changes
+  nothing.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

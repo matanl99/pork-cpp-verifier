@@ -612,6 +612,11 @@ class LoanChecker {
   void exchangeResult(const CallExpr* c, State& s);
   void owningInit(const FieldDecl& f, const Expr* init, State& s);
   void block(const CFGBlock& b, State& s);
+  const CXXDestructorDecl* userDestructor(QualType t, std::set<const CXXRecordDecl*>& seen) const;
+  void destructorEffects(const VarDecl& vd, State& s);
+  void temporariesEnd(const Stmt* st, State& s);
+  void destroy(const Expr* object, State& s);
+  bool writesThroughHeld(QualType t, std::set<const CXXRecordDecl*>& seen) const;
   void lifetimeEnds(const VarDecl& vd, const Stmt* trigger, const std::set<const VarDecl*, SrcLess>& live, const Stmt* last,
                     const State& s);
   std::string scopeEndUse(const VarDecl* v, const Stmt* trigger, const char* sep) const;
