@@ -13,13 +13,14 @@
 #include "pork/annotations.hpp"
 
 // rules: SLV-21
-
 // expect: silver: assuming std::midpoint
 int average(int a, int b) { return std::midpoint(a, b); }
 
+// rules: SLV-5
 // expect: stone: not silver (error): arithmetic overflow on signed +
 int average_by_hand(int a, int b) { return (a + b) / 2; }
 
+// rules: SLV-21
 // The result lies between the two, rounded towards the first.
 // expect: silver: assuming std::midpoint
 long long between(long long a, long long b) {
@@ -27,6 +28,7 @@ long long between(long long a, long long b) {
   return std::midpoint(a, b);
 }
 
+// rules: SLV-21
 // expect: silver: assuming std::midpoint
 int up(int a) {
   PORK_PRE(a < INT_MAX);
@@ -34,6 +36,7 @@ int up(int a) {
   return std::midpoint(a + 1, a);
 }
 
+// rules: SLV-21
 // expect: silver: assuming std::midpoint
 int down(int a) {
   PORK_PRE(a < INT_MAX);
@@ -41,6 +44,7 @@ int down(int a) {
   return std::midpoint(a, a + 1);
 }
 
+// rules: SLV-21
 // The extremes: no overflow, and the exact value.
 // expect: silver: assuming std::midpoint
 bool extremes() {
@@ -51,6 +55,7 @@ bool extremes() {
   return top == ULLONG_MAX / 2 && low == -1 && tiny == -1;
 }
 
+// rules: SLV-21
 // A wrong claim about the rounding is found.
 // expect: stone: not silver (error): postcondition
 int towards_b(int a, int b) {
@@ -59,5 +64,6 @@ int towards_b(int a, int b) {
   return std::midpoint(a, b);
 }
 
+// rules: SLV-21
 // expect: stone: not silver (not supported): no contract for 'std::midpoint'
 double of_doubles(double a, double b) { return std::midpoint(a, b); }
