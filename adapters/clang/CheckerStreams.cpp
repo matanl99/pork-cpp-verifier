@@ -1037,6 +1037,13 @@ std::optional<std::string> Checker::memsetScalars(QualType t, bool& wide) const 
   if (t->isPointerType() || t->isMemberPointerType() || t->isNullPtrType())
     return "a pointer (" + t.getAsString() + ")";
   if (t->isReferenceType()) return "a reference";
+  // STN-260: a struct of C, field by field.
+  if (const RecordDecl* c = t->getAsRecordDecl();
+      c != nullptr && !isa<CXXRecordDecl>(c) && !c->isUnion() && c->getDefinition() != nullptr) {
+    for (const FieldDecl* f : c->getDefinition()->fields())
+      if (auto r = memsetScalars(f->getType(), wide)) return r;
+    return std::nullopt;
+  }
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return "a value of type " + t.getAsString();
   for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
@@ -1111,6 +1118,9 @@ std::optional<std::string> Checker::whyNotPunRecord(QualType t, unsigned depth) 
   if (t->isEnumeralType()) return std::string("holds an enumeration");
   if (t->isIntegerType()) return std::nullopt;
   if (t->isRealFloatingType()) return std::string("holds a floating-point value");
+  // STN-260: the bytes of a struct of C are not read for now, padded or not.
+  if (const RecordDecl* c = t->getAsRecordDecl(); c != nullptr && !isa<CXXRecordDecl>(c))
+    return std::string("is or holds a struct of C, whose bytes are not read for now (STN-260)");
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return "holds a " + types_.typeName(t);
   if (depth > 6) return std::string("is nested too deeply");
@@ -1138,7 +1148,10 @@ Reason Checker::punTypes(QualType to, QualType from, const std::string& what) {
   // A class on either side: a struct of integers without padding.
   for (QualType side : {from, to}) {
     QualType c = side.getCanonicalType();
-    if (!c->isRecordType() || pork::library::systemDeclaration(*c->getAsCXXRecordDecl())) continue;
+    if (!c->isRecordType() || pork::library::systemDeclaration(*c->getAsRecordDecl())) continue;
+    if (auto w = whyNotPunRecord(side); w && w->ends_with("(STN-260)"))
+      return what + (side == from ? " reinterprets" : " gives") + " a value of type " + types_.typeName(side) +
+             ", which " + *w;
     if (auto w = whyNotPunRecord(side))
       return what + (side == from ? " reinterprets" : " gives") + " a value of type " + types_.typeName(side) + ", which " +
              *w + ": a class shall have only integer and character fields (not bool), arrays of them or such classes, "

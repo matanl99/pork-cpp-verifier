@@ -458,6 +458,7 @@ class Translator {
   Text tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text record(const CXXRecordDecl& decl);
   static std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd);
+  Text cRecord(const RecordDecl& rd);
   std::optional<std::string> baseConstructorProblem(const CXXRecordDecl& rd);
   Text optionalStruct(const ClassTemplateSpecializationDecl& spec);
   static std::string optionalDeref(const std::string& o, const std::string& member);

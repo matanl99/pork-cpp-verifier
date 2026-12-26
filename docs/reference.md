@@ -157,6 +157,20 @@ in the body is also a precondition in C (see below). Other compilers than
 Clang see empty attributes; `PORK_PRE` and `PORK_LOOP_INVARIANT` check the
 condition's type without evaluating it.
 
+A struct of C is a value type when its fields are value types, structs of
+C or fixed arrays of them (STN-260). It may be a parameter, a return value,
+a local and a `const struct S *` or `struct S *` parameter, and Silver
+translates it as itself (SLV-200). Braced and designated initializers and
+compound literals `(struct S){...}` are allowed; a local without an
+initializer is written field by field before it is read, a nested struct
+field as a whole. Still rejected, each with a reason that names the
+field: bit-fields, flexible array members, anonymous members, packed
+structs, `_Atomic`, `volatile`, pointer and union fields, unions, the
+address of a compound literal, `memcmp` over a struct (compare the
+fields), and `struct S s; init(&s);` (initialise `s` first, as for an
+`int`). A `const struct E *` to a struct the unit only declares is Stone
+(STN-181) but not Silver, as in C++.
+
 ### `PORK_STONE`: a requirement
 
 ```cpp

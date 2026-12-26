@@ -1716,6 +1716,19 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
     if (parts.empty()) return "(" + ct + "){0}";
     return "(" + ct + "){{" + parts + "}}";
   }
+  // SLV-200: a struct of C. The list has the fields in order (designators
+  // resolved by clang); those it leaves out are zero, as C's own list.
+  if (const RecordDecl* c = t.getCanonicalType()->getAsRecordDecl();
+      c != nullptr && !isa<CXXRecordDecl>(c) && !c->isUnion()) {
+    TRY(ct, cType(t));
+    std::string parts;
+    for (const Expr* init : inits) {
+      TRY(x, expr(init));
+      parts += (parts.empty() ? "" : ", ") + x;
+    }
+    if (parts.empty()) return "(" + ct + "){0}";
+    return "(" + ct + "){" + parts + "}";
+  }
   if (t.getCanonicalType()->getAsCXXRecordDecl() == nullptr) {
     if (count == 0) return zero(t);
     return expr(inits[0]);

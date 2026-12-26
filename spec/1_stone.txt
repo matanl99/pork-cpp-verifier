@@ -38,10 +38,8 @@ initialise), the object as a base (`Coordinates& c = p`) is the whole
 object for aliasing, and a field hidden by one of the same name is another
 field. Silver translates a class with bases as a flat C struct, the base
 fields first; a base initializer or a braced list with the base as an
-element is not translated (SLV-2). In a C program this rule is not applied yet: a
-struct or union of C is no value type, and the reason says so (`(a struct
-in C: Stone checks a struct as a value type (STN-2) only in C++ so far)`,
-`(U is a union)`) rather than naming the type alone.
+element is not translated (SLV-2). A struct of C is judged by STN-260
+instead; a union of C is no value type (`(U is a union)`).
 
 STN-3  Non-value types  [rejects]
 Pointers, references, arrays and volatile-qualified types shall not be
@@ -6681,3 +6679,48 @@ error at the mark, and the run ends with 2: otherwise it would be accepted
 without effect. Marks in system headers are not checked; pork's contract
 markers are STN-256's. Where a mark stands right, the rule it names says
 what it requires (STN-257 for a field, STN-258 for an effect).
+
+STN-260  Structs of C  [allows] [rejects]
+In C (c11, c23) a complete struct shall be a value type when every field
+is a value type (STN-1, an enum, a struct of C that is a value type) or an
+owned array (STN-75) whose element is a scalar, a struct of C that is a
+value type, or such an array (`int m[2][3]`, `struct P p[4]`). A struct
+without a tag (`typedef struct { ... } T;`, `struct { ... } x;`) is such a
+struct like any other; an anonymous member below means only a struct or
+union member that has no name (C11 6.7.2.1p13).
+Rejected until each is decided on its own, each with a reason that names
+the field and what it is: a bit-field, a flexible array member, an
+anonymous struct or union member, a packed struct
+(`__attribute__((packed))`, `#pragma pack`), an `_Atomic` field, a
+`volatile` field, a pointer field, a union field. A union of C is no value
+type (`U is a union`), as in C++.
+An initialisation, assignment, argument or return copies every field. A
+local struct without an initializer has indeterminate fields, as an int
+local without one (STN-17): each field shall be written (`s.f = e`) before
+it is read, and the whole before any other use. A local array of structs
+follows STN-75 (`struct P p[2];` without an initializer is rejected).
+Field by field means the struct's own fields: a nested struct field is
+written whole (`s.inner = t;`, `s.inner = (struct In){1, 2};`); a write of
+one of its fields (`s.inner.x = 1`) is no write of `s.inner`, so it and a
+read of `s.inner` or of its fields before a whole write are rejected
+(`writes a field of 's.inner' before 's.inner' is written whole`). A braced
+initializer (`{a, b}`, `{0}`, designators `{.x = 1}`) initialises every
+field, those it does not name with zero (C11 6.7.9p21). A compound literal
+`(struct S){...}` is such an initializer of an unnamed object and is
+allowed where a value of S is: as an initializer, the right side of an
+assignment, an argument or a return value. Its address
+(`&(struct S){...}`) is rejected, as is a compound literal of an array or
+a scalar type.
+Out-parameters: `struct S s; init(&s);` counts as `int x; init(&x);` does:
+it is rejected (`the function takes the address of 's' before every field
+is written`); `struct S s = {0}; init(&s);` is accepted, as for an int.
+Padding: the bytes between and after the fields have indeterminate values
+(C11 6.2.6.1p6), also after a braced initializer. `memcpy` of a whole
+struct into a struct of the same type is an assignment, and `memset` of a
+whole struct writes it, as STN-17 says for any object. `memcmp` over a
+struct of C, and any read of its bytes through `unsigned char *`, is
+rejected, padded or not; the reason names the struct and says to compare
+the fields instead.
+STN-181 applies to `const struct E *`, E declared but not defined in the
+unit. Silver translates a struct of C as itself (SLV-200), except a
+pointer to such an E, which it does not translate (as in C++).

@@ -3668,3 +3668,15 @@ through another closure object (one a function returns, a member of a
 class) is not translated: `call of a lambda through a closure object
 other than the lambda expression, a local lambda variable or an empty
 one made from its type`, never C that does not compile.
+
+SLV-200  Structs of C
+A struct of C that is a value type (STN-260) shall be translated as
+itself: a C struct with the same fields, each as its own type (a value
+type, a struct of C, an owned array). A braced initializer and a compound
+literal (`(struct S){...}`) are that struct's compound literal, the
+fields the list leaves out zero. A local without an initializer starts
+with an arbitrary value: Stone has shown that every field is written
+before it is read. A copy, an argument, a return value and memcpy or
+memset of the whole struct are as in C. A pointer to a struct declared
+but not defined in the unit (STN-181) is not translated (`incomplete type
+struct E`), as in C++: such a function is Stone but not Silver.

@@ -695,6 +695,12 @@ Text Translator::unmarkedExpr(const Expr* e) {
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return literalArray(*lit);
   if (const auto* c = dyn_cast<CXXConstructExpr>(e)) return construct(*c);
   if (const auto* i = dyn_cast<InitListExpr>(e)) return initList(*i);
+  // SLV-200: `(struct S){...}` (STN-260) is its list, already a compound
+  // literal in C. Stone rejects its address, so it is only read.
+  if (const auto* cl = dyn_cast<CompoundLiteralExpr>(e);
+      cl != nullptr && cl->getType()->getAsRecordDecl() != nullptr &&
+      !isa<CXXRecordDecl>(cl->getType()->getAsRecordDecl()) && !cl->getType()->isUnionType())
+    if (const auto* i = dyn_cast<InitListExpr>(cl->getInitializer())) return initList(*i);
   if (const auto* pl = dyn_cast<CXXParenListInitExpr>(e)) return parenListInit(*pl);
   if (isa<ImplicitValueInitExpr>(e)) return zero(e->getType());
   // SLV-107: `int()`, `T()` för en skalär: värdeinitiering, alltså noll.

@@ -1127,6 +1127,13 @@ Text Translator::local(const VarDecl& vd) {
       TRY(ct, cType(t));
       return ct + " " + name + " = " + nondet(ct) + ";\n";
     }
+    // SLV-200: a struct of C whose fields Stone has shown are written
+    // before they are read (STN-260): an arbitrary value, as the array.
+    if (const RecordDecl* rd = t.getCanonicalType()->getAsRecordDecl();
+        rd != nullptr && !isa<CXXRecordDecl>(rd) && !rd->isUnion()) {
+      TRY(ct, cType(t));
+      return ct + " " + name + " = " + nondet(ct) + ";\n";
+    }
     if (t->isReferenceType() || t->isPointerType() || !(t->isIntegralOrEnumerationType() || t->isRealFloatingType()))
       return fail("uninitialized local '" + name + "'");
     TRY(ct, cType(t));

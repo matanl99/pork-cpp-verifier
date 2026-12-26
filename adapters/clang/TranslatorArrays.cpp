@@ -72,7 +72,27 @@ Text Translator::cType(QualType t) {
   if (const auto* ed = dyn_cast_or_null<EnumDecl>(tag)) return cType(ed->getIntegerType());
   if (isOrdering(t)) return std::string("signed char");  // SLV-60
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag)) return record(*rd);
+  if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag); rd != nullptr && !rd->isUnion()) return cRecord(*rd);
   return fail("type " + t.getAsString() + " is not supported");
+}
+
+// SLV-200: a struct of C (STN-260) is translated as itself, its fields
+// as their types: value types and owned arrays of them.
+Text Translator::cRecord(const RecordDecl& decl) {
+  const RecordDecl* rd = decl.getDefinition();
+  std::string shown = decl.getTypedefNameForAnonDecl() != nullptr ? decl.getTypedefNameForAnonDecl()->getNameAsString()
+                                                                  : decl.getNameAsString();
+  if (rd == nullptr) return fail("incomplete type struct " + shown);
+  std::string name = "struct s_" + ident(shown) + "_" + hash8(usrOf(*rd));
+  if (!types_.insert(name).second) return name;
+  std::string fields;
+  for (const FieldDecl* f : rd->fields()) {
+    TRY(t, cType(f->getType()));
+    fields += "  " + t + " " + f->getNameAsString() + ";\n";
+  }
+  if (fields.empty()) fields = "  char pork_empty;\n";
+  out_.decls.emplace_back(name, name + " {\n" + fields + "};\n");
+  return name;
 }
 
 // En ägd array T[N], eller std::array<T, N> med N > 0 (samma C-struct).

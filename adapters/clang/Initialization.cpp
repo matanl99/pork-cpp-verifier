@@ -300,6 +300,14 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
 
 namespace {
 
+// STN-260: the definition of a struct of C (a RecordDecl that is no C++
+// class, not a union), or nullptr.
+const RecordDecl* cStructDefinition(QualType t) {
+  const RecordDecl* rd = t.getCanonicalType()->getAsRecordDecl();
+  if (rd == nullptr || isa<CXXRecordDecl>(rd) || rd->isUnion()) return nullptr;
+  return rd->getDefinition();
+}
+
 // STN-17: skrivs varje del av en variabel innan den läses?
 // Delarna: "" för en skalär, fälten för en struct med bara skalära fält (inga
 // baser, ingen union). Andra typer följs inte (nullopt).
@@ -313,6 +321,14 @@ std::optional<std::set<std::string>> initParts(QualType t) {
     if (!e.isConstQualified() && (e->isIntegralOrEnumerationType() || e->isRealFloatingType()))
       return std::set<std::string>{""};
     return std::nullopt;
+  }
+  // STN-260: a struct of C, field by field; a field that is a struct or
+  // an array is one part, written whole (`s.inner = t;`).
+  if (const RecordDecl* c = cStructDefinition(t)) {
+    std::set<std::string> out;
+    for (const FieldDecl* f : c->fields()) out.insert(f->getNameAsString());
+    if (out.empty()) return std::nullopt;
+    return out;
   }
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
@@ -743,6 +759,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
         const Expr* lhs = bo->getLHS()->IgnoreParens();
         if (const VarDecl* v = target(lhs); v != nullptr && targets.at(v).parts.contains("")) all(s, v);
+        // STN-260: `q = p` for a struct of C writes every field of q.
+        if (const VarDecl* v = target(lhs); v != nullptr && cStructDefinition(v->getType()) != nullptr) all(s, v);
         if (const auto* m = dyn_cast<MemberExpr>(lhs); m != nullptr && !m->isArrow())
           if (const VarDecl* v = target(m->getBase()))
             s.insert({v, m->getMemberDecl()->getNameAsString()});
@@ -769,7 +787,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       // Skrivningar och utargument hanteras vid sin förälder ovan.
       if (const auto* bo = dyn_cast_or_null<BinaryOperator>(parent);
           bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == child &&
-          targets.at(v).parts.contains(""))
+          (targets.at(v).parts.contains("") || cStructDefinition(v->getType()) != nullptr))
         continue;
       if (const auto* call = dyn_cast_or_null<CallExpr>(parent); call != nullptr && targets.at(v).local)
         if (std::ranges::any_of(call->arguments(), [&](const Expr* a) { return a == child; }) &&
@@ -784,6 +802,20 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           continue;  // v.f = e
         if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent); c != nullptr && c->getCastKind() == CK_LValueToRValue)
           needed = {field};
+        // STN-260: a field of a nested struct of C. Reading `s.inner.x`
+        // needs `s.inner` written; writing it is no write of `s.inner`,
+        // which is written whole.
+        if (const auto* inner = dyn_cast_or_null<MemberExpr>(mparent);
+            inner != nullptr && !inner->isArrow() && cStructDefinition(v->getType()) != nullptr) {
+          auto [ichild, iparent] = up(inner);
+          if (const auto* bo = dyn_cast_or_null<BinaryOperator>(iparent);
+              bo != nullptr && bo->isAssignmentOp() && bo->getLHS()->IgnoreParens() == ichild && record &&
+              !s.contains({v, field}) && !res.violation.contains(v))
+            res.violation[v] = "writes a field of '" + v->getNameAsString() + "." + field + "' before '" +
+                               v->getNameAsString() + "." + field +
+                               "' is written whole (a struct field is written whole, STN-260)";
+          needed = {field};
+        }
       }
       bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
       // STN-17 (memset): en struct som följs som en enda del ("") är skriven
@@ -814,6 +846,13 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
                              v->getNameAsString() + " or sizeof(T) of its type; STN-17, " +
                              call->getDirectCallee()->getName().str() + " of a whole object)";
       }
+      // STN-260: `init(&s)` before every field of a struct of C is
+      // written, as `init(&x)` for an int (STN-17).
+      if (const auto* u = dyn_cast_or_null<UnaryOperator>(parent);
+          !ok && record && !res.violation.contains(v) && u != nullptr && u->getOpcode() == UO_AddrOf &&
+          cStructDefinition(v->getType()) != nullptr)
+        res.violation[v] = "takes the address of '" + v->getNameAsString() +
+                           "' before every field is written (as for an int, STN-17)";
       if (!ok && record && !res.violation.contains(v)) {
         std::string what = needed.size() == 1 && !needed.begin()->empty() ? "'" + v->getNameAsString() + "." + *needed.begin() + "'"
                                                                           : "'" + v->getNameAsString() + "'";
@@ -866,7 +905,8 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
           bool trivialStruct = ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
                                ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization();
           bool array = v->getType()->isConstantArrayType() && v->getInit() == nullptr;
-          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array) {
+          bool cStruct = cStructDefinition(t) != nullptr && v->getInit() == nullptr;  // STN-260
+          if ((scalar && v->getInit() == nullptr) || (!scalar && trivialStruct) || array || cStruct) {
             if (auto parts = initParts(t)) targets[v] = {*parts, true};
             else if (memsetTargets.contains(v) && t.isTriviallyCopyableType(fd.getASTContext()))
               targets[v] = {{""}, true};

@@ -96,6 +96,21 @@ Reason Checker::expr(const Expr* e) {
   };
 
   if (e == nullptr) return std::nullopt;
+  // STN-260: memcmp over a struct of C reads its padding bytes, whose
+  // values are indeterminate; rejected for now, padded or not.
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
+                                             (c->getDirectCallee()->getBuiltinID() == Builtin::BI__builtin_memcmp ||
+                                              (hasName(c->getDirectCallee(), "memcmp") &&
+                                               !pork::library::projectDeclaration(*c->getDirectCallee()))))
+    for (const Expr* a : c->arguments()) {
+      QualType t = a->IgnoreParenImpCasts()->getType();
+      if (t->isPointerType()) t = t->getPointeeType();
+      const RecordDecl* rd = t->getAsRecordDecl();
+      if (rd != nullptr && !isa<CXXRecordDecl>(rd) && !rd->isUnion())
+        return "memcmp over a struct of C (" + types_.typeName(t.getUnqualifiedType()) +
+               "): it compares the padding bytes too, whose values are indeterminate; compare the fields instead "
+               "(STN-260)";
+    }
   // STN-210: v.emplace_back(f, args...) on a local vector of std::jthread.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc != nullptr && jthreadEmplaces_.contains(mc))
     return jthreadEmplace(*mc);
@@ -576,6 +591,16 @@ Reason Checker::expr(const Expr* e) {
       subscript != nullptr && viewFieldStep(subscript->getBase(), subscript->getIdx()))
     return all(expr(subscript->getBase()), expr(subscript->getIdx()));
 
+  // STN-260: `(struct S){...}`, a braced initializer of an unnamed object
+  // of a struct of C, used as a value. Its address is rejected (UO_AddrOf).
+  if (const auto* cl = dyn_cast<CompoundLiteralExpr>(e)) {
+    QualType t = cl->getType();
+    const RecordDecl* rd = t->getAsRecordDecl();
+    if (rd == nullptr || isa<CXXRecordDecl>(rd) || rd->isUnion())
+      return "compound literal of type " + types_.typeName(t) + " (STN-260: only of a struct of C)";
+    if (auto w = types_.whyNotValue(t)) return "compound literal of type " + types_.typeName(t) + *w;
+    return expr(cl->getInitializer());
+  }
   if (const auto* il = dyn_cast<InitListExpr>(e)) {
     // Ett godkänt arrayfält (tomt skäl) avslutar inte granskningen av
     // resten av listan (granskning 2026-12-04, L1).
@@ -658,6 +683,8 @@ Reason Checker::expr(const Expr* e) {
             if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
               return "takes the address of local variable '" + vd->getNameAsString() +
                      "' without initializer before it is assigned";
+        if (isa<CompoundLiteralExpr>(u->getSubExpr()->IgnoreParens()))
+          return std::string("takes the address of a compound literal (STN-260: a compound literal is a value)");
         // &x: ett lån av x (lånemodellen). Inte av en temporär eller funktion.
         if (u->getSubExpr()->isGLValue() && types_.isLoanValue(u->getType())) return expr(u->getSubExpr());
         return "unsupported unary operator: &";

@@ -309,14 +309,49 @@ class TypeRules {
       }
       return std::nullopt;
     }
-    // A struct or union of C is a RecordDecl but not a CXXRecordDecl: the
-    // rules for classes above have not been carried over to it, so it is
-    // no value type. The reason says that, not some flaw of its own.
+    // A struct or union of C is a RecordDecl but not a CXXRecordDecl.
     if (const RecordDecl* rd = c->getAsRecordDecl()) {
       if (rd->isUnion()) return " (" + typeName(c) + " is a union)";
-      return " (a struct in C: Stone checks a struct as a value type (STN-2) only in C++ so far)";
+      if (auto r = cStructReason(*rd)) return " (" + *r + ")";
+      return std::nullopt;
     }
     return "";
+  }
+
+  // STN-260: a complete struct of C is a value type when every field is a
+  // value type or an owned array of them. The forms not decided yet are
+  // rejected, each named: bit-fields, flexible array members, anonymous
+  // members, packed structs, _Atomic, volatile, pointer and union fields.
+  // A struct of C holds no pointer, so the walk ends.
+  std::optional<std::string> cStructReason(const RecordDecl& decl) {
+    const RecordDecl* rd = decl.getDefinition();
+    // `typedef struct { ... } T;` is named by its typedef.
+    auto nameOf = [](const RecordDecl& r) {
+      if (const TypedefNameDecl* td = r.getTypedefNameForAnonDecl()) return td->getNameAsString();
+      return r.getNameAsString();
+    };
+    std::string name = nameOf(rd != nullptr ? *rd : decl);
+    if (rd == nullptr) return name + " is incomplete";
+    if (rd->hasAttr<PackedAttr>() || rd->hasAttr<MaxFieldAlignmentAttr>())
+      return name + " is packed (STN-260)";
+    for (const FieldDecl* f : rd->fields()) {
+      QualType t = f->getType();
+      if (f->isAnonymousStructOrUnion()) return name + " has an anonymous " +
+                                                (t->isUnionType() ? "union" : "struct") + " member (STN-260)";
+      std::string field = "field '" + f->getNameAsString() + "' of " + name;
+      if (f->isBitField()) return field + " is a bit-field (STN-260)";
+      if (t->isIncompleteArrayType()) return field + " is a flexible array member (STN-260)";
+      if (t->isAtomicType()) return field + " is _Atomic (STN-260)";
+      QualType inner = t;
+      while (const auto* a = ctx_.getAsArrayType(inner)) inner = a->getElementType();
+      if (inner.isVolatileQualified()) return field + " is volatile (STN-260)";
+      if (inner->isAtomicType()) return field + " is _Atomic (STN-260)";
+      if (inner->isPointerType()) return field + " is a pointer (STN-260: not yet in a struct of C)";
+      if (inner->isUnionType()) return field + " is a union (STN-260)";
+      auto w = t->isConstantArrayType() ? whyNotOwnedArray(t) : whyNotValue(t);
+      if (w) return field + " has type " + typeName(t) + *w;
+    }
+    return std::nullopt;
   }
 
   // A library type (one declared in a system header) that is no value type
@@ -1694,12 +1729,12 @@ class TypeRules {
   }
 
   // STN-181: a class (not a template specialization) declared but not
-  // defined in the unit.
+  // defined in the unit; in C a struct (STN-260).
   static bool opaqueClass(QualType t) {
     const auto* rt = t.getCanonicalType()->getAs<RecordType>();
     if (rt == nullptr) return false;
-    const auto* rd = dyn_cast<CXXRecordDecl>(rt->getDecl());
-    return rd != nullptr && !isa<ClassTemplateSpecializationDecl>(rd) && !rd->hasDefinition() && !rd->isUnion();
+    const RecordDecl* rd = rt->getDecl();
+    return !isa<ClassTemplateSpecializationDecl>(rd) && rd->getDefinition() == nullptr && !rd->isUnion();
   }
 
   // Når ett objekt av typen `from` klassen `target` genom fält (också

@@ -31,13 +31,25 @@ Changes since 0.17.0.
   (`normal return requires an assumption-free body`), with the counter
   declared in the for or, since the change above, right before it.
 
+- **Structs of C are value types** (STN-260, SLV-200). In C, a complete
+  struct whose fields are value types, structs of C or fixed arrays of
+  them may be a parameter, a return value, a local and a pointer
+  parameter, and Silver translates it. Braced and designated initializers
+  and compound literals are allowed; a local without an initializer is
+  written field by field first. Bit-fields, flexible array members,
+  anonymous members, packed structs, `_Atomic`, `volatile`, pointer and
+  union fields stay rejected, each with a reason that names the field, as
+  do `memcmp` over a struct and reading its bytes. Before, every struct of
+  C was rejected (`a struct in C: Stone checks a struct as a value type
+  (STN-2) only in C++ so far`). `const struct E *` for a struct the unit
+  only declares is now Stone (STN-181), not Silver.
+
 ### Changes to the output
 
-- **A refused C struct says why.** In C, a function that returns a
-  struct or takes a pointer to one was refused with only the type
-  (`return type struct S`, `parameter 'p' has type struct P *`). Stone
-  does not yet treat a C struct as a value type, and the reason now says
-  so and names STN-2; a C union is named as a union. No verdict changes.
+- **A refused C union says why.** In C, a function that returns a union
+  or takes one was refused with only the type (`return type union U`);
+  the reason now names it as a union (`U is a union`). No verdict
+  changes. (Structs of C are value types now, see above.)
 
 - **A PORK_EQUIVALENT counterexample comes after the assumptions.** When
   a replacement differed and its verdict had assumptions (a span
