@@ -372,6 +372,12 @@ class Translator {
   std::string ownedDeref(const std::string& o, const FieldDecl& f);
   Text ownedValue(const FieldDecl& f, const Expr* e);
   bool unusedPointer(const FieldDecl* f);
+  bool observedPointer(const FieldDecl* f);
+  const FieldDecl* observedPointerRead(const Expr* e);
+  Text observedPointerType(const FieldDecl& f);
+  std::string observedPointerInput(const FieldDecl& f, const std::string& field);
+  Text observedPointerValue(const FieldDecl& f, const Expr* e);
+  bool addressOfCopy(const Expr* e);
   static bool sharedSpec(QualType t);
   bool holdsShared(QualType t);
   std::optional<std::string> sharedLifetime();
@@ -904,6 +910,8 @@ class Translator {
   bool viaPointer(QualType param, const FunctionDecl* callee) const;
   bool constSelfPointer(const CXXMethodDecl& md) const;
   bool holdsString(QualType t, std::set<const CXXRecordDecl*>& seen) const;
+  bool addressTaken(QualType t, const FunctionDecl& callee) const;
+  mutable std::map<const FunctionDecl*, std::set<const Type*>> addressTaken_;
   static constexpr long long kLargeObjectBytes = 1024;
   // SLV-59: a harness input of at least this many bytes marks the program
   // (PORK_LARGE_INPUT) for cbmc's arrays as functions with its built-in

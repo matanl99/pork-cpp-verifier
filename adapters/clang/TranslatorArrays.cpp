@@ -87,10 +87,10 @@ Text Translator::cRecord(const RecordDecl& decl) {
   if (!types_.insert(name).second) return name;
   std::string fields;
   for (const FieldDecl* f : rd->fields()) {
-    // STN-260: an observing pointer field is Stone, not translated yet
-    // (as in C++, SLV-200).
-    if (f->getType()->isPointerType()) return unusedPointerUse(*f);
-    TRY(t, cType(f->getType()));
+    // STN-260: an observing pointer field (SLV-201); a handle to a struct
+    // the unit only declares is not translated (SLV-200).
+    if (f->getType()->isPointerType() && !observedPointer(f)) return unusedPointerUse(*f);
+    TRY(t, f->getType()->isPointerType() ? observedPointerType(*f) : cType(f->getType()));
     fields += "  " + t + " " + f->getNameAsString() + ";\n";
   }
   if (fields.empty()) fields = "  char pork_empty;\n";

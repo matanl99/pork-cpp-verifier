@@ -77,9 +77,10 @@ int local_struct_uninitialized() {
   return q.a;
 }
 
-// Pekarfältet är tillåtet (STN-172); lånemodellen vet inte att q.p är satt.
-// rules: STN-14, STN-172
-// expect: not-stone: loans: dereferences a pointer, which may be null
+// The pointer field is allowed (STN-172), and the braced initializer
+// makes q.p non-null. A field to a non-const target is not translated.
+// rules: STN-14, STN-172, SLV-117
+// expect: stone: not silver (not supported): cannot translate to C: pointer member 'p' of type int * (not translated yet)
 int local_struct_pointer(int v) {
   struct Q {
     int* p;

@@ -325,8 +325,9 @@ compound literal, `memcmp` over a struct (compare the fields), and
 pointer fields other than two. A `const T *` field is an observing
 pointer, borrowed as in C++ (STN-172): null until tested, and the struct
 never outlives what it points to. A `const struct E *` field to a struct
-the unit only declares is a handle (STN-181). A struct with a pointer
-field is Stone but not Silver yet. `struct S s; init(&s);` is accepted when `init` writes every
+the unit only declares is a handle (STN-181). Silver translates a
+`const T *` field as a pointer and checks reads through it (SLV-201); a
+struct with a handle field is Stone but not Silver yet. `struct S s; init(&s);` is accepted when `init` writes every
 field of `*out` before it reads one and uses `out` only as `*out` and
 `out->f` (the out-pointer form of STN-17, as `int x; init(&x);`). A
 `const struct E *` to a struct the unit only declares is Stone

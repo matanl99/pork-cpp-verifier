@@ -65,6 +65,10 @@ Text Translator::member(const MemberExpr& m) {
     TRY(b, expr(base));
     return ownedDeref(b, *of) + "." + name;
   }
+  if (m.isArrow() && observedPointerRead(m.getBase()) != nullptr) {  // SLV-201: r.p->n (Stone: not null here)
+    TRY(b, expr(m.getBase()));
+    return "(" + b + ")->" + name;
+  }
   if (m.isArrow() && !isThis(m.getBase()) && isa<DeclRefExpr>(m.getBase()->IgnoreParenImpCasts())) {  // x->f, get_if
     TRY(b, expr(m.getBase()));
     return b + "->" + name;
@@ -158,6 +162,7 @@ Text Translator::unary(const UnaryOperator& u) {
         return false;
       };
       if (listPointer(u.getSubExpr())) return "(*" + x + ")";
+      if (observedPointerRead(u.getSubExpr()) != nullptr) return "(*" + x + ")";  // SLV-201
       const auto* dr = dyn_cast<DeclRefExpr>(u.getSubExpr()->IgnoreParenImpCasts());
       const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
       if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
@@ -482,7 +487,41 @@ bool Translator::viaPointer(QualType param, const FunctionDecl* callee) const {
   QualType t = ref->getPointeeType();
   if (!t.isConstant(ctx_)) return true;
   std::set<const CXXRecordDecl*> seen;
-  return callee != nullptr && !isTrustedCallee(*callee) && (holdsString(t, seen) || large(t));
+  return callee != nullptr && !isTrustedCallee(*callee) && (holdsString(t, seen) || large(t) || addressTaken(t, *callee));
+}
+
+// SLV-201: does the callee take the address of a `const T&` parameter of
+// type t (`&v`, `&v.f`, `&v[k]`), as `Holder(const V& v) : p(&v)` does?
+// Then the parameter is a pointer in C, so that the address is the
+// caller's object, which lives on after the call, and not a copy's.
+bool Translator::addressTaken(QualType t, const FunctionDecl& callee) const {
+  const FunctionDecl* def = nullptr;
+  if (!callee.hasBody(def) || def == nullptr) return false;
+  auto [it, fresh] = addressTaken_.try_emplace(def);
+  if (fresh) {
+    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+      if (st == nullptr) return;
+      if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->getOpcode() == UO_AddrOf) {
+        const Expr* e = u->getSubExpr();
+        for (;;) {
+          e = e->IgnoreParenImpCasts();
+          if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && !m->isArrow()) e = m->getBase();
+          else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) e = a->getBase();
+          else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e); oc != nullptr && oc->getOperator() == OO_Subscript)
+            e = oc->getArg(0);
+          else break;
+        }
+        if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+          if (const auto* pv = dyn_cast<ParmVarDecl>(dr->getDecl()); pv != nullptr && pv->getType()->isReferenceType())
+            it->second.insert(pv->getType()->getPointeeType().getCanonicalType().getUnqualifiedType().getTypePtr());
+      }
+      for (const Stmt* c : st->children()) walk(c);
+    };
+    walk(def->getBody());
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(def))
+      for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit());
+  }
+  return it->second.contains(t.getCanonicalType().getUnqualifiedType().getTypePtr());
 }
 
 // SLV-59: an object of at least kLargeObjectBytes (a std::array of 64 KiB,
@@ -1763,7 +1802,7 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
     if (k < fs.size() && fs[k]->getType()->isReferenceType()) {  // SLV-162
       TRY(v, address(refFieldTarget(inits[k])));
       x = v;
-    } else if (k < fs.size() && unusedPointer(fs[k])) {  // SLV-117: only null
+    } else if (k < fs.size() && (unusedPointer(fs[k]) || observedPointer(fs[k]))) {  // SLV-117, SLV-201
       TRY(v, fieldInit(*fs[k], inits[k]));
       x = v;
     } else {

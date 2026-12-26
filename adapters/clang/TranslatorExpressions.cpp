@@ -513,6 +513,12 @@ Text Translator::unmarkedExpr(const Expr* e) {
         !(b->getOpcode() == BO_Assign && owningField(b->getLHS()) != nullptr)) {  // SLV-75 nedan
       const auto* dr = dyn_cast<DeclRefExpr>(strip(b->getLHS()));
       const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      const FieldDecl* of = b->getOpcode() == BO_Assign ? observedPointerRead(b->getLHS()) : nullptr;
+      if (of != nullptr) {  // SLV-201
+        TRY(l, expr(b->getLHS()));
+        TRY(r, observedPointerValue(*of, b->getRHS()));
+        return "(" + l + " = " + r + ")";
+      }
       if (vd == nullptr || !observing_.contains(vd)) return fail("assignment to a pointer");
     }
     // SLV-75: ett ägande fält jämfört med null, eller tilldelat.
@@ -541,6 +547,19 @@ Text Translator::unmarkedExpr(const Expr* e) {
         TRY(r, ownedValue(*f, b->getRHS()));
         return "(" + l + " = " + r + ")";
       }
+    }
+    // SLV-201: an observing pointer field against null. Against another
+    // pointer it is not translated: the model's inputs are objects of
+    // their own, the caller's may be one.
+    if (b->isComparisonOp() &&
+        (observedPointerRead(b->getLHS()) != nullptr || observedPointerRead(b->getRHS()) != nullptr)) {
+      const Expr* f = observedPointerRead(b->getLHS()) != nullptr ? b->getLHS() : b->getRHS();
+      const Expr* other = f == b->getLHS() ? b->getRHS() : b->getLHS();
+      if (!b->isEqualityOp() || !nullConstant(other))
+        return fail("comparison of the pointer member '" + observedPointerRead(f)->getNameAsString() +
+                    "' with another pointer (not translated: the model's objects are separate)");
+      TRY(x, expr(f));
+      return "(" + x + (b->getOpcode() == BO_EQ ? " == 0)" : " != 0)");
     }
     // SLV-117: a pointer member against null.
     if (b->isEqualityOp() && (unusedPointerRead(b->getLHS()) != nullptr || unusedPointerRead(b->getRHS()) != nullptr)) {

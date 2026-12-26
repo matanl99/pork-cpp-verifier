@@ -2976,10 +2976,26 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
     return out;
   }
   std::string out;
+  // SLV-201: a struct of C: its observing pointer fields, also in a struct
+  // or an array field (its other fields need no assumption in C).
+  if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag);
+      rd != nullptr && !isa<CXXRecordDecl>(rd) && !rd->isUnion() && rd->getDefinition() != nullptr)
+    for (const FieldDecl* f : rd->getDefinition()->fields()) {
+      std::string field = path + "." + f->getNameAsString();
+      if (observedPointer(f)) out += observedPointerInput(*f, field);
+      else if (f->getType()->isRecordType() || (f->getType()->isArrayType() &&
+                                                 f->getType()->getBaseElementTypeUnsafe()->isRecordType()))
+        out += assumeValid(f->getType(), field);
+    }
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag); rd != nullptr && rd->getDefinition())
     for (const FieldDecl* f : allFields(*rd->getDefinition())) {
-      if (reads_ != nullptr && !reads_->contains(f)) continue;  // läses inte
       std::string field = path + "." + f->getNameAsString();
+      // SLV-201: also when this function does not read it: a callee may.
+      if (observedPointer(f)) {
+        out += observedPointerInput(*f, field);
+        continue;
+      }
+      if (reads_ != nullptr && !reads_->contains(f)) continue;  // läses inte
       if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
         // Kontextreferens: ett eget objekt med godtyckligt innehåll. Stone
         // garanterar att det inte är samma som något annat argument.

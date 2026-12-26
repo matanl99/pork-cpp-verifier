@@ -1,17 +1,17 @@
 // pork-args: --silver
 //
-// SLV-117: a pointer member that does not own is a placeholder in the C
-// struct: the class's other members can be proved. The model knows only
-// whether the pointer is null; every other use of it is not translated.
+// SLV-117, SLV-201: an observing pointer member `const T *` is a pointer
+// in C: null, or an object of T for an input. A read through it is
+// checked; two such pointers compared are not translated.
 
 // std-trust: builtin
 #include <cstddef>
 
 class Span {
  public:
-  // Initializing from a pointer: not translated.
-  // rules: SLV-117
-  // expect: stone: not silver: cannot translate to C: pointer member 'data_' of type const char * (not translated yet)
+  // Initialized from a pointer parameter.
+  // rules: SLV-117, SLV-201
+  // expect: silver
   Span(const char* d, std::size_t n) : data_(d), size_(n) {}
 
   // rules: SLV-117
@@ -57,14 +57,14 @@ struct Body {
   // expect: stone: not silver: division by zero
   int rate() const { return shape != nullptr ? 60 / frames : 0; }
 
-  // Reading through the pointer: not translated.
-  // rules: SLV-117
-  // expect: stone: not silver: cannot translate to C: member access through pointer
+  // Reading through the pointer.
+  // rules: SLV-117, SLV-201
+  // expect: silver
   int edges() const { return shape != nullptr ? shape->edges : 0; }
 
   // Two pointers compared: not translated.
-  // rules: SLV-117
-  // expect: stone: not silver: cannot translate to C: pointer member 'shape' of type const Shape * (not translated yet)
+  // rules: SLV-117, SLV-201
+  // expect: stone: not silver (not supported): cannot translate to C: comparison of the pointer member 'shape' with another pointer (not translated: the model's objects are separate)
   bool same_shape(const Body& o) const { return shape == o.shape; }
 };
 

@@ -2013,7 +2013,8 @@ comparison, string(), empty() and the others): a function that uses one
 is not Silver. A proof says nothing about the path's text.
 
 SLV-117  Pointer members as placeholders
-A pointer field that does not own its target (STN-106) shall be translated
+A pointer field that does not own its target (STN-106) and is not an
+observing pointer field that SLV-201 translates shall be translated
 as a placeholder that only knows whether the pointer is null, so that the
 other members of its class can be proved and an object of the class can be
 copied. An input's pointer may be null or not. The field can be compared
@@ -3680,7 +3681,29 @@ with an arbitrary value: Stone has shown that every field is written
 before it is read. A copy, an argument, a return value and memcpy or
 memset of the whole struct are as in C. A pointer to a struct declared
 but not defined in the unit (STN-181) is not translated (`incomplete type
-struct E`), as in C++: such a function is Stone but not Silver. Nor is a
-struct of C with a pointer field (STN-260): it is not translated yet, as
-an observing pointer field of a class is not (`pointer member 'p' of type
-const struct V * (not translated yet)`).
+struct E`), as in C++: such a function is Stone but not Silver. An
+observing pointer field `const T *` (STN-260) is translated by SLV-201,
+as in a class. A handle field `const struct E *` (STN-181) is not
+translated (`pointer member 'h' of type const struct E * (not translated
+yet)`).
+
+SLV-201  Observing pointer fields
+An observing pointer field `const T *` (STN-172 in a class, STN-260 in a
+struct of C), T a complete type that is not polymorphic, shall be
+translated as a pointer `const T *` in C. In an input it is null or the
+address of an object of its own with any valid value of T: what the
+caller lends, which Stone keeps alive and unchanged while the struct
+lives. A read through it (`r.p->n`, `(*r.p).n`) is the read in C, so the
+prover checks it and what is done with the value; Stone has shown that
+the pointer is not null there. It is compared with a null pointer
+constant (==, !=, conversion to bool), and given null, `&x`, another such
+field, or a pointer parameter (initialization, assignment, a member
+initializer). A `const T&` parameter whose address the function takes
+(`&v`, `&v.f`, `&v[k]`) is a pointer in C, so that a field given `&v`
+holds the caller's object, which outlives the call; the address of
+another object that is a copy in C (*this passed as a value) is not
+translated. Not translated either: a comparison with another pointer
+(the model's objects are separate, the caller's may be one), a value of
+another form (a std::get_if pointer, bound to its own local in C), and a
+field to a type that is incomplete (a handle, STN-181), polymorphic, or
+not const (SLV-117).

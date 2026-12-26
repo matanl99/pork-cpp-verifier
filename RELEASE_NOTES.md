@@ -138,6 +138,18 @@ Changes since 0.17.0.
   braced or compound-literal value gives the fields what its elements
   give (`r = (struct Ref){&v, 2};` is non-null).
 
+- **Silver translates observing pointer fields** (SLV-201). A field
+  `const T *` of a class (STN-172) or of a struct of C (STN-260) is a
+  pointer in C: an input's field is null or points to an object of its
+  own with any valid value, so `r.p->n / r.k` is checked (`division by
+  zero`) instead of `pointer member 'p' of type const V * (not
+  translated yet)` or `member access through pointer`. The field may be
+  given null, `&x`, another such field or a pointer parameter; a
+  constructor such as `Holder(const V& v) : p(&v)` takes `v` as a
+  pointer in C. Two such pointers compared, a `std::get_if` result
+  stored in one, and handle fields (`const struct E *`) stay not
+  translated, each with its reason.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason
