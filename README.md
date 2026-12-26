@@ -558,16 +558,27 @@ turns this off). The compiler's own warnings from the project's flags
 `--compiler-warnings` shows them. Compile errors are always shown. Run
 `./build/pork --help` from the Pork repository for more options.
 
-## Check a built executable (Shield)
+## Check a built product (Shield)
 
 Function verdicts say nothing about code they did not see. Shield
-starts from one built executable instead: a builder records every object
-and function that the linker put into it, and Pork checks each of them.
-The executable gets the lowest level among its functions, and only when
-every linked function was observed. The first supported profile is small
-static x86-64 Linux programs built with Clang 23, with no C runtime and no
-stack protection. Shield counts levels up to Gold; Diamond is a relation
-between two functions and does not raise the level of an executable.
+starts from a built product instead: a builder records every object and
+function that the linker put into it, and Pork checks each of them. The
+product is a static executable, a static archive linked into one, or a
+library on its own (`"product": "library"`), built for x86-64 Linux with
+Clang 23 and without stack protection. By default nothing of the C
+runtime is linked. A plan that names `"stdlib": "glibc"` or `"libstdc++"`
+links that library: its members are listed with the library's version,
+not analysed, and each call into it is covered by the analysis.
+
+The product gets the lowest level among its functions, and only when
+every linked function was observed. With `--diamond` a product function
+proved equal to a reference (`PORK_EQUIVALENT`) for every input is
+Diamond, and the product is Diamond when all of its functions are. The
+reference goes in the plan's `specification`, which is analysed with the
+product but not linked. A `PORK_TRUSTED` function has
+no level and is counted on the verdict line (`Shield: stone, 1 trusted
+function`). `--receipt-out=FILE` writes a library's receipt for its
+clients.
 
 ```sh
 python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
@@ -595,8 +606,8 @@ product's functions. The marks follow `--color` as in an ordinary run.
 Without `--gold` the same delivery is `stone`, and with `--silver` it is
 `silver`. `--shield-json` writes the result as JSON, with each function's
 preconditions, assumptions and size bound. Exit status 0 means a level was
-established. [Shield: the inventory, the build profile and the
-options](docs/shield.md)
+established. [Shield: the inventory, the build profile, archives,
+libraries, the standard library and the options](docs/shield.md)
 
 ## Use as a check for AI-generated code
 

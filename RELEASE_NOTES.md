@@ -85,6 +85,16 @@ Changes since 0.17.0.
   the verdict line, and the counterexample follows it. No verdict
   changes.
 
+### Documentation
+
+- **README: the Shield section describes Shield as it is.** The 0.17.0
+  README said that Diamond does not raise a product's level, and spoke
+  of one executable without a C runtime. A product function proved
+  equal to its reference is Diamond under `--shield --diamond`. A
+  product may be a static archive or a library on its own, and may
+  link glibc or libstdc++. Trusted functions are counted on the verdict
+  line, and a library gets a receipt.
+
 ## 0.17.0
 
 Changes since 0.16.0.
