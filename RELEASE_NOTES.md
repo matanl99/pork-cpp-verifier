@@ -10,9 +10,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **ESBMC: a `?:` whose branch computes** (SLV-31).
   `p != nullptr && p->n != 0 ? 100 / p->n : 0` is now Silver with
   `--silver-prover=esbmc` as with cbmc; esbmc reported a null dereference.
-  Such a `?:` is translated as an `if` into a temporary, which changes the
-  proof programs, and the Silver cache entries, of the functions that have
-  one.
+  For esbmc only, such a `?:` is translated as an `if` into a temporary;
+  cbmc, the prepasses, Eva and fuzz read the same C as before.
 
 ## 0.18.0
 

@@ -1234,7 +1234,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
 
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt && !standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0})
+                                silverOpt && !standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0, nullptr, silverProver == "esbmc"})
                                           : std::nullopt,
                                 std::move(loans), analysisJobs());
   source.stoneStrict = stoneStrict;

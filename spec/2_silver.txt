@@ -578,11 +578,12 @@ and no finding.
 SLV-31  Same verdicts with esbmc  [test: corpus_esbmc]
 Where --silver-prover=esbmc is given, the verdicts shall be the same as with
 cbmc; only the wording of a finding may differ (corpus: `expect[esbmc]`).
-A `?:` with a scalar value whose branch computes (an arithmetic, shift or
-increment operator, also in a nested `?:`) shall be translated as an `if`
-into a temporary, so that esbmc checks the branch's operations under the
-condition, as cbmc does: `p != nullptr && p->n != 0 ? 100 / p->n : 0` is
-Silver with both.
+For esbmc, a `?:` with a scalar value whose branch computes (an
+arithmetic, shift or increment operator, also in a nested `?:`) shall be
+translated as an `if` into a temporary, so that esbmc checks the branch's
+operations under the condition, as cbmc does: `p != nullptr && p->n != 0 ?
+100 / p->n : 0` is Silver with both. The C for cbmc, the prepasses, Eva
+and fuzz keeps the `?:`.
 
 == Virtual functions ==
 

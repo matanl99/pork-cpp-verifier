@@ -60,6 +60,10 @@ struct TranslateOptions {
   bool stringInduction = false;
   unsigned retryGrowth = 0;
   const std::map<std::string, StepContract>* retrySteps = nullptr;
+  // SLV-31: a `?:` whose branch computes is an `if` into a temporary, for
+  // esbmc, which checks a branch's operations outside the condition's
+  // guard. The other provers and the prepasses read the plain `?:`.
+  bool choiceAsIf = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null
