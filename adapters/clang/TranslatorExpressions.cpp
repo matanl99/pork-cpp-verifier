@@ -12,6 +12,23 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
+namespace {
+// An arithmetic operation (a check in C: overflow, division, shift)
+// anywhere in e, also in a nested `?:`; not inside a call's callee, which
+// the prover checks in the callee's own body.
+bool computes(const Expr* e) {
+  if (e == nullptr) return false;
+  if (const auto* b = dyn_cast<BinaryOperator>(e))
+    if (b->isAdditiveOp() || b->isMultiplicativeOp() || b->isShiftOp() || b->isCompoundAssignmentOp()) return true;
+  if (const auto* u = dyn_cast<UnaryOperator>(e))
+    if (u->getOpcode() == UO_Minus || u->isIncrementDecrementOp()) return true;
+  if (isa<LambdaExpr>(e)) return false;
+  for (const Stmt* child : e->children())
+    if (const auto* x = dyn_cast_or_null<Expr>(child); x != nullptr && computes(x)) return true;
+  return false;
+}
+}  // namespace
+
 // A hint about a costly product is misleading when one factor has
 // very few possible values. This filter never changes proof arithmetic.
 static bool simpleFactor(const Expr* e, ASTContext& ctx, unsigned depth = 0) {
@@ -695,6 +712,16 @@ Text Translator::unmarkedExpr(const Expr* e) {
     };
     TRY(a, branch(c->getTrueExpr()));
     TRY(b, branch(c->getFalseExpr()));
+    // A value whose branch computes (`p && p->n ? 100 / p->n : 0`) is an
+    // `if` into a temporary: esbmc checks an operation inside a branch of
+    // `?:` outside the condition's guard (a read through the tested
+    // pointer becomes a null dereference), and an `if` keeps the guard.
+    if (!c->isGLValue() && c->getType()->isScalarType() && (computes(c->getTrueExpr()) || computes(c->getFalseExpr()))) {
+      TRY(ct, cType(c->getType()));
+      const std::string t = "pork_cv" + std::to_string(++loops_);
+      return Text("({ " + ct + " " + t + "; if (" + k + ") " + t + " = " + a + "; else " + t + " = " + b + "; " + t +
+                  "; })");
+    }
     return "(" + k + " ? " + a + " : " + b + ")";
   }
   if (const auto* ce = dyn_cast<CallExpr>(e)) {

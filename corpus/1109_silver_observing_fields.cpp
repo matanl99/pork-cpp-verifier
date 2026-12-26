@@ -27,12 +27,11 @@ int divided(const Ref& r) { return r.p != nullptr ? r.p->n / r.k : 0; }
 
 // rules: SLV-201
 // expect: silver
-// expect[esbmc]: stone: not silver (error): dereference failure: pointer NULL
 int guarded(const Ref& r) { return r.p != nullptr && r.p->n != 0 ? 100 / r.p->n : 0; }
 
 // rules: SLV-201
 // expect: stone: not silver (error): division by zero in 100 / r.p->n
-// expect[esbmc]: stone: not silver (error): dereference failure: pointer NULL
+// expect[esbmc]: stone: not silver (error): division by zero
 int unguarded(const Ref& r) { return r.p != nullptr ? 100 / r.p->n : 0; }
 
 // rules: SLV-201

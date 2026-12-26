@@ -3,6 +3,17 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Changes that may change a verdict or stop a run
+
+- **ESBMC: a `?:` whose branch computes** (SLV-31).
+  `p != nullptr && p->n != 0 ? 100 / p->n : 0` is now Silver with
+  `--silver-prover=esbmc` as with cbmc; esbmc reported a null dereference.
+  Such a `?:` is translated as an `if` into a temporary, which changes the
+  proof programs, and the Silver cache entries, of the functions that have
+  one.
+
 ## 0.18.0
 
 Changes since 0.17.0.
