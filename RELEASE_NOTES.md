@@ -84,6 +84,19 @@ Changes since 0.17.0.
   return without writing all of 'out'`) instead of `takes the address of
   local variable 'x' without initializer before it is assigned`.
 
+- **A struct of C may hold `const T *` fields** (STN-260, STN-172). A
+  field `const T *`, T a value type, is an observing pointer, as in a C++
+  class: the struct borrows what the pointer points to, every copy too,
+  and is rejected where it would outlive it (returned or stored with a
+  loan of a local). The field may be null: a read through it needs a test
+  on that path. A field `const struct E *` to a struct the unit only
+  declares is a handle (STN-181). Other pointer fields stay rejected with
+  a reason that names the field (`T *` without const, `void *`, pointers
+  to pointers, function pointers, a list or graph). A function that uses
+  such a struct is Stone but not Silver yet, as for a C++ class with an
+  observing pointer field. A compound literal now holds the loans of its
+  list.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

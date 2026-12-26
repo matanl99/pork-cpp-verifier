@@ -3680,4 +3680,7 @@ with an arbitrary value: Stone has shown that every field is written
 before it is read. A copy, an argument, a return value and memcpy or
 memset of the whole struct are as in C. A pointer to a struct declared
 but not defined in the unit (STN-181) is not translated (`incomplete type
-struct E`), as in C++: such a function is Stone but not Silver.
+struct E`), as in C++: such a function is Stone but not Silver. Nor is a
+struct of C with a pointer field (STN-260): it is not translated yet, as
+an observing pointer field of a class is not (`pointer member 'p' of type
+const struct V * (not translated yet)`).

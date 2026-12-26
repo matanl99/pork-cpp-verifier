@@ -320,9 +320,13 @@ compound literals `(struct S){...}` are allowed; a local without an
 initializer is written field by field before it is read, a nested struct
 field as a whole. Still rejected, each with a reason that names the
 field: bit-fields, flexible array members, anonymous members, packed
-structs, `_Atomic`, `volatile`, pointer and union fields, unions, the
-address of a compound literal, and `memcmp` over a struct (compare the
-fields). `struct S s; init(&s);` is accepted when `init` writes every
+structs, `_Atomic`, `volatile`, union fields, unions, the address of a
+compound literal, `memcmp` over a struct (compare the fields), and
+pointer fields other than two. A `const T *` field is an observing
+pointer, borrowed as in C++ (STN-172): null until tested, and the struct
+never outlives what it points to. A `const struct E *` field to a struct
+the unit only declares is a handle (STN-181). A struct with a pointer
+field is Stone but not Silver yet. `struct S s; init(&s);` is accepted when `init` writes every
 field of `*out` before it reads one and uses `out` only as `*out` and
 `out->f` (the out-pointer form of STN-17, as `int x; init(&x);`). A
 `const struct E *` to a struct the unit only declares is Stone

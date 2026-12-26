@@ -442,9 +442,14 @@ bool LoanChecker::stdExceptionFromMessage(const Expr* op) {
 // What a loan-carrying value points to (the loans the value holds).
 std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
   e = strip(e);
+  // STN-260: a compound literal `(struct S){...}` holds what its list holds.
+  if (const auto* cl = dyn_cast<CompoundLiteralExpr>(e)) return values(cl->getInitializer(), s);
   if (const auto* c = dyn_cast<ImplicitCastExpr>(e)) {
     switch (c->getCastKind()) {
-      case CK_LValueToRValue: return heldBy(c->getSubExpr(), s);
+      case CK_LValueToRValue:
+        if (const auto* cl = dyn_cast<CompoundLiteralExpr>(c->getSubExpr()->IgnoreParens()))
+          return values(cl->getInitializer(), s);
+        return heldBy(c->getSubExpr(), s);
       case CK_ArrayToPointerDecay: {
         std::vector<PlaceRef> out = places(c->getSubExpr(), s);
         for (PlaceRef& r : out) r.place = opened(r.place), r.loan = -1;

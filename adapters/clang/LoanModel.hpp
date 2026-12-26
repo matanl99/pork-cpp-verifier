@@ -444,6 +444,13 @@ class Types {
     return s != nullptr && s->getSpecializedTemplate()->getQualifiedNameAsString() == "std::variant";
   }
 
+  // STN-260: the definition of a struct of C (no C++ class, no union).
+  static const RecordDecl* cStruct(QualType t) {
+    const RecordDecl* rd = t->getAsRecordDecl();
+    if (rd == nullptr || isa<CXXRecordDecl>(rd) || rd->isUnion()) return nullptr;
+    return rd->getDefinition();
+  }
+
   bool loanBearing(QualType t) {
     std::set<const CXXRecordDecl*, SrcLess> active;
     return loanBearing(t, active);
@@ -462,6 +469,13 @@ class Types {
     if (t->isReferenceType()) return true;
     if (t->isPointerType() || t->isBlockPointerType()) return true;
     if (const auto* a = t->getAsArrayTypeUnsafe()) return loanBearing(a->getElementType(), active);
+    // STN-260: a struct of C bears loans when a field does (an observing
+    // pointer field). The type rules reject a graph, so the walk ends.
+    if (const RecordDecl* c = cStruct(t)) {
+      for (const FieldDecl* f : c->fields())
+        if (loanBearing(f->getType(), active)) return true;
+      return false;
+    }
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
@@ -541,6 +555,11 @@ class Types {
     if (!loanBearing(t)) return 0;
     if (t->isReferenceType() || t->isPointerType() || t->isBlockPointerType()) return 1;
     if (t->getAsArrayTypeUnsafe() != nullptr) return 2;
+    if (const RecordDecl* c = cStruct(t)) {  // STN-260
+      unsigned n = 0;
+      for (const FieldDecl* f : c->fields()) n += loanObjects(f->getType(), active);
+      return std::min(n, 2u);
+    }
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return 2;
     rd = rd->getDefinition();

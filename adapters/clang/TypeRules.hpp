@@ -319,10 +319,13 @@ class TypeRules {
   }
 
   // STN-260: a complete struct of C is a value type when every field is a
-  // value type or an owned array of them. The forms not decided yet are
-  // rejected, each named: bit-fields, flexible array members, anonymous
-  // members, packed structs, _Atomic, volatile, pointer and union fields.
-  // A struct of C holds no pointer, so the walk ends.
+  // value type, an owned array of them, or an observing pointer field
+  // (`const T *`, STN-172; a handle `const struct E *`, STN-181). The forms
+  // not decided yet are rejected, each named: bit-fields, flexible array
+  // members, anonymous members, packed structs, _Atomic, volatile, other
+  // pointer fields and union fields. A pointer field whose target reaches
+  // the struct is a graph and rejected before its target is judged, so the
+  // walk ends.
   std::optional<std::string> cStructReason(const RecordDecl& decl) {
     const RecordDecl* rd = decl.getDefinition();
     // `typedef struct { ... } T;` is named by its typedef. A struct with
@@ -349,7 +352,11 @@ class TypeRules {
       while (const auto* a = ctx_.getAsArrayType(inner)) inner = a->getElementType();
       if (inner.isVolatileQualified()) return field + " is volatile (STN-260)";
       if (inner->isAtomicType()) return field + " is _Atomic (STN-260)";
-      if (inner->isPointerType()) return field + " is a pointer (STN-260: not yet in a struct of C)";
+      if (inner->isPointerType()) {
+        if (t->isArrayType()) return field + " is an array of pointers (STN-260: not yet in a struct of C)";
+        if (auto w = whyNotCObservingField(t, *rd)) return field + *w;
+        continue;
+      }
       if (inner->isUnionType()) return field + " is a union (STN-260)";
       auto w = t->isConstantArrayType() ? whyNotOwnedArray(t) : whyNotValue(t);
       if (w) return field + " has type " + typeName(t) + *w;
@@ -1729,6 +1736,55 @@ class TypeRules {
     if (auto w = whyNotObject(pointee.getUnqualifiedType())) return *w;
     if (deletesField(f, rd)) return " (the class deletes it)";
     return std::nullopt;
+  }
+
+  // STN-260: a pointer field of a struct of C: an observing pointer
+  // `const T *` (STN-172) to a value type, or a handle `const struct E *`
+  // to a struct the unit only declares (STN-181). nullopt when it is one;
+  // otherwise the end of the reason, after the field's name.
+  std::optional<std::string> whyNotCObservingField(QualType t, const RecordDecl& owner) {
+    const std::string later = " (STN-260: only `const T *` is a pointer field of a struct of C";
+    if (t.isVolatileQualified()) return " is volatile (STN-260)";
+    if (t.isRestrictQualified()) return " is a restrict pointer" + later + ")";
+    QualType pointee = t->getPointeeType();
+    if (pointee->isVoidType()) return " is a void pointer" + later + ")";
+    if (pointee->isFunctionType()) return " is a function pointer" + later + ")";
+    if (pointee->isPointerType()) return " is a pointer to a pointer" + later + ")";
+    if (pointee.isVolatileQualified()) return " is a pointer to volatile" + later + ")";
+    if (pointee->isAtomicType()) return " is a pointer to _Atomic" + later + ")";
+    if (!pointee.isConstQualified())
+      return " is a pointer to non-const " + typeName(pointee) + later +
+             ", an observing pointer; one the struct may write through or free is ownership, not yet)";
+    if (pointee->isArrayType()) return " is a pointer to an array" + later + ")";
+    if (opaqueClass(pointee)) return std::nullopt;  // STN-181: a handle
+    if (pointee->isUnionType()) return " points to a union" + later + ")";
+    if (cGraphReaches(pointee, owner))
+      return " points to " + typeName(pointee.getUnqualifiedType()) + ", which reaches " +
+             typeName(ctx_.getCanonicalTagType(&owner)) + " (a link in a graph, not a loan, STN-172)";
+    if (auto w = whyNotValue(pointee.getUnqualifiedType()))
+      return " points to " + typeName(pointee.getUnqualifiedType()) + ", which is no value type" + *w;
+    return std::nullopt;
+  }
+
+  // Does a struct of C of type `from` reach the struct `target` through its
+  // fields (pointer fields and arrays too), transitively?
+  static bool cGraphReaches(QualType from, const RecordDecl& target) {
+    std::set<const Type*> seen;
+    return cGraphReaches(from, target, seen);
+  }
+  static bool cGraphReaches(QualType from, const RecordDecl& target, std::set<const Type*>& seen) {
+    from = from.getCanonicalType().getUnqualifiedType();
+    while (from->isPointerType() || from->isArrayType()) {
+      from = from->isPointerType() ? from->getPointeeType() : QualType(from->getArrayElementTypeNoTypeQual(), 0);
+      from = from.getCanonicalType().getUnqualifiedType();
+    }
+    const RecordDecl* rd = from->getAsRecordDecl();
+    if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+    if (rd->getCanonicalDecl() == target.getCanonicalDecl()) return true;
+    if (!seen.insert(from.getTypePtr()).second) return false;
+    for (const FieldDecl* fd : rd->fields())
+      if (cGraphReaches(fd->getType(), target, seen)) return true;
+    return false;
   }
 
   // STN-181: a class (not a template specialization) declared but not

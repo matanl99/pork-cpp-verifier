@@ -7,7 +7,7 @@ struct Anon { struct { int a; }; int b; };
 struct __attribute__((packed)) Packed { char c; int i; };
 struct At { _Atomic int a; };
 struct Vol { volatile int a; };
-struct Ptr { const int *p; };
+struct Ptr { int *p; };
 struct Deep { struct Ptr inner; };
 union U { int i; float f; };
 struct HasU { union U u; };
@@ -37,11 +37,11 @@ int atomic_field(struct At a) { return a.a; }
 int volatile_field(struct Vol v) { return v.a; }
 
 // rules: STN-260
-// expect: not-stone: parameter 'p' has type struct Ptr (field 'p' of Ptr is a pointer (STN-260: not yet in a struct of C))
+// expect: not-stone: parameter 'p' has type struct Ptr (field 'p' of Ptr is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C, an observing pointer; one the struct may write through or free is ownership, not yet))
 int pointer_field(struct Ptr p) { return p.p != 0; }
 
 // rules: STN-260
-// expect: not-stone: parameter 'd' has type struct Deep (field 'inner' of Deep has type struct Ptr (field 'p' of Ptr is a pointer (STN-260: not yet in a struct of C)))
+// expect: not-stone: parameter 'd' has type struct Deep (field 'inner' of Deep has type struct Ptr (field 'p' of Ptr is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C, an observing pointer; one the struct may write through or free is ownership, not yet)))
 int nested_pointer(struct Deep d) { return d.inner.p != 0; }
 
 // rules: STN-260
@@ -58,7 +58,7 @@ struct Nested { struct { int *p; } in; };
 struct NestedUnion { struct { union { int i; float x; } u; } in; };
 
 // rules: STN-260
-// expect: not-stone: (field 'p' of the unnamed struct is a pointer (STN-260: not yet in a struct of C)))
+// expect: not-stone: (field 'p' of the unnamed struct is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C, an observing pointer; one the struct may write through or free is ownership, not yet)))
 int unnamed_pointer(struct Nested s) { return s.in.p != 0; }
 
 // rules: STN-260

@@ -1464,6 +1464,10 @@ void LoanChecker::requireNonNull(const Expr* arg, const Expr* call, const std::s
 // an assignment of something that is not null makes it known non-null.
 const FieldDecl* LoanChecker::observingField(const FieldDecl* f) {
   if (f == nullptr || !f->getType()->isPointerType()) return nullptr;
+  // STN-260: a pointer field of a struct of C is an observing one (the
+  // type rules allow only `const T *` there).
+  if (const RecordDecl* c = f->getParent(); !isa<CXXRecordDecl>(c))
+    return c->isUnion() || pork::library::systemDeclaration(*c) ? nullptr : f;
   const auto* rd = dyn_cast<CXXRecordDecl>(f->getParent());
   if (rd == nullptr || rd->isUnion() || rd->isLambda() || pork::library::systemDeclaration(*rd)) return nullptr;
   if (types_.owning(f)) return nullptr;

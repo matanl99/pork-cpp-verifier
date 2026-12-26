@@ -6699,9 +6699,10 @@ what it requires (STN-257 for a field, STN-258 for an effect).
 
 STN-260  Structs of C  [allows] [rejects]
 In C (c11, c23) a complete struct shall be a value type when every field
-is a value type (STN-1, an enum, a struct of C that is a value type) or an
+is a value type (STN-1, an enum, a struct of C that is a value type), an
 owned array (STN-75) whose element is a scalar, a struct of C that is a
-value type, or such an array (`int m[2][3]`, `struct P p[4]`). A struct
+value type, or such an array (`int m[2][3]`, `struct P p[4]`), or an
+observing pointer field (below). A struct
 without a tag (`typedef struct { ... } T;`, `struct { ... } x;`) is such a
 struct like any other; an anonymous member below means only a struct or
 union member that has no name (C11 6.7.2.1p13).
@@ -6709,8 +6710,28 @@ Rejected until each is decided on its own, each with a reason that names
 the field and what it is: a bit-field, a flexible array member, an
 anonymous struct or union member, a packed struct
 (`__attribute__((packed))`, `#pragma pack`), an `_Atomic` field, a
-`volatile` field, a pointer field, a union field. A union of C is no value
-type (`U is a union`), as in C++.
+`volatile` field, a pointer field other than the two below (`T *` without
+const, `void *`, a pointer to a pointer, a function pointer, an array of
+pointers), a union field. A union of C is no value type (`U is a union`),
+as in C++.
+An observing pointer field is a field `const T *` (also `const T * const`;
+not volatile, `_Atomic` or `restrict`) where T is a value type, as STN-172
+says for a class: the struct is then a value type that bears loans
+(STN-39). A braced or designated initializer, a compound literal and an
+assignment give the field what the pointer borrows, a copy holds the same
+loans (STN-93), and a struct holding a loan shall not outlive what it
+borrows (STN-92: returned, or stored outside the function, with a loan of
+a local is rejected). The field may be null wherever it is read: `*s.p`
+and `s.p->x` need a test (`s.p != NULL`) or an assignment of something that
+is not null on that path (`loans: dereferences a pointer, which may be
+null`). Only reads through it, no indexing and no arithmetic, as for any
+pointer. A T that reaches the struct (`struct Node { const struct Node
+*next; }`) is a graph and rejected (`a link in a graph, not a loan`). A
+field `const struct E *`, where struct E is declared but not defined in
+the unit, is a handle as STN-181 says: copied, compared, tested and passed
+on, never read through. A handle that is not const (`struct File *`) is
+an ownership question and rejected. memset, memcpy and memcmp of a struct
+with a pointer field stay rejected (STN-17).
 An initialisation, assignment, argument or return copies every field. A
 local struct without an initializer has indeterminate fields, as an int
 local without one (STN-17): each field shall be written (`s.f = e`) before
