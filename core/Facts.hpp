@@ -602,7 +602,7 @@ struct FunctionFacts {
   // Anrop i ett uttryck på objekt/argument med icke-const kontextreferens:
   // usr -> skälet, som gäller om den anropade (transitivt) skriver dolt.
   std::map<std::string, std::string> readOnlyCalls;
-  // STN-17: T&-parametrar (index, utan this) och om funktionen skriver
+  // STN-17: T&-parametrar (and `T*` ones, the out-pointer form) (index, utan this) och om funktionen skriver
   // hela parametern på varje normal väg innan den läser den: "" = ja, annars
   // varför inte ("reads 'out' before writing it"). Saknas: inte en sådan parameter.
   std::map<unsigned, std::string> paramInit;

@@ -72,6 +72,18 @@ Changes since 0.17.0.
   function that averages with it is Silver where `(a + b) / 2` overflows.
   The floating-point overload still has no contract.
 
+- **`int x; init(&x);` and `struct S s; init(&s);` are Stone** (STN-17,
+  STN-260). A local without an initializer given as `&x` to a `T *out`
+  parameter counts as assigned after the call when the callee writes all
+  of `*out` (`*out = e`, or every field with `out->f = e`) on every
+  normal return path before reading it, and uses `out` only as `*out`
+  and `out->f`: it does not store, pass on, compare or offset it. It is
+  the `T&` form of STN-17 for pointers, also across translation units,
+  in C and C++; Silver follows the writes. A callee that writes only
+  some fields, or only on some paths, is named as the reason (`which may
+  return without writing all of 'out'`) instead of `takes the address of
+  local variable 'x' without initializer before it is assigned`.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

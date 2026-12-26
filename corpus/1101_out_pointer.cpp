@@ -1,0 +1,76 @@
+// STN-17, the out-pointer form in C++: as for the `T&` form, a scalar or a
+// struct whose fields are all scalars, given as `&x` to a `T*` parameter
+// that writes all of it first and uses the pointer only as `*out` and
+// `out->f`.
+
+struct P {
+  int x;
+  int y;
+};
+
+// rules: STN-17
+// expect: stone: requires non-null 'out'
+void set(int* out) { *out = 5; }
+
+// rules: STN-17
+// expect: stone
+int use_set() {
+  int x;
+  set(&x);
+  return x;
+}
+
+// rules: STN-17, STN-15
+// expect: stone: requires non-null 'out'
+void init(P* out, int a) {
+  out->x = a;
+  out->y = a;
+}
+
+// rules: STN-17, STN-15
+// expect: stone
+int use_init(int a) {
+  P p;
+  init(&p, a);
+  return p.y;
+}
+
+// rules: STN-17, STN-15
+// expect: stone: requires non-null 'out'
+void assign(P* out, P v) { *out = v; }
+
+// rules: STN-17, STN-15
+// expect: stone
+int use_assign(P v) {
+  P p;
+  assign(&p, v);
+  return p.x;
+}
+
+// rules: STN-17, STN-15
+// expect: stone: requires non-null 'out'
+void half(P* out) { out->x = 1; }
+
+// rules: STN-17, STN-15
+// expect: not-stone: local variable 'p' without initializer is passed to 'half', which may return without writing all of 'out'
+int use_half() {
+  P p;
+  half(&p);
+  return p.x;
+}
+
+// A virtual function is not followed, as for `T&`.
+struct Base {
+  virtual ~Base() = default;
+  // rules: STN-17
+  // expect: stone: requires non-null 'out'
+  virtual void put(int* out) const { *out = 1; }
+};
+
+// rules: STN-17
+// expect: not-stone: takes the address of local variable 'x' without initializer before it is assigned
+int use_virtual(const Base& b) {
+  int x;
+  b.put(&x);
+  return x;
+}

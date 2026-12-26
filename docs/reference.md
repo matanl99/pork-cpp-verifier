@@ -321,9 +321,11 @@ initializer is written field by field before it is read, a nested struct
 field as a whole. Still rejected, each with a reason that names the
 field: bit-fields, flexible array members, anonymous members, packed
 structs, `_Atomic`, `volatile`, pointer and union fields, unions, the
-address of a compound literal, `memcmp` over a struct (compare the
-fields), and `struct S s; init(&s);` (initialise `s` first, as for an
-`int`). A `const struct E *` to a struct the unit only declares is Stone
+address of a compound literal, and `memcmp` over a struct (compare the
+fields). `struct S s; init(&s);` is accepted when `init` writes every
+field of `*out` before it reads one and uses `out` only as `*out` and
+`out->f` (the out-pointer form of STN-17, as `int x; init(&x);`). A
+`const struct E *` to a struct the unit only declares is Stone
 (STN-181) but not Silver, as in C++.
 
 ### `PORK_STONE`: a requirement

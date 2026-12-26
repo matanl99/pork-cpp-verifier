@@ -20,7 +20,7 @@ void set_if(int* p, bool c) {
 }
 
 // rules: STN-17
-// expect: not-stone: takes the address of local variable 'x' without initializer before it is assigned
+// expect: not-stone: local variable 'x' without initializer is passed to 'set_if', which may return without writing all of 'p'
 int address_argument(bool c) {
   int x;
   set_if(&x, c);

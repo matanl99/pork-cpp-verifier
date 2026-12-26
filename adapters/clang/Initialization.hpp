@@ -34,7 +34,7 @@ struct LocalInit {
   std::set<const clang::VarDecl*> structs;     // structar och arrayer som aldrig läses före en skrivning
   std::set<const clang::VarDecl*> loopScalars;  // skalärer som en loop skriver före varje läsning
   std::map<const clang::VarDecl*, std::string> why;  // struct eller array som läses före skrivning: var
-  std::set<const clang::Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod
+  std::set<const clang::Expr*> outArgs;        // T&-argumenten (DeclRefExpr) till egen kod, and `&x` to an out pointer
   std::vector<FunctionFacts::OutCall> conditions;
   // Undantaget (STN-17): skalärer som får sitt värde genom en lokal pekare eller en
   // lambda, med de `&x` och lambdor som då är tillåtna.

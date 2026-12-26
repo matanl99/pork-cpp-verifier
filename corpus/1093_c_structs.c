@@ -151,7 +151,7 @@ int to_bytes(struct P p) {
 }
 
 // rules: STN-260, STN-17
-// expect: not-stone: local variable 's' is not initialized: the function takes the address of 's' before every field is written (as for an int, STN-17)
+// expect: not-stone: local variable 's' without initializer is passed to 'move_by', which may return without writing all of 'p'
 int out_parameter(void) {
   struct P s;
   move_by(&s, 1);

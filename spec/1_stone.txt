@@ -1227,6 +1227,16 @@ analysed body, a call through a port, and a callee that does not write the
 whole are rejected: `local variable 'x' without initializer is passed to
 'f', which reads 'out' before writing it` (or `which may return without
 writing all of 'out'`, `which is not analysed`).
+The out-pointer form is the same for `&x` given to a `T *out` parameter
+(T the local's type, not const): the callee writes all of `*out` on every
+normal return path before any read of it, `*out = e` for the whole and
+`out->f = e` or `(*out).f = e` for a field (for a struct of C, STN-260, a
+field that is a struct is written whole). It uses the pointer only as
+`*out` and `out->f`, written with `=` or read: it does not store it,
+pass it on, compare it or offset it (`which uses 'out' other than as
+'*out' or 'out->f'`). After the call the local counts as assigned, and
+`&x` there is no address taken before assignment. All or nothing: a
+callee that writes only some fields gives the local no value.
 A `for` loop `for (int i = c0; i < c1; ++i)` (also `<=`, `i++`) with integer
 constants c0 < c1 (c0 <= c1 for `<=`), where i is only read in the body and
 the loop has no condition variable, runs at least once. A local scalar
@@ -6718,9 +6728,12 @@ allowed where a value of S is: as an initializer, the right side of an
 assignment, an argument or a return value. Its address
 (`&(struct S){...}`) is rejected, as is a compound literal of an array or
 a scalar type.
-Out-parameters: `struct S s; init(&s);` counts as `int x; init(&x);` does:
-it is rejected (`the function takes the address of 's' before every field
-is written`); `struct S s = {0}; init(&s);` is accepted, as for an int.
+Out-parameters: `struct S s; init(&s);` counts as `int x; init(&x);` does,
+by the out-pointer form of STN-17: accepted when init writes every field
+of `*out` before reading it and uses the pointer only as `*out` and
+`out->f`; otherwise rejected with the callee's reason. Any other `&s`
+before every field is written is rejected (`the function takes the
+address of 's' before every field is written`).
 Padding: the bytes between and after the fields have indeterminate values
 (C11 6.2.6.1p6), also after a braced initializer. `memcpy` of a whole
 struct into a struct of the same type is an assignment, and `memset` of a

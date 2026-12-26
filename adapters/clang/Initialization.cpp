@@ -363,9 +363,37 @@ std::optional<unsigned> outArgument(const CallExpr& c, const Expr* arg, QualType
   return std::nullopt;
 }
 
+// STN-17, the out-pointer form: a call of own code where the argument is
+// `&x` (arg) for a parameter `T*` (T not const, the variable's type): the
+// parameter's index, otherwise nullopt.
+std::optional<unsigned> outPointerArgument(const CallExpr& c, const Expr* arg, QualType varType) {
+  if (isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || pork::library::systemDeclaration(*fd)) return std::nullopt;
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && md->isVirtual()) return std::nullopt;
+  for (unsigned i = 0; i < c.getNumArgs() && i < fd->getNumParams(); ++i) {
+    if (c.getArg(i)->IgnoreParens() != arg) continue;
+    const auto* ptr = fd->getParamDecl(i)->getType()->getAs<PointerType>();
+    if (ptr == nullptr || ptr->getPointeeType().isConstQualified()) return std::nullopt;
+    if (!fd->getASTContext().hasSameUnqualifiedType(ptr->getPointeeType(), varType)) return std::nullopt;
+    return i;
+  }
+  return std::nullopt;
+}
+
+// The local x of `&x` (through parentheses), or nullptr.
+const DeclRefExpr* addressOf(const Expr* e) {
+  const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParens());
+  if (u == nullptr || u->getOpcode() != UO_AddrOf) return nullptr;
+  return dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens());
+}
+
 struct InitTarget {
   std::set<std::string> parts;
   bool local = false;  // lokal utan initierare (anroparen); annars en parameter
+  // STN-17, the out-pointer form: a `T*` parameter, written and read only
+  // as `*p` and `p->f`.
+  bool pointer = false;
 };
 
 struct OutArg {
@@ -379,6 +407,7 @@ struct InitResult {
   std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
   std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
   std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
+  std::set<const UnaryOperator*> outAddresses;       // `&x` given to an out pointer
   std::set<const VarDecl*> byLoop;                   // skrivs av en loop som alltid går
   // Undantaget (STN-17): skalärer som får sitt värde genom en lokal pekare (`int* p =
   // &x; *p = 1;`, adressen `&x`) eller genom en const lokal lambda som fångar
@@ -693,17 +722,45 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   auto target = [&](const Expr* e) -> const VarDecl* {
     const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParens());
     const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
-    return v != nullptr && targets.contains(v) ? v : nullptr;
+    return v != nullptr && targets.contains(v) && !targets.at(v).pointer ? v : nullptr;
+  };
+  // STN-17, the out-pointer form: the pointer target p of `*p` (e is the
+  // dereference), or nullptr.
+  auto pointee = [&](const Expr* e) -> const VarDecl* {
+    const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParens());
+    if (u == nullptr || u->getOpcode() != UO_Deref) return nullptr;
+    const auto* d = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v != nullptr && targets.contains(v) && targets.at(v).pointer ? v : nullptr;
+  };
+  // The pointer target and field of `p->f` or `(*p).f`.
+  auto pointeeField = [&](const Expr* e) -> std::optional<std::pair<const VarDecl*, std::string>> {
+    const auto* m = dyn_cast<MemberExpr>(e->IgnoreParens());
+    if (m == nullptr) return std::nullopt;
+    const VarDecl* v = nullptr;
+    if (m->isArrow()) {
+      const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParenImpCasts());
+      v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+      if (v != nullptr && !(targets.contains(v) && targets.at(v).pointer)) v = nullptr;
+    } else {
+      v = pointee(m->getBase());
+    }
+    if (v == nullptr) return std::nullopt;
+    return std::pair<const VarDecl*, std::string>{v, m->getMemberDecl()->getNameAsString()};
   };
   // STN-17: only the destination of an implicit trivial assignment is
   // write-only. Visit every use on the right before committing the write.
-  auto assignedStruct = [&](const Stmt* st) -> const VarDecl* {
+  auto trivialAssign = [&](const Stmt* st) -> const CXXOperatorCallExpr* {
     const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(st);
     if (!op || op->getOperator() != OO_Equal || op->getNumArgs() != 2) return nullptr;
     const auto* method = dyn_cast_or_null<CXXMethodDecl>(op->getDirectCallee());
     if (!method || !method->isImplicit() || !method->isTrivial() ||
         !(method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator())) return nullptr;
-    const VarDecl* v = target(op->getArg(0));
+    return op;
+  };
+  auto assignedStruct = [&](const Stmt* st) -> const VarDecl* {
+    const CXXOperatorCallExpr* op = trivialAssign(st);
+    const VarDecl* v = op != nullptr ? target(op->getArg(0)) : nullptr;
     return v && targets.at(v).local && !targets.at(v).parts.contains("") ? v : nullptr;
   };
   using Part = std::pair<const VarDecl*, std::string>;
@@ -766,8 +823,27 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             s.insert({v, m->getMemberDecl()->getNameAsString()});
       }
       if (const VarDecl* dst = assignedStruct(st)) all(s, dst);
+      // STN-17, the out-pointer form: `*p = e` writes all of it, `p->f = e`
+      // and `(*p).f = e` the field (after the right operand).
+      if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
+        if (const VarDecl* p = pointee(bo->getLHS())) all(s, p);
+        if (auto f = pointeeField(bo->getLHS())) s.insert(*f);
+      }
+      if (const CXXOperatorCallExpr* op = trivialAssign(st))
+        if (const VarDecl* p = pointee(op->getArg(0))) all(s, p);
       if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && fillCalls.contains(call))
         all(s, fillCalls.at(call));
+      if (const auto* call = dyn_cast<CallExpr>(st))
+        for (const Expr* a : call->arguments())
+          if (const DeclRefExpr* x = addressOf(a))
+            if (const VarDecl* v = target(x); v != nullptr && targets.at(v).local)
+              if (auto i = outPointerArgument(*call, a->IgnoreParens(), v->getType())) {
+                if (record) {
+                  res.outArgs.push_back({x, call, *i, has(s, v)});
+                  res.outAddresses.insert(cast<UnaryOperator>(a->IgnoreParens()));
+                }
+                all(s, v);
+              }
       if (const auto* call = dyn_cast<CallExpr>(st))
         for (const Expr* a : call->arguments())
           if (const VarDecl* v = target(a); v != nullptr && targets.at(v).local)
@@ -778,6 +854,72 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
               all(s, v);
             }
       const auto* d = dyn_cast<DeclRefExpr>(st);
+      // STN-17, the out-pointer form: p only as `*p` or `p->f` (or `(*p).f`),
+      // written with `=` or read; a read needs what it reads written.
+      if (const auto* pv = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+          pv != nullptr && targets.contains(pv) && targets.at(pv).pointer) {
+        if (!record || res.violation.contains(pv)) continue;
+        const std::string name = pv->getNameAsString();
+        auto misuse = [&] {
+          res.violation[pv] = "uses '" + name + "' other than as '*" + name + "' or '" + name +
+                              "->f' (an out pointer is not stored, passed on, compared or offset)";
+        };
+        auto [dc, dp] = up(d);
+        const auto* lr = dyn_cast_or_null<ImplicitCastExpr>(dp);
+        if (lr == nullptr || lr->getCastKind() != CK_LValueToRValue) {
+          misuse();
+          continue;
+        }
+        const Stmt* above = up(lr).second;
+        const Expr* place = nullptr;
+        std::set<std::string> needed = targets.at(pv).parts;
+        std::string what = "'*" + name + "'";
+        if (const auto* u = dyn_cast_or_null<UnaryOperator>(above); u != nullptr && u->getOpcode() == UO_Deref) {
+          place = u;
+          if (const auto* m = dyn_cast_or_null<MemberExpr>(up(u).second); m != nullptr && !m->isArrow()) place = m;
+        } else if (const auto* m = dyn_cast_or_null<MemberExpr>(above); m != nullptr && m->isArrow()) {
+          place = m;
+        }
+        if (place == nullptr) {
+          misuse();
+          continue;
+        }
+        if (const auto* m = dyn_cast<MemberExpr>(place)) {
+          needed = {m->getMemberDecl()->getNameAsString()};
+          what = "'" + name + "->" + *needed.begin() + "'";
+        }
+        // Up through the fields of a nested struct: `p->inner.x`.
+        const Expr* top = place;
+        bool nested = false;
+        for (auto [c, par] = up(top); isa_and_nonnull<MemberExpr>(par) && !cast<MemberExpr>(par)->isArrow();
+             std::tie(c, par) = up(top)) {
+          top = cast<MemberExpr>(par);
+          nested = true;
+        }
+        auto [tc, tp] = up(top);
+        const auto* bo = dyn_cast_or_null<BinaryOperator>(tp);
+        const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(tp);
+        bool lhs = (bo != nullptr && bo->isAssignmentOp() && bo->getLHS()->IgnoreParens() == tc) ||
+                   (op != nullptr && trivialAssign(op) != nullptr && op->getArg(0)->IgnoreParens() == tc);
+        bool plainWrite = lhs && !nested && (op != nullptr || bo->getOpcode() == BO_Assign);
+        if (plainWrite) continue;  // written at the assignment
+        const auto* use = dyn_cast_or_null<ImplicitCastExpr>(tp);
+        const auto* step = dyn_cast_or_null<UnaryOperator>(tp);
+        bool read = lhs || (use != nullptr && use->getCastKind() == CK_LValueToRValue) ||
+                    (step != nullptr && step->isIncrementDecrementOp());
+        if (!read) {
+          misuse();
+          continue;
+        }
+        if (nested && lhs && !std::ranges::all_of(needed, [&](const std::string& f) { return s.contains({pv, f}); })) {
+          res.violation[pv] = "writes a field of " + what + " before " + what +
+                              " is written whole (a struct field is written whole, STN-260)";
+          continue;
+        }
+        if (!std::ranges::all_of(needed, [&](const std::string& f) { return s.contains({pv, f}); }))
+          res.violation[pv] = "reads " + what + " before writing it";
+        continue;
+      }
       const VarDecl* v = d != nullptr ? target(d) : nullptr;
       if (v == nullptr || fillRefs.contains(d)) continue;  // intervallet i en fill läses inte
       if (aliasRefs.contains(d)) continue;                // pekare/lambda: `&x`, fångsten `[&x]`
@@ -793,6 +935,11 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         if (std::ranges::any_of(call->arguments(), [&](const Expr* a) { return a == child; }) &&
             outArgument(*call, cast<Expr>(child), v->getType()))
           continue;
+      if (const auto* u = dyn_cast_or_null<UnaryOperator>(parent);
+          u != nullptr && u->getOpcode() == UO_AddrOf && targets.at(v).local)
+        if (const auto* call = dyn_cast_or_null<CallExpr>(up(u).second);
+            call != nullptr && outPointerArgument(*call, u, v->getType()))
+          continue;  // `f(&x)` to an out pointer: written at the call
       std::set<std::string> needed = targets.at(v).parts;
       if (const auto* m = dyn_cast_or_null<MemberExpr>(parent); m != nullptr && !m->isArrow()) {
         auto [mchild, mparent] = up(m);
@@ -933,6 +1080,10 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
       for (const LambdaExpr* le : it->second) li.aliasCaptures.insert({le, v});
     }
   }
+  // STN-17, the out-pointer form: `&x` there is no address taken before x
+  // is assigned; the callee's paramInit decides (the condition below).
+  li.aliasAddresses.insert(r.outAddresses.begin(), r.outAddresses.end());
+  li.outArgs.insert(r.outAddresses.begin(), r.outAddresses.end());
   for (const OutArg& a : r.outArgs) {
     li.outArgs.insert(a.ref);
     if (a.written) continue;
@@ -955,10 +1106,13 @@ std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, 
   std::map<const VarDecl*, unsigned> index;
   for (unsigned i = 0; i < fd.getNumParams(); ++i) {
     const ParmVarDecl* p = fd.getParamDecl(i);
+    // STN-17: a `T&` parameter, and (the out-pointer form) a `T*` one.
     const auto* ref = p->getType()->getAs<LValueReferenceType>();
-    if (ref == nullptr || ref->getPointeeType().isConstQualified()) continue;
-    if (auto parts = initParts(ref->getPointeeType())) {
-      targets[p] = {*parts, false};
+    const auto* ptr = p->getType()->getAs<PointerType>();
+    QualType pointee = ref != nullptr ? ref->getPointeeType() : ptr != nullptr ? ptr->getPointeeType() : QualType();
+    if (pointee.isNull() || pointee.isConstQualified()) continue;
+    if (auto parts = initParts(pointee)) {
+      targets[p] = {*parts, false, ptr != nullptr};
       index[p] = i;
     }
   }
