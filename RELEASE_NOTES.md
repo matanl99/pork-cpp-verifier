@@ -3,16 +3,6 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
-
-### Changes that may change a verdict or stop a run
-
-- **ESBMC: a `?:` whose branch computes** (SLV-31).
-  `p != nullptr && p->n != 0 ? 100 / p->n : 0` is now Silver with
-  `--silver-prover=esbmc` as with cbmc; esbmc reported a null dereference.
-  For esbmc only, such a `?:` is translated as an `if` into a temporary;
-  cbmc, the prepasses, Eva and fuzz read the same C as before.
-
 ## 0.18.0
 
 Changes since 0.17.0.
@@ -111,6 +101,13 @@ section before upgrading a project that is checked in a build.
   call that does not return (`__assert_fail`, a trusted `abort`, a
   `[[noreturn]]` function) is now no return path, so the local counts as
   assigned after the call.
+
+- **A `?:` whose branch computes, with ESBMC** (SLV-31).
+  `p != nullptr && p->n != 0 ? 100 / p->n : 0` is now Silver with
+  `--silver-prover=esbmc`, as with CBMC; before, it was not Silver there
+  (`dereference failure: pointer NULL`). Only in a run with
+  `--silver-prover=esbmc` is such a `?:` translated as an `if` into a
+  temporary; with CBMC the C is the same as before.
 
 - **Silver translates observing pointer fields** (SLV-201). A field
   `const T *` of a class (STN-172) or of a struct of C (STN-260) is a
