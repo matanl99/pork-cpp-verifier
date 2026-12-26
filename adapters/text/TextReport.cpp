@@ -105,6 +105,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       }
       if (silver && !v.provedFor.empty()) os += " (proved for " + v.provedFor + ")";
       bool said = false;
+      std::string trace;  // the reason's lines after its first, at the end
       if (notBronze) {
         os += ": " + paint(look.color, kBold, "not bronze") + ": " + *v.bronze;
         said = true;
@@ -119,8 +120,13 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         p.unanswered = std::string_view(v.reason).starts_with("prover failed");
         p.noAnswer = look.emojis() && p.unanswered;
         // SLV-149: the kind of answer first (error, model limit, ...).
+        // A reason may carry a counterexample on the lines after its
+        // first (a Diamond difference): the assumptions and requirements
+        // belong to the verdict line, the counterexample after them.
+        const auto lineEnd = v.reason.find('\n');
         os += (said ? "; " : ": ") + paint(look.color, kBold, "not silver") + " (" + notSilverKind(v.reason) +
-              "): " + v.reason;
+              "): " + v.reason.substr(0, lineEnd);
+        if (lineEnd != std::string::npos) trace = v.reason.substr(lineEnd);
         said = true;
       }
       const char* sep = !said || silver ? ": assuming " : "; assuming ";
@@ -135,6 +141,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         os += sep + r;
         sep = ", ";
       }
+      os += trace;
       break;
     }
     case Verdict::Kind::trusted:

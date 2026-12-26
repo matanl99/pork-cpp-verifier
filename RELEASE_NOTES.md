@@ -39,6 +39,13 @@ Changes since 0.17.0.
   does not yet treat a C struct as a value type, and the reason now says
   so and names STN-2; a C union is named as a union. No verdict changes.
 
+- **A PORK_EQUIVALENT counterexample comes after the assumptions.** When
+  a replacement differed and its verdict had assumptions (a span
+  parameter: `assuming std::span`), the `; assuming ...` part was
+  printed on a line of its own after the counterexample. It is now on
+  the verdict line, and the counterexample follows it. No verdict
+  changes.
+
 ## 0.17.0
 
 Changes since 0.16.0.
