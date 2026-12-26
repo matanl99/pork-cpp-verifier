@@ -168,7 +168,15 @@ indices. Its value then depends on acc and the values of the elements,
 not on where they are. A round inline is translated from the same AST as
 the Silver proof of its function: a C block with fresh copies of acc, v
 (of the round's length) and k = 0 (or x), running the body's own
-translated expression. An inline round and a step may be mixed.
+translated expression. The body may also be a block whose last statement
+is that one and whose others declare locals of an integer type (not
+bool, not volatile, not a reference), each with an initializer of the
+same kind as e, which may also read the locals declared before it; e
+may read them too. Each is written only by its initializer and, being
+declared in the body, is not seen after the round; it is a C local of
+the round's block with its translated initializer. Any other statement
+in the body (a second write, a call, a declaration of another kind)
+leaves the form. An inline round and a step may be mixed.
 The pair is equal for every v when three loop-free obligations hold for
 every value of their variables:
   O1  c0 == c1 (the values, compared without a solver);

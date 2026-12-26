@@ -150,6 +150,14 @@ Changes since 0.17.0.
   stored in one, and handle fields (`const struct E *`) stay not
   translated, each with its reason.
 
+- **A Diamond inline round may name its partial sums in locals** (DIA-8).
+  `{ unsigned a = v[k] + v[k + 2]; unsigned b = v[k + 1] + v[k + 3];
+  acc += a + b; }` is compared by induction over rounds, as the same
+  round written as one expression: before, it was compared only up to
+  the size bound (`gold (up to 16 elements)`). Each local is declared in
+  the body with an initializer of the round's kind and written only
+  there.
+
 ### Changes to the output
 
 - **A refused C struct without a tag or a typedef is named.** The reason

@@ -191,8 +191,12 @@ unsigned sum_by_fours(std::span<const unsigned> v) {
 
 An inline round reads only the accumulator, `v[k + j]` with constant `j`
 (or the range-for's element) and constants, through integer operations.
-A round that reads `k` itself, calls a function or writes anything else
-is compared as before.
+It may name partial sums in locals declared in the body before the
+accumulator's statement, each written once by an initializer of that
+kind (`unsigned a = v[k] + v[k + 2]; unsigned b = v[k + 1] + v[k + 3];
+acc += a + b;`). A round that reads `k` itself, calls a function, writes
+a local a second time or writes anything else is compared as before, up
+to the size bound.
 
 The steps take their values by value, have no `PORK_PRE`, and are Silver
 on their own. The round reads its part only as `part[j]` with a constant

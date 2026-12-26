@@ -319,15 +319,18 @@ void Translator::buildRounds() {
     auto j = intValue(plus->getRHS(), ctx_);
     return j && j->isNonNegative() && j->getZExtValue() < at.chunk;
   };
-  // An inline round reads only the accumulator, its elements and
-  // constants, through integer operations: its value depends on the values
+  // An inline round reads only the accumulator, its elements, constants
+  // and the round's own locals declared before (each a value of the same
+  // kind), through integer operations: its value depends on the values
   // of the elements and not on where they are.
+  std::set<const VarDecl*> roundLocals;
   auto pure = [&](this auto&& self, const Expr* e, const Reach& at) -> bool {
     if (e == nullptr) return false;
     if (leaf(e, at)) return true;
     e = e->IgnoreParens();
     if (isa<IntegerLiteral, CharacterLiteral>(e)) return true;
-    if (const auto* ref = dyn_cast<DeclRefExpr>(e)) return ref->getDecl() == a;
+    if (const auto* ref = dyn_cast<DeclRefExpr>(e))
+      return ref->getDecl() == a || roundLocals.contains(dyn_cast<VarDecl>(ref->getDecl()));
     if (const auto* cast = dyn_cast<CastExpr>(e)) {
       if (!cast->getType()->isIntegerType() || cast->getType()->isBooleanType()) return false;
       const auto kind = cast->getCastKind();
@@ -354,6 +357,31 @@ void Translator::buildRounds() {
   };
   const std::string accName = varName(*a);
   auto inlineRound = [&](const Stmt* stmt, const Reach& at) -> std::optional<Round> {
+    // `T t = e;` before the accumulator's statement: a local of an integer
+    // type, written once by its initializer, which is itself of the
+    // round's kind (and may read the locals before it). Being declared in
+    // the body, it is not seen after the round; only reads of it are pure.
+    roundLocals.clear();
+    std::string locals;
+    if (const auto* body = dyn_cast_or_null<CompoundStmt>(stmt); body != nullptr && body->size() > 1) {
+      for (const Stmt* part : llvm::make_range(body->body_begin(), body->body_end() - 1)) {
+        const auto* ds = dyn_cast<DeclStmt>(part);
+        if (ds == nullptr) return std::nullopt;
+        for (const Decl* d : ds->decls()) {
+          const auto* vd = dyn_cast<VarDecl>(d);
+          if (vd == nullptr || !vd->hasLocalStorage() || vd->isStaticLocal() || vd->getType()->isReferenceType() ||
+              !vd->getType()->isIntegerType() || vd->getType()->isBooleanType() ||
+              vd->getType().isVolatileQualified() || vd->getInit() == nullptr || !pure(vd->getInit(), at))
+            return std::nullopt;
+          auto type = cType(vd->getType().getUnqualifiedType());
+          auto init = expr(vd->getInit());
+          if (!type || !init) return std::nullopt;
+          locals += *type + " " + varName(*vd) + " = (" + *type + ")(" + *init + ");\n";
+          roundLocals.insert(vd);
+        }
+      }
+      stmt = body->body_back();
+    }
     stmt = single(stmt);
     const auto* assign = dyn_cast_or_null<BinaryOperator>(stmt);
     if (assign == nullptr || !assign->isAssignmentOp() || variable(assign->getLHS()) != a ||
@@ -377,7 +405,7 @@ void Translator::buildRounds() {
     else
       block += *spanText + " " + varName(v) + " = {" + std::to_string(at.chunk) + "ul, pork_in_x};\n" + *sizeText +
                " " + varName(*at.k) + " = 0;\n";
-    block += rounds.acc + " " + accName + " = pork_in_acc;\n" + accName + " = (" + rounds.acc + ")(" +
+    block += rounds.acc + " " + accName + " = pork_in_acc;\n" + locals + accName + " = (" + rounds.acc + ")(" +
              (op.empty() ? "" : accName + " " + op + " ") + "(" + *text + "));\npork_out = " + accName + ";\n}\n";
     return Round{block, {}, nullptr};
   };

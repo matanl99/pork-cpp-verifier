@@ -82,3 +82,53 @@ PORK_EQUIVALENT(parity) unsigned parity_by_twos_counted(std::span<const unsigned
   for (; k < v.size(); ++k) acc ^= v[k];
   return acc;
 }
+
+// The round may name its partial sums in locals declared in the body,
+// each written once by an initializer of the round's kind, before the
+// accumulator's statement.
+// rules: DIA-8
+// expect: diamond: assuming std::span size <= PTRDIFF_MAX / element size, type std::span
+PORK_EQUIVALENT(sum) unsigned sum_by_fours_locals(std::span<const unsigned> v) {
+  unsigned acc = 0;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) {
+    unsigned a = v[k] + v[k + 2];
+    unsigned b = v[k + 1] + v[k + 3];
+    acc += a + b;
+  }
+  for (; k < v.size(); ++k) {
+    unsigned x = v[k];
+    acc += x;
+  }
+  return acc;
+}
+
+// A local may read the locals before it.
+// rules: DIA-8
+// expect: diamond: assuming std::span size <= PTRDIFF_MAX / element size, type std::span
+PORK_EQUIVALENT(sum) unsigned sum_by_fours_chained(std::span<const unsigned> v) {
+  unsigned acc = 0;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) {
+    unsigned a = v[k] + v[k + 1];
+    unsigned b = a + v[k + 2], c = b + v[k + 3];
+    acc += c;
+  }
+  for (; k < v.size(); ++k) acc += v[k];
+  return acc;
+}
+
+// Locals that add one element twice: never Diamond.
+// rules: DIA-8
+// expect: stone: not silver (error): PORK_EQUIVALENT: different observable results
+PORK_EQUIVALENT(sum) unsigned sum_by_fours_locals_wrong(std::span<const unsigned> v) {
+  unsigned acc = 0;
+  std::size_t k = 0;
+  for (; k + 4 <= v.size(); k += 4) {
+    unsigned a = v[k] + v[k + 2];
+    unsigned b = v[k + 1] + v[k + 2];
+    acc += a + b;
+  }
+  for (; k < v.size(); ++k) acc += v[k];
+  return acc;
+}
