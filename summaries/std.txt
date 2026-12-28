@@ -102,7 +102,10 @@ pointer std::expected::value std::expected::error std::expected::operator* std::
 # [optional.assign], [variant.mod], [expected.object.emplace]: emplace(args)
 # destroys the value it holds (every loan into it ends), makes a new one
 # from args and returns a reference to it, in the object.
-owner std::optional::emplace std::variant::emplace : writeAccess insertsArguments
+owner std::variant::emplace : writeAccess insertsArguments
+# [optional.mod]: emplace(args) also makes a moved-from optional definite
+# again (STN-101), as reset() below does.
+owner std::optional::emplace : writeAccess insertsArguments resets
 pointer std::expected::emplace : writeAccess insertsArguments
 owner operator== operator!= operator< operator> operator<= operator>= operator<=> conversion : reads
 
@@ -311,10 +314,10 @@ owner pop_back pop_front : default keepsElements
 # [string.modifiers]), so a moved-from object has a definite value again
 # ([lib.types.movedfrom]: valid but unspecified).
 owner clear : default keepsElements resets
-# [optional.mod]: reset() leaves *this without a value, and emplace(args)
-# makes a new value in it, whatever it held: a moved-from optional is
-# definite again (STN-101), as after an assignment.
-owner std::optional::reset std::optional::emplace : default resets
+# [optional.mod]: reset() leaves *this without a value, whatever it held:
+# a moved-from optional is definite again (STN-101), as after an
+# assignment; emplace(args) above does the same.
+owner std::optional::reset : default resets
 # [string.assign], [sequence.reqmts] a.assign(i, j), a.assign(n, t),
 # a.assign(il): replace the whole contents. The preconditions (i, j and t do
 # not point into a) concern the arguments, which are checked as a right-hand
