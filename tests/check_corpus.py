@@ -136,7 +136,7 @@ RULES = re.compile(r"//\s*rules:\s*(.+?)\s*$")
 LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/check_loans.py
 # En rubrik har två blanksteg efter id:t; en brödtextrad som börjar med ett id
 # (radbrytning mitt i en mening) är ingen rubrik.
-RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA|SHD)-\d+)\s{2,}(\S.*)$")
+RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA|GLD|SHD)-\d+)\s{2,}(\S.*)$")
 VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
 
@@ -298,8 +298,9 @@ def check_rules(corpus, spec):
                     continue
                 # Stone-regel: godtas = allt utom not-stone. Silver-regel: godtas = silver eller
                 # högre. Bronze-regel: godtas = bronze eller högre (kraven håller).
-                # Diamond-regel: godtas = diamond.
+                # Gold-regel: godtas = gold eller diamond. Diamond-regel: godtas = diamond.
                 ok = (verdict == "diamond" if t.startswith("DIA") else
+                      verdict in ("gold", "diamond") if t.startswith("GLD") else
                       verdict in ("silver", "gold", "diamond") if t.startswith("SLV") else
                       verdict in ("bronze", "silver", "gold", "diamond") if t.startswith("BRZ") else
                       verdict != "not-stone")
@@ -544,6 +545,11 @@ def run_case(pork, case, files, extra, prover):
         # What the induction did not match after a timeout, under the verdict
         # line: no verdict.
         if line.startswith("  induction: "):
+            continue
+        # GLD-5: how many results the postcondition admits, under the
+        # verdict line, with an example below it: no verdict.
+        if line.startswith("  POST return values per input: "):
+            relation = True
             continue
         # DIA-4: the relation under a verdict line (`  equivalent to ...`),
         # and under a PORK_EQUIVALENT reason the input and the two results

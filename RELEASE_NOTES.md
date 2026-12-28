@@ -40,6 +40,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `s.end() - 1` and `l.begin()` are Stone. std::data of an
   initializer_list is trusted.
 
+### Documentation
+
+- **Gold has a specification of its own,**
+  [spec/6_gold.txt](spec/6_gold.txt) (GLD-n). It gathers what Gold
+  requires, what the witness question asks, what each `not gold:` reason
+  means, the size bound, the uniqueness report, and how a trusted
+  contract, a PORK_EQUIVALENT relation and Shield relate to Gold. The
+  behaviour is unchanged. The corpus has a `--gold` case.
+
+- **The README levels table** says what Gold and Diamond give, instead of
+  starting from the level below, and links the Gold specification. The
+  Shield cell is shorter; what counts in a product is in
+  [docs/shield.md](docs/shield.md#what-counts).
+
 ## 0.18.0
 
 Changes since 0.17.0.

@@ -1,0 +1,89 @@
+Gold: the function's result is proved to meet a postcondition that says something.
+
+A Gold function is Silver (SLV-*), and its explicit PORK_POST is proved and
+rules out at least one output that the function could otherwise give for
+an allowed input. Silver proves that the function meets its contract;
+Gold adds that the contract restricts the result. Whether the contract is
+the one callers need is for a reviewer: a function that returns zero earns
+Gold for promising a value between zero and one hundred.
+
+Requirements are written in EARS. IDs (GLD-n) are stable: never renumbered
+or reused. A removed requirement stays as "(removed)". Corpus cases name
+the rules they test with `// rules: GLD-n, ...`; a case with `gold` or
+`diamond` accepts a rule, any other verdict rejects it. A heading may end
+with `[allows]` or `[rejects]`, as in spec/2_silver.txt; `[test: A.B]`
+names tests outside the corpus.
+
+Verdicts with --gold (and with --diamond, which includes it): `gold[:
+assuming ...]` or `silver: not gold: <reason>`.
+
+== Requirements ==
+
+GLD-1  Only Silver functions with an explicit PORK_POST  [test: pork_gold]
+When --gold is given, Pork shall ask the Gold question (GLD-2) for each
+Silver function that has at least one PORK_POST, after Silver has
+decided. A function that is not Silver gets no Gold question; a Silver
+function without PORK_POST, or with only PORK_UNCHANGED, stays Silver
+without a reason. The Gold question shall not change a Silver verdict.
+
+GLD-2  The witness question  [test: pork_gold]
+Pork shall ask the prover whether an allowed input and an otherwise valid
+output together make the conjunction of the explicit postconditions
+false. The question uses Silver's input model and preconditions, never
+calls the implementation, and varies the outputs: the return value, the
+writable arguments and the object's state. PORK_OLD values are saved
+before the outputs vary; type invariants and PORK_UNCHANGED still hold
+for the outputs, and the evaluation of the postconditions is guarded
+(division by zero, as in Silver). Such a witness, from a completed check
+that fails only the dedicated Gold assertion, shall make the function
+Gold.
+
+GLD-3  Not gold, and why  [rejects] [test: pork_gold]
+A Silver function with PORK_POST whose question gives no witness shall
+stay Silver with `not gold: <reason>`:
+- `POST excludes no output in the model`: the check completed and every
+  output meets the postconditions (`PORK_POST(int r, r == r)`). In
+  --verdicts-out: `nonrestricting`.
+- `another check failed in the Gold query (<check>)`: a check other than
+  the Gold assertion failed, so the question is not answered: `unknown`.
+- `Gold needs the body of a contract helper`: a helper the
+  postcondition calls is available only as a modular stub: `unknown`.
+- a timeout or a prover failure, with the prover's message: `unknown`,
+  or `not-run` when the question was not run.
+None of these is a counterexample to the contract, which Silver has
+already proved.
+
+GLD-4  Silver's domain, never a narrower one  [test: pork_gold, proved_for]
+Gold shall keep Silver's assumptions and size bound, and the witness
+question shall use the same input domain: a Silver proof up to N elements
+gives `gold (up to N elements)`. For a Silver proof restricted to part of
+the inputs (`silver (proved for ...)`, PORK_PROVED_FOR in
+docs/reference.md), Pork shall ask the full
+question first and then the question within that part; a witness found
+only there gives `gold (proved for ...)`. Gold shall never introduce a
+narrower bound than Silver's.
+
+GLD-5  How many results the postcondition admits  [test: pork_gold]
+For a scalar return value with no other output to vary, Pork shall also
+ask whether two different values can meet every postcondition for the
+same input, and report `POST return values per input: at-most-one` or
+`multiple` with an example under the verdict (`return_uniqueness` in
+--verdicts-out). The answer shall not change the level: it says nothing
+about whether a result exists for each input. Integers, enums, and IEEE
+binary32 and binary64 on supported x86-64 targets (compared bit for
+bit) are supported; other results are `unsupported`.
+
+GLD-6  Gold given or limited by another rule  [test: pork_gold, Shield.OnlyProvedWitnessRaisesSilver]
+- A proof that calls the contract of a trusted function names it as an
+  assumption, `assuming the contract of f`, and the summary counts it
+  on the gold line (SLV-21).
+- A PORK_EQUIVALENT relation that holds is a postcondition: it can supply
+  Gold without a PORK_POST (DIA-5). Diamond requires Gold.
+- A product is Gold under Shield only when each of its functions has a
+  proved witness (SHD-8).
+
+GLD-7  Reporting  [test: pork_gold]
+With --gold, the summary line shall count the Gold functions (`4 silver,
+3 gold`), and --verdicts-out shall give each function a `gold` field:
+`proved`, `nonrestricting`, `unknown`, `no-post`, `not-silver` or
+`not-run`. Without --gold there is no Gold question and no `gold` field.

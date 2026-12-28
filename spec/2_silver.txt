@@ -256,7 +256,7 @@ function from a --contracts file shall name it as an assumption of its
 own, `assuming the contract of f`, of the kind `contract` in
 --verdicts-out, not as `f` alone, which says only that the body of f is
 trusted: the proof assumed a postcondition nobody proved. The summary
-shall count such verdicts on the silver and gold lines (`1 silver (1 of
+shall count such verdicts on the silver and gold lines (GLD-6, `1 silver (1 of
 them assuming a trusted contract)`). The contracts of contracts/std.c
 keep the std function's name (they are the trust of the standard
 library), and the contracts a receipt carries are the library's proofs.

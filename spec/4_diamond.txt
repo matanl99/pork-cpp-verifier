@@ -85,8 +85,8 @@ pointer identity, external effects and incompatible target semantics.
 
 DIA-5  Levels
 A relation that holds makes a postcondition on PRE_R. It can supply Gold
-when an otherwise valid alternative output exists there and violates
-the relation. No extra POST is necessary. An empty set of observations
+(GLD-6) when an otherwise valid alternative output exists there and
+violates the relation. No extra POST is necessary. An empty set of observations
 does not supply this witness. Independent explicit contracts still apply.
 Diamond requires Gold, all obligations above and no additional model
 restriction on the reference domain. A user precondition is part of the

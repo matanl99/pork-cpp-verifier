@@ -11,7 +11,7 @@ the lowest level among its functions.
 | Stone | (default) | Pork only | [spec/1_stone.txt](../spec/1_stone.txt) |
 | Bronze | (default, for functions with `PORK_DEPENDS`) | Pork only | [spec/3_bronze.txt](../spec/3_bronze.txt) |
 | Silver | `--silver` | a prover: CBMC by default | [spec/2_silver.txt](../spec/2_silver.txt) |
-| Gold | `--gold` (includes Silver) | as Silver | [examples/gold](../examples/gold/README.md) |
+| Gold | `--gold` (includes Silver) | as Silver | [spec/6_gold.txt](../spec/6_gold.txt) |
 | Diamond | `--diamond`, also spelled `--all` (includes Gold) | as Silver; Bitwuzla helps the comparison | [spec/4_diamond.txt](../spec/4_diamond.txt) |
 | Shield | `--shield=DIR` after `app/shield_build.py` | Clang 23 and `ld.lld` for the build; a prover for Silver and above | [spec/5_shield.txt](../spec/5_shield.txt) |
 

@@ -3,6 +3,18 @@
 The rules of Shield, what holds today and what is decided but not built,
 are in the [specification](../spec/5_shield.txt) (SHD-n).
 
+## What counts
+
+A product is a built program or a static library. Every function in it
+is accounted for, and the product gets the lowest level among its own
+functions. Trusted code and the standard library count for none: they
+neither raise nor lower the level. A not-stone function gives the product
+no level. Header-only and template code counts inside a program or
+library that uses it. A header-only library as a product of its own is
+planned.
+
+## The inventory
+
 Shield starts with an independent inventory of one identified artifact.
 The producer must account for all included code, including inline and
 link-time contributions. It must leave the inventory incomplete whenever

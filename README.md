@@ -18,9 +18,9 @@ AdaCore. [What a verdict promises](docs/verification-confidence.md)
 | 🗿 | **Stone** | Every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds and empty values, which [Silver proves](docs/what_stone_sees.md#what-stone-leaves-to-silver). [Spec](spec/1_stone.txt) | [stone.cpp](examples/showcase/stone.cpp) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Spec](spec/3_bronze.txt) | [bronze.cpp](examples/showcase/bronze.cpp) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent. [Spec](spec/2_silver.txt) | [silver.cpp](examples/showcase/silver.cpp) |
-| 🥇 | **Gold** | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output. | [examples/gold](examples/gold/README.md) |
-| 💎 | **Diamond** | Gold for a replacement of a named reference (`PORK_EQUIVALENT`): the same result for every input. [Spec](spec/4_diamond.txt) | [replacement.cpp](examples/diamond/replacement.cpp) |
-| 🛡️ | **Shield** | A built program or static library: every function in it accounted for, and the product gets the lowest level among its own functions. Trusted code and the standard library count for none; a not-stone function gives no level. Header-only and template code counts inside a program or library; a header-only library as a product of its own is planned. [Spec](spec/5_shield.txt) | [examples/shield](examples/shield/) |
+| 🥇 | **Gold** | The result is proved to meet its `PORK_POST`, a postcondition that rules out at least one otherwise valid output. [Spec](spec/6_gold.txt) | [examples/gold](examples/gold/README.md) |
+| 💎 | **Diamond** | A replacement is proved to give the same result as its named reference (`PORK_EQUIVALENT`) for every input. [Spec](spec/4_diamond.txt) | [replacement.cpp](examples/diamond/replacement.cpp) |
+| 🛡️ | **Shield** | A built program or static library: every function in it accounted for, and the product gets the lowest level among its own functions. [What counts](docs/shield.md#what-counts) · [Spec](spec/5_shield.txt) | [examples/shield](examples/shield/) |
 
 Each level requires the one below it. A `PORK_DEPENDS` that does not
 hold therefore stops Silver too. Shield is not a step on that ladder: it
