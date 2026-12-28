@@ -723,9 +723,14 @@ class Translator {
                                                        unsigned arg, QualType type, bool indexOnly);
   std::string writeElement(const VectorOutput& out, const std::string& value, const std::string& n) const;
   Text integerPredicate(const Expr* predicate, QualType type, const std::string& value);
-  std::expected<Iter, std::string> filteredCopy(const CallExpr& c, const std::string& n, bool indexOnly);
+  // `input` (SLV-229): the range already resolved, the output at argument
+  // `out` and the predicate after it (a std::ranges form).
+  std::expected<Iter, std::string> filteredCopy(const CallExpr& c, const std::string& n, bool indexOnly,
+                                                const AlgoRange* input = nullptr, unsigned out = 2);
   std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c, bool indexOnly = false);
-  std::expected<Iter, std::string> sequencePairLoop(const CallExpr& c, const std::string& n);
+  std::expected<Iter, std::string> sequencePairLoop(const CallExpr& c, const std::string& n,
+                                                    const AlgoRange* input = nullptr, unsigned out = 2);
+  std::optional<std::expected<Iter, std::string>> rangesCopy(const CallExpr& c, bool indexOnly);
   std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar,
                                                   bool records = false);
   std::expected<AlgoRange, std::string> wholeRange(const std::string& n, const Expr* whole);

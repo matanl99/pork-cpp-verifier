@@ -218,6 +218,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   rotate** (SLV-228), over a whole vector, deque or span or a pair of
   iterators.
 
+- **Silver: std::ranges::copy_if and std::ranges::copy_backward** (SLV-229),
+  and copy_if, remove_copy_if and unique_copy from a deque or span, into a
+  deque, or through std::back_inserter (SLV-230).
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

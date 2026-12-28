@@ -4279,3 +4279,21 @@ r a sequence or a std::span that is a variable or field, middle a position
 in r. With the default projection and comparator only: another one is not
 translated yet. As statements; their results (std::ranges::subrange) are
 not translated yet.
+
+SLV-229  std::ranges::copy_if and std::ranges::copy_backward
+std::ranges::copy_if(r, out, pred) and copy_backward(r, out), and their
+forms with two iterators in place of r (also a std::span's begin and end),
+shall be std::copy_if's and std::copy_backward's translations (SLV-225,
+SLV-230) over [ranges::begin(r), ranges::end(r)) or [first, last): r a
+std::vector, std::deque or std::span that is a variable or field, out as
+those translations take it (also std::back_inserter(v) for copy_if). With
+the default projection only. As statements; their results ({in, out}) are
+not translated yet.
+
+SLV-230  The filtered copies over deques and spans
+copy_if, remove_copy_if and unique_copy (SLV-225), and std::ranges::copy_if
+(SLV-229), shall read from a std::vector, a std::deque or a std::span (a
+range of one, or all of a span), and write through an iterator of a
+std::vector or a std::deque, checking room on each write ("destination
+has room"), or through std::back_inserter(v) of a std::vector, which
+grows v up to the model's bound.

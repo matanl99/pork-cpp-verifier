@@ -712,6 +712,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
     return filteredCopy(c, name, indexOnly);
   if (name == "std::copy_backward" || name == "std::move_backward" || name == "std::swap_ranges")  // SLV-225
     return sequencePairLoop(c, name);
+  if (auto r = rangesCopy(c, indexOnly)) return *r;  // SLV-229
   std::string n = "std::copy";
   const Expr* whole = nullptr;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
@@ -781,14 +782,19 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
 //   - swap_ranges(first1, last1, first2) ([alg.swap]): element i of the
 //     two ranges exchanged; first2 holds [first1, last1) and the two ranges
 //     do not overlap. The result is first2 + (last1 - first1).
-std::expected<Translator::Iter, std::string> Translator::sequencePairLoop(const CallExpr& c, const std::string& n) {
-  if (c.getNumArgs() != 3 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
+std::expected<Translator::Iter, std::string> Translator::sequencePairLoop(const CallExpr& c, const std::string& n,
+                                                                       const AlgoRange* given, unsigned out) {
   const bool swap = n == "std::swap_ranges";
   std::expected<AlgoRange, std::string> r = std::unexpected(std::string());
-  if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, swap);
-  else r = algoRange(n, c.getArg(0), c.getArg(1), swap);
+  if (given != nullptr) {
+    r = *given;
+  } else {
+    if (c.getNumArgs() != 3 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
+    if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, swap);
+    else r = algoRange(n, c.getArg(0), c.getArg(1), swap);
+  }
   if (!r) return std::unexpected(r.error());
-  auto it = iterOf(c.getArg(2));
+  auto it = iterOf(c.getArg(out));
   if (!it) return std::unexpected(n + ": " + it.error());
   const auto* dspec = sequenceSpec(it->container->getType());
   if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
@@ -825,6 +831,37 @@ std::expected<Translator::Iter, std::string> Translator::sequencePairLoop(const 
                                  i + ") >= 1 && " + dd + " - (" + r->l + " - " + i + ") - 1 < " + dobj +
                                  ".size; --" + i + ") " + dobj + ".data[" + dd + " - (" + r->l + " - " + i +
                                  ") - 1] = " + r->o + r->data + "[" + i + " - 1]; " + dd + " - " + count + "; })"};
+}
+
+// SLV-229: std::ranges::copy_if(r, out, pred) and copy_backward(r, out), and
+// their forms with two iterators in place of r, as std::copy_if's and
+// std::copy_backward's translations (SLV-225) over [ranges::begin(r),
+// ranges::end(r)) or [first, last); the default projection only. As
+// statements: their result ({in, out}) is not translated yet.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::rangesCopy(const CallExpr& c,
+                                                                                   bool indexOnly) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee());
+  if (oc == nullptr || md == nullptr || oc->getOperator() != OO_Call) return std::nullopt;
+  const std::string p = md->getParent()->getQualifiedNameAsString();
+  if (p != "std::ranges::__copy_if_fn" && p != "std::ranges::__copy_backward_fn") return std::nullopt;
+  const bool filter = p == "std::ranges::__copy_if_fn";
+  const std::string n = filter ? "std::ranges::copy_if" : "std::ranges::copy_backward";
+  if (!indexOnly || !discarded(c)) return fail(n + " whose result is used (not translated yet)");
+  if (c.getNumArgs() < 3) return fail(n + " with these arguments (not translated yet)");
+  QualType t1 = c.getArg(1)->getType().getCanonicalType().getNonReferenceType();
+  const bool pair = c.getNumArgs() >= 4 && (iterSpec(t1) != nullptr || spanIterator(t1)) &&
+                    ctx_.hasSameUnqualifiedType(t1, c.getArg(2)->getType().getNonReferenceType());
+  const unsigned out = pair ? 3u : 2u, need = out + (filter ? 2u : 1u);
+  if (c.getNumArgs() < need) return fail(n + " with these arguments (not translated yet)");
+  for (unsigned a = need; a < c.getNumArgs(); ++a)
+    if (!isa<CXXDefaultArgExpr>(c.getArg(a))) return fail(n + " with a projection (not translated yet)");
+  std::expected<AlgoRange, std::string> r = std::unexpected(std::string());
+  if (!pair) r = wholeRange(n, c.getArg(1));
+  else if (const Expr* s = wholeSpan(c.getArg(1), c.getArg(2))) r = spanRange(n, s, false);
+  else r = algoRange(n, c.getArg(1), c.getArg(2), filter);
+  if (!r) return std::unexpected(r.error());
+  return filter ? filteredCopy(c, n, indexOnly, &*r, out) : sequencePairLoop(c, n, &*r, out);
 }
 
 // SLV-95: std::copy(a.begin(), a.end(), d_first) with a a whole std::array:
@@ -3517,6 +3554,12 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     const std::string p = md->getParent()->getQualifiedNameAsString();
     if (p.starts_with("std::ranges::__") && p.ends_with("_fn") && inPlace.contains(p.substr(15, p.size() - 18)))
       if (auto r = arrayInPlace(c, "std::ranges::" + p.substr(15, p.size() - 18))) return *r;
+  }
+  // SLV-230: std::ranges::copy_if and copy_backward, also with no iterator
+  // among their arguments (into std::back_inserter(v)).
+  if (auto r = rangesCopy(c, true)) {
+    if (!*r) return Text(std::unexpected((*r).error()));
+    return Text((*r)->index);
   }
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;

@@ -25,9 +25,12 @@ std::expected<Translator::VectorOutput, std::string> Translator::vectorOutput(
     container = it->container;
     start = it->index;
   }
-  const auto* spec = vectorSpec(container->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  // An insert iterator grows a vector; an iterator writes a vector's or a
+  // std::deque's elements in place (SLV-230).
+  const CXXRecordDecl* crd = container->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  const auto* spec = append ? vectorSpec(crd) : vectorSpec(crd) != nullptr ? vectorSpec(crd) : dequeSpec(crd);
   if (!spec || !ctx_.hasSameType(type, optionalValue(*spec).getCanonicalType()))
-    return fail(n + " needs a vector destination of the same element type (not translated yet)");
+    return fail(n + " needs a vector or deque destination of the same element type (not translated yet)");
   TRY(object, expr(container));
   std::string cursor = "pork_ad" + std::to_string(++loops_);
   std::string setup = "unsigned long " + cursor + " = " + (append ? object + ".size" : start) + "; ";
@@ -57,26 +60,37 @@ Text Translator::integerPredicate(const Expr* predicate, QualType type, const st
 }
 
 std::expected<Translator::Iter, std::string> Translator::filteredCopy(
-    const CallExpr& c, const std::string& n, bool indexOnly) {
+    const CallExpr& c, const std::string& n, bool indexOnly, const AlgoRange* given, unsigned at) {
   const bool unique = n == "std::unique_copy";
-  if (c.getNumArgs() != (unique ? 3u : 4u) || policyFirst(c))
-    return fail(n + " with these arguments (not translated yet)");
-  auto input = algoRange(n, c.getArg(0), c.getArg(1), true);
+  std::expected<AlgoRange, std::string> input = std::unexpected(std::string());
+  if (given != nullptr) {
+    input = *given;
+  } else {
+    if (c.getNumArgs() != (unique ? 3u : 4u) || policyFirst(c))
+      return fail(n + " with these arguments (not translated yet)");
+    if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) input = spanRange(n, s, true);  // SLV-230
+    else input = algoRange(n, c.getArg(0), c.getArg(1), true);
+  }
   if (!input) return std::unexpected(input.error());
   const auto& r = *input;
   QualType type = elementOf(r).getCanonicalType();
-  if (!vectorSpec(r.spec) || !type->isIntegerType() || type->isBooleanType())
-    return fail(n + " needs an integer vector (not translated yet)");
-  auto out = vectorOutput(c, n, 2, type, indexOnly);
+  // SLV-230: from a vector, a std::deque or a std::span (no spec, its
+  // elements in `.data`).
+  const bool source = vectorSpec(r.spec) != nullptr || dequeSpec(r.spec) != nullptr ||
+                      (r.spec == nullptr && r.data == ".data" &&
+                       silverSpanSpec(r.first.container->getType().getNonReferenceType()) != nullptr);
+  if (!source || !type->isIntegerType() || type->isBooleanType())
+    return fail(n + " needs an integer vector, deque or span (not translated yet)");
+  auto out = vectorOutput(c, n, at, type, indexOnly);
   if (!out) return std::unexpected(out.error());
   if (out->object == r.o) return fail(n + " into its input (not translated yet)");
   std::string i = "pork_ai" + std::to_string(++loops_);
-  std::string x = r.o + ".data[" + i + "]", keep;
+  std::string x = r.o + r.data + "[" + i + "]", keep;
   if (unique) {
-    keep = i + " == " + r.f + " || " + x + " != " + r.o + ".data[" + i + " - 1]";
+    keep = i + " == " + r.f + " || " + x + " != " + r.o + r.data + "[" + i + " - 1]";
   } else {
-    TRY(pred, integerPredicate(c.getArg(3), type, x));
-    keep = n == "std::copy_if" ? pred : "!(" + pred + ")";
+    TRY(pred, integerPredicate(c.getArg(at + 1), type, x));
+    keep = n == "std::copy_if" || n == "std::ranges::copy_if" ? pred : "!(" + pred + ")";
   }
   return Iter{out->container, "({ " + rangeHead(r, n) + out->setup + "for (unsigned long " + i + " = " +
               r.f + "; " + inRange(r, i) + "; ++" + i + ") { if (" + keep + ") { " +
