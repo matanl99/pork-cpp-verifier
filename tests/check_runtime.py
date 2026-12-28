@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Körningsorakel för korpusen (P-e i docs/stone_model.md).
+"""PORK_BRIEF=1 keeps failures and a timed summary. Explicit listings stay complete.
+
+Körningsorakel för korpusen (P-e i docs/stone_model.md).
 
 Ett korpusfall med körningar (`#ifdef PORK_RUN`, include/pork/run.hpp)
 kompileras med -DPORK_RUN i två lägen och varje körning körs för sig:
@@ -50,6 +52,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -208,6 +211,8 @@ def judge(pork, case, summaries, tmp, listing):
 
 
 def main():
+    start = time.monotonic()
+    brief = os.environ.get("PORK_BRIEF") == "1"
     args = sys.argv[1:]
     # Fallen körs parallellt (domar, bygge med ASan/MSan, körningar); inget av
     # det kör en bevisare, och en process tar som mest ett par hundra MB.
@@ -229,7 +234,11 @@ def main():
             for k, v in c.items():
                 counts[k] += v
             errors += e
-    print(f"runtime oracle: {len(cases)} cases, " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    summary = (f"runtime oracle: {len(cases)} cases, " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    # --list is also input to generator reports. Keep that protocol intact.
+    if brief and not listing:
+        summary += f", {errors} errors in {time.monotonic()-start:.2f}s"
+    print(summary)
     return 1 if counts["HOLE"] or errors else 0
 
 

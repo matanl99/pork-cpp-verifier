@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Acceptanstest: kör pork över corpus/ och jämför mot förväntningar i källan.
+"""PORK_BRIEF=1 keeps failures and a timed summary. Explicit listings stay complete.
+
+Acceptanstest: kör pork över corpus/ och jämför mot förväntningar i källan.
 
 Varje funktion i korpusen ska ha en kommentar på raden ovanför sitt namn:
 
@@ -101,6 +103,7 @@ from functools import cache
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -276,6 +279,8 @@ def rule_tags(files):
 
 def check_rules(corpus, spec):
     """--rules: omärkta fall och okända/borttagna regel-ID:n är fel; skriver täckningen."""
+    start = time.monotonic()
+    brief = os.environ.get("PORK_BRIEF") == "1"
     rules, errors = load_rules(spec)
     untagged = 0
     cover = {r: [0, 0, set()] for r in rules}  # godtas, underkänns, filer
@@ -328,10 +333,14 @@ def check_rules(corpus, spec):
             flag = "".join(f"  <- no {m} case" for m in missing)
         pol = {"both": "", "allows": "+", "rejects": "-"}[rule.polarity]
         extra = f"  [+{len(rule.tests)} test]" if rule.tests else ""
-        print(f"{r:7}{pol:1} {ok:3} ok {bad:3} rejected  {rule.title[:48]:48}{extra}{flag}")
-    print(f"untagged cases: {untagged}")
+        if not brief:
+            print(f"{r:7}{pol:1} {ok:3} ok {bad:3} rejected  {rule.title[:48]:48}{extra}{flag}")
+    if not brief:
+        print(f"untagged cases: {untagged}")
     for e in errors:
         print(f"ERROR {e}")
+    if brief:
+        print(f"rules: {len(rules)} rules, {untagged} untagged, {len(errors)} errors in {time.monotonic()-start:.2f}s")
     return 1 if errors else 0
 
 
@@ -650,6 +659,8 @@ def run_case(pork, case, files, extra, prover):
 
 
 def main():
+    start = time.monotonic()
+    brief = os.environ.get("PORK_BRIEF") == "1"
     if sys.argv[1] == "--rules":  # check_corpus.py --rules <korpus> <spec>
         return check_rules(Path(sys.argv[2]), Path(sys.argv[3]))
     pork, corpus, silver_args = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
@@ -696,7 +707,7 @@ def main():
     for a in silver_args:
         if a.startswith("--silver-prover="):
             prover = a.split("=", 1)[1]
-    failed = 0
+    failed = skipped = 0
     jobs = []  # (case, files, extra)
     for case in only if only is not None else sorted(corpus.iterdir()):
         files = case_files(case)
@@ -708,13 +719,19 @@ def main():
         if (part == "plain") == proves(extra) and part != "all":
             continue  # --part: den andra halvan är ett eget ctest
         if proves(extra) and shutil.which(prover) is None:
-            print(f"SKIP {case.name} ({prover} not on PATH)")
+            skipped += 1
+            if not brief:
+                print(f"SKIP {case.name} ({prover} not on PATH)")
             continue
         if prover != "cbmc" and any(a in pork_cache.CBMC_ONLY for a in extra):
-            print(f"SKIP {case.name} (--gold, --diamond and --all need cbmc)")
+            skipped += 1
+            if not brief:
+                print(f"SKIP {case.name} (--gold, --diamond and --all need cbmc)")
             continue
         if any(a.startswith("--silver-conflicts") for a in extra) and (prover != "cbmc" or shutil.which("cadical") is None):
-            print(f"SKIP {case.name} (--silver-conflicts needs cbmc with cadical)")
+            skipped += 1
+            if not brief:
+                print(f"SKIP {case.name} (--silver-conflicts needs cbmc with cadical)")
             continue
         if proves(extra):
             # specen gäller bevisaren, inte cachen
@@ -734,10 +751,13 @@ def main():
         results.update(zip((j[0] for j in silver), pool.map(lambda j: run_case(pork, *j, prover), silver)))
     for case, _, _ in jobs:
         errors = results[case]
-        print(f"{'FAIL' if errors else 'PASS'} {case.name}")
+        if errors or not brief:
+            print(f"{'FAIL' if errors else 'PASS'} {case.name}")
         for e in errors:
             print(f"    {e}")
         failed += bool(errors)
+    if brief:
+        print(f"corpus: {len(jobs)-failed} passed, {failed} failed, {skipped} skipped in {time.monotonic()-start:.2f}s")
     return 1 if failed else 0
 
 

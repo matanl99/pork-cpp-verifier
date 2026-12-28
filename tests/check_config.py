@@ -121,7 +121,7 @@ hunt = 0
     def corpus():
         script = Path(__file__).resolve().with_name("check_corpus.py")
         p = subprocess.run([sys.executable, "-I", script, pork, cases, "--part=plain"],
-                           cwd=root, env=env, text=True, capture_output=True, timeout=30)
+                           cwd=root, env={**env, "PORK_BRIEF": "0"}, text=True, capture_output=True, timeout=30)
         assert p.returncode == 0 and "PASS plain.cpp" in p.stdout, p
 
     corpus()

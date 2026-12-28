@@ -12,6 +12,7 @@
 # machine can turn a proof into "no answer".
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tests/ctest_output.sh || exit 2
 build=${1:-build/debug-asan}
 [ -f "$build/CTestTestfile.cmake" ] || { echo "no ctest tests in $build: build it first" >&2; exit 2; }
 
@@ -29,16 +30,23 @@ if [ -z "${PORK_SILVER_CASES:-}" ]; then
   [ "$n" -lt 1 ] && n=1
   export PORK_SILVER_CASES=$n
 fi
-echo "Silver cases at a time: $PORK_SILVER_CASES ($cores cores, $free_gb GB free, load $load)"
+[ "${PORK_BRIEF:-0}" = 1 ] || echo "Silver cases at a time: $PORK_SILVER_CASES ($cores cores, $free_gb GB free, load $load)"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-allow_user_poisoning=0}
 
-fail=0
-t0=$SECONDS
-echo "== ctest without ESBMC"
-ctest --test-dir "$build" -E esbmc -j4 --output-on-failure || fail=1
-t1=$SECONDS
-echo "== ctest ESBMC"
-ctest --test-dir "$build" -R esbmc --output-on-failure || fail=1
-t2=$SECONDS
-echo "== done: $((t1 - t0)) s without ESBMC, $((t2 - t1)) s ESBMC, $((t2 - t0)) s in all"
-exit $fail
+run_round() {
+  local fail=0 t0=$SECONDS t1 t2
+  [ "${PORK_BRIEF:-0}" = 1 ] || echo "== ctest without ESBMC"
+  ctest --test-dir "$build" -E esbmc -j4 --output-on-failure || fail=1
+  t1=$SECONDS
+  [ "${PORK_BRIEF:-0}" = 1 ] || echo "== ctest ESBMC"
+  ctest --test-dir "$build" -R esbmc --output-on-failure || fail=1
+  t2=$SECONDS
+  [ "${PORK_BRIEF:-0}" = 1 ] || echo "== done: $((t1 - t0)) s without ESBMC, $((t2 - t1)) s ESBMC, $((t2 - t0)) s in all"
+  return "$fail"
+}
+
+if [ "${PORK_BRIEF:-0}" = 1 ]; then
+  run_round | brief_ctest_output
+  exit "${PIPESTATUS[0]}"
+fi
+run_round
