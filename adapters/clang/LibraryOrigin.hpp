@@ -232,6 +232,28 @@ inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {
   return IteratorStep{name == "next", args.front(), count};
 }
 
+// std::ranges::begin(r), end, cbegin or cend: a call of the operator() of
+// the object of that name in std::ranges, with the range alone
+// ([range.access]). Its name ("begin", "end", "cbegin", "cend") and the
+// range, else none.
+struct RangesAccess {
+  llvm::StringRef name;
+  const clang::Expr* range;
+};
+
+inline std::optional<RangesAccess> rangesAccess(const clang::Expr* e) {
+  using namespace clang;
+  const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(e);
+  if (op == nullptr || op->getOperator() != OO_Call || op->getNumArgs() != 2) return std::nullopt;
+  const auto* ref = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParenImpCasts());
+  const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (var == nullptr || var->getIdentifier() == nullptr || !rangesNamespace(var->getDeclContext()))
+    return std::nullopt;
+  llvm::StringRef name = var->getName();
+  if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return std::nullopt;
+  return RangesAccess{name, op->getArg(1)};
+}
+
 // std::as_const(x) ([utility.as.const]): x itself as a const lvalue, as
 // the NoOp cast `a` to `const int[3]` is; the operand, else none.
 inline const clang::Expr* asConstOperand(const clang::Expr* e) {

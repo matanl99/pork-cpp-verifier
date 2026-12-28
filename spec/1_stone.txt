@@ -1029,9 +1029,11 @@ A pointer into an array whose length N is in its type (a local, a parameter
 `T (&a)[N]`, a field reached through `.` or `this`, a row `m[k]` with a
 constant k) shall be allowed, as an exception to STN-39, in the forms where
 the position can be seen to stay inside the array ([expr.add]/4); `a` as a
-pointer, `std::begin(a)`, `std::cbegin(a)` are position 0, `std::end(a)`
-and `std::cend(a)` position N, and adding or subtracting a constant moves it,
-within [0, N]:
+pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
+`std::ranges::cbegin(a)` are position 0, `std::end(a)`, `std::cend(a)`,
+`std::ranges::end(a)` and `std::ranges::cend(a)` position N
+([range.access]), and adding or subtracting a constant moves it, within
+[0, N]:
   - a position read through, `*(a + k)`, `(a + k)->m`, `*(std::begin(a) + k)`,
     with 0 <= k < N;
   - one range of one array given to a std function: two pointer arguments
@@ -1068,7 +1070,8 @@ within [0, N]:
     the range is rejected (`a range whose bounds have more positions than
     Stone follows`); also of a std::array<T, N>, whose length
     is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
-    std::begin(a), std::cend/std::cbegin, a constant step of them
+    std::begin(a), std::cend/std::cbegin, the std::ranges objects of
+    those names, a constant step of them
     (`a.begin() + 3, a.begin() + 1`), a.data() and std::data(a), and
     `&a[k]` through operator[], `&a.at(k)` and `&std::get<k>(a)` with a
     constant k < N (or std::addressof of them), all of one array in every spelling (`&a[3], a.begin()`; with N = 0 begin() ==

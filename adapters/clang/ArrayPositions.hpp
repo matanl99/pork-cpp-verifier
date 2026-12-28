@@ -352,6 +352,18 @@ inline std::optional<StdArrayPlace> stdArrayPlace(const Expr* e, ASTContext& ctx
     return p;
   }
   if (isa<CXXMemberCallExpr>(e)) return stdArrayMemberPlace(e);
+  // std::ranges::begin(a), end, cbegin and cend run a.begin() and a.end()
+  // ([range.access]).
+  if (auto r = library::rangesAccess(e); r && e->getType()->isPointerType()) {
+    llvm::StringRef member = r->name == "end" || r->name == "cend" ? "end" : "begin";
+    p.object = r->range;
+    p.spec = stdArrayOwning(p.object->IgnoreParenImpCasts()->getType().getNonReferenceType()->getAsCXXRecordDecl(),
+                            member, p.bases);
+    if (p.spec == nullptr) return std::nullopt;
+    p.length = p.spec->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+    p.at = member == "end" ? p.length : 0;
+    return p;
+  }
   const auto* c = dyn_cast<CallExpr>(e);
   if (c == nullptr || isa<CXXOperatorCallExpr>(c) || c->getNumArgs() != 1 || !e->getType()->isPointerType())
     return std::nullopt;
@@ -408,6 +420,13 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     e = c->getSubExpr()->IgnoreParens();
   }
   if (auto d = dataStart(e, ctx)) return d;
+  // std::ranges::begin(a) and end(a) of an array are a and a + N
+  // ([range.access.begin], [range.access.end]), as std::begin and std::end.
+  if (auto r = library::rangesAccess(e)) {
+    auto p = arrayOf(r->range, ctx);
+    if (p && (r->name == "end" || r->name == "cend")) p->at = *p->length;
+    return p;
+  }
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
     if (f == nullptr || !library::inStdNamespace(*f)) return std::nullopt;
@@ -458,6 +477,7 @@ inline bool intoArray(const Expr* e, const ASTContext& ctx) {
   }
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp())
     return intoArray(b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS(), ctx);
+  if (auto r = library::rangesAccess(e)) return ctx.getAsConstantArrayType(r->range->getType()) != nullptr;
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
     if (f && library::arrayData(*f)) return true;

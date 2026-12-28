@@ -1,5 +1,6 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
 #include "MutableLambda.hpp"
+#include "ArrayPositions.hpp"
 #include "LibraryOrigin.hpp"
 #include "StdFunction.hpp"
 #include "Checker.hpp"
@@ -636,7 +637,12 @@ static bool initializerListIterator(const Expr* e) {
 }
 
 bool Checker::iteratorStep(const Expr* pointer, const Expr* offset) const {
-  return (isStdIteratorPointer(pointer->getType()) || initializerListIterator(pointer)) &&
+  // std::ranges::cend(a) of a std::array has the type const_sentinel<...>,
+  // an alias of the pointer, no iterator typedef: a place in the array as
+  // a.cend() is ([range.access.cend]).
+  return (isStdIteratorPointer(pointer->getType()) || initializerListIterator(pointer) ||
+          (library::rangesAccess(pointer->IgnoreParenImpCasts()) &&
+           array_positions::stdArrayPlace(pointer->IgnoreParenImpCasts(), const_cast<ASTContext&>(types_.context())))) &&
          offset->getType()->isIntegerType();
 }
 

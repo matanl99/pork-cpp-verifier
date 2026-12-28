@@ -103,6 +103,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   ([utility.as.const]), and the call no longer makes Stone forget what
   is known of it.
 
+- `std::ranges::begin`, `end`, `cbegin` and `cend` of an array are
+  positions in it, as `std::begin` and `std::end` are (STN-191):
+  `*(std::ranges::end(a) - 1)` on a C array and `*(std::ranges::cend(a) - 1)`
+  on a std::array were refused as pointer arithmetic, and are Stone now.
+  A step outside the array is still refused.
+
 ## 0.18.0
 
 Changes since 0.17.0.
