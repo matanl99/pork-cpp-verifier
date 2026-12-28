@@ -122,9 +122,17 @@ void mark_past(std::array<int, 3>& a) {
 // expect: silver: assuming std::array::begin, std::array::end, std::next
 bool three_to_end(const std::array<int, 3>& a) { return std::next(a.begin(), 3) == a.end(); }
 
+// With a constant count Stone sees the step out of the array (STN-39).
+// rules: STN-39
+// expect: not-stone: steps a std::array iterator to position 4 of an array of 3
+bool four_to_end(const std::array<int, 3>& a) { return std::next(a.begin(), 4) == a.end(); }
+
 // rules: SLV-134, STN-39
 // expect: stone: not silver: precondition of 'std::next': the result is in [begin(), end()]
-bool four_to_end(const std::array<int, 3>& a) { return std::next(a.begin(), 4) == a.end(); }
+bool count_to_end(const std::array<int, 3>& a, int k) {
+  if (k < 3 || k > 4) return false;
+  return std::next(a.begin(), k) == a.end();
+}
 
 // rules: SLV-134, STN-112
 // expect: silver: requires non-null 'p'

@@ -66,6 +66,14 @@ bool Checker::taskLambda(const Expr* e) const {
   return le != nullptr && taskLambdas_.contains(le);
 }
 
+// STN-39: a constant step of a std::array iterator outside [0, N].
+Reason Checker::stepOutOfStdArray(const Expr* e) const {
+  auto to = array_positions::stdArrayConstantPlace(e, const_cast<ASTContext&>(types_.context()));
+  if (!to || (to->at >= 0 && static_cast<std::uint64_t>(to->at) <= to->length)) return std::nullopt;
+  return "steps a std::array iterator to position " + std::to_string(to->at) + " of an array of " +
+         std::to_string(to->length) + ": outside the array, which is undefined ([expr.add]/4, STN-39)";
+}
+
 Reason Checker::expr(const Expr* e) {
   if (e != nullptr)
     if (auto pe = portElement(e); pe && types_.isPortArray(pe->field->getType())) {
@@ -96,6 +104,9 @@ Reason Checker::expr(const Expr* e) {
   };
 
   if (e == nullptr) return std::nullopt;
+  // STN-39: the same step as std::next or std::prev (`std::next(a.begin(), 5)`).
+  if (library::iteratorStep(e) && e->getType()->isPointerType())
+    if (auto r = stepOutOfStdArray(e)) return r;
   // STN-260: memcmp over a struct of C reads its padding bytes, whose
   // values are indeterminate; rejected for now, padded or not.
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getDirectCallee() != nullptr &&
@@ -732,30 +743,8 @@ Reason Checker::expr(const Expr* e) {
     // Stone knows (`a.begin() + 5` of a std::array<int, 3>) that leaves
     // [0, N] is undefined whatever the elements are ([expr.add]/4). A step
     // by a value known at run time is Silver's question.
-    if (b->isAdditiveOp() && b->getType()->isPointerType()) {
-      ASTContext& ctx = const_cast<ASTContext&>(types_.context());
-      // The position a step reaches, and the length of its array.
-      struct Place {
-        std::int64_t at;
-        std::uint64_t length;
-      };
-      auto at = [&](auto& self, const Expr* e) -> std::optional<Place> {
-        e = e->IgnoreParenImpCasts();
-        if (auto p = array_positions::stdArrayPosition(e, ctx); p && p->length)
-          return Place{static_cast<std::int64_t>(p->at), *p->length};
-        const auto* step = dyn_cast<BinaryOperator>(e);
-        if (step == nullptr || !step->isAdditiveOp() || !step->getType()->isPointerType()) return std::nullopt;
-        const bool left = step->getLHS()->getType()->isPointerType();
-        if (!left && step->getOpcode() == BO_Sub) return std::nullopt;
-        auto from = self(self, left ? step->getLHS() : step->getRHS());
-        auto k = array_positions::constant(left ? step->getRHS() : step->getLHS(), ctx);
-        if (!from || !k || *k < -(std::int64_t{1} << 40) || *k > (std::int64_t{1} << 40)) return std::nullopt;
-        return Place{step->getOpcode() == BO_Sub ? from->at - *k : from->at + *k, from->length};
-      };
-      if (auto to = at(at, b); to && (to->at < 0 || static_cast<std::uint64_t>(to->at) > to->length))
-        return "steps a std::array iterator to position " + std::to_string(to->at) + " of an array of " +
-               std::to_string(to->length) + ": outside the array, which is undefined ([expr.add]/4, STN-39)";
-    }
+    if (b->isAdditiveOp() && b->getType()->isPointerType())
+      if (auto r = stepOutOfStdArray(b)) return r;
     // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
     // ordning (<, >) är inte lån utan adresser.
     if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&

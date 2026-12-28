@@ -1417,6 +1417,11 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   // STN-39: `it + n` on a std iterator that is a pointer: null like it;
   // also std::next(it, n) and std::prev(it, n) (pointerStep).
   if (auto step = pointerStep(e)) {
+    // A constant step of a std::array iterator to its end or beyond is no
+    // element: one past the end, as the end itself (STN-191).
+    if (auto q = array_positions::stdArrayConstantPlace(e, fd_.getASTContext());
+        q && (q->at < 0 || static_cast<std::uint64_t>(q->at) >= q->length))
+      return Null::maybe;
     if (auto back = stepBackFromEnd(*step)) return *back ? Null::no : Null::maybe;
     if (lastOfNonEmpty(*step, s)) return Null::no;
     if (isStdIteratorPointer(step->pointer->getType())) return pointerNull(step->pointer->IgnoreParenImpCasts(), s, assumed);
@@ -2093,6 +2098,14 @@ const Expr* LoanChecker::emptyDataObject(const Expr* e) const {
 
 void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
+  // STN-39, STN-191: a constant step of a std::array iterator to its end
+  // or beyond (`*(a.begin() + 3)` or `*std::next(a.begin(), 3)` of a
+  // std::array<int, 3>): there is no element there ([array.overview]).
+  if (pointerStep(x))
+    if (auto q = array_positions::stdArrayConstantPlace(x, fd_.getASTContext());
+        q && (q->at < 0 || static_cast<std::uint64_t>(q->at) >= q->length))
+      return fail(at, "dereferences position " + std::to_string(q->at) + " of a std::array of " +
+                          std::to_string(q->length) + ": no element there, past the end (STN-191)");
   // `*std::data(v)`: as `*v.data()` below.
   if (const Expr* c = emptyDataObject(x)) {
     if (!knownNonEmpty(c, s)) fail(at, "dereferences a pointer, which may be null");

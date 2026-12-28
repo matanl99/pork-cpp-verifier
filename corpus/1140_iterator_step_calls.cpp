@@ -62,8 +62,8 @@ int sum_of_view(std::string_view s) {
 
 // --- Still rejected ---
 
-// rules: STN-39, STN-89
-// expect: not-stone: loans: steps a pointer, which may be null or one past the end
+// rules: STN-39
+// expect: not-stone: steps a std::array iterator to position 5 of an array of 4
 bool next_of_end(const std::array<int, 4>& a) {
   auto it = std::next(a.end());
   return it == a.end();
@@ -77,8 +77,8 @@ bool advance_from_end(const std::array<int, 4>& a) {
   return it == a.end();
 }
 
-// rules: STN-39, STN-89
-// expect: not-stone: loans: steps a pointer, which may be null or one past the end
+// rules: STN-39
+// expect: not-stone: steps a std::array iterator to position -1 of an array of 4
 int before_the_start(const std::array<int, 4>& a) { return *std::prev(a.end(), 5); }
 
 // rules: STN-39, STN-89

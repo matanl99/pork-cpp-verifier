@@ -50,6 +50,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   written. Run-time counts and positions are unchanged: Silver's
   question. summaries/std.txt has the new modifiers reach, reachBack,
   reachCount and reachOne.
+- **Stone: a constant position at or past the end of a std::array**
+  (STN-39, STN-191). `*(a.begin() + 3)` and `*std::next(a.begin(), 3)` of
+  a `std::array<int, 3>` read past it and were Stone. They are now
+  rejected (`dereferences position 3 of a std::array of 3`). A constant
+  step out of the array through std::next or std::prev
+  (`std::next(a.begin(), 5)`) is rejected as `a.begin() + 5` is, and a
+  local initialised past the last element is one past the end. A
+  variable stepped with ++, += or std::advance is still Silver's
+  question.
 
 - **Stone: `std::iter_swap` of two positions in one object, and the
   results of `fill_n` and the ranges `replace` forms** (STN-77, STN-62).

@@ -405,6 +405,41 @@ inline std::optional<Position> stdArrayPosition(const Expr* e, ASTContext& ctx) 
   return p;
 }
 
+// STN-39: the constant position an expression gives in a std::array<T, N>:
+// a position stdArrayPosition knows, stepped by constants with + or -, or
+// with std::next and std::prev (also the std::ranges objects; 1 without a
+// count, [iterator.operations], [range.iter.op.next]). Unlike position(), a
+// step outside [0, N] is kept, so that it can be rejected ([expr.add]/4).
+struct ConstantPlace {
+  std::int64_t at;
+  std::uint64_t length;
+};
+
+inline std::optional<ConstantPlace> stdArrayConstantPlace(const Expr* e, ASTContext& ctx) {
+  constexpr std::int64_t limit = std::int64_t{1} << 40;
+  e = e->IgnoreParenImpCasts();
+  if (auto p = stdArrayPosition(e, ctx); p && p->length) return ConstantPlace{static_cast<std::int64_t>(p->at), *p->length};
+  const Expr* from = nullptr;
+  std::optional<std::int64_t> k;
+  bool back = false;
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
+    const bool left = b->getLHS()->getType()->isPointerType();
+    if (!left && b->getOpcode() == BO_Sub) return std::nullopt;
+    from = left ? b->getLHS() : b->getRHS();
+    k = constant(left ? b->getRHS() : b->getLHS(), ctx);
+    back = b->getOpcode() == BO_Sub;
+  } else if (auto step = library::iteratorStep(e); step && e->getType()->isPointerType()) {
+    from = step->base;
+    k = step->count != nullptr ? constant(step->count, ctx) : std::optional<std::int64_t>{1};
+    back = !step->next;
+  }
+  if (from == nullptr || !k || *k < -limit || *k > limit) return std::nullopt;
+  auto p = stdArrayConstantPlace(from, ctx);
+  if (!p || p->at < -limit || p->at > limit) return std::nullopt;
+  p->at = back ? p->at - *k : p->at + *k;
+  return p;
+}
+
 // `a` (decayed), `std::begin(a)`, `std::end(a)`, and those plus or minus a
 // constant, inside [0, N]. A conversion other than adding const ends it: a
 // pointer to a base is no position (STN-167, [expr.add]/6).

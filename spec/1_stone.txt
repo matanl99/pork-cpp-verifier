@@ -1155,8 +1155,14 @@ N > 0 (assigned so, with nothing else done to it since, on every path),
 are an element. A step by a constant from a position known as above
 that leaves [0, N] is rejected where it is written ([expr.add]/4:
 `a.begin() + 5` of a std::array<int, 3>, `steps a std::array iterator to
-position 5 of an array of 3`). Other steps of std::array iterators are
-not bounded by Stone.
+position 5 of an array of 3`), also as std::next or std::prev (or the
+std::ranges objects) with a constant count (`std::next(a.begin(), 5)`).
+Such a step to position N or beyond is no element: read through, it is
+rejected (`*(a.begin() + 3)` or `*std::next(a.begin(), 3)` of a
+std::array<int, 3>: `dereferences position 3 of a std::array of 3`), and
+a local initialised with it is one past the end, as the end itself. Other
+steps of std::array iterators (a variable stepped with ++, += or
+std::advance) are not bounded by Stone.
 Whether a variable position is inside is Silver's question.
 How far a std algorithm reaches from a pointer argument is in
 summaries/std.txt: as far as a range given with it (reach(k,i): copy's

@@ -587,6 +587,7 @@ class Checker {
   const CallExpr* currentCall(const FunctionDecl& callee) const;
   Reason reversedRange(const CallParts& c) const;
   Reason pointerReach(const CallParts& c) const;
+  Reason stepOutOfStdArray(const Expr* e) const;
   std::string callSite() const;
 
   // In CheckerExpressions.cpp: expressions, this, uninitialized values, casts, statics, narrow std contracts.
