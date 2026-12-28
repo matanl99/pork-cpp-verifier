@@ -221,6 +221,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   assume Stone's requirement on the caller (`requires non-empty
   'r.p[*]'`).
 
+- **Silver: std::stable_sort and std::ranges::stable_sort** (SLV-95,
+  SLV-131, SLV-167). They were "not translated yet". They now take every
+  form std::sort and std::ranges::sort take (a vector, a string, a whole
+  span, two positions of an array, std::less or std::greater) with the
+  same insertion sort, which keeps equivalent elements in order.
+
 ## 0.18.0
 
 Changes since 0.17.0.

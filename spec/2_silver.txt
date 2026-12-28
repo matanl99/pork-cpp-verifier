@@ -3178,6 +3178,12 @@ come first, and those with `!(value < e)` before those with `value < e`,
 std::sort(first, last, comp) with comp a std::less or std::greater object
 (of the element type or transparent) is std::sort in that order, with the
 same check for NaN. Other comparators are not translated yet.
+std::stable_sort and std::ranges::stable_sort, in every form above that
+std::sort and std::ranges::sort take (the ranges of SLV-95 and SLV-131,
+std::less or std::greater), are the same insertion sort, with the same
+NaN check: it moves an element only past one that orders strictly after
+it, so equivalent elements keep their relative order, as [stable.sort]
+requires.
 
 SLV-168  std::stack and std::queue
 std::stack<T, C> and std::queue<T, C> shall be translated as their

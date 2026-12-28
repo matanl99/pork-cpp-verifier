@@ -1720,27 +1720,33 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* whole = nullptr;  // ranges::sort(c)
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
   unsigned a0 = 0;              // 1 after an execution policy
+  // std::stable_sort is std::sort's model: the insertion sort below moves
+  // an element only past a strictly greater one (strictly smaller with
+  // std::greater), so equivalent elements keep their order ([stable.sort]).
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
-    if (oc->getOperator() != OO_Call || n != "std::ranges::__sort_fn::operator()") return std::nullopt;
-    n = "std::ranges::sort";
+    if (oc->getOperator() != OO_Call ||
+        (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()"))
+      return std::nullopt;
+    n = n == "std::ranges::__sort_fn::operator()" ? "std::ranges::sort" : "std::ranges::stable_sort";
     bool defaults = true;  // jämförare och projektion som standardargument (less, identity)
     for (unsigned i = 2; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
     if (c.getNumArgs() < 2 || !defaults || sequenceSpec(c.getArg(1)->getType()) == nullptr || !stablePath(c.getArg(1)))
       return Text(fail(n + " with these arguments (not translated yet)"));
     whole = c.getArg(1);
-  } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::accumulate" ||
-             n == "std::iota" || n == "std::binary_search") {
+  } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::stable_sort" ||
+             n == "std::accumulate" || n == "std::iota" || n == "std::binary_search") {
     // SLV-157: std::fill with an execution policy writes every element once,
     // each in its own call (STN-204 checked the elements): as without it.
     if (policyFirst(c)) {
       if (n != "std::fill") return std::nullopt;
       a0 = 1;
     }
-    unsigned want = a0 + (n == "std::reverse" || n == "std::sort" ? 2 : 3);
+    bool sort = n == "std::sort" || n == "std::stable_sort";
+    unsigned want = a0 + (n == "std::reverse" || sort ? 2 : 3);
     // SLV-112: std::accumulate(first, last, init, op).
     if (n == "std::accumulate" && c.getNumArgs() == 4) want = 4;
     // SLV-167: sort with std::less or std::greater as its comparator.
-    if (n == "std::sort" && c.getNumArgs() == 3) {
+    if (sort && c.getNumArgs() == 3) {
       greater = orderObject(c.getArg(2));
       if (!greater) return Text(fail(n + " with a comparator other than std::less or std::greater (not translated yet)"));
       want = 3;
