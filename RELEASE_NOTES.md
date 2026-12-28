@@ -155,6 +155,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::exchange(obj, v) with a temporary or scalar new value (SLV-76).
   Before, such functions were "not silver (not supported)".
 
+- Diamond compares a replacement that splits its loop over the span at a
+  const `v.size() / C` (`for (k = 0; k < h; ++k) ...; for (k = h; k <
+  v.size(); ++k) ...`). It was "not silver (model limit): normal return
+  requires an assumption-free body" (DIA-4).
+
 ## 0.18.0
 
 Changes since 0.17.0.

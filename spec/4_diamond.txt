@@ -64,7 +64,12 @@ allowed aliasing. Require normal returns on the compared domain. Normal
 return means reaching a return or legal fallthrough without a throw, trap,
 abort, failed check or blocked path. Require a finite execution proof
 for both runs, e.g. straight-line acyclic code or complete unwinding with
-successful unwinding assertions. Reject unsupported effects and unproved
+successful unwinding assertions. A loop over the span parameter v runs as
+written (unrolled) when its bound is v.size() (`k < v.size()`, `k + C <=
+v.size()`) or a const local of v.size()'s type set to v.size() or to
+v.size() / C with a positive constant C (`const std::size_t h = v.size() /
+2;`, a loop split in two): it runs at most v.size() rounds, which the
+input's size check keeps within the model. Reject unsupported effects and unproved
 bounds. The result asserts no termination property outside that domain.
 Compare the return value and the union of observable output parameters
 and receiver state, including unchanged values. Compare records field by

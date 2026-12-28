@@ -1118,10 +1118,30 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
         const auto* c = dyn_cast<IntegerLiteral>(sum->getRHS()->IgnoreParenImpCasts());
         return c != nullptr && c->getValue().isStrictlyPositive();
       };
-      if (test && (test->getOpcode() == BO_LT || (test->getOpcode() == BO_LE && blockBound(*test)))) {
-        const auto* size = dyn_cast<CXXMemberCallExpr>(test->getRHS()->IgnoreParenImpCasts());
-        direct = size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span);
-      }
+      auto sizeOfSpan = [&](const Expr* e) -> const CXXMemberCallExpr* {
+        const auto* size = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+        return size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span) ? size : nullptr;
+      };
+      // The bound: v.size(), or a const local of its type set to v.size()
+      // or v.size() / c with a positive constant c (`const std::size_t h =
+      // v.size() / 2;`, a loop split in two): no more rounds either way.
+      auto bounded = [&](const Expr* e) {
+        if (sizeOfSpan(e) != nullptr) return true;
+        const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+        const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+        if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || vd->getType()->isReferenceType() ||
+            !vd->getType().isConstQualified() || vd->getInit() == nullptr)
+          return false;
+        const Expr* init = vd->getInit()->IgnoreParenImpCasts();
+        const CXXMemberCallExpr* size = sizeOfSpan(init);
+        if (const auto* div = dyn_cast<BinaryOperator>(init); size == nullptr && div != nullptr && div->getOpcode() == BO_Div) {
+          const auto* c = dyn_cast<IntegerLiteral>(div->getRHS()->IgnoreParenImpCasts());
+          if (c != nullptr && c->getValue().isStrictlyPositive()) size = sizeOfSpan(div->getLHS());
+        }
+        return size != nullptr && ctx_.hasSameUnqualifiedType(vd->getType(), size->getType());
+      };
+      if (test && (test->getOpcode() == BO_LT || (test->getOpcode() == BO_LE && blockBound(*test))))
+        direct = bounded(test->getRHS());
     }
     if (direct) spanLoops_.emplace_back(block, *plain);
   }
