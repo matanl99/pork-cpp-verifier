@@ -4116,3 +4116,12 @@ first1 elements of the second range, which is checked to have them
 first1)) is a valid range`). Floating-point elements (-0.0 and 0.0 are
 equivalent but not the same), comparators, predicates and the std::ranges
 forms are not translated yet.
+
+SLV-216  std::advance on a std::array iterator
+std::advance(it, n) on a local iterator of a std::array (SLV-134) shall be
+translated as `it += n` ([iterator.operations]: for a random access
+iterator advance is `i += n`), with the same check that the result is in
+[begin(), end()] (`precondition of 'std::advance': the result is in
+[begin(), end()]`): with a run-time n, the step Stone leaves to Silver
+(STN-39) is checked. std::advance on other iterators is not translated
+here.

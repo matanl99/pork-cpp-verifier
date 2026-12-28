@@ -298,6 +298,23 @@ std::optional<Text> Translator::arrayIterAssign(const BinaryOperator& b) {
   return Text("(" + name + " = " + (*x)->index + ")");
 }
 
+// SLV-216: std::advance(it, n) on a local iterator of a std::array is
+// `it += n` ([iterator.operations]: for a random access iterator it is
+// `i += n`), with the same check that the result is in [begin(), end()].
+std::optional<Text> Translator::arrayAdvance(const CallExpr& c) {
+  const FunctionDecl* f = c.getDirectCallee();
+  if (f == nullptr || f->getQualifiedNameAsString() != "std::advance" || c.getNumArgs() != 2) return std::nullopt;
+  const auto* d = dyn_cast<DeclRefExpr>(peelPosition(c.getArg(0)));
+  const auto* vd = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (vd == nullptr || !arrayIters_.contains(vd)) return std::nullopt;
+  auto p = arrayPosition(c.getArg(0));
+  if (!p) return std::nullopt;
+  if (!*p) return Text(std::unexpected(p->error()));
+  auto moved = arrayMove(**p, c.getArg(1), false, "std::advance");
+  if (!moved) return Text(std::unexpected(moved.error()));
+  return Text("((void)(" + varName(*vd) + " = " + *moved + "))");
+}
+
 // `it == jt`, `it != jt` of positions into the same array: their indexes.
 // Any other operator whose operand is such a position is left untranslated
 // (a comma translates its sides, and a position used as a value fails there).

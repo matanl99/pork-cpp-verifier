@@ -849,6 +849,7 @@ class Translator {
   std::optional<Text> arrayIterLocal(const VarDecl& vd);
   std::optional<Text> arrayIterUnary(const UnaryOperator& u);
   std::optional<Text> arrayIterAssign(const BinaryOperator& b);
+  std::optional<Text> arrayAdvance(const CallExpr& c);
   std::optional<Text> arrayIterBinary(const BinaryOperator& b);
   std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
   std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,

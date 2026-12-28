@@ -161,6 +161,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   partitioned range; equal_range, binary_search and the std::ranges forms
   still refuse it, and their reason now cites [alg.binary.search].
 
+- **Silver: std::advance on a std::array iterator** (SLV-216) is `it += n`,
+  so a run-time step is checked to stay in [begin(), end()] instead of being
+  "not supported".
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
