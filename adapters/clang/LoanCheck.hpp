@@ -134,6 +134,9 @@ class LoanContext {
   // The USRs of the functions without a definition here whose summary the
   // check of fd's body (and of the lambdas in it) looked for.
   std::set<std::string> wanted(const clang::FunctionDecl& fd) const;
+  // STN-39: (line, column) of each dereference in fd of a position a std
+  // algorithm returned over pointers that may be the end of its range.
+  std::set<std::pair<unsigned, unsigned>> endsLeftToSilver(const clang::FunctionDecl& fd) const;
 
   struct Impl;
 

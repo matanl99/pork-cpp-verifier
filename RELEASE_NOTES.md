@@ -264,6 +264,19 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   to be empty was "may be null"; it is an element now, as min_element's
   result is. The flow is not computed for such a local.
 
+- **Stone: a position std::find returns over pointers may be dereferenced**
+  (STN-39, STN-77). `assert(r != a.end()); return *r;` after
+  `std::find(a.begin(), a.end(), x)` on a std::array was "dereferences
+  'r', which may be null or one past the end", while the same with a
+  std::vector is Stone. A position a std algorithm returns in a range of
+  pointers (std::find, lower_bound, remove ..., also the std::ranges form)
+  is now treated as a class iterator's: it is null only when the range's
+  first may be (a std::array<T, 0>), and whether it is the end is
+  Silver's. A note at the dereference says so: `the position a std
+  algorithm returned may be the end of its range: Stone leaves that to
+  Silver`. Silver does not translate pointer iterators yet, so these
+  functions stay Stone.
+
 ## 0.19.0
 
 Changes since 0.18.0.

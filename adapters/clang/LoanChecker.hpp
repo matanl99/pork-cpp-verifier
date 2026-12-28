@@ -65,6 +65,11 @@ struct LoanContext::Impl {
   const LoanSummaries& lib;
   std::map<const FunctionDecl*, std::optional<Summary>, SrcLess> summaries;  // nullopt: in progress
   std::map<const FunctionDecl*, Reason, SrcLess> verdicts;
+  // STN-39: per function, (line, column) of each dereference of a position
+  // a std algorithm returned over pointers that may be the end of its
+  // range: Silver's question, which the report says in a note. Not part of
+  // the summary (nothing a caller needs).
+  std::map<const FunctionDecl*, std::set<std::pair<unsigned, unsigned>>, SrcLess> endsLeftToSilver{};
   // openedIn: whether the class has fields or bases. field_empty() goes through all the
   // class's declarations up to the first field (nlohmann::basic_json has hundreds of members
   // before the fields), and the question is asked for every call.
@@ -171,6 +176,10 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // nothing changed since: get_if for that alternative gives no null
   // pointer. Forgotten like nonEmpty.
   std::set<std::pair<Place, unsigned>> holds;
+  // STN-39: local pointers set to a position a std algorithm returned that
+  // may be the end of its range (endPositions_), not tested against an end
+  // since. Only for the report's note; a join keeps what any path has.
+  std::set<Place> mayBeEnd;
   bool operator==(const State&) const = default;
 };
 
@@ -611,6 +620,10 @@ class LoanChecker {
   std::string mayBeNull(const Expr* x) const;
   void stepPointer(const Expr* e, const Stmt* at, const State& s);
   void derefPointer(const Expr* e, const Stmt* at, const State& s);
+  // STN-39: the calls whose result rangePositionNull gave as not null
+  // though it may be the end of the range.
+  std::set<const CallExpr*> endPositions_;
+  void noteEndLeftToSilver(const Expr* x, const Stmt* at, const State& s);
 
   // In LoanCheckerData.cpp: data() on a vector, span or view.
   bool viewData(const CXXMemberCallExpr* mc) const;
@@ -659,6 +672,7 @@ class LoanChecker {
     std::set<Place> full;
     std::set<Place> empty;
     std::set<Place> nonEmpty;
+    std::set<Place> mayBeEnd;
   };
   std::map<unsigned, AssertEntry> assertEntry_;
   void leaveAssert(State& e, unsigned key) const;

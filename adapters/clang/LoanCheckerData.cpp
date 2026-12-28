@@ -876,6 +876,7 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
   for (const Place& p : testedPlaces(test->e, e)) {
     if (nonEmpty) setFull(p, e);
     else testedEmpty(p, e);
+    if (nonEmpty) e.mayBeEnd.erase(p);  // `if (r != a.end())`
   }
 }
 
@@ -946,6 +947,7 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
   std::erase_if(e.full, [&](const Place& f) { return !it->second.full.contains(f); });
   std::erase_if(e.nonEmpty, [&](const Place& f) { return !it->second.nonEmpty.contains(f); });
   e.empty.insert(it->second.empty.begin(), it->second.empty.end());
+  e.mayBeEnd.insert(it->second.mayBeEnd.begin(), it->second.mayBeEnd.end());  // an assert tests nothing
 }
 
 // The edge pred -> b: the condition in pred is true or false.
@@ -2275,7 +2277,8 @@ void LoanChecker::block(const CFGBlock& b, State& s) {
       // STN-130: into an assert in the middle of the block, and out of it at the
       // outermost expression (the one that contains __assert_fail).
       std::optional<unsigned> k = assertKey(cs->getStmt()->getBeginLoc());
-      if (k && last != nullptr && assertKey(last->getBeginLoc()) != k) assertEntry_[*k] = AssertEntry{s.full, s.empty, s.nonEmpty};
+      if (k && last != nullptr && assertKey(last->getBeginLoc()) != k)
+        assertEntry_[*k] = AssertEntry{s.full, s.empty, s.nonEmpty, s.mayBeEnd};
       changed_.clear();
       exceptionEdge(cs->getStmt(), s);
       stmt(cs->getStmt(), s);

@@ -2776,19 +2776,27 @@ checked against both inputs by sameAs (`std::transform(v.begin(), v.end()
 points into. Where parameter i is the first of a range of pointers
 (interval(i,j)), the result is a position of [first, last] and may be
 last: the value is not found, the range is empty ([alg.find],
-[lower.bound], [alg.min.max]). So it is an element (neither null nor one
-past the end, STN-112) only when first and last both are
-(`std::find(a, a + 3, x)` in an int[4]); otherwise it is dereferenced only
-after a test against the end, `r != a.end()` on a std::array or
-`r != std::end(a)` on an owned array (STN-191): `*std::find(a, a + 4, 9)`
-is rejected, `dereferences a pointer, which may be null or one past the
-end`. min_element and max_element return last only for an empty range
-([alg.min.max]), so over positions known in one array with first before
-last (`std::min_element(a, a + 4)`, `c.begin(), c.end()` of a
-std::array<int, 4>, also as std::ranges function objects) and over a range
-argument whose length in its type is not zero
-(`std::ranges::min_element(c)`) the result is an element. An assert of
-`r != a.end()` is no such test (STN-130). The std iterator
+[lower.bound], [alg.min.max]). As for a class iterator (STN-39), whether a
+dereferenced position is last is Silver's question: the loan model
+requires first and last to point into the same object, so the result is
+null only when first may be (a std::array<T, 0>, `std::find(p, p, x)`
+with p null), and only then is `*r` rejected (`dereferences a pointer,
+which may be null or one past the end`). The same holds for the std::ranges
+form over a built-in array, a std::array<T, N> with N > 0 or a range known
+not to be empty. Where Stone accepts a dereference of a position that may
+be last (`*std::find(a, a + 4, 9)`), and the function is Stone and not
+Silver, the report says so in a note at the dereference: `the position a
+std algorithm returned may be the end of its range: Stone leaves that to
+Silver, as for a class iterator (STN-39)`. A test against the end (`r !=
+a.end()` on a std::array, `r != std::end(a)` on an owned array, STN-191)
+before the dereference removes the note; an assert of it does not
+(STN-130: it narrows nothing, also here). min_element and max_element
+return last only for an empty range ([alg.min.max]), so over positions
+known in one array with first before last (`std::min_element(a, a + 4)`,
+`c.begin(), c.end()` of a std::array<int, 4>, also as std::ranges
+function objects) and over a range argument whose length in its type is
+not zero (`std::ranges::min_element(c)`) the result is an element, with
+no note. The std iterator
 forms of copy, copy_if, copy_backward, move (the algorithm),
 move_backward, transform, partial_sum and adjacent_difference return a
 position in what the result argument points into ([alg.copy], [alg.move],

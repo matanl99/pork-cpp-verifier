@@ -744,6 +744,9 @@ struct FunctionFacts {
   // Virtuella anrop på *this i konstruktorns eller destruktorns kropp,
   // som inte når härledda klassers overrides (C++ Core Guidelines C.82).
   std::vector<Warning> warnings;
+  // STN-39: notes on Stone's verdict (a position that may be the end of
+  // its range is dereferenced: left to Silver).
+  std::vector<LineNote> notes{};
 };
 
 using FactsMap = std::map<std::string, FunctionFacts>;  // usr -> fakta

@@ -1711,8 +1711,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // STN-77: a std::ranges algorithm that returns a position of the range
     // it takes (std::ranges::find, lower_bound, min_element: the rule of
     // its iterator form has interval(i,j) and resultIn(i)). Its iterator
-    // form is an element as the std one is (below); its range form may be
-    // the range's end (the value is not found, the range is empty).
+    // form is a position as the std one is (rangePositionNull); its range
+    // form may be the range's end too (the value is not found).
     if (isa<CXXOperatorCallExpr>(call) && !object.empty()) {
       if (auto n = rangePositionNull(callee, call, 1, s, assumed)) return *n;
       // std::ranges::min_element(c) over a built-in array or a std::array
@@ -1724,7 +1724,23 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
         if (const CXXRecordDecl* rd = r->getAsCXXRecordDecl(); rd != nullptr && nonEmptyStdArray(*rd))
           return Null::no;
       }
-      if (rangeFormPosition(*callee)) return Null::maybe;
+      // STN-39: otherwise a position of the range, null only if the
+      // range's begin may be: a built-in array or a std::array<T, N> with
+      // N > 0, or a range known not to be empty, has a non-null begin.
+      // Whether the position is the end is Silver's, as for a class
+      // iterator (a note says so).
+      if (rangeFormPosition(*callee)) {
+        if (call->getNumArgs() < 2) return Null::maybe;
+        const Expr* range = call->getArg(1);
+        QualType r = range->getType().getNonReferenceType();
+        const auto* a = fd_.getASTContext().getAsConstantArrayType(r);
+        const CXXRecordDecl* rd = r->getAsCXXRecordDecl();
+        const bool begins = (a != nullptr && !a->getSize().isZero()) || (rd != nullptr && nonEmptyStdArray(*rd)) ||
+                            knownNonEmpty(copiedObject(range), s);
+        if (!begins) return Null::maybe;
+        endPositions_.insert(call);
+        return Null::no;
+      }
     }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() is null for an empty vector, view or span ([vector.data],
@@ -2054,8 +2070,16 @@ void LoanChecker::assignPointer(const VarDecl* v, const Expr* value, State& s) {
   s.empty.erase(p);
   s.full.erase(p);
   s.atEnd.erase(p);
+  s.mayBeEnd.erase(p);
   if (null == Null::maybe) s.empty.insert(p), s.emptied.insert(p);
   if (null == Null::no) s.full.insert(p);
+  // STN-39: a position that may be the end, or a copy of a local holding one.
+  if (const auto* c = dyn_cast<CallExpr>(value->IgnoreImplicit()->IgnoreParenImpCasts());
+      null != Null::maybe && c != nullptr && endPositions_.contains(c))
+    s.mayBeEnd.insert(p);
+  if (const VarDecl* w = localPointer(value);
+      null != Null::maybe && w != nullptr && s.mayBeEnd.contains(Place{rootOf(w, Root::object), {}}))
+    s.mayBeEnd.insert(p);
   if (endOfNonEmptyArray(value)) s.atEnd.insert(p);
   // STN-112: an unchecked pointer parameter that is copied: the requirement applies to
   // the source (cautiously: also if the copy is never dereferenced).
@@ -2098,8 +2122,8 @@ const Expr* LoanChecker::steppedIterator(const Stmt* st) const {
 
 // resultIn(i) with interval(i,j) over two pointers (`std::find(first, last,
 // x)`, also as std::ranges::find with the object's argument first:
-// `skip` 1): the result is a position of [first, last], an element only
-// when both are. nullopt: no such rule.
+// `skip` 1): the result is a position of [first, last], not null when
+// first is not. nullopt: no such rule.
 std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDecl* callee, const CallExpr* call,
                                                                unsigned skip, const State& s,
                                                                std::vector<Place>* assumed) {
@@ -2126,11 +2150,17 @@ std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDe
       if (f && l && f->key == l->key && f->length && l->length && f->at < l->at && l->at <= *l->length)
         return Null::no;
     }
+    // STN-39: the result is a position of [first, last], as a class
+    // iterator's would be. The loan model requires first and last to point
+    // into the same object, so it is null only if first is (a
+    // std::array<T, 0>, `std::find(p, p, x)` with p null). Whether it is
+    // last, one past the end, is Silver's question, as `*it` of a
+    // std::vector iterator is; the end of a std::array, which the model
+    // takes as maybe null (STN-191), says nothing of it.
     std::vector<Place> both;
-    if (pointerNull(last->IgnoreParenImpCasts(), s, &both) == Null::maybe ||
-        pointerNull(first->IgnoreParenImpCasts(), s, &both) == Null::maybe)
-      return Null::maybe;
+    if (pointerNull(first->IgnoreParenImpCasts(), s, &both) == Null::maybe) return Null::maybe;
     if (assumed != nullptr) assumed->insert(assumed->end(), both.begin(), both.end());
+    endPositions_.insert(call);
     return Null::no;
   }
   return std::nullopt;
@@ -2262,6 +2292,26 @@ void LoanChecker::derefPointer(const Expr* e, const Stmt* at, const State& s) {
     return fail(at, "dereferences " + (v != nullptr ? name(v) : std::string("a pointer")) + mayBeNull(x));
   }
   for (const Place& p : assumed) recordRequire(p, false);  // STN-112: requirement on entry
+  noteEndLeftToSilver(x, at, s);
+}
+
+// STN-39: `*std::find(a.begin(), a.end(), x)`, also through a local the
+// call initialised: the position may be the end, which Stone leaves to
+// Silver as it does for a class iterator. The report says so in a note,
+// not after a test against an end (`if (r != a.end())`, State::mayBeEnd).
+void LoanChecker::noteEndLeftToSilver(const Expr* x, const Stmt* at, const State& s) {
+  if (!checking_ || at == nullptr) return;
+  auto call = [](const Expr* e) {
+    return e != nullptr ? dyn_cast<CallExpr>(e->IgnoreImplicit()->IgnoreParenImpCasts()) : nullptr;
+  };
+  const CallExpr* c = call(x);
+  const VarDecl* v = c == nullptr ? localPointer(x) : nullptr;
+  if (v != nullptr ? !s.mayBeEnd.contains(Place{rootOf(v, Root::object), {}})
+                   : c == nullptr || !endPositions_.contains(c))
+    return;
+  const SourceManager& sm = fd_.getASTContext().getSourceManager();
+  PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(at->getBeginLoc()));
+  if (p.isValid()) ctx_.endsLeftToSilver[&fd_].insert({p.getLine(), p.getColumn()});
 }
 
 }  // namespace pork::loancheck

@@ -83,18 +83,20 @@ int ranges_min_of_empty_array(const std::array<int, 0>& c) {
   return *std::ranges::min_element(c);
 }
 
-// find may give last also over a nonempty range.
-// rules: STN-89
-// expect: not-stone: loans: dereferences
+// find may give last also over a nonempty range: whether it does is
+// Silver's, as for a class iterator (STN-39); Stone says so in a note.
+// rules: STN-89, STN-39
+// expect: stone: assuming
 int find_of_std_array() {
   std::array<int, 4> c{4, 3, 2, 1};
   return *std::find(c.begin(), c.end(), 9);
 }
 
-// STN-130: an assert gives no knowledge after it (it is gone with NDEBUG),
-// so it does not narrow a position that may be last.
-// rules: STN-89, STN-130
-// expect: not-stone: loans: dereferences
+// STN-130: an assert gives no knowledge after it (it is gone with NDEBUG):
+// the position may still be last, which is Silver's (STN-39), as without
+// the assert.
+// rules: STN-89, STN-130, STN-39
+// expect: stone: assuming
 int find_asserted() {
   std::array<int, 4> c{4, 3, 2, 1};
   const auto r = std::find(c.begin(), c.end(), 2);

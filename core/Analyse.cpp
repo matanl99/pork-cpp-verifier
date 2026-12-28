@@ -291,6 +291,12 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const FunctionFacts* f : order)
       for (const LineNote& n : verdict.at(f->usr).notes)
         notes.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column, n.text});
+    // STN-39: what Stone leaves to Silver in a Stone function that is not
+    // Silver (a Silver verdict has proved it).
+    for (const FunctionFacts* f : order)
+      if (verdict.at(f->usr).kind == Verdict::Kind::stone)
+        for (const LineNote& n : f->notes)
+          notes.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column, n.text});
     for (const Warning& n : notes) report.note(n);
   }
   for (const std::string& w : source.trustWarnings()) report.notice(w);  // STN-4

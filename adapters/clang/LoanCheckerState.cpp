@@ -102,8 +102,9 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
           std::optional<unsigned> kp = assertKey(*pb);
           if (kp && kp != kb) leaveAssert(e, *kp);
           if (kb && !touchesAssert(*pb, *kb)) {
-            if (!entering) entering = AssertEntry{e.full, e.empty, e.nonEmpty};
+            if (!entering) entering = AssertEntry{e.full, e.empty, e.nonEmpty, e.mayBeEnd};
             else {
+              entering->mayBeEnd.insert(e.mayBeEnd.begin(), e.mayBeEnd.end());
               std::erase_if(entering->full, [&](const Place& f) { return !e.full.contains(f); });
               std::erase_if(entering->nonEmpty, [&](const Place& f) { return !e.nonEmpty.contains(f); });
               entering->empty.insert(e.empty.begin(), e.empty.end());
@@ -112,6 +113,7 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
           for (const auto& [v, ids] : e) s[v].insert(ids.begin(), ids.end());
           s.joinOwner(e);
           s.empty.insert(e.empty.begin(), e.empty.end());
+          s.mayBeEnd.insert(e.mayBeEnd.begin(), e.mayBeEnd.end());
           s.emptied.insert(e.emptied.begin(), e.emptied.end());
           s.outsideEmpty = s.outsideEmpty || e.outsideEmpty;
           s.externalEmpty = s.externalEmpty || e.externalEmpty;
@@ -224,6 +226,7 @@ void LoanChecker::join(State& s, const State& old) {
   for (const auto& [v, ids] : old) s[v].insert(ids.begin(), ids.end());
   s.heldOutside.insert(old.heldOutside.begin(), old.heldOutside.end());
   s.empty.insert(old.empty.begin(), old.empty.end());
+  s.mayBeEnd.insert(old.mayBeEnd.begin(), old.mayBeEnd.end());
   s.emptied.insert(old.emptied.begin(), old.emptied.end());
   mergeAtEnd(s, old);
   std::erase_if(s.full, [&](const Place& f) { return !old.full.contains(f); });

@@ -2042,6 +2042,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
                                    "' after the call: a message of the queue port '" + q->getQualifiedNameAsString() +
                                    "' is valid only during the call (STN-207)";
       if (!f.local) f.requirements = loanContext_.requirements(*fd);
+      for (const auto& [line, column] : loanContext_.endsLeftToSilver(*fd))
+        f.notes.push_back({line, column,
+                           "the position a std algorithm returned may be the end of its range: Stone leaves that "
+                           "to Silver, as for a class iterator (STN-39)"});
       if (!f.local && owners.consumes())
         f.requirements.push_back("exclusive ownership of the first argument");
       // STN-234: what the callers give a function pointer parameter whose

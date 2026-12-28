@@ -440,6 +440,11 @@ std::set<unsigned> LoanContext::keptOwnerParams(const FunctionDecl& fd) const {
   return out;
 }
 
+std::set<std::pair<unsigned, unsigned>> LoanContext::endsLeftToSilver(const FunctionDecl& fd) const {
+  auto it = impl_->endsLeftToSilver.find(&fd);
+  return it != impl_->endsLeftToSilver.end() ? it->second : std::set<std::pair<unsigned, unsigned>>{};
+}
+
 std::vector<std::string> LoanContext::requirements(const FunctionDecl& fd) const {
   auto it = impl_->summaries.find(&fd);
   if (it == impl_->summaries.end() || !it->second) return {};
