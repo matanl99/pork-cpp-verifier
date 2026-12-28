@@ -7,6 +7,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: min_element and max_element over a nonempty range give an
+  element** (STN-89). Since the position std::find returns may be the
+  range's end, `*std::min_element(c, c + 4)` over an `int[4]` and
+  `*std::max_element(c.begin(), c.end())` over a `std::array<int, 4>`
+  were refused as "may be null or one past the end". These algorithms
+  return last only for an empty range ([alg.min.max]), so over known
+  positions of one array with first before last, or a range argument of
+  nonzero length in its type (`std::ranges::min_element(c)`), the result
+  is now an element. An `assert(r != c.end())` still does not narrow
+  (STN-130).
+
 - **Stone: a span or subrange of a std::array as a range argument**
   (STN-191). `std::ranges::copy(std::ranges::subrange(a.begin(),
   a.end()), b.begin() + 1)` and the same with `std::span<int, 3>(a)` were

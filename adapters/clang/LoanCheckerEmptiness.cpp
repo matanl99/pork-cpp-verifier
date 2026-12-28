@@ -1628,6 +1628,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // the range's end (the value is not found, the range is empty).
     if (isa<CXXOperatorCallExpr>(call) && !object.empty()) {
       if (auto n = rangePositionNull(callee, call, 1, s, assumed)) return *n;
+      // std::ranges::min_element(c) over a built-in array or a std::array
+      // whose length is nonzero ([alg.min.max]): an element.
+      if (choosesElement(*callee) && call->getNumArgs() >= 2) {
+        QualType r = call->getArg(1)->getType().getNonReferenceType();
+        if (const auto* a = fd_.getASTContext().getAsConstantArrayType(r); a != nullptr && !a->getSize().isZero())
+          return Null::no;
+        if (const CXXRecordDecl* rd = r->getAsCXXRecordDecl(); rd != nullptr && nonEmptyStdArray(*rd))
+          return Null::no;
+      }
       if (rangeFormPosition(*callee)) return Null::maybe;
     }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
@@ -2014,6 +2023,22 @@ std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDe
     const Expr* first = call->getArg(i + skip);
     const Expr* last = call->getArg(j + skip);
     if (!first->getType()->isPointerType() || !last->getType()->isPointerType()) continue;
+    // [alg.min.max]: min_element and max_element return last only for an
+    // empty range. Over known positions of one array with first before
+    // last (`std::min_element(a, a + 4)`, `c.begin(), c.end()` of a
+    // std::array<int, 4>) the result is an element.
+    if (choosesElement(*callee)) {
+      ASTContext& ctx = fd_.getASTContext();
+      auto at = [&](const Expr* e) {
+        if (auto q = array_positions::position(e, ctx)) return q;
+        if (auto q = array_positions::stdArrayPosition(e->IgnoreParenImpCasts(), ctx)) return q;
+        return steppedArrayPosition(e, ctx);
+      };
+      auto f = at(first);
+      auto l = at(last);
+      if (f && l && f->key == l->key && f->length && l->length && f->at < l->at && l->at <= *l->length)
+        return Null::no;
+    }
     std::vector<Place> both;
     if (pointerNull(last->IgnoreParenImpCasts(), s, &both) == Null::maybe ||
         pointerNull(first->IgnoreParenImpCasts(), s, &both) == Null::maybe)
@@ -2022,6 +2047,15 @@ std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDe
     return Null::no;
   }
   return std::nullopt;
+}
+
+// [alg.min.max]: std::min_element and std::max_element, also as
+// std::ranges function objects: they return last only for an empty range.
+bool LoanChecker::choosesElement(const FunctionDecl& callee) {
+  std::string name = niebloid(callee);
+  if (name.empty() && !isa<CXXMethodDecl>(callee) && callee.isInStdNamespace() && callee.getIdentifier() != nullptr)
+    name = callee.getName().str();
+  return name == "min_element" || name == "max_element";
 }
 
 // A std::ranges algorithm's range form (`std::ranges::find(r, x)`) whose

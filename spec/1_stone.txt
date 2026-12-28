@@ -2690,7 +2690,13 @@ past the end, STN-112) only when first and last both are
 after a test against the end, `r != a.end()` on a std::array or
 `r != std::end(a)` on an owned array (STN-191): `*std::find(a, a + 4, 9)`
 is rejected, `dereferences a pointer, which may be null or one past the
-end`. The std iterator
+end`. min_element and max_element return last only for an empty range
+([alg.min.max]), so over positions known in one array with first before
+last (`std::min_element(a, a + 4)`, `c.begin(), c.end()` of a
+std::array<int, 4>, also as std::ranges function objects) and over a range
+argument whose length in its type is not zero
+(`std::ranges::min_element(c)`) the result is an element. An assert of
+`r != a.end()` is no such test (STN-130). The std iterator
 forms of copy, copy_if, copy_backward, move (the algorithm),
 move_backward, transform, partial_sum and adjacent_difference return a
 position in what the result argument points into ([alg.copy], [alg.move],

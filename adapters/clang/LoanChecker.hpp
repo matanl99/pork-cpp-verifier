@@ -561,6 +561,7 @@ class LoanChecker {
   std::optional<Null> rangePositionNull(const FunctionDecl* callee, const CallExpr* call, unsigned skip,
                                         const State& s, std::vector<Place>* assumed);
   bool rangeFormPosition(const FunctionDecl& callee) const;
+  static bool choosesElement(const FunctionDecl& callee);
 
   bool pointerMaybeNull(const Expr* e, const State& s) { return pointerNull(e, s) == Null::maybe; }
   static bool ownedPolymorphic(const Expr* e);
