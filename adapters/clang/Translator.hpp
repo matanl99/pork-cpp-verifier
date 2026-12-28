@@ -731,6 +731,7 @@ class Translator {
   std::expected<Iter, std::string> sequencePairLoop(const CallExpr& c, const std::string& n,
                                                     const AlgoRange* input = nullptr, unsigned out = 2);
   std::optional<std::expected<Iter, std::string>> rangesCopy(const CallExpr& c, bool indexOnly);
+  std::optional<Text> rangesSwap(const CallExpr& c);
   std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar,
                                                   bool records = false);
   std::expected<AlgoRange, std::string> wholeRange(const std::string& n, const Expr* whole);

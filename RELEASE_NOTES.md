@@ -222,6 +222,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and copy_if, remove_copy_if and unique_copy from a deque or span, into a
   deque, or through std::back_inserter (SLV-230).
 
+- **Silver: std::ranges::swap_ranges** (SLV-231), which swaps as many
+  elements as the shorter range has.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

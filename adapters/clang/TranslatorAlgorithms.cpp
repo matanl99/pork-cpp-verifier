@@ -875,6 +875,51 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::rangesCo
   return filter ? filteredCopy(c, n, indexOnly, &*r, out) : sequencePairLoop(c, n, &*r, out);
 }
 
+// SLV-231: std::ranges::swap_ranges(r1, r2) and swap_ranges(first1, last1,
+// first2, last2) ([alg.swap]) exchange the first M elements of the two
+// ranges, M the length of the shorter one; the ranges shall not overlap.
+// Each range is all of a vector, deque or std::span, or two iterators;
+// arithmetic or enumeration elements of one type. As a statement: the
+// result ({in1, in2}) is not translated yet.
+std::optional<Text> Translator::rangesSwap(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee());
+  if (oc == nullptr || md == nullptr || oc->getOperator() != OO_Call ||
+      md->getParent()->getQualifiedNameAsString() != "std::ranges::__swap_ranges_fn")
+    return std::nullopt;
+  const std::string n = "std::ranges::swap_ranges";
+  if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
+  if (c.getNumArgs() != 3 && c.getNumArgs() != 5) return Text(fail(n + " with these arguments (not translated yet)"));
+  auto rangeAt = [&](unsigned i, bool pair) -> std::expected<AlgoRange, std::string> {
+    if (!pair) return wholeRange(n, c.getArg(i));
+    if (const Expr* s = wholeSpan(c.getArg(i), c.getArg(i + 1))) return spanRange(n, s, true);
+    return algoRange(n, c.getArg(i), c.getArg(i + 1), true);
+  };
+  const bool pair = c.getNumArgs() == 5;
+  auto x = rangeAt(1, pair);
+  if (!x) return Text(std::unexpected(x.error()));
+  auto y = rangeAt(pair ? 3 : 2, pair);
+  if (!y) return Text(std::unexpected(y.error()));
+  const AlgoRange& a = *x;
+  const AlgoRange& b = *y;
+  QualType et = elementOf(a).getCanonicalType().getUnqualifiedType();
+  if (!ctx_.hasSameType(et, elementOf(b).getCanonicalType().getUnqualifiedType()))
+    return Text(fail(n + " of two element types (not translated yet)"));
+  if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+    return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  std::string k = std::to_string(++loops_);
+  std::string m = "pork_sm" + k, i = "pork_si" + k, t = "pork_st" + k;
+  std::string code = "({ " + rangeHead(a, n) + rangeHead(b, n) + "unsigned long " + m + " = " + a.l + " - " + a.f +
+                     " < " + b.l + " - " + b.f + " ? " + a.l + " - " + a.f + " : " + b.l + " - " + b.f + "; ";
+  if (a.o == b.o)
+    code += "__CPROVER_assert(" + a.f + " + " + m + " <= " + b.f + " || " + b.f + " + " + m + " <= " + a.f + ", " +
+            quoted("precondition of '" + n + "': the two ranges do not overlap") + "); ";
+  const std::string p = a.o + a.data + "[" + a.f + " + " + i + "]", q = b.o + b.data + "[" + b.f + " + " + i + "]";
+  return Text(code + "for (unsigned long " + i + " = 0; " + i + " < " + m + " && " + a.f + " + " + i + " < " +
+              sizeOf(a) + " && " + b.f + " + " + i + " < " + sizeOf(b) + rangeLimit(a, i) + "; ++" + i + ") { " +
+              a.et + " " + t + " = " + p + "; " + p + " = " + q + "; " + q + " = " + t + "; } })");
+}
+
 // SLV-95: std::copy(a.begin(), a.end(), d_first) with a a whole std::array:
 // its N elements go to d_first + i, and the result is d_first + N.
 // a is another object than the destination (Stone), so there is no
@@ -3566,6 +3611,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     if (p.starts_with("std::ranges::__") && p.ends_with("_fn") && inPlace.contains(p.substr(15, p.size() - 18)))
       if (auto r = arrayInPlace(c, "std::ranges::" + p.substr(15, p.size() - 18))) return *r;
   }
+  if (auto r = rangesSwap(c)) return *r;  // SLV-231
   // SLV-230: std::ranges::copy_if and copy_backward, also with no iterator
   // among their arguments (into std::back_inserter(v)).
   if (auto r = rangesCopy(c, true)) {

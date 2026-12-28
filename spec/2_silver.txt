@@ -4302,3 +4302,12 @@ range of one, or all of a span), and write through an iterator of a
 std::vector or a std::deque, checking room on each write ("destination
 has room"), or through std::back_inserter(v) of a std::vector, which
 grows v up to the model's bound.
+
+SLV-231  std::ranges::swap_ranges
+std::ranges::swap_ranges(r1, r2) and swap_ranges(first1, last1, first2,
+last2) ([alg.swap]) shall exchange the first M elements of the two ranges
+one by one, M the length of the shorter one, and check, in one container,
+that the two ranges of M elements do not overlap. Each range is all of a
+std::vector, std::deque or std::span that is a variable or field, or two
+iterators of one; arithmetic or enumeration elements of one type. As a
+statement; its result ({in1, in2}) is not translated yet.
