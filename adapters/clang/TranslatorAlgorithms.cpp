@@ -3277,6 +3277,88 @@ std::optional<Text> Translator::equalCall(const CallExpr& c) {
               " = 0; break; } } " + ok + "; })");
 }
 
+// SLV-215: std::next_permutation and std::prev_permutation(first, last),
+// and std::is_permutation(first1, last1, first2[, last2]), over iterators
+// of sequences of integers or enums, without a comparator or predicate:
+// equal elements are then the same value, so the result is fixed
+// ([alg.permutation.generators], [alg.is.permutation]).
+std::optional<Text> Translator::permutationCall(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  std::string n = fd->getQualifiedNameAsString();
+  const bool next = n == "std::next_permutation", prev = n == "std::prev_permutation";
+  if (!next && !prev && n != "std::is_permutation") return std::nullopt;
+  const unsigned na = c.getNumArgs();
+  auto integral = [](QualType t) { return t.getCanonicalType()->isIntegralOrEnumerationType(); };
+  if (next || prev) {
+    if (na != 2) return Text(fail(n + " with a comparator (not translated yet)"));
+    auto range = algoRange(n, c.getArg(0), c.getArg(1), true);
+    if (!range) return Text(std::unexpected(range.error()));
+    const AlgoRange& r = *range;
+    if (!integral(elementOf(r))) return Text(fail(n + " over elements that are not integers (not translated yet)"));
+    std::string k = std::to_string(loops_);
+    std::string i = "pork_pi" + k, j = "pork_pj" + k, t = "pork_pt" + k, res = "pork_pr" + k, lo = "pork_pl" + k,
+                hi = "pork_ph" + k;
+    auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+    // next: the longest non-increasing suffix [i, last); prev: non-decreasing.
+    auto before = [&](const std::string& x, const std::string& y) { return next ? x + " < " + y : y + " < " + x; };
+    return Text("({ " + rangeHead(r, n) + "_Bool " + res + " = 0; if (" + r.l + " - " + r.f + " >= 2) { unsigned long " +
+                i + " = " + r.l + " - 1; while (" + i + " > " + r.f + " && !(" + before(el(i + " - 1"), el(i)) +
+                ")) " + i + " = " + i + " - 1; if (" + i + " > " + r.f + ") { unsigned long " + j + " = " + r.l +
+                " - 1; while (!(" + before(el(i + " - 1"), el(j)) + ")) " + j + " = " + j + " - 1; " + r.et + " " +
+                t + " = " + el(i + " - 1") + "; " + el(i + " - 1") + " = " + el(j) + "; " + el(j) + " = " + t +
+                "; " + res + " = 1; } unsigned long " + lo + " = " + i + "; unsigned long " + hi + " = " + r.l +
+                "; while (" + lo + " + 1 < " + hi + ") { " + hi + " = " + hi + " - 1; " + r.et + " " + t + "s = " +
+                el(lo) + "; " + el(lo) + " = " + el(hi) + "; " + el(hi) + " = " + t + "s; " + lo + " = " + lo +
+                " + 1; } } " + res + "; })");
+  }
+  // is_permutation: 3 or 4 iterators.
+  if (na != 3 && !(na == 4 && iterSpec(c.getArg(3)->getType()) != nullptr))
+    return Text(fail(n + " with a predicate (not translated yet)"));
+  auto left = algoRange(n, c.getArg(0), c.getArg(1), true);
+  if (!left) return Text(std::unexpected(left.error()));
+  const AlgoRange& r = *left;
+  std::string k = std::to_string(loops_);
+  std::string f2 = "pork_qf" + k, l2 = "pork_ql" + k, i = "pork_qi" + k, j = "pork_qj" + k, a = "pork_qa" + k,
+              b = "pork_qb" + k, ok = "pork_qo" + k;
+  std::string o2, second;
+  QualType t2;
+  if (na == 4) {
+    auto right = algoRange(n, c.getArg(2), c.getArg(3), true);
+    if (!right) return Text(std::unexpected(right.error()));
+    o2 = right->o;
+    t2 = elementOf(*right);
+    second = "unsigned long " + f2 + " = " + right->first.index + "; unsigned long " + l2 + " = " +
+             right->last.index + "; __CPROVER_assert(" + f2 + " <= " + l2 + " && " + l2 + " <= " + o2 + ".size, " +
+             quoted("precondition of '" + n + "': [first2, last2) is a valid range") + "); ";
+  } else {
+    auto it = iterOf(c.getArg(2));
+    if (!it) return Text(std::unexpected(n + ": " + it.error()));
+    const auto* spec = sequenceSpec(it->container->getType());
+    if (spec == nullptr) return Text(fail(n + " over this container (not translated yet)"));
+    TRY(o, expr(it->container));
+    o2 = o;
+    t2 = optionalValue(*spec);
+    second = "unsigned long " + f2 + " = " + it->index + "; unsigned long " + l2 + " = " + f2 + " + (" + r.l + " - " +
+             r.f + "); __CPROVER_assert(" + f2 + " <= " + o2 + ".size && " + r.l + " - " + r.f + " <= " + o2 +
+             ".size - " + f2 + ", " +
+             quoted("precondition of '" + n + "': [first2, first2 + (last1 - first1)) is a valid range") + "); ";
+  }
+  if (!integral(elementOf(r)) || !integral(t2) ||
+      !ctx_.hasSameUnqualifiedType(elementOf(r).getCanonicalType(), t2.getCanonicalType()))
+    return Text(fail(n + " over elements that are not integers of one type (not translated yet)"));
+  // Equal lengths, and each element of the first range occurs as often in
+  // both.
+  std::string x = r.o + r.data + "[" + i + "]";
+  return Text("({ " + rangeHead(r, n) + second + "_Bool " + ok + " = " + r.l + " - " + r.f + " == " + l2 + " - " + f2 +
+              "; for (unsigned long " + i + " = " + r.f + "; " + ok + " && " + inRange(r, i) + "; ++" + i +
+              ") { unsigned long " + a + " = 0; unsigned long " + b + " = 0; for (unsigned long " + j + " = " + r.f +
+              "; " + inRange(r, j) + "; ++" + j + ") if (" + r.o + r.data + "[" + j + "] == " + x + ") " + a + " = " +
+              a + " + 1; for (unsigned long " + j + " = " + f2 + "; " + j + " < " + l2 + " && " + j + " < " + o2 +
+              ".size; ++" + j + ") if (" + o2 + ".data[" + j + "] == " + x + ") " + b + " = " + b + " + 1; if (" + a +
+              " != " + b + ") " + ok + " = 0; } " + ok + "; })");
+}
+
 std::optional<std::expected<Translator::Iter, std::string>> Translator::findLoop(const CallExpr& c) {
   auto sc = scan(c);
   if (!sc) return std::nullopt;
@@ -3323,6 +3405,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
   if (auto r = equalCall(c)) return *r;  // SLV-213
+  if (auto r = permutationCall(c)) return *r;  // SLV-215
   // SLV-131, SLV-204: std::ranges::sort and std::ranges::stable_sort, in
   // every form: over a std::array, a C array or a std::span, which have no
   // iterator among their arguments, and over pointers.

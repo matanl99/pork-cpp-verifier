@@ -151,6 +151,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the bounds of its sum. An operation whose laws are not shown is now
   reported as not supported instead of as an error.
 
+- **Silver: next_permutation, prev_permutation and is_permutation**
+  (SLV-215) over vectors (and other sequences) of integers without a
+  comparator: the next or previous order and its bool, and whether two
+  ranges hold the same elements.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

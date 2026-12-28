@@ -4099,3 +4099,20 @@ std::plus<T>: it evaluates the same expression on the same type
 instead of the laws for all values, which `a + b` over a signed integer
 never meets (it overflows for some values). Any other body is SLV-171's
 lambda.
+
+SLV-215  next_permutation, prev_permutation and is_permutation
+std::next_permutation(first, last), std::prev_permutation(first, last)
+and std::is_permutation(first1, last1, first2[, last2]) over iterators of
+sequences (SLV-48) of integers or enums of one type, without a comparator
+or predicate, shall be translated as [alg.permutation.generators] and
+[alg.is.permutation] specify them. Equal elements are then the same value,
+so the result is fixed. next_permutation makes the range the next
+permutation in lexicographic order and gives true; after the last one it
+sorts the range and gives false (prev_permutation the other way).
+is_permutation is true when the lengths are equal and every element
+occurs as often in both ranges; the form without last2 reads last1 -
+first1 elements of the second range, which is checked to have them
+(`precondition of 'std::is_permutation': [first2, first2 + (last1 -
+first1)) is a valid range`). Floating-point elements (-0.0 and 0.0 are
+equivalent but not the same), comparators, predicates and the std::ranges
+forms are not translated yet.

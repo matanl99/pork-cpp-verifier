@@ -830,6 +830,7 @@ class Translator {
   std::optional<std::expected<Iter, std::string>> boundLoop(const CallExpr& c);
   std::optional<std::expected<Iter, std::string>> adjacentLoop(const CallExpr& c);
   std::optional<Text> equalCall(const CallExpr& c);
+  std::optional<Text> permutationCall(const CallExpr& c);
   std::optional<Text> scanCall(const CallExpr& c);
   std::optional<Text> iteratorCall(const CallExpr& c);
 
