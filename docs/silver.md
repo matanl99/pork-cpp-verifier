@@ -1,5 +1,7 @@
 # Silver: from C++ to C
 
+[Loop catalogue, proof methods and measured costs](loops.md)
+
 Pork translates each Stone function to C and lets a prover (CBMC by
 default, or ESBMC) prove the C program. Clang has already resolved types,
 overloads, template instances and implicit conversions, so the translation

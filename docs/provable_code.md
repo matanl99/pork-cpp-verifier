@@ -511,6 +511,8 @@ limit retries only the functions that timed out.
 
 ## 12. Hot loops: proof by induction
 
+Compare [loop forms and measured proof costs](loops.md#catalogue).
+
 A loop over a container whose body is one call of a step function is proved
 by induction over the step's contract, not unrolled (SLV-125). The cost of the
 proof no longer depends on the number of rounds, and the loop is proved for
@@ -637,6 +639,8 @@ parts), [568](../corpus/568_silver_induction_range_for.cpp) (range-for),
 
 ## 13. Search loops: one round anywhere
 
+See the [search and early-exit cases](loops.md#when-a-small-edit-changes-the-proof).
+
 A loop whose rounds carry nothing to the next round, and leave with `return`
 or `break` when they find something, is a search loop (SLV-127): the loop
 over an array or a span, or `for (T k = K0; k < E; ++k)`, where a round writes
@@ -648,6 +652,8 @@ the function's own proof: where the function is called in another proof,
 the loop is unrolled there.
 
 ## 14. Fast and provable
+
+See [measured time and memory by loop form](loops.md#measurements).
 
 A form that the prover accepts is not always a form the processor likes. In
 the cases measured so far, the cost of Silver in a hot loop came from the

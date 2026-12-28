@@ -1,5 +1,7 @@
 # 💎 Diamond
 
+[Loop catalogue, proof methods and measured costs](loops.md)
+
 Run the example from the source directory with CBMC on PATH.
 
 ```sh
