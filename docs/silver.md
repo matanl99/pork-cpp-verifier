@@ -337,6 +337,7 @@ Stone guarantees that `v` does not change in the loop (the loan), so
 | `const B* p = std::get_if<B>(&v)` | `const B *p = v.index == 1ul ? &v.u.a1 : 0;` (`--pointer-check`) |
 | `auto f = [&x, y](int a) {...}` | `static R f__l0(X *x, Y y, int a) {...}`; the copy of `y` is taken when the lambda is created |
 | `std::visit(f, v)` | `(v.index == 0ul ? f__l0(..., v.u.a0) : f__l1(..., v.u.a1))` |
+| `std::visit(f, v, w)` | `(v.index == 0ul && w.index == 0ul ? f__l3(v.u.a0, w.u.a0) : ...)`, one call per combination |
 
 In the harness, `index` is assumed to be less than the number of
 alternatives, and only the active alternative is assumed valid.

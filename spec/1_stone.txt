@@ -2230,6 +2230,15 @@ captures by reference`) and return neither a reference nor a pointer, so the
 call reaches nothing but the variant and its result is a value. Silver does
 not translate it (`std::visit with an overload set of lambdas`), and the
 derived flow is not computed.
+`std::visit(f, v, w, ...)` with more than one variant ([variant.visit])
+calls f with the held alternative of each, in the order of the variants:
+with a lambda or a local lambda variable f, the call operator (the
+instance of a generic lambda) for each combination of alternatives is a
+call with all the variants, which therefore may not alias where it writes.
+More than 64 combinations are rejected (`std::visit over more than 64
+combinations of alternatives`), and so is an overload set with more than
+one variant (`std::visit of an overload set with more than one variant`).
+Silver translates each combination as a call guarded by the indexes.
 
 STN-41  std::span parameters
 A parameter may be a `std::span<const T>` (dynamic extent) of value type T

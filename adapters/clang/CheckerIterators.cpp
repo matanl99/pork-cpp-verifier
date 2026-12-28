@@ -1582,7 +1582,7 @@ Reason Checker::visitOverloadSet(const CallExpr& c, const std::vector<const Lamb
 // std::visit(f, v): ett lambdaanrop per alternativ i v.
 Reason Checker::visit(const CallExpr& c, bool effectHere) {
   if (auto r = recordCallee(*c.getDirectCallee())) return r;
-  if (c.getNumArgs() != 2) return std::string("std::visit with more than one variant");
+  if (c.getNumArgs() < 2) return std::string("std::visit without a variant");
   const Expr* visitor = c.getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(visitor)) visitor = m->getSubExpr()->IgnoreImplicit();
   const LambdaExpr* le = dyn_cast<LambdaExpr>(visitor);
@@ -1593,19 +1593,38 @@ Reason Checker::visit(const CallExpr& c, bool effectHere) {
     le = lambdas_.at(f);
     what = "lambda '" + f->getNameAsString() + "'";
   } else if (std::optional<std::vector<const LambdaExpr*>> set = overloadSetOfLambdas(visitor)) {
+    if (c.getNumArgs() != 2) return std::string("std::visit of an overload set with more than one variant");
     return visitOverloadSet(c, *set, effectHere);
   } else {
     return std::string("std::visit needs a lambda or an overload set of lambdas");
   }
-  const Expr* variant = c.getArg(1);
-  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
-      variant->getType().getNonReferenceType()->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::variant")
-    return std::string("std::visit over a non-variant");
-  for (const QualType alt : variantAlternatives(*spec)) {
-    const CXXMethodDecl* op = callOperatorFor(*le, alt);
-    if (op == nullptr) return "no lambda call operator for " + types_.typeName(alt);
-    if (auto r = lambdaCall(*op, *le, {variant}, effectHere, what)) return r;
+  // [variant.visit]: f is called with the held alternative of each variant,
+  // for one of the combinations: each combination is a call.
+  std::vector<const Expr*> variants;
+  std::vector<std::vector<QualType>> alts;
+  std::vector<std::size_t> counts;
+  for (unsigned i = 1; i < c.getNumArgs(); ++i) {
+    const Expr* variant = c.getArg(i);
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+        variant->getType().getNonReferenceType()->getAsCXXRecordDecl());
+    if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::variant")
+      return std::string("std::visit over a non-variant");
+    variants.push_back(variant);
+    alts.push_back(variantAlternatives(*spec));
+    counts.push_back(alts.back().size());
+  }
+  std::vector<std::vector<std::size_t>> combos = visitCombinations(counts, 64);
+  if (combos.empty()) return std::string("std::visit over more than 64 combinations of alternatives");
+  for (const std::vector<std::size_t>& combo : combos) {
+    std::vector<QualType> types;
+    for (std::size_t i = 0; i < combo.size(); ++i) types.push_back(alts[i][combo[i]]);
+    const CXXMethodDecl* op = variants.size() == 1 ? callOperatorFor(*le, types[0]) : callOperatorForAll(*le, types);
+    if (op == nullptr) {
+      std::string names;
+      for (QualType t : types) names += (names.empty() ? "" : ", ") + types_.typeName(t);
+      return "no lambda call operator for " + names;
+    }
+    if (auto r = lambdaCall(*op, *le, variants, effectHere, what)) return r;
   }
   return std::nullopt;
 }

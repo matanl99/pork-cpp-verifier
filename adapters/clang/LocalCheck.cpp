@@ -2216,6 +2216,41 @@ const CXXMethodDecl* callOperatorFor(const LambdaExpr& le, QualType alt) {
   return nullptr;
 }
 
+const CXXMethodDecl* callOperatorForAll(const LambdaExpr& le, const std::vector<QualType>& alts) {
+  const CXXMethodDecl* op = le.getCallOperator();
+  auto matches = [&](const FunctionDecl& f) {
+    if (f.getNumParams() != alts.size()) return false;
+    for (unsigned i = 0; i < alts.size(); ++i) {
+      QualType p = f.getParamDecl(i)->getType().getNonReferenceType().getUnqualifiedType();
+      if (!f.getASTContext().hasSameUnqualifiedType(p, alts[i])) return false;
+    }
+    return true;
+  };
+  const FunctionTemplateDecl* ft = op->getDescribedFunctionTemplate();
+  if (ft == nullptr) return op->getNumParams() == alts.size() ? op : nullptr;
+  for (const FunctionDecl* s : ft->specializations())
+    if (matches(*s)) return llvm::cast<CXXMethodDecl>(s);
+  return nullptr;
+}
+
+std::vector<std::vector<std::size_t>> visitCombinations(const std::vector<std::size_t>& counts, std::size_t limit) {
+  std::size_t total = 1;
+  for (std::size_t n : counts) {
+    if (n == 0 || total > limit / n) return {};
+    total *= n;
+  }
+  std::vector<std::vector<std::size_t>> out;
+  std::vector<std::size_t> at(counts.size(), 0);
+  for (std::size_t k = 0; k < total; ++k) {
+    out.push_back(at);
+    for (std::size_t i = counts.size(); i-- > 0;) {
+      if (++at[i] < counts[i]) break;
+      at[i] = 0;
+    }
+  }
+  return out;
+}
+
 std::optional<std::vector<const LambdaExpr*>> overloadSetOfLambdas(const Expr* e) {
   auto strip = [](const Expr* x) {
     for (;;) {

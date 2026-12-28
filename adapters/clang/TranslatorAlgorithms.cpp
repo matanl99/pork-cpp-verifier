@@ -3110,8 +3110,9 @@ std::optional<Text> Translator::seqRelational(const CXXRewrittenBinaryOperator& 
 }
 
 // std::visit(f, v) -> (v.index == 0 ? f0(..., v.u.a0) : f1(..., v.u.a1)).
+// With more variants, a call per combination of their indexes.
 Text Translator::visit(const CallExpr& c) {
-  if (c.getNumArgs() != 2) return fail("std::visit with more than one variant");
+  if (c.getNumArgs() < 2) return fail("std::visit without a variant");
   const Expr* visitor = c.getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(visitor)) visitor = m->getSubExpr()->IgnoreImplicit();
   const LambdaExpr* le = dyn_cast<LambdaExpr>(visitor);
@@ -3119,6 +3120,46 @@ Text Translator::visit(const CallExpr& c) {
   // An overload set of lambdas (STN-40) is Stone: which lambda an alternative
   // calls is overload resolution, which the translation does not redo.
   if (le == nullptr && overloadSetOfLambdas(c.getArg(0))) return fail("std::visit with an overload set of lambdas");
+  if (c.getNumArgs() > 2) {
+    if (le == nullptr) {
+      const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
+      var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::visit needs a lambda");
+      le = lambdaVars_.at(var);
+    }
+    std::vector<std::string> vs;
+    std::vector<std::vector<QualType>> alts;
+    std::vector<std::size_t> counts;
+    for (unsigned i = 1; i < c.getNumArgs(); ++i) {
+      const auto* spec = variantSpec(c.getArg(i)->getType());
+      if (spec == nullptr) return fail("std::visit over a non-variant");
+      if (!isPath(c.getArg(i))) return fail("std::visit over a temporary");
+      TRY(v, expr(c.getArg(i)));
+      vs.push_back(v);
+      alts.push_back(variantAlternatives(*spec));
+      counts.push_back(alts.back().size());
+    }
+    std::vector<std::vector<std::size_t>> combos = visitCombinations(counts, 64);
+    if (combos.empty()) return fail("std::visit over more than 64 combinations of alternatives");
+    std::string out;
+    for (std::size_t n = combos.size(); n-- > 0;) {
+      std::vector<QualType> types;
+      for (std::size_t i = 0; i < combos[n].size(); ++i) types.push_back(alts[i][combos[n][i]]);
+      const CXXMethodDecl* op = callOperatorForAll(*le, types);
+      if (op == nullptr) return fail("no lambda call operator for these alternatives");
+      std::vector<std::string> args;
+      std::string test;
+      for (std::size_t i = 0; i < combos[n].size(); ++i) {
+        std::string k = std::to_string(combos[n][i]);
+        std::string slot = vs[i] + ".u.a" + k;
+        args.push_back(viaPointer(op->getParamDecl(unsigned(i))->getType(), op) ? "&" + slot : slot);
+        test += (test.empty() ? "" : " && ") + vs[i] + ".index == " + k + "ul";
+      }
+      TRY(call, lambdaCall(*op, *le, var, args));
+      out = out.empty() ? call : "(" + test + " ? " + call + " : " + out + ")";
+    }
+    return out;
+  }
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
     var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;

@@ -14,6 +14,7 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+#include <vector>
 
 namespace pork {
 
@@ -153,6 +154,13 @@ std::vector<clang::QualType> variantAlternatives(const clang::ClassTemplateSpeci
 // operator() i en lambda för ett argument av typen `alt`: instansen av en
 // generisk lambda vars första parameter är alt, annars den enda operatorn.
 const clang::CXXMethodDecl* callOperatorFor(const clang::LambdaExpr& le, clang::QualType alt);
+// The call operator of le for arguments of these types, one per parameter
+// (an instance of a generic lambda, or the lambda's own), or nullptr.
+const clang::CXXMethodDecl* callOperatorForAll(const clang::LambdaExpr& le, const std::vector<clang::QualType>& alts);
+// [variant.visit]: every combination of alternatives of std::visit's
+// variants, the first variant's alternative first; empty when there are
+// more than `limit` combinations.
+std::vector<std::vector<std::size_t>> visitCombinations(const std::vector<std::size_t>& counts, std::size_t limit);
 
 // `Overloaded{l1, l2, ...}`: a temporary of an aggregate whose bases are all
 // closure types, initialised by lambdas, with no fields and no members of its

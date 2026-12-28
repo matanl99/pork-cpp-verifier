@@ -68,6 +68,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the loan; Silver binds it to the new value.
 
 ### Stone and Silver
+- **Stone and Silver: std::visit over more than one variant** (STN-40,
+  SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
+  variant". With a lambda (or a local lambda variable), each combination of
+  alternatives is now a call, checked in Stone and translated in Silver.
+  Up to 64 combinations; an overload set still takes one variant only.
 
 ## 0.19.0
 
