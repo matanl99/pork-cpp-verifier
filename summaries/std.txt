@@ -198,14 +198,17 @@ owner std::list::insert(iterator,...) std::list::emplace(iterator,...) : insert 
 owner std::list::insert(iterator,iterator,iterator) : insert position insertsArguments interval(1,2)
 # [list.ops] splice(position, x, ...): position points into the list (as
 # insert); x is another list (&x == this is undefined for the whole-list
-# form), whose elements move in; iterators to them stay valid.
-owner std::list::splice(iterator,...) : insert position
+# form), whose elements move in; iterators to them stay valid. In
+# splice(position, x, i) and splice(position, x, first, last), i and
+# [first, last) are iterators into x (positionIn).
+owner std::list::splice(iterator,...) : insert position positionIn(1,2) positionIn(1,3)
 # [list.modifiers] insert_range(p, rg), [forward.list.modifiers]
 # insert_range_after(p, rg): p points into the list and rg does not overlap
 # it (as insert_range); [forward.list.ops] splice_after(p, x, ...): p points
-# into the list, x is another one (as splice).
+# into the list, x is another one, and i or (first, last) point into x (as
+# splice).
 owner std::list::insert_range(iterator,...) std::forward_list::insert_range_after(iterator,...) : insert position insertsArguments
-owner std::forward_list::splice_after(iterator,...) : insert position
+owner std::forward_list::splice_after(iterator,...) : insert position positionIn(1,2) positionIn(1,3)
 # [list.ops], [forward.list.ops]: sort and reverse relink the nodes and do
 # not affect the validity of iterators and references; no element is
 # created or destroyed.

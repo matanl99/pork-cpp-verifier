@@ -95,6 +95,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Without bounds, an instance the proof never enters is now left out; an
   instance it enters keeps every statement's check.
 
+- **Stone: list::splice and forward_list::splice_after from an iterator
+  of the other list** (STN-74). `c.splice(c.begin(), d, d.begin())` and the
+  range form were refused as "operands 'd' and 'd[*]' ... may be the same
+  object", though [list.ops] requires those iterators to point into d.
+  summaries/std.txt now gives them that role (positionIn).
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

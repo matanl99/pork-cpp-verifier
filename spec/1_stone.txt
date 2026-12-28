@@ -2609,10 +2609,14 @@ comparison of iterators, also where the iterator is a pointer (std::array):
 A std member function with no line in summaries/std.txt is a call without a
 summary (STN-62): it changes its object, so an argument that borrows the
 object, such as a position from it, overlaps a changed operand and the call
-is rejected. splice and splice_after have no line, so every call of them is
-rejected (`operands 'a' and 'a[*]' of the call to 'std::list<int>::splice'
-may be the same object and one is changed`); the exception for their later
-arguments above applies once they have one.
+is rejected. splice and splice_after have a line: the position points into
+the object, and in splice(position, x, i) and splice(position, x, first,
+last) (also splice_after) i and [first, last) are iterators into x
+([list.ops], [forward.list.ops]), so their borrowing x is not an overlap
+with the changed x (`c.splice(c.begin(), d, std::next(d.begin()))` is
+accepted; before they had their position roles it was rejected as
+`operands 'd' and 'd[*]' of the call to 'std::list<int>::splice' may be the
+same object and one is changed`).
 
 STN-75  Owned arrays
 An owned array is a built-in array of positive constant length whose
