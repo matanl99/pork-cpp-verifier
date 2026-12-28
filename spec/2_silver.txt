@@ -411,7 +411,9 @@ SLV-48  Iterators into a std::vector or std::string
 An iterator of a std::vector or std::string (a trusted type) shall be an
 index into its container, which shall be a variable, a field or `*this` (an
 index would name another object if the container were `v[i]`): `begin()` is
-0, `end()` is size, `*it` and `it->f` are the element, with the finding
+0 and `end()` is size. On a sequence, `std::begin(c)` and `std::cbegin(c)`
+give the same index as `c.begin()`, and `std::end(c)` and `std::cend(c)` as
+`c.end()` ([iterator.range]). `*it` and `it->f` are the element, with the finding
 `precondition of 'std::vector::iterator::operator*': it != end()` when the
 index is not below size. Comparing iterators into different containers is
 not translated. `std::find` and `std::find_if` over [first, last) of one

@@ -214,6 +214,13 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     if (vd != nullptr && iters_.contains(vd)) return Iter{iters_.at(vd), varName(*vd)};
     return fail("iterator '" + dr->getDecl()->getNameAsString() + "' from outside the function (not translated yet)");
   }
+  auto endpoint = [&](const Expr* object, bool begin) -> std::expected<Iter, std::string> {
+    if (!stablePath(object))
+      return fail("iterator into a container that is not a variable or field (not translated yet)");
+    if (begin) return Iter{object, "0ul"};
+    TRY(o, expr(object));
+    return Iter{object, "(" + o + ").size"};
+  };
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
     const Expr* object = mc->getImplicitObjectArgument();
@@ -226,13 +233,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
           return fail("iterator into a container that is not a variable or field (not translated yet)");
         return Iter{object, "(~0ul)"};
       }
-      if (begin || member == "end" || member == "cend") {
-        if (!stablePath(object))
-          return fail("iterator into a container that is not a variable or field (not translated yet)");
-        if (begin) return Iter{object, "0ul"};
-        TRY(o, expr(object));
-        return Iter{object, "(" + o + ").size"};
-      }
+      if (begin || member == "end" || member == "cend") return endpoint(object, begin);
     }
     if (md != nullptr)
       if (auto a = assocIter(*mc, *md, object)) return *a;
@@ -245,6 +246,15 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     }
   }
   if (const auto* c = dyn_cast<CallExpr>(e)) {
+    // SLV-48: [iterator.range] delegates to the sequence's member.
+    // A program class may implement begin and end quite differently.
+    if (const auto* f = c->getDirectCallee(); f && c->getNumArgs() == 1 && !isa<CXXMethodDecl>(f) &&
+                                             f->getIdentifier() && library::inStdNamespace(*f) &&
+                                             sequenceSpec(c->getArg(0)->getType()) != nullptr) {
+      const auto name = f->getName();
+      if (name == "begin" || name == "cbegin") return endpoint(c->getArg(0), true);
+      if (name == "end" || name == "cend") return endpoint(c->getArg(0), false);
+    }
     if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = boundLoop(*c)) return *f;
