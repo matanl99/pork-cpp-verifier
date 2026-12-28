@@ -381,6 +381,21 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   it ([alg.heap.operations], [is.heap]). `std::is_heap(std::begin(a),
   std::end(a))` over a C array is accepted with them.
 
+- **Stone: the copying, moving and shifting algorithms have roles and
+  trust** (STN-4, STN-62).
+  - **std:: forms:** `std::remove_copy`, `replace_copy`, `replace_copy_if`,
+    `reverse_copy`, `rotate_copy`, `sample`, `shift_left` and
+    `shift_right` were "the iterator arguments ... have no roles". Their
+    input is now an interval in one object, an output into it is refused,
+    and the result is a position in the output (in the range for the
+    shifts).
+  - **std::ranges forms:** the iterator forms of the copying algorithms,
+    `sample`, `shuffle` and the shifts get the same roles.
+  - **Newly trusted std::ranges forms:** `move`, `move_backward`,
+    `copy_backward`, `copy_n`, `fill_n`, `swap_ranges`, `shuffle`,
+    `sample`, the shifts and the `_copy` forms. They were "calls ...
+    with no definition".
+
 ## 0.18.0
 
 Changes since 0.17.0.

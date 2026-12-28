@@ -579,6 +579,31 @@ free merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) 
 # [alg.remove], [alg.unique]. The output is separate from the input.
 free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2)
 free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2)
+# [alg.remove], [alg.replace], [alg.reverse], [alg.rotate],
+# [alg.random.sample]: the copying forms read [first, last) (rotate_copy:
+# [first, middle) and [middle, last)) and write an output that shall not
+# overlap it ("out is not in [first, last)" for sample); the result is a
+# position in the output.
+free std::remove_copy(iterator,iterator,any,any) : default interval(0,1) resultIn(2)
+free std::replace_copy(iterator,iterator,any,any,any) std::replace_copy_if(iterator,iterator,any,any,any) : default interval(0,1) resultIn(2)
+free std::reverse_copy(iterator,iterator,any) : default interval(0,1) resultIn(2)
+free std::rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) resultIn(3)
+free std::sample(iterator,iterator,any,any,any) : default interval(0,1) resultIn(2)
+# [alg.shift]: shift_left and shift_right move the elements of [first, last)
+# within it; the result is a position in it. ([alg.random.shuffle]: shuffle
+# permutes [first, last); its std:: line is above.)
+free std::shift_left(iterator,iterator,any) std::shift_right(iterator,iterator,any) : default interval(0,1) resultIn(0)
+# The std::ranges iterator forms of these (unqualified lines: a niebloid is
+# looked up by its bare name; the std:: lines above win for std::). Their
+# results ({in, out}, a subrange) hold positions in the input and the output,
+# so they keep the cautious default. The range forms need no line except
+# rotate_copy, whose middle is a position in the range.
+free remove_copy(iterator,iterator,any,...) remove_copy_if(iterator,iterator,any,...) : default interval(0,1)
+free replace_copy(iterator,iterator,any,...) replace_copy_if(iterator,iterator,any,...) : default interval(0,1)
+free reverse_copy(iterator,iterator,any) unique_copy(iterator,iterator,any,...) sample(iterator,iterator,any,...) : default interval(0,1)
+free rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2)
+free shift_left(iterator,iterator,any) shift_right(iterator,iterator,any) shuffle(iterator,iterator,any) : default interval(0,1)
+free rotate_copy(range,...) : default positionIn(0,1)
 # [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
 free equal swap_ranges : default interval(0,1) interval(2,3)
 # [algorithms.parallel.overloads]: an overload with an execution policy takes
