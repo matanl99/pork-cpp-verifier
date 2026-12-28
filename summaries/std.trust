@@ -558,6 +558,7 @@ std::ranges::binary_search
 std::ranges::min_element
 std::ranges::max_element
 std::ranges::is_sorted
+std::ranges::is_sorted_until
 std::ranges::stable_sort
 std::ranges::reverse
 std::ranges::fill
@@ -1153,6 +1154,9 @@ std::ranges::partition_copy
 std::ranges::partition_point
 # [range.iter.op.distance]: counts [first, last) or the range.
 std::ranges::distance
+# [range.iter.op.next]: ranges::next steps an iterator as std::next does;
+# with a bound, [i, bound) is a range (std.txt).
+std::ranges::next
 # [range.access]: ranges::begin(r) and ranges::end(r) give an iterator into
 # r, as std::begin(r) (std.txt `free begin ...: access`; the loan model
 # follows the iterator).
