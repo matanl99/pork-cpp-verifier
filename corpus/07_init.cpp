@@ -2,8 +2,9 @@
 // (helt), och ingen variabel får läsas i sin egen initierare. En skalär
 // (heltal, flyttal, bool, enum) får deklareras utan initierare om den tilldelas
 // med = före varje läsning på alla vägar (clangs analys av oinitierade värden,
-// som -Wsometimes-uninitialized). Den får då aldrig bindas till en referens
-// eller fångas i en lambda: clang räknar ett T&-argument som initiering.
+// som -Wsometimes-uninitialized). It is never captured by a lambda, and it
+// is bound to a reference only where it is assigned on every path: clang
+// counts a T& argument as an initialization and stops following it.
 
 struct Vec2 { int x; int y; };
 
@@ -41,11 +42,11 @@ int through_reference() { int x; set(x); return x; }
 // expect: stone
 int get(const int& in) { return in; }
 // rules: STN-17
-// expect: not-stone: local variable 'x' without initializer is bound to a reference
+// expect: stone
 int const_reference_after_assign() { int x; x = 2; return get(x); }
 
 // rules: STN-17
-// expect: not-stone: local variable 'x' without initializer is bound to a reference
+// expect: stone
 int local_reference() { int x; x = 1; int& r = x; return r; }
 
 // rules: STN-17, STN-40

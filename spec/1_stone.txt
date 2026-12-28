@@ -1218,7 +1218,11 @@ The analysis shall reject a variable that is read in its own initialiser.
 STN-17  Scalars assigned before use
 A scalar local may be declared without initialiser if it is assigned with
 `=` before every read on every path (clang's uninitialised-values analysis).
-It shall never be bound to a reference or captured by a lambda. Its address
+It shall never be captured by a lambda. It shall be bound to a reference
+(`const int& r = x`, a `const T&` argument) only where it is assigned on
+every path there, by `=`, by a memset or memcpy of the whole, or by a call
+that gives it its value as an out argument (below): clang's analysis
+stops following x at the binding. Its address
 (`&x`, also as an argument) shall be taken only where it is assigned on
 every path there: clang's analysis counts `&x` as a possible initialisation
 and stops following x, so a pointer to it could read an indeterminate value.

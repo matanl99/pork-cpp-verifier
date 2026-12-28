@@ -19,8 +19,15 @@ namespace pork::localcheck {
 // Local variables of fd that may be read before they are assigned (nullopt:
 // no CFG).
 std::optional<std::set<const clang::VarDecl*>> maybeUnassignedLocals(const clang::FunctionDecl& fd);
-// `&x` of a local before x is assigned on some path (nullopt: no CFG).
-std::optional<std::set<const clang::UnaryOperator*>> addressBeforeAssigned(const clang::FunctionDecl& fd);
+// STN-17: the uses of a local without initializer, as seen against where
+// it is assigned on every path (`x = e`, a memset or memcpy of the whole,
+// or an out argument in outArgs, LocalInit::outArgs).
+struct EarlyUses {
+  std::set<const clang::UnaryOperator*> addresses;  // `&x` before x is assigned on some path
+  std::set<const clang::DeclRefExpr*> assignedRefs;  // `x` where x is assigned on every path
+};
+// nullopt: no CFG.
+std::optional<EarlyUses> earlyUses(const clang::FunctionDecl& fd, const std::set<const clang::Expr*>& outArgs);
 // STN-171: locals without initializer that a formatted input reads into
 // and that are used only where they are assigned on every path, a read that
 // succeeded assigning its targets. nullopt if the CFG could not be built.

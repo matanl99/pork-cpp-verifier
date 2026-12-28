@@ -371,7 +371,7 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
     if (u.e != nullptr && outArgs_.contains(u.e->IgnoreParens())) continue;
     if (std::optional<Path> p = pathOfUse(u))
       if (u.e != nullptr || !aliasUses_.contains(dyn_cast_or_null<VarDecl>(p->root)))
-        if (auto r = boundUnassigned(*p)) return r;
+        if (auto r = boundUnassigned(*p, u.e)) return r;
   }
   // A pointer argument to a non-const object may be written through, as
   // a reference argument (withPointerArguments), unless std code only reads

@@ -2115,11 +2115,11 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       for (const VarDecl* v : init.loopScalars) maybe->erase(v);
     if (init.cfg)
       for (const VarDecl* v : init.aliasScalars) maybe->erase(v);
-    std::optional<std::set<const UnaryOperator*>> early = addressBeforeAssigned(fd);
+    std::optional<EarlyUses> early = earlyUses(fd, init.cfg ? init.outArgs : std::set<const Expr*>{});
     if (!early) {
       if (stop(std::string("cannot decide where locals without initializer are assigned"))) return first;
     } else {
-      checker.allowUnassigned(fd, std::move(*maybe), std::move(*early));
+      checker.allowUnassigned(fd, std::move(*maybe), std::move(early->addresses), std::move(early->assignedRefs));
       if (auto read = inputAssignedLocals(fd)) checker.allowInputAssigned(std::move(*read));  // STN-171
       if (init.cfg) checker.allowAliasInit(init.aliasAddresses, init.aliasCaptures);
     }

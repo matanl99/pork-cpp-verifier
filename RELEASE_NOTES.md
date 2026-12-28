@@ -70,6 +70,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   as `*out = e` through an out pointer already does (STN-17). It used to
   count as a read of `out`.
 
+- A scalar local without initializer may be bound to a reference
+  (`const int& r = x`, a `const T&` argument) where it is assigned on
+  every path there: by `=`, by a memset or memcpy of the whole, or as an
+  out argument (STN-17). It used to be refused at every binding. Binding
+  before the assignment, or where only some paths assign it, stays
+  refused.
+
 ## 0.18.0
 
 Changes since 0.17.0.

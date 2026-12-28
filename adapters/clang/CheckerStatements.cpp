@@ -13,10 +13,11 @@ namespace pork::localcheck {
 // Skalärer i `fd` som får deklareras utan initierare: clangs analys av
 // oinitierade värden har körts, och `maybe` är de som kan läsas otilldelade.
 void Checker::allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe,
-                     std::set<const UnaryOperator*> early) {
+                     std::set<const UnaryOperator*> early, std::set<const DeclRefExpr*> assigned) {
   analysed_ = &fd;
   maybeUnassigned_ = std::move(maybe);
   addressBeforeAssigned_ = std::move(early);
+  assignedRefs_ = std::move(assigned);
 }
 
 // `++p` on a local pointer that starts in an array: the reason names STN-191.

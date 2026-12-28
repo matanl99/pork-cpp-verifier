@@ -264,7 +264,7 @@ class Checker {
   // before every use (inputAssignedLocals).
   void allowInputAssigned(std::set<const VarDecl*> vars) { inputAssigned_ = std::move(vars); }
   void allowUnassigned(const FunctionDecl& fd, std::set<const VarDecl*> maybe,
-                       std::set<const UnaryOperator*> early);
+                       std::set<const UnaryOperator*> early, std::set<const DeclRefExpr*> assigned);
 
   // Funktionen returnerar `const T&` (se checkFunction och refReturnSource).
   void allowRefReturn() { refReturn_ = true; }
@@ -559,7 +559,7 @@ class Checker {
   bool inertArgument(const Expr* e, const std::set<const VarDecl*>& named) const;
   static bool isUninitializedConstruct(const Expr* e);
   bool mayBeUnassigned(const VarDecl& vd) const;
-  Reason boundUnassigned(const Path& p) const;
+  Reason boundUnassigned(const Path& p, const Expr* use) const;
   static bool isInitialized(const VarDecl& vd);
   static std::string localName(const VarDecl& vd);
   Reason declStmt(const DeclStmt* ds);
@@ -1136,6 +1136,9 @@ class Checker {
 
             // STN-175: hanterarnas undantagsobjekt
   std::set<const UnaryOperator*> addressBeforeAssigned_;
+  // STN-17: `x` of a local without initializer where x is assigned on
+  // every path; there it may be bound to a reference.
+  std::set<const DeclRefExpr*> assignedRefs_;
 
   // &x innan x säkert tilldelats (STN-17)
   std::set<const VarDecl*> constantStatics_;

@@ -1157,11 +1157,16 @@ bool Checker::mayBeUnassigned(const VarDecl& vd) const {
 }
 
 // En variabel utan initierare som binds till en referens: clangs analys
-// räknar ett T&-argument som initiering, så det underkänns alltid.
-Reason Checker::boundUnassigned(const Path& p) const {
-  if (const auto* vd = dyn_cast_or_null<VarDecl>(p.root); vd != nullptr && unassigned_.contains(vd))
-    return "local variable '" + vd->getNameAsString() + "' without initializer is bound to a reference";
-  return std::nullopt;
+// räknar ett T&-argument som initiering och slutar följa variabeln, so the
+// binding (use, the bound expression) is allowed only where the variable is
+// assigned on every path (STN-17, assignedRefs_).
+Reason Checker::boundUnassigned(const Path& p, const Expr* use) const {
+  const auto* vd = dyn_cast_or_null<VarDecl>(p.root);
+  if (vd == nullptr || !unassigned_.contains(vd)) return std::nullopt;
+  if (const auto* d = use != nullptr ? dyn_cast<DeclRefExpr>(use->IgnoreParenImpCasts()) : nullptr;
+      d != nullptr && d->getDecl() == vd && assignedRefs_.contains(d))
+    return std::nullopt;
+  return "local variable '" + vd->getNameAsString() + "' without initializer is bound to a reference";
 }
 
 bool Checker::isInitialized(const VarDecl& vd) {
@@ -1524,7 +1529,7 @@ Reason Checker::bindReference(const VarDecl& vd) {
   // `*c.begin()` har operator* som accessor (på iteratortemporären),
   // men vägen går till c (pathOf).
   if (auto p = pathOf(init); p && (accessorObject(init) == nullptr || dereferencedIteratorSource(init) != nullptr)) {
-    if (auto r = boundUnassigned(*p)) return r;
+    if (auto r = boundUnassigned(*p, init)) return r;
     refs_[&vd] = *p;
     return std::nullopt;
   }
@@ -1546,7 +1551,7 @@ Reason Checker::bindReference(const VarDecl& vd) {
   // through r is a write to each. The loan model holds a loan of each.
   if (std::vector<Path> all = pathsOfCall(init); !all.empty()) {
     for (Path& p : all) {
-      if (auto r = boundUnassigned(p)) return r;
+      if (auto r = boundUnassigned(p, nullptr)) return r;
       p.open = true;
     }
     refs_[&vd] = all.front();

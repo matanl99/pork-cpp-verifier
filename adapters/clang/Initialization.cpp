@@ -53,7 +53,9 @@ std::optional<std::set<const VarDecl*>> maybeUnassignedLocals(const FunctionDecl
 // som en möjlig initiering och slutar sedan följa x; det gör en pekare
 // till ett oinitierat värde (MSan) möjlig. Framåt i CFG:n: tilldelade = snittet
 // över föregångarna, `x = ...` tilldelar. nullopt om CFG:n inte kunde byggas.
-std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const FunctionDecl& fd) {
+// Also every `x` where x is assigned on every path: there it may be bound
+// to a reference. An out argument (outArgs) assigns x at its call.
+std::optional<EarlyUses> earlyUses(const FunctionDecl& fd, const std::set<const Expr*>& outArgs) {
   if (!fd.hasBody()) return std::nullopt;
   AnalysisDeclContextManager mgr(fd.getASTContext());
   mgr.getCFGBuildOptions().setAllAlwaysAdd();
@@ -68,7 +70,7 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
     return vd;
   };
   using Set = std::set<const VarDecl*>;
-  std::set<const UnaryOperator*> found;
+  EarlyUses found;
   // STN-17: `&x` i memset över hela x läses inte (memset skriver x).
   std::set<const UnaryOperator*> memsetAddresses;
   std::function<void(const Stmt*)> memsets = [&](const Stmt* st) {
@@ -88,9 +90,18 @@ std::optional<std::set<const UnaryOperator*>> addressBeforeAssigned(const Functi
         if (const VarDecl* vd = local(bo->getLHS())) s.insert(vd);
       if (const auto* c = dyn_cast<CallExpr>(st))  // STN-17: memset över hela x tilldelar x
         if (auto m = wholeWrite(*c)) s.insert(m->first);
+      if (const auto* c = dyn_cast<CallExpr>(st))  // STN-17: an out argument `f(x)` or `f(&x)` assigns x
+        for (const Expr* a : c->arguments())
+          if (const Expr* arg = a->IgnoreParens(); outArgs.contains(arg)) {
+            const auto* u = dyn_cast<UnaryOperator>(arg);
+            if (const VarDecl* vd = local(u != nullptr && u->getOpcode() == UO_AddrOf ? u->getSubExpr() : arg))
+              s.insert(vd);
+          }
       if (const auto* u = dyn_cast<UnaryOperator>(st); record && u != nullptr && u->getOpcode() == UO_AddrOf &&
                                                        !memsetAddresses.contains(u))
-        if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.insert(u);
+        if (const VarDecl* vd = local(u->getSubExpr()); vd != nullptr && !s.contains(vd)) found.addresses.insert(u);
+      if (const auto* d = dyn_cast<DeclRefExpr>(st); record && d != nullptr)
+        if (const VarDecl* vd = local(d); vd != nullptr && s.contains(vd)) found.assignedRefs.insert(d);
     }
     return s;
   };
