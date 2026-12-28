@@ -19,6 +19,7 @@ struct P {
 int vector_iterators(std::vector<int> v) {
   if (v.size() > 4) return 0;
   std::ranges::sort(v.begin(), v.end());
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return v.size() >= 2 ? 10 / (v[0] <= v[1] ? 1 : 0) : 0;
 }
 
@@ -26,6 +27,7 @@ int vector_iterators(std::vector<int> v) {
 // expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::ranges::sort
 int array_iterators(std::array<int, 3> a) {
   std::ranges::sort(a.begin(), a.end());
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0] <= a[1] && a[1] <= a[2] ? 1 : 0);
 }
 
@@ -41,6 +43,7 @@ int array_iterators_bad(std::array<int, 3> a) {
 int c_array_pointers() {
   int c[4] = {4, 3, 2, 1};
   std::ranges::sort(c, c + 4);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (c[0] == 1 && c[3] == 4 ? 1 : 0);
 }
 
@@ -50,6 +53,7 @@ int c_array_pointers() {
 int c_array_part() {
   int c[4] = {4, 3, 2, 1};
   std::ranges::sort(c + 1, c + 4);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (c[0] == 4 && c[1] == 1 ? 1 : 0);
 }
 
@@ -72,6 +76,7 @@ int vector_reversed(std::vector<int> v) {
 // expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::ranges::stable_sort
 int stable_iterators_descending(std::array<int, 3> a) {
   std::ranges::stable_sort(a.begin(), a.end(), std::ranges::greater{});
+  // analyzer: core.DivideZero: CSA does not model std::ranges::stable_sort; Silver proves the divisor is 1
   return 10 / (a[0] >= a[2] ? 1 : 0);
 }
 
@@ -79,6 +84,7 @@ int stable_iterators_descending(std::array<int, 3> a) {
 // expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::ranges::sort
 int iterators_with_comparator(std::array<int, 3> a) {
   std::ranges::sort(a.begin(), a.end(), [](int x, int y) { return x > y; });
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0] >= a[2] ? 1 : 0);
 }
 
@@ -86,6 +92,7 @@ int iterators_with_comparator(std::array<int, 3> a) {
 // expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::ranges::sort
 int iterators_with_projection(std::array<P, 3> a) {
   std::ranges::sort(a.begin(), a.end(), {}, &P::k);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0].k <= a[2].k ? 1 : 0);
 }
 
@@ -95,6 +102,7 @@ int whole_span() {
   int buf[4] = {4, 3, 2, 1};
   std::span<int> s(buf);
   std::ranges::sort(s);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (buf[0] == 1 && buf[3] == 4 ? 1 : 0);
 }
 
@@ -104,6 +112,7 @@ int span_of_vector(std::vector<int> v) {
   if (v.size() > 4) return 0;
   std::span s(v);
   std::ranges::sort(s);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return v.size() >= 2 ? 10 / (v[0] <= v[1] ? 1 : 0) : 0;
 }
 
@@ -122,6 +131,7 @@ int span_by_field() {
   P buf[2] = {{2, 0}, {1, 0}};
   std::span<P> s(buf);
   std::ranges::sort(s, {}, &P::k);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (buf[0].k == 1 ? 1 : 0);
 }
 
@@ -157,5 +167,6 @@ int c_array_sort_result_read() {
 int c_array_sort_cast_to_void() {
   int c[4] = {4, 3, 2, 1};
   (void)std::ranges::sort(c, c + 4);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (c[0] == 1 ? 1 : 0);
 }

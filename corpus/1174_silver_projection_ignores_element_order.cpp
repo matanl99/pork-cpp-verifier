@@ -35,6 +35,7 @@ int by_prio(void) {
 int by_prio_descending(void) {
   std::array<Job, 3> jobs{{{3, 1}, {1, 2}, {2, 3}}};
   std::ranges::sort(jobs, std::ranges::greater{}, &Job::prio);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (jobs[0].prio == 3 && jobs[1].prio == 2 ? 1 : 0);
 }
 
