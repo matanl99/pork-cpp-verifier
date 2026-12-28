@@ -1,8 +1,8 @@
 // STN-4: std::hash of scalars and strings, std::any with values, and the
 // flat containers are trusted where their contract is wide. The narrow
 // forms are rejected: sorted_unique and replace() (the input must already
-// be sorted), flat_map(keys, values) (same length), any_cast of a pointer,
-// a loan or a non-stone copy or destructor inside std::any.
+// be sorted), flat_map(keys, values) (same length), a loan or a non-stone
+// copy or destructor inside std::any. any_cast of a pointer may give null.
 // std-trust: builtin
 #include <any>
 #include <cstddef>
@@ -78,8 +78,32 @@ std::size_t zip_map(const std::vector<int>& ks, const std::vector<int>& vs) {
 }
 
 // rules: STN-4
-// expect: peek_pointer: not-stone: any_cast with a pointer
+// expect: peek_pointer: stone: assuming
 bool peek_pointer(const std::any& box) { return std::any_cast<int>(&box) != nullptr; }
+
+// [any.nonmembers]: any_cast<int>(&box) is null when box holds no int.
+// rules: STN-4
+// expect: read_unchecked: not-stone: loans: dereferences 'p', which may be null
+int read_unchecked(const std::any& box) {
+  const int* p = std::any_cast<int>(&box);
+  return *p;
+}
+
+// rules: STN-4
+// expect: read_checked: stone: assuming
+int read_checked(const std::any& box) {
+  if (const int* p = std::any_cast<int>(&box)) return *p;
+  return 0;
+}
+
+// The pointer points into box: it ends when box changes.
+// rules: STN-4
+// expect: kept_over_reset: not-stone: loans: changes 'box' while 'p' borrows 'box[*]' and is used later
+int kept_over_reset(std::any box) {
+  int* p = std::any_cast<int>(&box);
+  box.reset();
+  return p != nullptr ? *p : 0;
+}
 
 // rules: STN-4
 // expect: boxed_view: not-stone: which borrows

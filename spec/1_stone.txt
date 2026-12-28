@@ -5680,7 +5680,9 @@ contract is wide. std::any may hold, and any_cast may take out, only a
 value without loans (not a view, a pointer, or a class that holds a
 reference or a pointer, whatever the entry: construction, assignment,
 emplace, in_place_type, make_any); the program's copy, move and destructor of that value
-are callees. any_cast of a pointer is rejected. any_cast<T>(a) of a
+are callees. any_cast<T>(p) of a pointer gives a pointer into *p that is
+null when *p holds no T, or p is null ([any.nonmembers]): it may be null,
+as std::get_if (STN-39), and borrows *p. any_cast<T>(a) of a
 std::any& with T not a reference copies the held value and changes
 nothing in a ([any.nonmembers]): it reads a, also inside an expression;
 any_cast<T&>(a) gives access into a, a loan the loan model ends when a

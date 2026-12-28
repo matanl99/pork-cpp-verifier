@@ -2064,17 +2064,14 @@ Reason Checker::narrowStdContract(const FunctionDecl& callee) {
                "precondition Stone does not check)";
     }
   }
-  // [any.nonmembers]: any_cast of a pointer gives a pointer, null on the
-  // wrong type. The type that std::any holds, or that any_cast takes out,
+  // [any.nonmembers]: any_cast of a pointer gives a pointer into the
+  // std::any, null on the wrong type (the loan model's maybe-null for a std
+  // call that gives a pointer). The type that std::any holds, or that any_cast takes out,
   // must be a value without loans: the loan model does not follow a loan
   // into std::any (`a = std::string_view(s)`).
   std::string fn = callee.getQualifiedNameAsString();
   bool anyCast = fn == "std::any_cast";
   if (cls == "std::any" || anyCast || fn == "std::make_any") {
-    if (anyCast)
-      for (const ParmVarDecl* p : callee.parameters())
-        if (p->getType()->isPointerType())
-          return std::string("calls std::any_cast with a pointer (it gives a pointer, null on the wrong type)");
     if (const TemplateArgumentList* ta = callee.getTemplateSpecializationArgs();
         ta != nullptr && ta->size() > 0 && (*ta)[0].getKind() == TemplateArgument::Type) {
       QualType t = bareType((*ta)[0].getAsType());

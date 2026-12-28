@@ -74,6 +74,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   alternatives is now a call, checked in Stone and translated in Silver.
   Up to 64 combinations; an overload set still takes one variant only.
 
+- **Stone: std::any_cast of a pointer** (STN-4). `std::any_cast<int>(&a)`
+  was "calls std::any_cast with a pointer". It is now a pointer that may be
+  null, as std::get_if: it is read only after a test, and its loan of a
+  ends when a changes.
+
 ## 0.19.0
 
 Changes since 0.18.0.

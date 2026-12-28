@@ -315,8 +315,8 @@ std::chrono::last_spec::*
 std::hash::operator()
 std::__str_hash_base::operator()
 # [any.class]: std::any holds one value; LocalCheck allows only a value
-# without loans in it or out of it, and not any_cast of a pointer. any_cast
-# of the wrong type throws bad_any_cast.
+# without loans in it or out of it. any_cast of the wrong type throws
+# bad_any_cast; any_cast of a pointer gives null instead.
 type std::any
 std::any::*
 std::any_cast
