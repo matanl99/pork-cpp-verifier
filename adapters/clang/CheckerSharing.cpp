@@ -746,7 +746,7 @@ Reason Checker::rawStorageAlgorithm(const FunctionDecl& callee) {
   if (shown.starts_with("std::ranges::")) {
     name = shown.substr(std::string_view("std::ranges::").size());
   } else {
-    if (isa<CXXMethodDecl>(callee) || !callee.isInStdNamespace() || callee.getIdentifier() == nullptr)
+    if (isa<CXXMethodDecl>(callee) || !pork::library::inStdNamespace(callee) || callee.getIdentifier() == nullptr)
       return std::nullopt;
     name = callee.getName().str();
     shown = "std::" + name;
