@@ -1994,7 +1994,9 @@ there is no value (SLV-43: `std::expected::value throws
 std::bad_expected_access: !has_value()`), caught by a handler of it or of
 std::exception (STN-175); value_or(d) gives the value or d converted to T.
 Assignment from a T, a std::unexpected or the same std::expected on a path
-replaces it. A local reference to *x, x.value() or x.error() of a
+replaces it, and so does emplace(v) with a v of type T on a path, which
+gives the new value ([expected.object.emplace]); emplace() of a
+std::expected<void, E> makes it hold a value. A local reference to *x, x.value() or x.error() of a
 std::expected on a path refers to its value or error, with the same check
 where it is bound. A std::expected<T, E> made or assigned from a std::expected<U, G>
 has U's value converted to T or G's error converted to E (SLV-71), each with

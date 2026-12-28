@@ -134,6 +134,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   supported): no contract for 'std::empty'"; it is now proved, and a read
   the guard does not cover is found.
 
+- Silver translates std::expected::emplace(v) with a value of the type,
+  and emplace() of a std::expected<void, E>, as std::optional::emplace
+  is (SLV-113): it was "not silver (not supported)". After it the object
+  holds a value, so `error()` is a finding.
+
 ## 0.18.0
 
 Changes since 0.17.0.

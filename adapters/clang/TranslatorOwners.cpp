@@ -2056,6 +2056,24 @@ Text Translator::expectedCall(const CallExpr& c, const CXXMethodDecl& md, const 
     TRY(v, convertedTo(a, vt));
     return "(" + o + " = (" + name + "){.has = 1, .v = " + v + "})";
   }
+  // [expected.object.emplace]: emplace(v) with a value of the type
+  // destroys the value or the error and makes v the value, as o = v; the
+  // result is the value, an lvalue. Of std::expected<void, E>, emplace()
+  // makes it hold a value.
+  if (member == "emplace" && isPath(object, true)) {
+    std::string t = "pork_em" + k;
+    if (vt->isVoidType() && nargs == 0)
+      return "({ " + name + " *" + t + " = &(" + o + "); " + t + "->has = 1; (void)0; })";
+    if (!vt->isVoidType() && nargs == 1) {
+      QualType want = vt.getCanonicalType().getUnqualifiedType();
+      QualType at = c.getArg(first)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType();
+      if (at != want) return fail("std::expected::emplace with an argument of another type (not translated yet)");
+      TRY(v, convertedTo(c.getArg(first), vt));
+      // The object once, before the write (as std::optional::emplace).
+      return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = (" + name + "){.has = 1, .v = " + v +
+             "}; &" + t + "->v; }))";
+    }
+  }
   return fail("std::expected::" + member + " is not supported");
 }
 
