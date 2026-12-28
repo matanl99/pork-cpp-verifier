@@ -5607,7 +5607,11 @@ contract is wide. std::any may hold, and any_cast may take out, only a
 value without loans (not a view, a pointer, or a class that holds a
 reference or a pointer, whatever the entry: construction, assignment,
 emplace, in_place_type, make_any); the program's copy, move and destructor of that value
-are callees. any_cast of a pointer is rejected. The flat containers own
+are callees. any_cast of a pointer is rejected. any_cast<T>(a) of a
+std::any& with T not a reference copies the held value and changes
+nothing in a ([any.nonmembers]): it reads a, also inside an expression;
+any_cast<T&>(a) gives access into a, a loan the loan model ends when a
+changes. The flat containers own
 their elements (every insert or erase may move them all); `m[k]` on a
 flat_map is allowed as for std::map (STN-133), and the loan model ends
 every loan into m. Rejected: sorted_unique and sorted_equivalent, replace()

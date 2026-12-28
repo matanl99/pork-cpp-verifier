@@ -2100,6 +2100,15 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   if (callee.getQualifiedNameAsString() == "std::forward" &&
       pork::library::systemDeclaration(callee))
     return Mode::constRef;
+  // [any.nonmembers]: any_cast<T>(a) with a std::any& and T not a reference
+  // is static_cast<T>(*any_cast<U>(&a)), a copy of the held value; a is not
+  // changed. (A reference T gives access into a, which the loan model
+  // follows; the std::any&& form moves and is a write.)
+  if (callee.getQualifiedNameAsString() == "std::any_cast" && pork::library::systemDeclaration(callee) &&
+      ref->isLValueReferenceType() && !callee.getReturnType()->isReferenceType())
+    if (const CXXRecordDecl* rd = ref->getPointeeType()->getAsCXXRecordDecl();
+        rd != nullptr && rd->getQualifiedNameAsString() == "std::any")
+      return Mode::constRef;
   // [utility.as.const]: std::as_const(x) takes T& and gives x as a const
   // lvalue: it changes nothing in x.
   if (callee.getQualifiedNameAsString() == "std::as_const" &&

@@ -288,6 +288,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   program swap found by argument-dependent lookup is still refused for
   two positions of one object.
 
+- **Stone: std::any_cast<T>(a) of a non-const std::any reads it** (STN-4).
+  `std::any_cast<int>(a) == 3` was "side effect inside expression: call to
+  'std::any_cast<int>' modifies its arguments" when a was not const, though
+  it copies the held value and changes nothing ([any.nonmembers]). It now
+  reads a; any_cast<int&>(a) gives access into a, and the loan model ends
+  that loan when a changes.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

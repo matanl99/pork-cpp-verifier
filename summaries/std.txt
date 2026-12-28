@@ -322,6 +322,11 @@ free get_if : access
 # returns std::forward/std::move of the element, a reference; nothing moves
 # in the call (structured bindings on a copy call get with an xvalue).
 free get : access forwards
+# [any.nonmembers]: any_cast<T>(a) with a std::any (not a pointer) gives
+# the held value, a reference into a for a reference T, or, from an rvalue,
+# std::move of the held value; it changes nothing else (bad_any_cast on the
+# wrong type). The pointer form is refused in LocalCheck.
+free std::any_cast : access forwards
 # std::data: restricted to built-in arrays, std::array, std::vector and
 # std::basic_string in libraryRuleImpl.
 free data : access
