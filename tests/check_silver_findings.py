@@ -30,8 +30,10 @@ def main():
         errors.append(f"--silver-findings=all: expected the verdict and {EXPECTED}, got {listed}")
     # SLV-81: make the prover reach its unwinding assertion too. The
     # fallback --unwind=4 must not duplicate the local seven-step limit.
+    # The loop is the test's own: corpus 959's grown is proved by induction
+    # since signed counters are induction counters (SLV-125).
     root = Path(__file__).resolve().parents[1]
-    loop = root / "corpus" / "959_silver_contract_rounds.cpp"
+    loop = data / "grown.cpp"
     lines = run(pork, loop, "--silver-findings=all", "--silver-function=grown",
                 "--unwind=4", "--max-array-unwind=8", "--vector-bound=2", "--vector-growth=0",
                 "--silver-eva=false", "--silver-hunt=0", f"--extra-arg=-I{root / 'include'}")
