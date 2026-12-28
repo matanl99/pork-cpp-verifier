@@ -620,14 +620,26 @@ class Finder : public DynamicRecursiveASTVisitor {
                                     !cast<CXXMethodDecl>(f)->isStatic()
                                 ? 1
                                 : 0;
-    if (pointers.size() != 2 || pointers[1] != pointers[0] + 1 || pointers[0] < object ||
-        !isRange_(*f, pointers[0] - object, pointers[1] - object))
+    // One range, or two ranges of two distinct arrays (`std::includes(c,
+    // c + 4, d, d + 3)`): each a pair of pointer arguments next to each
+    // other that summaries/std.txt names a range, with positions i <= j of
+    // one array. Two ranges of the same array are not taken: a range that
+    // is written may then overlap the other.
+    if ((pointers.size() != 2 && pointers.size() != 4) || pointers[0] < object) return true;
+    std::vector<Position> ends;
+    for (std::size_t k = 0; k < pointers.size(); k += 2) {
+      if (pointers[k + 1] != pointers[k] + 1 || !isRange_(*f, pointers[k] - object, pointers[k + 1] - object))
+        return true;
+      auto first = position(call->getArg(pointers[k]), ctx_);
+      auto last = position(call->getArg(pointers[k + 1]), ctx_);
+      if (!first || !last || first->key != last->key || first->place() > last->place()) return true;
+      ends.push_back(std::move(*first));
+      ends.push_back(std::move(*last));
+    }
+    if (ends.size() == 4 &&
+        (ends[0].key == ends[2].key || throughReference(ends[0].array) || throughReference(ends[2].array)))
       return true;
-    auto first = position(call->getArg(pointers[0]), ctx_);
-    auto last = position(call->getArg(pointers[1]), ctx_);
-    if (!first || !last || first->key != last->key || first->place() > last->place()) return true;
-    commit(*first);
-    commit(*last);
+    for (const Position& e : ends) commit(e);
     return true;
   }
   // STN-243: `std::mdspan<T, std::extents<I, e...>> m(a)` with every extent
@@ -695,6 +707,32 @@ class Finder : public DynamicRecursiveASTVisitor {
     commit(*p);
   }
 
+  // The array e denotes is reached through a reference (`int (&r)[4]`, a
+  // reference parameter), or its root is not known: two such arrays with
+  // different keys may be the same object.
+  static bool throughReference(const Expr* e) {
+    for (;;) {
+      if (e == nullptr) return true;
+      e = e->IgnoreParenImpCasts();
+      if (const Expr* x = library::asConstOperand(e)) {
+        e = x;
+        continue;
+      }
+      if (isa<CXXThisExpr>(e)) return false;
+      if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
+        const auto* v = dyn_cast<VarDecl>(d->getDecl());
+        return v == nullptr || v->getType()->isReferenceType();
+      }
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        if (m->isArrow() && !isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) return true;
+        e = m->getBase();
+      } else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+        e = a->getBase();
+      } else {
+        return true;
+      }
+    }
+  }
   // The value of e is not used: e is a statement of a block (behind the
   // implicit nodes of a full expression), or cast to void.
   bool discarded(const Expr& e) {

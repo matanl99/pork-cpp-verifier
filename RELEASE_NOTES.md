@@ -67,6 +67,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   object". It now borrows the object, and a later change of the object ends
   the loan; Silver binds it to the new value.
 
+- **Stone: two C arrays in one std call** (STN-191).
+  `std::includes(c, c + 4, d, d + 3)` and `std::set_union(c, c + 4, d,
+  d + 3, o.begin())` over two built-in arrays were "unsupported cast:
+  ArrayToPointerDecay", while one C array and a vector were accepted.
+  One range of each of two distinct arrays now counts as the arrays'
+  positions. Two ranges of the same array, an array reached through a
+  reference, an output into a C array and a reversed range are still
+  refused; a returned position into either array is still the loan
+  model's.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

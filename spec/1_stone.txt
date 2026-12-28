@@ -1076,6 +1076,15 @@ pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
     `std::ranges::is_sorted(a, a + 3)`), or a std::ranges::in_found_result
     of which only `found` is read, at the call or through a local of it
     ([algorithms.results]: `in` is last);
+    so is one range of each of two distinct arrays given to one std function
+    (`std::includes(c, c + 4, d, d + 3)`, `std::ranges::swap_ranges(c,
+    c + 2, d, d + 2);`): two pairs of pointer arguments, each pair next
+    to each other, a range in summaries/std.txt and positions i <= j of
+    one array, and no other pointer argument, as one range above. The
+    arrays must be two objects by their names: not the same array (a
+    range that is written could overlap the other), and neither reached
+    through a reference (`int (&r)[4] = c`, a reference parameter: two
+    names may be one array);
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
     std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],
