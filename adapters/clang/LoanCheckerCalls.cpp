@@ -1590,6 +1590,27 @@ std::vector<PlaceRef> LoanChecker::contextAtCaller(const Place& m, bool exclusiv
   return out;
 }
 
+// The type of an absolute place of a summary: what a reference field or a
+// variable refers to, then its fields along the path. A null type when the
+// path goes through anything but fields (an element, what a pointer points
+// to) or the root has no declaration.
+QualType LoanChecker::absolutePlaceType(const Place& m) {
+  if (m.root.kind != Root::referent || m.root.held || m.extra != 0) return {};
+  QualType t;
+  if (const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl); f != nullptr && f->getType()->isReferenceType())
+    t = f->getType().getNonReferenceType();
+  else if (const auto* v = dyn_cast_or_null<VarDecl>(m.root.decl); v != nullptr && v->getType()->isReferenceType())
+    t = v->getType().getNonReferenceType();
+  else
+    return {};
+  for (const FieldDecl* f : m.path) {
+    if (f == nullptr) return {};
+    t = f->getType();
+    if (t->isReferenceType()) return {};
+  }
+  return t;
+}
+
 std::vector<Place> LoanChecker::atCaller(const Place& m, const FunctionDecl* fd, const std::vector<Operand>& ops,
                             const Expr* call, const State& s) {
   std::vector<Place> out;
@@ -1668,8 +1689,14 @@ void LoanChecker::storedByLambda(const CXXMethodDecl& op, const std::vector<Oper
     bool selfWritten = false;
     for (const auto& [slot, path] : own->writes) selfWritten = selfWritten || slot == 0;
     for (const Summary::Store& st : own->stores) selfWritten = selfWritten || st.slot == 0;
-    capturesWritten = selfWritten || !own->absoluteWrites.empty() || !own->heldWrites.empty() ||
-                      !own->sharedWrites.empty();
+    // A write to a place whose type carries no loans (`o.reset()` on a
+    // std::unique_ptr<int> through a reference field) stores none.
+    auto storesNoLoan = [&](const Place& m) {
+      QualType t = absolutePlaceType(m);
+      return !t.isNull() && !types_.loanBearing(t);
+    };
+    capturesWritten = selfWritten || !std::ranges::all_of(own->absoluteWrites, storesNoLoan) ||
+                      !own->heldWrites.empty() || !own->sharedWrites.empty();
   }
   auto addSource = [&](const Expr* e, bool reference) {
     if (reference)

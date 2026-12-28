@@ -4106,7 +4106,11 @@ When the loan summary of a lambda's call operator is known and records no
 write through a reference field or through what something holds, and no
 write or stored loan in the closure object, the call shall not make what
 the lambda captures by reference borrow anything (`[&w, &v] { return
-w.s.size() + v.size(); }`). A write to a captured variable makes the summary
+w.s.size() + v.size(); }`). A write through a reference field to a place
+reached by fields only, whose type carries no loans (an int, a
+std::unique_ptr<int>: `[&s, &c] { s.kill_reset(); return c; }` with a
+member `std::unique_ptr<int>& o` that kill_reset resets), counts as no
+write here: it cannot store a loan. A write to a captured variable makes the summary
 unknown (its root belongs to another function), and then STN-116 applies;
 non-const reference arguments are targets as before.
 
