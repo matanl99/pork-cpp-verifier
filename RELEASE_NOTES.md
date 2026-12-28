@@ -314,6 +314,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   projection, a C array of such a class now has its ordering checked as
   a vector or std::array of it has (STN-177, SLV-110).
 
+- **The position std::find returns in an array may be its end** (STN-77).
+  `*std::find(a, a + 4, 9)` on an `int a[4]`, or on a std::array, was
+  Stone and reads one past the end when 9 is missing. The same held for
+  std::lower_bound, std::upper_bound, std::min_element, std::remove and
+  the other algorithms that return a position of [first, last] over
+  pointers. Such a result is now an element only when the range's last
+  is one; otherwise it needs a test first, `r != std::end(a)` (now
+  understood for an owned array too) or `r != a.end()`.
+
 ## 0.18.0
 
 Changes since 0.17.0.

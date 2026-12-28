@@ -1616,6 +1616,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       // (a class, not a pointer: whether it is valid is Silver's).
       return Null::no;
     }
+    // STN-77: a std::ranges algorithm that returns a position of the range
+    // it takes (std::ranges::find, lower_bound, min_element: the rule of
+    // its iterator form has interval(i,j) and resultIn(i)). Its iterator
+    // form is an element as the std one is (below); its range form may be
+    // the range's end (the value is not found, the range is empty).
+    if (isa<CXXOperatorCallExpr>(call) && !object.empty()) {
+      if (auto n = rangePositionNull(callee, call, 1, s, assumed)) return *n;
+      if (rangeFormPosition(*callee)) return Null::maybe;
+    }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() is null for an empty vector, view or span ([vector.data],
       // [string.view.cons], [span.cons]); a string always has its NUL
@@ -1648,15 +1657,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       return it->second.null;
     }
     // resultIn(i) (std::find, std::remove on pointers): a position in
-    // [first, last], null only if first is. Only when (first, last) is
-    // a range of two pointers: std::char_traits::find(p, n, c) (a
-    // static member, hence free) gives null when the character is missing.
+    // [first, last], which may be last (the value is not found, the range
+    // is empty, [alg.find], [lower.bound]): no element unless last is one,
+    // and then neither null nor past the end only if first is not either
+    // (`std::find(a, a + 3, x)` in an int[4]). `*std::find(a, a + 4, 9)`
+    // reads one past the end. Only when (first, last) is a range of two
+    // pointers: std::char_traits::find(p, n, c) (a static member, hence
+    // free) gives null when the character is missing.
     if (!isa<CXXMethodDecl>(callee))
-      if (const LoanRule rule = libraryRuleImpl(ctx_.lib, callee); rule.resultIn)
-        for (const auto& [i, j] : rule.intervals)
-          if (i == *rule.resultIn && j < call->getNumArgs() && call->getArg(i)->getType()->isPointerType() &&
-              call->getArg(j)->getType()->isPointerType())
-            return pointerNull(call->getArg(i)->IgnoreParenImpCasts(), s, assumed);
+      if (auto n = rangePositionNull(callee, call, 0, s, assumed)) return *n;
     return Null::maybe;
   }
   return Null::maybe;
@@ -1986,10 +1995,58 @@ const Expr* LoanChecker::steppedIterator(const Stmt* st) const {
   return p;
 }
 
+// resultIn(i) with interval(i,j) over two pointers (`std::find(first, last,
+// x)`, also as std::ranges::find with the object's argument first:
+// `skip` 1): the result is a position of [first, last], an element only
+// when both are. nullopt: no such rule.
+std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDecl* callee, const CallExpr* call,
+                                                               unsigned skip, const State& s,
+                                                               std::vector<Place>* assumed) {
+  const LoanRule rule = libraryRuleImpl(ctx_.lib, callee);
+  if (!rule.resultIn) return std::nullopt;
+  for (const auto& [i, j] : rule.intervals) {
+    if (i != *rule.resultIn || j + skip >= call->getNumArgs()) continue;
+    const Expr* first = call->getArg(i + skip);
+    const Expr* last = call->getArg(j + skip);
+    if (!first->getType()->isPointerType() || !last->getType()->isPointerType()) continue;
+    std::vector<Place> both;
+    if (pointerNull(last->IgnoreParenImpCasts(), s, &both) == Null::maybe ||
+        pointerNull(first->IgnoreParenImpCasts(), s, &both) == Null::maybe)
+      return Null::maybe;
+    if (assumed != nullptr) assumed->insert(assumed->end(), both.begin(), both.end());
+    return Null::no;
+  }
+  return std::nullopt;
+}
+
+// A std::ranges algorithm's range form (`std::ranges::find(r, x)`) whose
+// iterator form returns a position of its range (interval(i,j) and
+// resultIn(i): std::find).
+bool LoanChecker::rangeFormPosition(const FunctionDecl& callee) const {
+  const std::string object = niebloid(callee);
+  if (object.empty() || callee.getNumParams() == 0 || !rangeType(callee.getParamDecl(0)->getType())) return false;
+  using Param = LoanSummaries::Param;
+  LoanSummaries::Query q{LoanSummaries::Category::free, {}, object, {Param::iterator, Param::iterator}, false};
+  std::optional<LoanRule> iteratorForm = ctx_.lib.find(q);
+  return iteratorForm && iteratorForm->resultIn && !iteratorForm->intervals.empty();
+}
+
 // A std iterator that is a pointer is null in the model only as the end
-// of a std::array (STN-89, STN-191): say so.
-std::string LoanChecker::mayBeNull(const Expr* x) {
-  return isStdIteratorPointer(x->getType()) ? ", which may be null or one past the end" : ", which may be null";
+// of a std::array (STN-89, STN-191): say so. The same for the position a
+// std algorithm returns in a range of pointers (resultIn: std::find), or a
+// local initialised with one.
+std::string LoanChecker::mayBeNull(const Expr* x) const {
+  auto rangePosition = [&](const Expr* e) {
+    const auto* c = e != nullptr ? dyn_cast<CallExpr>(e->IgnoreImplicit()->IgnoreParenImpCasts()) : nullptr;
+    const FunctionDecl* fd = c != nullptr ? c->getDirectCallee() : nullptr;
+    if (fd == nullptr || (isa<CXXMethodDecl>(fd) && niebloid(*fd).empty())) return false;
+    const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
+    return (rule.resultIn && !rule.intervals.empty()) || rangeFormPosition(*fd);
+  };
+  const VarDecl* v = localPointer(x);
+  if (isStdIteratorPointer(x->getType()) || rangePosition(x) || (v != nullptr && rangePosition(v->getInit())))
+    return ", which may be null or one past the end";
+  return ", which may be null";
 }
 
 void LoanChecker::stepPointer(const Expr* e, const Stmt* at, const State& s) {

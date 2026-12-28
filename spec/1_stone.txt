@@ -2630,8 +2630,16 @@ b.begin(), f)` and first2 = a.begin() + 1 are allowed; result is still
 checked against both inputs by sameAs (`std::transform(v.begin(), v.end()
 - 1, v.begin(), v.begin() + 1, f)` stays rejected).
 `resultIn(i)` says that the result is a position in what parameter i
-points into: where that is a pointer, the result is null only if the
-argument may be (STN-112: `std::find` on a std::array). The std iterator
+points into. Where parameter i is the first of a range of pointers
+(interval(i,j)), the result is a position of [first, last] and may be
+last: the value is not found, the range is empty ([alg.find],
+[lower.bound], [alg.min.max]). So it is an element (neither null nor one
+past the end, STN-112) only when first and last both are
+(`std::find(a, a + 3, x)` in an int[4]); otherwise it is dereferenced only
+after a test against the end, `r != a.end()` on a std::array or
+`r != std::end(a)` on an owned array (STN-191): `*std::find(a, a + 4, 9)`
+is rejected, `dereferences a pointer, which may be null or one past the
+end`. The std iterator
 forms of copy, copy_if, copy_backward, move (the algorithm),
 move_backward, transform, partial_sum and adjacent_difference return a
 position in what the result argument points into ([alg.copy], [alg.move],

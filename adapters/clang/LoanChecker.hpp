@@ -557,6 +557,9 @@ class LoanChecker {
   };
   std::map<const CallExpr*, OldNull, SrcLess> exchangedOld_;
   Null pointerNull(const Expr* e, const State& s, std::vector<Place>* assumed = nullptr);
+  std::optional<Null> rangePositionNull(const FunctionDecl* callee, const CallExpr* call, unsigned skip,
+                                        const State& s, std::vector<Place>* assumed);
+  bool rangeFormPosition(const FunctionDecl& callee) const;
 
   bool pointerMaybeNull(const Expr* e, const State& s) { return pointerNull(e, s) == Null::maybe; }
   static bool ownedPolymorphic(const Expr* e);
@@ -595,7 +598,7 @@ class LoanChecker {
   void assignObserving(const Expr* field, const Expr* value, State& s);
   void assignPointer(const VarDecl* v, const Expr* value, State& s);
   const Expr* steppedIterator(const Stmt* st) const;
-  static std::string mayBeNull(const Expr* x);
+  std::string mayBeNull(const Expr* x) const;
   void stepPointer(const Expr* e, const Stmt* at, const State& s);
   void derefPointer(const Expr* e, const Stmt* at, const State& s);
 

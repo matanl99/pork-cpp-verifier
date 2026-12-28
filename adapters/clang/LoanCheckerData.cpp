@@ -762,8 +762,15 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
   // so is the end of any std class whose iterator is a pointer
   // (`p != s.end()` on a std::string_view or an initializer_list), also
   // spelled std::end(s), std::cend(s) or std::ranges::end(s) (STN-89).
-  if (emptyArrayPosition(r) || pointerEndObject(r) != nullptr) return NullTest{l, ne, r};
-  if (emptyArrayPosition(l) || pointerEndObject(l) != nullptr) return NullTest{r, ne, l};
+  // STN-191: the end of an owned array, std::end(a), std::cend(a),
+  // std::ranges::end(a): `r != std::end(a)` with r a position in a
+  // (std::find(a, std::end(a), x)) is an element.
+  auto arrayEnd = [&](const Expr* x) {
+    auto p = array_positions::position(x, fd_.getASTContext());
+    return p && !p->runTimeLength() && p->atEnd();
+  };
+  if (emptyArrayPosition(r) || pointerEndObject(r) != nullptr || arrayEnd(r)) return NullTest{l, ne, r};
+  if (emptyArrayPosition(l) || pointerEndObject(l) != nullptr || arrayEnd(l)) return NullTest{r, ne, l};
   return std::nullopt;
 }
 
