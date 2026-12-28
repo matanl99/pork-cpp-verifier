@@ -509,9 +509,10 @@ free fill : default interval(0,1) fills resultIn(0)
 # The cautious default is enough for the rest.
 free from_chars to_chars : default interval(0,1) resultIn(0)
 # [alg.count], [alg.all.of], [alg.is.sorted], [binary.search],
-# [iterator.operations] (distance): read [first, last), write nothing, the
-# result is a number or a bool.
-free count count_if all_of any_of none_of is_sorted binary_search distance : reads interval(0,1)
+# [iterator.operations] (distance), [alg.contains] (ranges::contains(first,
+# last, value)): read [first, last), write nothing, the result is a number
+# or a bool.
+free count count_if all_of any_of none_of is_sorted binary_search distance contains : reads interval(0,1)
 # [numeric.iota]: iota writes ++value into each element of [first, last).
 free iota : default interval(0,1)
 # [alg.fold]: the folds read [first, last) as an interval; f is called with

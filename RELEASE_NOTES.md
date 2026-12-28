@@ -380,6 +380,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   of the same name took it. A std::ranges algorithm object now counts as the
   function it names. The end pointer elsewhere in the call stays rejected.
 
+- **Stone: std::ranges::contains with iterators** (STN-77).
+  `std::ranges::contains(v.begin() + 1, v.end(), 5)` was "the iterator
+  arguments of 'std::ranges::contains' have no roles". The pair is now one
+  read-only interval, as for std::ranges::count: the iterators must be in
+  the same object, and the bool result borrows nothing.
+
 ## 0.19.0
 
 Changes since 0.18.0.
