@@ -285,6 +285,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   need a model of object lifetimes, and the reason now says so and points
   to a container (std::vector, std::optional).
 
+- **Stone: the middle position of partial_sort, nth_element,
+  inplace_merge and rotate over a built-in array, std::ranges::next, and
+  std::ranges::is_sorted_until** (STN-191, STN-39).
+  `std::partial_sort(c, c + 2, c + 4)` and `std::nth_element(c,
+  std::next(c, 2), std::end(c))` on an int[N] were "unsupported cast:
+  ArrayToPointerDecay": three positions of one array, first <= middle <=
+  last with constant offsets, are now taken as the range with its middle.
+  std::ranges::next (also with a bound, which must be in the same range)
+  and std::ranges::is_sorted_until are in the built-in trust. A middle
+  with a variable offset stays rejected.
+
 ## 0.19.0
 
 Changes since 0.18.0.

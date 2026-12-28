@@ -18,8 +18,8 @@ int first_from_end(const int (&a)[4]) { return *std::next(std::end(a), -4); }
 // expect: stone: assuming
 int nested(const int (&a)[4]) { return *std::next(std::prev(std::end(a), 3)); }
 
-// rules: STN-89, STN-191
-// expect: not-stone: loans: dereferences a pointer, which may be null
+// rules: STN-89, STN-191, STN-39
+// expect: not-stone: the end position 'std::next(std::begin(a), 4)' may be one past the end
 int at_end(const int (&a)[4]) { return *std::next(std::begin(a), 4); }
 // rules: STN-89, STN-191
 // expect: not-stone: loans: dereferences a pointer, which may be null

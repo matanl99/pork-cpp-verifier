@@ -9,6 +9,9 @@
 //     arguments that summaries/std.txt names a range (interval(i,j), so not
 //     `std::iter_swap(a, a + 4)`), positions first <= last <= N of the same
 //     array, and no other pointer among the arguments (`std::sort(a, a + 4)`);
+//     or three, first <= middle <= last of one array, that std.txt names
+//     the ranges (i,j), (j,k), (i,k) (`std::partial_sort(a, a + 2, a + 4)`);
+//     std::next(p, k) / std::prev(p, k) with a constant k are p + k, p - k;
 //   - the canonical loop `for (T* p = a; p != a + N; ++p)` (std::begin and
 //     std::end too, start <= end <= N), in whose body p is only read
 //     through (`*p`, `p->m`).
@@ -462,6 +465,36 @@ inline std::optional<Position> position(const Expr* e, ASTContext& ctx) {
     if (p && (r->name == "end" || r->name == "cend")) p->at = *p->length;
     return p;
   }
+  // STN-191: std::next(p, k) and std::prev(p, k), also the std::ranges
+  // function objects, with a constant k (1 without it): p + k and p - k
+  // ([iterator.operations], [range.iter.ops]).
+  if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getDirectCallee() != nullptr) {
+    const FunctionDecl* f = call->getDirectCallee();
+    const auto* md = dyn_cast<CXXMethodDecl>(f);
+    const bool object = isa<CXXOperatorCallExpr>(call) && md != nullptr && !md->isStatic();
+    std::string name;
+    if (object && library::systemDeclaration(*md) &&
+        md->getParent()->getQualifiedNameAsString().starts_with("std::ranges::")) {
+      llvm::StringRef n = md->getParent()->getName();
+      if (n.consume_front("__") && n.consume_back("_fn")) name = n.str();
+    } else if (md == nullptr && library::inStdNamespace(*f) && f->getIdentifier() != nullptr) {
+      name = f->getName().str();
+    }
+    if (name == "next" || name == "prev") {
+      std::vector<const Expr*> given;
+      for (unsigned i = object ? 1 : 0; i < call->getNumArgs(); ++i)
+        if (!isa<CXXDefaultArgExpr>(call->getArg(i))) given.push_back(call->getArg(i));
+      if (given.empty() || given.size() > 2 || !given[0]->getType()->isPointerType()) return std::nullopt;
+      std::optional<std::int64_t> k = given.size() == 2 ? constant(given[1], ctx) : std::optional<std::int64_t>(1);
+      auto p = position(given[0], ctx);
+      if (!p || !k || p->runTimeLength()) return std::nullopt;
+      const bool backwards = (name == "prev") != (*k < 0);
+      const auto distance = *k < 0 ? 0 - static_cast<std::uint64_t>(*k) : static_cast<std::uint64_t>(*k);
+      if (distance > (backwards ? p->at : *p->length - p->at)) return std::nullopt;
+      p->at = backwards ? p->at - distance : p->at + distance;
+      return p;
+    }
+  }
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     const FunctionDecl* f = call->getDirectCallee();
     if (f == nullptr || !library::inStdNamespace(*f)) return std::nullopt;
@@ -625,6 +658,26 @@ class Finder : public DynamicRecursiveASTVisitor {
     // other that summaries/std.txt names a range, with positions i <= j of
     // one array. Two ranges of the same array are not taken: a range that
     // is written may then overlap the other.
+    // STN-191: a range with a position inside it, three pointer
+    // arguments next to each other that summaries/std.txt names the ranges
+    // (i,j), (j,k) and (i,k) (`std::partial_sort(a, a + 2, a + 4)`,
+    // nth_element, inplace_merge, rotate), positions first <= middle <=
+    // last of one array.
+    if (pointers.size() == 3 && pointers[0] >= object && pointers[1] == pointers[0] + 1 &&
+        pointers[2] == pointers[1] + 1) {
+      const unsigned i = pointers[0] - object;
+      if (!isRange_(*f, i, i + 1) || !isRange_(*f, i + 1, i + 2) || !isRange_(*f, i, i + 2)) return true;
+      auto first = position(call->getArg(pointers[0]), ctx_);
+      auto middle = position(call->getArg(pointers[1]), ctx_);
+      auto last = position(call->getArg(pointers[2]), ctx_);
+      if (!first || !middle || !last || first->key != middle->key || middle->key != last->key ||
+          first->place() > middle->place() || middle->place() > last->place())
+        return true;
+      commit(*first);
+      commit(*middle);
+      commit(*last);
+      return true;
+    }
     if ((pointers.size() != 2 && pointers.size() != 4) || pointers[0] < object) return true;
     std::vector<Position> ends;
     for (std::size_t k = 0; k < pointers.size(); k += 2) {

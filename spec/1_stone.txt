@@ -1098,6 +1098,17 @@ pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
     range that is written could overlap the other), and neither reached
     through a reference (`int (&r)[4] = c`, a reference parameter: two
     names may be one array);
+    so is a range with a position inside it: three pointer arguments next
+    to each other that summaries/std.txt names the ranges (i,j), (j,k)
+    and (i,k), positions first <= middle <= last of one array, and no
+    other pointer argument (`std::partial_sort(a, a + 2, a + 4)`,
+    `std::nth_element(a, std::next(a, 2), std::end(a))`, inplace_merge,
+    rotate); std::next(p, k) and std::prev(p, k) with a constant k (1
+    without it), also the function objects std::ranges::next and
+    std::ranges::prev, are the positions p + k and p - k here, as in the
+    rejected forms below; a middle that is not a constant position (`a +
+    k` with a variable k) leaves the call rejected, its range is
+    Silver's;
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
     std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],
