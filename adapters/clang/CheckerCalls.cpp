@@ -1931,8 +1931,11 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   // argumentet, och den avgör: då är det en skrivning.
   // std::make_unique<T>(args...) bygger T av argumenten på samma sätt, och
   // std::make_pair/std::make_tuple bygger ett par eller en tupel av kopior
-  // (std::tie och std::forward_as_tuple ger referenser: inte här).
-  static const std::set<std::string> makers = {"std::make_unique", "std::make_pair", "std::make_tuple"};
+  // (std::tie och std::forward_as_tuple ger referenser: inte här), and
+  // std::make_optional builds optional<T> from its arguments as its
+  // constructor does ([optional.specalg]).
+  static const std::set<std::string> makers = {"std::make_unique", "std::make_pair", "std::make_tuple",
+                                               "std::make_optional"};
   if (isTrustedForwarding(callee, i) &&
       (isa<CXXConstructorDecl>(callee) || makers.contains(callee.getQualifiedNameAsString())) &&
       !userCodeMayWrite(callee, ref->getPointeeType()))

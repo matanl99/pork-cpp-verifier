@@ -691,9 +691,9 @@ bool LoanChecker::distinctElements(const Expr* a, const Expr* b) const {
 // loan value of only std types (string_view, an iterator) and the class
 // consists of only std types (pair<string_view, int>): the constructor
 // copies the view, and what the view borrows goes along in the result
-// (`constructResult`). std::make_pair and std::make_tuple build their result
-// (the return type) in the same way; with std::ref the result holds a
-// reference, hence loans.
+// (`constructResult`). std::make_pair, std::make_tuple and
+// std::make_optional build their result (the return type) in the same way;
+// with std::ref the result holds a reference, hence loans.
 QualType LoanChecker::paramType(const FunctionDecl* fd, unsigned i) {
   if (fd == nullptr || i >= fd->getNumParams()) return {};
   QualType t = fd->getParamDecl(i)->getType();
@@ -701,11 +701,11 @@ QualType LoanChecker::paramType(const FunctionDecl* fd, unsigned i) {
   const auto* ctor = dyn_cast<CXXConstructorDecl>(fd);
   if (ref == nullptr || !inStd(*fd)) return t;
   bool maker = ctor == nullptr && (fd->getQualifiedNameAsString() == "std::make_pair" ||
-                                   fd->getQualifiedNameAsString() == "std::make_tuple");
-  // make_unique, make_shared and make_optional only for a copied class
-  // (below): their T may be a class of the program with any constructor.
-  bool copyMaker = ctor == nullptr && (maker || fd->getQualifiedNameAsString() == "std::make_optional" ||
-                                       fd->getQualifiedNameAsString() == "std::make_unique" ||
+                                   fd->getQualifiedNameAsString() == "std::make_tuple" ||
+                                   fd->getQualifiedNameAsString() == "std::make_optional");
+  // make_unique and make_shared only for a copied class (below): their T
+  // may be a class of the program with any constructor.
+  bool copyMaker = ctor == nullptr && (maker || fd->getQualifiedNameAsString() == "std::make_unique" ||
                                        fd->getQualifiedNameAsString() == "std::make_shared");
   if (ctor == nullptr && !copyMaker) return t;
   QualType built = ctor != nullptr ? fd->getASTContext().getCanonicalTagType(ctor->getParent())
