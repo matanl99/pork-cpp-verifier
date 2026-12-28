@@ -74,6 +74,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   floating-point elements now come out in any order; integers keep the
   exact model.
 
+- **Silver: a sequence of any size goes to z3 first** (`--silver-solver=auto`,
+  `z3` on PATH). The proof in model B, where a span or vector has any
+  size, writes at a symbolic index into an object of symbolic size; MiniSAT
+  needed 11 to 42 seconds for a one-line write loop such as
+  `for (int i = 0; n - i > 0; ++i) s[i] = 0;`, so with the default 10
+  seconds the function was Silver only up to 16 elements. Such a query now
+  goes to z3 for at most 3 seconds (well under a second for these loops)
+  and on to SAT as before without an answer. More functions can be Silver
+  for every size, and the configuration, so the Silver cache, changes.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

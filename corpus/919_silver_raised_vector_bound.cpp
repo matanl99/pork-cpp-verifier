@@ -17,9 +17,18 @@ int wrap_sum(const std::vector<int>& v) {
   return s;
 }
 
+// The same through a span.
 // rules: SLV-81
 // expect: silver: assuming std::span size <= 64
-// expect[esbmc]: silver: assuming std::span size <= PTRDIFF_MAX / element size
+int wrap_sum_part(std::span<const int> part) {
+  int s = 0;
+  for (const int& x : part) s = (s + x % 1024) % 1024;
+  return s;
+}
+
+// A write loop is proved for any size, so the raised bound is not needed.
+// rules: SLV-81
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 void paint(std::span<int> part) {
   for (int& x : part) x = 1;
 }

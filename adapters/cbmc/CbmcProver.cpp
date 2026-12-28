@@ -281,6 +281,8 @@ std::string CbmcProver::configuration() const {
       out += " portfolio-v1 timeout -> minisat-raw";
       if (options_.diamondBitwuzla) out += " diamond-variable-arithmetic-v1";
     }
+    if (options_.vectorBZ3)
+      out += "\nmodel B first: z3 " + versionOf("z3") + " for " + std::to_string(kVectorBZ3Seconds) + " s (v1)";
     if (options_.strict) out += " --unsigned-overflow-check";
     if (options_.solver == "minisat-raw") out += " --no-sat-preprocessor";
     if (options_.counterexample) out += " --trace";
@@ -399,6 +401,21 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
     if (first.crash.empty() && first.result.error().timedOut && !equality)
       return finish(program, source.path.str().str(), std::move(first.result));
     // An incompatible SMT backend must not prevent the regular CBMC run.
+  }
+  if (options_.vectorBZ3 && program.contains("#define PORK_VECTOR_B\n")) {
+    ++vectorBQueries_;
+    Options smt = options_;
+    smt.solver = "z3";
+    smt.portfolio = false;
+    smt.vectorBZ3 = false;
+    if (smt.timeoutSeconds == 0 || smt.timeoutSeconds > kVectorBZ3Seconds) smt.timeoutSeconds = kVectorBZ3Seconds;
+    Attempt first = CbmcProver(std::move(smt)).attemptAll(program, source.path.str().str(), true);
+    if (first.crash.empty() && first.result) {
+      ++vectorBAnswers_;
+      return std::move(first.result);
+    }
+    // A timeout, a crash or a construct the SMT backend does not take: the
+    // usual way follows.
   }
   bool solver = !solverFlags_.empty();
   // SLV-59: a huge input first with arrays as functions; no answer there

@@ -1689,6 +1689,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     options.portfolio = silverSolver == "auto";
     options.diamondBitwuzla = ((diamondOpt && silverSolver.empty()) || options.portfolio) && !options.conflicts &&
                                llvm::sys::findProgramByName("bitwuzla");
+    options.vectorBZ3 = options.portfolio && !options.conflicts && llvm::sys::findProgramByName("z3");
     if (racing) raceOptions = options;
     options.diamondEquality = diamondBitwuzlaOpt && options.diamondBitwuzla;
     const bool smtFirst = options.diamondEquality;
@@ -1837,6 +1838,9 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     if (portfolio && portfolio->arithmeticQueries())
       llvm::errs() << "pork: silver: auto: Bitwuzla selections for variable divisors or unsigned products: "
                    << portfolio->arithmeticQueries() << "\n";
+    if (portfolio && portfolio->vectorBQueries())
+      llvm::errs() << "pork: silver: auto: z3 answered " << portfolio->vectorBAnswers() << " of "
+                   << portfolio->vectorBQueries() << " model B queries first; the rest went to SAT\n";
     if (portfolio)
       llvm::errs() << "pork: silver: auto: minisat-raw answered " << portfolio->retryAnswers()
                    << " of " << portfolio->retries() << " timed-out queries\n";

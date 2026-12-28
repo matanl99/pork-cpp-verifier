@@ -57,7 +57,15 @@ class CbmcProver : public IProver {
     // --diamond-bitwuzla: every other PORK_EQUIVALENT equality query to Bitwuzla first (DIA-4).
     bool diamondEquality = false;
     bool portfolio = false;  // retry a timed-out proof with MiniSAT without preprocessing
+    // The portfolio's model B try (a sequence of any size, PORK_VECTOR_B):
+    // z3 first, for at most kVectorBZ3Seconds; no answer goes on to SAT.
+    bool vectorBZ3 = false;
   };
+  // A program in model B is a malloc of a symbolic size and writes at a
+  // symbolic index, which bit-blasting makes millions of clauses (11 to 42
+  // s with MiniSAT for a one-line write loop) and z3's array theory answers
+  // in well under a second.
+  static constexpr unsigned kVectorBZ3Seconds = 3;
 
   explicit CbmcProver(Options options);
 
@@ -88,6 +96,9 @@ class CbmcProver : public IProver {
   unsigned equalityAnswers() const { return equalityAnswers_.load(); }
   unsigned retries() const { return retries_.load(); }
   unsigned retryAnswers() const { return retryAnswers_.load(); }
+  // Model B programs tried with z3 first, and those it answered.
+  unsigned vectorBQueries() const { return vectorBQueries_.load(); }
+  unsigned vectorBAnswers() const { return vectorBAnswers_.load(); }
   unsigned huntRounds() const { return options_.hunt; }
   std::string noteFor(const std::string& program) const override;
   std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override;
@@ -132,6 +143,7 @@ class CbmcProver : public IProver {
 
   ProofResult finish(const std::string& program, const std::string& path, ProofResult result);
   std::atomic<unsigned> arithmeticQueries_{0}, retries_{0}, retryAnswers_{0}, equalityQueries_{0}, equalityAnswers_{0};
+  std::atomic<unsigned> vectorBQueries_{0}, vectorBAnswers_{0};
   Options options_;
   mutable std::mutex notesMutex_;
   std::map<std::string, std::string> notes_;  // program -> anmärkning

@@ -786,6 +786,46 @@ esac
   EXPECT_EQ((*calls)->getBuffer().str(), "#!/bin/sh\nsmt\n");
 }
 
+TEST(CbmcPortfolio, ModelBTriesZ3FirstAndFallsBackOnToolError) {
+  if (!haveCbmc()) GTEST_SKIP();
+  // The mock fails on z3: the usual run must still answer, and a program
+  // that is not in model B never goes to z3.
+  Script log("");
+  Script tool("log='" + log.str() + "'\n" + R"(case " $* " in
+  *" --z3 "*) echo z3 >> "$log"; exit 6 ;;
+  *) exec cbmc "$@" ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  const auto ordinary = CbmcProver(o).configuration();
+  o.vectorBZ3 = true;
+  CbmcProver p(o);
+  EXPECT_NE(ordinary, p.configuration());
+  auto bad = p.prove(std::string("#define PORK_VECTOR_B\n") + kOverflow);
+  ASSERT_TRUE(bad && !bad->empty());
+  auto good = p.prove(kProvable);
+  ASSERT_TRUE(good && good->empty());
+  EXPECT_EQ(p.vectorBQueries(), 1u);
+  EXPECT_EQ(p.vectorBAnswers(), 0u);
+  auto calls = llvm::MemoryBuffer::getFile(log.path);
+  ASSERT_TRUE(calls);
+  EXPECT_EQ((*calls)->getBuffer().str(), "#!/bin/sh\nz3\n");
+}
+
+TEST(CbmcPortfolio, ModelBAnswerFromZ3IsTheVerdict) {
+  if (!haveCbmc() || !llvm::sys::findProgramByName("z3")) GTEST_SKIP();
+  CbmcProver::Options o;
+  o.vectorBZ3 = true;
+  CbmcProver p(o);
+  auto bad = p.prove(std::string("#define PORK_VECTOR_B\n") + kOverflow);
+  ASSERT_TRUE(bad && !bad->empty());
+  auto good = p.prove(std::string("#define PORK_VECTOR_B\n") + kProvable);
+  ASSERT_TRUE(good && good->empty());
+  EXPECT_EQ(p.vectorBQueries(), 2u);
+  EXPECT_EQ(p.vectorBAnswers(), 2u);
+}
+
 TEST(CbmcPortfolio, VariableArithmeticRequiresAutoAndAvailableBitwuzla) {
   if (!haveCbmc()) GTEST_SKIP();
   Script tool(R"(case " $* " in

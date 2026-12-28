@@ -1576,7 +1576,11 @@ ESBMC retains its own defaults. Small witnesses remain opt-in.
    check reachability, Hunt looks for errors and Eva can prove safety before
    CBMC. Each pass applies only to eligible queries.
 3. For CBMC, the solver portfolio can retry a timed-out query with
-   `minisat-raw`. The usual unrolled fallback remains available for
+   `minisat-raw`. A query in model B (a sequence of any size) first goes
+   to z3 for at most 3 seconds when `z3` is on PATH: there a write at a
+   symbolic index into an object of symbolic size is array theory for z3
+   and millions of clauses for MiniSAT. Without an answer from z3 the
+   query goes on to SAT as before. The usual unrolled fallback remains available for
    eligible induction attempts. See [induction statistics](#induction-statistics).
 4. After the main batch, [bound search](#finding-a-proof-bound) can try
    narrower inputs for unresolved functions. A suggestion leaves the
