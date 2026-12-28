@@ -1,5 +1,6 @@
 // The translation to C: list edits, iterators, std algorithms, scans, valid inputs.
 #include "Translator.hpp"
+#include "Comparators.hpp"
 #include "CObservingArray.hpp"
 #include "MutableLambda.hpp"
 #include "TranslationHarness.hpp"
@@ -2440,6 +2441,154 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
               j + "] = " + t + "; } })");
 }
 
+// [alg.min.max]: evaluate the arguments once. Keep indices so that
+// equal keys with different payloads remain distinguishable.
+std::optional<Text> Translator::extremaCall(const CallExpr& c, const VarDecl* local) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || !library::systemDeclaration(*fd)) return std::nullopt;
+  std::string n = trustName(*fd);
+  const bool ranges = n.starts_with("std::ranges::");
+  const unsigned first = ranges ? 1 : 0;
+  if (n != "std::min" && n != "std::max" && n != "std::minmax" && n != "std::clamp" &&
+      n != "std::ranges::min" && n != "std::ranges::max" && n != "std::ranges::minmax" &&
+      n != "std::ranges::clamp")
+    return std::nullopt;
+  const bool both = n.ends_with("minmax"), clamp = n.ends_with("clamp");
+  if (local && !both) return std::nullopt;
+  if (both && !local) return Text(fail(n + " without a local result"));
+  if (c.getNumArgs() <= first) return Text(fail(n + " without arguments"));
+  const Expr* x = c.getArg(first);
+  QualType t = x->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  unsigned end = c.getNumArgs();
+  if (ranges) {
+    if (!isa<CXXDefaultArgExpr>(c.getArg(end - 1))) return Text(fail(n + " with a projection"));
+    --end;
+  }
+  // initListSpec is for stored lists of arithmetic elements. Here the
+  // braced list can also contain records and only lives for the call.
+  const auto* ls = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  const bool list = ls && ls->getSpecializedTemplate()->getQualifiedNameAsString() == "std::initializer_list" &&
+                    ls->getTemplateArgs().size() == 1 && ls->getTemplateArgs()[0].getKind() == TemplateArgument::Type;
+  const bool range = ranges && !list && !clamp && end == first + 2;
+  const unsigned count = range || list ? 1 : clamp ? 3 : 2;
+  unsigned ci = first + count;
+  if (end < ci || end > ci + 1) return Text(fail(n + " with these arguments"));
+  const Expr* cmp = end > ci && !isa<CXXDefaultArgExpr>(c.getArg(ci)) ? c.getArg(ci) : nullptr;
+  // Leave the existing scalar contracts and their diagnostics intact.
+  if (!ranges && !list && !both && !cmp && !t->isRecordType()) return std::nullopt;
+
+  std::string k = std::to_string(++loops_);
+  std::string data = "pork_ex" + k, len, head;
+  std::vector<const Expr*> values;
+  std::vector<std::string> refs;
+  if (range) {
+    auto r = wholeRange(n, x);
+    if (!r) return Text(std::unexpected(r.error()));
+    t = elementOf(*r).getUnqualifiedType().getCanonicalType();
+    data = r->o + r->data;
+    len = sizeOf(*r);
+  } else if (list) {
+    const auto* sl = dyn_cast<CXXStdInitializerListExpr>(x->IgnoreImplicit());
+    const auto* il = sl ? dyn_cast<InitListExpr>(sl->getSubExpr()->IgnoreImplicit()) : nullptr;
+    if (!il) return Text(fail(n + " with a stored initializer list"));
+    t = ls->getTemplateArgs()[0].getAsType().getUnqualifiedType().getCanonicalType();
+    for (const Expr* v : il->inits()) values.push_back(v);
+  } else {
+    for (unsigned j = first; j < ci; ++j) values.push_back(c.getArg(j));
+  }
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (!t->isArithmeticType() && !t->isEnumeralType() &&
+      (!rd || !rd->isTriviallyCopyable() || rd->getNumBases() || library::systemDeclaration(*rd)))
+    return Text(fail(n + " with these elements"));
+  TRY(ct, cType(t));
+  if (!range) {
+    len = std::to_string(values.size()) + "ul";
+    head = ct + " " + data + "[" + std::to_string(std::max<std::size_t>(1, values.size())) + "]; ";
+    unsigned j = 0;
+    for (const Expr* v : values) {
+      TRY(arg, expr(v));
+      if (both && !list) {
+        if (!isa<DeclRefExpr>(v->IgnoreParenImpCasts())) return Text(fail(n + " with indirect reference operands"));
+        refs.push_back("&(" + arg + ")");
+      }
+      head += data + "[" + std::to_string(j++) + "] = " + arg + "; ";
+    }
+  }
+  if (range || list) {
+    head += "__CPROVER_assert(" + len + " > 0, " + quoted("precondition of '" + n + "': nonempty range") +
+            "); __CPROVER_assume(" + len + " > 0); ";
+  }
+  bool greater = false;
+  if (cmp) {
+    if (auto ord = orderObject(cmp)) {
+      if (const auto* cls = dyn_cast_or_null<ClassTemplateSpecializationDecl>(cmp->getType()->getAsCXXRecordDecl());
+          cls && cls->getTemplateArgs().size() == 1) {
+        QualType arg = cls->getTemplateArgs()[0].getAsType();
+        if (!arg->isVoidType() && !ctx_.hasSameUnqualifiedType(t, arg)) return Text(fail(n + " with converting order"));
+      }
+      if (cmp->HasSideEffects(ctx_)) return Text(fail(n + " with comparator side effects"));
+      greater = *ord;
+      cmp = nullptr;
+    }
+  }
+  // Treat direct arguments, a braced list or an existing range as
+  // one range of candidates for the shared strict weak ordering check.
+  std::optional<ProgramOrder> order;
+  auto at = [&](const std::string& index) { return data + "[" + index + "]"; };
+  std::string i = "pork_ei" + k;
+  if (cmp || rd) {
+    AlgoRange candidates{{x, "0ul"}, {x, len}, data, "0ul", len, ct, nullptr};
+    candidates.data.clear();
+    candidates.element = t;
+    candidates.size = len;
+    auto po = programOrder(candidates, n, cmp, nullptr, greater);
+    if (!po) return Text(std::unexpected(po.error()));
+    head += po->bind + po->check;
+    order = std::move(*po);
+  } else if (t->isRealFloatingType()) {
+    head += "for (unsigned long " + i + " = 0; " + i + " < " + len + "; ++" + i + ") __CPROVER_assert(" +
+            at(i) + " == " + at(i) + ", " + quoted("precondition of '" + n + "': no NaN") + "); ";
+  }
+  auto less = [&](const std::string& name, const std::string& a, const std::string& b) -> Text {
+    if (order) return order->less(name, a, b);
+    return "_Bool " + name + " = " + a + (greater ? " > " : " < ") + b + "; ";
+  };
+  std::string lo = "pork_elo" + k, hi = "pork_ehi" + k, before = "pork_eb" + k, after = "pork_ea" + k;
+  if (clamp) {
+    TRY(bad, less("pork_bad" + k, at("2"), at("1")));
+    TRY(low, less(before, at("0"), at("1")));
+    TRY(high, less(after, at("2"), at("0")));
+    return Text("({ " + head + bad + "__CPROVER_assert(!pork_bad" + k + ", " +
+                quoted("precondition of '" + n + "': hi does not precede lo") + "); " + low + high +
+                at(before + " ? 1 : " + after + " ? 2 : 0") + "; })");
+  }
+  // min and max keep the first equivalent value. Only minmax replaces
+  // its maximum on equivalence, including in the two-argument overload.
+  head += "unsigned long " + lo + " = 0, " + hi + " = 0; for (unsigned long " + i + " = 1; " + i + " < " + len +
+          "; ++" + i + ") { ";
+  if (both || n.ends_with("min")) {
+    TRY(low, less(before, at(i), at(lo)));
+    head += low + "if (" + before + ") " + lo + " = " + i + "; ";
+  }
+  if (both || n.ends_with("max")) {
+    TRY(high, less(after, both ? at(i) : at(hi), both ? at(hi) : at(i)));
+    head += high + "if (" + (both ? "!" : "") + after + ") " + hi + " = " + i + "; ";
+  }
+  head += "} ";
+  if (!both) return Text("({ " + head + at(n.ends_with("min") ? lo : hi) + "; })");
+  extremaResults_.insert(local);
+  std::string name = varName(*local);
+  // minmax(a, b) binds references. Select once, then observe later
+  // assignments to the original objects through the selected pointers.
+  if (!refs.empty()) {
+    auto selected = [&](const std::string& index) { return index + " == 0 ? " + refs[0] + " : " + refs[1]; };
+    return Text(ct + " *" + name + "__min, *" + name + "__max; { " + head + name + "__min = " + selected(lo) +
+                "; " + name + "__max = " + selected(hi) + "; }\n");
+  }
+  return Text(ct + " " + name + "__min, " + name + "__max; { " + head + name + "__min = " + at(lo) + "; " +
+              name + "__max = " + at(hi) + "; }\n");
+}
+
 // SLV-203: sort with a comparator of the program, comp, called as the
 // program's function (on the projected field with a projection). Its
 // precondition ([alg.sorting]): comp induces a strict weak ordering on the
@@ -2451,15 +2600,28 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
 // prev) nor comp(prev, t)), by a free choice.
 std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(const AlgoRange& r,
                                                                              const std::string& n, const Expr* comp,
-                                                                             const FieldDecl* key) {
+                                                                             const FieldDecl* key, bool descending) {
   std::string k = std::to_string(loops_);
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
   // A function object of the program: its value once, as the copy the
   // algorithm takes ([alg.sorting] takes comp by value).
   std::string fobj = "pork_afo" + k, bindObject;
   bool hasObject = false;
-  const Expr* op = operationArgument(comp);
-  if (auto f = functionObjectOperator(op->getType(), n, true)) {
+  const FunctionDecl* own = nullptr;
+  const Expr* op = comp ? operationArgument(comp) : nullptr;
+  if (!op) {
+    const auto* rd = vt->getAsCXXRecordDecl();
+    if (!rd) return fail(n + " without a class comparison");
+    auto ops = userOrdering(rd, descending);
+    if (ops.size() != 1) return fail(n + " with ambiguous or implicit ordering");
+    own = ops.front();
+    for (const ParmVarDecl* p : own->parameters())
+      if (!readsKey(p->getType(), vt)) return fail(n + " with converting comparison");
+    if (own->getOverloadedOperator() == OO_Spaceship ? !isOrdering(own->getReturnType())
+                                                     : !own->getReturnType()->isBooleanType())
+      return fail(n + " with this comparison result");
+    out_.orderChecked.insert(usrOf(*own));
+  } else if (auto f = functionObjectOperator(op->getType(), n, true)) {
     if (!*f) return std::unexpected(f->error());
     TRY(ft, cType(op->getType().getCanonicalType().getNonReferenceType().getUnqualifiedType()));
     TRY(fv, expr(op));
@@ -2467,9 +2629,14 @@ std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(co
     hasObject = true;
   }
   // `_Bool name = comp(x, y);`
-  auto less = [this, n, comp, vt, key, fobj, hasObject](const std::string& name, const std::string& x,
+  auto less = [this, n, comp, vt, key, fobj, hasObject, own, descending](const std::string& name, const std::string& x,
                                                          const std::string& y) -> Text {
     auto at = [&](const std::string& e) { return key != nullptr ? "(" + e + ")." + key->getNameAsString() : e; };
+    if (own) {
+      TRY(test, isa<CXXMethodDecl>(own) ? keyMethodCall(*own, x, {y}) : keyMethodCall(*own, "", {x, y}));
+      std::string relation = own->getOverloadedOperator() == OO_Spaceship ? (descending ? " > 0" : " < 0") : "";
+      return "_Bool " + name + " = (" + test + ")" + relation + "; ";
+    }
     auto bc = binaryCall(n, comp, vt, at(x), vt, at(y), hasObject ? &fobj : nullptr);
     if (!bc) return std::unexpected(bc.error());
     // SLV-110 needs no proof of the order of what compares here: the

@@ -11,6 +11,15 @@ namespace pork::ctranslate {
 
 Text Translator::member(const MemberExpr& m) {
   if (const auto* d = dyn_cast<DeclRefExpr>(strip(m.getBase())))
+    if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && extremaResults_.contains(v)) {
+      std::string field = m.getMemberDecl()->getNameAsString();
+      const bool low = field == "first" || field == "min";
+      if (!low && field != "second" && field != "max") return fail("unsupported member of minmax result");
+      std::string value = varName(*v) + (low ? "__min" : "__max");
+      const auto* member = dyn_cast<FieldDecl>(m.getMemberDecl());
+      return member && member->getType()->isReferenceType() ? "(*" + value + ")" : value;
+    }
+  if (const auto* d = dyn_cast<DeclRefExpr>(strip(m.getBase())))
     if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && foldResults_.contains(v) &&
         m.getMemberDecl()->getNameAsString() == "value")
       return varName(*v) + "__value";
@@ -1050,6 +1059,7 @@ Text Translator::call(const CallExpr& c) {
     return "(" + e + ")";
   }
   if (auto r = reverseIterCall(c)) return *r;  // SLV-48
+  if (auto r = extremaCall(c)) return *r;
   if (auto r = arrayAdvance(c)) return *r;     // SLV-216
   if (auto r = iteratorCall(c)) return *r;
   if (const FunctionDecl* f = c.getDirectCallee();

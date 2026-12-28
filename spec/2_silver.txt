@@ -1785,6 +1785,15 @@ of its group in input order, checking space in each destination vector
 separately. The ranges forms use the same rules without projections,
 with the composite results discarded.
 
+For min, max, minmax and clamp, compare values using their own order
+or the given comparator. Check the program order as in SLV-203. The
+first equivalent extremum wins except for the maximum of minmax, which
+is the last. A local minmax result exposes both selected elements.
+A braced list or a whole supported ranges input must be nonempty.
+For clamp, the upper bound shall not precede the lower one and a value
+equivalent to a bound retains its own payload. A ranges projection is
+not translated here.
+
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local
 std::span<const T> variable shall be translated as on a span parameter, with

@@ -772,7 +772,9 @@ class Translator {
     std::function<Text(const std::string&, const std::string&, const std::string&)> less;
   };
   std::expected<ProgramOrder, std::string> programOrder(const AlgoRange& r, const std::string& n, const Expr* comp,
-                                                        const FieldDecl* key);
+                                                        const FieldDecl* key, bool descending = false);
+  std::optional<Text> extremaCall(const CallExpr& c, const VarDecl* local = nullptr);
+  std::set<const VarDecl*> extremaResults_;
   Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,
                       const std::string& head, const std::string& middle = "");
   Text heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head,

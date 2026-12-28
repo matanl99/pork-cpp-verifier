@@ -1191,6 +1191,9 @@ Text Translator::local(const VarDecl& vd) {
                        "if (" + hit + " && pork_fw == " + name + "__end) pork_fw = pork_fs; pork_fs = pork_fb; } pork_fw;";
     return "unsigned long " + name + "__end; unsigned long " + name + "__begin = " + scanText(sc, body) + ";\n";
   }
+  if (!vd.getType()->isReferenceType())
+    if (const auto* call = dyn_cast<CallExpr>(init->IgnoreImplicit()))
+      if (auto result = extremaCall(*call, &vd)) return *result;
   if (auto t = arrayIterLocal(vd)) return *t;  // SLV-134
   if (vd.getType()->isPointerType()) return getIf(vd);
   if (!vd.getType()->isReferenceType())
