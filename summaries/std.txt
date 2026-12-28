@@ -551,6 +551,14 @@ free std::includes(iterator,iterator,iterator,iterator,...) : default interval(0
 free std::set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
 free std::set_union(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
 free std::set_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+# [alg.merge]: two sorted input ranges, which may be the same; "The
+# resulting range shall not overlap with either of the original ranges."
+# std::merge returns result + N, a position in the output. The std::ranges
+# iterator form (the unqualified line: a niebloid is looked up by its bare
+# name) returns {in1, in2, out}, positions in all three, so its result keeps
+# the cautious default (it borrows everything).
+free std::merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+free merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
 # [alg.remove], [alg.unique]. The output is separate from the input.
 free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2)
 free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2)

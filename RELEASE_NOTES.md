@@ -346,6 +346,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   last, which must be in one object. The `in` member of a `_with_iter`
   result borrows the range. Silver does not translate them yet.
 
+- **Stone: `std::merge` and `std::ranges::merge` are trusted and have
+  roles** (STN-4, STN-62). Every merge was "the iterator arguments of
+  'std::merge' have no roles". The two inputs are now intervals, each in
+  one object, and may be the same range; an output that points into an
+  input is refused ([alg.merge]). std::merge's result is a position in the
+  output.
+
 ## 0.18.0
 
 Changes since 0.17.0.
