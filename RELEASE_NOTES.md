@@ -127,6 +127,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   null, as std::get_if: it is read only after a test, and its loan of a
   ends when a changes.
 
+- **Silver: std::inplace_merge** (SLV-205). inplace_merge(first, middle,
+  last[, comp]) over a std::vector, a std::array or an array is translated
+  as a stable sort of the range, after checking that both halves are
+  sorted and that middle lies in the range. Before, it was "not translated
+  yet".
+
 ## 0.19.0
 
 Changes since 0.18.0.

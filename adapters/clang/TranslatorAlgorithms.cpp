@@ -1821,6 +1821,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
   const FieldDecl* key = nullptr;  // ranges::sort's projection &P::k
   const Expr* comp = nullptr;      // SLV-203: sort's comparator, a lambda or function of the program
+  const Expr* middle = nullptr;    // SLV-205: inplace_merge's middle
   unsigned a0 = 0;              // 1 after an execution policy
   // std::stable_sort and std::ranges::stable_sort share std::sort's
   // insertion sort; where the two differ is said at the insertion below.
@@ -1901,6 +1902,22 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     }
     first = c.getArg(0);
     last = c.getArg(1);
+  } else if (n == "std::inplace_merge") {
+    // SLV-205: inplace_merge(first, middle, last[, comp]) is the stable
+    // sort of [first, last) once both halves are sorted: the merge keeps
+    // the order of equivalent elements, those of the first half first
+    // ([alg.merge]), as a stable sort of the two halves one after the
+    // other does. The halves are checked, then sorted as std::stable_sort.
+    if (policyFirst(c)) return std::nullopt;
+    if (c.getNumArgs() == 4) {
+      greater = orderObject(c.getArg(3));
+      if (!greater) comp = c.getArg(3);
+    } else if (c.getNumArgs() != 3) {
+      return Text(fail(n + " with these arguments (not translated yet)"));
+    }
+    first = c.getArg(0);
+    middle = c.getArg(1);
+    last = c.getArg(2);
   } else {
     return std::nullopt;
   }
@@ -2059,8 +2076,23 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   // element may also move past an equivalent one, by a free choice: every
   // order of the equivalent elements is a result. std::stable_sort keeps
   // the stable model, with or without a projection.
-  bool stable = n == "std::stable_sort" || n == "std::ranges::stable_sort";
-  if (comp != nullptr) return comparatorSort(r, n, comp, key, stable, head);
+  bool stable = n == "std::stable_sort" || n == "std::ranges::stable_sort" || n == "std::inplace_merge";
+  std::string m;  // SLV-205: the middle's index, its checks in head
+  if (middle != nullptr) {
+    auto mi = middleIndex(r, n, first, middle);
+    if (!mi) return Text(std::unexpected(mi.error()));
+    m = "pork_am" + k;
+    head += "unsigned long " + m + " = " + *mi + "; __CPROVER_assert(" + r.f + " <= " + m + " && " + m + " <= " + r.l +
+            ", " + quoted("precondition of '" + n + "': [first, middle) and [middle, last) are valid ranges") + "); ";
+  }
+  if (comp != nullptr) return comparatorSort(r, n, comp, key, stable, head, m);
+  if (!m.empty()) {
+    // both halves sorted with respect to operator< (or std::greater)
+    std::string cur = at(r.o + r.data + "[" + i + "]"), pre = at(r.o + r.data + "[" + i + " - 1]");
+    head += "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i + ") if (" + i +
+            " != " + m + ") __CPROVER_assert(!(" + (greater.value_or(false) ? pre + " < " + cur : cur + " < " + pre) +
+            "), " + quoted("precondition of '" + n + "': [first, middle) and [middle, last) are sorted") + "); ";
+  }
   std::string prev = at(r.o + r.data + "[" + j + " - 1]");
   std::string before = greater.value_or(false) ? prev + " < " + at(t) : at(t) + " < " + prev;
   if (!stable && (key != nullptr || elementOf(r)->isRealFloatingType()))
@@ -2083,7 +2115,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
 // insertion may also pass an element equivalent to t (neither comp(t,
 // prev) nor comp(prev, t)), by a free choice.
 Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key,
-                                bool stable, const std::string& head) {
+                                bool stable, const std::string& head, const std::string& middle) {
   std::string k = std::to_string(loops_);
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
@@ -2137,6 +2169,14 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
                       cv("xz") + ", " + order("comp(x, y) and comp(y, z) give comp(x, z)") +
                       "); __CPROVER_assert(!(" + eq("x", "y") + " && " + eq("y", "z") + ") || " + eq("x", "z") + ", " +
                       order("incomparability is transitive") + "); } ";
+  // SLV-205: inplace_merge's halves are sorted with respect to comp.
+  if (!middle.empty()) {
+    std::string s = "pork_cs" + k;
+    TRY(sorted, less(s, el(i), el(i + " - 1")));
+    check += "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i + ") if (" + i +
+             " != " + middle + ") { " + sorted + "__CPROVER_assert(!" + s + ", " +
+             quoted("precondition of '" + n + "': [first, middle) and [middle, last) are sorted") + "); } ";
+  }
   std::string prev = el(j + " - 1");
   std::string b1 = "pork_cb" + k, b2 = "pork_cc" + k;
   TRY(first, less(b1, t, prev));
@@ -2206,6 +2246,32 @@ Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool gr
   return Text(out + heap(h + "p", r.l) + "__CPROVER_assert(" + h + "p, " + pre("[first, last) is a heap") + "); " +
               shuffle(r.l) + "_Bool " + h + " = 1; for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) +
               "; ++" + q + ") if (" + lt(el(q), el(q + " - 1")) + ") " + h + " = 0; __CPROVER_assume(" + h + "); })");
+}
+
+// SLV-205: the index of inplace_merge's middle in the range r of first:
+// an iterator of the same sequence, a constant position in the same array,
+// or an iterator of the same std::array.
+std::expected<std::string, std::string> Translator::middleIndex(const AlgoRange& r, const std::string& n,
+                                                                const Expr* first, const Expr* middle) {
+  if (r.spec != nullptr) {
+    auto mi = iterOf(middle);
+    if (!mi) return std::unexpected(n + ": " + mi.error());
+    TRY(mo, expr(mi->container));
+    if (mo != r.o) return fail(n + ": middle is an iterator of another container");
+    return mi->index;
+  }
+  auto f = array_positions::position(first, ctx_);
+  auto p = array_positions::position(middle, ctx_);
+  if (f && p && f->key == p->key && !p->runTimeLength()) return std::to_string(p->at) + "ul";
+  // SLV-134: a std::array iterator, as arrayIterRange reads first and last
+  if (auto am = arrayPosition(middle); am && *am) {
+    TRY(mo, expr((*am)->array));
+    if (mo != r.o) return fail(n + ": middle is an iterator of another array");
+    return "(unsigned long)(" + (*am)->index + ")";
+  } else if (am) {
+    return std::unexpected(am->error());
+  }
+  return fail(n + " with this middle (not translated yet)");
 }
 
 // std::max_element / std::min_element(first, last) utan jämförare, för

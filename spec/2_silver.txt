@@ -3958,6 +3958,22 @@ check that [first, last) is a valid range is std::sort's. A span made in
 the call (`std::ranges::sort(s.subspan(1))`) is not translated yet.
 
 
+SLV-205  std::inplace_merge
+std::inplace_merge(first, middle, last) and inplace_merge(first, middle,
+last, comp), over the ranges std::sort takes (iterators of a sequence,
+positions in an array, iterators of a std::array) with middle in the same
+one, shall be translated as std::stable_sort of [first, last) after
+checking its preconditions ([alg.merge]): `precondition of
+'std::inplace_merge': [first, middle) and [middle, last) are valid
+ranges`, and both halves sorted with respect to operator< or comp
+(`precondition of 'std::inplace_merge': [first, middle) and [middle,
+last) are sorted`), each element against the one before it in its half.
+A stable sort of two sorted halves is their stable merge: equivalent
+elements keep their order, those of the first half first. The comparator
+follows SLV-167 (std::less, std::greater) and SLV-203 (a comparator of
+the program, with the check that it is a strict weak ordering). The forms
+with an execution policy and std::ranges::inplace_merge are not translated
+yet.
 SLV-206  The heap operations
 std::make_heap, std::push_heap, std::pop_heap, std::sort_heap and
 std::is_heap over scalar elements, over the ranges std::sort takes, with
