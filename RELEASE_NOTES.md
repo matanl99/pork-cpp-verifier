@@ -181,6 +181,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (SLV-220): with a run-time destination in a std::array, Silver checks
   that it holds the range.
 
+- **Silver: replace_copy, remove_copy and rotate_copy between arrays**
+  (SLV-222, also the _if forms): with a run-time destination in a
+  std::array, Silver checks that it has room instead of "not supported".
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
