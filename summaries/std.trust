@@ -510,6 +510,15 @@ std::max_element
 std::min
 std::max
 std::clamp
+# [alg.min.max]: minmax gives a pair of the two values (by reference for
+# two arguments, which the loan model follows); the std::ranges forms of
+# min, max and clamp as the std:: ones (a result reference borrows the
+# arguments), and std::ranges::lexicographical_compare as the std:: one.
+std::minmax
+std::ranges::min
+std::ranges::max
+std::ranges::clamp
+std::ranges::lexicographical_compare
 std::ranges::__find_if_fn::operator()
 # Lambdas through `calls` in std.txt, like for_each/any_of.
 std::for_each_n
