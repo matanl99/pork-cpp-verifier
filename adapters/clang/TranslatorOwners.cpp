@@ -411,7 +411,7 @@ std::vector<std::string> Translator::stdExceptionChain(const std::string& e) {
   if (e == "std::out_of_range" || e == "std::domain_error" || e == "std::invalid_argument" ||
       e == "std::length_error")
     return {e, "std::logic_error", "std::exception"};
-  if (e == "std::bad_optional_access") return {e, "std::exception"};
+  if (e == "std::bad_optional_access" || e == "std::bad_variant_access") return {e, "std::exception"};
   if (e == "std::bad_function_call") return {e, "std::exception"};
   if (e == "std::bad_expected_access") return {e, "std::exception"};
   return {e};
@@ -1826,8 +1826,17 @@ Text Translator::optionalStruct(const ClassTemplateSpecializationDecl& spec) {
 // *o på en väg: ett lvalue med kontrollen vid anropet, så att fyndet får
 // anropets rad och skrivningar (*o = x, o->f = x) fungerar.
 std::string Translator::optionalDeref(const std::string& o, const std::string& member) {
-  return "(*(__CPROVER_assert(" + o + ".has, " +
-         quoted("precondition of 'std::optional::" + member + "': has_value()") + "), &" + o + ".v))";
+  return "(*(" + optionalCheck(o + ".has", member) + ", &" + o + ".v))";
+}
+
+// [optional.observe]: operator* and operator-> have the precondition
+// has_value(); value() throws std::bad_optional_access, which an enclosing
+// handler may catch (SLV-43).
+std::string Translator::optionalCheck(const std::string& cond, const std::string& member) {
+  if (member == "value")
+    return check(cond, "std::optional::value throws std::bad_optional_access: !has_value()",
+                 "std::bad_optional_access");
+  return check(cond, "precondition of 'std::optional::" + member + "': has_value()");
 }
 
 std::string Translator::optionalHelper(const std::string& structName) {
@@ -2198,8 +2207,7 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
     if (!isPath(object)) {
       // Kontrollen vid anropet (inte i en hjälpfunktion), så att fyndet får källraden.
       std::string t = "pork_opt" + std::to_string(++loops_);
-      return "({ " + name + " " + t + " = " + o + "; __CPROVER_assert(" + t + ".has, " +
-             quoted("precondition of 'std::optional::" + member + "': has_value()") + "); " + t + ".v; })";
+      return "({ " + name + " " + t + " = " + o + "; " + optionalCheck(t + ".has", member) + "; " + t + ".v; })";
     }
     return optionalDeref(o, member);
   }

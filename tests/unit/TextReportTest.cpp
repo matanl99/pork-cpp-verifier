@@ -789,7 +789,8 @@ TEST(HelpFor, EachEntryHasTheTextsItQuotes) {
   EXPECT_EQ(pork::helpFor("precondition of 'std::optional::operator->': has_value() at a.cpp:3"), "HLP-OPTIONAL-1");
   EXPECT_EQ(pork::helpFor("precondition of 'std::optional::operator*': has_value() at a.cpp:4 (+1 more)"),
             "HLP-OPTIONAL-1");
-  EXPECT_EQ(pork::helpFor("precondition of 'std::optional::value': has_value() at a.cpp:5"), "HLP-OPTIONAL-1");
+  EXPECT_EQ(pork::helpFor("std::optional::value throws std::bad_optional_access: !has_value() at a.cpp:5"),
+            "HLP-OPTIONAL-1");
 }
 
 TEST(HelpFor, NoEntryRatherThanTheWrongOne) {

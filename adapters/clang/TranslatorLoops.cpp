@@ -805,9 +805,7 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
   std::string member = memberName(*md);
   unsigned nargs = c->getNumArgs() - first;
   if (optionalSpec(md->getParent()) && (member == "operator*" || member == "value") && nargs == 0)
-    return std::pair{"__CPROVER_assert(" + o + ".has, " +
-                         quoted("precondition of 'std::optional::" + member + "': has_value()") + "); ",
-                     "&" + o + ".v"};
+    return std::pair{optionalCheck(o + ".has", member) + "; ", "&" + o + ".v"};
   // SLV-113: a reference to the value or the error of a std::expected.
   if (const auto* xs = expectedSpec(ctx_.getCanonicalTagType(md->getParent())); xs != nullptr && nargs == 0) {
     bool hasValue = !expectedValue(*xs)->isVoidType();

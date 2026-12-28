@@ -475,7 +475,8 @@ class Translator {
   Text cRecord(const RecordDecl& rd);
   std::optional<std::string> baseConstructorProblem(const CXXRecordDecl& rd);
   Text optionalStruct(const ClassTemplateSpecializationDecl& spec);
-  static std::string optionalDeref(const std::string& o, const std::string& member);
+  std::string optionalDeref(const std::string& o, const std::string& member);
+  std::string optionalCheck(const std::string& cond, const std::string& member);
   static std::string optionalHelper(const std::string& structName);
   Text optionalPayload(const Expr* arg, QualType valueType);
   Text convertedTo(const Expr* arg, QualType to);
@@ -632,7 +633,7 @@ class Translator {
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
   Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);
   Text variantDefault(const ClassTemplateSpecializationDecl& spec);
-  static std::string variantAlt(const std::string& v, std::size_t k, const std::string& what);
+  std::string variantAlt(const std::string& v, std::size_t k, const std::string& what);
   std::optional<Text> variantFunction(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> getIfTest(const Expr* e);
   Text variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,

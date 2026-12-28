@@ -38,7 +38,7 @@ bool is_null(const Json& j) { return j.index() == 0 && std::get<0>(j) == nullptr
 
 // The comparison is always true; the std::get before it is still checked.
 // rules: SLV-25
-// expect: stone: not silver: precondition of 'std::get': holds_alternative
+// expect: stone: not silver: std::get throws std::bad_variant_access: !holds_alternative
 int null_unchecked(const Json& j) { return std::get<std::nullptr_t>(j) == nullptr ? 1 : 0; }
 
 // rules: SLV-25
@@ -67,7 +67,7 @@ struct Slot {
 int slot_value(const Slot& s) { return s.v.index() == 0 ? 0 : std::get<int>(s.v); }
 
 // rules: SLV-25
-// expect: stone: not silver: precondition of 'std::get': holds_alternative
+// expect: stone: not silver: std::get throws std::bad_variant_access: !holds_alternative
 int slot_unchecked(const Slot& s) {
   static_cast<void>(std::get<std::monostate>(s.v));
   return 1;

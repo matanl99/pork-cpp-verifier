@@ -36,7 +36,7 @@ Command make_pass(int a, int b) { return PassTo{a, b}; }
 int made_pass_receiver(int a) { const Command c = make_pass(a, 7); return std::get<PassTo>(c).receiver; }
 
 // rules: SLV-25
-// expect: stone: not silver: precondition of 'std::get'
+// expect: stone: not silver: std::get throws std::bad_variant_access
 int receiver_any(const Command& c) { return std::get<PassTo>(c).receiver; }
 
 // rules: SLV-25
@@ -130,7 +130,7 @@ int receiver_of(int player, int receiver) {
   return std::get<PassTo>(*c).receiver;
 }
 // rules: SLV-25
-// expect: stone: not silver: precondition of 'std::get'
+// expect: stone: not silver: std::get throws std::bad_variant_access
 int wrong_alternative(int player, int receiver) {
   const auto c = parsed_pass(player, receiver);
   if (!c) return -1;

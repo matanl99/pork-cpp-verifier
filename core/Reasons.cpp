@@ -59,7 +59,8 @@ struct HelpRule {
 const HelpRule kHelp[] = {
     {"HLP-PRE-WRAP-1", ", which wraps around, the proof holds\\)"},
     {"HLP-POST-1", " in place of its contract the proof holds: its postcondition says too little\\)"},
-    {"HLP-OPTIONAL-1", "^precondition of 'std::optional::(operator\\*|operator->|value)': has_value\\(\\)"},
+    {"HLP-OPTIONAL-1", "^precondition of 'std::optional::(operator\\*|operator->)': has_value\\(\\)|"
+                       "^std::optional::value throws std::bad_optional_access: !has_value\\(\\)"},
     {"HLP-UARRAY-1", "^precondition of 'std::unique_ptr<T\\[\\]>::operator\\[\\]': "},
     {"HLP-SPAN-1", "^unsupported expression: ArraySubscriptExpr on a pointer|^pointer arithmetic or ordering"},
     {"HLP-MEMCPY-1", "^mem(cpy|move) other than between whole objects"},

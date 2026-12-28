@@ -539,7 +539,13 @@ bool Checker::catchableType(const CXXRecordDecl& rd) {
   static const std::set<std::string> allowed = {
       "std::exception",    "std::bad_alloc",     "std::logic_error",      "std::domain_error",
       "std::invalid_argument", "std::length_error", "std::out_of_range", "std::runtime_error",
-      "std::range_error",  "std::overflow_error", "std::underflow_error"};
+      "std::range_error",  "std::overflow_error", "std::underflow_error",
+      // [optional.bad.access], [variant.bad.access], [expected.bad],
+      // [expected.bad.void], [any.bad.any.cast], [bad.cast]: what value(),
+      // get, any_cast and std::expected::value throw; all derive from
+      // std::exception.
+      "std::bad_optional_access", "std::bad_variant_access", "std::bad_expected_access", "std::bad_any_cast",
+      "std::bad_cast"};
   if (pork::library::systemDeclaration(rd) && allowed.contains(rd.getQualifiedNameAsString()))
     return true;
   return ownException(&rd);  // the thrower checked the class
@@ -602,7 +608,8 @@ Reason Checker::tryStmt(const CXXTryStmt& ts) {
       caught = e->getAsCXXRecordDecl();
       std::string name = e.getUnqualifiedType().getAsString();
       if (caught == nullptr || !catchableType(*caught))
-        return "catches " + name + " (STN-175: only std::exception, the <stdexcept> types, std::bad_alloc and classes derived from them)";
+        return "catches " + name + " (STN-175: only std::exception, the <stdexcept> types, std::bad_alloc, the "
+               "vocabulary types' exceptions and classes derived from them)";
       if (ref == nullptr) return "catches " + name + " by value (STN-175: catch (const E&) or catch (...))";
       if (!e.isConstQualified() || e.isVolatileQualified())
         return "catches " + name + " by non-const reference (STN-175: catch (const E&) or catch (...))";

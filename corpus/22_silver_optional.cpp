@@ -22,7 +22,7 @@ int or_zero(std::optional<int> o) { return o.value_or(0); }
 int deref_any(std::optional<int> o) { return *o; }
 
 // rules: SLV-14
-// expect: stone: not silver: precondition of 'std::optional::value'
+// expect: stone: not silver: std::optional::value throws std::bad_optional_access
 int value_any(const std::optional<int>& o) { return o.value(); }
 
 // rules: SLV-14, SLV-23

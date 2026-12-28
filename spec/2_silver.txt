@@ -99,7 +99,9 @@ SLV-12  Dereference of a null pointer (get_if, STN-39; nullable return,
         STN-11)
 SLV-13  std::vector access out of range (operator[], at, front, back on an
         empty vector, pop_back on an empty vector)
-SLV-14  std::optional access without a value (operator*, ->, value)
+SLV-14  std::optional access without a value (operator*, ->, value; value()
+        throws std::bad_optional_access, and std::get of a variant
+        std::bad_variant_access, which a handler may catch: SLV-43)
 SLV-15  std::span access out of range
 SLV-16  Loops beyond --unwind, recursion beyond the prover's rounds (SLV-86)
 Each of SLV-5..16 shall be a check, and so shall the index check on owned
@@ -791,7 +793,10 @@ A try block (STN-175) shall be translated with its handlers, also a
 function-try-block, as a try block around the body. A throw
 statement in the body whose object is constructed quietly (below), and a std
 call that throws (`at` of vector, string, string_view, array and map:
-std::out_of_range; std::cyl_bessel_j: std::domain_error), shall leave for
+std::out_of_range; std::cyl_bessel_j: std::domain_error; value() of
+std::optional: std::bad_optional_access, [optional.observe]; std::get of a
+std::variant: std::bad_variant_access, [variant.get]; value() of
+std::expected: std::bad_expected_access), shall leave for
 the innermost enclosing handler that catches the exception (its class, a
 base of it in [std.exceptions], or `catch (...)`), after the try block's
 locals are destroyed; with no such handler it stays a check as above. A

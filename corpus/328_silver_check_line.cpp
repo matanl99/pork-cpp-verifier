@@ -30,7 +30,7 @@ inline std::optional<int> pick(bool b) {
 }
 
 // rules: SLV-14
-// expect: stone: not silver: precondition of 'std::optional::value': has_value() at 328_silver_check_line.cpp:35
+// expect: stone: not silver: std::optional::value throws std::bad_optional_access: !has_value() at 328_silver_check_line.cpp:35
 int value_of_result(bool b) {
   return pick(b).value();
 }

@@ -4,12 +4,14 @@
 
 - `not silver: precondition of 'std::optional::operator*': has_value()`
 - `not silver: precondition of 'std::optional::operator->': has_value()`
-- `not silver: precondition of 'std::optional::value': has_value()`
+- `not silver: std::optional::value throws std::bad_optional_access: !has_value()`
 
 **Why:** the `std::optional` may be empty at that line, and reading an empty one is an
 error. Silver checks every access to the value.
 
-**Instead:** check before reading, or give a value for the missing case.
+**Instead:** check before reading, or give a value for the missing case. A
+`value()` inside a try block with a handler for std::bad_optional_access (or
+std::exception) is not a finding: the empty case leaves for the handler.
 
 ```cpp
 std::optional<std::size_t> find(std::span<const int> a, int x);

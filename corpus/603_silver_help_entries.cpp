@@ -174,7 +174,7 @@ int slot_value(const std::optional<Slot>& s) { return s->v; }
 
 // help: HLP-OPTIONAL-1
 // rules: SLV-23
-// expect: stone: not silver: precondition of 'std::optional::value': has_value()
+// expect: stone: not silver: std::optional::value throws std::bad_optional_access: !has_value()
 int count_or_fail(const std::optional<int>& n) { return n.value(); }
 
 struct Samples {

@@ -1035,9 +1035,12 @@ Text Translator::variantDefault(const ClassTemplateSpecializationDecl& spec) {
 }
 
 // Alternativ k i v (en väg): ett lvalue med kontroll att k är aktivt.
+// [variant.get]: std::get throws std::bad_variant_access when v holds
+// another alternative, which an enclosing handler may catch (SLV-43).
 std::string Translator::variantAlt(const std::string& v, std::size_t k, const std::string& what) {
-  return "(*(__CPROVER_assert(" + v + ".index == " + std::to_string(k) + "ul, " +
-         quoted("precondition of '" + what + "': holds_alternative") + "), &" + v + ".u.a" + std::to_string(k) + "))";
+  return "(*(" + check(v + ".index == " + std::to_string(k) + "ul", what + " throws std::bad_variant_access: !holds_alternative",
+                       "std::bad_variant_access") +
+         ", &" + v + ".u.a" + std::to_string(k) + "))";
 }
 
 // [variant.get]: std::get_if<T>(&v) and std::get_if<I>(&v) are null
