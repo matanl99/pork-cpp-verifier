@@ -940,6 +940,9 @@ is not checked as an expression. `decltype(auto)` follows the language:
 or a parameter), and is judged as one.
 
 STN-177  Comparators that are not a strict weak ordering  [rejects]
+The final projection of std::ranges::sort or std::ranges::stable_sort
+computes a key. Its unary call operator carries no strict weak ordering
+requirement. That requirement applies to the comparator on the keys.
 A container that orders its elements (std::set, std::multiset, std::map,
 std::multimap, std::priority_queue) and an algorithm that sorts or searches
 by an order (std::sort, std::stable_sort, std::partial_sort, nth_element,

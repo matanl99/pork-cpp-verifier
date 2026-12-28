@@ -3961,10 +3961,19 @@ field is checked for NaN as in SLV-95. std::ranges::stable_sort(r, comp,
 equivalent keep their relative order ([stable.sort]). The comparator then
 compares fields, so the order of P itself (an operator< or operator<=> of
 the program, which SLV-110 proves a strict weak order where it compares)
-takes no part and is not required. Other projections,
-and the projection of the other algorithms, are not translated yet.
+takes no part and is not required. A captureless lambda projection
+taking the element by value or const reference and returning an integer
+or enumeration is evaluated on both elements before the comparison.
+The check of SLV-203 then compares the projected keys.
 
 SLV-203  Sorting with a comparator of the program
+When the order comes from the element itself, a unique user-written
+operator< (operator> for descending order), or an operator<=> with a
+supported ordering result, is checked and called on whole elements.
+This covers trivially copyable classes without bases or conversions.
+A three-way comparison uses the sign of its result. The same rules for
+equivalent elements and stable sorting apply.
+
 std::sort(first, last, comp), std::stable_sort(first, last, comp),
 std::ranges::sort(r, comp) and std::ranges::stable_sort(r, comp), over
 the ranges of SLV-95, SLV-131 and SLV-202 (also with the projection

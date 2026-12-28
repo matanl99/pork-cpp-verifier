@@ -1940,11 +1940,19 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     // a comparator from the program is assumed to be a strict weak
     // order; Silver proves it on the function that compares.
     std::vector<std::pair<const FunctionDecl*, std::string>> cmps;
-    for (const ParmVarDecl* p : callee.parameters())
+    // The last parameter of a ranges sort is its projection. A unary
+    // projection is not a predicate on two values (STN-177).
+    const bool projected = trustName(callee) == "std::ranges::sort" ||
+                           trustName(callee) == "std::ranges::stable_sort";
+    for (const ParmVarDecl* p : callee.parameters()) {
+      if (projected && p == callee.parameters().back()) continue;
       for (auto& c : comparatorsOfType(p->getType())) cmps.push_back(std::move(c));
+    }
     if (const CallExpr* call = currentCall(callee))
-      for (const Expr* arg : call->arguments())
+      for (const Expr* arg : call->arguments()) {
+        if (projected && arg == call->getArg(call->getNumArgs() - 1)) continue;
         for (auto& c : programComparators(arg)) cmps.push_back(std::move(c));
+      }
     // with no comparator of the program, the elements' own operator<
     // (operator> for std::greater) is the function that compares.
     if (const CallExpr* call = currentCall(callee); call != nullptr && cmps.empty())

@@ -2113,6 +2113,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
+  const LambdaExpr* projection = nullptr;
+  const Expr* stdOrder = nullptr;
   const FieldDecl* key = nullptr;  // ranges::sort's projection &P::k
   const Expr* comp = nullptr;      // SLV-203: sort's comparator, a lambda or function of the program
   const Expr* middle = nullptr;    // SLV-205: inplace_merge's middle
@@ -2168,12 +2170,14 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     bool defaults = c.getNumArgs() >= 2;
     if (c.getNumArgs() > ci && !isa<CXXDefaultArgExpr>(c.getArg(ci))) {
       greater = orderObject(c.getArg(ci));
+      if (greater) stdOrder = c.getArg(ci);
       if (!greater) comp = c.getArg(ci);
     }
     // SLV-202: the projection `&P::k` (STN-261), a field of the elements.
     if (c.getNumArgs() > ci + 1 && !isa<CXXDefaultArgExpr>(c.getArg(ci + 1))) {
       key = projectedField(c.getArg(ci + 1));
-      defaults = defaults && key != nullptr;
+      if (!key) projection = dyn_cast<LambdaExpr>(operationArgument(c.getArg(ci + 1)));
+      defaults = defaults && (key != nullptr || projection != nullptr);
     }
     for (unsigned i = ci + 2; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
     if (!defaults) return Text(fail(n + " with these arguments (not translated yet)"));
@@ -2205,6 +2209,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     // SLV-203: another comparator is called as the program's function.
     if (sort && c.getNumArgs() == 3) {
       greater = orderObject(c.getArg(2));
+      if (greater) stdOrder = c.getArg(2);
       if (!greater) comp = c.getArg(2);
       want = 3;
     }
@@ -2247,6 +2252,9 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     return std::nullopt;
   }
   if (base.empty()) base = n;
+  const bool sorting = n == "std::sort" || n == "std::stable_sort" ||
+                       n == "std::ranges::sort" || n == "std::ranges::stable_sort";
+  const bool records = sorting || comp != nullptr || key != nullptr;
   AlgoRange r;
   if (const auto length = whole != nullptr ? fixedArrayLength(whole->getType()) : std::nullopt) {
     // SLV-131: all of a std::array or a C array, as std::sort over its two
@@ -2255,7 +2263,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
                       ? QualType(whole->getType().getNonReferenceType()->getArrayElementTypeNoTypeQual(), 0)
                       : stdArrayElement(whole->getType());
     et = et.getCanonicalType();
-    if (!projectable(et, key) && (comp == nullptr || key != nullptr || !et->isRecordType()))
+    if (!projectable(et, key) && ((!sorting && comp == nullptr) || key != nullptr || !et->isRecordType()))
       return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
@@ -2265,27 +2273,27 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     r.data = ".v";
     r.size = std::to_string(*length) + "ul";
   } else if (whole != nullptr && silverSpanSpec(whole->getType().getNonReferenceType()) != nullptr) {
-    auto sr = spanRange(n, whole, true, comp != nullptr || key != nullptr);  // SLV-204: all of a std::span
+    auto sr = spanRange(n, whole, true, records);  // SLV-204: all of a std::span
     if (!sr) return Text(std::unexpected(sr.error()));
     r = *sr;
   } else if (whole != nullptr) {
     const auto* spec = sequenceSpec(whole->getType());
     QualType et = optionalValue(*spec).getCanonicalType();
-    if (!projectable(et, key) && (comp == nullptr || key != nullptr || !et->isRecordType()))
+    if (!projectable(et, key) && ((!sorting && comp == nullptr) || key != nullptr || !et->isRecordType()))
       return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
     r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
   } else if (const Expr* s = wholeSpan(first, last)) {  // SLV-95: all of a std::span
-    auto sr = spanRange(n, s, base != "std::fill", comp != nullptr || key != nullptr);
+    auto sr = spanRange(n, s, base != "std::fill", records);
     if (!sr) return Text(std::unexpected(sr.error()));
     r = *sr;
-  } else if (auto pr = positionRange(n, first, last, base != "std::fill", comp != nullptr || key != nullptr)) {  // STN-191
+  } else if (auto pr = positionRange(n, first, last, base != "std::fill", records)) {  // STN-191
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
   } else {
-    auto ar = algoRange(n, first, last, base != "std::fill", comp != nullptr || key != nullptr);
+    auto ar = algoRange(n, first, last, base != "std::fill", records);
     if (!ar) return Text(std::unexpected(ar.error()));
     r = *ar;
   }
@@ -2421,7 +2429,24 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     head += "unsigned long " + m + " = " + *mi + "; __CPROVER_assert(" + r.f + " <= " + m + " && " + m + " <= " + r.l +
             ", " + quoted("precondition of '" + n + "': [first, middle) and [middle, last) are valid ranges") + "); ";
   }
-  if (comp != nullptr) return comparatorSort(r, n, comp, key, stable, head, m);
+  // A typed standard comparator can convert the key before comparing.
+  // Never substitute a comparison of the original values in that case.
+  if (stdOrder && (projection || (!key && elementOf(r)->isRecordType()))) {
+    const auto* cls = dyn_cast_or_null<ClassTemplateSpecializationDecl>(stdOrder->getType()->getAsCXXRecordDecl());
+    if (cls && cls->getTemplateArgs().size() == 1) {
+      QualType arg = cls->getTemplateArgs()[0].getAsType();
+      QualType value = elementOf(r).getCanonicalType().getUnqualifiedType();
+      if (projection) {
+        const auto* op = callOperatorFor(*projection, value);
+        if (!op) return Text(fail(n + " with this projection"));
+        value = op->getReturnType();
+      }
+      if (!arg->isVoidType() && !ctx_.hasSameUnqualifiedType(arg, value))
+        return Text(fail(n + " with a converting comparator"));
+    }
+  }
+  if (comp != nullptr || projection != nullptr || (key == nullptr && elementOf(r)->isRecordType()))
+    return comparatorSort(r, n, comp, key, stable, head, m, projection, greater.value_or(false));
   if (!m.empty()) {
     // both halves sorted with respect to operator< (or std::greater)
     std::string cur = at(r.o + r.data + "[" + i + "]"), pre = at(r.o + r.data + "[" + i + " - 1]");
@@ -2600,18 +2625,28 @@ std::optional<Text> Translator::extremaCall(const CallExpr& c, const VarDecl* lo
 // prev) nor comp(prev, t)), by a free choice.
 std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(const AlgoRange& r,
                                                                              const std::string& n, const Expr* comp,
-                                                                             const FieldDecl* key, bool descending) {
+                                                                             const FieldDecl* key, bool descending,
+                                                                             const LambdaExpr* projection) {
   std::string k = std::to_string(loops_);
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
   // A function object of the program: its value once, as the copy the
   // algorithm takes ([alg.sorting] takes comp by value).
   std::string fobj = "pork_afo" + k, bindObject;
   bool hasObject = false;
+  // [alg.sorting]: the projection runs on each element before comparison.
+  const CXXMethodDecl* project = nullptr;
+  if (projection != nullptr) {
+    project = callOperatorFor(*projection, vt.getCanonicalType().getUnqualifiedType());
+    if (projection->capture_size() || project == nullptr || !project->isConst() || project->getNumParams() != 1 ||
+        !readsKey(project->getParamDecl(0)->getType(), vt) || !project->getReturnType()->isIntegralOrEnumerationType())
+      return fail(n + " with this projection (not translated yet)");
+    vt = project->getReturnType().getCanonicalType().getUnqualifiedType();
+  }
   const FunctionDecl* own = nullptr;
   const Expr* op = comp ? operationArgument(comp) : nullptr;
-  if (!op) {
+  if (!op && !project) {
     const auto* rd = vt->getAsCXXRecordDecl();
-    if (!rd) return fail(n + " without a class comparison");
+    if (!rd || !rd->isTriviallyCopyable() || rd->getNumBases()) return fail(n + " without a supported class comparison");
     auto ops = userOrdering(rd, descending);
     if (ops.size() != 1) return fail(n + " with ambiguous or implicit ordering");
     own = ops.front();
@@ -2621,7 +2656,7 @@ std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(co
                                                      : !own->getReturnType()->isBooleanType())
       return fail(n + " with this comparison result");
     out_.orderChecked.insert(usrOf(*own));
-  } else if (auto f = functionObjectOperator(op->getType(), n, true)) {
+  } else if (auto f = op ? functionObjectOperator(op->getType(), n, true) : std::nullopt) {
     if (!*f) return std::unexpected(f->error());
     TRY(ft, cType(op->getType().getCanonicalType().getNonReferenceType().getUnqualifiedType()));
     TRY(fv, expr(op));
@@ -2629,15 +2664,25 @@ std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(co
     hasObject = true;
   }
   // `_Bool name = comp(x, y);`
-  auto less = [this, n, comp, vt, key, fobj, hasObject, own, descending](const std::string& name, const std::string& x,
-                                                         const std::string& y) -> Text {
+  auto less = [this, n, comp, vt, key, fobj, hasObject, own, descending, project, projection](
+                  const std::string& name, const std::string& x, const std::string& y) -> Text {
     auto at = [&](const std::string& e) { return key != nullptr ? "(" + e + ")." + key->getNameAsString() : e; };
     if (own) {
       TRY(test, isa<CXXMethodDecl>(own) ? keyMethodCall(*own, x, {y}) : keyMethodCall(*own, "", {x, y}));
       std::string relation = own->getOverloadedOperator() == OO_Spaceship ? (descending ? " > 0" : " < 0") : "";
       return "_Bool " + name + " = (" + test + ")" + relation + "; ";
     }
-    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y), hasObject ? &fobj : nullptr);
+    std::string left = at(x), right = at(y);
+    if (project != nullptr) {
+      const bool pointer = viaPointer(project->getParamDecl(0)->getType(), project);
+      TRY(px, lambdaCall(*project, *projection, nullptr, {pointer ? "&" + x : x}));
+      TRY(py, lambdaCall(*project, *projection, nullptr, {pointer ? "&" + y : y}));
+      left = px;
+      right = py;
+      if (comp == nullptr)
+        return "_Bool " + name + " = (" + left + (descending ? ") > (" : ") < (") + right + "); ";
+    }
+    auto bc = binaryCall(n, comp, vt, left, vt, right, hasObject ? &fobj : nullptr);
     if (!bc) return std::unexpected(bc.error());
     // SLV-110 needs no proof of the order of what compares here: the
     // check below is its precondition on these elements. A generic
@@ -2676,8 +2721,9 @@ std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(co
 }
 
 Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key,
-                                bool stable, const std::string& head, const std::string& middle) {
-  auto order = programOrder(r, n, comp, key);
+                                bool stable, const std::string& head, const std::string& middle,
+                                const LambdaExpr* projection, bool descending) {
+  auto order = programOrder(r, n, comp, key, descending, projection);
   if (!order) return std::unexpected(order.error());
   const ProgramOrder& po = *order;
   const auto& less = po.less;
