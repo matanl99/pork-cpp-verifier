@@ -4,7 +4,7 @@
 // SLV-21: std::midpoint of two integers has a contract in contracts/std.c:
 // half the sum, rounded towards the first argument, with no precondition
 // and no overflow. A function that averages with it is Silver where
-// (a + b) / 2 overflows. The floating-point overload has no contract.
+// (a + b) / 2 overflows. The double overload scales large operands before adding.
 
 #include <climits>
 #include <cstdint>
@@ -65,5 +65,5 @@ int towards_b(int a, int b) {
 }
 
 // rules: SLV-21
-// expect: stone: not silver (not supported): no contract for 'std::midpoint'
+// expect: silver: assuming std::midpoint
 double of_doubles(double a, double b) { return std::midpoint(a, b); }

@@ -459,6 +459,8 @@ free size(range,...) ssize(range,...) empty(range,...) : reads
 # by lookup), a position in r that changes nothing, as `c.end()`.
 free begin(range,...) end(range,...) cbegin(range,...) cend(range,...) : access
 free rbegin(range,...) rend(range,...) crbegin(range,...) crend(range,...) : access
+# [numeric.ops.midpoint]: the result stays in the common array.
+free std::midpoint(iterator,iterator) : reads interval(0,1) resultIn(0)
 # [range.iter.op.distance]: ranges::distance(r) counts the range.
 free distance(range,...) : reads
 free copy(range,...) move(range,...) : default reach(1,0) resultInEach

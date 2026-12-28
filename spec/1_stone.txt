@@ -1065,6 +1065,12 @@ std::for_each and std::for_each_n are not marked: their function may modify
 the elements through the iterator ([alg.foreach]).
 
 STN-191  Positions in an owned array  [allows]
+The two positions given to std::midpoint shall refer to the same array.
+Either may precede the other ([numeric.ops.midpoint]).
+For partial_sum, adjacent_difference, inclusive_scan and exclusive_scan
+with discarded result, a third pointer may be the output position. Its
+array shall have room for the entire input range. Require the same start
+for in-place output, otherwise distinct arrays known not to alias.
 A pointer into an array whose length N is in its type (a local, a parameter
 `T (&a)[N]`, a field reached through `.` or `this`, a row `m[k]` with a
 constant k) shall be allowed, as an exception to STN-39, in the forms where

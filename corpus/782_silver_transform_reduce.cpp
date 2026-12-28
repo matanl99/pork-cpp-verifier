@@ -62,7 +62,7 @@ int regrouped(int top) {
 }
 
 // rules: SLV-171
-// expect: stone: not silver: cannot translate to C: std::transform_reduce with an operation other than std::plus
+// expect: silver: assuming
 int product(std::array<int, 3> q) {
     return std::transform_reduce(q.begin(), q.end(), 1, std::multiplies<int>{}, [](int e) { return e % 3; });
 }

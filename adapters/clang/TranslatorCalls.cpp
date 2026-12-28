@@ -1069,6 +1069,39 @@ Text Translator::call(const CallExpr& c) {
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && f->getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())
     openRound("the recursive call", lineOf(c.getBeginLoc()));
+  if (const auto* f = c.getDirectCallee(); f && c.getNumArgs() == 2 && library::systemDeclaration(*f)) {
+    const std::string n = f->getQualifiedNameAsString();
+    if (n == "std::gcd" || n == "std::lcm") {
+      QualType t = c.getType().getCanonicalType();
+      if (!t->isIntegerType() || ctx_.getTypeSize(t) > 64) return fail(n + " with this common type");
+      const unsigned width = ctx_.getTypeSize(t);
+      const auto limit = t->isSignedIntegerType() ? llvm::APInt::getSignedMaxValue(width) : llvm::APInt::getMaxValue(width);
+      const std::string max = llvm::toString(limit, 10, false) + "ull";
+      TRY(ct, cType(t));
+      std::string k = std::to_string(++loops_), a = "pork_ma" + k, b = "pork_mb" + k;
+      std::string code = "({ ";
+      for (unsigned j = 0; j < 2; ++j) {
+        const Expr* arg = c.getArg(j);
+        TRY(v, expr(arg));
+        TRY(at, cType(arg->getType().getCanonicalType().getUnqualifiedType()));
+        std::string u = j ? b : a, raw = u + "_raw";
+        // Take the magnitude in unsigned arithmetic, including INT_MIN.
+        code += at + " " + raw + " = " + v + "; unsigned long long " + u + " = ";
+        if (arg->getType()->isSignedIntegerType())
+          code += raw + " < 0 ? (unsigned long long)(-(" + raw + " + 1)) + 1ull : ";
+        code += "(unsigned long long)" + raw + "; __CPROVER_assert(" + u + " <= " + max + ", " +
+                quoted("precondition of '" + n + "': magnitudes are representable") + "); ";
+      }
+      const std::string x = a + "_x", y = b + "_y", r = a + "_r";
+      code += "unsigned long long " + x + " = " + a + ", " + y + " = " + b + "; while (" + y + " != 0) { "
+              "unsigned long long " + r + " = " + x + " % " + y + "; " + x + " = " + y + "; " + y + " = " + r + "; } ";
+      if (n == "std::lcm")
+        code += "if (" + b + " != 0) { " + x + " = " + a + " / " + x + "; __CPROVER_assert(" + x + " <= " + max +
+                " / " + b + ", " + quoted("precondition of 'std::lcm': result is representable") + "); " +
+                x + " *= " + b + "; } else " + x + " = 0; ";
+      return code + "(" + ct + ")" + x + "; })";
+    }
+  }
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
                                                         uniqueSpec(oc->getArg(0)->getType()) != nullptr)
     if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-77: förstör det gamla

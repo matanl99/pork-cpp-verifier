@@ -423,8 +423,8 @@ PORK_CLAMP(unsigned char, unsigned_char)
 // --- midpoint of integers ([numeric.ops.midpoint]) ---------------------------
 // Half the sum, rounded towards a when it is odd; no precondition. Exact and
 // without arithmetic that wraps: the halves are summed, then the two
-// remainders (each -1, 0 or 1) decide the last step. The floating-point and
-// pointer overloads have no contract.
+// remainders (each -1, 0 or 1) decide the last step. The pointer overload uses
+// the array position model.
 
 #define PORK_MIDPOINT(T, N)                                                    \
   T std__midpoint__##N##__##N(T a, T b) {                                      \
@@ -448,6 +448,19 @@ PORK_MIDPOINT(unsigned short, unsigned_short)
 PORK_MIDPOINT(char, char)
 PORK_MIDPOINT(signed char, signed_char)
 PORK_MIDPOINT(unsigned char, unsigned_char)
+
+// [numeric.ops.midpoint]: finite binary64 operands. Add first when
+// the sum cannot overflow. Otherwise at least one exponent is 1023.
+// A term below one then cannot affect rounding, even at the boundary
+// of a binade. All remaining halvings are exact.
+double std__midpoint__double__double(double a, double b) {
+  double x = a < 0 ? -a : a;
+  double y = b < 0 ? -b : b;
+  if (x < 0x1p1023 && y < 0x1p1023) return (a + b) * 0.5;
+  if (x < 1.0) return b * 0.5;
+  if (y < 1.0) return a * 0.5;
+  return a * 0.5 + b * 0.5;
+}
 
 // --- <bit>: popcount, countl_zero, countr_zero, countl_one, countr_one, ----
 // bit_width, has_single_bit, bit_floor, bit_ceil, rotl, rotr ([bit])

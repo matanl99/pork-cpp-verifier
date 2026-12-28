@@ -666,6 +666,28 @@ class Finder : public DynamicRecursiveASTVisitor {
     if (pointers.size() == 3 && pointers[0] >= object && pointers[1] == pointers[0] + 1 &&
         pointers[2] == pointers[1] + 1) {
       const unsigned i = pointers[0] - object;
+      // STN-191: scans write exactly last - first elements. Require
+      // known bounds and either in-place output or distinct storage.
+      if (i == 0 && object == 0 && unused && isRange_(*f, 0, 1)) {
+        const auto name = f->getQualifiedNameAsString();
+        if (name == "std::partial_sum" || name == "std::adjacent_difference" ||
+            name == "std::inclusive_scan" || name == "std::exclusive_scan") {
+          auto first = position(call->getArg(0), ctx_);
+          auto last = position(call->getArg(1), ctx_);
+          auto dest = position(call->getArg(2), ctx_);
+          if (!first || !last || !dest || !first->length || !last->length || !dest->length ||
+              first->key != last->key || first->at > last->at ||
+              last->at - first->at > *dest->length - dest->at)
+            return true;
+          if (first->key == dest->key ? first->at != dest->at
+                                      : throughReference(first->array) || throughReference(dest->array))
+            return true;
+          commit(*first);
+          commit(*last);
+          commit(*dest);
+          return true;
+        }
+      }
       if (!isRange_(*f, i, i + 1) || !isRange_(*f, i + 1, i + 2) || !isRange_(*f, i, i + 2)) return true;
       auto first = position(call->getArg(pointers[0]), ctx_);
       auto middle = position(call->getArg(pointers[1]), ctx_);

@@ -1067,10 +1067,12 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   // SLV-175: std::inclusive_scan(first, last, d_first) and
   // std::exclusive_scan(first, last, d_first, init) too, with std::plus.
   const bool inclusive = n == "std::inclusive_scan", exclusive = n == "std::exclusive_scan";
-  const bool partial = n == "std::partial_sum" || inclusive || exclusive;
+  const bool adjacent = n == "std::adjacent_difference";
+  const bool partial = n == "std::partial_sum" || inclusive || exclusive || adjacent;
   if (n != "std::transform" && !partial) return std::nullopt;
   const unsigned a0 = policyFirst(c) ? 1 : 0;
-  if (partial && (a0 != 0 || c.getNumArgs() != (exclusive ? 4u : 3u)))
+  if (partial && (a0 != 0 || c.getNumArgs() < (exclusive ? 4u : 3u) ||
+                  c.getNumArgs() > (inclusive || exclusive ? 5u : 4u)))
     return fail(n + " with these arguments (not translated yet)");
   // The binary form (first1, last1, first2, d_first, op) has one argument
   // more: the second input, read as far as the first range reaches.
@@ -1092,8 +1094,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     // own, or a position (arrayPosition).
     if (!position && !resultUnused(c))
       return fail(n + " over an array whose result is used (not translated yet)");
-    // The destination: an iterator of a std::array (Stone gives a C array
-    // to a std function as one range only).
+    // For scans Stone also checks a fixed-size C array destination.
     const Expr* d = c.getArg(ad);
     if (auto ap = arrayPosition(d)) {
       if (!*ap) return std::unexpected(ap->error());
@@ -1102,10 +1103,28 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
       dindex = "(unsigned long)(" + (*ap)->index + ")";
       dsize = std::to_string((*ap)->n) + "ul";
       dt = ownedArray((*ap)->array->getType())->getElementType();
+    } else if (auto pos = array_positions::position(d, ctx_); partial && pos && pos->length && pos->array &&
+               pos->array->getType()->isArrayType() && stablePath(pos->array)) {
+      TRY(o, expr(pos->array));
+      dobj = o;
+      dindex = std::to_string(pos->at) + "ul";
+      dsize = std::to_string(*pos->length) + "ul";
+      dt = pos->element;
     } else {
       return fail(n + " from an array into this container (not translated yet)");
     }
     ddata = ".v";
+  } else if (partial && wholeSpan(c.getArg(0), c.getArg(1))) {
+    const Expr* dest = spanBegin(c.getArg(ad));
+    if (!dest || !resultUnused(c)) return fail(n + " with this span destination");
+    auto src = spanRange(n, wholeSpan(c.getArg(0), c.getArg(1)), true);
+    if (!src) return std::unexpected(src.error());
+    r = *src;
+    TRY(o, expr(dest));
+    dobj = o;
+    dsize = o + ".size";
+    dindex = "0ul";
+    dt = spanElement(*silverSpanSpec(dest->getType().getNonReferenceType()));
   } else {
     auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
     if (!ar) return std::unexpected(ar.error());
@@ -1144,6 +1163,65 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
                           quoted("precondition of '" + n + "': d_first is first or the ranges do not overlap") + "); "
                     : "";
     const std::string at_dest = dobj + ddata + "[" + dd + " + (" + i + " - " + r.f + ")]";
+    if (adjacent) {
+      // Save the original element before the write, including in place.
+      if (dt != at || !at->isIntegerType() || at->isBooleanType() || ctx_.getTypeSize(at) < ctx_.getTypeSize(ctx_.IntTy))
+        return fail(n + " with these operand types");
+      TRY(ct, cType(at));
+      std::string prev = acc + "_prev", cur = acc + "_cur";
+      std::string step = acc + " = " + acc + " - " + prev + "; ";
+      if (c.getNumArgs() == 4) {
+        TRY(apply, accumulateStep(n, c.getArg(3), at, at, acc, prev));
+        step = apply;
+      }
+      return Iter{dcont, "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; " + room +
+                         overlapCheck + ct + " " + prev + "; for (unsigned long " + i + " = " + r.f + "; " +
+                         inRange(r, i) + " && " + dd + " + (" + i + " - " + r.f + ") < " + dsize + "; ++" + i +
+                         ") { " + ct + " " + cur + " = " + r.o + r.data + "[" + i + "], " + acc + " = " + cur +
+                         "; if (" + i + " != " + r.f + ") { " + step + " } " + at_dest + " = " + acc + "; " +
+                         prev + " = " + cur + "; } " + dd + " + (" + r.l + " - " + r.f + "); })"};
+    }
+    if (c.getNumArgs() > (exclusive ? 4u : 3u)) {
+      const Expr* op = c.getArg(exclusive ? 4 : 3);
+      if (dt != at || !at->isIntegerType() || at->isBooleanType() || ctx_.getTypeSize(at) < ctx_.getTypeSize(ctx_.IntTy))
+        return fail(n + " with these operand types");
+      TRY(ct, cType(at));
+      const bool seeded = exclusive || (inclusive && c.getNumArgs() == 5);
+      const std::string src = r.o + r.data + "[" + i + "]";
+      std::string code = "({ " + rangeHead(r, n) + "unsigned long " + dd + " = " + dindex + "; " + room + overlapCheck;
+      std::string loop = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+                         " && " + dd + " + (" + i + " - " + r.f + ") < " + dsize + "; ++" + i + ") { ";
+      if (!inclusive && !exclusive) {
+        TRY(step, accumulateStep(n, op, at, at, acc, src));
+        code += ct + " " + acc + "; " + loop + "if (" + i + " == " + r.f + ") " + acc + " = " + src +
+                "; else { " + step + " } " + at_dest + " = " + acc + "; } ";
+      } else {
+        // A scan preserves the order of its terms. Collapsing any
+        // adjacent pair repeatedly gives exactly all parenthesizations.
+        std::string terms = acc + "_terms", work = acc + "_work", len = acc + "_n", m = acc + "_m";
+        std::string h = acc + "_h", j = acc + "_j", cur = acc + "_cur";
+        std::string cap = "(" + (r.size.empty() ? bound() : r.size) + " + 1)";
+        code += ct + " " + terms + "[" + cap + "], " + work + "[" + cap + "]; unsigned long " + len + " = 0; ";
+        if (seeded) {
+          const Expr* init = c.getArg(exclusive ? 3 : 4);
+          if (!ctx_.hasSameUnqualifiedType(init->getType(), at)) return fail(n + " with a converting init");
+          TRY(v, expr(init));
+          code += terms + "[" + len + "++] = " + v + "; ";
+        }
+        code += loop + ct + " " + cur + " = " + src + "; ";
+        const std::string add = terms + "[" + len + "++] = " + cur + "; ";
+        if (inclusive) code += add;
+        TRY(step, accumulateStep(n, op, at, at, work + "[" + j + "]", work + "[" + j + " + 1]"));
+        code += "unsigned long " + m + " = " + len + "; for (unsigned long " + h + " = 0; " + h + " < " + m +
+                "; ++" + h + ") " + work + "[" + h + "] = " + terms + "[" + h + "]; while (" + m +
+                " > 1) { unsigned long " + j + " = " + nondet("unsigned long") + " % (" + m + " - 1); " + step +
+                " --" + m + "; for (unsigned long " + h + " = " + j + " + 1; " + h + " < " + m + "; ++" + h +
+                ") " + work + "[" + h + "] = " + work + "[" + h + " + 1]; } " + at_dest + " = " + work + "[0]; ";
+        if (exclusive) code += add;
+        code += "} ";
+      }
+      return Iter{dcont, code + dd + " + (" + r.l + " - " + r.f + "); })"};
+    }
     if (inclusive || exclusive) {
       // SLV-175: GENERALIZED_NONCOMMUTATIVE_SUM ([numerics.defns]) lets the
       // terms of each output be grouped in any way, in their order: every
@@ -1399,8 +1477,10 @@ bool Translator::prefixSum(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || policyFirst(c)) return false;
   std::string n = fd->getQualifiedNameAsString();
-  return ((n == "std::partial_sum" || n == "std::inclusive_scan") && c.getNumArgs() == 3) ||
-         (n == "std::exclusive_scan" && c.getNumArgs() == 4);
+  const unsigned size = c.getNumArgs();
+  return ((n == "std::partial_sum" || n == "std::adjacent_difference") && (size == 3 || size == 4)) ||
+         (n == "std::inclusive_scan" && size >= 3 && size <= 5) ||
+         (n == "std::exclusive_scan" && (size == 4 || size == 5));
 }
 
 // The value of e is not used: a statement of its own, or cast to void.
@@ -1532,7 +1612,9 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   // SLV-171: std::reduce(first, last[, init[, std::plus]]) ([reduce]) is the
   // same GENERALIZED_SUM with f the identity; without init it is T().
   const bool plain = n == "std::reduce";
-  if (n != "std::transform_reduce" && !plain) return std::nullopt;
+  const bool inner = n == "std::inner_product";
+  if (n != "std::transform_reduce" && !plain && !inner) return std::nullopt;
+  if (inner && c.getNumArgs() != 4 && c.getNumArgs() != 6) return Text(fail(n + " with these arguments"));
   // [transform.reduce] p1-p7: the forms with two ranges, (first1, last1,
   // first2, init) with the products as terms, and (first1, last1, first2,
   // init, reduce_op, transform_op).
@@ -1554,6 +1636,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   const LambdaExpr* redLe = nullptr;
   const VarDecl* redVar = nullptr;
   const CXXMethodDecl* redOp = nullptr;
+  const Expr* otherOp = nullptr;
   if ((!plain && na != 4) || (plain && na == a0 + 4)) {
     const CXXRecordDecl* rd = c.getArg(a0 + (two ? 4 : 3))->getType().getNonReferenceType()->getAsCXXRecordDecl();
     const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
@@ -1564,7 +1647,11 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
       QualType a = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
       plus = a->isVoidType() || a == rt;
     }
-    if (!plus) {
+    const Expr* candidate = c.getArg(a0 + (two ? 4 : 3));
+    if (inner || (!plus && !isa<LambdaExpr>(operationArgument(candidate)) &&
+                  !(rd && rd->isLambda()))) {
+      otherOp = candidate;
+    } else if (!plus) {
       // Another operation: a lambda without captures, not mutable, with two
       // parameters of type T (or const T&) and a result of type T.
       const Expr* q = c.getArg(a0 + (two ? 4 : 3));
@@ -1628,6 +1715,30 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   // of adding from the left, which the loop computes.
   auto finish = [&](const std::string& ct, const std::string& init, const std::string& term, const std::string& k,
                     const std::string& before) -> Text {
+    if (inner || otherOp) {
+      const std::string i = "pork_ai" + k, acc = "pork_acc" + k;
+      std::string code = "({ " + rangeHead(r, n) + before;
+      std::string loop = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") ";
+      if (inner) {
+        std::string step = acc + " = " + acc + " + (" + term + ");";
+        if (otherOp) {
+          TRY(apply, accumulateStep(n, otherOp, rt, rt, acc, term));
+          step = apply;
+        }
+        return code + ct + " " + acc + " = " + init + "; " + loop + "{ " + step + " } " + acc + "; })";
+      }
+      // GENERALIZED_SUM: merge any two different live terms in either
+      // order. The second slot is filled from the end of the live set.
+      std::string len = acc + "_n", a = acc + "_a", b = acc + "_b";
+      std::string cap = "(" + (r.size.empty() ? bound() : r.size) + " + 1)";
+      TRY(step, accumulateStep(n, otherOp, rt, rt, acc + "[" + a + "]", acc + "[" + b + "]"));
+      code += ct + " " + acc + "[" + cap + "]; " + acc + "[0] = " + init + "; unsigned long " + len + " = 1; " +
+              loop + acc + "[" + len + "++] = " + term + "; while (" + len + " > 1) { unsigned long " + a + " = " +
+              nondet("unsigned long") + " % " + len + ", " + b + " = " + nondet("unsigned long") + " % (" + len +
+              " - 1); if (" + b + " >= " + a + ") ++" + b + "; " + step + " --" + len + "; " + acc + "[" + b +
+              "] = " + acc + "[" + len + "]; } " + acc + "[0]; })";
+      return code;
+    }
     if (redOp == nullptr) return reduceLoop(r, n, rt, ct, init, term, k, before);
     std::string i = "pork_ai" + k, t = "pork_at" + k, v = "pork_av" + k, q = "pork_aq" + k;
     auto call = [&](const std::string& x, const std::string& y) -> Text {
@@ -1717,6 +1828,17 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
     std::string k = std::to_string(loops_);
     std::string e1 = r.o + r.data + "[pork_ai" + k + "]";
     return finish(ct, init, "((" + ct + ")" + e1 + " * (" + ct + ")" + e2of("pork_ai" + k) + ")", k, second);
+  }
+  if (two && ctx_.hasSameUnqualifiedType(et, rt) && ctx_.hasSameUnqualifiedType(et2, rt)) {
+    const auto* rd = c.getArg(5)->getType()->getAsCXXRecordDecl();
+    if (!rd || !rd->isLambda()) {
+      TRY(ct, cType(rt));
+      TRY(init, expr(c.getArg(initArg)));
+      std::string k = std::to_string(++loops_), i = "pork_ai" + k, val = "pork_product" + k;
+      TRY(step, accumulateStep(n, c.getArg(5), rt, rt, val, e2of(i)));
+      return finish(ct, init, "({ " + ct + " " + val + " = " + r.o + r.data + "[" + i + "]; " + step +
+                    " " + val + "; })", k, second);
+    }
   }
   const Expr* p = c.getArg(two ? 5 : 4);
   for (;;) {
@@ -1810,13 +1932,17 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
                                                                     QualType elemType, const std::string& acc,
                                                                     const std::string& elem) {
   const Expr* p = operationArgument(opArg);
-  // std::plus<T> and std::plus<> ([arithmetic.operations.plus]): x + y,
+  // Typed or transparent plus, minus and multiplies ([arithmetic.operations]),
   // in T or in the common type of the operands. Only types of int's rank
   // or above, whose + is the one of C without promotion.
   if (const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
-      rd != nullptr && pork::library::systemDeclaration(*rd) && rd->getQualifiedNameAsString() == "std::plus") {
+      rd != nullptr && pork::library::systemDeclaration(*rd) &&
+      (rd->getQualifiedNameAsString() == "std::plus" || rd->getQualifiedNameAsString() == "std::minus" ||
+       rd->getQualifiedNameAsString() == "std::multiplies")) {
+    std::string op = rd->getQualifiedNameAsString() == "std::plus" ? " + " :
+                     rd->getQualifiedNameAsString() == "std::minus" ? " - " : " * ";
     const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
-    if (spec == nullptr || spec->getTemplateArgs().size() != 1) return fail(n + " with this std::plus (not translated yet)");
+    if (spec == nullptr || spec->getTemplateArgs().size() != 1) return fail(n + " with this arithmetic operation (not translated yet)");
     QualType pt = spec->getTemplateArgs()[0].getAsType().getCanonicalType();
     QualType at = accType.getCanonicalType().getUnqualifiedType(), et = elemType.getCanonicalType().getUnqualifiedType();
     auto wide = [&](QualType t) {
@@ -1824,16 +1950,21 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
                                          ctx_.getTypeSize(t) >= ctx_.getTypeSize(ctx_.IntTy));
     };
     QualType st = pt->isVoidType() ? arithmeticCommon(at, et) : pt;
-    if (!wide(st) || !wide(at) || !wide(et)) return fail(n + " with std::plus over these types (not translated yet)");
+    if (n != "std::accumulate" && n != "std::partial_sum" && n != "std::adjacent_difference" && st != at)
+      return fail(n + " with intermediate results of another type");
+    if (!wide(st) || !wide(at) || !wide(et)) return fail(n + " with this arithmetic operation over these types (not translated yet)");
     TRY(sct, cType(st));
     TRY(x, convertedValue(at, st, acc));
     TRY(y, convertedValue(et, st, elem));
     std::string r = "pork_ar" + std::to_string(++loops_);
     TRY(back, convertedValue(st, accType, r));
-    return sct + " " + r + " = (" + sct + ")(" + x + ") + (" + sct + ")(" + y + "); " + acc + " = " + back + ";";
+    return sct + " " + r + " = (" + sct + ")(" + x + ")" + op + "(" + sct + ")(" + y + "); " + acc + " = " + back + ";";
   }
   auto bc = binaryCall(n, p, accType, acc, elemType, elem);
   if (!bc) return std::unexpected(bc.error());
+  if (n != "std::accumulate" && n != "std::partial_sum" && n != "std::adjacent_difference" &&
+      !ctx_.hasSameUnqualifiedType(bc->result, accType))
+    return fail(n + " with intermediate results of another type");
   QualType ort = bc->result;
   std::string r = "pork_ar" + std::to_string(loops_);
   TRY(orct, cType(ort));
@@ -4127,6 +4258,11 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (!involves && std::ranges::any_of(c.arguments(), [&](const Expr* a) {
         return spanIterator(a->getType()) || silverSpanSpec(a->getType().getNonReferenceType()) != nullptr;
       })) {
+    if (prefixSum(c)) {
+      auto r = transformLoop(c);
+      if (!r || !*r) return Text(fail(r ? r->error() : "unsupported scan"));
+      return Text((*r)->index);
+    }
     if (auto r = copyLoop(c, true)) {
       if (!*r) return Text(std::unexpected((*r).error()));
       return Text((*r)->index);

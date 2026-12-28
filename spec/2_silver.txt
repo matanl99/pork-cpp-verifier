@@ -1723,8 +1723,9 @@ std::accumulate(first, last, init, op) with op a lambda that is not
 mutable and captures nothing by reference, or the name of a function of
 the program that is defined and not trusted (its preconditions checked
 at each call), whose parameters and result are scalars (not a non-const
-reference), or std::plus<T> or std::plus<> ([arithmetic.operations.plus]:
-x + y in T, or in the common type of the operands; T and the operands of
+reference), or typed or transparent std::plus, std::minus or std::multiplies
+([arithmetic.operations], in T or in the common type of the operands, T
+and the operands of
 int's rank or above, or floating), shall be translated as
 [accumulate] gives it: acc = op(acc, *it) for each element in order,
 each argument converted to its parameter's type and the result to the
@@ -1749,6 +1750,16 @@ iterator in a variable, a step or a comparison of one stay
 `not supported`. Two spans the function receives do not overlap: Stone
 rejects the call that would make them (a std::span<T> borrows its source
 exclusively, STN-62).
+
+For gcd and lcm require that both magnitudes and the result fit the
+common integer type (up to 64 bits). Check before multiplying. For
+midpoint of finite doubles halve the sum when both magnitudes are
+below 2^1023. Otherwise halve before adding, omitting a term below
+one in magnitude whose contribution rounds away. For positions
+of the same std::array use half the signed distance truncated towards
+zero, added to the first position. Accumulate and inner_product combine
+the accumulator and each term in order. The latter requires a second
+range with at least as many elements as the first.
 
 For std::lexicographical_compare and std::includes with four iterators
 over std::vector of the same integer type (except bool), check both
@@ -2122,6 +2133,12 @@ the element type as in std::accumulate (SLV-95), and each acc is
 assigned to the next destination element (converted as by SLV-71). The
 result is d_first + (last - first), the preconditions are those above,
 and d_first may be first itself ("result may be equal to first").
+
+For adjacent_difference preserve the first input, then apply subtraction
+or the given operation to the current and previous original inputs,
+in that order. In-place output preserves the previous input for the
+next step. Explicit operations on partial_sum instead update the
+accumulator from the left.
 
 SLV-113  std::expected
 std::expected<T, E> ([expected.expected], [expected.void], T a type that
@@ -3393,6 +3410,11 @@ cache. The check proves nothing; it catches a class of translation errors
 that would otherwise pass unseen.
 
 SLV-171  std::transform_reduce and std::reduce
+For subtraction, multiplication and supported named operations on
+the accumulator type, combine any two remaining terms in either order,
+replacing them by the result until only one remains. Include init as
+a term. Every permitted grouping and permutation must be safe.
+
 `std::transform_reduce(first, last, init, std::plus<T>{}, f)` (also
 `std::plus<>{}`) over a std::vector, a std::array or positions in an owned
 array, with T the type of init a signed integer type of at least the rank
@@ -3481,6 +3503,12 @@ a dispatching call (SLV-34).
 
 
 SLV-175  std::inclusive_scan and std::exclusive_scan
+For explicit operations over integers of at least int width, keep
+terms in order and choose any grouping for each prefix by combining
+adjacent terms. The exclusive form starts with init and omits the
+current term. partial_sum instead combines from the left (SLV-112).
+Read the current term before writing to support in-place scans.
+
 `std::inclusive_scan(first, last, d_first)` and `std::exclusive_scan(first,
 last, d_first, init)` over the containers and positions of std::partial_sum
 (SLV-112), with elements, destination and init of one integer type of at

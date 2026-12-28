@@ -1502,7 +1502,10 @@ Reason Checker::reversedRange(const CallParts& c) const {
       const array_positions::Position* last = nullptr;
       for (const auto& f : firsts.positions)
         for (const auto& l : lasts.positions)
-          if (first == nullptr && f.key == l.key && f.length && l.length && f.at > l.at) {
+          // midpoint needs two positions in one array but permits a
+          // negative distance. Keep the distinct-base check below.
+          if (first == nullptr && f.key == l.key && f.length && l.length && f.at > l.at &&
+              trustName(callee) != "std::midpoint") {
             first = &f;
             last = &l;
           }

@@ -35,6 +35,12 @@ bool partitionPosition(const CallExpr& c) {
   return n == "std::partition" || n == "std::stable_partition" || n == "std::partition_point";
 }
 
+bool midpointPosition(const CallExpr& c) {
+  const auto* f = c.getDirectCallee();
+  return f && c.getNumArgs() == 2 && f->getQualifiedNameAsString() == "std::midpoint" &&
+         library::systemDeclaration(*f) && c.getType()->isPointerType();
+}
+
 const Expr* peelPosition(const Expr* e) {
   for (;;) {
     e = strip(e);
@@ -90,6 +96,8 @@ bool Translator::isArrayPosition(const Expr* e) const {
   }
   if (const auto* c = dyn_cast<CallExpr>(e); c && partitionPosition(*c))
     return isArrayPosition(c->getArg(0));
+  if (const auto* c = dyn_cast<CallExpr>(e); c && midpointPosition(*c))
+    return isArrayPosition(c->getArg(0)) && isArrayPosition(c->getArg(1));
   if (arrayEnd(e)) return true;
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub))
     return b->getLHS()->getType()->isPointerType() ? isArrayPosition(b->getLHS())
@@ -137,6 +145,18 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
       return Result(fail("iterator into a std::array that is not a variable or field (not translated yet)"));
     std::uint64_t n = at->getSize().getZExtValue();
     return Result(ArrayPos{end->first, n, end->second ? std::to_string(n) + "l" : std::string("0l")});
+  }
+  if (const auto* c = dyn_cast<CallExpr>(e); c && midpointPosition(*c)) {
+    auto a = arrayPosition(c->getArg(0));
+    auto b = arrayPosition(c->getArg(1));
+    if (!a || !*a) return a;
+    if (!b || !*b) return b;
+    TRY(x, expr((*a)->array));
+    TRY(y, expr((*b)->array));
+    if (x != y) return Result(fail("std::midpoint of different arrays"));
+    std::string i = "pork_mid" + std::to_string(++loops_);
+    return Result(ArrayPos{(*a)->array, (*a)->n, "({ long " + i + " = " + (*a)->index + "; " + i +
+                           " + ((" + (*b)->index + ") - " + i + ") / 2l; })"});
   }
   // it + n, n + it, it - n
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub)) {
@@ -251,7 +271,7 @@ std::optional<Text> Translator::arrayIterLocal(const VarDecl& vd) {
   const auto* call = dyn_cast<CallExpr>(peelPosition(vd.getInit()));
   const bool transformed = call != nullptr && call->getDirectCallee() != nullptr &&
                            (call->getDirectCallee()->getQualifiedNameAsString() == "std::transform" ||
-                            prefixSum(*call) || partitionPosition(*call)) &&
+                            prefixSum(*call) || partitionPosition(*call) || midpointPosition(*call)) &&
                            vd.getType()->isPointerType() && isArrayPosition(vd.getInit());
   if (!isStdIteratorPointer(vd.getType()) && !transformed) return std::nullopt;
   auto p = arrayPosition(vd.getInit());

@@ -399,6 +399,22 @@ void expectMidpoint(T (*contract)(T, T)) {
     for (T b : in) ASSERT_EQ(contract(a, b), std::midpoint(a, b)) << +a << " " << +b;
 }
 
+TEST(MathContracts, DoubleMidpoint) {
+  auto check = [](double a, double b) {
+    auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+    ASSERT_EQ(bits(std__midpoint__double__double(a, b)), bits(std::midpoint(a, b))) << a << " " << b;
+  };
+  using L = std::numeric_limits<double>;
+  const double edges[] = {0.0, L::denorm_min(), L::min(), 0.5, 1.0, 0x1p970,
+                          L::max() / 2, 0x1p1023, std::nextafter(0x1p1023, L::max()), L::max()};
+  for (double a : edges)
+    for (double b : edges)
+      for (double x : {a, -a})
+        for (double y : {b, -b}) check(x, y);
+  const auto inputs = finiteInputs<double>();
+  for (std::size_t i = 0; i < inputs.size(); ++i) check(inputs[i], inputs[(i + 1) % inputs.size()]);
+}
+
 TEST(MathContracts, Midpoint) {
   for (int a = -128; a < 128; ++a)
     for (int b = -128; b < 128; ++b) {
