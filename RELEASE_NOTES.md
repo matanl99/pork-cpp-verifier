@@ -173,6 +173,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   operator<=>. The loan model still requires both to point into the same
   object.
 
+- **Stone: std::lexicographical_compare_three_way** (STN-77). It was
+  "no definition in the analysed sources", and with a trust file its
+  iterator arguments had no roles. It is now in the built-in std trust and
+  reads its two ranges as std::lexicographical_compare does. Silver does
+  not translate it yet.
+
 ## 0.19.0
 
 Changes since 0.18.0.
