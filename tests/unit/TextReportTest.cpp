@@ -234,6 +234,10 @@ TEST(TextReport, NotSilverKindFromTheReason) {
   EXPECT_EQ(notSilverKind("division by zero in a / b at x.cpp:4"), "error");
   EXPECT_EQ(notSilverKind("precondition of 'std::span::subspan': offset <= size() at a.cpp:24 (+1 more)"), "error");
   EXPECT_EQ(notSilverKind("postcondition of 'f' at a.cpp:3"), "error");
+  EXPECT_EQ(notSilverKind("the operation of 'std::reduce' is not shown commutative and associative for all values: "
+                          "the groupings and orders the standard allows ([numerics.defns]) may give other results at "
+                          "a.cpp:9"),
+            "not supported");
   EXPECT_EQ(notSilverKind("preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each "
                           "other)"),
             "contradiction");

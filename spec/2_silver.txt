@@ -3362,8 +3362,11 @@ not mutable, with two parameters of type T (or const T&) and a result of
 type T: it is then checked, for any values a, b and c of T, to be
 defined and to give op(a, b) == op(b, a) and op(op(a, b), c) ==
 op(a, op(b, c)) (`the operation of 'std::transform_reduce' is not shown
-commutative and associative for all values`); then every grouping and
-order gives the result of adding from the left, which is computed.
+commutative and associative for all values`, a limit of the proof and
+not an error: the standard leaves the result open, [numerics.defns]);
+then every grouping and order gives the result of adding from the left,
+which is computed. A lambda whose whole body is `return a + b;` over its
+two parameters (in either order) is std::plus<T> (SLV-214).
 std::reduce with an execution policy first (STN-204) is translated as
 without it: the same sum, with the same check of every grouping and order.
 Another operation, an execution policy for std::transform_reduce, a lambda
@@ -4085,3 +4088,14 @@ range, which is checked to have them (`precondition of 'std::equal':
 [first2, first2 + (last1 - first1)) is a valid range`). An execution
 policy, mismatch, the searches, other ranges (std::array, spans, C
 arrays) and the std::ranges forms are not translated yet.
+
+SLV-214  A lambda that adds is std::plus
+In std::reduce, std::transform_reduce and std::accumulate (SLV-171), a
+lambda operation without captures, not mutable, with two parameters of
+type T (or const T&), a result of type T and a body that is only `return
+a + b;` (or `return b + a;`) over those parameters shall be translated as
+std::plus<T>: it evaluates the same expression on the same type
+([arithmetic.operations.plus]). Its sum gets the bounds of SLV-171
+instead of the laws for all values, which `a + b` over a signed integer
+never meets (it overflows for some values). Any other body is SLV-171's
+lambda.

@@ -1381,6 +1381,25 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
       if (redOp == nullptr || redOp->getNumParams() != 2 || !isT(redOp->getParamDecl(0)->getType()) ||
           !isT(redOp->getParamDecl(1)->getType()) || redOp->getReturnType().getCanonicalType() != rt)
         return Text(fail(n + " with an operation other than std::plus or a lambda over its type (not translated yet)"));
+      // SLV-214: a lambda whose whole body is `return a + b;` over its two
+      // parameters computes what std::plus<T> does, the same expression on
+      // the same type ([arithmetic.operations.plus]): it is std::plus, and
+      // gets the bounds of its sum instead of the laws for all values.
+      if (const auto* body = dyn_cast_or_null<CompoundStmt>(redOp->getBody()); body != nullptr && body->size() == 1)
+        if (const auto* ret = dyn_cast<ReturnStmt>(body->body_front()); ret != nullptr && ret->getRetValue() != nullptr)
+          if (const auto* add = dyn_cast<BinaryOperator>(ret->getRetValue()->IgnoreParens());
+              add != nullptr && add->getOpcode() == BO_Add && add->getType().getCanonicalType() == rt) {
+            auto param = [&](const Expr* e) -> const ParmVarDecl* {
+              const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+              return dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
+            };
+            const ParmVarDecl* x = param(add->getLHS());
+            const ParmVarDecl* y = param(add->getRHS());
+            if (x != nullptr && y != nullptr && x != y &&
+                (x == redOp->getParamDecl(0) || x == redOp->getParamDecl(1)) &&
+                (y == redOp->getParamDecl(0) || y == redOp->getParamDecl(1)))
+              redOp = nullptr;
+          }
     }
   }
   AlgoRange r;

@@ -155,6 +155,10 @@ std::string notSilverKind(const std::string& reason) {
   // STN-228: a function of a receipt that is not silver there is a callee;
   // one that is silver but has no contract there is not supported.
   if (r.starts_with("calls '") && r.contains(" but not silver in the receipt of ")) return "callee";
+  // SLV-171: an operation whose laws are not proved for all values gives a
+  // result the standard leaves open, not a run-time error ([numerics.defns]).
+  if (r.starts_with("the operation of '") && r.contains("' is not shown commutative and associative"))
+    return "not supported";
   if (r.starts_with("cannot translate") || r.starts_with("not translated to C") || r.starts_with("no contract for '") ||
       (r.starts_with("calls '") && r.contains(", but the receipt carries no contract for it")))
     return "not supported";

@@ -146,6 +146,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   sequence) iterators, with == or a predicate of the program; the form of
   std::equal without last2 checks that the second range is long enough.
 
+- **Silver: `[](T a, T b) { return a + b; }` in std::reduce is std::plus**
+  (SLV-214), so the most common reduction lambda over ints is proved with
+  the bounds of its sum. An operation whose laws are not shown is now
+  reported as not supported instead of as an error.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

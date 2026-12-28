@@ -137,12 +137,11 @@ long long reduce_wider_init() {
   return std::reduce(a.begin(), a.end(), 0LL);
 }
 
-// A lambda that adds: commutative and associative, but it overflows for
-// some values of int, so the check of the operation fails; std::plus is
-// the form whose sums are proved.
-// rules: SLV-171
-// expect: stone: not silver: arithmetic overflow on signed + in x + y
-// expect[esbmc]: stone: not silver: arithmetic overflow on signed +
+// A lambda that only adds its parameters is std::plus (SLV-214): its sums
+// get the bounds of std::plus instead of the laws for all values of int.
+// rules: SLV-171, SLV-214
+// expect: silver: assuming
+// expect[esbmc]: silver: assuming
 int reduce_lambda() {
   std::array<int, 3> a{1, 2, 3};
   return std::reduce(a.begin(), a.end(), 0, [](int x, int y) { return x + y; });
