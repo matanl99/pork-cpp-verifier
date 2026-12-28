@@ -135,3 +135,52 @@ int expected_compare_wrong(int k) {
   assert(x == std::unexpected(k));
   return 0;
 }
+
+// [optional.monadic]
+// rules: SLV-23
+// expect: silver: assuming
+int optional_monadic(bool b) {
+  std::optional<int> o;
+  if (b) o = 3;
+  auto doubled = o.transform([](int x) { return x * 2; });
+  auto kept = o.and_then([](int x) { return x > 2 ? std::optional<long>{x} : std::nullopt; });
+  auto filled = o.or_else([] { return std::optional<int>{9}; });
+  assert(doubled.has_value() == b && kept.has_value() == b);
+  assert(*filled == (b ? 3 : 9));
+  return *filled;
+}
+
+// f runs only with a value, and there its division is checked.
+// rules: SLV-23
+// expect: stone: not silver: division by zero
+int optional_transform_divides(bool b) {
+  std::optional<int> o;
+  if (b) o = 3;
+  auto r = o.transform([](int x) { return 10 / (x - 3); });
+  return r ? *r : 0;
+}
+
+// [expected.object.monadic]
+// rules: SLV-113
+// expect: silver: assuming
+int expected_monadic(bool b) {
+  std::expected<int, int> e{4};
+  if (b) e = std::unexpected(2);
+  auto next = e.transform([](int x) { return x + 1; });
+  auto scaled = e.transform_error([](int x) { return x * 10L; });
+  auto fixed = e.or_else([](int x) { return std::expected<int, int>{x + 1}; });
+  assert(next.has_value() != b);
+  assert(b ? scaled.error() == 20 : *scaled == 4);
+  assert(*fixed == (b ? 3 : 4));
+  assert(e.error_or(7) == (b ? 2 : 7));
+  return *fixed;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: assertion '!r'
+int expected_and_then_wrong() {
+  std::expected<int, int> e{4};
+  auto r = e.and_then([](int x) { return std::expected<int, int>{x}; });
+  assert(!r);
+  return 0;
+}

@@ -344,6 +344,10 @@ class value the program's operator== of two such values, as for a
 container's key (SLV-139), on copies of both sides; for a std::string the
 string comparison. A class without such an operator, or values of two
 types, is not translated (`std::optional comparison of structs`).
+`o.and_then(f)`, `o.transform(f)` and `o.or_else(f)` with f a lambda (or a
+local lambda variable) shall be [optional.monadic]: f is called with the
+value when there is one (and_then gives its result, transform a value of
+it), and or_else calls f without arguments only when there is none.
 
 SLV-24  std::vector model
 std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =
@@ -2066,7 +2070,12 @@ std::expected<void, E> makes it hold a value. A local reference to *x, x.value()
 std::expected on a path refers to its value or error, with the same check
 where it is bound. A std::expected<T, E> made or assigned from a std::expected<U, G>
 has U's value converted to T or G's error converted to E (SLV-71), each with
-its checks only on its own path. Other members, conversions between void
+its checks only on its own path. and_then, transform, or_else,
+transform_error with a lambda f, and error_or(d), shall be
+[expected.object.monadic] and [expected.void.monadic]: f is called with the
+value (none for void) or with the error, on the one path where the
+standard calls it, and the other path keeps the value or the error as it
+is; error_or gives the error or d. Other members, conversions between void
 and a value, and operator-> on a temporary are not translated.
 
 SLV-114  std::format as an unknown string

@@ -653,6 +653,8 @@ class Translator {
   std::string captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar);
   Text lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
                   const std::vector<std::string>& args);
+  Text lambdaArgCall(const Expr* f, QualType param, const std::string& arg, const std::string& what);
+  Text monadicCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first, bool expected);
   Text argument(const FunctionDecl& callee, unsigned i, const Expr* arg);
 
   // SLV-48: en iterator i en std::vector/std::string är ett index i

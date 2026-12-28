@@ -2127,6 +2127,9 @@ Text Translator::expectedCall(const CallExpr& c, const CXXMethodDecl& md, const 
              "}; &" + t + "->v; }))";
     }
   }
+  if (member == "and_then" || member == "transform" || member == "or_else" || member == "transform_error" ||
+      member == "error_or")
+    return monadicCall(c, member, object, first, true);
   return fail("std::expected::" + member + " is not supported");
 }
 
@@ -2248,6 +2251,8 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
     return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = (" + name + "){1, " + v + "}; &" + t +
            "->v; }))";
   }
+  if (member == "and_then" || member == "transform" || member == "or_else")
+    return monadicCall(c, member, object, first, false);
   // [optional.swap]: o.swap(p) exchanges the two, as std::swap(o, p).
   if (member == "swap" && c.getNumArgs() == first + 1) return swapPaths(object, c.getArg(first), "std::optional::swap");
   return fail("std::optional::" + member + " is not supported");

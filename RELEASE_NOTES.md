@@ -45,6 +45,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   as [expected.object.cons] and [expected.object.eq] say, for scalar
   values and errors.
 
+- **Silver: the monadic members of std::optional and std::expected**
+  (SLV-23, SLV-113). and_then, transform and or_else, and expected's
+  transform_error and error_or, with a lambda, were "not supported". f now
+  runs on the one path where the standard calls it, and its own checks
+  hold there.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation

@@ -1341,6 +1341,96 @@ Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const
   return name + "(" + all + ")";
 }
 
+// The C call of a lambda argument f (a lambda, or a local lambda variable)
+// with one argument `arg`, an lvalue, for a parameter of type param, or
+// with none when param is null.
+Text Translator::lambdaArgCall(const Expr* f, QualType param, const std::string& arg, const std::string& what) {
+  const Expr* p = f;
+  for (;;) {
+    p = p->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+    else break;
+  }
+  const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
+  const VarDecl* var = nullptr;
+  if (le == nullptr) {
+    const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
+    var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (var == nullptr || !lambdaVars_.contains(var)) return fail(what + " needs a lambda");
+    le = lambdaVars_.at(var);
+  }
+  if (param.isNull()) {
+    const CXXMethodDecl* op = le->getCallOperator();
+    if (op->getDescribedFunctionTemplate() != nullptr || op->getNumParams() != 0)
+      return fail("no lambda call operator without parameters for " + what);
+    return lambdaCall(*op, *le, var, {});
+  }
+  const CXXMethodDecl* op = callOperatorFor(*le, param);
+  if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + param.getAsString());
+  return lambdaCall(*op, *le, var, {viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + arg : arg});
+}
+
+// [optional.monadic], [expected.object.monadic], [expected.void.monadic]:
+// and_then, transform and or_else of a std::optional; and_then, transform,
+// or_else, transform_error and error_or of a std::expected. Each looks at
+// whether the object holds a value and calls f with the value or the error,
+// or with nothing for a void value or optional's or_else; the result's
+// type is the call's.
+Text Translator::monadicCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
+                             bool expected) {
+  const std::string what = (expected ? "std::expected::" : "std::optional::") + member;
+  if (c.getNumArgs() != first + 1) return fail(what + " with these arguments");
+  const Expr* f = c.getArg(first);
+  QualType ot = object->getType().getNonReferenceType().getUnqualifiedType();
+  TRY(tt, cType(ot));
+  TRY(o, expr(object));
+  TRY(rt, cType(c.getType().getUnqualifiedType()));
+  const std::string t = "pork_mo" + std::to_string(++loops_);
+  QualType value = expected ? expectedValue(*expectedSpec(ot)) : optionalValue(*optionalSpec(ot));
+  QualType rvalue;
+  if (const auto* rs = expectedSpec(c.getType())) rvalue = expectedValue(*rs);
+  else if (const auto* os = optionalSpec(c.getType())) rvalue = optionalValue(*os);
+  const bool voidValue = value->isVoidType();
+  auto withValue = [&]() -> Text {
+    return voidValue ? lambdaArgCall(f, QualType(), "", what) : lambdaArgCall(f, value, t + ".v", what);
+  };
+  // The value kept, in the result type (or_else, transform_error).
+  const std::string kept = expected ? (voidValue ? "(" + rt + "){.has = 1}" : "(" + rt + "){.has = 1, .v = " + t + ".v}")
+                                    : t;
+  const std::string error = "(" + rt + "){.has = 0, .e = " + t + ".e}";
+  std::string body;
+  if (member == "and_then") {
+    TRY(call, withValue());
+    body = t + ".has ? " + call + " : " + (expected ? error : "(" + rt + "){0}");
+  } else if (member == "transform") {
+    TRY(call, withValue());
+    if (expected && !rvalue.isNull() && rvalue->isVoidType())
+      body = t + ".has ? ((void)" + call + ", (" + rt + "){.has = 1}) : " + error;
+    else if (expected)
+      body = t + ".has ? (" + rt + "){.has = 1, .v = " + call + "} : " + error;
+    else
+      body = t + ".has ? (" + rt + "){1, " + call + "} : (" + rt + "){0}";
+  } else if (member == "or_else") {
+    if (expected) {
+      TRY(call, lambdaArgCall(f, expectedError(*expectedSpec(ot)), t + ".e", what));
+      body = t + ".has ? " + kept + " : " + call;
+    } else {
+      TRY(call, lambdaArgCall(f, QualType(), "", what));
+      body = t + ".has ? " + kept + " : " + call;
+    }
+  } else if (member == "transform_error" && expected) {
+    TRY(call, lambdaArgCall(f, expectedError(*expectedSpec(ot)), t + ".e", what));
+    body = t + ".has ? " + kept + " : (" + rt + "){.has = 0, .e = " + call + "}";
+  } else if (member == "error_or" && expected) {
+    TRY(d, convertedTo(f, expectedError(*expectedSpec(ot))));
+    body = t + ".has ? " + d + " : " + t + ".e";
+  } else {
+    return fail(what + " is not supported");
+  }
+  return "({ " + tt + " " + t + " = " + o + "; " + body + "; })";
+}
+
 // Ett argument till en lambda/funktion: adress för T&, annars värdet.
 Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* arg) {
   if (const ParmVarDecl* open = i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isFunctionPointerType()
