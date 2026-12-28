@@ -2686,11 +2686,13 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
-  // SLV-131: std::ranges::sort over a std::array or a C array, which has no
-  // iterator among its arguments.
+  // SLV-131: std::ranges::sort and std::ranges::stable_sort over a
+  // std::array or a C array, which have no iterator among their arguments.
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && isa<CXXOperatorCallExpr>(&c) && c.getNumArgs() >= 2 &&
-      f->getQualifiedNameAsString() == "std::ranges::__sort_fn::operator()" && fixedArrayLength(c.getArg(1)->getType()))
+      (f->getQualifiedNameAsString() == "std::ranges::__sort_fn::operator()" ||
+       f->getQualifiedNameAsString() == "std::ranges::__stable_sort_fn::operator()") &&
+      fixedArrayLength(c.getArg(1)->getType()))
     return algoCall(c);
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
