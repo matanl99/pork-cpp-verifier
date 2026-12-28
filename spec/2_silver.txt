@@ -1676,6 +1676,19 @@ A lambda that returns a pointer or a reference is not Stone (STN-40), so it
 never reaches Silver.
 
 SLV-95  Algorithms over iterator ranges
+The six std::ranges folds ([alg.fold]) over a supported sequence, span
+or array or a pair of its modelled positions shall consume the elements
+in order. For fold_left the update is op(accumulator, element). For
+fold_right it is op(element, accumulator) in reverse traversal order.
+fold_left_first and fold_right_last use the first element visited as
+the seed, returning an empty std::optional on an empty range. For
+fold_left_with_iter and fold_left_first_with_iter a local result over
+sequence iterators has the same value and its in member is last, even
+for an empty subrange. The element, accumulator, seed if given and
+operation result shall have one arithmetic type. The supported operations
+are scalar binary calls as in accumulate and std::plus, std::minus and
+std::multiplies without promotions or conversions.
+
 std::copy(first, last, d_first), std::fill(first, last, v),
 std::reverse(first, last), std::sort(first, last) without a comparator,
 std::ranges::sort(c) without comparator or projection, and
@@ -3085,6 +3098,11 @@ they need. A loop without a step, or whose step's precondition reads a
 variable of the round, is unrolled as before (SLV-16).
 
 SLV-157  std::for_each, std::for_each_n, and parallel algorithms
+With the default projection and discarded result, std::ranges::for_each
+on a whole supported range or two positions applies the same operation
+as std::for_each. std::ranges::for_each_n over sequence iterators uses
+the nonnegative part of the count and checks the end of the range.
+
 `std::for_each(first, last, f)` and `std::for_each_n(first, n, f)` over a
 std::vector or std::string with scalar elements, and std::for_each over
 positions in a std::array or an owned array (STN-191, as for std::fill and

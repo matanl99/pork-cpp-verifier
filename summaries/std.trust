@@ -591,6 +591,7 @@ std::ranges::replace
 std::ranges::replace_if
 std::ranges::remove
 std::ranges::for_each
+std::ranges::for_each_n
 std::ranges::remove_if
 std::ranges::unique
 std::ranges::copy

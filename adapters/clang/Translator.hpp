@@ -779,6 +779,9 @@ class Translator {
                      const std::string& middle = "");
   std::expected<std::string, std::string> middleIndex(const AlgoRange& r, const std::string& n, const Expr* first,
                                                       const Expr* middle);
+  std::expected<AlgoRange, std::string> inputRange(const std::string& n, const Expr* x, const Expr* y);
+  std::optional<Text> foldCall(const CallExpr& c, const VarDecl* local = nullptr);
+  std::map<const VarDecl*, const Expr*> foldResults_;
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;

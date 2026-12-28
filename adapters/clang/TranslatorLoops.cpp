@@ -1177,6 +1177,9 @@ Text Translator::local(const VarDecl& vd) {
   }
   if (auto t = arrayIterLocal(vd)) return *t;  // SLV-134
   if (vd.getType()->isPointerType()) return getIf(vd);
+  if (!vd.getType()->isReferenceType())
+    if (const auto* call = dyn_cast<CXXOperatorCallExpr>(init->IgnoreImplicit()))
+      if (auto result = foldCall(*call, &vd)) return *result;
   // SLV-180: `auto r = m.equal_range(k)` on an ordered container: the two
   // bounds as indices, k evaluated once.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(init->IgnoreImplicit());

@@ -10,6 +10,10 @@ using namespace clang;
 namespace pork::ctranslate {
 
 Text Translator::member(const MemberExpr& m) {
+  if (const auto* d = dyn_cast<DeclRefExpr>(strip(m.getBase())))
+    if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && foldResults_.contains(v) &&
+        m.getMemberDecl()->getNameAsString() == "value")
+      return varName(*v) + "__value";
   if (const auto* vd = dyn_cast<VarDecl>(m.getMemberDecl())) {
     if (std::optional<Text> object = evaluatedObject(m)) {
       if (!*object) return *object;

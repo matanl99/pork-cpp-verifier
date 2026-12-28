@@ -208,6 +208,10 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
       break;
     }
   }
+  if (const auto* m = dyn_cast<MemberExpr>(e); m && m->getMemberDecl()->getNameAsString() == "in")
+    if (const auto* d = dyn_cast<DeclRefExpr>(strip(m->getBase())))
+      if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && foldResults_.contains(v))
+        return Iter{foldResults_.at(v), varName(*v) + "__in"};
   if (auto p = rangePairIter(e)) return *p;  // SLV-180
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
@@ -1380,25 +1384,28 @@ bool Translator::resultUnused(const Expr& e) {
 // elements gives what any order gives.
 std::optional<Text> Translator::forEachCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
-  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
-  const std::string n = fd->getQualifiedNameAsString();
-  if (n != "std::for_each" && n != "std::for_each_n") return std::nullopt;
-  const unsigned a0 = policyFirst(c) ? 1 : 0;
-  if (c.getNumArgs() != a0 + 3) return Text(fail(n + " with these arguments (not translated yet)"));
+  if (fd == nullptr) return std::nullopt;
+  std::string n = fd->getQualifiedNameAsString();
+  bool ranges = isa<CXXOperatorCallExpr>(c);
+  if (ranges) {
+    if (!library::systemDeclaration(*fd)) return std::nullopt;
+    if (n == "std::ranges::__for_each_fn::operator()") n = "std::ranges::for_each";
+    else if (n == "std::ranges::__for_each_n_fn::operator()") n = "std::ranges::for_each_n";
+    else return std::nullopt;
+  } else if (n != "std::for_each" && n != "std::for_each_n") return std::nullopt;
+  const unsigned a0 = ranges || policyFirst(c) ? 1 : 0;
+  const bool counted = n.ends_with("_n");
+  const bool whole = ranges && !counted && c.getNumArgs() == 4;
+  const unsigned fun = a0 + (whole ? 1 : 2);
+  if (c.getNumArgs() != fun + (ranges ? 2 : 1) || (ranges && !isa<CXXDefaultArgExpr>(c.getArg(fun + 1))))
+    return Text(fail(n + " with these arguments (not translated yet)"));
   if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
   AlgoRange r;
   std::string pre;
-  if (n == "std::for_each") {
-    // An owned array or a std::array: its iterators are positions (STN-191),
-    // as for std::fill and std::sort.
-    if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
-      if (!*pr) return Text(std::unexpected(pr->error()));
-      r = **pr;
-    } else {
-      auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), false);
-      if (!ar) return Text(std::unexpected(ar.error()));
-      r = *ar;
-    }
+  if (!counted) {
+    auto ar = inputRange(n, c.getArg(a0), whole ? nullptr : c.getArg(a0 + 1));
+    if (!ar) return Text(std::unexpected(ar.error()));
+    r = *ar;
   } else {
     auto it = iterOf(c.getArg(a0));
     if (!it) return Text(std::unexpected(n + ": " + it.error()));
@@ -1411,13 +1418,14 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
     TRY(count, expr(c.getArg(a0 + 1)));
     std::string k = std::to_string(++loops_);
     std::string cnt = "pork_an" + k;
-    pre = "long " + cnt + " = (long)(" + count + "); __CPROVER_assert(" + cnt + " >= 0, " +
-          quoted("precondition of 'std::for_each_n': n >= 0") + "); ";
+    pre = "long " + cnt + " = (long)(" + count + "); ";
+    if (!ranges)
+      pre += "__CPROVER_assert(" + cnt + " >= 0, " + quoted("precondition of '" + n + "': n >= 0") + "); ";
     r = AlgoRange{*it, {c.getArg(a0 + 1), ""}, o, "pork_af" + k, "pork_al" + k, ct, spec};
     // [first, first + n) is a valid range: rangeHead asserts it.
     r.last.index = "(" + it->index + ") + (unsigned long)(" + cnt + " >= 0 ? " + cnt + " : 0)";
   }
-  const Expr* p = c.getArg(a0 + 2);
+  const Expr* p = c.getArg(fun);
   for (;;) {
     p = p->IgnoreImplicit();
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
@@ -1427,14 +1435,14 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
   // SLV-172: the name of a function or a local function pointer (SLV-160)
   // whose parameter is a value: the element is only read.
   const std::string ei = "pork_ai" + std::to_string(loops_);
-  if (auto sf = stdFunctionElementCall(c.getArg(a0 + 2), r.o + r.data + "[" + ei + "]", elementOf(r), true,
+  if (auto sf = stdFunctionElementCall(c.getArg(fun), r.o + r.data + "[" + ei + "]", elementOf(r), true,
                                        c.getBeginLoc(), nullptr)) {
     if (!*sf) return Text(std::unexpected(sf->error()));  // SLV-174
     const std::string& i = ei;
     return Text("({ " + pre + rangeHead(r, n) + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
                 "; ++" + i + ") { (void)(" + **sf + "); } (void)0; })");
   }
-  if (auto fc = functionCallable(c.getArg(a0 + 2))) {
+  if (auto fc = functionCallable(c.getArg(fun))) {
     const FunctionDecl& f0 = *fc->targets.front();
     if (f0.getNumParams() != 1 || f0.getParamDecl(0)->getType()->isReferenceType())
       return Text(fail(n + " with a function whose parameter is not a value (not translated yet)"));
@@ -1986,6 +1994,108 @@ QualType stdArrayElement(QualType t) {
 }
 
 }  // namespace
+
+// [alg.fold] and [alg.foreach] share the same source range. Keep fixed
+// extents even when the sequence model uses a smaller dynamic bound.
+std::expected<Translator::AlgoRange, std::string> Translator::inputRange(const std::string& n, const Expr* x,
+                                                                       const Expr* y) {
+  if (y != nullptr) {
+    if (auto pr = positionRange(n, x, y, false)) return *pr;
+    if (const Expr* span = wholeSpan(x, y)) return spanRange(n, span, false);
+    return algoRange(n, x, y, false);
+  }
+  x = strip(x);
+  const auto length = fixedArrayLength(x->getType());
+  if (!length) return wholeRange(n, x);
+  if (!stablePath(x)) return fail(n + " on a temporary array");
+  QualType t = x->getType().getNonReferenceType();
+  QualType et = t->isArrayType() ? QualType(t->getArrayElementTypeNoTypeQual(), 0) : stdArrayElement(t);
+  if (!et->isScalarType()) return fail(n + " with non-scalar elements");
+  TRY(o, expr(x));
+  TRY(ct, cType(et));
+  std::string k = std::to_string(++loops_);
+  std::string size = std::to_string(*length) + "ul";
+  return AlgoRange{{x, "0ul"}, {x, size}, o, "pork_af" + k, "pork_al" + k, ct, nullptr, ".v", size, et};
+}
+
+// SLV-95: [alg.fold]. A seedless fold consumes one element before
+// applying the operation. On an empty range it never reads an element.
+std::optional<Text> Translator::foldCall(const CallExpr& c, const VarDecl* local) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || !isa<CXXOperatorCallExpr>(c) || !library::systemDeclaration(*fd)) return std::nullopt;
+  std::string q = fd->getQualifiedNameAsString();
+  if (!q.starts_with("std::ranges::__fold_") || !q.ends_with("_fn::operator()")) return std::nullopt;
+  const std::string n = q.substr(0, q.size() - 15);
+  const bool right = n.ends_with("fold_right") || n.ends_with("fold_right_last");
+  const bool withIter = n.ends_with("_with_iter");
+  const bool optional = n.ends_with("_first") || n.ends_with("_first_with_iter") || n.ends_with("_last");
+  if (local != nullptr && !withIter) return std::nullopt;
+  if (withIter && local == nullptr) return Text(fail(n + " needs a local for its iterator result"));
+  const unsigned end = c.getNumArgs();
+  const unsigned count = optional ? 3 : 4;
+  if (end != count && end != count + 1) return Text(fail(n + " with these arguments"));
+  auto range = inputRange(n, c.getArg(1), end == count ? nullptr : c.getArg(2));
+  if (!range) return Text(std::unexpected(range.error()));
+  const AlgoRange& r = *range;
+  QualType rt = c.getType();
+  if (withIter) {
+    const auto* result = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rt->getAsCXXRecordDecl());
+    if (result == nullptr || result->getTemplateArgs().size() != 2 || !r.spec ||
+        iterSpec(result->getTemplateArgs()[0].getAsType()) == nullptr)
+      return Text(fail(n + " with this result iterator"));
+    rt = result->getTemplateArgs()[1].getAsType();
+  }
+  if (optional && !optionalSpec(rt)) return Text(fail(n + " with this optional result"));
+  QualType acc = (optional ? optionalValue(*optionalSpec(rt)) : rt).getCanonicalType().getUnqualifiedType();
+  if (!acc->isArithmeticType() || !ctx_.hasSameUnqualifiedType(acc, elementOf(r)) ||
+      (!optional && !ctx_.hasSameUnqualifiedType(acc, c.getArg(end - 2)->getType())))
+    return Text(fail(n + " with differing accumulator and element types"));
+  TRY(ct, cType(acc));
+  TRY(resultType, cType(rt));
+  std::string k = std::to_string(++loops_);
+  std::string i = "pork_fi" + k, a = "pork_fa" + k, has = "pork_fh" + k;
+  std::string elem = r.o + r.data + "[" + i + "]";
+  const Expr* op = operationArgument(c.getArg(end - 1));
+  std::string step;
+  const auto* object = dyn_cast_or_null<ClassTemplateSpecializationDecl>(op->getType()->getAsCXXRecordDecl());
+  if (object && library::systemDeclaration(*object) &&
+      (object->getQualifiedNameAsString() == "std::plus" || object->getQualifiedNameAsString() == "std::minus" ||
+       object->getQualifiedNameAsString() == "std::multiplies")) {
+    QualType pt = object->getTemplateArgs()[0].getAsType();
+    if ((!pt->isVoidType() && !ctx_.hasSameUnqualifiedType(pt, acc)) ||
+        (acc->isIntegerType() && ctx_.getTypeSize(acc) < ctx_.getTypeSize(ctx_.IntTy)) || op->HasSideEffects(ctx_))
+      return Text(fail(n + " with this arithmetic operation"));
+    std::string symbol = object->getName() == "plus" ? " + " : object->getName() == "minus" ? " - " : " * ";
+    step = a + " = " + (right ? elem + symbol + a : a + symbol + elem) + "; ";
+  } else {
+    auto call = binaryCall(n, op, acc, right ? elem : a, acc, right ? a : elem);
+    if (!call) return Text(std::unexpected(call.error()));
+    if (!ctx_.hasSameUnqualifiedType(call->result, acc)) return Text(fail(n + " with a converting operation"));
+    step = call->bind + a + " = " + call->call + "; ";
+  }
+  std::string init = "0";
+  if (!optional) {
+    TRY(seed, expr(c.getArg(end - 2)));
+    init = seed;
+  }
+  std::string code = rangeHead(r, n) + ct + " " + a + " = " + init + "; ";
+  if (optional) {
+    code += "_Bool " + has + " = 0; ";
+    step = "if (" + has + ") { " + step + "} else { " + a + " = " + elem + "; " + has + " = 1; } ";
+  }
+  if (right)
+    code += "for (unsigned long " + i + " = " + r.l + "; " + i + " > " + r.f + ";) { --" + i + "; " + step + "} ";
+  else
+    code += "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") { " + step + "} ";
+  std::string result = optional ? "(" + resultType + "){.has=" + has + ", .v=" + a + "}" : a;
+  if (!withIter) return Text("({ " + code + result + "; })");
+  foldResults_[local] = r.first.container;
+  std::string name = varName(*local);
+  return Text("unsigned long " + name + "__in; " + resultType + " " + name + "__value = ({ " + code +
+              name + "__in = " + r.l + "; " + result + "; });\n");
+}
+
+
 
 std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
@@ -3589,6 +3699,10 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 // std::distance, och de som ger en iterator (iterStep). Allt annat med en
 // iterator översätts inte än.
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
+  if (isa<CXXOperatorCallExpr>(c)) {
+    if (auto r = foldCall(c)) return *r;
+    if (auto r = forEachCall(c)) return *r;
+  }
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
   if (auto r = equalCall(c)) return *r;  // SLV-213
