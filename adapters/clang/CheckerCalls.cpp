@@ -1903,15 +1903,32 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   // STN-177: en sorterande algoritm med <=, >=, == eller != som jämförare.
   // A niebloid (std::ranges::sort) is named by its alias.
   if (types_.ordersBy(trustName(callee)) || types_.ordersBy(trustAlias(callee))) {
+    // STN-177: [alg.sorting.general]/3 asks a strict weak ordering of every
+    // algorithm but the binary searches ([alg.binary.search]). std::lower_bound
+    // and std::upper_bound ask only that the range be partitioned by the
+    // comparator, which Silver's: a non-strict one (<=) is accepted there.
+    // std::equal_range and std::binary_search also need comp(e, value) to
+    // rule out comp(value, e), and the std::ranges forms a strict weak order
+    // (indirect_strict_weak_order): they refuse it, naming their clause.
+    const std::string named = trustName(callee), alias = trustAlias(callee);
+    auto is = [&](std::string_view n) { return named == n || alias == n; };
+    const bool partitionOnly = is("std::lower_bound") || is("std::upper_bound");
+    const bool search = is("std::equal_range") || is("std::binary_search") || is("std::ranges::lower_bound") ||
+                        is("std::ranges::upper_bound") || is("std::ranges::equal_range") ||
+                        is("std::ranges::binary_search");
+    const std::string notOrder =
+        !search ? std::string(", which is not a strict weak ordering (STN-177, [alg.sorting])")
+        : is("std::equal_range") || is("std::binary_search")
+            ? std::string(", for which comp(a, b) does not rule out comp(b, a) (STN-177, [alg.binary.search])")
+            : std::string(", which is not a strict weak ordering (STN-177, [alg.binary.search], "
+                          "indirect_strict_weak_order)");
     for (const ParmVarDecl* p : callee.parameters())
-      if (auto bad = invalidOrdering(p->getType()))
-        return "calls " + trustName(callee) + " with the comparator " + *bad +
-               ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+      if (auto bad = invalidOrdering(p->getType()); bad && !partitionOnly)
+        return "calls " + trustName(callee) + " with the comparator " + *bad + notOrder;
     if (const CallExpr* call = currentCall(callee))
       for (const Expr* arg : call->arguments())
-        if (auto bad = nonStrictComparator(arg))
-          return "calls " + trustName(callee) + " with the comparator " + *bad +
-                 ", which is not a strict weak ordering (STN-177, [alg.sorting])";
+        if (auto bad = nonStrictComparator(arg); bad && !partitionOnly)
+          return "calls " + trustName(callee) + " with the comparator " + *bad + notOrder;
     // a comparator that may change the elements it compares.
     if (const CallExpr* call = currentCall(callee))
       for (const Expr* arg : call->arguments())
@@ -1931,18 +1948,19 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
       if (auto own = elementOrdering(*call, callee)) {
         for (const FunctionDecl* op : *own) {
           std::string shown = orderingName(*op);
-          if (auto bad = nonStrictBody(op) ? nonStrictBody(op) : nonStrictMember(op))
-            return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad +
-                   "), which is not a strict weak ordering (STN-177, [alg.sorting])";
+          if (auto bad = nonStrictBody(op) ? nonStrictBody(op) : nonStrictMember(op); bad && !partitionOnly)
+            return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad + ")" + notOrder;
           if (auto bad = writingOrdering(*op))
             return "calls " + trustName(callee) + ", which compares by " + shown + " (" + *bad + ")" +
                    kWritingComparator;
           cmps.emplace_back(op, shown);
         }
       }
-    for (const auto& [cmp, shown] : cmps)
-      if (std::string u = usrOf(*cmp); !u.empty())
-        callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
+    // lower_bound and upper_bound ask no order of the comparator.
+    if (!partitionOnly)
+      for (const auto& [cmp, shown] : cmps)
+        if (std::string u = usrOf(*cmp); !u.empty())
+          callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
   }
   // STN-177, [alg.unique], [alg.is.permutation], [list.ops]: the predicate
   // of std::unique, unique_copy, is_permutation and list::unique shall be

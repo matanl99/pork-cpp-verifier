@@ -156,6 +156,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   comparator: the next or previous order and its bool, and whether two
   ranges hold the same elements.
 
+- **Stone: std::lower_bound and std::upper_bound accept a non-strict
+  comparator** (STN-177). [alg.binary.search] asks them only for a
+  partitioned range; equal_range, binary_search and the std::ranges forms
+  still refuse it, and their reason now cites [alg.binary.search].
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
