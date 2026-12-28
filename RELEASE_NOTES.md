@@ -51,6 +51,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   runs on the one path where the standard calls it, and its own checks
   hold there.
 
+- **Silver: std::variant::valueless_by_exception** (SLV-25) is false for a
+  variant whose alternatives are all trivially copyable. Other variants
+  are still not translated.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation

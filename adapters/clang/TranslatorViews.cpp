@@ -1138,6 +1138,15 @@ Text Translator::variantCall(const CallExpr& c, const CXXMethodDecl& md, const E
     return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = " + v + "; &" + t + "->u.a" +
            std::to_string(*k) + "; }))";
   }
+  // [variant.status]: valueless_by_exception() is true only after a
+  // construction of an alternative threw while v was changed. With
+  // trivially copyable alternatives none of them can throw, so it is false.
+  if (member == "valueless_by_exception" && nargs == 0) {
+    for (QualType a : variantAlternatives(spec))
+      if (!a.isTriviallyCopyableType(ctx_))
+        return fail("std::variant::valueless_by_exception with an alternative that is not trivially copyable");
+    return "((void)(" + o + "), 0)";
+  }
   // [variant.swap]: v.swap(w) exchanges the two, as std::swap(v, w).
   if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::variant::swap");
   return fail("std::variant::" + member + " is not supported");

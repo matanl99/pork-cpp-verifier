@@ -184,3 +184,13 @@ int expected_and_then_wrong() {
   assert(!r);
   return 0;
 }
+
+// [variant.status]: no alternative here can throw while it is made.
+// rules: SLV-25
+// expect: silver: assuming
+int variant_never_valueless(bool b) {
+  std::variant<int, long> v{1};
+  if (b) v = 2L;
+  assert(!v.valueless_by_exception());
+  return 0;
+}

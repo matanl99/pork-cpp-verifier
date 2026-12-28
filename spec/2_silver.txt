@@ -472,7 +472,10 @@ nullptr or as a bool (`std::get_if<int>(&v) != nullptr`, `if
 constructors with std::in_place_index<I> or std::in_place_type<T> and one
 value, and the converting constructor, make the alternative they name or
 that overload resolution chooses ([variant.ctor]), from a value of its type
-or an arithmetic value converted as in SLV-71; emplace<A>(x) and
+or an arithmetic value converted as in SLV-71; valueless_by_exception() is
+false when every alternative is trivially copyable, since only a
+construction that throws leaves a variant without a value
+([variant.status]); emplace<A>(x) and
 emplace<I>(x) with an x of the alternative's type set the index and the
 alternative and give it ([variant.mod]). std::nullptr_t and std::monostate have
 one value each, as alternatives or elsewhere: in C a byte that is never
