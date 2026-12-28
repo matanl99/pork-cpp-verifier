@@ -353,6 +353,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   input is refused ([alg.merge]). std::merge's result is a position in the
   output.
 
+- **Stone: `std::set_symmetric_difference`, the std::ranges set operations
+  and `std::ranges::includes` are trusted and have roles** (STN-4, STN-62).
+  `std::set_symmetric_difference` and the std::ranges iterator forms were
+  "the iterator arguments ... have no roles"; with a comparator or a
+  projection the std::ranges forms were "calls ... with no definition".
+  The inputs are now intervals, each in one object, and an output into an
+  input is refused, as for `std::set_union` ([alg.set.operations]).
+
 ## 0.18.0
 
 Changes since 0.17.0.

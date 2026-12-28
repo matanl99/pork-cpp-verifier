@@ -551,6 +551,15 @@ free std::includes(iterator,iterator,iterator,iterator,...) : default interval(0
 free std::set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
 free std::set_union(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
 free std::set_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+free std::set_symmetric_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4)
+# The std::ranges iterator forms (unqualified lines: a niebloid is looked up
+# by its bare name). Their result ({in1, in2, out}, or {in, out} for
+# set_difference) holds positions in the inputs and the output, so it keeps
+# the cautious default (it borrows everything). The range forms need no line:
+# an output into one of the ranges is the alias of an argument (HLP-ALIAS-1).
+free includes(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
+free set_union(iterator,iterator,iterator,iterator,any,...) set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
+free set_difference(iterator,iterator,iterator,iterator,any,...) set_symmetric_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
 # [alg.merge]: two sorted input ranges, which may be the same; "The
 # resulting range shall not overlap with either of the original ranges."
 # std::merge returns result + N, a position in the output. The std::ranges
