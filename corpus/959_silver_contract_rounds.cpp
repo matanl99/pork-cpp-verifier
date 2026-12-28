@@ -57,7 +57,7 @@ unsigned beyondCap(unsigned x, int n) {
   return x;
 }
 
-// The entry condition no longer bounds n. The counter must still fire.
+// The entry condition no longer bounds n; induction proves the loop for every n.
 // rules: SLV-81
 // expect: silver
 unsigned changed(unsigned x, int n) {
@@ -86,7 +86,8 @@ unsigned replaced(unsigned x, int n) {
   return x;
 }
 
-// With the small vector bound both the counter and the prover can fire.
+// The entry condition no longer bounds n; with the small vector bound
+// induction still proves the loop for every n.
 // rules: SLV-81
 // expect: silver
 unsigned grown(unsigned x, int n) {

@@ -1764,9 +1764,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
   const FieldDecl* key = nullptr;  // ranges::sort's projection &P::k
   unsigned a0 = 0;              // 1 after an execution policy
-  // std::stable_sort is std::sort's model: the insertion sort below moves
-  // an element only past a strictly greater one (strictly smaller with
-  // std::greater), so equivalent elements keep their order ([stable.sort]).
+  // std::stable_sort and std::ranges::stable_sort share std::sort's
+  // insertion sort; where the two differ is said at the insertion below.
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
     if (oc->getOperator() != OO_Call ||
         (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()"))
