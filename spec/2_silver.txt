@@ -4145,3 +4145,17 @@ a loop, with the check "precondition of 'std::copy': the destination
 holds [first, last)" ([alg.copy]). A run-time offset of d_first or of
 first is checked. Other destinations keep their own translation; a copy
 within one array is not translated (Stone refuses it).
+
+SLV-219  equal, swap_ranges and iter_swap over arrays of fixed size
+Over positions in std::arrays or built-in arrays (STN-191, SLV-134, SLV-217)
+with scalar elements of one type:
+  - std::equal(first1, last1, first2) and std::equal(first1, last1,
+    first2, last2), without a predicate, shall compare the elements with
+    ==; with three arguments the check "precondition of 'std::equal':
+    first2 holds [first1, last1)" is made ([alg.equal]), with four the
+    lengths are compared first;
+  - std::swap_ranges(first1, last1, first2), as a statement, into another
+    array, with the check "precondition of 'std::swap_ranges': first2
+    holds [first1, last1)" ([alg.swap]);
+  - std::iter_swap(a, b), as a statement, with the check "precondition of
+    'std::iter_swap': both iterators name an element".

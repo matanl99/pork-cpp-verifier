@@ -343,6 +343,7 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const std::string n = fd->getQualifiedNameAsString();
   if (n == "std::copy") return arrayCopy(c);
+  if (n == "std::equal" || n == "std::swap_ranges" || n == "std::iter_swap") return arrayPairCall(c, n);
   const bool fill = n == "std::fill_n";
   if (!fill && n != "std::copy_n") return std::nullopt;
   if (c.getNumArgs() != 3) return Text(fail(n + " with these arguments (not translated yet)"));
@@ -418,6 +419,79 @@ std::optional<Text> Translator::arrayCopy(const CallExpr& c) {
               i + " = " + s.f + "; " + inRange(s, i) + " && " + d + " + (" + i + " - " + s.f + ") < " +
               (*out)->size + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " + (" + i + " - " + s.f + ")] = " + s.o +
               s.data + "[" + i + "]; })");
+}
+
+// SLV-219: over arrays of fixed size, with scalar elements of one type:
+//   - std::equal(first1, last1, first2[, last2]) without a predicate: the
+//     elements compared with ==; with three arguments first2 must hold
+//     last1 - first1 elements ([alg.equal]), with four the lengths are
+//     compared first;
+//   - std::swap_ranges(first1, last1, first2) as a statement, into another
+//     array: first2 must hold the range ([alg.swap]);
+//   - std::iter_swap(a, b) as a statement: both must name an element.
+std::optional<Text> Translator::arrayPairCall(const CallExpr& c, const std::string& n) {
+  auto same = [&](QualType a, QualType b) {
+    return ctx_.hasSameType(a.getCanonicalType().getUnqualifiedType(), b.getCanonicalType().getUnqualifiedType());
+  };
+  auto scalar = [](QualType t) {
+    t = t.getCanonicalType();
+    return t->isIntegralOrEnumerationType() || t->isRealFloatingType();
+  };
+  std::string k = std::to_string(++loops_);
+  std::string d = "pork_qd" + k, i = "pork_qi" + k, r = "pork_qr" + k, t = "pork_qt" + k;
+  if (n == "std::iter_swap") {
+    if (c.getNumArgs() != 2) return std::nullopt;
+    auto a = arrayPlace(c.getArg(0));
+    auto b = a ? arrayPlace(c.getArg(1)) : std::nullopt;
+    if (!a || !b) return std::nullopt;
+    if (!*a) return Text(std::unexpected(a->error()));
+    if (!*b) return Text(std::unexpected(b->error()));
+    if (!same((*a)->element, (*b)->element) || !scalar((*a)->element))
+      return Text(fail(n + " of these element types (not translated yet)"));
+    TRY(ct, cType((*a)->element.getCanonicalType().getUnqualifiedType()));
+    std::string msg = quoted("precondition of '" + n + "': both iterators name an element");
+    return Text("({ unsigned long " + i + " = " + (*a)->index + "; unsigned long " + d + " = " + (*b)->index +
+                "; __CPROVER_assert(" + i + " < " + (*a)->size + " && " + d + " < " + (*b)->size + ", " + msg +
+                "); if (" + i + " < " + (*a)->size + " && " + d + " < " + (*b)->size + ") { " + ct + " " + t + " = " +
+                (*a)->obj + ".v[" + i + "]; " + (*a)->obj + ".v[" + i + "] = " + (*b)->obj + ".v[" + d + "]; " +
+                (*b)->obj + ".v[" + d + "] = " + t + "; } })");
+  }
+  const bool eq = n == "std::equal";
+  if (c.getNumArgs() != 3 && !(eq && c.getNumArgs() == 4)) return std::nullopt;
+  if (eq && c.getNumArgs() == 4 && !c.getArg(3)->getType()->isPointerType()) return std::nullopt;  // a predicate
+  auto s1 = positionRange(n, c.getArg(0), c.getArg(1), true);
+  if (!s1) return std::nullopt;
+  if (!*s1) return Text(std::unexpected(s1->error()));
+  const AlgoRange& x = **s1;
+  if (c.getNumArgs() == 4) {
+    auto s2 = positionRange(n, c.getArg(2), c.getArg(3), true);
+    if (!s2) return std::nullopt;
+    if (!*s2) return Text(std::unexpected(s2->error()));
+    const AlgoRange& y = **s2;
+    if (!same(elementOf(x), elementOf(y))) return Text(fail(n + " of two element types (not translated yet)"));
+    return Text("({ " + rangeHead(x, n) + rangeHead(y, n) + "_Bool " + r + " = " + x.l + " - " + x.f + " == " + y.l +
+                " - " + y.f + "; for (unsigned long " + i + " = 0; " + r + " && " + x.f + " + " + i + " < " + x.l +
+                "; ++" + i + ") " + r + " = " + x.o + x.data + "[" + x.f + " + " + i + "] == " + y.o + y.data + "[" +
+                y.f + " + " + i + "]; " + r + "; })");
+  }
+  auto two = arrayPlace(c.getArg(2));
+  if (!two) return std::nullopt;
+  if (!*two) return Text(std::unexpected(two->error()));
+  if (!same(elementOf(x), (*two)->element)) return Text(fail(n + " of two element types (not translated yet)"));
+  const std::string room = "__CPROVER_assert(" + x.l + " - " + x.f + " <= " + (*two)->size + " - " + d + ", " +
+                           quoted("precondition of '" + n + "': first2 holds [first1, last1)") + "); ";
+  const std::string head = "({ " + rangeHead(x, n) + "unsigned long " + d + " = " + (*two)->index + "; " + room;
+  const std::string guard = x.f + " + " + i + " < " + x.l + " && " + d + " + " + i + " < " + (*two)->size;
+  const std::string a = x.o + x.data + "[" + x.f + " + " + i + "]", b = (*two)->obj + ".v[" + d + " + " + i + "]";
+  if (eq)
+    return Text(head + "_Bool " + r + " = 1; for (unsigned long " + i + " = 0; " + r + " && " + guard + "; ++" + i +
+                ") " + r + " = " + a + " == " + b + "; " + r + "; })");
+  if (!resultUnused(c)) return Text(fail(n + " over an array whose result is used (not translated yet)"));
+  if (!scalar(elementOf(x))) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  if ((*two)->obj == x.o) return Text(fail(n + " within one array (not translated yet)"));
+  TRY(ct, cType(elementOf(x).getCanonicalType().getUnqualifiedType()));
+  return Text(head + "for (unsigned long " + i + " = 0; " + guard + "; ++" + i + ") { " + ct + " " + t + " = " + a +
+              "; " + a + " = " + b + "; " + b + " = " + t + "; } })");
 }
 
 // `it == jt`, `it != jt` of positions into the same array: their indexes.

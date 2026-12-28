@@ -173,6 +173,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::array or built-in array into another std::array with a run-time
   offset, Silver checks that the destination holds the range.
 
+- **Silver: std::equal, std::swap_ranges and std::iter_swap over arrays**
+  (SLV-219): with run-time offsets into std::arrays or built-in arrays,
+  Silver checks the reach instead of "not supported".
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

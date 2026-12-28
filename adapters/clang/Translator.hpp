@@ -859,6 +859,7 @@ class Translator {
   std::optional<std::expected<ArrayPlace, std::string>> arrayPlace(const Expr* e);
   std::optional<Text> arrayCountCall(const CallExpr& c);
   std::optional<Text> arrayCopy(const CallExpr& c);
+  std::optional<Text> arrayPairCall(const CallExpr& c, const std::string& n);
   std::optional<Text> arrayIterBinary(const BinaryOperator& b);
   std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
   std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,
