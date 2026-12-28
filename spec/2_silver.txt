@@ -4223,3 +4223,13 @@ as statements:
 The value arguments shall be evaluated once, at the call. pred shall be a
 lambda without captures taking the element by value. Their results (the
 new end, the iterator rotate returns) are not translated yet.
+
+SLV-224  The modifying algorithms over sequences
+SLV-223's replace, replace_if, remove, remove_if, unique and rotate shall
+also take iterators of a sequence ([first, last) of one std::vector,
+std::deque, ..., as std::reverse takes them), with the same translation
+and checks. std::move(first, last, d_first) of a range shall be
+std::copy's (SLV-95) under its own name: moving an integer copies it.
+Over a std::span's iterators they are not translated yet; their results
+are not translated yet, except in v.erase(std::remove(...), v.end())
+(the erase idiom, unchanged).

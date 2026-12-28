@@ -196,6 +196,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::rotate over std::arrays or built-in arrays with integer elements are
   translated instead of "not supported".
 
+- **Silver: replace, remove, unique and rotate over vectors and deques**
+  (SLV-224), and std::move of a range, which now names itself in its
+  checks.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

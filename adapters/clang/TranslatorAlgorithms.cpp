@@ -717,15 +717,18 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
     if (c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
     if (!indexOnly || !discarded(c)) return fail(n + " whose result is used (not translated yet)");
     whole = c.getArg(1);
-  } else if (fd->getQualifiedNameAsString() != "std::copy") {
+  } else if (fd->getQualifiedNameAsString() != "std::copy" &&
+             !(fd->getQualifiedNameAsString() == "std::move" && c.getNumArgs() == 3)) {  // SLV-224
     return std::nullopt;
   } else if (c.getNumArgs() != 3) {
     return fail(n + " with these arguments (not translated yet)");
+  } else {
+    n = fd->getQualifiedNameAsString();  // std::copy or std::move
   }
   const Expr* out = c.getArg(2);
   if (whole == nullptr)
     if (const Expr* a = wholeArray(c.getArg(0), c.getArg(1)); a != nullptr && spanBegin(out) == nullptr)
-      return copyFromArray(*a, out);
+      return copyFromArray(*a, out, n);
   std::expected<AlgoRange, std::string> r = std::unexpected(std::string());
   if (whole != nullptr) r = wholeRange(n, whole);
   else if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, false);
@@ -768,8 +771,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
 // its N elements go to d_first + i, and the result is d_first + N.
 // a is another object than the destination (Stone), so there is no
 // overlap to check; the destination must hold N elements from d_first.
-std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Expr& a, const Expr* dFirst) {
-  const std::string n = "std::copy";
+std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Expr& a, const Expr* dFirst,
+                                                                     const std::string& n) {
   const ConstantArrayType* at = ownedArray(a.getType().getNonReferenceType());
   if (at == nullptr) return fail(n + " from this array (not translated yet)");
   auto d = iterOf(dFirst);
@@ -787,7 +790,7 @@ std::expected<Translator::Iter, std::string> Translator::copyFromArray(const Exp
   return Iter{d->container,
               "({ unsigned long " + dd + " = " + d->index + "; __CPROVER_assert(" + dd + " <= " + dobj +
                   ".size && " + size + " <= " + dobj + ".size - " + dd + ", " +
-                  quoted("precondition of 'std::copy': the destination holds [first, last)") + "); for (unsigned long " +
+                  quoted("precondition of '" + n + "': the destination holds [first, last)") + "); for (unsigned long " +
                   i + " = 0ul; " + i + " < " + size + " && " + dd + " + " + i + " < " + dobj + ".size; ++" + i + ") " +
                   dobj + ".data[" + dd + " + " + i + "] = (" + ca + ").v[" + i + "]; " + dd + " + " + size + "; })"};
 }
@@ -3531,6 +3534,12 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   }
   if (auto r = forEachCall(c)) return *r;
   if (auto r = transformReduceCall(c)) return *r;
+  if (f != nullptr && !isa<CXXOperatorCallExpr>(c)) {  // SLV-224
+    const std::string fn = f->getQualifiedNameAsString();
+    if (fn == "std::replace" || fn == "std::replace_if" || fn == "std::remove" || fn == "std::remove_if" ||
+        fn == "std::unique" || fn == "std::rotate" || fn == "std::_V2::rotate")
+      if (auto r = arrayInPlace(c, fn == "std::_V2::rotate" ? std::string("std::rotate") : fn)) return *r;
+  }
   if (auto r = algoCall(c)) return *r;
   return Text(fail("iterator operation " + (f != nullptr ? f->getQualifiedNameAsString() : std::string("call")) +
                    " (not translated yet)"));

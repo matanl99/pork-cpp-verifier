@@ -638,17 +638,25 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
   const bool pred = n.ends_with("_if");
   const unsigned args = rotate ? 3u : unique ? 2u : replace ? 4u : 3u;
   if (c.getNumArgs() != args) return std::nullopt;
-  auto r = positionRange(n, c.getArg(0), c.getArg(1), true);
+  // SLV-224: also iterators of a sequence or a std::span ([first, last) of
+  // one container, as std::reverse takes them).
+  auto rangeOf = [&](const Expr* x, const Expr* y) -> std::optional<std::expected<AlgoRange, std::string>> {
+    if (auto pr = positionRange(n, x, y, true)) return pr;
+    if (iterSpec(x->getType()) == nullptr && !spanIterator(x->getType())) return std::nullopt;
+    if (const Expr* s = wholeSpan(x, y)) return spanRange(n, s, true);
+    return algoRange(n, x, y, true);
+  };
+  auto r = rangeOf(c.getArg(0), c.getArg(1));
   if (!r) return std::nullopt;
   if (!*r) return Text(std::unexpected(r->error()));
   std::optional<std::expected<AlgoRange, std::string>> tail;
   if (rotate) {
-    tail = positionRange(n, c.getArg(1), c.getArg(2), true);
+    tail = rangeOf(c.getArg(1), c.getArg(2));
     if (!tail) return std::nullopt;
     if (!*tail) return Text(std::unexpected(tail->error()));
-    if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two arrays"));
+    if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two containers"));
   }
-  if (!resultUnused(c)) return Text(fail(n + " over an array whose result is used (not translated yet)"));
+  if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
   const AlgoRange& s = **r;
   QualType et = elementOf(s).getCanonicalType().getUnqualifiedType();
   if (!et->isIntegerType() || et->isBooleanType())

@@ -731,7 +731,7 @@ class Translator {
   const Expr* spanBegin(const Expr* e) const;
   bool spanIterator(QualType t) const;
   bool discarded(const Expr& e);
-  std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
+  std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst, const std::string& n);
   std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c, bool position = false);
   std::optional<std::expected<const CXXMethodDecl*, std::string>> functionObjectOperator(
       QualType t, const std::string& n = "std::transform", bool templates = false);
