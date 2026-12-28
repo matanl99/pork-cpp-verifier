@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: `auto& r = v.emplace_back(x)` on a std::vector, and
+  `std::stack::top()` inside an assert** (STN-36, STN-21). The reference
+  std::vector's emplace_back returns refers into the vector only, as on
+  a deque or a list; it was "may refer to more than one object". A
+  later insertion still ends it, and what the arguments lend is still
+  stored in the vector. `assert(s.top() == 2)` on a std::stack was a
+  side effect; top() returns a reference and changes nothing.
+
 - **Silver: `std::optional<P> == P` for a class P** (SLV-23, SLV-139).
   The comparison of an optional with a value, or of two optionals,
   holding a class was written as C `==` on a struct, which does not

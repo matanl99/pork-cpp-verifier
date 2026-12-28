@@ -2026,6 +2026,11 @@ writable reference arguments, STN-10) or through a temporary argument (what
 is written through it would not be known, G4), and `T&&` locals. A const local reference bound that way is its own root: only reads
 go through it, and whether it can dangle is decided by the loan model
 (STN-62).
+What a std member returns into is in summaries/std.txt: std::vector's
+emplace_back returns a reference to the new last element ([vector.modifiers]),
+which refers into the vector alone, so `auto& r = v.emplace_back(x)` binds
+one object; std::stack's top() is a reference into the adaptor that changes
+nothing ([stack.defn]), so it may also stand inside an assert (STN-21).
 
 STN-37  Accessors
 `v[i]`, `*o`, `o->f` and the like on a trusted type shall be a read of the

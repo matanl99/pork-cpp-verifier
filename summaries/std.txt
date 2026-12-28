@@ -53,6 +53,10 @@ owner <ctor>(iterator,iterator,...) : default interval(0,1)
 # Access borrows elements (owned storage) without changing the container.
 owner begin end cbegin cend rbegin rend crbegin crend : access
 owner front back data at find lower_bound upper_bound equal_range value : access
+# [stack.defn], [priority.queue]: top() returns c.top() / c.front() of the
+# underlying container: a reference into it, changing nothing (queue's
+# front and back are the line above).
+owner std::stack::top : access
 # STN-112, [vector.data], [span.obs], [string.view.access]: data() can be
 # null only when the object is empty; the loan model follows emptiness
 # (checks, a span or view from a non-empty object). [string.accessors]: a
@@ -288,6 +292,11 @@ owner std::polymorphic::swap : default swaps
 # existing elements ([sequence.reqmts]: the sequence is the same with the new
 # elements); they move, and what a unique_ptr owns lives on.
 owner emplace_back emplace_front : default insertsArguments keepsValues
+# [vector.modifiers], [sequence.reqmts]: std::vector::emplace_back returns
+# a reference to the new last element: the result borrows owned storage in
+# the vector only, not the arguments (writeAccess, as m[k]); the insertion
+# may reallocate, so every other loan into the vector ends, as before.
+owner std::vector::emplace_back : writeAccess insertsArguments keepsValues
 owner pop_back pop_front : default keepsElements
 # resets (STN-101): clear has no precondition and a.empty() holds afterwards
 # ([sequence.reqmts], [associative.reqmts.general], [unord.req.general],
