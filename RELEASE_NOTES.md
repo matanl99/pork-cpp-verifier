@@ -418,8 +418,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   fold_left_first, fold_right_last, fold_left_with_iter and
   fold_left_first_with_iter over a sequence, span or array consume the
   elements in order, with one arithmetic type and the operations of
-  std::accumulate. std::ranges::for_each and std::ranges::for_each_n with
-  the default projection are translated as std::for_each.
+  std::accumulate. A local result of the _with_iter forms is translated
+  over sequence iterators only.
+
+- **Silver: std::ranges::for_each and for_each_n** (SLV-157). With the
+  default projection and a discarded result, std::ranges::for_each over a
+  whole range or two positions applies the operation as std::for_each
+  does. std::ranges::for_each_n over sequence iterators uses the
+  nonnegative part of the count and checks the end of the range.
 
 - **Silver: the partition queries** (SLV-95). std::partition and
   std::stable_partition take a predicate that is a lambda capturing values
@@ -461,18 +467,23 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   So are insert(pos, count, value) and assign from a braced list on
   vector, deque and list, list::remove_if and list::sort.
 
-- **Silver: the numeric operations** (SLV-95, SLV-175). std::gcd and
-  std::lcm check that the result fits, std::midpoint of doubles and of
-  positions in one array is translated, partial_sum,
+- **Silver: the numeric operations** (SLV-95, SLV-112, SLV-171,
+  SLV-175). std::gcd and std::lcm check that both magnitudes and the
+  result fit the common type. std::midpoint of finite doubles and of two
+  positions in one std::array is translated. partial_sum,
   adjacent_difference, inclusive_scan and exclusive_scan may write in
-  place, and reduce and transform_reduce with std::minus or
-  std::multiplies are checked in every order the standard allows.
+  place. reduce and transform_reduce with std::minus or std::multiplies
+  are checked in every order the standard allows.
 
-- **Silver: lexicographical comparison** (SLV-95). std::lexicographical_compare,
-  its ranges form and std::lexicographical_compare_three_way compare
-  integer ranges of sequences, arrays and spans, with less, greater or a
-  comparator of the program (SLV-203). A proper prefix precedes the
-  longer range even with std::greater.
+- **Silver: lexicographical comparison** (SLV-95, SLV-60).
+  std::lexicographical_compare and its ranges form, without a
+  projection, compare two ranges of one non-bool integer element type
+  over sequences, arrays and spans, with the default order, std::less,
+  std::greater or a comparator of the program (SLV-203). A proper prefix
+  precedes the longer range even with std::greater.
+  std::lexicographical_compare_three_way takes the first nonzero
+  comparison, then the lengths; its comparator returns
+  std::strong_ordering or std::weak_ordering.
 
 ### Changes to the output
 
