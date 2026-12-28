@@ -765,7 +765,7 @@ class Translator {
   static const Expr* operationArgument(const Expr* opArg);
   // SLV-203: a comparator of the program over the elements of r: the copy
   // of its function object, the check that it is a strict weak ordering on
-  // three elements of r, and `less(name, x, y)`, which gives
+  // three elements drawn from r and any second range, and `less(name, x, y)`, which gives
   // `_Bool name = comp(x, y);`.
   struct ProgramOrder {
     std::string bind, check;
@@ -773,7 +773,8 @@ class Translator {
   };
   std::expected<ProgramOrder, std::string> programOrder(const AlgoRange& r, const std::string& n, const Expr* comp,
                                                         const FieldDecl* key, bool descending = false,
-                                                        const LambdaExpr* projection = nullptr);
+                                                        const LambdaExpr* projection = nullptr,
+                                                        const AlgoRange* second = nullptr);
   std::optional<Text> extremaCall(const CallExpr& c, const VarDecl* local = nullptr);
   std::set<const VarDecl*> extremaResults_;
   Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,

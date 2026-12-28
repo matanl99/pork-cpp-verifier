@@ -2049,7 +2049,8 @@ std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const 
   }
   if (op == nullptr || op->getNumParams() != 2) return fail("no call operator with two parameters for " + n);
   QualType ort = op->getReturnType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
-  if (!ort->isIntegralOrEnumerationType() && !ort->isRealFloatingType())
+  if (!ort->isIntegralOrEnumerationType() && !ort->isRealFloatingType() &&
+      !(n == "std::lexicographical_compare_three_way" && isOrdering(ort)))
     return fail(n + " with a lambda that returns a non-scalar (not translated yet)");
   std::string k = std::to_string(++loops_);
   std::string out;
@@ -2097,29 +2098,83 @@ std::string Translator::checkSorted(const AlgoRange& r, const std::string& n, co
          data + "[" + i + "], " + quoted("precondition of '" + n + "': " + which + " range is sorted") + "); } ";
 }
 
-// SLV-95: check both ranges even when one is empty.
+// SLV-95: validate both ranges, even when either is empty.
 Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
-  if (c.getNumArgs() != 4) return fail(n + " with these arguments (not translated yet)");
-  auto left = algoRange(n, c.getArg(0), c.getArg(1), true);
+  const bool three = n == "std::lexicographical_compare_three_way";
+  const bool ranges = n == "std::ranges::lexicographical_compare";
+  // The range overload has two ranges, a comparator and two projections.
+  // The iterator overload has four positions instead of the two ranges.
+  const unsigned offset = ranges ? 1 : 0;
+  const bool whole = ranges && c.getNumArgs() == 6;
+  const unsigned ci = offset + (whole ? 2 : 4);
+  if (ranges ? (c.getNumArgs() != ci + 3 || !isa<CXXDefaultArgExpr>(c.getArg(ci + 1)) ||
+                !isa<CXXDefaultArgExpr>(c.getArg(ci + 2)))
+             : (c.getNumArgs() != 4 && c.getNumArgs() != 5))
+    return fail(n + " with these arguments (not translated yet)");
+  const Expr* comp = c.getNumArgs() > ci && !isa<CXXDefaultArgExpr>(c.getArg(ci)) ? c.getArg(ci) : nullptr;
+
+  auto range = [&](unsigned pos) -> std::expected<AlgoRange, std::string> {
+    const Expr* x = c.getArg(pos);
+    return inputRange(n, x, whole ? nullptr : c.getArg(pos + 1));
+  };
+  auto left = range(offset);
   if (!left) return std::unexpected(left.error());
-  auto right = algoRange(n, c.getArg(2), c.getArg(3), true);
+  auto right = range(offset + (whole ? 1 : 2));
   if (!right) return std::unexpected(right.error());
   const AlgoRange& a = *left;
   const AlgoRange& b = *right;
-  QualType et = elementOf(a).getCanonicalType();
-  if (!vectorSpec(a.spec) || !vectorSpec(b.spec) || !et->isIntegerType() || et->isBooleanType() ||
-      !ctx_.hasSameType(et, elementOf(b).getCanonicalType()))
-    return fail(n + " requires vectors of the same non-bool integer type (not translated yet)");
+  QualType et = elementOf(a).getCanonicalType().getUnqualifiedType();
+  if (!et->isIntegerType() || et->isBooleanType() || !ctx_.hasSameUnqualifiedType(et, elementOf(b)))
+    return fail(n + " requires ranges of the same non-bool integer type (not translated yet)");
   std::string k = std::to_string(loops_), i = "pork_ai" + k, j = "pork_aj" + k;
   auto at = [](const AlgoRange& r, const std::string& index) { return r.o + r.data + "[" + index + "]"; };
   std::string head = "({ " + rangeHead(a, n) + rangeHead(b, n);
   std::string init = "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
   std::string both = inRange(a, i) + " && " + inRange(b, j);
   std::string x = at(a, i), y = at(b, j);
-  // Skip the common prefix. A proper prefix precedes the longer range.
-  return Text(head + init + "while (" + both + " && " + x + " == " + y + ") { ++" + i + "; ++" + j +
-              "; } " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
-              " < " + y + ")); })");
+  // With a common prefix, the shorter range comes first even under greater.
+  std::string advance = "++" + i + "; ++" + j + "; ";
+  if (three) {
+    if (!isOrdering(c.getType())) return fail(n + " with this comparison category (not translated yet)");
+    std::string result = "pork_cmp" + k;
+    std::string step = result + " = (" + x + " > " + y + ") - (" + x + " < " + y + "); ";
+    if (comp) {
+      const auto* rd = comp->getType()->getAsCXXRecordDecl();
+      if (!rd || !library::systemDeclaration(*rd) || rd->getQualifiedNameAsString() != "std::compare_three_way") {
+        auto call = binaryCall(n, comp, et, x, et, y);
+        if (!call) return std::unexpected(call.error());
+        if (!isOrdering(call->result)) return fail(n + " with this comparator (not translated yet)");
+        step = call->bind + result + " = " + call->call + "; ";
+      }
+    }
+    return head + init + "signed char " + result + " = 0; while (" + both + ") { " + step +
+           "if (" + result + " != 0) break; " + advance + "} " + result + " != 0 ? " + result +
+           " : (" + i + " < " + a.l + ") - (" + j + " < " + b.l + "); })";
+  }
+  bool greater = false;
+  if (comp) {
+    auto order = orderObject(comp);
+    if (!order) {
+      auto po = programOrder(a, n, comp, nullptr, false, nullptr, &b);
+      if (!po) return std::unexpected(po.error());
+      const std::string lr = "pork_lr" + k, rl = "pork_rl" + k, answer = "pork_cmp" + k;
+      TRY(forward, po->less(lr, x, y));
+      TRY(backward, po->less(rl, y, x));
+      return head + po->bind + po->check + init + "_Bool " + answer + " = 0; while (" + both + ") { " +
+             forward + "if (" + lr + ") { " + answer + " = 1; break; } " + backward + "if (" + rl +
+             ") break; " + advance + "} " + answer + " || (" + i + " == " + a.l + " && " + j + " < " + b.l + "); })";
+    }
+    // less<unsigned> on int, for example, converts the operands first.
+    if (const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(comp->getType()->getAsCXXRecordDecl())) {
+      QualType target = optionalValue(*spec);
+      if (!target->isVoidType() && !ctx_.hasSameUnqualifiedType(et, target))
+        return fail(n + " with a converting comparator (not translated yet)");
+    }
+    greater = *order;
+  }
+  return head + init + "while (" + both + " && " + x + " == " + y + ") { " + advance +
+         "} " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
+         (greater ? " > " : " < ") + y + ")); })";
 }
 
 namespace {
@@ -2269,7 +2324,6 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   std::string n = fd->getQualifiedNameAsString();
-  if (n == "std::lexicographical_compare") return compareRanges(c, n);
   const Expr* first = nullptr;
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
@@ -2778,8 +2832,8 @@ std::optional<Text> Translator::extremaCall(const CallExpr& c, const VarDecl* lo
 // SLV-203: sort with a comparator of the program, comp, called as the
 // program's function (on the projected field with a projection). Its
 // precondition ([alg.sorting]): comp induces a strict weak ordering on the
-// values, checked before the sort on three arbitrary elements of the
-// range, so on every three: irreflexive, transitive, and with
+// values, checked on three arbitrary elements of the input range or
+// both inputs of a lexicographical comparison: irreflexive, transitive, and with
 // incomparability transitive (asymmetry follows from the first two).
 // The insertion sort calls comp(t, prev); unless the sort is stable an
 // insertion may also pass an element equivalent to t (neither comp(t,
@@ -2787,7 +2841,8 @@ std::optional<Text> Translator::extremaCall(const CallExpr& c, const VarDecl* lo
 std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(const AlgoRange& r,
                                                                              const std::string& n, const Expr* comp,
                                                                              const FieldDecl* key, bool descending,
-                                                                             const LambdaExpr* projection) {
+                                                                             const LambdaExpr* projection,
+                                                                             const AlgoRange* second) {
   std::string k = std::to_string(loops_);
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
   // A function object of the program: its value once, as the copy the
@@ -2862,18 +2917,32 @@ std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(co
   std::string x = "pork_ax" + k, y = "pork_ay" + k, z = "pork_az" + k;
   auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
   std::string pick;
-  for (const std::string& v : {x, y, z})
-    pick += "unsigned long " + v + " = " + r.f + " + " + nondet("unsigned long") + " % (" + r.l + " - " + r.f + "); ";
+  std::string nonempty = r.f + " < " + r.l;
+  // For a comparison, the order must hold across both inputs. Choose
+  // each value independently, never indexing the empty side.
+  auto sample = [&](const AlgoRange& a) {
+    return a.o + a.data + "[" + a.f + " + " + nondet("unsigned long") + " % (" + a.l + " - " + a.f + ")]";
+  };
+  if (second) {
+    const AlgoRange& b = *second;
+    std::string choose = r.f + " < " + r.l + " && (" + b.f + " == " + b.l + " || " + freeOrder() + ")";
+    nonempty += " || " + b.f + " < " + b.l;
+    for (const std::string& v : {x, y, z})
+      pick += r.et + " " + v + " = " + choose + " ? " + sample(r) + " : " + sample(b) + "; ";
+  } else {
+    for (const std::string& v : {x, y, z})
+      pick += "unsigned long " + v + " = " + r.f + " + " + nondet("unsigned long") + " % (" + r.l + " - " + r.f + "); ";
+  }
   std::string calls;
   const std::string pairs[7][3] = {{"xx", x, x}, {"xy", x, y}, {"yx", y, x}, {"yz", y, z},
                                    {"zy", z, y}, {"xz", x, z}, {"zx", z, x}};
   for (const auto& pr : pairs) {
-    TRY(one, less("pork_c" + pr[0] + k, el(pr[1]), el(pr[2])));
+    TRY(one, less("pork_c" + pr[0] + k, second ? pr[1] : el(pr[1]), second ? pr[2] : el(pr[2])));
     calls += one;
   }
   auto cv = [&](const std::string& p) { return "pork_c" + p + k; };
   auto eq = [&](const std::string& a, const std::string& b) { return "(!" + cv(a + b) + " && !" + cv(b + a) + ")"; };
-  std::string check = "if (" + r.f + " < " + r.l + ") { " + pick + calls + "__CPROVER_assert(!" + cv("xx") + ", " +
+  std::string check = "if (" + nonempty + ") { " + pick + calls + "__CPROVER_assert(!" + cv("xx") + ", " +
                       order("comp(x, x) is false") + "); __CPROVER_assert(!(" + cv("xy") + " && " + cv("yz") + ") || " +
                       cv("xz") + ", " + order("comp(x, y) and comp(y, z) give comp(x, z)") +
                       "); __CPROVER_assert(!(" + eq("x", "y") + " && " + eq("y", "z") + ") || " + eq("x", "z") + ", " +
@@ -4186,6 +4255,9 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = scanCall(c)) return *r;
   if (const auto* fd = c.getDirectCallee(); fd && library::systemDeclaration(*fd)) {
     const std::string n = trustName(*fd);
+    if (n == "std::lexicographical_compare" || n == "std::ranges::lexicographical_compare" ||
+        n == "std::lexicographical_compare_three_way")
+      return compareRanges(c, n);
     if (n == "std::includes" || n == "std::ranges::includes" || n == "std::ranges::set_union" ||
         n == "std::ranges::set_difference" || n == "std::ranges::set_intersection" ||
         n == "std::ranges::set_symmetric_difference") {

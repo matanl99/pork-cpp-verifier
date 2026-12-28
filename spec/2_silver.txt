@@ -1761,12 +1761,19 @@ zero, added to the first position. Accumulate and inner_product combine
 the accumulator and each term in order. The latter requires a second
 range with at least as many elements as the first.
 
-For std::lexicographical_compare and std::includes with four iterators
-over std::vector of the same integer type (except bool), check both
-ranges. Compare the first unequal elements, or the lengths for equal
-prefixes. For includes, check that each range is sorted in nondecreasing
-order and match each occurrence in the second range to a distinct equal
-element in the first. For includes, see also the set operations below.
+For std::lexicographical_compare and std::ranges::lexicographical_compare
+without projections, check both ranges even when one is empty. The ranges
+have the same integer element type (except bool). They may be positions
+in an array (STN-191, SLV-134), sequence iterators, or an entire span.
+The ranges overload also accepts whole sequences and arrays.
+The first pair of inequivalent elements decides the result. If one range
+is a proper prefix of the other, the shorter precedes the longer even
+with std::greater. Equal ranges do not precede each other. Compare by
+default, with less or greater that do not convert the elements, or with
+a comparator of the program (SLV-203), checking the order over the union
+of the two ranges. For std::lexicographical_compare_three_way, the first
+nonzero comparison decides the order, otherwise compare the lengths.
+The comparison category is strong or weak ordering (SLV-60).
 
 For std::unique_copy without predicate and std::remove_copy_if over
 std::vector with equal non-bool integer element types, check the input
@@ -2024,8 +2031,8 @@ counterexample is the caller's reason, also over another reason
 (`the comparator 'clearly_less' is not shown to be a strict weak order:
 ... incomparability is transitive`); a comparator without such a proof (a
 lambda, a member function, one not translated) keeps the caller from
-silver, unless the caller's translation checks the order where it sorts
-(SLV-203). The runtime oracle counts an alarm in a function whose Stone
+silver, unless the caller's translation checks the order on the elements
+(SLV-95, SLV-203). The runtime oracle counts an alarm in a function whose Stone
 verdict assumes a strict weak order as Silver's, as for an index.
 
 SLV-111  std::from_chars for an integer or a floating-point value
