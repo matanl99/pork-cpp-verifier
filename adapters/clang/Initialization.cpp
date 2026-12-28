@@ -353,7 +353,7 @@ std::optional<std::set<std::string>> initParts(QualType t) {
     // An array of scalars is one part, written by a loop that fills it;
     // not in a std type, whose fields are no user's (std::array).
     if (const auto* at = dyn_cast<ConstantArrayType>(ft.getCanonicalType().getTypePtr())) {
-      if (rd->isInStdNamespace()) return std::nullopt;
+      if (library::inStdNamespace(*rd)) return std::nullopt;
       ft = at->getElementType();
     }
     if (!(ft->isIntegralOrEnumerationType() || ft->isRealFloatingType()) || ft.isConstQualified()) return std::nullopt;
