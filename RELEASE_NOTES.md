@@ -131,6 +131,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   first position where the test flips, after checking that the range is
   partitioned (not necessarily sorted) as [alg.binary.search] requires.
 
+- **Silver: min_element and max_element with a comparator** (SLV-210).
+  A lambda or function object of the program is called as for std::sort and
+  checked to be a strict weak ordering, also over class elements;
+  std::less and std::greater over numbers work as the built-in order. The
+  first of equivalent extremes is returned.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

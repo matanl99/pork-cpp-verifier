@@ -756,6 +756,16 @@ class Translator {
                                                     const std::string& x0, QualType t1, const std::string& x1,
                                                     const std::string* object = nullptr);
   static const Expr* operationArgument(const Expr* opArg);
+  // SLV-203: a comparator of the program over the elements of r: the copy
+  // of its function object, the check that it is a strict weak ordering on
+  // three elements of r, and `less(name, x, y)`, which gives
+  // `_Bool name = comp(x, y);`.
+  struct ProgramOrder {
+    std::string bind, check;
+    std::function<Text(const std::string&, const std::string&, const std::string&)> less;
+  };
+  std::expected<ProgramOrder, std::string> programOrder(const AlgoRange& r, const std::string& n, const Expr* comp,
+                                                        const FieldDecl* key);
   Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,
                       const std::string& head, const std::string& middle = "");
   Text heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head,

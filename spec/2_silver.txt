@@ -4035,3 +4035,16 @@ last) is partitioned with respect to e < value`; {4, 1, 2, 2} is valid for
 lower_bound finds -0.0 for 0.0. A comparator, std::equal_range, the
 std::ranges forms and other ranges (std::array, spans) are not translated
 yet.
+
+SLV-210  min_element and max_element with a comparator
+std::min_element(first, last, comp) and std::max_element(first, last,
+comp) over iterators of a sequence (SLV-48) shall be translated as
+[alg.min.max] specifies them: the first element no other is less than
+(min_element), the first no other is greater than (max_element), last for
+an empty range. A comparator of the program is called as for std::sort
+(SLV-203), on elements of any type the comparator takes, and checked to
+be a strict weak ordering on the elements (`precondition of
+'std::min_element': the comparator is a strict weak ordering`).
+std::less and std::greater over scalars are the built-in comparison
+(SLV-167). minmax_element, std::array, span and C-array ranges and the
+std::ranges forms are not translated yet.

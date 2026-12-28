@@ -2128,27 +2128,28 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
 // The insertion sort calls comp(t, prev); unless the sort is stable an
 // insertion may also pass an element equivalent to t (neither comp(t,
 // prev) nor comp(prev, t)), by a free choice.
-Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key,
-                                bool stable, const std::string& head, const std::string& middle) {
+std::expected<Translator::ProgramOrder, std::string> Translator::programOrder(const AlgoRange& r,
+                                                                             const std::string& n, const Expr* comp,
+                                                                             const FieldDecl* key) {
   std::string k = std::to_string(loops_);
-  std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
   // A function object of the program: its value once, as the copy the
   // algorithm takes ([alg.sorting] takes comp by value).
   std::string fobj = "pork_afo" + k, bindObject;
-  const std::string* object = nullptr;
+  bool hasObject = false;
   const Expr* op = operationArgument(comp);
   if (auto f = functionObjectOperator(op->getType(), n, true)) {
     if (!*f) return std::unexpected(f->error());
     TRY(ft, cType(op->getType().getCanonicalType().getNonReferenceType().getUnqualifiedType()));
     TRY(fv, expr(op));
     bindObject = ft + " " + fobj + " = " + fv + "; ";
-    object = &fobj;
+    hasObject = true;
   }
-  auto at = [&](const std::string& x) { return key != nullptr ? "(" + x + ")." + key->getNameAsString() : x; };
   // `_Bool name = comp(x, y);`
-  auto less = [&](const std::string& name, const std::string& x, const std::string& y) -> Text {
-    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y), object);
+  auto less = [this, n, comp, vt, key, fobj, hasObject](const std::string& name, const std::string& x,
+                                                         const std::string& y) -> Text {
+    auto at = [&](const std::string& e) { return key != nullptr ? "(" + e + ")." + key->getNameAsString() : e; };
+    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y), hasObject ? &fobj : nullptr);
     if (!bc) return std::unexpected(bc.error());
     // SLV-110 needs no proof of the order of what compares here: the
     // check below is its precondition on these elements. A generic
@@ -2183,6 +2184,19 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
                       cv("xz") + ", " + order("comp(x, y) and comp(y, z) give comp(x, z)") +
                       "); __CPROVER_assert(!(" + eq("x", "y") + " && " + eq("y", "z") + ") || " + eq("x", "z") + ", " +
                       order("incomparability is transitive") + "); } ";
+  return ProgramOrder{bindObject, check, less};
+}
+
+Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key,
+                                bool stable, const std::string& head, const std::string& middle) {
+  auto order = programOrder(r, n, comp, key);
+  if (!order) return std::unexpected(order.error());
+  const ProgramOrder& po = *order;
+  const auto& less = po.less;
+  std::string k = std::to_string(loops_);
+  std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
+  auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  std::string check = po.check;
   // SLV-205: inplace_merge's halves are sorted with respect to comp.
   if (!middle.empty()) {
     std::string s = "pork_cs" + k;
@@ -2200,7 +2214,7 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
     step += second;
     pass = "(" + b1 + " || (!" + b2 + " && " + freeOrder() + "))";
   }
-  return Text("({ " + head + bindObject + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
+  return Text("({ " + head + po.bind + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + el(i) + "; unsigned long " + j + " = " + i + "; while (" + j + " > " +
               r.f + ") { " + step + "if (!" + pass + ") break; " + el(j) + " = " + prev + "; " + j + " = " + j +
               " - 1; } " + el(j) + " = " + t + "; } })");
@@ -2315,7 +2329,30 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::extremeL
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   std::string n = fd->getQualifiedNameAsString();
   if (n != "std::max_element" && n != "std::min_element") return std::nullopt;
-  if (c.getNumArgs() != 2) return fail(n + " with a comparator (not translated yet)");
+  bool greater = false;
+  if (c.getNumArgs() == 3) {
+    if (auto g = orderObject(c.getArg(2))) greater = *g;  // SLV-167: std::less, std::greater
+  }
+  if (c.getNumArgs() == 3 && !orderObject(c.getArg(2))) {
+    // SLV-210: with a comparator of the program (SLV-203): the first
+    // element no other is less than (min), the first no other is greater
+    // than (max) ([alg.min.max]); its order is checked on the elements.
+    auto range = algoRange(n, c.getArg(0), c.getArg(1), false, true);
+    if (!range) return std::unexpected(range.error());
+    const AlgoRange& r = *range;
+    auto order = programOrder(r, n, c.getArg(2), nullptr);
+    if (!order) return std::unexpected(order.error());
+    const ProgramOrder& po = *order;
+    std::string k = std::to_string(loops_);
+    std::string b = "pork_mb" + k, i = "pork_mi" + k, h = "pork_mh" + k;
+    auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+    TRY(better, n == "std::max_element" ? po.less(h, el(b), el(i)) : po.less(h, el(i), el(b)));
+    return Iter{r.first.container, "({ " + rangeHead(r, n) + po.bind + po.check + "unsigned long " + b + " = " +
+                                       r.f + "; for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) +
+                                       "; ++" + i + ") { " + better + "if (" + h + ") " + b + " = " + i + "; } " + b +
+                                       "; })"};
+  }
+  if (c.getNumArgs() != 2 && c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
   auto p = iterPair(c.getArg(0), c.getArg(1));
   if (!p) return std::unexpected(n + ": " + p.error());
   if (sequenceSpec(p->first.container->getType()) == nullptr) return fail(n + " over this container (not translated yet)");
@@ -2325,8 +2362,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::extremeL
   TRY(o, expr(p->first.container));
   std::string k = std::to_string(++loops_);
   std::string f = "pork_mf" + k, l = "pork_ml" + k, b = "pork_mb" + k, i = "pork_mi" + k;
-  std::string better = n == "std::max_element" ? o + ".data[" + b + "] < " + o + ".data[" + i + "]"
-                                               : o + ".data[" + i + "] < " + o + ".data[" + b + "]";
+  std::string better = (n == "std::max_element") != greater ? o + ".data[" + b + "] < " + o + ".data[" + i + "]"
+                                                             : o + ".data[" + i + "] < " + o + ".data[" + b + "]";
   return Iter{p->first.container,
               "({ unsigned long " + f + " = " + p->first.index + "; unsigned long " + l + " = " + p->second.index +
                   "; __CPROVER_assert(" + f + " <= " + l + ", " +
