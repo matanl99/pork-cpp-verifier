@@ -331,6 +331,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `r.second != d.end()` is Stone, and `r.second != c.end()` is rejected
   (STN-62).
 
+- **Stone: `std::transform_inclusive_scan`, `std::transform_exclusive_scan`
+  and `std::ranges::iota` are trusted** (STN-4, STN-62). The two scans
+  were "calls ... with no definition"; they now have the loan roles of
+  `std::inclusive_scan`: the output may be the input's first position,
+  any other position in the input is refused. `std::ranges::iota`, over a
+  range or two iterators, is trusted as `std::iota`; its result's `out`
+  borrows the range.
+
 ## 0.18.0
 
 Changes since 0.17.0.

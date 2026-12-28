@@ -523,6 +523,8 @@ std::transform_reduce
 std::partial_sum
 std::inclusive_scan
 std::exclusive_scan
+std::transform_inclusive_scan
+std::transform_exclusive_scan
 std::adjacent_difference
 std::is_permutation
 std::next_permutation
@@ -550,6 +552,7 @@ std::ranges::is_sorted
 std::ranges::stable_sort
 std::ranges::reverse
 std::ranges::fill
+std::ranges::iota
 std::ranges::replace
 std::ranges::replace_if
 std::ranges::remove
