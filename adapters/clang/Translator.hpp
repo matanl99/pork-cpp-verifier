@@ -375,10 +375,15 @@ class Translator {
   Text ownedValue(const FieldDecl& f, const Expr* e);
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
+  bool observedPointee(QualType pointer);
   const FieldDecl* observedPointerRead(const Expr* e);
+  const FieldDecl* observedElementRead(const Expr* e);
+  Text observedElementDeref(const Expr* e);
   Text observedPointerType(const FieldDecl& f);
-  std::string observedPointerInput(const FieldDecl& f, const std::string& field);
+  Text observedPointerType(QualType pointer);
+  std::string observedPointerInput(QualType pointer, const std::string& field);
   Text observedPointerValue(const FieldDecl& f, const Expr* e);
+  Text observedPointerValue(const std::string& name, const Expr* e);
   bool addressOfCopy(const Expr* e);
   static bool sharedSpec(QualType t);
   bool holdsShared(QualType t);

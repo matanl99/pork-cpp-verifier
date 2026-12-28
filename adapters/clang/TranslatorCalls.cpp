@@ -65,6 +65,10 @@ Text Translator::member(const MemberExpr& m) {
     TRY(b, expr(base));
     return ownedDeref(b, *of) + "." + name;
   }
+  if (m.isArrow() && observedElementRead(m.getBase()) != nullptr) {  // SLV-201: r.p[k]->n
+    TRY(d, observedElementDeref(m.getBase()));
+    return d + "." + name;
+  }
   if (m.isArrow() && observedPointerRead(m.getBase()) != nullptr) {  // SLV-201: r.p->n (Stone: not null here)
     TRY(b, expr(m.getBase()));
     return "(" + b + ")->" + name;
@@ -179,6 +183,7 @@ Text Translator::unary(const UnaryOperator& u) {
         return false;
       };
       if (listPointer(u.getSubExpr())) return "(*" + x + ")";
+      if (observedElementRead(u.getSubExpr()) != nullptr) return observedElementDeref(u.getSubExpr());  // SLV-201
       if (observedPointerRead(u.getSubExpr()) != nullptr) return "(*" + x + ")";  // SLV-201
       const auto* dr = dyn_cast<DeclRefExpr>(u.getSubExpr()->IgnoreParenImpCasts());
       const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -1854,10 +1859,12 @@ Text Translator::aggregateInit(QualType t, const std::vector<const Expr*>& inits
     std::uint64_t n = at->getSize().getZExtValue();
     bool zeroFill = filler == nullptr || isa<ImplicitValueInitExpr>(filler);
     std::string parts;
+    bool observed = observedPointee(at->getElementType());  // SLV-201: `{&a, &b}` for `const T *p[2]`
     for (std::uint64_t k = 0; k < n; ++k) {
       if (k >= count && zeroFill) break;
       if (k >= 4096) return fail("array initializer with more than 4096 elements");
-      TRY(x, expr(k < count ? inits[k] : filler));
+      TRY(x, observed ? observedPointerValue("element", k < count ? inits[k] : filler)
+                      : expr(k < count ? inits[k] : filler));
       parts += (parts.empty() ? "" : ", ") + x;
     }
     if (parts.empty()) return "(" + ct + "){0}";

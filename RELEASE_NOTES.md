@@ -189,6 +189,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   compound literal or a call's result passed by value is refused at the
   call. Silver does not translate such a struct yet ("not supported").
 
+- **Silver: an array of observing pointers in a struct of C** (SLV-201).
+  A struct with a field `const T *p[N]` (Stone since this release) was
+  "not supported" in Silver. It is now translated: each element of an
+  input is null or an object of its own, an index is checked, and a read
+  through an element is checked not to be null, since the model does not
+  assume Stone's requirement on the caller (`requires non-empty
+  'r.p[*]'`).
+
 ## 0.18.0
 
 Changes since 0.17.0.

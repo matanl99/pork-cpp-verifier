@@ -1,4 +1,5 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
+#include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
 #include "OwnerAssignment.hpp"
 #include "Translator.hpp"
@@ -660,7 +661,14 @@ bool Translator::observedPointer(const FieldDecl* f) {
   if (f == nullptr || !f->getType()->isPointerType() || f->getType().isVolatileQualified()) return false;
   if (sharedSpec(f->getType()) || owning_.owning(f)) return false;
   if (pork::library::systemDeclaration(*f->getParent())) return false;
-  QualType p = f->getType()->getPointeeType();
+  return observedPointee(f->getType());
+}
+
+// The pointer type `const T *` of an observing pointer: T complete, not
+// polymorphic, not void, a function, a pointer or an array.
+bool Translator::observedPointee(QualType pointer) {
+  if (!pointer->isPointerType() || pointer.isVolatileQualified()) return false;
+  QualType p = pointer->getPointeeType();
   if (!p.isConstQualified() || p.isVolatileQualified() || p->isIncompleteType() || p->isVoidType() ||
       p->isFunctionType() || p->isPointerType() || p->isArrayType() || p->isAtomicType() || p->isMemberPointerType())
     return false;
@@ -668,15 +676,40 @@ bool Translator::observedPointer(const FieldDecl* f) {
   return rd == nullptr || !rd->getDefinition()->isPolymorphic();
 }
 
-// The field when e reads an observing pointer field (through implicit casts).
+// The field when e reads an observing pointer field (through implicit
+// casts), or an element of an array of them (`r.p[k]`, STN-260).
 const FieldDecl* Translator::observedPointerRead(const Expr* e) {
+  if (const FieldDecl* f = observedElementRead(e)) return f;
   const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
   const FieldDecl* f = m != nullptr ? asField(m->getMemberDecl()) : nullptr;
   return observedPointer(f) ? f : nullptr;
 }
 
-Text Translator::observedPointerType(const FieldDecl& f) {
-  TRY(t, cType(f.getType()->getPointeeType().getUnqualifiedType()));
+// SLV-201: the field `const T *p[N]` of a struct of C when e reads one of
+// its elements, `r.p[k]`.
+const FieldDecl* Translator::observedElementRead(const Expr* e) {
+  const auto* a = dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts());
+  const auto* m = a != nullptr ? dyn_cast<MemberExpr>(a->getBase()->IgnoreParenImpCasts()) : nullptr;
+  const FieldDecl* f = m != nullptr ? asField(m->getMemberDecl()) : nullptr;
+  if (f == nullptr || !cObservingArray(*f)) return nullptr;
+  return observedPointee(ctx_.getAsConstantArrayType(f->getType())->getElementType()) ? f : nullptr;
+}
+
+// What an element of `const T *p[N]` points to: Stone leaves its
+// non-null state to the caller (`requires non-empty 'r.p[*]'`), which the
+// model does not assume, so the read checks it.
+Text Translator::observedElementDeref(const Expr* e) {
+  TRY(x, expr(e));
+  TRY(t, observedPointerType(e->getType()));
+  std::string q = "pork_oe" + std::to_string(++loops_);
+  return "(*({ " + t + q + " = " + x + "; " + check(q + " != 0", "observing pointer element is not null") + "; " + q +
+         "; }))";
+}
+
+Text Translator::observedPointerType(const FieldDecl& f) { return observedPointerType(f.getType()); }
+
+Text Translator::observedPointerType(QualType pointer) {
+  TRY(t, cType(pointer->getPointeeType().getUnqualifiedType()));
   return "const " + t + " *";
 }
 
@@ -685,8 +718,8 @@ Text Translator::observedPointerType(const FieldDecl& f) {
 // object is allocated, so that it outlives a block of the harness (an
 // element of an input's array). Two such pointers are never compared, so
 // that the caller's objects may be one is not seen.
-std::string Translator::observedPointerInput(const FieldDecl& f, const std::string& field) {
-  QualType t = f.getType()->getPointeeType().getUnqualifiedType();
+std::string Translator::observedPointerInput(QualType pointer, const std::string& field) {
+  QualType t = pointer->getPointeeType().getUnqualifiedType();
   auto ct = cType(t);
   if (!ct) return "";  // the error is in out_ already (fail)
   std::string o = "pork_o" + std::to_string(++loops_);
@@ -872,6 +905,10 @@ Text Translator::unusedPointerUse(const FieldDecl& f) {
 // another observing field, or a pointer parameter. A get_if pointer is
 // bound to a hidden local in C, so it is not stored.
 Text Translator::observedPointerValue(const FieldDecl& f, const Expr* e) {
+  return observedPointerValue(f.getNameAsString(), e);
+}
+
+Text Translator::observedPointerValue(const std::string& name, const Expr* e) {
   if (nullConstant(e)) return std::string("0");
   const Expr* v = e->IgnoreParenImpCasts();
   const auto* u = dyn_cast<UnaryOperator>(v);
@@ -879,11 +916,11 @@ Text Translator::observedPointerValue(const FieldDecl& f, const Expr* e) {
   const auto* pv = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
   if (u != nullptr && u->getOpcode() == UO_AddrOf && addressOfCopy(u->getSubExpr()))
     return fail("the address of a parameter passed as a copy in C, stored in the pointer member '" +
-                f.getNameAsString() + "' (not translated)");
+                name + "' (not translated)");
   if ((u != nullptr && u->getOpcode() == UO_AddrOf) || observedPointerRead(v) != nullptr ||
       (pv != nullptr && observing_.contains(pv)))
     return expr(e);
-  return fail("the value of the pointer member '" + f.getNameAsString() +
+  return fail("the value of the pointer member '" + name +
               "' (not translated: only null, &x, a pointer member or a pointer parameter)");
 }
 

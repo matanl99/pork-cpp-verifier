@@ -394,6 +394,14 @@ Text Translator::vlaStruct(QualType element) {
 }
 
 Text Translator::arrayStruct(const ConstantArrayType& at) {
+  // SLV-201: an array of observing pointers (STN-260, `const T *p[N]`).
+  if (observedPointee(at.getElementType())) {
+    TRY(pt, observedPointerType(at.getElementType()));
+    std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
+    std::string name = "struct pork_oarr_" + mangled(pt) + "_" + n;
+    out_.decls.emplace_back(name, name + " {\n  " + pt + "v[" + n + "];\n};\n");
+    return name;
+  }
   TRY(et, cType(at.getElementType()));
   std::string n = llvm::toString(at.getSize(), 10, false) + "ul";
   std::string name = "struct pork_arr_" + mangled(et) + "_" + n;

@@ -3770,3 +3770,12 @@ translated. Not translated either: a comparison with another pointer
 another form (a std::get_if pointer, bound to its own local in C), and a
 field to a type that is incomplete (a handle, STN-181), polymorphic, or
 not const (SLV-117).
+A field `const T *p[N]` of a struct of C (STN-260) is an array of such
+pointers in C, each element of an input null or an object of its own as
+above, and indexed as any array (SLV-44: the index below N). A read
+through an element (`r.p[k]->n`, `*r.p[k]`) is checked not to be null:
+Stone leaves that to the caller (`requires non-empty 'r.p[*]'`) and the
+model does not assume it, so the function is "not silver" unless the
+element is tested on the path or its value is known (a braced
+initializer, an assignment of `&x`). The elements of a braced initializer
+and the right side of an assignment take the forms above.

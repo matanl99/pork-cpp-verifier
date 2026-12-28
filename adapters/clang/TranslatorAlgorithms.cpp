@@ -1,5 +1,6 @@
 // The translation to C: list edits, iterators, std algorithms, scans, valid inputs.
 #include "Translator.hpp"
+#include "CObservingArray.hpp"
 #include "MutableLambda.hpp"
 #include "TranslationHarness.hpp"
 #include "LibraryOrigin.hpp"
@@ -3028,8 +3029,13 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
       rd != nullptr && !isa<CXXRecordDecl>(rd) && !rd->isUnion() && rd->getDefinition() != nullptr)
     for (const FieldDecl* f : rd->getDefinition()->fields()) {
       std::string field = path + "." + f->getNameAsString();
-      if (observedPointer(f)) out += observedPointerInput(*f, field);
-      else if (f->getType()->isRecordType() || (f->getType()->isArrayType() &&
+      if (observedPointer(f)) out += observedPointerInput(f->getType(), field);
+      else if (cObservingArray(*f)) {  // STN-260: each element of `const T *p[N]`
+        const auto* at = ctx_.getAsConstantArrayType(f->getType());
+        if (observedPointee(at->getElementType()))
+          for (std::uint64_t k = 0; k < at->getSize().getZExtValue(); ++k)
+            out += observedPointerInput(at->getElementType(), field + ".v[" + std::to_string(k) + "]");
+      } else if (f->getType()->isRecordType() || (f->getType()->isArrayType() &&
                                                  f->getType()->getBaseElementTypeUnsafe()->isRecordType()))
         out += assumeValid(f->getType(), field);
     }
@@ -3038,7 +3044,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
       std::string field = path + "." + f->getNameAsString();
       // SLV-201: also when this function does not read it: a callee may.
       if (observedPointer(f)) {
-        out += observedPointerInput(*f, field);
+        out += observedPointerInput(f->getType(), field);
         continue;
       }
       if (reads_ != nullptr && !reads_->contains(f)) continue;  // läses inte
