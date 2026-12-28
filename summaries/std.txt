@@ -404,6 +404,8 @@ free mismatch : access interval(0,1) interval(2,3) resultInEach
 # The form with first2 alone reads as many positions from first2 as
 # [first1, last1) has (STN-191).
 free std::mismatch(iterator,iterator,iterator) std::mismatch(iterator,iterator,iterator,any) : access interval(0,1) resultInEach reach(2,0)
+# [alg.equal.range]: both boundaries are positions in the input.
+free equal_range : access interval(0,1) resultIn(0)
 free lower_bound upper_bound partition_point min_element max_element : access interval(0,1) resultIn(0)
 free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 # [alg.min.max]: minmax_element gives a pair of positions in [first, last).

@@ -2944,6 +2944,9 @@ result a position in its owned storage, borrowing nothing else
 (`std::ranges::remove(v, 0)`). A member of a temporary std::pair or
 std::ranges::*_result (`std::minmax_element(b, e).first`,
 `std::ranges::mismatch(a, b).in1`) holds at most what the temporary holds.
+Both iterators returned by std::equal_range and the endpoints of the
+std::ranges::equal_range subrange borrow from the input interval
+([alg.equal.range]). The value searched for lends nothing to the result.
 The result of `std::ranges::for_each` ({last, f}) may be discarded, as
 std::for_each's f.
 
@@ -3916,7 +3919,8 @@ through it`); comparison operators only read, and so does the difference
 of two iterators (`r - c.begin()`, a std operator- giving an integer);
 (e) a pointer field to a non-const object read from a const object (type
 `int* const`) shall only be dereferenced for reading, compared, tested, or
-used in a pointer difference (STN-136), passed as an endpoint of the
+used in a pointer difference (STN-136, including the two-pointer forms
+of std::distance and std::ranges::distance), passed as an endpoint of the
 source iterator range of a std constructor or std::basic_string::append
 (STN-39), or converted, bound or passed as `const T*` (`write access through pointer
 field 'p' of a const object`). A user class with a pointer field is not a

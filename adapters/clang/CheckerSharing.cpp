@@ -522,6 +522,16 @@ bool Checker::readOnlyPointerUse(const Expr* e) {
           hasName(method->getParent(), "basic_string") && types_.libraryInterval(*method, 0, 1) &&
           call->getNumArgs() == 2 && (call->getArg(0) == cur || call->getArg(1) == cur))
         return true;
+      // [iterator.operations], [range.iter.op.distance]: two pointers
+      // give a distance by subtraction. A user sentinel could run code.
+      if (inSystemHeader(*f)) {
+        const unsigned skip = objectBeforeParameters(call, f) ? 1 : 0;
+        if (call->getNumArgs() == skip + 2 && call->getArg(skip)->getType()->isPointerType() &&
+            call->getArg(skip + 1)->getType()->isPointerType() &&
+            (call->getArg(skip) == cur || call->getArg(skip + 1) == cur) &&
+            (trustName(*f) == "std::distance" || trustName(*f) == "std::ranges::distance"))
+          return true;
+      }
       unsigned first = objectBeforeParameters(call, f) ? 1 : 0;
       for (unsigned i = first; i < call->getNumArgs(); ++i)
         if (call->getArg(i) == cur)
