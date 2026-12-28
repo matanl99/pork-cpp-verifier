@@ -2231,9 +2231,11 @@ rounds`. With such a part
 and without k among the arguments the rule applies only when the
 precondition of step uses none of the state parameters: the invariant
 cannot follow the position then. A counted for loop of the forms
-above (not a loop down, not the while form) whose round is not a call
-of a step with PORK_POST shall also be proved by induction, with the
-invariant true, when its bound is not a constant and not the size of a
+above, or the same loop as a while loop (the step of k the last
+statement of the body, and no continue of this loop in the round, which
+would skip it; not a loop down), whose round is not a call of a step
+with PORK_POST shall also be proved by induction, with the invariant
+true, when its bound is not a constant and not the size of a
 std::array (a constant number of rounds is unrolled whole, as before),
 and the round writes, on the paths that go on to the next round, only
 locals of the function that cannot reach other objects, as SLV-156
@@ -2241,9 +2243,14 @@ collects them (not a reference, a static local or a variable of a type
 that holds a pointer, a reference or a view; no write through *this, a
 pointer, a reference or a view, no lambda, new or delete, and every call
 has a known callee), none of them k, data or a variable or field path of
-the bound. A round starts at K0 or, by a jump, from any k of the counter's
-sequence where the condition holds (k + C <= E as above) and any value of
-those locals; a round that goes on to the next (also by continue) ends the
+the bound. Such a loop may also have the condition k != E with k a
+std::size_t from 0 by 1, which then holds as k < E in every round (k
+cannot pass E), or k < E with k and E of one signed type, int, long or
+long long, K0 a constant of at least 0 and the step 1 (k < E keeps the
+step in range; not k + C <= E or k != E, whose step or end may overflow
+or never come). A round starts at K0 or, by a jump, from any k of the
+counter's sequence where the condition holds (k + C <= E as above, also
+k < E for k != E) and any value of those locals; a round that goes on to the next (also by continue) ends the
 path, a round that leaves (the condition fails, break, return, throw)
 goes on after the loop with the state it leaves. When the round calls
 steps as SLV-156 takes them (free functions with a contract, given state

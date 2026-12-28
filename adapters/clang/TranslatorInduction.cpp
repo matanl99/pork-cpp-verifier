@@ -426,6 +426,8 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     if (!m || m->isNegative() || m->isZero()) return false;
     ind.margin = m->getZExtValue();
     ind.fits = true;
+  } else if (cond->getOpcode() == BO_NE && earlier.empty() && refTo(cond->getLHS(), k) != nullptr) {
+    ind.notEqual = true;
   } else if (cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) {
     return false;
   }
@@ -442,8 +444,13 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     // A fixed bound: the round cannot change it (checked with the round).
     ind.size = nullptr;
     ind.data = nullptr;
-    if (!ctx_.hasSameUnqualifiedType(k->getType(), ctx_.getSizeType()) ||
-        !ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), ctx_.getSizeType()) ||
+    QualType kt = k->getType().getUnqualifiedType();
+    ind.signedCounter = cond->getOpcode() == BO_LT && earlier.empty() &&
+                        (ctx_.hasSameType(kt, ctx_.IntTy) || ctx_.hasSameType(kt, ctx_.LongTy) ||
+                         ctx_.hasSameType(kt, ctx_.LongLongTy)) &&
+                        ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), kt);
+    QualType bt = ind.signedCounter ? kt : ctx_.getSizeType();
+    if (!ctx_.hasSameUnqualifiedType(k->getType(), bt) || !ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), bt) ||
         !fixedBound(cond->getRHS(), *k, ind))
       return false;
     ind.bound = cond->getRHS();
@@ -451,9 +458,21 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
   std::optional<std::uint64_t> step = counterStep(increment, *k);
   if (!step) return false;
   ind.width = *step;
-  if (Induction before = ind; !inductionRound(ind.round, ind)) {
+  if (Induction before = ind; ind.notEqual || ind.signedCounter || !inductionRound(ind.round, ind)) {
     ind = std::move(before);
     if (!genericRound(ind, *k)) return false;
+  }
+  // k != E is k < E in every round when k is a std::size_t that starts at
+  // 0 and steps by 1, and the round writes neither k nor E (genericRound).
+  if (ind.notEqual) {
+    auto k0 = k->getInit() != nullptr ? k->getInit()->getIntegerConstantExpr(ctx_) : std::nullopt;
+    if (!k0 || !k0->isZero() || ind.width != 1 || !ctx_.hasSameUnqualifiedType(k->getType(), ctx_.getSizeType()))
+      return false;
+  }
+  // A signed counter starts at a constant of at least 0 and steps by 1.
+  if (ind.signedCounter) {
+    auto k0 = k->getInit()->getIntegerConstantExpr(ctx_);
+    if (!k0 || k0->isNegative() || ind.width != 1) return false;
   }
   // a part of data follows k + M <= size() with M the step
   if (ind.partData != nullptr && ind.margin != ind.width) return false;
@@ -1350,7 +1369,20 @@ bool Translator::stepShaped(const Stmt* round) const {
 }
 
 bool Translator::genericRound(Induction& ind, const VarDecl& k) const {
-  if (ind.incStmt != nullptr || ind.round == nullptr || stepShaped(ind.round)) return false;
+  if (ind.round == nullptr || stepShaped(ind.round)) return false;
+  // The while form: the step is the body's last statement, which a
+  // continue of this loop would skip.
+  if (ind.incStmt != nullptr) {
+    std::function<bool(const Stmt*, bool)> continues = [&](const Stmt* s, bool inner) -> bool {
+      if (s == nullptr) return false;
+      if (isa<ContinueStmt>(s)) return !inner;
+      bool loop = isa<ForStmt, WhileStmt, DoStmt, CXXForRangeStmt>(s);
+      for (const Stmt* c : s->children())
+        if (continues(c, inner || loop)) return true;
+      return false;
+    };
+    if (continues(ind.round, false)) return false;
+  }
   // A constant number of rounds is unrolled whole, as before: exact, and
   // nothing to gain (a constant bound, or the size of a std::array).
   if (ind.bound->isIntegerConstantExpr(ctx_)) return false;
@@ -1447,7 +1479,10 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   TRY(b, branch(ind.round));
   std::string k = varName(*ind.counter);
   llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
-  std::string from = llvm::toString(k0, 10) + "ul", m = std::to_string(ind.width) + "ul";
+  // a signed counter's constants keep its type: an unsigned K0 would let
+  // a negative k pass k >= K0
+  const std::string suffix = ind.signedCounter ? "" : "ul";
+  std::string from = llvm::toString(k0, 10) + suffix, m = std::to_string(ind.width) + suffix;
   std::string first = k + "__first";
   std::string out = "{\n" + init + "_Bool " + first + " = 1;\n";
   out += "if (" + nondet("_Bool") + ") {\n";  // a later round
@@ -1457,22 +1492,29 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   if (ind.fits)
     out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
   out += "  __CPROVER_assume(" + c + ");\n";
+  if (ind.notEqual) out += "  __CPROVER_assume(" + k + " < " + size + ");\n";
   if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
   if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
   out += "}\n";
-  out += at + "for (; " + c + "; " + inc + ") {\n";
+  // The while form steps k as the body's last statement.
+  const bool whileForm = ind.incStmt != nullptr;
+  out += at + "for (; " + c + "; " + (whileForm ? std::string() : inc) + ") {\n";
   // a round went on: the invariant holds for the next one, which is a jump
   out += "  if (!" + first + ") {\n";
   if (!ind.roundSteps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
   if (!given.empty()) out += at + "__CPROVER_assert(" + given + ", " + quoted(loopInvariantKept) + ");\n";
   out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
-  if (!ind.fits)
+  if (ind.signedCounter) {
+    // k < E, E of k's type: ++k stays in range
+  } else if (!ind.fits)
     out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
            quoted("loop counter wraps around") + ");\n";
   else if (ind.margin != ind.width)
     out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + std::to_string(ind.width + ind.margin) +
            "ul, " + quoted("loop counter wraps around") + ");\n";
-  out += b + "}\n}\n";
+  out += b;
+  if (whileForm) out += reached(ind.incStmt) + "  " + inc + ";\n";
+  out += "}\n}\n";
   return out;
 }
 

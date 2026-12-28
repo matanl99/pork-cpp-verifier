@@ -1075,6 +1075,12 @@ class Translator {
     const Expr* inc = nullptr;
     const Stmt* round = nullptr;
     const Stmt* incStmt = nullptr;
+    // `k != E` (a generic round, k a std::size_t from 0 by 1): the rounds
+    // run with k < E, which a later round assumes.
+    bool notEqual = false;
+    // `k < E` with k and E of one signed type (int, long, long long), a
+    // generic round: k < E keeps ++k in range.
+    bool signedCounter = false;
     const ParmVarDecl* stateParam = nullptr;          // step's parameter for st
     std::vector<const ParmVarDecl*> writtenParams;    // step's parameters for written
     bool dataWritten = false;                         // data among written (keepsSize)
