@@ -1172,8 +1172,14 @@ past the array is rejected: the call is undefined whatever the elements
 are (`calls std::fill_n so that it may reach 5 positions from 'a.begin()',
 which has 4 elements from it on in its array of 4: past the array`). A
 reach or a position known only at run time (`std::fill_n(a.begin(), n,
-0)`) is Silver's question, as for the iterator of a std::vector. The
-outputs of merge, the set operations, partition_copy and generate_n have
+0)`) is Silver's question, as for the iterator of a std::vector. An
+output of two input ranges reaches as far as both together
+(reachSum(k,i,j): merge, set_union, set_symmetric_difference,
+[alg.merge], [alg.set.operations]), as the shorter of them
+(reachMin(k,i,j): set_intersection, the two-range std::ranges::transform,
+[alg.transform]), or as the first (set_difference); each output of
+partition_copy reaches as far as its input ([alg.partitions]), and
+for_each_n's first as its count ([alg.foreach]). generate_n's output has
 no reach in std.txt yet.
 `c.data()` of a std::array<T, N> is a position as `a` is; the call reads c
 also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no

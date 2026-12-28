@@ -218,11 +218,21 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (unsigned k = 0; std::sscanf(m->c_str(), "reachOne(%u)", &k) == 1 &&
                                *m == "reachOne(" + std::to_string(k) + ")")
         rule.reachOne.push_back(k);
+      else if (unsigned k = 0, i = 0, j = 0; std::sscanf(m->c_str(), "reachSum(%u,%u,%u)", &k, &i, &j) == 3 &&
+                                             *m == "reachSum(" + std::to_string(k) + "," + std::to_string(i) + "," +
+                                                       std::to_string(j) + ")" &&
+                                             k != i && k != j && i < j)
+        rule.reachSum.push_back({k, i, j});
+      else if (unsigned k = 0, i = 0, j = 0; std::sscanf(m->c_str(), "reachMin(%u,%u,%u)", &k, &i, &j) == 3 &&
+                                             *m == "reachMin(" + std::to_string(k) + "," + std::to_string(i) + "," +
+                                                       std::to_string(j) + ")" &&
+                                             k != i && k != j && i < j)
+        rule.reachMin.push_back({k, i, j});
       else if (unsigned i = 0; std::sscanf(m->c_str(), "resultIn(%u)", &i) == 1 &&
                                *m == "resultIn(" + std::to_string(i) + ")")
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
-                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), resultIn(i), resultInEach, "
+                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, "
                        "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");
@@ -247,6 +257,8 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     for (const auto& v : {rule.reach, rule.reachBack, rule.reachCount})
       for (const auto& [k, i] : v) note(std::max(k, i));
     for (unsigned k : rule.reachOne) note(k);
+    for (const auto& v : {rule.reachSum, rule.reachMin})
+      for (const auto& r : v) note(std::max(r.k, r.j));
     for (auto n = w.begin() + 1; n != colon; ++n) {
       auto split = splitShape(*n);
       if (!split) return fail(split.error());

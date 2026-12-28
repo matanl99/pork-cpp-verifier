@@ -68,6 +68,9 @@ namespace pork {
 //                       how far parameter k reaches: as the range i starts
 //                       (on, or back from an end), as count n, or the one
 //                       position (STN-191)
+//             reachSum(k,i,j), reachMin(k,i,j)
+//                       as the ranges i and j start together, or as the
+//                       shorter of them (STN-191)
 //             positionIn(i,j)  (intervallform) parameter j är en position i
 //                       intervallet i (ranges::partial_sort(r, middle))
 //             beginOf(i,j)  (intervallform) parameter j får vara begin av
@@ -185,6 +188,16 @@ struct LoanRule {
   std::vector<std::pair<unsigned, unsigned>> reachBack{};
   std::vector<std::pair<unsigned, unsigned>> reachCount{};
   std::vector<unsigned> reachOne{};
+  // reachSum(k,i,j): parameter k at most as many positions on as the ranges
+  // that parameters i and j start together ([alg.merge] merge, set_union,
+  // set_symmetric_difference); reachMin(k,i,j): as the shorter of them
+  // (set_intersection, the two-range std::ranges::transform).
+  struct ReachTwo {
+    unsigned k, i, j;
+    bool operator==(const ReachTwo&) const = default;
+  };
+  std::vector<ReachTwo> reachSum{};
+  std::vector<ReachTwo> reachMin{};
   // Tomhet (STN-89): objektet får inte vara tomt (`*p`), resultatet är inte tomt
   // (make_unique), resultatet är null om objektet är tomt (get), befintliga
   // element behålls (erase), nya element kommer ur argumenten (push_back).

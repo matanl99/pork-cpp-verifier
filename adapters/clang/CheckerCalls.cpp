@@ -1562,7 +1562,8 @@ Reason Checker::pointerReach(const CallParts& c) const {
       (isa<CXXMethodDecl>(callee) && localcheck::niebloidName(callee).empty()))
     return std::nullopt;
   const LoanRule rule = types_.libraryRuleOf(callee);
-  if (rule.reach.empty() && rule.reachBack.empty() && rule.reachCount.empty() && rule.reachOne.empty())
+  if (rule.reach.empty() && rule.reachBack.empty() && rule.reachCount.empty() && rule.reachOne.empty() &&
+      rule.reachSum.empty() && rule.reachMin.empty())
     return std::nullopt;
   ASTContext& ctx = const_cast<ASTContext&>(types_.context());
   auto arg = [&](unsigned i) -> const Expr* { return i < c.args.size() ? c.args[i] : nullptr; };
@@ -1660,6 +1661,17 @@ Reason Checker::pointerReach(const CallParts& c) const {
       if (auto r = past(k, *m, false)) return r;
   for (unsigned k : rule.reachOne)
     if (auto r = past(k, 1, false)) return r;
+  // [alg.merge] merge writes both ranges, the set operations at most that
+  // ([alg.set.operations]); set_intersection and the two-range
+  // std::ranges::transform at most the shorter one ([alg.transform]).
+  for (const auto& t : rule.reachSum)
+    if (auto a = rangeLength(t.i))
+      if (auto b = rangeLength(t.j))
+        if (auto r = past(t.k, *a + *b, false)) return r;
+  for (const auto& t : rule.reachMin)
+    if (auto a = rangeLength(t.i))
+      if (auto b = rangeLength(t.j))
+        if (auto r = past(t.k, std::min(*a, *b), false)) return r;
   return std::nullopt;
 }
 

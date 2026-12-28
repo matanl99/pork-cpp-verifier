@@ -7,6 +7,22 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: merge, the set operations, partition_copy and for_each_n past
+  a std::array** (STN-191). `std::merge` of two `std::array<int, 2>` into
+  a `std::array<int, 3>`, `std::set_union` likewise, and
+  `std::for_each_n(c.begin(), 5, f)` on a `std::array<int, 4>` were
+  Stone. Their reach is now in summaries/std.txt: merge, set_union and
+  set_symmetric_difference reach both input lengths together (the new
+  modifier reachSum), set_intersection and the two-range
+  `std::ranges::transform` the shorter one (reachMin), set_difference the
+  first, each output of partition_copy its input, and for_each_n its
+  count. With constant lengths and a known position, a reach past the
+  array is rejected (`calls std::merge so that it may reach 4 positions
+  from 'out.begin()', which has 3 elements from it on in its array of
+  3`). The std::ranges forms and std::merge with std::execution::seq are
+  covered too. Run-time counts and positions are unchanged: Silver's
+  question.
+
 - **Stone: a std algorithm that reaches past a std::array** (STN-191,
   STN-39). A std::array's iterator is a pointer, and calls such as
   `std::fill_n(a.begin(), 5, 1)` on a `std::array<int, 4>`, `std::copy`
