@@ -350,7 +350,13 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const std::string n = fd->getQualifiedNameAsString();
-  if (n == "std::copy" || n == "std::copy_backward" || n == "std::reverse_copy") return arrayCopy(c, n);
+  if (n == "std::copy" || n == "std::copy_backward" || n == "std::reverse_copy" ||
+      (n == "std::move" && c.getNumArgs() == 3))  // SLV-223: move of scalars is a copy
+    return arrayCopy(c, n);
+  if (n == "std::copy_if") return arrayCopyVariant(c, n);
+  if (n == "std::replace" || n == "std::replace_if" || n == "std::remove" || n == "std::remove_if" ||
+      n == "std::unique" || n == "std::rotate" || n == "std::_V2::rotate")
+    return arrayInPlace(c, n == "std::_V2::rotate" ? std::string("std::rotate") : n);
   if (n == "std::replace_copy" || n == "std::replace_copy_if" || n == "std::remove_copy" ||
       n == "std::remove_copy_if" || n == "std::rotate_copy")
     return arrayCopyVariant(c, n);
@@ -538,8 +544,8 @@ std::optional<Text> Translator::arrayPairCall(const CallExpr& c, const std::stri
 // pred is a lambda without captures taking the element by value.
 std::optional<Text> Translator::arrayCopyVariant(const CallExpr& c, const std::string& n) {
   const bool rotate = n == "std::rotate_copy", replace = n.starts_with("std::replace_copy");
-  const bool pred = n.ends_with("_if");
-  const unsigned args = rotate ? 4u : replace ? 5u : 4u;
+  const bool pred = n.ends_with("_if"), keepIf = n == "std::copy_if";
+  const unsigned args = rotate ? 4u : replace ? 5u : keepIf ? 4u : 4u;
   if (c.getNumArgs() != args) return std::nullopt;
   const unsigned at = rotate ? 3u : 2u;
   auto out = arrayPlace(c.getArg(at));
@@ -609,11 +615,90 @@ std::optional<Text> Translator::arrayCopyVariant(const CallExpr& c, const std::s
                 inRange(s, i) + " && " + d + " + (" + i + " - " + s.f + ") < " + size + "; ++" + i + ") " + dst +
                 "[" + d + " + (" + i + " - " + s.f + ")] = (" + test + ") ? " + val + " : " + x + "; })");
   }
-  // remove_copy: only the kept elements are written, each one checked.
+  // remove_copy: only the kept elements are written, each one checked;
+  // copy_if (SLV-223) keeps those for which pred holds.
   return Text(head + "unsigned long " + w + " = 0; for (unsigned long " + i + " = " + s.f + "; " + inRange(s, i) +
-              "; ++" + i + ") { if (!(" + test + ")) { __CPROVER_assert(" + d + " + " + w + " < " + size + ", " +
+              "; ++" + i + ") { if (" + (keepIf ? "" : "!") + "(" + test + ")) { __CPROVER_assert(" + d + " + " + w + " < " + size + ", " +
               quoted("precondition of '" + n + "': the destination has room") + "); if (" + d + " + " + w + " < " +
               size + ") " + dst + "[" + d + " + " + w + "] = " + x + "; ++" + w + "; } } })");
+}
+
+// SLV-223: the modifying algorithms in place over positions in an array of
+// fixed size with integer elements, as statements ([alg.replace],
+// [alg.remove], [alg.unique], [alg.rotate]):
+//   - replace(first, last, old, new), replace_if(first, last, pred, new);
+//   - remove(first, last, value), remove_if(first, last, pred) and
+//     unique(first, last): the kept elements move to the front in order;
+//     the places after them hold values the standard leaves unspecified,
+//     so they are chosen freely;
+//   - rotate(first, middle, last): three reversals.
+// pred is a lambda without captures taking the element by value.
+std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::string& n) {
+  const bool rotate = n == "std::rotate", unique = n == "std::unique", replace = n.starts_with("std::replace");
+  const bool pred = n.ends_with("_if");
+  const unsigned args = rotate ? 3u : unique ? 2u : replace ? 4u : 3u;
+  if (c.getNumArgs() != args) return std::nullopt;
+  auto r = positionRange(n, c.getArg(0), c.getArg(1), true);
+  if (!r) return std::nullopt;
+  if (!*r) return Text(std::unexpected(r->error()));
+  std::optional<std::expected<AlgoRange, std::string>> tail;
+  if (rotate) {
+    tail = positionRange(n, c.getArg(1), c.getArg(2), true);
+    if (!tail) return std::nullopt;
+    if (!*tail) return Text(std::unexpected(tail->error()));
+    if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two arrays"));
+  }
+  if (!resultUnused(c)) return Text(fail(n + " over an array whose result is used (not translated yet)"));
+  const AlgoRange& s = **r;
+  QualType et = elementOf(s).getCanonicalType().getUnqualifiedType();
+  if (!et->isIntegerType() || et->isBooleanType())
+    return Text(fail(n + " needs integer elements (not translated yet)"));
+  std::string k = std::to_string(++loops_);
+  std::string i = "pork_mi" + k, j = "pork_mj" + k, w = "pork_mw" + k, t = "pork_mt" + k;
+  auto at = [&](const std::string& p) { return s.o + s.data + "[" + p + "]"; };
+  const std::string x = at(i);
+  TRY(ct, cType(et));
+  std::string head = "({ " + rangeHead(s, n);
+  if (rotate) {
+    const AlgoRange& u = **tail;
+    // [first, middle) is s, [middle, last) is u; reverse each, then the whole.
+    auto reverse = [&](const std::string& from, const std::string& to) {
+      return "{ unsigned long " + i + " = " + from + ", " + j + " = " + to + "; while (" + i + " < " + j + ") { --" +
+             j + "; " + ct + " " + t + " = " + at(i) + "; " + at(i) + " = " + at(j) + "; " + at(j) + " = " + t +
+             "; ++" + i + "; } } ";
+    };
+    return Text(head + rangeHead(u, n) + "__CPROVER_assert(" + s.l + " == " + u.f + ", " +
+                quoted("precondition of '" + n + "': middle is in [first, last]") + "); " + reverse(s.f, s.l) +
+                reverse(u.f, u.l) + reverse(s.f, u.l) + "})");
+  }
+  std::string test;
+  if (unique) {
+    test = "";
+  } else if (pred) {
+    TRY(p, integerPredicate(c.getArg(2), et, x));
+    test = p;
+  } else {
+    // Evaluated once, at the call (as for the copying forms).
+    const std::string old = "pork_mo" + k;
+    TRY(once, valueOnce(c.getArg(2), old));
+    head = "({ " + once + head.substr(3);
+    test = x + " == " + old;
+  }
+  if (replace) {
+    const std::string nv = "pork_mn" + k;
+    TRY(once, valueOnce(c.getArg(3), nv));
+    head = "({ " + once + head.substr(3);
+    TRY(val, convertedValue(c.getArg(3)->getType(), et, nv, c.getArg(3)));
+    return Text(head + "for (unsigned long " + i + " = " + s.f + "; " + inRange(s, i) + "; ++" + i + ") if (" + test +
+                ") " + x + " = " + val + "; })");
+  }
+  // remove, remove_if, unique: w is the next place to keep into.
+  const std::string keep = unique ? "(" + w + " == " + s.f + " || " + x + " != " + at(w + " - 1") + ")"
+                                  : "!(" + test + ")";
+  return Text(head + "unsigned long " + w + " = " + s.f + "; for (unsigned long " + i + " = " + s.f + "; " +
+              inRange(s, i) + "; ++" + i + ") if (" + keep + ") { " + at(w) + " = " + x + "; ++" + w +
+              "; } for (unsigned long " + i + " = " + w + "; " + inRange(s, i) + "; ++" + i + ") " + x + " = " +
+              nondet(ct) + "; })");
 }
 
 // `it == jt`, `it != jt` of positions into the same array: their indexes.

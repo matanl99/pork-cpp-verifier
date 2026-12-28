@@ -4202,3 +4202,24 @@ note. An SMT solver the user chose with --silver-solver shall not be
 replaced: its error, or cbmc's crash with it, is the answer, with no retry
 with minisat. A SAT solver the user chose keeps the retry with minisat
 when it crashes.
+
+SLV-223  The modifying algorithms over an array of fixed size
+Over positions in a std::array or a built-in array with integer elements,
+as statements:
+  - std::move(first, last, d_first) into another array shall be
+    std::copy's (SLV-218): moving an integer copies it;
+  - std::copy_if(first, last, d_first, pred) shall write the elements for
+    which pred holds, each with the check "precondition of
+    'std::copy_if': the destination has room" (SLV-222's remove_copy_if
+    with the test reversed);
+  - std::replace(first, last, old, new) and std::replace_if(first, last,
+    pred, new) shall write new over the matching elements;
+  - std::remove(first, last, value), std::remove_if(first, last, pred)
+    and std::unique(first, last) shall move the kept elements to the
+    front in order; the places after them hold values the standard leaves
+    unspecified ([alg.remove], [alg.unique]), so they are chosen freely;
+  - std::rotate(first, middle, last) shall rotate the range, with first
+    <= middle <= last checked.
+The value arguments shall be evaluated once, at the call. pred shall be a
+lambda without captures taking the element by value. Their results (the
+new end, the iterator rotate returns) are not translated yet.

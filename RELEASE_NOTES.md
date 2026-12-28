@@ -191,6 +191,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (minisat)"). An SMT solver chosen with --silver-solver is no longer
   retried with minisat after a crash: its error is the answer.
 
+- **Silver: the modifying algorithms over arrays** (SLV-223): std::move,
+  std::copy_if, std::replace(_if), std::remove(_if), std::unique and
+  std::rotate over std::arrays or built-in arrays with integer elements are
+  translated instead of "not supported".
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
