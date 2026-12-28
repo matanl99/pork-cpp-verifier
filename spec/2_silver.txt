@@ -1036,14 +1036,13 @@ unspecified: a range-for shall take, in each round, any element not visited
 yet, until every element was visited once, so the proof holds for every
 order (a sum is proved, a result that depends on the order is not, and an
 overflow in any order is a finding); the order may differ between two
-loops over the same container. Iteration with begin, ++ and
-erase(iterator) on them is not translated. find, contains, count, size, empty, clear, erase(key),
+loops over the same container. Iteration with begin and ++ on them is not translated. find, contains, count, size, empty, clear, erase(key),
 operator[] (inserts a value-initialized element), at (a missing key
 throws std::out_of_range, SLV-43: `std::map::at throws
 std::out_of_range: no such key`), insert of a pair or a key, emplace(k, v),
 try_emplace(k, v) and insert_or_assign(k, v) shall be modelled exactly; the
-`.second` of an insert's result is whether it inserted, and its iterator
-is not translated yet. `*it` and `it->` shall check `it != end()`; more
+`.second` of an insert's result is whether it inserted. A local result
+also keeps the iterator to the inserted or existing element. `*it` and `it->` shall check `it != end()`; more
 than N + G elements is a finding (`std::map may grow beyond N + G elements
 (raise --vector-growth)`). Input containers have at most N elements, distinct keys
 and valid elements. A container constructed from nothing (its comparison,
@@ -1062,9 +1061,11 @@ element's, and give that slot as the iterator; for the ordered two, begin()
 and ++/-- go by key and then by seq, so equal keys are visited in insertion
 order ([associative.reqmts.general]). count(k) is the number of elements
 with key k, erase(k) frees them all and gives that number, and
-erase(iterator) frees one. find is not translated, since which of the equal
-keys it finds is unspecified (`std::multimap::find (which of the equal keys
-it finds is unspecified; not translated yet)`). Input containers may hold
+erase(iterator) frees one. find may choose any occupied slot with an
+equivalent key and returns end only on a miss. An unordered erase at an
+iterator is translated when the result is discarded. For ordered
+containers distance follows successors, requiring the second iterator
+to be reachable from the first. Input containers may hold
 equal keys; their seqs are distinct and below N. Iteration costs N steps per ++ in the proof; raise
 --silver-timeout or lower --vector-bound for loops over large maps.
 
@@ -1523,6 +1524,15 @@ lives to the end of its enclosing block, at least as long as the temporary,
 which C++ destroys at the end of the full-expression.
 
 SLV-84  std::vector::insert with a range or a list
+For vector, deque and list, insert(pos, count, value) with arithmetic
+elements copies the value before moving existing elements. Return pos
+also when count is zero. assign with a braced list first constructs the
+source, then replaces the contents. A local reference to emplace_back
+on deque or list denotes the new last element, subject to the existing
+restrictions on moving elements. list::remove_if packs the survivors in
+order and returns the count removed. list::sort with less or greater
+preserves the relative order of equivalent elements.
+
 `v.insert(pos, i, j)` and `v.insert(pos, {a, b, ...})` ([sequence.reqmts])
 shall be translated as: the elements from pos move n places towards the
 end, then the n source elements are copied in, and the result is the index

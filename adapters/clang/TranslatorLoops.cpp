@@ -834,6 +834,10 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
   }
   if (const auto* seqSpec = sequenceSpec(md->getParent())) {
     const std::string seq = sequenceName(*seqSpec);
+    if (member == "emplace_back" && (seq == "std::deque" || seq == "std::list")) {
+      TRY(x, expr(c));
+      return std::pair{std::string(), "&" + x};
+    }
     if ((member == "front" || member == "back") && nargs == 0)
       return std::pair{"__CPROVER_assert(" + o + ".size > 0, " + quoted(vectorMessage(seq, member)) + "); ",
                        "&" + o + ".data[" + (member == "front" ? "0" : o + ".size - 1") + "]"};
@@ -1199,6 +1203,23 @@ Text Translator::local(const VarDecl& vd) {
   if (!vd.getType()->isReferenceType())
     if (const auto* call = dyn_cast<CXXOperatorCallExpr>(init->IgnoreImplicit()))
       if (auto result = foldCall(*call, &vd)) return *result;
+  // SLV-58: retain both parts of a unique-key insertion result.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(init->IgnoreImplicit());
+      mc && mc->getMethodDecl() && !vd.getType()->isReferenceType() && tupleSpec(vd.getType())) {
+    const auto* md = mc->getMethodDecl();
+    const auto* spec = assocSpec(ctx_.getCanonicalTagType(md->getParent()));
+    std::string op = memberName(*md);
+    if (spec && !assocMulti(*spec) && (op == "insert" || op == "emplace" || op == "try_emplace" ||
+                                      op == "insert_or_assign")) {
+      auto parts = tupleElements(*tupleSpec(vd.getType()));
+      const Expr* object = mc->getImplicitObjectArgument();
+      if (parts.size() != 2 || !assocIterType(parts[0]) || !parts[1]->isBooleanType() || !stablePath(object))
+        return fail("unsupported associative insertion result");
+      TRY(added, assocCall(*mc, *md, object, 0, *spec, name + "__first"));
+      rangePairs_[&vd] = object;
+      return "unsigned long " + name + "__first; _Bool " + name + "__second = " + added + ";\n";
+    }
+  }
   // SLV-180: `auto r = m.equal_range(k)` on an ordered container: the two
   // bounds as indices, k evaluated once.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(init->IgnoreImplicit());

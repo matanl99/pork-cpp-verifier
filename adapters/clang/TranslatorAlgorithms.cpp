@@ -45,11 +45,22 @@ Text Translator::listOperation(const CallExpr& c, const Expr* object, unsigned f
            " = " + o + ".data[" + i + "]; " + o + ".data[" + i + "] = " + o + ".data[" + o + ".size - 1 - " + i +
            "]; " + o + ".data[" + o + ".size - 1 - " + i + "] = " + t + "; } })";
   if (!scalar) return fail(seq + "::" + member + " over a non-scalar element type (not translated yet)");
-  if (member == "sort" && nargs == 0)
+  if (member == "sort" && nargs == 1) {
+    auto order = orderObject(c.getArg(first));
+    if (!order) return comparatorSort(AlgoRange{{object, "0ul"}, {object, o + ".size"}, o, i + "_lo", i + "_hi", ct, &spec},
+                                      seq + "::sort", c.getArg(first), nullptr, true,
+                                      "unsigned long " + i + "_lo = 0, " + i + "_hi = " + o + ".size; ");
+    const auto* cls = dyn_cast_or_null<ClassTemplateSpecializationDecl>(c.getArg(first)->getType()->getAsCXXRecordDecl());
+    if (cls && cls->getTemplateArgs().size() == 1) {
+      QualType a = cls->getTemplateArgs()[0].getAsType();
+      if (!a->isVoidType() && !ctx_.hasSameUnqualifiedType(a, et)) return fail(seq + "::sort with a converting order");
+    }
+  }
+  if (member == "sort" && nargs <= 1)
     // Insertion sort: stable, as list::sort ([list.ops]/28).
     return "({ " + noNaN(o) + "for (unsigned long " + i + " = 1; " + i + " < " + o + ".size; ++" + i + ") { " + ct +
            " " + t + " = " + o + ".data[" + i + "]; unsigned long " + j + " = " + i + "; while (" + j + " > 0 && " +
-           t + " < " + o + ".data[" + j + " - 1]) { " + o + ".data[" + j + "] = " + o + ".data[" + j + " - 1]; " + j +
+           t + (nargs && *orderObject(c.getArg(first)) ? " > " : " < ") + o + ".data[" + j + " - 1]) { " + o + ".data[" + j + "] = " + o + ".data[" + j + " - 1]; " + j +
            " = " + j + " - 1; } " + o + ".data[" + j + "] = " + t + "; } })";
   if (member == "remove" && nargs == 1) {
     TRY(x, optionalPayload(c.getArg(first), optionalValue(spec)));
@@ -404,6 +415,25 @@ std::expected<Translator::Iter, std::string> Translator::seqEdit(const CXXMember
                             " > " + f + " && " + i + " <= " + o + ".size) " + o + ".data[" + i + "] = " + o + ".data[" +
                             i + " - 1]; " + o + ".data[" + f +
                             "] = " + x + "; " + o + ".size = " + o + ".size + 1; } " + f + "; })"};
+  }
+  // Copy the argument before shifting elements. It can name an
+  // element of the destination, also when the count is zero.
+  if (!after && member == "insert" && nargs == 3 && mc.getArg(1)->getType()->isIntegerType() &&
+      !inplaceCapacity(*spec) && optionalValue(*spec)->isArithmeticType()) {
+    auto pos = inThis(mc.getArg(0));
+    if (!pos) return std::unexpected(pos.error());
+    TRY(count, expr(mc.getArg(1)));
+    TRY(ct, cType(optionalValue(*spec)));
+    TRY(value, optionalPayload(mc.getArg(2), optionalValue(*spec)));
+    std::string room = l + " <= " + bound() + " - " + o + ".size";
+    return Iter{object, "({ unsigned long " + f + " = " + pos->index + ", " + l + " = " + count + "; " +
+                        ct + " " + x + " = " + value + "; __CPROVER_assert(" + f + " <= " + o + ".size, " +
+                        quoted("precondition of '" + seq + "::insert': pos in [begin(), end()]") + "); PORK_LIMIT(" +
+                        room + ", " + quoted(vectorGrowMessage(seq)) + "); if (" + room + " && " + f + " <= " + o +
+                        ".size) { for (unsigned long " + i + " = " + o + ".size; " + i + " > " + f + "; --" + i +
+                        ") " + o + ".data[" + i + " - 1 + " + l + "] = " + o + ".data[" + i + " - 1]; "
+                        "for (unsigned long " + i + " = 0; " + i + " < " + l + "; ++" + i + ") " + o + ".data[" +
+                        f + " + " + i + "] = " + x + "; " + o + ".size += " + l + "; } " + f + "; })"};
   }
   // SLV-84: insert(pos, i, j) och insert(pos, {a, b}) ([sequence.reqmts]).
   if (member == "insert" && (nargs == 3 || nargs == 2)) {
@@ -3185,10 +3215,19 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIte
     return Iter{object, *add};
   }
   if (member == "find" && mc.getNumArgs() == 1) {
-    if (assocMulti(*spec))
-      return fail(n + "::find (which of the equal keys it finds is unspecified; not translated yet)");
     auto x = assocArg(mc.getArg(0), assocKey(*spec));
     if (!x) return std::unexpected(x.error());
+    if (assocMulti(*spec)) {
+      // Retain a possible match or replace it with any later match.
+      // No match is the only way to produce end().
+      std::string k = std::to_string(++loops_), slot = "pork_slot" + k, i = "pork_probe" + k, key = "pork_key" + k;
+      TRY(kt, cType(assocKey(*spec)));
+      TRY(eq, keyEq(assocKey(*spec), assocKeyAt(*spec, *o + ".data[" + i + "]"), key));
+      return Iter{object, "({ " + kt + " " + key + " = " + *x + "; unsigned long " + slot + " = " + bound() +
+                          "; for (unsigned long " + i + " = 0; " + i + " < " + bound() + "; ++" + i + ") if (" +
+                          *o + ".used[" + i + "] && (" + eq + ") && (" + slot + " == " + bound() + " || " +
+                          nondet("_Bool") + ")) " + slot + " = " + i + "; " + slot + "; })"};
+    }
     return Iter{object, h + "__find(" + *o + ", " + *x + ")"};
   }
   // SLV-180: lower_bound(k) and upper_bound(k) on an ordered container.
@@ -3199,7 +3238,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIte
     return Iter{object, h + "__bound(" + *o + ", " + *x + ", " + (member == "upper_bound" ? "1" : "0") + ")"};
   }
   if (member == "erase" && mc.getNumArgs() == 1 && assocIterType(mc.getArg(0)->getType())) {
-    if (!assocOrdered(*spec)) return fail(n + "::erase(iterator) (the next element is unspecified; not translated yet)");
+    if (!assocOrdered(*spec) && !resultUnused(mc)) return fail(n + "::erase(iterator) (the next element is unspecified; not translated yet)");
     auto it = iterOf(mc.getArg(0));
     if (!it) return it;
     auto c = expr(it->container);
@@ -3207,9 +3246,10 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::assocIte
     if (*c != *o) return fail(n + "::erase with an iterator into another container");
     std::string k = std::to_string(++loops_);
     std::string sv = "pork_eb" + k, nx = "pork_en" + k;
+    std::string next = assocOrdered(*spec) ? h + "__after(" + *o + ", " + sv + ")" : bound();
     return Iter{object, "({ unsigned long " + sv + " = " + it->index + "; __CPROVER_assert(" + sv + " < " +
                             bound() + ", " + quoted("precondition of '" + n + "::erase': pos != end()") +
-                            "); unsigned long " + nx + " = " + h + "__after(" + *o + ", " + sv + "); if (" + sv +
+                            "); unsigned long " + nx + " = " + next + "; if (" + sv +
                             " < " + bound() + ") { " + *o + ".used[" + sv + "] = 0; " + *o + ".size = " + *o +
                             ".size - 1; } " + nx + "; })"};
   }
@@ -3521,6 +3561,17 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
         } else if (!sequenceSpec(t)) return fail(full + " over a non-sequence");
       }
     }
+  } else if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c); mc && mc->getMethodDecl() &&
+             memberName(*mc->getMethodDecl()) == "remove_if" && c.getNumArgs() == 1 &&
+             listSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent()))) {
+    out.container = mc->getImplicitObjectArgument();
+    if (!stablePath(out.container)) return fail("list::remove_if on an unstable path");
+    if (auto why = listMoves(out.container, &c, "std::list", "remove_if")) return fail(*why);
+    out.algo = "erase_if";
+    what = c.getArg(0);
+    TRY(o, expr(out.container));
+    out.start = "0ul";
+    out.end = "(" + o + ").size";
   } else if (auto er = eraseRemove(c)) {
     // SLV-55, STN-85: `v.erase(std::remove(v.begin(), v.end(), x), v.end());`
     // as a statement is std::erase(v, x), and with std::remove_if
@@ -4109,8 +4160,18 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (name == "std::distance" && two) {
     auto p = iterPair(c.getArg(0), c.getArg(1));
     if (!p) return Text(fail("std::distance of " + p.error()));
-    if (assocSpec(p->first.container->getType()) != nullptr)
-      return Text(fail("std::distance over a std::map or std::set (not translated yet)"));
+    if (const auto* spec = assocSpec(p->first.container->getType())) {
+      if (!assocOrdered(*spec)) return Text(fail("distance in an unordered container"));
+      TRY(ct, cType(ctx_.getCanonicalTagType(spec)));
+      TRY(o, expr(p->first.container));
+      std::string h = optionalHelper(ct), k = std::to_string(++loops_);
+      std::string i = "pork_from" + k, end = "pork_to" + k, steps = "pork_steps" + k;
+      return Text("({ unsigned long " + i + " = " + p->first.index + ", " + end + " = " + p->second.index +
+                  "; long " + steps + " = 0; while (" + i + " != " + end + " && " + i + " != " + bound() +
+                  ") { " + i + " = " + h + "__after(" + o + ", " + i + "); ++" + steps + "; } __CPROVER_assert(" +
+                  i + " == " + end + ", " + quoted("precondition of 'std::distance': last reachable from first") +
+                  "); " + steps + "; })");
+    }
     return Text("((long)(" + p->second.index + ") - (long)(" + p->first.index + "))");
   }
   if (op == OO_Star && c.getNumArgs() == 1 && iterSpec(c.getArg(0)->getType()) != nullptr)

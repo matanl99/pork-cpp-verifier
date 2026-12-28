@@ -341,7 +341,7 @@ class Translator {
                  const std::string& mapped);
   Text assocArg(const Expr* e, QualType t);
   Text assocCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
-                 const ClassTemplateSpecializationDecl& spec);
+                 const ClassTemplateSpecializationDecl& spec, const std::string& slotResult = {});
 
   // In TranslatorOwners.cpp: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional
   // and expected.

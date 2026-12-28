@@ -140,7 +140,7 @@ unsigned long over_bound() {
 
 // find on equal keys may give either one.
 // rules: SLV-58
-// expect: stone: not silver: cannot translate to C: std::multimap::find (which of the equal keys
+// expect: silver: assuming
 int found(const std::multimap<int, int>& m) {
   auto it = m.find(1);
   return it == m.end() ? 0 : 1;

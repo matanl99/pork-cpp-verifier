@@ -382,7 +382,7 @@ Text Translator::assocArg(const Expr* e, QualType t) {
 }
 
 Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
-               const ClassTemplateSpecializationDecl& spec) {
+               const ClassTemplateSpecializationDecl& spec, const std::string& slotResult) {
   std::string member = memberName(md);
   std::string n = assocName(spec);
   std::vector<const Expr*> args;
@@ -511,8 +511,10 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
       TRY(place, assocPlace(spec, o, key, [&](const std::string& slot) -> Text {
         return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), mapped);
       }, ins));
-      // Värdet är `inserted` (pair<iterator, bool>::second); .first översätts inte.
-      return "({ _Bool " + ins + "; (void)" + place + "; " + ins + "; })";
+      // The expression yields inserted. A local pair also saves the
+      // resulting slot, whether or not a new element was inserted.
+      return "({ _Bool " + ins + "; " + (slotResult.empty() ? "(void)" : slotResult + " = ") +
+             place + "; " + ins + "; })";
     }
     std::string ins = "pork_ain" + std::to_string(++loops_), sv = "pork_aio" + std::to_string(loops_);
     TRY(mt, cType(els[1]));
@@ -521,8 +523,8 @@ Text Translator::assocCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
       return assocFill(spec, slot, "pork_ak" + std::to_string(loops_), mv);
     }, ins));
     return "({ " + mt + " " + mv + " = " + mapped + "; _Bool " + ins + "; unsigned long " + sv + " = " + place +
-           "; if (!" + ins + " && " + sv + " < " + N + ") " + o + ".data[" + sv + "].second = " + mv + "; " + ins +
-           "; })";
+           "; if (!" + ins + " && " + sv + " < " + N + ") " + o + ".data[" + sv + "].second = " + mv + "; " +
+           (slotResult.empty() ? "" : slotResult + " = " + sv + "; ") + ins + "; })";
   }
   if (member == "erase" && args.size() == 1 && !assocIterType(args[0]->getType()) && assocMulti(spec)) {
     // Every element with the key; the value is how many.

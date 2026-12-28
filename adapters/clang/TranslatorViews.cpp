@@ -770,7 +770,10 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
              ".size > 0) { for (unsigned long " + i + " = 1; " + i + " < " + o + ".size; ++" + i + ") " + o +
              ".data[" + i + " - 1] = " + o + ".data[" + i + "]; " + o + ".size = " + o + ".size - 1; } })";
   }
-  // assign(antal, värde); inte iterator- eller initieringslistvarianterna.
+  if (member == "assign" && nargs == 1 && path && initListSpec(c.getArg(first)->getType())) {
+    TRY(ins, rangeInsert(o, spec, seq, "assign_range", "0ul", c.getArg(first), nullptr));
+    return "((void)" + ins + ")";
+  }
   if (member == "assign" && nargs == 2 && c.getArg(first)->getType()->isIntegerType()) {
     if (auto big = tooLarge(seq, c.getArg(first))) return fail(*big);
     TRY(n, expr(c.getArg(first)));
