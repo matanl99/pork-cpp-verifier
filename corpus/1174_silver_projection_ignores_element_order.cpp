@@ -47,10 +47,9 @@ int by_prio_wrong(void) {
   return 10 / (jobs[0].id == 1 ? 1 : 0);
 }
 
-// Without a projection Job's operator<=> orders a C array of jobs too; the
-// sort of a class is not translated yet.
+// Without a projection Job's operator<=> orders a C array of jobs too.
 // rules: SLV-202
-// expect: stone: not silver (not supported): cannot translate to C: std::ranges::sort with a non-scalar element type (not translated yet); assuming strict weak order 'operator<=>' of Job
+// expect: silver: assuming std::ranges::sort, strict weak order 'operator<=>' of Job, type std::strong_ordering
 int by_id(void) {
   Job jobs[2] = {{3, 2}, {1, 1}};
   std::ranges::sort(jobs);

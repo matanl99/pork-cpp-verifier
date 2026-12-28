@@ -111,7 +111,7 @@ bool mixed(const std::vector<int>& a, const std::vector<int>& b) { return a.begi
 // Behållaren är ett element: ett index i `vs[0]` vore ett annat objekt om
 // indexet ändrades, så det översätts inte än.
 // rules: SLV-48
-// expect: stone: not silver: cannot translate to C: iterator into a container that is not a variable or field
+// expect: stone: not silver (not supported): cannot translate to C: std::ranges::find over an unstable range
 int nested(const std::vector<std::vector<int>>& vs) {
   PORK_PRE(vs.size() > 0);
   return *std::ranges::find(vs[0], 1);
