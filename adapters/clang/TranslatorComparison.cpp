@@ -6,6 +6,8 @@
 #include "LocalCheck.hpp"
 #include "Span.hpp"
 
+#include <cstdint>
+
 using namespace clang;
 
 namespace pork::ctranslate {
@@ -302,6 +304,14 @@ void Translator::buildRounds() {
   rounds.acc = *accText;
   rounds.elem = *elemText;
   rounds.start = llvm::toString(*start, 10);
+  // S0: folding (EvaluateAsInt) also gives a value to `2147483647 + 1`;
+  // a constant expression has no undefined behaviour ([expr.const]).
+  rounds.startConstant = a->getInit() != nullptr && a->getInit()->isCXX11ConstantExpr(ctx_);
+  rounds.size = *sizeText;
+  const std::uint64_t elemBytes = ctx_.getTypeSize(elem) / ctx_.getCharWidth();
+  if (elemBytes != 0)
+    rounds.sizeLimit =
+        llvm::toString(llvm::APInt::getSignedMaxValue(ctx_.getIntWidth(ctx_.getPointerDiffType())).udiv(elemBytes), 10, false);
   // A step takes the accumulator and a part by value and returns A.
   auto step = [&](const FunctionDecl* f, QualType second) {
     return f != nullptr && f->getReturnType().getCanonicalType() == acc.getCanonicalType() &&

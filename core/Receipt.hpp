@@ -37,6 +37,7 @@ namespace pork {
 //     signature int (geo::Sink &, const std::vector<int> &)
 //     abi <target, signature or type name><TAB><fingerprint>
 //     level stone
+//     via <usr of the PORK_EQUIVALENT reference, DIA-8>
 //     assuming dispatch geo::Sink::put
 //     assuming type std::vector
 //     dispatch c:@N@geo@S@Sink@F@put#I#
@@ -109,6 +110,8 @@ struct ReceiptEntry {
   // Parsed once: a level a receipt's function line may say (core/Levels.hpp).
   LevelName level = LevelName::notStone;
   std::string reason;
+  // DIA-8: the usr of the PORK_EQUIVALENT reference its Silver rests on.
+  std::string via{};
   Assumptions assumptions;
   std::set<std::string> dispatches;
   std::vector<std::string> requirements;

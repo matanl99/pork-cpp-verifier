@@ -163,6 +163,24 @@ TEST(TextReport, SummaryCountsTheSilverUpToASizeBound) {
   EXPECT_EQ(s.substr(s.find("pork:")), "pork: 3 functions: 3 stone, 2 bronze, 2 silver (1 of them only up to a size bound), 0 not-stone\n");
 }
 
+// DIA-8 (--silver-via-equivalent): Silver for every length through the
+// reference's proof is named in the verdict and counted in the summary.
+TEST(TextReport, SilverViaEquivalent) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.assumptions = {"std::span"};
+  v.silverVia = "sum_ref";
+  EXPECT_EQ(functionLine(v).out, "a.cpp:3:5: ns::f: silver (via PORK_EQUIVALENT(sum_ref)): assuming std::span\n");
+  r.function(fact(), v);
+  r.function(fact(), pork::Verdict::stone());
+  r.finish();
+  std::string s = out.str();
+  EXPECT_EQ(s.substr(s.find("pork:")),
+            "pork: 2 functions: 2 stone, 1 bronze, 1 silver (1 of them via PORK_EQUIVALENT), 0 not-stone\n");
+}
+
 // SLV-89: a function the prover gave no answer for is counted with its level;
 // the silver line counts the proved functions only (the 🚨 line on stderr
 // counts and names the rest).

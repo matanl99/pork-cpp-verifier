@@ -345,6 +345,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and std::ranges::equal now read their ranges in the std summary.
   std::swap_ranges, which writes both, is unchanged.
 
+- **Silver via PORK_EQUIVALENT, behind `--silver-via-equivalent`** (DIA-8).
+  A replacement whose own Silver proof holds only up to a size bound (a
+  round that reads 16 elements, say) is `silver (via PORK_EQUIVALENT(ref))`
+  for every length when its loops equal the reference's by induction over
+  rounds, the reference is Silver for every length, and separate loop-free
+  queries prove its start, its rounds and its loop control free of
+  run-time errors. Otherwise its own proof decides, and when a round has an
+  error for some accumulator a note says so. The summary counts these
+  functions, --verdicts-out has `silver_via`, and a receipt has a `via`
+  line that the reading program checks. The function's own proof still
+  runs; skipping it is not part of this change.
+
 ## 0.19.0
 
 Changes since 0.18.0.

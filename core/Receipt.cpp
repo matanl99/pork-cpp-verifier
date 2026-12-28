@@ -143,6 +143,9 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     for (const auto& [name, fingerprint] : f.receiptTypes)
       os << "  abi " << name << "\t" << fingerprint << "\n";
     os << "  level " << level << "\n";
+    // DIA-8: Silver through the reference's proof; the reader checks that
+    // the reference's line in this receipt is Silver.
+    if (v.kind == Verdict::Kind::silver && !v.silverViaUsr.empty()) os << "  via " << v.silverViaUsr << "\n";
     if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
     if (isLevel(level, LevelName::notStone)) {
       os << "  reason " << v.reason << "\n";
@@ -332,6 +335,10 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       e->level = *level;
     }
     else if (key == "reason") e->reason = value;
+    else if (key == "via") {
+      if (value.empty() || !e->via.empty()) return bad("no reference or two via lines");
+      e->via = value;
+    }
     else if (key == "assuming") {
       auto parts = fields();
       if (parts.empty() || parts.size() > 3 || parts[0].empty()) return bad("invalid assumption");
@@ -379,6 +386,18 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   for (const auto& [usr, e2] : r.entries) {
     if (!leveled.contains(usr)) return std::unexpected("function " + usr + ": no level");
     if (e2.name.empty()) return std::unexpected("function " + usr + ": no name");
+  }
+  // DIA-8: a function Silver via PORK_EQUIVALENT is Silver only when its
+  // reference is a function of the same receipt that is Silver; otherwise
+  // it is Stone here, without a contract for its callers' proofs.
+  std::set<std::string> unsupported;
+  for (const auto& [usr, e2] : r.entries)
+    if (!e2.via.empty() && e2.provedSilver())
+      if (auto ref = r.entries.find(e2.via); ref == r.entries.end() || !ref->second.provedSilver()) unsupported.insert(usr);
+  for (const auto& usr : unsupported) {
+    auto& e2 = r.entries.at(usr);
+    e2.level = LevelName::stone;
+    e2.contract.clear();
   }
   if (r.shield) {
     std::string why = shieldDisagreement(r);

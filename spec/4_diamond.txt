@@ -227,3 +227,42 @@ values), the steps are functions of their arguments (Stone; their only
 output is the result), every round is defined on every value (the steps
 are Silver without a precondition), and k + C cannot wrap (k + C <= n
 <= PTRDIFF_MAX).
+With --silver-via-equivalent, a replacement I under this rule whose own
+Silver proof holds only up to a size bound is Silver for every length when
+all of these hold; otherwise its own proof decides, as without the option:
+- the relation is equal by induction over rounds (O1, O2, O3 above), never
+  only up to the size bound;
+- the reference R is Silver for every length, with no PORK_PROVED_FOR;
+- S0: I's start c1 is a constant expression ([expr.const], so no undefined
+  behaviour), not only a value O1 folds;
+- S1, S2: I's round of C elements and its rest round, each on any
+  accumulator and elements, with no assertion of their own: only the
+  run-time checks every Silver program gets (overflow, shifts, division,
+  indices). They assert and assume nothing about equal results;
+- L1, L2: I's loop control, for any n up to PTRDIFF_MAX / sizeof(T) and any
+  k <= n: with k + C <= n, every k + j (j < C) is below n,
+  v.subspan(k).first<C>() has its preconditions, k + C does not wrap, and
+  k + C <= n; with k < n, v[k] is in bounds and k + 1 <= n; n - k decreases
+  in both. For a plain I (C = 1), S2 and L2 alone.
+Each of S1, S2, L1 and L2 is its own query and needs an answer. A Gold
+verdict that I's own bounded proof gave keeps the bound. The verdict
+says `silver (via PORK_EQUIVALENT(R))`, without the own proof's bound
+(`std::span size <= N` is no longer among the assumptions); the summary
+counts such functions (`N of them via PORK_EQUIVALENT`), --verdicts-out
+gives "silver_via" with R's name, and a receipt gives the line `via` with
+R's USR: a program that reads the receipt keeps I Silver only when R is a
+function of the same receipt that is Silver, else I is Stone there,
+without a contract. The queries hold R's and the steps' programs, so the
+Silver cache proves I again when R or a step changes. When the forms hold
+and the rounds are not refuted, but O2 or O3 gives no answer and S1 or S2
+fails, I keeps its own bounded verdict with the note `PORK_EQUIVALENT(R):
+the round comparison does not hold for every accumulator (...); Silver is
+the function's own proof (DIA-8)`.
+Why this is sound: I runs only its start declarations (S0, and k = 0), the
+loop tests and steps (L1, L2), the rounds (S1, S2, and the steps, Silver on
+their own without a precondition) and `return acc`. With k <= n kept by
+L1 and L2 from k = 0, every check of I holds for every v, and every loop
+ends; equality with R is not needed for that, and is used only for the
+named verdict. S1 and S2 check the rounds on every accumulator, also on
+ones a run never reaches, so they may refuse a safe I: then its own proof
+decides.

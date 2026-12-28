@@ -105,6 +105,27 @@ TEST(Receipt, RejectsWhatItDoesNotKnow) {
           .has_value());
 }
 
+// DIA-8: a function Silver via PORK_EQUIVALENT keeps its level only when
+// its reference is a Silver function of the same receipt; otherwise it is
+// Stone there, without a contract for its callers' proofs.
+TEST(Receipt, SilverViaNeedsItsReferenceSilverInTheReceipt) {
+  const std::string head = "pork-receipt 2\nlibrary a.a sha256 00\n";
+  const std::string impl = "function i\n  name fast\n  level silver\n  via r\n  c int fast(void);\n";
+  auto both = pork::parseReceipt(head + impl + "function r\n  name ref\n  level silver\n");
+  ASSERT_TRUE(both.has_value()) << both.error();
+  EXPECT_TRUE(both->entries.at("i").provedSilver());
+  EXPECT_EQ(both->entries.at("i").via, "r");
+  EXPECT_FALSE(both->entries.at("i").contract.empty());
+  auto stoneRef = pork::parseReceipt(head + impl + "function r\n  name ref\n  level stone\n");
+  ASSERT_TRUE(stoneRef.has_value()) << stoneRef.error();
+  EXPECT_EQ(stoneRef->entries.at("i").level, pork::LevelName::stone);
+  EXPECT_TRUE(stoneRef->entries.at("i").contract.empty());
+  auto missing = pork::parseReceipt(head + impl);
+  ASSERT_TRUE(missing.has_value()) << missing.error();
+  EXPECT_EQ(missing->entries.at("i").level, pork::LevelName::stone);
+  EXPECT_FALSE(pork::parseReceipt(head + impl + "  via r\n").has_value());  // two via lines
+}
+
 // SHD-11: the Shield line of a product's receipt, checked against the
 // function lines when the receipt is read.
 TEST(Receipt, TheShieldLineAgreesWithTheFunctions) {

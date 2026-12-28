@@ -104,6 +104,8 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         os += " (" + bound + (!bound.empty() && !v.proverNote.empty() ? "; " : "") + v.proverNote + ")";
       }
       if (silver && !v.provedFor.empty()) os += " (proved for " + v.provedFor + ")";
+      // DIA-8: Silver for every length through the reference's proof.
+      if (silver && !v.silverVia.empty()) os += " (via PORK_EQUIVALENT(" + v.silverVia + "))";
       bool said = false;
       std::string trace;  // the reason's lines after its first, at the end
       if (notBronze) {
@@ -286,6 +288,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       ++counts_[0];
       if (v.sizeBound != 0) ++boundedSilver_;
       if (contracted) ++contractedSilver_;
+      if (!v.silverVia.empty()) ++viaSilver_;
       if (!v.provedFor.empty())
         scopedFunctions_.push_back(f.name + " (" + displayPath(f.file) + ":" + std::to_string(f.line) +
                                    ") proved for " + v.provedFor);
@@ -395,7 +398,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     std::string rest = plain.rest.starts_with(": ") ? plain.rest.substr(2) : plain.rest;
     *json_ << "{\"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at) << ", \"level\": \"" << level
            << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
-           << ", \"proved_for\": " << jsonString(v.provedFor)
+           << ", \"proved_for\": " << jsonString(v.provedFor) << ", \"silver_via\": " << jsonString(v.silverVia)
            << ", \"declared_proved_for\": " << jsonString(f.c && *f.c ? (*f.c)->proofDomain : "")
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
@@ -727,6 +730,7 @@ void TextReport::finish() {
       if (scoped) text += " (" + std::to_string(scoped) + " of them only under PORK_PROVED_FOR)";
       if (const unsigned c = i == 2 ? contractedSilver_ : i == 3 ? contractedGold_ : 0)
         text += " (" + std::to_string(c) + " of them assuming a trusted contract)";
+      if (i == 2 && viaSilver_) text += " (" + std::to_string(viaSilver_) + " of them via PORK_EQUIVALENT)";
       if (i == 5 && !trustedFields_.empty())  // STN-257
         text += " (and " + std::to_string(trustedFields_.size()) +
                 (trustedFields_.size() == 1 ? " trusted field)" : " trusted fields)");

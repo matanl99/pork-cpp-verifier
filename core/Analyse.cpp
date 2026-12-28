@@ -42,7 +42,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
             const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget,
             const SilverPortfolio& portfolio, const std::function<void(const FunctionFacts&)>& observe,
-            const AdditionalProof& additional, const StandaloneProof& standalone) {
+            const AdditionalProof& additional, const StandaloneProof& standalone, bool silverViaEquivalent) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -177,7 +177,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
            [&](std::size_t done, std::size_t total) {
              report.progress(std::string(levelTitle(LevelName::gold)) + " queries done", done, total);
            });
-      if (!additional) diamond(*facts, verdict, *prover, jobs);
+      if (!additional) diamond(*facts, verdict, *prover, jobs, silverViaEquivalent);
     }
     for (const auto& [id, f] : *facts) {
       auto& v = verdict.at(id);

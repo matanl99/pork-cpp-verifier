@@ -212,6 +212,12 @@ llvm::cl::opt<bool> diamondBitwuzlaOpt(
     llvm::cl::desc("Try every PORK_EQUIVALENT equality query with Bitwuzla first (CBMC, bitwuzla on PATH, where Bitwuzla is "
                    "already preferred for constant division); a Bitwuzla timeout or failure goes on to the usual SAT run"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> silverViaEquivalentOpt(
+    "silver-via-equivalent",
+    llvm::cl::desc("A PORK_EQUIVALENT replacement whose own Silver proof is bounded is Silver for every length when its "
+                   "loops are equal to the reference's by induction over rounds and their rounds and loop control are "
+                   "proved free of run-time errors on their own (DIA-8): `silver (via PORK_EQUIVALENT(ref))`"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
     llvm::cl::cat(category));
@@ -1048,6 +1054,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-budget requires Silver\n";
     return pork::analysisFailed;
   }
+  if (silverViaEquivalentOpt && !silverOpt) {
+    llvm::errs() << fatal << "--silver-via-equivalent requires Silver\n";
+    return pork::analysisFailed;
+  }
   if (silverSmallWitness && (!silverOpt || silverProver != "cbmc")) {
     llvm::errs() << fatal << "--silver-small-witness requires Silver with CBMC\n";
     return pork::analysisFailed;
@@ -1872,7 +1882,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   if (!keepC.empty()) {  // --keep-c: programmen ska faktiskt skrivas
     std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                           silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget);
+                           silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, {}, {}, {},
+                           {}, silverViaEquivalentOpt);
     evaSummary();
     report.finish();
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes,
@@ -1893,7 +1904,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
-                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race, observer, additional);
+                         silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race, observer, additional,
+                         {}, silverViaEquivalentOpt);
   evaSummary();
   if (gate && gate->racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
   if (noSilverCache) {

@@ -106,6 +106,11 @@ struct Query {
   // ("4 against 1"); empty when the pair does not have the forms.
   std::vector<std::string> rounds{};
   std::string roundsWords{};
+  // DIA-8 (--silver-via-equivalent): the loop-free safety queries S1, S2,
+  // L1 and L2 of the implementation, and whether its start is a constant
+  // expression (S0). Empty when the pair does not have the forms.
+  std::vector<std::string> safety{};
+  bool startConstant = false;
 
   std::string program(Stage stage) const {
     if (stage == Stage::witness)
@@ -145,7 +150,8 @@ bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
 // agree (O1). The programs of O2 and O3 then decide; none when the forms
 // do not hold.
 std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence& verdicts, const CFunction& impl,
-                                          const CFunction& ref, const std::string& program, std::string& words) {
+                                          const CFunction& ref, const std::string& program, std::string& words,
+                                          std::vector<std::string>& safety) {
   const auto& i = impl.comparison.rounds;
   const auto& r = ref.comparison.rounds;
   // I is either C elements a round then the rest, or (C = 1) one element
@@ -171,8 +177,8 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
   // accumulator it leaves.
   const std::string& acc = i->acc;
   const std::string& elem = i->elem;
-  auto harness = [&](unsigned count, const std::string& body) {
-    std::string h = program + std::string(kDiamondEquality) + "\n" + acc + " __VERIFIER_nondet_pork_rounds_acc(void);\n" + elem +
+  auto harness = [&](unsigned count, const std::string& body, bool equality = true) {
+    std::string h = program + (equality ? std::string(kDiamondEquality) + "\n" : std::string()) + acc + " __VERIFIER_nondet_pork_rounds_acc(void);\n" + elem +
                     " __VERIFIER_nondet_pork_rounds_elem(void);\nvoid pork_harness(void) {\n" + acc +
                     " pork_ra = __VERIFIER_nondet_pork_rounds_acc();\n__CPROVER_input(\"input acc\", pork_ra);\n" + elem + " pork_rx[" +
                     std::to_string(count) + "];\n";
@@ -186,6 +192,37 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
   auto run = [&](const std::string& block, const std::string& from, const std::string& at, const std::string& into) {
     return "pork_in_acc = " + from + ";\npork_in_x = " + at + ";\n" + block + acc + " " + into + " = pork_out;\n";
   };
+  // S1, S2 (--silver-via-equivalent): each round of I on any accumulator
+  // and elements, with no assertion of its own: only the run-time checks
+  // every Silver program gets (overflow, shifts, division, indices).
+  // L1, L2: the loop control of I's form, for any size n a span of T may
+  // have and any k <= n (k starts at 0 <= n, and each loop keeps k <= n):
+  // the indices a round reads are below n, subspan(k).first<C>() has its
+  // preconditions, k + C does not wrap, and n - k decreases.
+  if (!i->size.empty() && !i->sizeLimit.empty()) {
+    if (!plain) safety.push_back(harness(i->chunk, run(i->round, "pork_ra", "pork_rx", "pork_rq"), false));
+    safety.push_back(harness(1, run(plain ? i->round : i->rest, "pork_ra", "pork_rx", "pork_rs"), false));
+    const std::string& z = i->size;
+    auto control = [&](unsigned step, const std::string& test, std::string checks) {
+      const std::string by = std::to_string(step);
+      return z + " __VERIFIER_nondet_pork_rounds_size(void);\nvoid pork_harness(void) {\n" + z +
+             " pork_n = __VERIFIER_nondet_pork_rounds_size();\n" + z +
+             " pork_k = __VERIFIER_nondet_pork_rounds_size();\n__CPROVER_assume(pork_n <= (" + z + ")" + i->sizeLimit +
+             "ull);\n__CPROVER_assume(pork_k <= pork_n);\n__CPROVER_assert(pork_k <= (" + z + ")-1 - " + by +
+             "u, \"pork: k + C wraps\");\nif (" + test + ") {\n" + checks + z + " pork_next = pork_k + " + by +
+             "u;\n__CPROVER_assert(pork_next <= pork_n, \"pork: k passes n\");\n"
+             "__CPROVER_assert(pork_n - pork_next < pork_n - pork_k, \"pork: n - k does not decrease\");\n}\n}\n";
+    };
+    if (!plain) {
+      std::string reads;
+      for (unsigned j = 0; j < i->chunk; ++j)
+        reads += "__CPROVER_assert(pork_k + " + std::to_string(j) + "u < pork_n, \"pork: index of v[k + j]\");\n";
+      reads += "__CPROVER_assert(pork_k <= pork_n && " + std::to_string(i->chunk) +
+               "u <= pork_n - pork_k, \"pork: subspan(k).first<C>()\");\n";
+      safety.push_back(control(i->chunk, "pork_k + " + std::to_string(i->chunk) + "u <= pork_n", reads));
+    }
+    safety.push_back(control(1, "pork_k < pork_n", "__CPROVER_assert(pork_k < pork_n, \"pork: index of v[k]\");\n"));
+  }
   // A plain I: its round against R's round (O3), always proved, so that
   // the rounds decide even when both call one step.
   if (plain) {
@@ -209,6 +246,54 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
                                       "\");\n"));
   words = std::to_string(i->chunk) + " against 1";
   return programs;
+}
+
+// DIA-8 (--silver-via-equivalent): the note when a round of the
+// implementation has a run-time error for some accumulator or elements.
+void roundsUnsafe(const FactsMap& facts, const Query& q, Verdict& v, const std::string& error) {
+  const auto& f = facts.at(q.id);
+  const auto r = facts.find(v.diamond->binding.reference);
+  const std::string ref = r != facts.end() ? r->second.name : v.diamond->binding.name;
+  v.notes.push_back({f.line, f.column,
+                     "PORK_EQUIVALENT(" + ref + "): the round comparison does not hold for every accumulator (" +
+                         error + "); Silver is the function's own proof (DIA-8)"});
+}
+
+// DIA-8 (--silver-via-equivalent): an implementation whose own Silver
+// proof is bounded is Silver for every length when the pair is equal by
+// induction over rounds (byRounds), its reference is Silver for every
+// length, its start is a constant expression (S0), and S1, S2, L1 and L2
+// hold with an answer. A Gold verdict its own bounded proof gave keeps the
+// bound, as does anything that failed: the own proof decides. When S1 or S2
+// fails, the verdict gets a note.
+void silverVia(const FactsMap& facts, const Evidence& verdicts, const Query& q, Verdict& v, IProver& prover) {
+  if (v.kind != Verdict::Kind::silver || v.sizeBound == 0 || !v.provedFor.empty() || q.safety.empty()) return;
+  if (v.gold.status == GoldResult::Status::proved && !q.alternative) return;
+  const auto& ref = v.diamond->binding.reference;
+  auto r = facts.find(ref);
+  if (r == facts.end()) return;
+  auto rv = verdicts.find(ref);
+  if (rv == verdicts.end() || rv->second.kind != Verdict::Kind::silver || rv->second.sizeBound != 0 ||
+      !rv->second.provedFor.empty() || !q.startConstant)
+    return;
+  // The round queries (S1 and S2, or S2 alone for a plain I) come first,
+  // then as many loop-control queries (L1 and L2, or L2).
+  const std::size_t rounds = q.safety.size() / 2;
+  for (std::size_t k = 0; k < q.safety.size(); ++k) {
+    auto o = prover.prove(q.safety[k]);
+    if (o && o->empty()) continue;
+    if (o && k < rounds) roundsUnsafe(facts, q, v, o->front().description);
+    return;
+  }
+  // The own proof's bound on the span (`std::span size <= 16`) no longer
+  // limits the verdict; the reference's assumptions, joined at the start of
+  // diamond(), name the span's real limit.
+  const std::string bound = " size <= " + std::to_string(v.sizeBound);
+  std::erase_if(v.assumptions, [&](const Assumption& a) { return a.text.ends_with(bound); });
+  v.sizeBound = 0;
+  v.limitHit = false;
+  v.silverVia = r->second.name;
+  v.silverViaUsr = ref;
 }
 
 std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence& verdicts,
@@ -257,13 +342,14 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
     scope = "__CPROVER_assume(" + i.name + "__scope(" + a.arguments + "));\n";
   Query q{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative,
           spanBound.value_or(0), scope, i.proofDomain};
-  q.rounds = roundObligations(facts, verdicts, i, r, *program, q.roundsWords);
+  q.rounds = roundObligations(facts, verdicts, i, r, *program, q.roundsWords, q.safety);
+  q.startConstant = i.comparison.rounds && i.comparison.rounds->startConstant;
   return q;
 }
 
 }  // namespace
 
-void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigned jobs) {
+void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigned jobs, bool viaEquivalent) {
   std::vector<Query> pending;
   for (const auto& [id, f] : facts) {
     if (!f.replacement) continue;
@@ -355,6 +441,18 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         if (byRounds) d.detail = "by induction over rounds (" + q.roundsWords + ")";
         else if (!roundsNote.empty() && q.bounded) d.detail = "size bound limits coverage; " + roundsNote;
         if (q.spanBound && (!v.sizeBound || q.spanBound < v.sizeBound)) v.sizeBound = q.spanBound;
+        if (byRounds && viaEquivalent) silverVia(facts, verdicts, q, v, prover);
+        // DIA-8: the forms hold and the rounds were not refuted, but O2 or
+        // O3 gave no answer. A round with a run-time error for some
+        // accumulator (S1, S2) is one cause: then the function's own
+        // bounded proof decided, and the verdict says why.
+        if (!byRounds && viaEquivalent && roundsNote.empty() && !q.rounds.empty() && v.kind == Verdict::Kind::silver &&
+            v.sizeBound != 0 && v.provedFor.empty())
+          for (std::size_t s = 0; s < q.safety.size() / 2; ++s)
+            if (auto o = prover.prove(q.safety[s]); o && !o->empty()) {
+              roundsUnsafe(facts, q, v, o->front().description);
+              break;
+            }
       }
     }
     pending = std::move(next);

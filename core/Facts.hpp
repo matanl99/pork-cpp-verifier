@@ -259,6 +259,12 @@ struct Rounds {
   std::string roundStep{}, restStep{};
   // Every step function the rounds call: each shall be Silver on its own.
   std::vector<std::string> steps{};
+  // DIA-8 S0 (--silver-via-equivalent): the start value is a constant
+  // expression ([expr.const], no undefined behaviour), not only foldable.
+  bool startConstant = false;
+  // DIA-8 L1/L2: the C type of std::size_t, and PTRDIFF_MAX / sizeof(T)
+  // in decimal, the largest size a span of T may have.
+  std::string size{}, sizeLimit{};
   bool operator==(const Rounds&) const = default;
 };
 
@@ -911,6 +917,11 @@ struct Verdict {
   // (--vector-bound): the report says `silver (up to N elements)`. 0: the
   // proof covers every input the types allow.
   unsigned sizeBound = 0;
+  // DIA-8 (--silver-via-equivalent): Silver for every length through the
+  // round comparison with this reference (its name), where the function's
+  // own proof was bounded: `silver (via PORK_EQUIVALENT(ref))`.
+  std::string silverVia{};
+  std::string silverViaUsr{};
   // SLV-150: not silver without a proof of its own (no answer, model limit,
   // not supported): the checks of its code that are not done, as
   // `index (line 4)`, or `unknown` when there is no program to list them from.

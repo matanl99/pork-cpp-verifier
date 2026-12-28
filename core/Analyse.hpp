@@ -54,7 +54,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             const SilverPortfolio& portfolio = {},
             const std::function<void(const FunctionFacts&)>& observe = {},
             const AdditionalProof& additional = {},
-            const StandaloneProof& standalone = {});
+            const StandaloneProof& standalone = {}, bool silverViaEquivalent = false);
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.
