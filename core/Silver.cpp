@@ -1211,9 +1211,17 @@ std::vector<ContractProbe> silver(
         std::set<std::pair<unsigned, unsigned>> reachedAt;
         for (std::size_t k : hit)
           if (k < root.reach.size()) reachedAt.emplace(root.reach[k].line, root.reach[k].column);
+        // SLV-52: without bounds, a std::visit instance none of whose
+        // statements the proof reaches is one for an alternative the variant
+        // never holds, for any input: it is not required.
+        std::set<std::size_t> deadArms;
+        if (!bounded)
+          for (const std::set<std::size_t>& arm : root.dispatchArms)
+            if (std::ranges::none_of(arm, [&](std::size_t k) { return hit.contains(k); }))
+              deadArms.insert(arm.begin(), arm.end());
         std::optional<unsigned> sharedLine;
         for (std::size_t k = 0; k < root.reach.size(); ++k) {
-          if (hit.contains(k)) continue;
+          if (hit.contains(k) || deadArms.contains(k)) continue;
           dead.push_back(root.reach[k]);
           deadIds.insert(k);
           allHarmless = allHarmless && root.reach[k].harmless;

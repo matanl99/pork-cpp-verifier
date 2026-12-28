@@ -1235,6 +1235,15 @@ warning `this statement is never reached (dead code)` for each instead of
 the SLV-52 verdict, and the function stays silver. Otherwise SLV-52 applies
 unchanged: dead code that could fail, and code reached only beyond the
 model's bounds, is not silver.
+The same holds without such bounds for a lambda instance that only
+std::visit's dispatch calls, when the proof reaches none of its
+statements: [variant.visit] instantiates the visitor for every alternative
+(or combination of alternatives), and the variant never holds that one,
+for any input. Such an instance is not required by SLV-52 and gives no
+warning, whatever its statements could do (`std::variant<int, long> v{2};
+std::visit([](auto a) { return int(a) * 10; }, v)`: the instance for long).
+An instance the proof enters keeps SLV-52 for each of its statements, and
+so does one that the function also calls in another way.
 
 SLV-71  Conversions inside std constructors
 When std code converts an argument to an element or value type (the

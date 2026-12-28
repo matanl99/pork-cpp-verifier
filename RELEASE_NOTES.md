@@ -87,6 +87,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   list::unique, not in a
   local, not of a lambda, and not with an execution policy.
 
+- **Silver: a std::visit instance for an alternative the variant never
+  holds is not required to be reached** (SLV-70). `std::visit([](auto a)
+  { return int(a) * 10; }, v)` over a local `std::variant<int, long>`
+  holding an int was "line 4 is never reached in the proof", from the
+  instance for long that [variant.visit] makes the compiler generate.
+  Without bounds, an instance the proof never enters is now left out; an
+  instance it enters keeps every statement's check.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

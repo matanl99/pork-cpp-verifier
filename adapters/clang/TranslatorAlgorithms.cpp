@@ -3120,6 +3120,19 @@ Text Translator::visit(const CallExpr& c) {
   // An overload set of lambdas (STN-40) is Stone: which lambda an alternative
   // calls is overload resolution, which the translation does not redo.
   if (le == nullptr && overloadSetOfLambdas(c.getArg(0))) return fail("std::visit with an overload set of lambdas");
+  // The call of the visitor for one alternative (or combination). SLV-52:
+  // the statements of an instance translated for this dispatch alone are
+  // an arm (an instance translated before is called from elsewhere too).
+  auto armCall = [&](const CXXMethodDecl& op, const std::vector<std::string>& args) -> Text {
+    const std::size_t firstReach = out_.reach.size();
+    TRY(call, lambdaCall(op, *le, var, args));
+    if (out_.reach.size() > firstReach) {
+      std::set<std::size_t> arm;
+      for (std::size_t r = firstReach; r < out_.reach.size(); ++r) arm.insert(r);
+      out_.dispatchArms.push_back(std::move(arm));
+    }
+    return call;
+  };
   if (c.getNumArgs() > 2) {
     if (le == nullptr) {
       const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
@@ -3155,7 +3168,7 @@ Text Translator::visit(const CallExpr& c) {
         args.push_back(viaPointer(op->getParamDecl(unsigned(i))->getType(), op) ? "&" + slot : slot);
         test += (test.empty() ? "" : " && ") + vs[i] + ".index == " + k + "ul";
       }
-      TRY(call, lambdaCall(*op, *le, var, args));
+      TRY(call, armCall(*op, args));
       out = out.empty() ? call : "(" + test + " ? " + call + " : " + out + ")";
     }
     return out;
@@ -3179,7 +3192,7 @@ Text Translator::visit(const CallExpr& c) {
     std::string slot = v + ".u.a" + std::to_string(k);
     // Som parametern i lambdaFunction (SLV-59: också const T& med en sträng).
     std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + slot : slot;
-    TRY(call, lambdaCall(*op, *le, var, {arg}));
+    TRY(call, armCall(*op, {arg}));
     out = out.empty() ? call : "(" + v + ".index == " + std::to_string(k) + "ul ? " + call + " : " + out + ")";
   }
   return out;

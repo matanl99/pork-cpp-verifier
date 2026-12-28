@@ -426,6 +426,11 @@ struct CFunction {
   // every argument and reaches it.
   std::string lambdaEntry;
   std::set<std::size_t> lambdaReach;
+  // SLV-52: the ids in `reach` of each lambda instance that only std::visit's
+  // dispatch calls, one set per alternative. [variant.visit] instantiates
+  // the visitor for every alternative, so an instance for one the variant
+  // never holds is not code the program runs.
+  std::vector<std::set<std::size_t>> dispatchArms;
   // for a bounded model, macros that set larger bounds (twice
   // --vector-bound) and enough loop rounds, put before the proof program for
   // a second proof. An error found only there is still an error. Empty when
