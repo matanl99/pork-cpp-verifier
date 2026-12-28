@@ -2208,6 +2208,27 @@ rejected (`'end' holds the end pointer ...: it may only be read ...`,
 other arithmetic on a pointer remains rejected. std::from_chars and
 std::to_chars are in the built-in trust; from_chars writes its value
 argument only on success, which STN-17 already requires to be assigned.
+The result of std::minmax(a, b) or std::ranges::minmax(a, b) with two
+arguments, std::pair<const T&, const T&> or
+std::ranges::min_max_result<const T&> with T a value type, holds
+references to a and b ([alg.min.max]). It may initialise a local
+(`const auto r = std::minmax(a, b); r.first`), which is then a loan value
+with the loans of both arguments: an argument that is a temporary is
+rejected (`'r' borrows a temporary ...`), as for std::min. The type is a
+loan value only there: not as another local's type (a copy of r), a
+field, a parameter or a return type, and not with a comparator argument
+or as a structured binding. The derived flow (BRZ) is not computed for a
+function with such a local (`object with a reference field`).
+The members of a local initialised by std::minmax_element or
+std::ranges::minmax_element over pointer iterators (`r.first`, `r.second`,
+`r.min`, `r.max`) are not null when the range is known not to be empty
+from the program's text, as min_element's result is: positions of one
+array with first before last (`c.begin(), c.end()` of a
+std::array<int, 4>, `std::begin(a), std::end(a)` of an int[3]), or as the
+one range of the std::ranges form a std::array<T, N> or a T[N] with N > 0,
+and every use of the local reads one of its members. Otherwise (a
+std::array<T, 0>, an assignment to the local or a member, its address, a
+reference to it, a capture) a member may be null, as before.
 STN-40  Lambdas
 A lambda shall be allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars; init

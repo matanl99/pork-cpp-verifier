@@ -255,6 +255,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::mismatch), so `r.out` compares with positions of the output and a
   change of the output while `r.out` is used is still rejected.
 
+- **Stone: a local holding std::minmax(a, b), and the members of
+  std::minmax_element over arrays** (STN-39). `const auto r =
+  std::minmax(a, b);` (also std::ranges::minmax) was "template argument
+  const int & ... is not a value type"; it is now a loan value with the
+  loans of a and b, so a temporary argument is still rejected. `*r.first`
+  of std::minmax_element over a std::array or a built-in array known not
+  to be empty was "may be null"; it is an element now, as min_element's
+  result is. The flow is not computed for such a local.
+
 ## 0.19.0
 
 Changes since 0.18.0.

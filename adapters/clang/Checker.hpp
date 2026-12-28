@@ -736,6 +736,7 @@ class Checker {
 
   // Ett uttryck av lånevärdestyp (prvalue eller glvalue).
   bool isLoanValueExpr(const Expr* e) { return types_.isLoanValue(e->getType()); }
+  bool minmaxReferencePair(const VarDecl& vd);
   Reason object(const Expr* base, bool arrow);
   Reason member(const MemberExpr* m);
   bool inProject(const FunctionDecl& f) const;
@@ -1017,6 +1018,11 @@ class Checker {
   std::string taskVia_ = "calls std::async";  // how messages name the call that starts a task
   const CXXConstructExpr* jthreadInit_ = nullptr;  // STN-206: the constructor being checked
   std::set<const VarDecl*> jthreadLocals_;
+  // STN-39: the locals initialised by std::minmax(a, b) /
+  // std::ranges::minmax(a, b) (minmaxReferencePair) and those calls.
+  std::set<const clang::VarDecl*> minmaxLocals_;
+  std::set<const clang::Expr*> minmaxCalls_;
+  bool minmaxPairExpr(const clang::Expr* e) const;
   std::set<const LambdaExpr*> taskLambdas_;  // STN-209: lambdas asyncCall allowed as a task          // STN-206: the locals jthreadLocal allowed
   std::map<const CXXRecordDecl*, Reason> queueChecked_;  // STN-207
 

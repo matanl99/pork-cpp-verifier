@@ -591,6 +591,89 @@ bool LoanChecker::fixedPointerParameter(const Decl* d) {
   return fixedPointers_[d] = uses.fixed;
 }
 
+// `r.first` / `r.second` (std::pair) or `r.min` / `r.max`
+// (std::ranges::min_max_result) of pointer type, where the local r is
+// initialised by std::minmax_element or std::ranges::minmax_element over
+// pointer iterators over a range known not to be empty (a std::array or
+// a built-in array) and every use of r reads one of its members. Each
+// member is then an element of the range ([alg.min.max]), as the result
+// of std::min_element over the same range is.
+bool LoanChecker::minmaxElementPosition(const Expr* e) {
+  const auto* me = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (me == nullptr || me->isArrow() || !me->getType()->isPointerType() || fd_.getBody() == nullptr) return false;
+  const auto* dr = dyn_cast<DeclRefExpr>(me->getBase()->IgnoreParenImpCasts());
+  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (v == nullptr || isa<ParmVarDecl>(v) || !v->hasLocalStorage() || v->getInit() == nullptr) return false;
+  if (auto it = minmaxPositions_.find(v); it != minmaxPositions_.end()) return it->second;
+  bool& out = minmaxPositions_[v] = false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(v->getType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !pork::library::systemDeclaration(*spec)) return false;
+  const std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (tmpl != "std::pair" && tmpl != "std::ranges::min_max_result") return false;
+  const Expr* init = v->getInit()->IgnoreImplicit();
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(init); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                       ce->getConstructor()->isCopyOrMoveConstructor())
+    init = ce->getArg(0)->IgnoreImplicit();
+  const auto* call = dyn_cast<CallExpr>(init);
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || !pork::library::systemDeclaration(*fd)) return false;
+  if (!(tmpl == "std::pair" && fd->getQualifiedNameAsString() == "std::minmax_element") &&
+      !(tmpl == "std::ranges::min_max_result" && niebloid(*fd) == "minmax_element"))
+    return false;
+  // A range known not to be empty from the program's text alone, not from
+  // the state at the dereference: positions of one array with first before
+  // last (`c.begin(), c.end()` of a std::array<int, 4>, `std::begin(a),
+  // std::end(a)` of an int[3]), or as the one range of the std::ranges
+  // form a std::array<T, N> or a T[N] with N > 0. Otherwise a member may
+  // be the end or null (a std::array<T, 0>), as min_element's result.
+  const unsigned skip = isa<CXXOperatorCallExpr>(call) ? 1 : 0;
+  std::vector<const Expr*> given;
+  for (unsigned i = skip; i < call->getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(call->getArg(i))) given.push_back(call->getArg(i));
+  bool nonEmpty = false;
+  if (given.size() >= 2 && given[0]->getType()->isPointerType() && given[1]->getType()->isPointerType()) {
+    ASTContext& ctx = fd_.getASTContext();
+    auto at = [&](const Expr* x) {
+      if (auto q = array_positions::position(x, ctx)) return q;
+      if (auto q = array_positions::stdArrayPosition(x->IgnoreParenImpCasts(), ctx)) return q;
+      return steppedArrayPosition(x, ctx);
+    };
+    auto f = at(given[0]);
+    auto l = at(given[1]);
+    nonEmpty = f && l && f->key == l->key && f->length && l->length && f->at < l->at && l->at <= *l->length;
+  } else if (given.size() == 1 && tmpl == "std::ranges::min_max_result") {
+    QualType r = given[0]->getType().getNonReferenceType();
+    if (const auto* ca = fd_.getASTContext().getAsConstantArrayType(r)) nonEmpty = ca->getSize().isStrictlyPositive();
+    else if (const CXXRecordDecl* rd = r->getAsCXXRecordDecl()) nonEmpty = nonEmptyStdArray(*rd);
+  }
+  if (!nonEmpty) return false;
+  // Every use of r reads a member (lvalue-to-rvalue of r.first); any other
+  // use (an assignment to r or to a member, &r, a reference, a capture) may
+  // change what a member holds.
+  struct Uses : DynamicRecursiveASTVisitor {
+    const VarDecl* v = nullptr;
+    const ParentMap* parents = nullptr;
+    bool read = true;
+    bool VisitDeclRefExpr(DeclRefExpr* e) override {
+      if (e->getDecl() != v) return true;
+      const auto* m = dyn_cast_or_null<MemberExpr>(parents->getParentIgnoreParens(e));
+      const auto* cast = m != nullptr ? dyn_cast_or_null<ImplicitCastExpr>(parents->getParentIgnoreParens(m)) : nullptr;
+      if (cast == nullptr || cast->getCastKind() != CK_LValueToRValue) read = false;
+      return read;
+    }
+    bool VisitLambdaExpr(LambdaExpr* l) override {
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == v) read = false;
+      return read;
+    }
+  } uses;
+  uses.v = v;
+  const ParentMap parents(fd_.getBody());
+  uses.parents = &parents;
+  uses.TraverseStmt(fd_.getBody());
+  return out = uses.read;
+}
+
 bool LoanChecker::outsideRoot(const Place& p) {
   return p.root.kind == Root::referent && (outsideUnknown(p.root) || isa<FieldDecl>(p.root.decl));
 }
@@ -1451,6 +1534,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       return out;
     }
   }
+  if (minmaxElementPosition(e)) return Null::no;
   if (const VarDecl* v = localPointer(e)) {
     // Range-for over an array or initializer_list: the compiler's own
     // pointers into it (__begin, __end), never null.

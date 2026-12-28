@@ -479,6 +479,11 @@ class LoanChecker {
   bool fixedPointerParameter(const Decl* d);
   void listObserving(const Place& at, const Expr* init, State& s);
   std::map<const Decl*, bool> fixedPointers_;
+  // A pointer member of a local that std::minmax_element or
+  // std::ranges::minmax_element initialised and that is only read
+  // (minmaxElementPosition).
+  bool minmaxElementPosition(const Expr* e);
+  std::map<const Decl*, bool> minmaxPositions_;
   // STN-172: a parameter whose object holds exactly one pointer, an
   // observing field: the place of the field and the root of what it points
   // to. That is one object at a time, as long as the field is not changed.

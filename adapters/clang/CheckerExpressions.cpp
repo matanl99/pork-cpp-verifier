@@ -407,7 +407,7 @@ Reason Checker::expr(const Expr* e) {
       !(discardedCall(e) && returnsStreamArgument(e)) &&
       !returnsLambdaArgument(e) && !returnsFunctionArgument(e) && !testedTryInsert(e) && !types_.polymorphicValue(e->getType()) && !rootConstructs_.contains(e) && !rootName(e) &&
       !(e->isGLValue() && !types_.whyNotObject(e->getType())) && !isLoanValueExpr(e) &&
-      !isOwnedArrayName(e) &&
+      !isOwnedArrayName(e) && !minmaxPairExpr(e) &&
       // STN-206: a local std::jthread, as the object of the members
       // jthreadLocal allows.
       !(isTaskThread(e->getType()) && isa<DeclRefExpr>(e->IgnoreParenImpCasts()) &&

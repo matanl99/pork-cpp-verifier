@@ -126,8 +126,10 @@ bool holdsReference(QualType t, std::set<const CXXRecordDecl*>& seen) {
   if (!seen.insert(rd).second || rd->isLambda()) return false;  // lambdor: egen hantering
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && pork::library::systemDeclaration(*rd)) {
+    // A reference argument too: std::pair<const int&, const int&> from
+    // std::minmax(a, b) (STN-39) holds references to a and b.
     for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<R, int>
-      if (holdsReference(a, seen)) return true;
+      if (a->isReferenceType() || holdsReference(a, seen)) return true;
     return false;
   }
   for (const FieldDecl* f : rd->fields())

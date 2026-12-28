@@ -1224,6 +1224,62 @@ std::string Checker::localName(const VarDecl& vd) {
   return out + "]";
 }
 
+
+// STN-39: `const auto r = std::minmax(a, b);` and std::ranges::minmax(a, b)
+// with two arguments: std::pair<const T&, const T&> or
+// std::ranges::min_max_result<const T&>, T a value type, holding references
+// to a and b ([alg.min.max]). Such a local is a loan value: the loan model
+// gives it the loans of both arguments (a temporary argument dangles, as
+// for std::min). Only this local, initialised directly by the call; the
+// type is no loan value elsewhere (a field, a parameter, a return type).
+bool Checker::minmaxReferencePair(const VarDecl& vd) {
+  if (vd.isStaticLocal() || vd.getType().isVolatileQualified() || vd.getInit() == nullptr) return false;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vd.getType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !pork::library::systemDeclaration(*spec)) return false;
+  const std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  const bool pair = tmpl == "std::pair" && args.size() == 2;
+  if (!pair && !(tmpl == "std::ranges::min_max_result" && args.size() == 1)) return false;
+  for (const TemplateArgument& a : args.asArray()) {
+    if (a.getKind() != TemplateArgument::Type) return false;
+    QualType t = a.getAsType();
+    if (!t->isLValueReferenceType() || !t->getPointeeType().isConstQualified() ||
+        !types_.isValueType(t->getPointeeType()) ||
+        !vd.getASTContext().hasSameType(t, args[0].getAsType()))
+      return false;
+  }
+  const Expr* init = vd.getInit()->IgnoreImplicit();
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(init); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                        ce->getConstructor()->isCopyOrMoveConstructor())
+    init = ce->getArg(0)->IgnoreImplicit();
+  const auto* call = dyn_cast<CallExpr>(init);
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || !inSystemHeader(*fd)) return false;
+  // Two arguments a and b; std::ranges::minmax adds its defaulted comp and
+  // projection, and a given comparator is a third argument.
+  const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;
+  unsigned given = 0;
+  for (unsigned i = first; i < call->getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(call->getArg(i))) ++given;
+  if (given != 2) return false;
+  if (!(pair && fd->getQualifiedNameAsString() == "std::minmax") && !(!pair && niebloid(*fd) == "minmax")) return false;
+  minmaxLocals_.insert(&vd);
+  minmaxCalls_.insert(call);
+  return true;
+}
+
+// The expressions of such a type that are allowed: the call that
+// initialises the local, and the local itself (`r.first`, `r.min`).
+bool Checker::minmaxPairExpr(const Expr* e) const {
+  e = e->IgnoreImplicit();
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1 &&
+                                                     ce->getConstructor()->isCopyOrMoveConstructor())
+    e = ce->getArg(0)->IgnoreImplicit();
+  if (minmaxCalls_.contains(e)) return true;
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
+  return dr != nullptr && minmaxLocals_.contains(dyn_cast<VarDecl>(dr->getDecl()));
+}
+
 Reason Checker::declStmt(const DeclStmt* ds) {
   for (const Decl* d : ds->decls()) {
     // typedef/using-alias: bara ett namn, utom när typen har en VLA-gräns.
@@ -1407,8 +1463,10 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     // Lånevärde (iterator, vy, pair med en iterator): lånemodellen följer
     // lånen; här granskas bara initieraren som vanligt.
+    // STN-39: also a local initialised directly by std::minmax(a, b) or
+    // std::ranges::minmax(a, b), a pair of const references to a and b.
     if (!vd->getType()->isReferenceType() && !types_.isValueType(vd->getType()) &&
-        types_.isLoanValue(vd->getType())) {
+        (types_.isLoanValue(vd->getType()) || minmaxReferencePair(*vd))) {
       if (!isInitialized(*vd)) return "local variable '" + localName(*vd) + "' is not initialized";
       initializing_ = vd;
       Reason r = effectAllowed(vd->getInit());
