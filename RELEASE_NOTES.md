@@ -109,6 +109,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   on a std::array were refused as pointer arithmetic, and are Stone now.
   A step outside the array is still refused.
 
+- std::next, std::prev and std::advance (and std::ranges::next, prev and
+  advance) on an iterator that is a pointer (std::array, std::string_view,
+  std::initializer_list) are the steps `it + n`, `it - n` and `it += n`
+  (STN-39): `*std::next(a.begin())`, `*std::prev(a.end())` and
+  `std::advance(it, 1); *it` are Stone as their operator forms are, and
+  `it = std::next(it)` keeps an iterator one (STN-167). The step itself is
+  now checked as `it + 1` is: `std::next(a.end())` and
+  `std::advance(it, 1)` from the end were accepted and are refused.
+
 ## 0.18.0
 
 Changes since 0.17.0.

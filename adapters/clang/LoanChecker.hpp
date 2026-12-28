@@ -513,11 +513,22 @@ class LoanChecker {
   static bool fixedSize(const CXXRecordDecl& rd);
   static bool emptyArrayPosition(const Expr* e);
   const Expr* emptyDataObject(const Expr* e) const;
-  bool lastOfNonEmpty(const BinaryOperator& b, const State& s);
+  // A step of a pointer by an integer: `p + n`, `n + p`, `p - n`, and the
+  // same as a call, std::next(p, n) and std::prev(p, n) (also the
+  // std::ranges objects). offset null is a step of 1; back a step
+  // towards the start.
+  struct PointerStep {
+    const Expr* pointer;
+    const Expr* offset;
+    bool back;
+  };
+  static std::optional<PointerStep> pointerStep(const Expr* e);
+  std::optional<std::int64_t> backwards(const PointerStep& step) const;
+  bool lastOfNonEmpty(const PointerStep& step, const State& s);
   const Expr* pointerEndObject(const Expr* e) const;
   static bool endOfNonEmptyArray(const Expr* e);
   static const VarDecl* decremented(const Stmt* st);
-  std::optional<bool> stepBackFromEnd(const BinaryOperator& b) const;
+  std::optional<bool> stepBackFromEnd(const PointerStep& step) const;
   void constructEmptiness(const CXXConstructExpr* c, State& s);
   void listEmptiness(const InitListExpr* il, State& s);
   void resultEmptiness(const CallExpr* c, const LoanRule& rule, const Summary* own, State& s);

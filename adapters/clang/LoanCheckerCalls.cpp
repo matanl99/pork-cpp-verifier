@@ -1039,6 +1039,13 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // STN-112: a pointer the call writes can be null afterwards
       // (std::ranges::swap(p, z) with z == nullptr). swap and exchange then set
       // the exact state (swaps, exchanges).
+      // std::advance(it, n) on a std iterator that is a pointer is `it +=
+      // n` ([iterator.operations]): it stays in its object, and the step
+      // is checked as one (steppedIterator).
+      if (auto adv = library::iteratorAdvance(call);
+          adv && !w.loanSet && stdCallee && isStdIteratorPointer(adv->iterator->getType()) &&
+          o.e->IgnoreParenImpCasts() == adv->iterator->IgnoreParenImpCasts())
+        continue;
       if (!w.loanSet && t->isPointerType()) {
         for (const PlaceRef& r : w.places) emptied.push_back(norm(r.place));
         continue;

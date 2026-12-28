@@ -101,22 +101,19 @@ namespace {
 // STN-191: std::next/std::prev of an array position (std::begin(a),
 // std::end(a), `a + k`, or such a call again) with constant counts (1
 // without one): the position it gives, when every step stays in [0, N]
-// ([iterator.operations]).
+// ([iterator.operations]); also std::ranges::next/prev
+// ([range.iter.op.next]).
 std::optional<array_positions::Position> steppedArrayPosition(const Expr* e, ASTContext& ctx) {
   e = e->IgnoreParenImpCasts();
-  const auto* call = dyn_cast<CallExpr>(e);
-  if (call == nullptr || isa<CXXOperatorCallExpr>(call) || call->getNumArgs() < 1 || call->getNumArgs() > 2)
-    return array_positions::position(e, ctx);
-  const FunctionDecl* f = call->getDirectCallee();
-  if (f == nullptr || !library::inStdNamespace(*f) || f->getIdentifier() == nullptr ||
-      (f->getName() != "next" && f->getName() != "prev"))
-    return array_positions::position(e, ctx);
+  auto step = library::iteratorStep(e);
+  if (!step) return array_positions::position(e, ctx);
   std::optional<std::int64_t> k = 1;
-  if (call->getNumArgs() == 2) k = array_positions::constant(call->getArg(1), ctx);
+  if (step->count != nullptr) k = array_positions::constant(step->count, ctx);
   if (!k || *k == std::numeric_limits<std::int64_t>::min()) return std::nullopt;
-  auto p = steppedArrayPosition(call->getArg(0), ctx);
+  auto p = steppedArrayPosition(step->base, ctx);
   if (!p || !p->length) return std::nullopt;
-  std::int64_t at = static_cast<std::int64_t>(p->at) + (f->getName() == "next" ? *k : -*k);
+  if (static_cast<std::uint64_t>(*k < 0 ? -*k : *k) > *p->length) return std::nullopt;  // no overflow below
+  std::int64_t at = static_cast<std::int64_t>(p->at) + (step->next ? *k : -*k);
   if (at < 0 || static_cast<std::uint64_t>(at) > *p->length) return std::nullopt;
   p->at = static_cast<std::uint64_t>(at);
   return p;
@@ -1000,29 +997,53 @@ const Expr* LoanChecker::pointerEndObject(const Expr* e) const {
   return rd != nullptr && library::inStdNamespace(*rd) ? copiedObject(c) : nullptr;
 }
 
-// STN-191: `a.end() - k` on a std::array<T, N> with a constant 1 <= k <= N
-// is element N - k, also through std::end(a) and std::cend(a).
-std::optional<bool> LoanChecker::stepBackFromEnd(const BinaryOperator& b) const {
-  if (b.getOpcode() != BO_Sub) return std::nullopt;
-  auto place = array_positions::stdArrayPlace(b.getLHS()->IgnoreParenImpCasts(), fd_.getASTContext());
-  if (!place || !place->end()) return std::nullopt;
-  const std::uint64_t n = place->length;
-  Expr::EvalResult k;
-  if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext())) return false;
-  llvm::APSInt v = k.Val.getInt();
-  return v.isStrictlyPositive() && v.getZExtValue() <= n;
+std::optional<LoanChecker::PointerStep> LoanChecker::pointerStep(const Expr* e) {
+  e = e->IgnoreParens();
+  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
+    const bool left = b->getLHS()->getType()->isPointerType();
+    const Expr* offset = left ? b->getRHS() : b->getLHS();
+    if ((!left && b->getOpcode() == BO_Sub) || !offset->getType()->isIntegerType()) return std::nullopt;
+    return PointerStep{left ? b->getLHS() : b->getRHS(), offset, b->getOpcode() == BO_Sub};
+  }
+  // [iterator.operations], [range.iter.op.next]: std::next(p, n) is
+  // p + n and std::prev(p, n) is p - n.
+  if (auto step = library::iteratorStep(e); step && e->getType()->isPointerType())
+    return PointerStep{step->base, step->count, !step->next};
+  return std::nullopt;
 }
 
-// STN-89: `c.end() - 1` (or cend) where the end is a pointer (a
-// std::string_view, an initializer_list) and c is known not to be empty
-// (a test, a list written with elements): the last element. Only 1: the
-// model knows that c is not empty, not its size.
-bool LoanChecker::lastOfNonEmpty(const BinaryOperator& b, const State& s) {
-  const Expr* c = b.getOpcode() == BO_Sub ? pointerEndObject(b.getLHS()) : nullptr;
-  if (c == nullptr) return false;
-  Expr::EvalResult k;
-  if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext()) || k.Val.getInt() != 1)
-    return false;
+// The constant number of elements a step goes back (negative: forward),
+// else none.
+std::optional<std::int64_t> LoanChecker::backwards(const PointerStep& step) const {
+  std::int64_t k = 1;
+  if (step.offset != nullptr) {
+    Expr::EvalResult r;
+    if (step.offset->isValueDependent() || !step.offset->EvaluateAsInt(r, fd_.getASTContext())) return std::nullopt;
+    const llvm::APSInt& v = r.Val.getInt();
+    if (v.getSignificantBits() > 64 || v.getExtValue() == std::numeric_limits<std::int64_t>::min())
+      return std::nullopt;
+    k = v.getExtValue();
+  }
+  return step.back ? k : -k;
+}
+
+// STN-191: `a.end() - k` on a std::array<T, N> with a constant 1 <= k <= N
+// is element N - k, also through std::end(a) and std::cend(a), and as
+// std::prev(a.end(), k) ([iterator.operations]).
+std::optional<bool> LoanChecker::stepBackFromEnd(const PointerStep& step) const {
+  auto place = array_positions::stdArrayPlace(step.pointer->IgnoreParenImpCasts(), fd_.getASTContext());
+  if (!place || !place->end()) return std::nullopt;
+  std::optional<std::int64_t> k = backwards(step);
+  return k && *k > 0 && static_cast<std::uint64_t>(*k) <= place->length;
+}
+
+// STN-89: `c.end() - 1` (or cend, or std::prev(c.end())) where the end is
+// a pointer (a std::string_view, an initializer_list) and c is known not
+// to be empty (a test, a list written with elements): the last element.
+// Only 1: the model knows that c is not empty, not its size.
+bool LoanChecker::lastOfNonEmpty(const PointerStep& step, const State& s) {
+  const Expr* c = pointerEndObject(step.pointer);
+  if (c == nullptr || backwards(step) != 1) return false;
   return knownNonEmpty(c, s);
 }
 
@@ -1388,14 +1409,12 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     if (const auto* v = dyn_cast<VarDecl>(d->getDecl());
         v != nullptr && localFunctionPointer(*v) && (openFunctionPointer(*v) || pointerTargets(*v)))
       return Null::no;  // STN-234: every caller gives a function
-  // STN-39: `it + n` on a std iterator that is a pointer: null like it.
-  if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp() && b->getType()->isPointerType()) {
-    const Expr* pointer = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
-    const Expr* offset = pointer == b->getLHS() ? b->getRHS() : b->getLHS();
-    if (auto back = stepBackFromEnd(*b)) return *back ? Null::no : Null::maybe;
-    if (lastOfNonEmpty(*b, s)) return Null::no;
-    if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType())
-      return pointerNull(pointer->IgnoreParenImpCasts(), s, assumed);
+  // STN-39: `it + n` on a std iterator that is a pointer: null like it;
+  // also std::next(it, n) and std::prev(it, n) (pointerStep).
+  if (auto step = pointerStep(e)) {
+    if (auto back = stepBackFromEnd(*step)) return *back ? Null::no : Null::maybe;
+    if (lastOfNonEmpty(*step, s)) return Null::no;
+    if (isStdIteratorPointer(step->pointer->getType())) return pointerNull(step->pointer->IgnoreParenImpCasts(), s, assumed);
   }
   if (const auto* dr = dyn_cast<DeclRefExpr>(e); dr != nullptr && dr->getType()->isArrayType()) return Null::no;
   // STN-191: an array field or a row (`this->v`, `m[1]`) is never null either;
@@ -1521,7 +1540,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // same step as std::next/prev, which the free-function rules below
     // answer (an element of an array is non-null, anything else maybe null).
     if (isa<CXXOperatorCallExpr>(call) && library::iteratorStep(call)) {
-      if (auto p = array_positions::position(call, fd_.getASTContext())) return p->readable() ? Null::no : Null::maybe;
+      if (auto p = steppedArrayPosition(call, fd_.getASTContext())) return p->readable() ? Null::no : Null::maybe;
       return Null::maybe;
     }
     // std::data(c): c.data() of a vector, span or view (viewData).
@@ -1815,6 +1834,13 @@ const Expr* LoanChecker::steppedIterator(const Stmt* st) const {
     n = left ? b->getRHS() : b->getLHS();
     if (!n->getType()->isIntegerType() || zero(n)) return nullptr;
   }
+  // The same steps as calls: std::next(it, n), std::prev(it, n)
+  // (pointerStep) and std::advance(it, n), `it += n`.
+  if (const auto* e = dyn_cast<Expr>(st); p == nullptr && e != nullptr && isa<CallExpr>(e)) {
+    if (auto step = pointerStep(e)) p = step->pointer, n = step->offset;
+    else if (auto adv = library::iteratorAdvance(e)) p = adv->iterator, n = adv->count;
+    if (n != nullptr && zero(n)) return nullptr;
+  }
   if (p == nullptr || !isStdIteratorPointer(p->getType())) return nullptr;
   return p;
 }
@@ -1828,9 +1854,9 @@ std::string LoanChecker::mayBeNull(const Expr* x) {
 void LoanChecker::stepPointer(const Expr* e, const Stmt* at, const State& s) {
   const Expr* x = e->IgnoreParenImpCasts();
   // STN-191: `a.end() - k` back into the array, `--it` from the end.
-  if (const auto* b = dyn_cast<BinaryOperator>(at);
-      b != nullptr && (stepBackFromEnd(*b).value_or(false) || lastOfNonEmpty(*b, s)))
-    return;
+  if (const auto* ae = dyn_cast<Expr>(at))
+    if (auto step = pointerStep(ae); step && (stepBackFromEnd(*step).value_or(false) || lastOfNonEmpty(*step, s)))
+      return;
   if (const VarDecl* v = decremented(at); v != nullptr && s.atEnd.contains(Place{rootOf(v, Root::object), {}}))
     return;
   std::vector<Place> assumed;

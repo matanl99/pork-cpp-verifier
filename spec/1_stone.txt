@@ -2006,7 +2006,13 @@ pointers may only be compared with == and !=; the analysis shall reject
 pointer arithmetic and ordering. Exception: a pointer whose type is a std
 container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
 is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
-`it -= n`, `it + n`, `n + it`, `it - n` with an integer n. The result borrows
+`it -= n`, `it + n`, `n + it`, `it - n` with an integer n, and the same steps
+as calls, `std::next(it, n)` as `it + n`, `std::prev(it, n)` as `it - n` and
+`std::advance(it, n)` as `it += n` (also the function objects
+std::ranges::next, prev and advance; [iterator.operations],
+[range.iter.ops]): `*std::prev(a.end())` is the last element of a
+std::array as `*(a.end() - 1)` is, and `*std::prev(s.end())` of a view
+known not to be empty as `*(s.end() - 1)`. The result borrows
 what it borrows and is null only if it is; whether the position exists is a
 range question for Silver. A step whose n is not the constant 0 is checked for
 null as a dereference is (STN-89): stepping a pointer that may be null
@@ -4462,7 +4468,7 @@ STN-167  Origin of iterator pointers
 When an object whose type is a std container's iterator typedef that is a
 pointer (`std::array<int, 4>::iterator`, STN-39) gets a value (initializer,
 assignment, argument, return), the value shall itself have such a type
-(begin()/end(), another iterator, `it + n`) or be a null pointer: spelling
+(begin()/end(), another iterator, `it + n`, `std::next(it)`) or be a null pointer: spelling
 `&x` or `a.data()` as an iterator does not make it a position in a
 container, and arithmetic on it is pointer arithmetic (a pointer from
 `a.data()` that is not an iterator type has the forms of STN-191). An explicit cast to

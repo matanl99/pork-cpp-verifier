@@ -1,0 +1,11 @@
+type std::array
+std::array::*
+type std::basic_string_view
+std::basic_string_view::*
+std::begin
+std::next
+std::prev
+std::advance
+std::ranges::next
+std::ranges::prev
+std::ranges::advance

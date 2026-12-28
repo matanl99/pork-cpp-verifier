@@ -914,6 +914,12 @@ bool iteratorOrigin(const Expr* e, ASTContext& ctx, std::string* retyped = nullp
   if (e->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull)) return true;
   if (const auto* c = dyn_cast<AbstractConditionalOperator>(e))
     return iteratorOrigin(c->getTrueExpr(), ctx, retyped) && iteratorOrigin(c->getFalseExpr(), ctx, retyped);
+  // std::next(it, n) and std::prev(it, n), also the std::ranges objects,
+  // return a copy of it stepped ([iterator.operations],
+  // [range.iter.op.next]): the same kind of position as it, as `it + n`,
+  // although the deduced return type names the pointer.
+  if (auto step = library::iteratorStep(e); step && e->getType()->isPointerType())
+    return iteratorOrigin(step->base, ctx, retyped);
   return isStdIteratorPointer(e->getType());
 }
 

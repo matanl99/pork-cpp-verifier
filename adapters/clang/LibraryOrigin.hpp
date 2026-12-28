@@ -204,32 +204,60 @@ inline bool rangesNamespace(const clang::DeclContext* dc) {
   return stdContext(*parent);
 }
 
-inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {
+// The name and the arguments, the iterator first, of a call of a std
+// iterator operation: a free function in std, or the operator() of a
+// function object in std::ranges.
+struct IteratorOperation {
+  llvm::StringRef name;
+  llvm::ArrayRef<const clang::Expr*> args;
+};
+
+inline std::optional<IteratorOperation> iteratorOperation(const clang::Expr* e) {
   using namespace clang;
   const auto* call = dyn_cast_or_null<CallExpr>(e);
   if (call == nullptr) return std::nullopt;
   llvm::ArrayRef<const Expr*> args(call->getArgs(), call->getNumArgs());
-  llvm::StringRef name;
   if (const auto* op = dyn_cast<CXXOperatorCallExpr>(call)) {
     if (op->getOperator() != OO_Call || args.empty()) return std::nullopt;
     const auto* ref = dyn_cast<DeclRefExpr>(args.front()->IgnoreParenImpCasts());
     const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
     if (var == nullptr || var->getIdentifier() == nullptr || !rangesNamespace(var->getDeclContext()))
       return std::nullopt;
-    name = var->getName();
-    args = args.drop_front();
-  } else {
-    const FunctionDecl* f = call->getDirectCallee();
-    if (f == nullptr || !inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
-    name = f->getName();
+    return IteratorOperation{var->getName(), args.drop_front()};
   }
-  if ((name != "next" && name != "prev") || args.empty() || args.size() > 2) return std::nullopt;
+  const FunctionDecl* f = call->getDirectCallee();
+  if (f == nullptr || !inStdNamespace(*f) || f->getIdentifier() == nullptr) return std::nullopt;
+  return IteratorOperation{f->getName(), args};
+}
+
+inline std::optional<IteratorStep> iteratorStep(const clang::Expr* e) {
+  using namespace clang;
+  auto op = iteratorOperation(e);
+  if (!op || (op->name != "next" && op->name != "prev") || op->args.empty() || op->args.size() > 2)
+    return std::nullopt;
   const Expr* count = nullptr;
-  if (args.size() == 2 && !isa<CXXDefaultArgExpr>(args[1])) {
-    if (!args[1]->IgnoreParenImpCasts()->getType()->isIntegralOrEnumerationType()) return std::nullopt;
-    count = args[1];
+  if (op->args.size() == 2 && !isa<CXXDefaultArgExpr>(op->args[1])) {
+    if (!op->args[1]->IgnoreParenImpCasts()->getType()->isIntegralOrEnumerationType()) return std::nullopt;
+    count = op->args[1];
   }
-  return IteratorStep{name == "next", args.front(), count};
+  return IteratorStep{op->name == "next", op->args.front(), count};
+}
+
+// std::advance(it, n) and std::ranges::advance(it, n) with an integer n:
+// `it += n` ([iterator.operations], [range.iter.op.advance]). The
+// iterator and the count; a bound (std::ranges::advance(it, s),
+// (it, n, s)) is no such step.
+struct IteratorAdvance {
+  const clang::Expr* iterator;
+  const clang::Expr* count;
+};
+
+inline std::optional<IteratorAdvance> iteratorAdvance(const clang::Expr* e) {
+  auto op = iteratorOperation(e);
+  if (!op || op->name != "advance" || op->args.size() != 2 ||
+      !op->args[1]->IgnoreParenImpCasts()->getType()->isIntegralOrEnumerationType())
+    return std::nullopt;
+  return IteratorAdvance{op->args[0], op->args[1]};
 }
 
 // std::ranges::begin(r), end, cbegin or cend: a call of the operator() of
