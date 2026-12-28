@@ -1156,6 +1156,15 @@ Reason cfgAccounting(const FunctionDecl& fd, const std::map<std::string, Callee>
     // Redovisad själv: dess egen analys (transitivt i anropsgrafen) gäller.
     if (std::string u = usrOf(*f); callees.contains(u) || callees.contains(std::string(kDispatchPrefix) + u))
       return std::nullopt;
+    // [class.copy.assign]/12: an implicit trivial copy or move assignment
+    // copies the object representation and runs no code of the program;
+    // for an array member clang's implicit body copies it with
+    // __builtin_memcpy, which is that copy, not a call of its own (the
+    // whole assignment is followed as for a class without an array).
+    if (const auto* md = dyn_cast<CXXMethodDecl>(f);
+        md != nullptr && md->isImplicit() && md->isTrivial() &&
+        (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()))
+      return std::nullopt;
     for (const FunctionDecl* user : scan.from(*f)) {
       if (user->getCanonicalDecl() == fd.getCanonicalDecl()) continue;  // rekursion
       if (contract(*user)) continue;  // a misplaced requirement is not run (BRZ-4)

@@ -1255,7 +1255,12 @@ call) before that field is read and the whole before any other use.
 An implicit trivial copy or move assignment to the entire local, or to
 the entire `T&` out parameter in the callee (`out = S{1, 2}`), writes
 all its fields after evaluating the right operand. Every read on the
-right still requires the corresponding fields to have values.
+right still requires the corresponding fields to have values. A class with
+an array field is no exception: its implicit trivial assignment copies the
+object representation ([class.copy.assign]/12), and the `__builtin_memcpy`
+the compiler writes for the array in that implicit body is part of it, not
+a call that G1 has to account for (`*out = A{}` with `struct A { int
+d[4]; int n; }`, as `*out = (struct A){0}` in C).
 The fact crosses translation units with the other facts; a callee without an
 analysed body, a call through a port, and a callee that does not write the
 whole are rejected: `local variable 'x' without initializer is passed to
