@@ -5,6 +5,7 @@
 // the free functions they mirror.
 #include <cassert>
 #include <optional>
+#include <utility>
 #include <variant>
 
 // [optional.swap]: o.swap(p) exchanges the two, as std::swap(o, p).
@@ -67,5 +68,28 @@ int get_if_test_wrong(bool b) {
   std::variant<int, long> v{1};
   if (b) v = 3L;
   assert(std::get_if<long>(&v) != nullptr);
+  return 0;
+}
+
+// [variant.ctor]: in_place_index and in_place_type name the alternative; a
+// converting value makes the alternative overload resolution chooses.
+// rules: SLV-25
+// expect: silver: assuming
+int variant_constructors() {
+  std::variant<int, long> a{std::in_place_index<1>, 5};
+  std::variant<int, long> b{std::in_place_type<long>, 7};
+  std::variant<long, double> c{3};
+  assert(a.index() == 1 && std::get<1>(a) == 5);
+  assert(std::get<long>(b) == 7);
+  assert(c.index() == 0 && std::get<long>(c) == 3);
+  return 0;
+}
+
+// int to double narrows, so {3} makes the long ([variant.ctor]/14).
+// rules: SLV-25
+// expect: stone: not silver: assertion 'c.index() == 1'
+int variant_converting_wrong() {
+  std::variant<long, double> c{3};
+  assert(c.index() == 1);
   return 0;
 }

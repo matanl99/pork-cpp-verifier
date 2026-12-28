@@ -32,6 +32,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   nullptr` was "type std::variant<...> * is not supported". Against
   nullptr, or as a bool, it is now holds_alternative.
 
+- **Silver: std::variant's in_place and converting constructors**
+  (SLV-25). `std::variant<int, long> v{std::in_place_index<1>, 5}`, the
+  in_place_type form and `std::variant<long, double> v{3}` were "not
+  supported". They now make the alternative named, or the one overload
+  resolution chooses.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation

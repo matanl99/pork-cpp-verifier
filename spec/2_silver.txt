@@ -464,7 +464,11 @@ visit with lambdas modelled exactly: get_if<A>(&v) also as an expression
 (`*std::get_if<int>(&v)`, `std::get_if<P>(&v)->m`), a read of the
 alternative that is null when v holds another, and as a test, against
 nullptr or as a bool (`std::get_if<int>(&v) != nullptr`, `if
-(std::get_if<1>(&v))`), which is holds_alternative ([variant.get]); emplace<A>(x) and
+(std::get_if<1>(&v))`), which is holds_alternative ([variant.get]); the
+constructors with std::in_place_index<I> or std::in_place_type<T> and one
+value, and the converting constructor, make the alternative they name or
+that overload resolution chooses ([variant.ctor]), from a value of its type
+or an arithmetic value converted as in SLV-71; emplace<A>(x) and
 emplace<I>(x) with an x of the alternative's type set the index and the
 alternative and give it ([variant.mod]). std::nullptr_t and std::monostate have
 one value each, as alternatives or elsewhere: in C a byte that is never

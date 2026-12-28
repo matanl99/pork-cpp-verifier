@@ -1559,11 +1559,57 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (const auto* spec = variantSpec(ctor->getParent())) {
     if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
     if (c.getNumArgs() == 0) return variantDefault(*spec);
+    // [variant.ctor]: the alternative a constructor makes. In_place_index_t<I>
+    // and in_place_type_t<T> name it; the converting constructor's own
+    // initializers pass in_place_index<j> for the alternative overload
+    // resolution chose (libstdc++).
+    std::vector<QualType> alts = variantAlternatives(*spec);
+    auto tagIndex = [&](QualType t) -> std::optional<std::size_t> {
+      const auto* ts = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+          t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+      if (ts == nullptr || !library::inStdNamespace(*ts) || ts->getTemplateArgs().size() != 1) return std::nullopt;
+      const TemplateArgument& a = ts->getTemplateArgs()[0];
+      if (ts->getName() == "in_place_index_t" && a.getKind() == TemplateArgument::Integral &&
+          a.getAsIntegral().getZExtValue() < alts.size())
+        return a.getAsIntegral().getZExtValue();
+      if (ts->getName() == "in_place_type_t" && a.getKind() == TemplateArgument::Type)
+        if (auto k = altIndex(*spec, a.getAsType())) return *k;
+      return std::nullopt;
+    };
+    // The value for alternative k: of its own type, or arithmetic to an
+    // arithmetic (not enumeration) alternative, converted as in C (SLV-71).
+    auto valueFor = [&](std::size_t k, const Expr* arg) -> Text {
+      QualType from = arg->getType().getNonReferenceType();
+      QualType to = alts[k];
+      bool arithmetic = from->isArithmeticType() && to->isArithmeticType() && !to->isEnumeralType() &&
+                        !from->isEnumeralType();
+      if (!ctx_.hasSameUnqualifiedType(from, to) && !arithmetic)
+        return fail("constructor of " + recordName(*spec) + " with a value of another type (not translated yet)");
+      TRY(x, expr(arg));
+      if (ctx_.hasSameUnqualifiedType(from, to)) return x;
+      TRY(t, cType(to));
+      return "((" + t + ")" + x + ")";
+    };
+    if (c.getNumArgs() == 2)
+      if (auto k = tagIndex(c.getArg(0)->getType())) {
+        TRY(x, valueFor(*k, c.getArg(1)));
+        return variantOf(*spec, *k, x);
+      }
     if (c.getNumArgs() == 1) {
-      auto k = altIndex(*spec, c.getArg(0)->getType());
-      if (!k) return std::unexpected(k.error());
-      TRY(x, expr(c.getArg(0)));
-      return variantOf(*spec, *k, x);
+      if (auto k = altIndex(*spec, c.getArg(0)->getType())) {
+        TRY(x, expr(c.getArg(0)));
+        return variantOf(*spec, *k, x);
+      }
+      std::optional<std::size_t> chosen;
+      for (const CXXCtorInitializer* init : ctor->inits()) {
+        const auto* ce = dyn_cast_or_null<CXXConstructExpr>(init->getInit() != nullptr ? init->getInit()->IgnoreImplicit() : nullptr);
+        if (ce == nullptr) continue;
+        for (const Expr* a : ce->arguments())
+          if (auto k = tagIndex(a->getType())) chosen = k;
+      }
+      if (!chosen) return fail("constructor of " + recordName(*spec) + " with this value (not translated yet)");
+      TRY(x, valueFor(*chosen, c.getArg(0)));
+      return variantOf(*spec, *chosen, x);
     }
     return fail("constructor of " + recordName(*spec));
   }
