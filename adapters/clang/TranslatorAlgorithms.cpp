@@ -3509,6 +3509,15 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
        f->getQualifiedNameAsString() == "std::ranges::__fill_fn::operator()" ||
        f->getQualifiedNameAsString() == "std::ranges::__reverse_fn::operator()"))
     return algoCall(c);
+  // SLV-228: std::ranges::replace, replace_if, remove, remove_if, unique and
+  // rotate, over a whole range or two iterators.
+  if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee());
+      md != nullptr && isa<CXXOperatorCallExpr>(&c) && cast<CXXOperatorCallExpr>(c).getOperator() == OO_Call) {
+    static const std::set<std::string> inPlace{"replace", "replace_if", "remove", "remove_if", "unique", "rotate"};
+    const std::string p = md->getParent()->getQualifiedNameAsString();
+    if (p.starts_with("std::ranges::__") && p.ends_with("_fn") && inPlace.contains(p.substr(15, p.size() - 18)))
+      if (auto r = arrayInPlace(c, "std::ranges::" + p.substr(15, p.size() - 18))) return *r;
+  }
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))

@@ -633,11 +633,32 @@ std::optional<Text> Translator::arrayCopyVariant(const CallExpr& c, const std::s
 //     so they are chosen freely;
 //   - rotate(first, middle, last): three reversals.
 // pred is a lambda without captures taking the element by value.
+// SLV-228: the std::ranges forms too (n "std::ranges::remove", ...): the
+// niebloid object is argument 0, then a range of a sequence or a std::span
+// (r, ...) or two iterators (first, last, ...), and the projection, and
+// unique's comparator, only the default ones.
 std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::string& n, const Expr** result) {
-  const bool rotate = n == "std::rotate", unique = n == "std::unique", replace = n.starts_with("std::replace");
-  const bool pred = n.ends_with("_if");
-  const unsigned args = rotate ? 3u : unique ? 2u : replace ? 4u : 3u;
-  if (c.getNumArgs() != args) return std::nullopt;
+  const std::string base = n.starts_with("std::ranges::") ? "std::" + n.substr(13) : n;
+  const bool rotate = base == "std::rotate", unique = base == "std::unique", replace = base.starts_with("std::replace");
+  const bool pred = base.ends_with("_if");
+  const unsigned values = rotate || unique ? 0u : replace ? 2u : 1u;  // after the range
+  const bool niebloid = isa<CXXOperatorCallExpr>(&c);
+  const unsigned o = niebloid ? 1u : 0u;  // the first argument of the algorithm
+  bool pair = true;                       // (first, last, ...), not (r, ...)
+  if (niebloid) {
+    if (c.getNumArgs() < 2) return std::nullopt;
+    QualType t1 = c.getArg(1)->getType().getCanonicalType().getNonReferenceType();
+    pair = c.getNumArgs() >= 3 && (t1->isPointerType() || iterSpec(t1) != nullptr) &&
+           ctx_.hasSameUnqualifiedType(t1, c.getArg(2)->getType().getNonReferenceType());
+    const unsigned need = o + (pair ? 2u : 1u) + (rotate ? 1u : values);
+    if (c.getNumArgs() < need) return Text(fail(n + " with these arguments (not translated yet)"));
+    for (unsigned a = need; a < c.getNumArgs(); ++a)
+      if (!isa<CXXDefaultArgExpr>(c.getArg(a)))
+        return Text(fail(n + " with a projection or comparator (not translated yet)"));
+  } else if (c.getNumArgs() != (rotate ? 3u : 2u + values)) {
+    return std::nullopt;
+  }
+  const unsigned v = o + (pair ? 2u : 1u);  // the first value argument
   // SLV-224: also iterators of a sequence or a std::span ([first, last) of
   // one container, as std::reverse takes them).
   auto rangeOf = [&](const Expr* x, const Expr* y) -> std::optional<std::expected<AlgoRange, std::string>> {
@@ -646,15 +667,35 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
     if (const Expr* s = wholeSpan(x, y)) return spanRange(n, s, true);
     return algoRange(n, x, y, true);
   };
-  auto r = rangeOf(c.getArg(0), c.getArg(1));
-  if (!r) return std::nullopt;
-  if (!*r) return Text(std::unexpected(r->error()));
-  std::optional<std::expected<AlgoRange, std::string>> tail;
-  if (rotate) {
-    tail = rangeOf(c.getArg(1), c.getArg(2));
-    if (!tail) return std::nullopt;
-    if (!*tail) return Text(std::unexpected(tail->error()));
-    if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two containers"));
+  std::optional<std::expected<AlgoRange, std::string>> r, tail;
+  if (!pair) {
+    // SLV-228: all of r, [ranges::begin(r), ranges::end(r)); rotate's
+    // (r, middle) is [begin, middle) and [middle, end).
+    auto whole = wholeRange(n, c.getArg(1));
+    if (!whole) return Text(std::unexpected(whole.error()));
+    r = *whole;
+    if (rotate) {
+      auto mid = iterOf(c.getArg(2));
+      if (!mid) return Text(std::unexpected(n + ": " + mid.error()));
+      TRY(mo, expr(mid->container));
+      if (mo != whole->o) return Text(fail(n + " with middle in another container"));
+      AlgoRange u = *whole;
+      (*r)->last = Iter{whole->first.container, mid->index};
+      u.first = Iter{whole->first.container, mid->index};
+      u.f += "m";
+      u.l += "m";
+      tail = u;
+    }
+  } else {
+    r = rangeOf(c.getArg(o), c.getArg(o + 1));
+    if (!r) return std::nullopt;
+    if (!*r) return Text(std::unexpected(r->error()));
+    if (rotate) {
+      tail = rangeOf(c.getArg(o + 1), c.getArg(o + 2));
+      if (!tail) return std::nullopt;
+      if (!*tail) return Text(std::unexpected(tail->error()));
+      if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two containers"));
+    }
   }
   if (result == nullptr && !resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
   const AlgoRange& s = **r;
@@ -685,20 +726,20 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
   if (unique) {
     test = "";
   } else if (pred) {
-    TRY(p, integerPredicate(c.getArg(2), et, x));
+    TRY(p, integerPredicate(c.getArg(v), et, x));
     test = p;
   } else {
     // Evaluated once, at the call (as for the copying forms).
     const std::string old = "pork_mo" + k;
-    TRY(once, valueOnce(c.getArg(2), old));
+    TRY(once, valueOnce(c.getArg(v), old));
     head = "({ " + once + head.substr(3);
     test = x + " == " + old;
   }
   if (replace) {
     const std::string nv = "pork_mn" + k;
-    TRY(once, valueOnce(c.getArg(3), nv));
+    TRY(once, valueOnce(c.getArg(v + 1), nv));
     head = "({ " + once + head.substr(3);
-    TRY(val, convertedValue(c.getArg(3)->getType(), et, nv, c.getArg(3)));
+    TRY(val, convertedValue(c.getArg(v + 1)->getType(), et, nv, c.getArg(v + 1)));
     return Text(head + "for (unsigned long " + i + " = " + s.f + "; " + inRange(s, i) + "; ++" + i + ") if (" + test +
                 ") " + x + " = " + val + "; })");
   }

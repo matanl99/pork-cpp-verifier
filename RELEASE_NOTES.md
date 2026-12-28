@@ -214,6 +214,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **Silver: std::ranges::fill and std::ranges::reverse** (SLV-227), over a
   whole vector, deque, array or span or a pair of iterators.
 
+- **Silver: std::ranges::replace, replace_if, remove, remove_if, unique and
+  rotate** (SLV-228), over a whole vector, deque or span or a pair of
+  iterators.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

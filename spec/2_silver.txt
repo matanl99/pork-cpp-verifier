@@ -4269,3 +4269,13 @@ ranges::end(r)) or [first, last) ([alg.fill], [alg.reverse]): r a
 sequence, a std::array, a C array or a std::span, as for
 std::ranges::sort (SLV-131, SLV-204). As statements; their results (the
 end iterator) are not translated yet.
+
+SLV-228  std::ranges::replace, remove, unique and rotate
+std::ranges::replace(r, old, new), replace_if(r, pred, new), remove(r,
+value), remove_if(r, pred), unique(r) and rotate(r, middle), and their
+forms with two iterators in place of r, shall be SLV-223's and SLV-224's
+translations over [ranges::begin(r), ranges::end(r)) or [first, last):
+r a sequence or a std::span that is a variable or field, middle a position
+in r. With the default projection and comparator only: another one is not
+translated yet. As statements; their results (std::ranges::subrange) are
+not translated yet.
