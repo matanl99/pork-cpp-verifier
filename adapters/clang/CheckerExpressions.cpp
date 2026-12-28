@@ -1694,7 +1694,7 @@ const CallExpr* Checker::notFnPredicate(const Expr* e) const {
           if (name == q || name.starts_with("std::ranges::__" + std::string(eq) + "_fn")) return nullptr;
         }
       if (const auto* md = dyn_cast<CXXMethodDecl>(fd);
-          md != nullptr && md->getName() == "unique" &&
+          md != nullptr && md->getIdentifier() != nullptr && md->getName() == "unique" &&
           (md->getParent()->getName() == "list" || md->getParent()->getName() == "forward_list"))
         return nullptr;
       return call;
