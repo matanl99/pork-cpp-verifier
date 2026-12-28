@@ -1210,6 +1210,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
     std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
     std::erase_if(s.elementsFull, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.holds, [](const auto& h) { return external(h.first.root); });
     s.externalEmpty = true;
   }
   // insert(p, x): the write through the position also moves only the elements.

@@ -16,6 +16,156 @@ using namespace clang;
 
 namespace pork::loancheck {
 
+namespace {
+
+// [variant.variant]: the std::variant specialization t names, or null.
+const ClassTemplateSpecializationDecl* stdVariant(QualType t) {
+  const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (sp == nullptr || sp->getName() != "variant" || !pork::library::inStdNamespace(*sp)) return nullptr;
+  if (sp->getTemplateArgs().size() != 1 || sp->getTemplateArgs()[0].getKind() != TemplateArgument::Pack) return nullptr;
+  return sp;
+}
+
+// The index of the one alternative of v with type t (unqualified: only the
+// unqualified types are compared), or none when no alternative or several
+// have it.
+std::optional<unsigned> uniqueAlternative(const ClassTemplateSpecializationDecl& v, QualType t, bool unqualified) {
+  auto canon = [&](QualType q) {
+    q = q.getCanonicalType();
+    return unqualified ? q.getUnqualifiedType() : q;
+  };
+  std::optional<unsigned> found;
+  unsigned i = 0;
+  for (const TemplateArgument& a : v.getTemplateArgs()[0].getPackAsArray()) {
+    if (a.getKind() == TemplateArgument::Type && canon(a.getAsType()) == canon(t)) {
+      if (found) return std::nullopt;
+      found = i;
+    }
+    ++i;
+  }
+  return found;
+}
+
+// The alternative of v that a std function names with its first template
+// argument: an index (get_if<I>, emplace<I>) or a type that occurs once
+// (holds_alternative<T>, get_if<T>, emplace<T>).
+std::optional<unsigned> namedAlternative(const ClassTemplateSpecializationDecl& v, const FunctionDecl& f) {
+  const TemplateArgumentList* targs = f.getTemplateSpecializationArgs();
+  if (targs == nullptr || targs->size() == 0) return std::nullopt;
+  const TemplateArgument& a = targs->get(0);
+  if (a.getKind() == TemplateArgument::Integral) {
+    const llvm::APSInt& i = a.getAsIntegral();
+    if (i.isNegative() || i.getActiveBits() > 32 || i.getZExtValue() >= v.getTemplateArgs()[0].pack_size())
+      return std::nullopt;
+    return static_cast<unsigned>(i.getZExtValue());
+  }
+  if (a.getKind() != TemplateArgument::Type) return std::nullopt;
+  return uniqueAlternative(v, a.getAsType(), false);
+}
+
+bool stdFree(const FunctionDecl* f, llvm::StringRef name) {
+  return f != nullptr && !isa<CXXMethodDecl>(f) && f->getIdentifier() != nullptr && f->getName() == name &&
+         pork::library::inStdNamespace(*f);
+}
+
+// std::get_if(&v): the variant v and the alternative named.
+std::optional<std::pair<const Expr*, unsigned>> getIfOf(const Expr* e) {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  if (call == nullptr || call->getNumArgs() != 1 || !stdFree(call->getDirectCallee(), "get_if")) return std::nullopt;
+  const auto* addr = dyn_cast<UnaryOperator>(call->getArg(0)->IgnoreParenImpCasts());
+  if (addr == nullptr || addr->getOpcode() != UO_AddrOf) return std::nullopt;
+  const Expr* v = addr->getSubExpr()->IgnoreParens();
+  const auto* sp = stdVariant(v->getType());
+  if (sp == nullptr) return std::nullopt;
+  auto i = namedAlternative(*sp, *call->getDirectCallee());
+  if (!i) return std::nullopt;
+  return std::pair{v, *i};
+}
+
+struct AlternativeTest {
+  const Expr* object;
+  unsigned index;
+  bool positive;  // the condition true means v holds the alternative
+};
+
+// [variant.get], [variant.status]: holds_alternative<T>(v), get_if<T>(&v)
+// (as a condition, == nullptr, != nullptr) and v.index() == I or != I.
+std::optional<AlternativeTest> alternativeTest(const Expr* c, ASTContext& ast) {
+  c = c->IgnoreParenImpCasts();
+  if (const auto* call = dyn_cast<CallExpr>(c);
+      call != nullptr && call->getNumArgs() == 1 && stdFree(call->getDirectCallee(), "holds_alternative")) {
+    const Expr* v = call->getArg(0)->IgnoreParenImpCasts();
+    const auto* sp = stdVariant(v->getType());
+    if (sp == nullptr) return std::nullopt;
+    auto i = namedAlternative(*sp, *call->getDirectCallee());
+    if (!i) return std::nullopt;
+    return AlternativeTest{v, *i, true};
+  }
+  if (auto g = getIfOf(c)) return AlternativeTest{g->first, g->second, true};
+  const auto* b = dyn_cast<BinaryOperator>(c);
+  if (b == nullptr || (b->getOpcode() != BO_EQ && b->getOpcode() != BO_NE)) return std::nullopt;
+  bool eq = b->getOpcode() == BO_EQ;
+  for (auto [l, r] : {std::pair{b->getLHS(), b->getRHS()}, std::pair{b->getRHS(), b->getLHS()}}) {
+    if (auto g = getIfOf(l); g && r->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull))
+      return AlternativeTest{g->first, g->second, !eq};
+    const auto* mc = dyn_cast<CXXMemberCallExpr>(l->IgnoreParens());
+    if (mc == nullptr || mc->getNumArgs() != 0 || mc->getMethodDecl() == nullptr ||
+        mc->getMethodDecl()->getIdentifier() == nullptr || mc->getMethodDecl()->getName() != "index")
+      continue;
+    const Expr* v = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
+    const auto* sp = stdVariant(v->getType());
+    if (sp == nullptr || r->isValueDependent()) continue;
+    std::optional<llvm::APSInt> k = r->getIntegerConstantExpr(ast);
+    if (!k || k->isNegative() || k->getActiveBits() > 32 || k->getZExtValue() >= sp->getTemplateArgs()[0].pack_size())
+      continue;
+    return AlternativeTest{v, static_cast<unsigned>(k->getZExtValue()), eq};
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+bool LoanChecker::heldGetIf(const CallExpr* call, const State& s) {
+  if (s.holds.empty()) return false;
+  auto g = getIfOf(call);
+  if (!g || !g->first->isGLValue()) return false;
+  std::vector<Place> ps = trackedPlaces(g->first, s);
+  return !ps.empty() && std::ranges::all_of(ps, [&](const Place& p) { return s.holds.contains({norm(p), g->second}); });
+}
+
+// [variant.mod]: v.emplace<T>(args...) and emplace<I> hold that alternative
+// afterwards. [variant.assign]: v = t with t of exactly one alternative's
+// type T (unqualified) chooses T: the conversion for T is the identity,
+// better than any other alternative's.
+std::vector<std::pair<Place, unsigned>> LoanChecker::alternativeAfter(const Stmt* st, const State& s) {
+  if (!trackViews_) return {};
+  if (const auto* w = dyn_cast<ExprWithCleanups>(st)) st = w->getSubExpr();
+  const Expr* object = nullptr;
+  std::optional<unsigned> index;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(st)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    const Expr* o = mc->getImplicitObjectArgument();
+    const auto* sp = o != nullptr ? stdVariant(o->getType()) : nullptr;
+    if (sp != nullptr && md != nullptr && md->getIdentifier() != nullptr && md->getName() == "emplace") {
+      object = o;
+      index = namedAlternative(*sp, *md);
+    }
+  } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(st);
+             oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    const auto* sp = stdVariant(oc->getArg(0)->getType());
+    if (sp != nullptr && md != nullptr && md->getPrimaryTemplate() != nullptr) {
+      object = oc->getArg(0);
+      index = uniqueAlternative(*sp, oc->getArg(1)->getType(), true);
+    }
+  }
+  if (object == nullptr || !index || !object->isGLValue()) return {};
+  std::vector<Place> ps = trackedPlaces(object, s);
+  if (ps.size() != 1 || !strong(ps.front())) return {};
+  return {{norm(ps.front()), *index}};
+}
+
 // STN-158: moving a vector leaves the vector object itself readable
 // through a reference field. An unrelated reference in a holder says
 // nothing about its pointers. For an unslotted constructor loan require
@@ -457,8 +607,9 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
       if (ps.size() == 1 && strong(ps.front())) grown = ps;
     }
   }
+  std::vector<std::pair<Place, unsigned>> chosen = alternativeAfter(st, s);
   if (s.nonEmpty.empty() && s.backFull.empty() && s.elementsFull.empty() && pushed.empty() && keepElements.empty() &&
-      s.sizeCap.empty() && !sizeCap && grown.empty() && !isa<DeclStmt>(st))
+      s.sizeCap.empty() && !sizeCap && grown.empty() && s.holds.empty() && chosen.empty() && !isa<DeclStmt>(st))
     return;
   auto forget = [&](const Place& c) {
     // STN-236: also through another owner of the object behind a std::shared_ptr.
@@ -466,6 +617,7 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
     std::erase_if(s.backFull, [&](const Place& p) { return sameOrShared(c, p); });
     std::erase_if(s.elementsFull, [&](const Place& p) { return sameOrShared(c, p); });
     std::erase_if(s.sizeCap, [&](const auto& kv) { return sameOrShared(c, kv.first); });
+    std::erase_if(s.holds, [&](const auto& h) { return sameOrShared(c, h.first); });
   };
   for (const Place& c : changed_) forget(norm(c));
   // after everything the statement changed is forgotten.
@@ -475,13 +627,15 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
     std::vector<Place>& keep;
     std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>>& sizeCap;
     std::vector<Place>& grown;
+    std::vector<std::pair<Place, unsigned>>& chosen;
     ~Pushed() {
+      for (const auto& h : chosen) s.holds.insert(h);
       for (const Place& p : grown) s.nonEmpty.insert(p);
       for (const Place& p : to) s.backFull.insert(p);
       for (const Place& p : keep) s.elementsFull.insert(p);
       if (sizeCap) s.sizeCap[sizeCap->first] = sizeCap->second;
     }
-  } apply{pushed, s, keepElements, sizeCap, grown};
+  } apply{pushed, s, keepElements, sizeCap, grown, chosen};
   auto operands = [&](const FunctionDecl* fd, const Expr* object, llvm::ArrayRef<const Expr*> args) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
     bool std = fd != nullptr && library::usesLibraryLoanRules(*fd);
@@ -510,6 +664,11 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
   } else if (const auto* ce = dyn_cast<CXXConstructExpr>(st)) {
     operands(ce->getConstructor(), nullptr, {ce->getArgs(), ce->getNumArgs()});
   }
+  // A variable declared anew (again in a loop) holds what its
+  // initialization gives, not what a test of the earlier one said.
+  if (const auto* ds = dyn_cast<DeclStmt>(st); ds != nullptr && !s.holds.empty())
+    for (const Decl* d : ds->decls())
+      std::erase_if(s.holds, [&](const auto& h) { return h.first.root.decl == d; });
   if (const auto* ds = dyn_cast<DeclStmt>(st))
     for (const Decl* d : ds->decls())
       if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && (declaredEmptyOfPointers(*v) || declaredNonNullList(*v, s)))
@@ -670,6 +829,16 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
       }
       return;
     }
+  if (auto t = alternativeTest(c, fd_.getASTContext())) {
+    std::vector<Place> ps = t->object->isGLValue() ? trackedPlaces(t->object, e) : std::vector<Place>{};
+    if (truth == t->positive) {
+      // A test through one of several aliases says nothing of the others.
+      if (trackViews_ && ps.size() == 1 && strong(ps.front())) e.holds.insert({norm(ps.front()), t->index});
+    } else {
+      for (const Place& p : ps) e.holds.erase({norm(p), t->index});
+    }
+    return;
+  }
   if (auto t = emptinessTest(c)) {
     bool nonEmpty = truth == t->positive;
     for (const Place& p : trackedPlaces(t->e, e)) {
@@ -753,8 +922,10 @@ void LoanChecker::leaveAssert(State& e, unsigned key) const {
     e.elementsFull.clear();
     e.atEnd.clear();
     e.sizeCap.clear();
+    e.holds.clear();
     return;
   }
+  e.holds.clear();  // not followed through an assert
   e.backFull.clear();  // not followed through an assert
   e.elementsFull.clear();
   e.sizeCap.clear();
@@ -2082,6 +2253,7 @@ void LoanChecker::destroy(const Expr* object, State& s) {
     std::erase_if(s.backFull, under);
     std::erase_if(s.elementsFull, under);
     std::erase_if(s.atEnd, under);
+    std::erase_if(s.holds, [&](const auto& h) { return under(h.first); });
     s.empty.insert(p);
     s.emptied.insert(p);
   }

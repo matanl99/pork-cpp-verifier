@@ -1477,6 +1477,8 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       const Summary* own = ownSummary(callee, call);
       return own != nullptr && own->returnsNonNull ? Null::no : Null::maybe;
     }
+    // [variant.get]: get_if<T>(&v) is null exactly when v does not hold T.
+    if (heldGetIf(call, s)) return Null::no;
     // Also operators (unique_ptr::operator->: the emptiness is followed separately,
     // STN-89). A static member function is a free function
     // (char_traits::find gives null when the character is missing).

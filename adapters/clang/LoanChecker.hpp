@@ -161,6 +161,12 @@ struct State : std::map<const VarDecl*, std::set<int>, SrcLess> {
   // the bound does not reallocate. Forgotten like nonEmpty; a join keeps
   // only what both paths know alike.
   std::map<Place, std::pair<unsigned long long, unsigned long long>> sizeCap;
+  // STN-89, [variant.get]: local or parameter std::variant places known to
+  // hold alternative I (a test holds_alternative<T>, index() == I or
+  // get_if<T>(&v) != nullptr, or emplace<T> or an assignment of exactly T),
+  // nothing changed since: get_if for that alternative gives no null
+  // pointer. Forgotten like nonEmpty.
+  std::set<std::pair<Place, unsigned>> holds;
   bool operator==(const State&) const = default;
 };
 
@@ -542,6 +548,11 @@ class LoanChecker {
   std::vector<Place> appendsNonNull(const Stmt* st, State& s);
   std::vector<Place> clearsPointers(const Stmt* st);
   bool elementKnownNonNull(const Place& p, const State& s) const;
+  // std::get_if(&v) for an alternative v is known to hold (State::holds).
+  bool heldGetIf(const CallExpr* call, const State& s);
+  // The variant places a statement gives a known alternative (emplace<T>,
+  // an assignment of exactly T).
+  std::vector<std::pair<Place, unsigned>> alternativeAfter(const Stmt* st, const State& s);
   const FieldDecl* observingMember(const Expr* e);
   bool neverNullField(const FieldDecl& f);
   void observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,

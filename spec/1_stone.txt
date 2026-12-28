@@ -854,6 +854,13 @@ std::end(a) or `a + k` by std::next or std::prev with constant counts
 `*(std::end(a) - 1)`; one past the end, `std::next(std::begin(a), N)`, or
 a run-time count may be null); `nullptr`, a call of an own function returning a pointer (STN-11, unless STN-140) and a free
 std function returning a pointer (`std::get_if`, `std::strchr`) may be null;
+`std::get_if<T>(&v)` (or `get_if<I>`) is not, where a test said v holds
+that alternative (`std::holds_alternative<T>(v)`, `v.index() == I`,
+`std::get_if<T>(&v) != nullptr`) or `v.emplace<T>(...)` or an assignment
+`v = t` with t of exactly one alternative's type T gave it, while nothing
+may have changed v since ([variant.get]: get_if is null exactly when v
+does not hold T); one place, as for data() below, and not through an
+assert;
 a function object in std::ranges answers as the spelling it stands for:
 `std::ranges::data(v)` and cdata as std::data(v) ([range.prim.data]: null
 for an empty container), std::ranges::begin, end, cbegin and cend as

@@ -126,6 +126,8 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
           else std::erase_if(s.backFull, [&](const Place& f) { return !e.backFull.contains(f); });
           if (first) s.elementsFull = e.elementsFull;
           else std::erase_if(s.elementsFull, [&](const Place& f) { return !e.elementsFull.contains(f); });
+          if (first) s.holds = e.holds;
+          else std::erase_if(s.holds, [&](const auto& h) { return !e.holds.contains(h); });
           if (first) s.sizeCap = e.sizeCap;
           else std::erase_if(s.sizeCap, [&](const auto& kv) {
             auto it = e.sizeCap.find(kv.first);
@@ -228,6 +230,7 @@ void LoanChecker::join(State& s, const State& old) {
   std::erase_if(s.nonEmpty, [&](const Place& f) { return !old.nonEmpty.contains(f); });
   std::erase_if(s.backFull, [&](const Place& f) { return !old.backFull.contains(f); });
   std::erase_if(s.elementsFull, [&](const Place& f) { return !old.elementsFull.contains(f); });
+  std::erase_if(s.holds, [&](const auto& h) { return !old.holds.contains(h); });
   std::erase_if(s.sizeCap, [&](const auto& kv) {
     auto it = old.sizeCap.find(kv.first);
     return it == old.sizeCap.end() || it->second != kv.second;
