@@ -102,6 +102,8 @@ TEST(Assumptions, KindsSeparateTrustInputBoundAndDerived) {
   EXPECT_EQ(assumptionKind("std::vector::at"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind(Assumption("type std::basic_string", "std::string").text), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("operator new"), AssumptionKind::trusted);
+  // STN-177: the predicate of std::unique and the like.
+  EXPECT_EQ(assumptionKind("equivalence relation 'same'"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("std::chrono::day::operator unsigned int"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("dispatch Sink::put"), AssumptionKind::trusted);
   EXPECT_EQ(assumptionKind("trusted field Channel::handle_"), AssumptionKind::trusted);  // STN-257

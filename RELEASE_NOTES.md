@@ -295,6 +295,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   reads a; any_cast<int&>(a) gives access into a, and the loan model ends
   that loan when a changes.
 
+- **Stone: the predicate of std::unique, is_permutation and list::unique
+  shall be an equivalence relation** (STN-177). `std::unique(b, e, lt)`
+  with `lt` returning `a < b` was Stone, though [alg.unique] makes it
+  undefined. A predicate that is never an equivalence relation (`<`, `>`,
+  `<=`, `>=`, `!=` between the parameters, also negated as in
+  `!(a == b)`, `false`, std::less, std::greater, std::less_equal,
+  std::greater_equal, std::not_equal_to) is now rejected; any other predicate of the program is
+  named as an assumption (`equivalence relation 'same'`). The same holds
+  for unique_copy, the std::ranges forms and forward_list::unique.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

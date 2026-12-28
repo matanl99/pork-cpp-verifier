@@ -20,7 +20,9 @@
 #include "Lookup.hpp"
 #include "LibraryOrigin.hpp"
 
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -392,6 +394,123 @@ inline std::optional<std::string> invalidOrdering(clang::QualType t) {
     if (name == "std::" + std::string(bad) || name == "std::ranges::" + std::string(bad))
       return t.getNonReferenceType().getUnqualifiedType().getAsString(rd->getASTContext().getPrintingPolicy());
   return std::nullopt;
+}
+
+// [alg.unique], [alg.is.permutation], [list.ops]: a predicate of
+// std::unique, unique_copy, is_permutation and list::unique shall be an
+// equivalence relation. A body `return E;` that is never one: `false`, or
+// a comparison of the two operands other than a == b (a < b, a > b and
+// a != b are irreflexive; a <= b and a >= b are not symmetric), also
+// negated (`!(a == b)`). The text for the reason, or nothing.
+inline std::optional<std::string> nonEquivalenceBody(const clang::FunctionDecl* fd) {
+  if (fd == nullptr) return std::nullopt;
+  if (const clang::FunctionDecl* def = fd->getDefinition()) fd = def;
+  if (fd->getNumParams() != 2 || fd->getBody() == nullptr) return std::nullopt;
+  const auto* body = llvm::dyn_cast<clang::CompoundStmt>(fd->getBody());
+  if (body == nullptr || body->size() != 1) return std::nullopt;
+  const auto* ret = llvm::dyn_cast<clang::ReturnStmt>(body->body_front());
+  if (ret == nullptr || ret->getRetValue() == nullptr) return std::nullopt;
+  const clang::ParmVarDecl* a = fd->getParamDecl(0);
+  const clang::ParmVarDecl* b = fd->getParamDecl(1);
+  const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
+  if (const auto* t = llvm::dyn_cast<clang::CXXBoolLiteralExpr>(e); t != nullptr && !t->getValue())
+    return std::string("always false");
+  // `!(x OP y)` is the negated comparison: !(a == b) is a != b, !(b < a)
+  // is a <= b (as STN-177 reads a sort's comparator).
+  bool negated = false;
+  if (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e); un != nullptr && un->getOpcode() == clang::UO_LNot) {
+    negated = true;
+    e = un->getSubExpr()->IgnoreParenImpCasts();
+  }
+  const clang::Expr *l = nullptr, *r = nullptr;
+  std::string op;
+  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->isComparisonOp() &&
+                                                                 bo->getOpcode() != clang::BO_Cmp) {
+    l = bo->getLHS(), r = bo->getRHS(), op = bo->getOpcodeStr().str();
+  } else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() == 2) {
+    switch (oc->getOperator()) {
+      case clang::OO_Less: case clang::OO_Greater: case clang::OO_LessEqual: case clang::OO_GreaterEqual:
+      case clang::OO_EqualEqual: case clang::OO_ExclaimEqual: break;
+      default: return std::nullopt;
+    }
+    l = oc->getArg(0), r = oc->getArg(1), op = clang::getOperatorSpelling(oc->getOperator());
+  } else {
+    return std::nullopt;
+  }
+  bool swapped = false;
+  if (mirrored(l, r, b, a)) swapped = true;
+  else if (!mirrored(l, r, a, b)) return std::nullopt;
+  std::string written = (negated ? "!(" : "") + std::string(swapped ? "b " : "a ") + op + (swapped ? " a" : " b") +
+                        (negated ? ")" : "");
+  if (negated) {
+    static const std::map<std::string, std::string> opposite = {{"<", ">="}, {">", "<="}, {"<=", ">"},
+                                                                {">=", "<"}, {"==", "!="}, {"!=", "=="}};
+    op = opposite.at(op);
+  }
+  if (swapped) op = turned(op);
+  // a == b may be one; every other comparison of the two is not (<, >, !=
+  // are irreflexive; <=, >= are not symmetric).
+  if (op == "==") return std::nullopt;
+  std::string as = "a " + op + " b";
+  return written == as ? as : written + ", that is " + as;
+}
+
+// A lambda type, or a function object class of the program, whose call
+// operator has such a body.
+inline std::optional<std::string> nonEquivalenceClosure(const clang::CXXRecordDecl* rd) {
+  if (rd == nullptr) return std::nullopt;
+  if (!rd->isLambda()) {
+    if (!rd->hasDefinition() || pork::library::systemDeclaration(*rd)) return std::nullopt;
+    std::vector<const clang::FunctionDecl*> ops;
+    callOperators(rd, ops);
+    for (const clang::FunctionDecl* m : ops)
+      if (auto op = nonEquivalenceBody(m)) {
+        const auto* cls = llvm::cast<clang::CXXRecordDecl>(m->getDeclContext());
+        return "'" + cls->getQualifiedNameAsString() + "::operator()' (" + *op + ")";
+      }
+    return std::nullopt;
+  }
+  const clang::CXXMethodDecl* call = rd->getLambdaCallOperator();
+  if (call == nullptr) return std::nullopt;
+  if (const clang::FunctionTemplateDecl* t = call->getDescribedFunctionTemplate()) {
+    for (const clang::FunctionDecl* spec : t->specializations())
+      if (auto op = nonEquivalenceBody(spec)) return "a lambda (" + *op + ")";
+    return std::nullopt;
+  }
+  if (auto op = nonEquivalenceBody(call)) return "a lambda (" + *op + ")";
+  return std::nullopt;
+}
+
+// The predicate argument arg, when it is never an equivalence relation: a
+// function (a name or &name) or an object of a lambda or program class
+// with such a body, or std::less, std::greater, std::less_equal,
+// std::greater_equal or std::not_equal_to (<T>, <> or std::ranges::).
+inline std::optional<std::string> nonEquivalencePredicate(const clang::Expr* arg) {
+  const clang::Expr* e = arg->IgnoreParenImpCasts();
+  if (const auto* u = llvm::dyn_cast<clang::UnaryOperator>(e); u != nullptr && u->getOpcode() == clang::UO_AddrOf)
+    e = u->getSubExpr()->IgnoreParenImpCasts();
+  if (const auto* dr = llvm::dyn_cast<clang::DeclRefExpr>(e))
+    if (const auto* fd = llvm::dyn_cast<clang::FunctionDecl>(dr->getDecl()))
+      if (auto op = nonEquivalenceBody(fd)) return "'" + fd->getNameAsString() + "' (" + *op + ")";
+  clang::QualType t = arg->getType().getNonReferenceType();
+  const clang::CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  if (rd == nullptr) return std::nullopt;
+  if (auto c = nonEquivalenceClosure(rd)) return c;
+  std::string name = rd->getQualifiedNameAsString();
+  for (std::string_view bad : {"less", "greater", "less_equal", "greater_equal", "not_equal_to"})
+    if (name == "std::" + std::string(bad) || name == "std::ranges::" + std::string(bad))
+      return t.getUnqualifiedType().getAsString(rd->getASTContext().getPrintingPolicy());
+  return std::nullopt;
+}
+
+// The std functions whose predicate shall be an equivalence relation
+// ([alg.unique], [alg.is.permutation], [list.ops]).
+inline bool equivalenceAlgorithm(const std::string& name) {
+  static const std::set<std::string> names = {
+      "std::unique",         "std::unique_copy",         "std::is_permutation", "std::ranges::unique",
+      "std::ranges::unique_copy", "std::ranges::is_permutation", "std::list::unique", "std::forward_list::unique",
+      "std::__cxx11::list::unique"};
+  return names.contains(name);
 }
 
 // Jämförarens plats bland templateargumenten för en ordnad behållare, eller

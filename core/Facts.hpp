@@ -35,6 +35,11 @@ inline constexpr std::string_view kFilesystemKey = "filesystem:";
 // ([alg.sorting]). The key is kOrderPrefix + the usr of the function that
 // compares; the assumption names it, and Silver proves the order on it.
 inline constexpr std::string_view kOrderPrefix = "order:";
+// STN-177: a std function whose predicate shall be an equivalence relation
+// ([alg.unique], [alg.is.permutation], [list.ops]), with a predicate from
+// the program. The key is kEquivalencePrefix + the usr of the function that
+// compares; the assumption names it (Silver does not prove it yet).
+inline constexpr std::string_view kEquivalencePrefix = "equivalence:";
 // STN-201: a std::function given to a std function as its comparator. The
 // key is kCallableOrderPrefix + the usr of its operator(); every target
 // (FunctionFacts::callableOrder) shall be a strict weak ordering.
@@ -111,6 +116,7 @@ inline std::optional<std::string> asyncLeafProblem(const std::string& key, const
     return "calls '" + c.name + "', which reaches state shared by every thread";
   if (q.starts_with("output ") || q.starts_with("input ")) return "does input or output ('" + q.substr(q.find(' ') + 1) + "')";
   if (q.starts_with("precondition ") || q.starts_with("throws ") || q.starts_with("strict weak order ") ||
+      q.starts_with("equivalence relation ") ||
       q == "std::async task" || q == "parallel algorithm element function" || q == "std::jthread thread")
     return std::nullopt;
   if (!q.starts_with("std::") && !q.starts_with("__gnu_cxx::"))

@@ -102,12 +102,14 @@ def verdicts(pork, case, files, summaries):
     for line in proc.stdout.splitlines():
         if m := OUTPUT.match(line):
             # a Stone verdict that assumes a strict weak order leaves the
-            # order to Silver, as an index: an alarm there is Silver's.
+            # order to Silver, as an index: an alarm there is Silver's
+            # (and an equivalence relation, STN-177, is assumed the same way).
             # the same for a precondition of a view (views::iota(a, b)
             # with a <= b, views::take(n) with n >= 0), and any other
             # precondition in the verdict (sys_time output).
             ok = m.group(5) in passing and not (m.group(5) != "silver" and
-                                                ("strict weak order" in line or "precondition " in line))
+                                                ("strict weak order" in line or "equivalence relation" in line or
+                                                 "precondition " in line))
             out.setdefault(m.group(4), []).append((int(m.group(2)), ok))
     return out
 

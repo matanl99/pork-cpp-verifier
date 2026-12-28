@@ -135,7 +135,7 @@ std::set<std::string> hiddenWriters(const FactsMap& facts, const TrustList& trus
       for (const auto& [calleeUsr, callee] : f.callees) {
         // an assumption about a comparator, not a call (the std
         // function that calls it is the callee).
-        if (calleeUsr.starts_with(kOrderPrefix) || calleeUsr.starts_with(kAsyncPrefix) ||
+        if (calleeUsr.starts_with(kOrderPrefix) || calleeUsr.starts_with(kEquivalencePrefix) || calleeUsr.starts_with(kAsyncPrefix) ||
             calleeUsr.starts_with(kParallelPrefix) || calleeUsr.starts_with(kCrtpPrefix) || calleeUsr.starts_with(kCallableOrderPrefix))
           continue;
         bool writes = calleeUsr.starts_with(kDispatchPrefix) ||

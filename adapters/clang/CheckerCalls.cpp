@@ -1944,6 +1944,26 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
       if (std::string u = usrOf(*cmp); !u.empty())
         callees_.emplace(std::string(kOrderPrefix) + u, Callee{shown, "strict weak order " + shown, true, ""});
   }
+  // STN-177, [alg.unique], [alg.is.permutation], [list.ops]: the predicate
+  // of std::unique, unique_copy, is_permutation and list::unique shall be
+  // an equivalence relation. One whose form is never one is rejected; one
+  // of the program is assumed to be one, by name.
+  if (equivalenceAlgorithm(trustName(callee)) || equivalenceAlgorithm(trustAlias(callee)))
+    if (const CallExpr* call = currentCall(callee)) {
+      std::string n = trustName(callee) + " " + trustAlias(callee);
+      const char* section = n.find("is_permutation") != std::string::npos ? "[alg.is.permutation]"
+                            : n.find("list::unique") != std::string::npos ? "[list.ops]"
+                                                                           : "[alg.unique]";
+      for (const Expr* arg : call->arguments())
+        if (auto bad = nonEquivalencePredicate(arg))
+          return "calls " + trustName(callee) + " with the predicate " + *bad +
+                 ", which is not an equivalence relation (STN-177, " + section + ")";
+      for (const Expr* arg : call->arguments())
+        for (const auto& [cmp, shown] : programComparators(arg))
+          if (std::string u = usrOf(*cmp); !u.empty())
+            callees_.emplace(std::string(kEquivalencePrefix) + u,
+                             Callee{shown, "equivalence relation " + shown, true, ""});
+    }
   // STN-189: a predicate, transform's op or accumulate's binary_op
   // shall not modify the elements it is given ([algorithms.requirements],
   // [alg.transform], [accumulate]); one that takes an element as a non-const

@@ -1003,6 +1003,24 @@ is checked as a comparator: rejected for the forms above (also a member
 `return m <= other.m;`), rejected when it takes a non-const reference or is
 a member that is not const, and otherwise an assumption (`strict weak order
 'operator<' of Book`) that Silver proves.
+The predicate of std::unique, std::unique_copy, std::is_permutation (in
+std:: and std::ranges::), std::list::unique and std::forward_list::unique
+shall be an equivalence relation ([alg.unique], [alg.is.permutation],
+[list.ops]); otherwise the behaviour is undefined. std::less,
+std::greater, std::less_equal, std::greater_equal and std::not_equal_to
+(with a type, `<>` or in std::ranges::) never are, and neither is a
+predicate of the program (a function, `&` of one, a lambda, also generic,
+or the call operator of a function object class) whose body is only
+`return a OP b;` or `return !(a OP b);` with OP a comparison between the
+two parameters or the same member of each, that is not a == b (`!(a != b)`
+is), or `return false;`: <, > and != are irreflexive, and <= and >= are not
+symmetric. The analysis shall reject such a call (`calls std::unique
+with the predicate 'lt' (a < b), which is not an equivalence relation
+(STN-177, [alg.unique])`). Any other predicate of the program is an
+assumption of the caller, named by the function that compares
+(`equivalence relation 'same'`, `equivalence relation 'lambda at line
+9'`); Silver does not prove it yet. std::equal_to and the elements' own
+operator== (with no predicate) give no assumption.
 
 STN-189  Callables that shall only read  [rejects]
 A predicate, a binary predicate, the operation of std::transform and the
