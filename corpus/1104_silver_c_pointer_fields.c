@@ -67,6 +67,7 @@ int handle_tested(struct H h) {
 
 // rules: STN-181, STN-260, SLV-200, SLV-117
 // expect: stone: not silver (error): division by zero in 10 / h.k
+// expect[esbmc]: stone: not silver (error): division by zero
 int handle_divides(struct H h) { return 10 / h.k; }
 
 // rules: STN-181, STN-260, SLV-200, SLV-117

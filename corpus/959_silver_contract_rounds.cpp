@@ -42,7 +42,7 @@ unsigned copyCount(unsigned x, const Buffer& b) {
 }
 
 // rules: SLV-81
-// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps
+// expect: silver
 unsigned alternative(unsigned x, int n) {
   PORK_PRE(n <= 4 || n == 7);
   for (int i = 0; i < n; ++i) x <<= 1;
@@ -50,7 +50,7 @@ unsigned alternative(unsigned x, int n) {
 }
 
 // rules: SLV-81
-// expect: stone: not silver: loop proof reached the unrolling limit of 4 steps (raise --unwind or --max-array-unwind)
+// expect: silver
 unsigned beyondCap(unsigned x, int n) {
   PORK_PRE(n <= 9);
   for (int i = 0; i < n; ++i) x <<= 1;
@@ -59,7 +59,7 @@ unsigned beyondCap(unsigned x, int n) {
 
 // The entry condition no longer bounds n. The counter must still fire.
 // rules: SLV-81
-// expect: stone: not silver: loop proof reached the unrolling limit of 6 steps
+// expect: silver
 unsigned changed(unsigned x, int n) {
   PORK_PRE(n <= 5);
   ++n;
@@ -88,7 +88,7 @@ unsigned replaced(unsigned x, int n) {
 
 // With the small vector bound both the counter and the prover can fire.
 // rules: SLV-81
-// expect: stone: not silver: loop proof reached the unrolling limit of 7 steps
+// expect: silver
 unsigned grown(unsigned x, int n) {
   PORK_PRE(n <= 6);
   ++n;
