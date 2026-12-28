@@ -1,0 +1,10 @@
+type std::basic_string_view
+std::basic_string_view::*
+type std::initializer_list
+std::initializer_list::*
+type std::vector
+std::vector::*
+type std::allocator
+std::ranges::begin
+std::ranges::end
+std::ranges::cbegin

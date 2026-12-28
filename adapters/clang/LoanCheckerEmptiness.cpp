@@ -1485,10 +1485,17 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       if (data)
         return rd != nullptr && library::inStdNamespace(*rd) && rd->getName() == "basic_string" ? Null::no
                                                                                                : Null::maybe;
-      // An iterator of another std range, as its begin() member gives; a
-      // class of the program's own may give a null pointer
-      // ([range.access.begin]: r.begin()).
-      return rd != nullptr && library::inStdNamespace(*rd) ? Null::no : Null::maybe;
+      if (rd == nullptr || !library::inStdNamespace(*rd)) return Null::maybe;
+      // STN-89: a std range whose iterator is a pointer (a std::string_view,
+      // an initializer_list) answers as its members do (viewData):
+      // end() is one past the last element, and begin() is null for an
+      // empty range unless the range is known not to be empty
+      // ([range.access.begin]: r.begin(), [range.access.end]: r.end()).
+      if (call->getType()->isPointerType())
+        return !end && knownNonEmpty(call->getArg(first), s) ? Null::no : Null::maybe;
+      // An iterator of another std range, as its begin() member gives
+      // (a class, not a pointer: whether it is valid is Silver's).
+      return Null::no;
     }
     if (const auto* m = dyn_cast<CXXMethodDecl>(callee); m != nullptr && objectMember(m)) {
       // data() is null for an empty vector, view or span ([vector.data],

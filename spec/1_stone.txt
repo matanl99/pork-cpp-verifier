@@ -859,7 +859,9 @@ a function object in std::ranges answers as the spelling it stands for:
 for an empty container), std::ranges::begin, end, cbegin and cend as
 std::begin and std::end of an array and as begin() and end() of a
 std::array or another range (`*std::ranges::end(a)` may be null as
-`*a.end()` is);
+`*a.end()` is; of a std::string_view or an initializer_list, whose
+iterator is a pointer, end is one past the end and begin may be null
+unless the view is known not to be empty, as `s.begin()`);
 `std::to_address(p)` and `std::launder(p)` are null when p may be ([pointer.
 conversion], [ptr.launder]); a static member function (`std::char_traits::
 find`) is a free function, and so is a call of the function objects

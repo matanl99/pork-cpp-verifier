@@ -3,6 +3,17 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Changes that may change a verdict or stop a run
+
+- **Stone: std::ranges::begin and end of a string_view** (STN-89).
+  `auto it = std::ranges::begin(s); return *it;` on a `std::string_view`
+  or a `std::initializer_list` that may be empty was Stone, and so was
+  `*it` or `*(it - 1)` after `std::ranges::end(s)`. They are now rejected
+  as `s.begin()` and `s.end()` are: begin may be null unless the view is
+  known not to be empty, and end is one past the end.
+
 ## 0.18.0
 
 Changes since 0.17.0.
