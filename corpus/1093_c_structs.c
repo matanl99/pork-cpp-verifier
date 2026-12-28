@@ -150,8 +150,9 @@ int to_bytes(struct P p) {
   return b[0];
 }
 
+// Per part (STN-17): reads only s.x, which move_by writes on every return.
 // rules: STN-260, STN-17
-// expect: not-stone: local variable 's' without initializer is passed to 'move_by', which may return without writing all of 'p'
+// expect: stone
 int out_parameter(void) {
   struct P s;
   move_by(&s, 1);

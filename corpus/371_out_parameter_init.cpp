@@ -156,8 +156,9 @@ int out_forwarded(int v) {
   forward(x, v);
   return x;
 }
+// Per part (STN-17): reads only p.x, which make_x writes on every return.
 // rules: STN-15, STN-17
-// expect: not-stone: local variable 'p' without initializer is passed to 'make_x', which may return without writing all of 'p'
+// expect: stone
 int out_half(int v) {
   P p;
   make_x(p, v);

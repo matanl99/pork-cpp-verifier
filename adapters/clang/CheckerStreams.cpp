@@ -301,7 +301,7 @@ void Checker::cStringArgument(const FunctionDecl& callee, unsigned i, const Expr
   // `?:` becomes a need of this function: stricter, never weaker.)
   if (cStringSource(argument)) return;
   effects_->cStringCalls.push_back(
-      {usr, i, "argument " + std::to_string(i + 1) + " of the call to '" + displayName(callee) + "'"});
+      {usr, i, "argument " + std::to_string(i + 1) + " of the call to '" + displayName(callee) + "'", std::nullopt});
 }
 
 // STN-170: the decay of a char array whose text Stone knows to be

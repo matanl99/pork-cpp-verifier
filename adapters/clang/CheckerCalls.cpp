@@ -3034,7 +3034,7 @@ void Checker::noThrowCall(const FunctionDecl& target, const std::string& what) {
   if (effects_ == nullptr) return;
   std::string u = usrOf(target);
   if (u.empty()) return;
-  effects_->noThrowCalls.push_back({u, 0, "gives '" + displayName(target) + "' to " + what});
+  effects_->noThrowCalls.push_back({u, 0, "gives '" + displayName(target) + "' to " + what, std::nullopt});
 }
 
 // STN-234: a call through an open function pointer parameter. Its target
@@ -3194,7 +3194,8 @@ Reason Checker::callArgument(const CallParts& c, unsigned i) {
         if (constCharPointer(named->getParamDecl(j)->getType()))
           effects_->cStringCalls.push_back({usrOf(*named), j,
                                             "'" + displayName(*named) + "' is called by '" + displayName(*c.callee) +
-                                                "' with arguments Stone does not see"});
+                                                "' with arguments Stone does not see",
+                                            std::nullopt});
     return recordCallee(*named);
   }
   // STN-234: null, a lambda or any other pointer gives the parameter a

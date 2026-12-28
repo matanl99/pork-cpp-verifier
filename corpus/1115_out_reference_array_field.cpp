@@ -63,8 +63,9 @@ void part(Buf& b) {
   b.n = 0;
 }
 
+// Per part (STN-17): reads only b.n, which part writes on every return.
 // rules: STN-17
-// expect: not-stone: local variable 'b' without initializer is passed to 'part', which writes single elements of 'b.data' (only a loop that fills it counts)
+// expect: stone
 int use_part() {
   Buf b;
   part(b);

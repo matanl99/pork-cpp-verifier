@@ -632,6 +632,11 @@ struct FunctionFacts {
   // hela parametern på varje normal väg innan den läser den: "" = ja, annars
   // varför inte ("reads 'out' before writing it"). Saknas: inte en sådan parameter.
   std::map<unsigned, std::string> paramInit;
+  // For a parameter of paramInit that the function may return without
+  // writing all of ("may return without writing all of 'out'", and nothing
+  // read before it is written): the parts (fields, "" the whole) it writes
+  // on every normal return.
+  std::map<unsigned, std::set<std::string>> paramWrites;
   // Anrop där en lokal utan initierare skickas som T&-argument: den anropades
   // usr, parameterns index och anroparens meddelande (inleds med "local
   // variable 'x' without initializer is passed to 'f', which"). Godkänt bara om
@@ -640,6 +645,9 @@ struct FunctionFacts {
     std::string usr;
     unsigned index = 0;
     std::string what;
+    // outCalls: the parts of the local the caller needs from the call (a
+    // struct or array with one out-argument call); nullopt: all of it.
+    std::optional<std::set<std::string>> parts;
     bool operator==(const OutCall&) const = default;
   };
   std::vector<OutCall> outCalls;

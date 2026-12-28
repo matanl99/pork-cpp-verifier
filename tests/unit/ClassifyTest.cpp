@@ -194,6 +194,37 @@ TEST(Classify, OutArgumentChecksTheRightParameter) {
                               "writing all of 'b'"));
 }
 
+// STN-17, per part: a caller that needs only some parts of the local is
+// enough with a callee that writes those on every return.
+namespace {
+FunctionFacts writesParts(const std::string& name, unsigned index, std::set<std::string> parts) {
+  FunctionFacts f = writesParam(name, index, "may return without writing all of 'out'");
+  f.paramWrites[index] = std::move(parts);
+  return f;
+}
+FunctionFacts needsParts(const std::string& name, const std::string& callee, std::set<std::string> parts) {
+  FunctionFacts f = passesUnassigned(name, callee, 0);
+  f.outCalls.back().parts = std::move(parts);
+  return f;
+}
+}  // namespace
+
+TEST(Classify, OutArgumentNeedingWrittenPartsIsStone) {
+  EXPECT_EQ(run({needsParts("a", "set", {"a"}), writesParts("set", 0, {"a", "n"})}).at("usr:a"), Verdict::stone());
+}
+
+TEST(Classify, OutArgumentNeedingAnUnwrittenPartIsNotStone) {
+  EXPECT_EQ(run({needsParts("a", "set", {"a", "b"}), writesParts("set", 0, {"a"})}).at("usr:a"),
+            Verdict::notStone("local variable 'x' without initializer is passed to 'set', which may return without "
+                              "writing all of 'out'"));
+}
+
+TEST(Classify, OutArgumentWithoutPartsNeedsAllOfIt) {
+  EXPECT_EQ(run({passesUnassigned("a", "set", 0), writesParts("set", 0, {"a"})}).at("usr:a"),
+            Verdict::notStone("local variable 'x' without initializer is passed to 'set', which may return without "
+                              "writing all of 'out'"));
+}
+
 TEST(Classify, OutArgumentWithoutFactIsNotStone) {
   EXPECT_EQ(run({passesUnassigned("a", "set", 0), fn("set")}).at("usr:a"),
             Verdict::notStone("local variable 'x' without initializer is passed to 'set', which does not write it"));

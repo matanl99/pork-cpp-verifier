@@ -51,9 +51,11 @@ Reason checkFunction(const clang::FunctionDecl& fd, const TrustList& trust,
 
 // STN-17: för varje T&-parameter av en skalär eller en struct med
 // skalära fält: "" om funktionen skriver hela på varje normal väg innan den
-// läser den, annars varför inte.
+// läser den, annars varför inte. writes: for a parameter it may return
+// without writing all of, the parts it writes on every normal return.
 std::map<unsigned, std::string> parameterInitialization(const clang::FunctionDecl& fd,
-                                                        const pork::LoanSummaries* lib);
+                                                        const pork::LoanSummaries* lib,
+                                                        std::map<unsigned, std::set<std::string>>* writes = nullptr);
 
 // STN-186: FunctionFacts::ownerTypes, rawOwners and ownerConversions.
 void ownerOrigins(const clang::FunctionDecl& fd, const TrustList& trust, FunctionFacts& f);

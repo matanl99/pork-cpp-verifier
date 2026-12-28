@@ -434,9 +434,23 @@ struct OutArg {
   bool written;  // variabeln var redan helt skriven: inget krav på den anropade
 };
 
+// STN-17: an out-argument call that writes only these parts of the local
+// (to find the parts the caller needs from it), instead of all of it.
+struct PartialCall {
+  const CallExpr* call = nullptr;
+  const VarDecl* var = nullptr;
+  std::set<std::string> parts;
+};
+
 struct InitResult {
   std::map<const VarDecl*, std::string> violation;  // första användningen före skrivning
   std::set<const VarDecl*> unwrittenAtExit;          // någon del oskriven vid utgången
+  // the parts written on every normal path to the exit
+  std::map<const VarDecl*, std::set<std::string>> writtenAtExit;
+  // A parameter whose array part is written element by element: no error
+  // (a write reads nothing), but the part is not written; the reason, for
+  // a caller that needs that part.
+  std::map<const VarDecl*, std::string> elementNote;
   std::vector<OutArg> outArgs;                       // lokal som T&-argument där den inte är skriven
   std::set<const UnaryOperator*> outAddresses;       // `&x` given to an out pointer
   std::set<const VarDecl*> byLoop;                   // skrivs av en loop som alltid går
@@ -633,7 +647,7 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
 }
 
 InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*, InitTarget>& targets,
-                          const LoanSummaries* lib) {
+                          const LoanSummaries* lib, const PartialCall* partial = nullptr) {
   InitResult res;
   if (targets.empty()) return res;
   AnalysisDeclContextManager mgr(fd.getASTContext());
@@ -832,6 +846,11 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   auto has = [&](const Set& s, const VarDecl* v) {
     return std::ranges::all_of(targets.at(v).parts, [&](const std::string& p) { return s.contains({v, p}); });
   };
+  // An out-argument call writes all of v, or the parts of partial.
+  auto outWrite = [&](Set& s, const CallExpr* call, const VarDecl* v) {
+    if (partial == nullptr || partial->call != call || partial->var != v) return all(s, v);
+    for (const std::string& p : partial->parts) s.insert({v, p});
+  };
   auto transfer = [&](const CFGBlock& b, Set s, bool record) {
     for (const CFGElement& el : b) {
       auto cs = el.getAs<CFGStmt>();
@@ -913,7 +932,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
                   res.outArgs.push_back({x, call, *i, has(s, v)});
                   res.outAddresses.insert(cast<UnaryOperator>(a->IgnoreParens()));
                 }
-                all(s, v);
+                outWrite(s, call, v);
               }
       if (const auto* call = dyn_cast<CallExpr>(st))
         for (const Expr* a : call->arguments())
@@ -922,7 +941,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
               if (record)
                 res.outArgs.push_back(
                     {cast<DeclRefExpr>(a->IgnoreParens()), call, *outArgument(*call, a, v->getType()), has(s, v)});
-              all(s, v);
+              outWrite(s, call, v);
             }
       const auto* d = dyn_cast<DeclRefExpr>(st);
       // STN-17, the out-pointer form: p only as `*p` or `p->f` (or `(*p).f`),
@@ -991,7 +1010,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         if (element != nullptr && !std::ranges::all_of(needed, [&](const std::string& f) { return s.contains({pv, f}); })) {
           const auto* bo2 = dyn_cast_or_null<BinaryOperator>(up(element).second);
           if (bo2 != nullptr && bo2->isAssignmentOp() && bo2->getLHS()->IgnoreParens() == up(element).first)
-            res.violation[pv] = "writes single elements of " + what + " (only a loop that fills it counts)";
+            res.elementNote.try_emplace(pv, "writes single elements of " + what + " (only a loop that fills it counts)");
           else
             res.violation[pv] = "reads " + what + " before writing it";
           continue;
@@ -1026,6 +1045,16 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             call != nullptr && outPointerArgument(*call, u, v->getType()))
           continue;  // `f(&x)` to an out pointer: written at the call
       std::set<std::string> needed = targets.at(v).parts;
+      // an element written in an array part of a parameter (elementNote)
+      bool elementOnly = false;
+      auto elementWrite = [&](std::string why) {
+        if (targets.at(v).local) {
+          res.violation[v] = std::move(why);
+        } else {
+          res.elementNote.try_emplace(v, std::move(why));
+          elementOnly = true;
+        }
+      };
       if (const auto* m = dyn_cast_or_null<MemberExpr>(parent); m != nullptr && !m->isArrow()) {
         auto [mchild, mparent] = up(m);
         std::string field = m->getMemberDecl()->getNameAsString();
@@ -1047,8 +1076,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up(as).second);
                 bo != nullptr && bo->isAssignmentOp() && bo->getLHS()->IgnoreParens() == up(as).first && record &&
                 !s.contains({v, field}) && !res.violation.contains(v))
-              res.violation[v] = "writes single elements of '" + v->getNameAsString() + "." + field +
-                                 "' (only a loop that fills it counts)";
+              elementWrite("writes single elements of '" + v->getNameAsString() + "." + field +
+                           "' (only a loop that fills it counts)");
           }
         // STN-260: a field of a nested struct of C. Reading `s.inner.x`
         // needs `s.inner` written; writing it is no write of `s.inner`,
@@ -1066,6 +1095,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         }
       }
       bool ok = std::ranges::all_of(needed, [&](const std::string& p) { return s.contains({v, p}); });
+      if (elementOnly) continue;
       // STN-17 (memset): en struct som följs som en enda del ("") är skriven
       // helt; läsningen av ett fält i den är då också skriven.
       if (!ok && targets.at(v).parts.contains("") && s.contains({v, ""})) ok = true;
@@ -1075,8 +1105,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         if (const auto* as = dyn_cast_or_null<ArraySubscriptExpr>(up(c).second))
           if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up(as).second);
               bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == up(as).first)
-            res.violation[v] = "writes single elements of '" + v->getNameAsString() +
-                               "' (only a loop that fills it counts)";
+            elementWrite("writes single elements of '" + v->getNameAsString() +
+                         "' (only a loop that fills it counts)");
+      if (elementOnly) continue;
       // STN-17: en memset som inte skriver hela v (fel storlek).
       if (!ok && record && !res.violation.contains(v)) {
         const Stmt* x = child;
@@ -1129,8 +1160,11 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   for (const CFGBlock* b : *order)
     if (auto it = entry.find(b); it != entry.end()) transfer(*b, it->second, true);
   if (auto exit = entry.find(&cfg->getExit()); exit != entry.end())
-    for (const auto& [v, t] : targets)
+    for (const auto& [v, t] : targets) {
       if (!has(exit->second, v)) res.unwrittenAtExit.insert(v);
+      for (const std::string& p : t.parts)
+        if (exit->second.contains({v, p})) res.writtenAtExit[v].insert(p);
+    }
   return res;
 }
 
@@ -1198,13 +1232,34 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
   // is assigned; the callee's paramInit decides (the condition below).
   li.aliasAddresses.insert(r.outAddresses.begin(), r.outAddresses.end());
   li.outArgs.insert(r.outAddresses.begin(), r.outAddresses.end());
+  // STN-17, per part: a struct or array local with one out-argument call
+  // needs from it only the parts its later uses need. The analysis is
+  // monotone in what the call writes, so the smallest such set is found by
+  // leaving out one part at a time while v stays free of violations; a
+  // callee that writes at least those parts on every return will do.
+  std::map<const VarDecl*, int> calls;
+  for (const OutArg& a : r.outArgs) ++calls[cast<VarDecl>(a.ref->getDecl())];
   for (const OutArg& a : r.outArgs) {
     li.outArgs.insert(a.ref);
     if (a.written) continue;
     const FunctionDecl* callee = a.call->getDirectCallee();
-    li.conditions.push_back({usrOf(*callee), a.index,
-                             "local variable '" + a.ref->getDecl()->getNameAsString() +
-                                 "' without initializer is passed to '" + displayName(*callee) + "', which"});
+    FunctionFacts::OutCall oc{usrOf(*callee), a.index,
+                              "local variable '" + a.ref->getDecl()->getNameAsString() +
+                                  "' without initializer is passed to '" + displayName(*callee) + "', which",
+                              std::nullopt};
+    const auto* v = cast<VarDecl>(a.ref->getDecl());
+    bool scalar = v->getType()->isIntegralOrEnumerationType() || v->getType()->isRealFloatingType();
+    if (!scalar && calls.at(v) == 1 && r.cfg && !r.violation.contains(v)) {
+      std::set<std::string> need = targets.at(v).parts;
+      for (const std::string& p : targets.at(v).parts) {
+        PartialCall fewer{a.call, v, need};
+        fewer.parts.erase(p);
+        InitResult t = initialization(fd, targets, lib, &fewer);
+        if (t.cfg && !t.violation.contains(v)) need = std::move(fewer.parts);
+      }
+      oc.parts = std::move(need);
+    }
+    li.conditions.push_back(std::move(oc));
   }
   return li;
 }
@@ -1213,7 +1268,8 @@ LocalInit localInitialization(const FunctionDecl& fd, const LoanSummaries* lib) 
 
 using namespace localcheck;
 
-std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, const LoanSummaries* lib) {
+std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, const LoanSummaries* lib,
+                                                        std::map<unsigned, std::set<std::string>>* writes) {
   std::map<unsigned, std::string> out;
   if (!fd.hasBody() || fd.isTemplated()) return out;
   std::map<const VarDecl*, InitTarget> targets;
@@ -1236,8 +1292,18 @@ std::map<unsigned, std::string> parameterInitialization(const FunctionDecl& fd, 
     std::string name = "'" + v->getNameAsString() + "'";
     if (!r.cfg) out[i] = "cannot be followed (no CFG)";
     else if (auto it = r.violation.find(v); it != r.violation.end()) out[i] = it->second;
-    else if (r.unwrittenAtExit.contains(v)) out[i] = "may return without writing all of " + name;
-    else out[i] = "";
+    else if (r.unwrittenAtExit.contains(v)) {
+      auto note = r.elementNote.find(v);
+      out[i] = note != r.elementNote.end() ? note->second : "may return without writing all of " + name;
+      // the parts it does write on every return, for a caller that needs
+      // only those (LocalInit::conditions)
+      if (writes != nullptr) {
+        auto it = r.writtenAtExit.find(v);
+        (*writes)[i] = it != r.writtenAtExit.end() ? it->second : std::set<std::string>{};
+      }
+    } else {
+      out[i] = "";
+    }
   }
   return out;
 }

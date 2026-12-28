@@ -831,7 +831,11 @@ std::map<std::string, Verdict> classify(const FactsMap& facts, const TrustList& 
         } else if (auto p = it->second.paramInit.find(oc.index); p == it->second.paramInit.end()) {
           why = oc.what + " does not write it";
         } else if (!p->second.empty()) {
-          why = oc.what + " " + p->second;
+          // per part: enough when it writes on every return what the caller needs
+          auto w = it->second.paramWrites.find(oc.index);
+          bool enough = oc.parts && w != it->second.paramWrites.end() &&
+                        std::ranges::includes(w->second, *oc.parts);
+          if (!enough) why = oc.what + " " + p->second;
         }
         if (!why.empty()) {
           v[usr] = Verdict::notStone(why);

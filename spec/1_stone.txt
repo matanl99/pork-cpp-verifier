@@ -1266,7 +1266,7 @@ a call that G1 has to account for (`*out = A{}` with `struct A { int
 d[4]; int n; }`, as `*out = (struct A){0}` in C).
 The fact crosses translation units with the other facts; a callee without an
 analysed body, a call through a port, and a callee that does not write the
-whole are rejected: `local variable 'x' without initializer is passed to
+whole (or, per part below, what the caller needs) are rejected: `local variable 'x' without initializer is passed to
 'f', which reads 'out' before writing it` (or `which may return without
 writing all of 'out'`, `which is not analysed`).
 The out-pointer form is the same for `&x` given to a `T *out` parameter
@@ -1277,8 +1277,20 @@ same aggregate in C++, a field that is a struct is written whole). It uses the p
 `*out` and `out->f`, written with `=` or read: it does not store it,
 pass it on, compare it or offset it (`which uses 'out' other than as
 '*out' or 'out->f'`). After the call the local counts as assigned, and
-`&x` there is no address taken before assignment. All or nothing: a
-callee that writes only some fields gives the local no value.
+`&x` there is no address taken before assignment.
+Per part, in both forms: a struct or array local given to exactly one
+such call (and to no other `T&` or out-pointer argument) needs from the
+callee only the parts (fields, or the whole of an array) that its uses
+after the call need, the parts without which they would be rejected; a
+callee that writes at least those on every normal return will do, and
+one that writes fewer is rejected as above (`which may return without
+writing all of 'out'`). The callee's summary names the parts it writes on
+every normal return; an array part it writes element by element
+(`out.d[k] = e` outside a loop that fills it) is not written, and in the
+callee it is no error, as a write reads nothing (a caller that needs that
+part reads `which writes single elements of 'out.d' (only a loop that
+fills it counts)`). A local given to two such calls, and a scalar, need
+all of it.
 A memset through the out pointer (`memset(out, 0, sizeof *out)` or
 `sizeof(T)`) is no write of `*out`; it is rejected with a reason that
 names the assignment that writes the same zeros and is followed, where

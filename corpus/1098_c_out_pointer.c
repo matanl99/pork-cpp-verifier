@@ -3,7 +3,8 @@
 // writes all of `*out` (for a struct of C, every field) on every normal
 // return path before reading it, counts as assigned after the call. The
 // callee uses the pointer only as `*out` and `out->f`: it does not store,
-// pass on, compare or offset it.
+// pass on, compare or offset it. A caller that then reads only some fields
+// needs only those written on every return (per part).
 
 #include <assert.h>
 
@@ -99,8 +100,9 @@ int use_two(void) {
 // expect: stone: requires non-null 'out'
 void half(struct P *out) { out->x = 1; }
 
+// Per part (STN-17): reads only p.x, which half writes on every return.
 // rules: STN-17, STN-260
-// expect: not-stone: local variable 'p' without initializer is passed to 'half', which may return without writing all of 'out'
+// expect: stone
 int use_half(void) {
   struct P p;
   half(&p);

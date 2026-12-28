@@ -1,7 +1,8 @@
 // STN-17, the out-pointer form in C++: as for the `T&` form, a scalar or a
 // struct whose fields are all scalars, given as `&x` to a `T*` parameter
 // that writes all of it first and uses the pointer only as `*out` and
-// `out->f`.
+// `out->f`. A caller that then reads only some fields needs only those
+// written on every return (per part).
 
 #include <cassert>
 
@@ -53,8 +54,9 @@ int use_assign(P v) {
 // expect: stone: requires non-null 'out'
 void half(P* out) { out->x = 1; }
 
+// Per part (STN-17): reads only p.x, which half writes on every return.
 // rules: STN-17, STN-15
-// expect: not-stone: local variable 'p' without initializer is passed to 'half', which may return without writing all of 'out'
+// expect: stone
 int use_half() {
   P p;
   half(&p);

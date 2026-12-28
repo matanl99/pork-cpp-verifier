@@ -54,8 +54,9 @@ void short_init(struct buf *b) {
   b->n = 0;
 }
 
+// Per part (STN-17): reads only b.n, which short_init writes on every return.
 // rules: STN-17, STN-260
-// expect: not-stone: local variable 'b' without initializer is passed to 'short_init', which writes single elements of 'b->data' (only a loop that fills it counts)
+// expect: stone
 int use_short(void) {
   struct buf b;
   short_init(&b);

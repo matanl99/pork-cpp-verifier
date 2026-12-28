@@ -2005,7 +2005,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
                           &rules, selfUse);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
     }
-    if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries);
+    if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries, &f.paramWrites);
     if (!f.trusted) ownerOrigins(*fd, trust_, f);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) classShape(*md, trust_, f);
     if (!f.trusted) {
@@ -2017,7 +2017,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
         if (auto kept = loanContext_.checkAssumingKept(*fd)) {
           model = std::nullopt;
           for (const KeptOwnerCall& k : *kept)
-            (k.nothingRequired ? f.unrequiredCalls : f.keptCalls).push_back({usrOf(*k.callee), k.index, k.what});
+            (k.nothingRequired ? f.unrequiredCalls : f.keptCalls).push_back({usrOf(*k.callee), k.index, k.what, std::nullopt});
         }
       if (loans_.mode == LoanMode::report) {
         f.loans = model;
