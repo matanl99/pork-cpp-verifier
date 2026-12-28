@@ -41,5 +41,5 @@ int past_c_array(const int (&a)[4]) { return *(std::ranges::begin(a) + 4); }
 int end_of_c_array(const int (&a)[4]) { return *std::ranges::end(a); }
 
 // rules: STN-191
-// expect: not-stone: loans: dereferences a pointer, which may be null
+// expect: not-stone: steps a std::array iterator to position 5 of an array of 4
 int past_std_array(const std::array<int, 4>& a) { return *(std::ranges::cend(a) + 1); }

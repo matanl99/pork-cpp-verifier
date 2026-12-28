@@ -33,7 +33,7 @@ int read_kept_end(const std::array<int, 4>& a) {
 }
 
 // rules: STN-191, STN-89
-// expect: not-stone: loans: steps a pointer, which may be null or one past the end
+// expect: not-stone: steps a std::array iterator to position -1 of an array of 4
 int before_the_start(const std::array<int, 4>& a) { return *(a.end() - 5); }
 
 // rules: STN-191

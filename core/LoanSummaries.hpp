@@ -64,6 +64,10 @@ namespace pork {
 //                       (inte en annan position i samma objekt); godtas bara
 //                       när pork ser samma uttryck ([alg.transform]: result
 //                       får vara lika med first1 eller first2)
+//             reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k)
+//                       how far parameter k reaches: as the range i starts
+//                       (on, or back from an end), as count n, or the one
+//                       position (STN-191)
 //             positionIn(i,j)  (intervallform) parameter j är en position i
 //                       intervallet i (ranges::partial_sort(r, middle))
 //             beginOf(i,j)  (intervallform) parameter j får vara begin av
@@ -171,6 +175,16 @@ struct LoanRule {
   // copy_backward, result inte i (first, last].
   std::vector<std::pair<unsigned, unsigned>> before{};
   std::vector<std::pair<unsigned, unsigned>> after{};
+  // STN-191, how far an iterator argument may reach: reach(k,i): parameter
+  // k at most as many positions on as the range that parameter i starts
+  // (interval(i,i+1), or a range argument), as copy's result
+  // ([alg.copy]); reachBack(k,i): as many positions back, from the end k
+  // (copy_backward); reachCount(k,n): at most parameter n positions on
+  // (fill_n's first); reachOne(k): the one position k (iter_swap).
+  std::vector<std::pair<unsigned, unsigned>> reach{};
+  std::vector<std::pair<unsigned, unsigned>> reachBack{};
+  std::vector<std::pair<unsigned, unsigned>> reachCount{};
+  std::vector<unsigned> reachOne{};
   // Tomhet (STN-89): objektet får inte vara tomt (`*p`), resultatet är inte tomt
   // (make_unique), resultatet är null om objektet är tomt (get), befintliga
   // element behålls (erase), nya element kommer ur argumenten (push_back).

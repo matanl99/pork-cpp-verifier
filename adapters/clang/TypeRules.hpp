@@ -685,6 +685,11 @@ class TypeRules {
     return false;
   }
 
+  // STN-191: the rule std.txt gives the function (an empty origin: none).
+  LoanRule libraryRuleOf(const FunctionDecl& fd) const {
+    return summaries_ != nullptr ? libraryRule(*summaries_, &fd) : LoanRule{};
+  }
+
   // STN-191: arguments i and j (without the object) are a range [first, last)
   // in std.txt (interval(i,j)).
   bool libraryInterval(const FunctionDecl& fd, unsigned i, unsigned j) const {

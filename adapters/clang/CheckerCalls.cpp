@@ -1547,6 +1547,122 @@ Reason Checker::reversedRange(const CallParts& c) const {
   return std::nullopt;
 }
 
+// STN-191: how far a std algorithm reaches from a pointer argument, by its
+// rule in std.txt (reach, reachBack, reachCount, reachOne): as far as a
+// range given with it ([alg.copy] copy's result), as a count
+// ([alg.fill] fill_n), or one position ([alg.swap] iter_swap). Where the
+// pointer is a position Stone knows in an array whose length its type gives
+// (a std::array's iterator or data(), std::begin of a built-in array) and
+// the reach is a constant, a reach past the array's end makes the call
+// undefined whatever the elements are. A position or a reach known only at
+// run time is Silver's question, as a variable step is (STN-39).
+Reason Checker::pointerReach(const CallParts& c) const {
+  const FunctionDecl& callee = *c.callee;
+  if (!inSystemHeader(callee) || !library::loanNamespace(callee) ||
+      (isa<CXXMethodDecl>(callee) && localcheck::niebloidName(callee).empty()))
+    return std::nullopt;
+  const LoanRule rule = types_.libraryRuleOf(callee);
+  if (rule.reach.empty() && rule.reachBack.empty() && rule.reachCount.empty() && rule.reachOne.empty())
+    return std::nullopt;
+  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+  auto arg = [&](unsigned i) -> const Expr* { return i < c.args.size() ? c.args[i] : nullptr; };
+  // A built-in array's decay that the forms of STN-191 do not permit is
+  // rejected where it stands, with its own reason.
+  auto decayRejected = [&](const Expr* e) {
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(e)) {
+        if (ic->getCastKind() == CK_ArrayToPointerDecay) return !positions_.decays.contains(ic);
+        e = ic->getSubExpr();
+      } else if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAdditiveOp()) {
+        e = b->getLHS()->getType()->isPointerType() ? b->getLHS() : b->getRHS();
+      } else {
+        return false;
+      }
+    }
+  };
+  if (const auto* call = dyn_cast_or_null<CallExpr>(c.call))
+    for (const Expr* e : call->arguments())
+      if (e->getType()->isPointerType() && decayRejected(e)) return std::nullopt;
+  // The positions of a pointer argument in arrays of a known length; none
+  // when one of them is not known.
+  auto fixed = [&](const Expr* e) {
+    std::vector<array_positions::Position> out;
+    if (e == nullptr || !e->getType()->isPointerType()) return out;
+    Bound b = BoundWalk(ctx).of(e);
+    if (b.positions.empty())
+      if (auto p = array_positions::position(e, ctx)) b.positions.push_back(*p);
+    if (b.exhausted) return out;
+    for (const auto& p : b.positions) {
+      if (!p.length) return std::vector<array_positions::Position>{};
+      out.push_back(p);
+    }
+    return out;
+  };
+  // The most positions a range reaches: the range from arg i at
+  // known positions of one array, or a range argument of an array type.
+  auto rangeLength = [&](unsigned i) -> std::optional<std::uint64_t> {
+    const Expr* e = arg(i);
+    if (e == nullptr) return std::nullopt;
+    QualType t = e->getType().getNonReferenceType();
+    if (const auto* at = ctx.getAsConstantArrayType(t)) return at->getSize().getZExtValue();
+    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl())
+      if (auto n = array_positions::stdArrayLength(rd)) return n;
+    // the longest range i starts: rotate_copy's [first, last), not
+    // [first, middle)
+    std::optional<unsigned> end;
+    for (const auto& [x, y] : rule.intervals)
+      if (x == i && (!end || y > *end)) end = y;
+    if (!end) return std::nullopt;
+    auto firsts = fixed(e);
+    auto lasts = fixed(arg(*end));
+    if (firsts.empty() || lasts.empty()) return std::nullopt;
+    std::uint64_t most = 0;
+    for (const auto& f : firsts)
+      for (const auto& l : lasts) {
+        if (f.key != l.key || f.at > l.at) return std::nullopt;
+        most = std::max(most, l.at - f.at);
+      }
+    return most;
+  };
+  auto count = [&](unsigned n) -> std::optional<std::uint64_t> {
+    const Expr* e = arg(n);
+    Expr::EvalResult r;
+    if (e == nullptr || e->isValueDependent() || !e->EvaluateAsInt(r, ctx)) return std::nullopt;
+    if (r.Val.getInt().isNegative()) return 0;  // [alg.fill]: n <= 0 does nothing
+    if (r.Val.getInt().getActiveBits() > 63) return std::nullopt;
+    return r.Val.getInt().getZExtValue();
+  };
+  auto text = [&](const Expr* e) {
+    llvm::StringRef s = Lexer::getSourceText(CharSourceRange::getTokenRange(e->getSourceRange()),
+                                             ctx.getSourceManager(), ctx.getLangOpts());
+    return s.empty() || e->getBeginLoc().isMacroID() ? std::string("a pointer") : "'" + s.str() + "'";
+  };
+  auto past = [&](unsigned k, std::uint64_t reach, bool back) -> Reason {
+    for (const auto& p : fixed(arg(k))) {
+      const std::uint64_t room = back ? p.at : *p.length - p.at;
+      if (reach <= room) continue;
+      return "calls " + trustName(callee) + " so that it may reach " + std::to_string(reach) + " position" +
+             (reach == 1 ? "" : "s") + (back ? " back" : "") + " from " + text(arg(k)) + ", which has " +
+             std::to_string(room) + " element" + (room == 1 ? "" : "s") + (back ? " before it" : " from it on") +
+             " in its array of " + std::to_string(*p.length) + ": past the array (STN-191)";
+    }
+    return std::nullopt;
+  };
+  for (const auto& [k, i] : rule.reach)
+    if (auto n = rangeLength(i))
+      if (auto r = past(k, *n, false)) return r;
+  for (const auto& [k, i] : rule.reachBack)
+    if (auto n = rangeLength(i))
+      if (auto r = past(k, *n, true)) return r;
+  for (const auto& [k, n] : rule.reachCount)
+    if (auto m = count(n))
+      if (auto r = past(k, *m, false)) return r;
+  for (unsigned k : rule.reachOne)
+    if (auto r = past(k, 1, false)) return r;
+  return std::nullopt;
+}
+
 Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   // remove_prefix(n) and remove_suffix(n) of
   // std::basic_string_view and of a view type (STN-173), and a member of a

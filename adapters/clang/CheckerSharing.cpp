@@ -962,6 +962,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     return ostreamIterator(c, *ctor);
   if (auto r = forOverwrite(*c.callee)) return r;
   if (auto r = reversedRange(c)) return r;
+  if (auto r = pointerReach(c)) return r;
   if (auto r = formatArguments(c)) return r;
   std::size_t before = handedOver_.size();
   if (auto r = ownershipTransfer(c)) return r;

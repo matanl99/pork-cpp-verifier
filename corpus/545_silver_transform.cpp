@@ -106,8 +106,9 @@ long low_bits(const std::array<int, 4>& in) {
   return out[3];
 }
 
-// rules: SLV-112
-// expect: stone: not silver: precondition of 'std::transform': the destination holds [first, last)
+// With constants Stone sees the reach past the output (STN-191).
+// rules: STN-191
+// expect: not-stone: calls std::transform so that it may reach 4 positions from 'out.begin()'
 int into_short_array() {
   std::array<int, 4> in{1, 2, 3, 4};
   std::array<int, 2> out{};
@@ -196,10 +197,11 @@ int large_array_wrong_last() {
 
 // rules: SLV-112
 // expect: stone: not silver: precondition of 'std::transform': the destination holds [first, last)
-int shifted_too_far() {
+int shifted_too_far(int k) {
+  if (k < 1 || k > 2) return 0;
   std::array<int, 8> a{};
   std::array<int, 8> b{};
-  auto dest = b.begin() + 1;
+  auto dest = b.begin() + k;
   std::transform(a.begin(), a.end(), dest, [](int x) { return x; });
   return b[0];
 }

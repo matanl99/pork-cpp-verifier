@@ -7,6 +7,23 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a std algorithm that reaches past a std::array** (STN-191,
+  STN-39). A std::array's iterator is a pointer, and calls such as
+  `std::fill_n(a.begin(), 5, 1)` on a `std::array<int, 4>`, `std::copy`
+  into `b.begin() + 1` of an array too short for the input, `std::equal`
+  and `std::swap_ranges` with a short second array, and
+  `std::iter_swap(a.end(), ...)` were Stone, while Silver does not
+  translate the pointer. Where the count or range is a constant and the
+  pointer's position is known, a reach past the array is now rejected
+  (`calls std::fill_n so that it may reach 5 positions from 'a.begin()',
+  which has 4 elements from it on in its array of 4: past the array`).
+  The same holds for `std::begin` of a built-in array, `a.data()` and
+  the std::ranges forms. A constant step out of a std::array
+  (`a.begin() + 5` of a `std::array<int, 3>`) is rejected where it is
+  written. Run-time counts and positions are unchanged: Silver's
+  question. summaries/std.txt has the new modifiers reach, reachBack,
+  reachCount and reachOne.
+
 - **Stone: `std::iter_swap` of two positions in one object, and the
   results of `fill_n` and the ranges `replace` forms** (STN-77, STN-62).
   - `std::iter_swap(v.begin(), v.end() - 1)` was "may point into the same

@@ -120,10 +120,10 @@ int swap_points(int i) {
   return c[0].x;
 }
 
-// std::array's iterators are pointers: one of them may be one past the end
-// (a.end()), which Stone rejects for pointers (STN-39).
-// rules: STN-62, STN-39
-// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::iter_swap' may point into the same object ('a[*]')
+// std::array's iterators are pointers: iter_swap swaps through both, and
+// a.end() has no element to swap (STN-191).
+// rules: STN-62, STN-191
+// expect: not-stone: calls std::iter_swap so that it may reach 1 position from 'a.end()'
 int swap_array_ends() {
   std::array<int, 3> a{1, 2, 3};
   std::iter_swap(a.begin(), a.end());

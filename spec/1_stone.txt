@@ -1152,9 +1152,29 @@ passed to a function that reads through its parameter it is rejected
 (`which may be null or one past the end`). `a.end() - k` with a constant
 1 <= k <= N, and `--it` on a local that holds the end of a std::array with
 N > 0 (assigned so, with nothing else done to it since, on every path),
-are an element. Other steps of std::array iterators are not bounded by
-Stone.
+are an element. A step by a constant from a position known as above
+that leaves [0, N] is rejected where it is written ([expr.add]/4:
+`a.begin() + 5` of a std::array<int, 3>, `steps a std::array iterator to
+position 5 of an array of 3`). Other steps of std::array iterators are
+not bounded by Stone.
 Whether a variable position is inside is Silver's question.
+How far a std algorithm reaches from a pointer argument is in
+summaries/std.txt: as far as a range given with it (reach(k,i): copy's
+result, transform's, equal's and swap_ranges' first2, [alg.copy],
+[alg.equal]), as many positions before it (reachBack(k,i): copy_backward's
+end), as a count (reachCount(k,n): fill_n, copy_n, [alg.fill]), or the one
+position it names (reachOne(k): iter_swap, [alg.swap]). Where that pointer
+is a position known as above in an array whose length is in its type (a
+std::array's iterator or data(), std::begin of a built-in array), and the
+reach is a constant (a count, a range of such positions, or a range
+argument of an array type: `std::ranges::copy(a, b.begin())`), a reach
+past the array is rejected: the call is undefined whatever the elements
+are (`calls std::fill_n so that it may reach 5 positions from 'a.begin()',
+which has 4 elements from it on in its array of 4: past the array`). A
+reach or a position known only at run time (`std::fill_n(a.begin(), n,
+0)`) is Silver's question, as for the iterator of a std::vector. The
+outputs of merge, the set operations, partition_copy and generate_n have
+no reach in std.txt yet.
 `c.data()` of a std::array<T, N> is a position as `a` is; the call reads c
 also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no
 second call with a side effect (STN-21). So do std::data(a), std::begin(a)

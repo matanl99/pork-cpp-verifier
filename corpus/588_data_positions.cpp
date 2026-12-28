@@ -127,7 +127,7 @@ int sum_loads(std::array<int, 4>& loads) {
   return s;
 }
 // rules: STN-191
-// expect: not-stone: pointer arithmetic or ordering: + (into an array
+// expect: not-stone: steps a std::array iterator to position 5 of an array of 4
 void sort_past(std::array<int, 4>& loads) { std::sort(loads.data(), loads.data() + 5); }
 
 #ifdef PORK_RUN

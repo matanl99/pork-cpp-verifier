@@ -150,7 +150,7 @@ char saved_end(const std::string_view t) {
 
 // fill_n har inget intervall: slutet vore en position att skriva i.
 // rules: STN-39
-// expect: not-stone: the end pointer 'a.data() + a.size()' may be one past the end
+// expect: not-stone: calls std::fill_n so that it may reach 1 position from 'a.data() + a.size()'
 void fill_past(std::array<char, 4>& a) { std::fill_n(a.data() + a.size(), 1, 'x'); }
 
 // rules: STN-39

@@ -728,6 +728,34 @@ Reason Checker::expr(const Expr* e) {
       if (auto r = boundaryUse(b, "the end pointer '" + sourceOf(b) + "'")) return r;
       return all(expr(b->getLHS()), expr(b->getRHS()));
     }
+    // STN-39: a step of a std::array iterator by a constant from a position
+    // Stone knows (`a.begin() + 5` of a std::array<int, 3>) that leaves
+    // [0, N] is undefined whatever the elements are ([expr.add]/4). A step
+    // by a value known at run time is Silver's question.
+    if (b->isAdditiveOp() && b->getType()->isPointerType()) {
+      ASTContext& ctx = const_cast<ASTContext&>(types_.context());
+      // The position a step reaches, and the length of its array.
+      struct Place {
+        std::int64_t at;
+        std::uint64_t length;
+      };
+      auto at = [&](auto& self, const Expr* e) -> std::optional<Place> {
+        e = e->IgnoreParenImpCasts();
+        if (auto p = array_positions::stdArrayPosition(e, ctx); p && p->length)
+          return Place{static_cast<std::int64_t>(p->at), *p->length};
+        const auto* step = dyn_cast<BinaryOperator>(e);
+        if (step == nullptr || !step->isAdditiveOp() || !step->getType()->isPointerType()) return std::nullopt;
+        const bool left = step->getLHS()->getType()->isPointerType();
+        if (!left && step->getOpcode() == BO_Sub) return std::nullopt;
+        auto from = self(self, left ? step->getLHS() : step->getRHS());
+        auto k = array_positions::constant(left ? step->getRHS() : step->getLHS(), ctx);
+        if (!from || !k || *k < -(std::int64_t{1} << 40) || *k > (std::int64_t{1} << 40)) return std::nullopt;
+        return Place{step->getOpcode() == BO_Sub ? from->at - *k : from->at + *k, from->length};
+      };
+      if (auto to = at(at, b); to && (to->at < 0 || static_cast<std::uint64_t>(to->at) > to->length))
+        return "steps a std::array iterator to position " + std::to_string(to->at) + " of an array of " +
+               std::to_string(to->length) + ": outside the array, which is undefined ([expr.add]/4, STN-39)";
+    }
     // Pekare: bara == och != (nullptr eller samma objekt). Aritmetik och
     // ordning (<, >) är inte lån utan adresser.
     if ((b->getLHS()->getType()->isPointerType() || b->getRHS()->getType()->isPointerType()) &&
