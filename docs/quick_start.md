@@ -392,6 +392,43 @@ Passing an element by value next to its container is fine
 function that writes the container is rejected, because the callee might
 see one object through two names.
 
+### The first and last element of a view that may be empty
+
+A `std::string_view` or `std::initializer_list` parameter may be empty.
+Then `begin()` is `end()`, and `data()` may be null. Stone rejects
+`*s.begin()`, `*(s.end() - 1)` and `*s.data()` unless a test shows there is
+an element. For `std::span` and `std::vector` it rejects `*s.data()` the
+same way. `*s.begin()` on those is Stone. Silver checks it is not `end()`
+for a vector, but does not translate the iterators of a span yet (`not
+silver`); write `s[0]` there ([Coverage](coverage.md#memory-and-lifetime)).
+
+```cpp
+char first(std::string_view s) { return *s.begin(); }
+// rejected: loans: dereferences a pointer, which may be null
+```
+
+Write the test first:
+
+```cpp
+char first(std::string_view s) {
+  if (s.empty()) return 0;
+  return *s.begin();
+}
+```
+
+Stone accepts each of these tests before the element is read:
+
+| Test | Example |
+|---|---|
+| `empty()` | `if (s.empty()) return 0; return *s.begin();` |
+| `size()` | `if (s.size() == 0) return 0; return *(s.end() - 1);` |
+| `std::empty` | `if (std::empty(s)) return 0; return *s.begin();` |
+| `begin() != end()` | `if (s.begin() != s.end()) return *s.begin();` |
+| a constant local built from a list with elements | `const std::initializer_list<int> l = {1, 2}; return *l.begin();` |
+| `push_back` right before `data()` | `v.push_back(1); return *v.data();` |
+
+The same tests hold for `const char* p = s.data();` and a later `*p`.
+
 ### Loops
 
 All of these are Stone:
