@@ -627,6 +627,8 @@ std::binary_search
 std::upper_bound
 std::partition
 std::stable_partition
+std::is_partitioned
+std::partition_copy
 std::make_heap
 std::push_heap
 std::pop_heap
@@ -1134,6 +1136,12 @@ std::ranges::is_heap_until
 std::ranges::minmax
 std::ranges::find_end
 std::ranges::empty
+# [alg.partitions]: the std::ranges forms of the std:: functions above.
+std::ranges::partition
+std::ranges::stable_partition
+std::ranges::is_partitioned
+std::ranges::partition_copy
+std::ranges::partition_point
 # [range.iter.op.distance]: counts [first, last) or the range.
 std::ranges::distance
 # [range.access]: ranges::begin(r) and ranges::end(r) give an iterator into

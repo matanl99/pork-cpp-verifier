@@ -207,10 +207,9 @@ int partition_copy_past_output() {
   return yes[0];
 }
 
-// partition_copy is not trusted yet, so a call that fits is not Stone
-// either; the reach is checked first, so the calls above name it.
+// A call whose outputs are as long as the range is Stone.
 // rules: STN-191
-// expect: not-stone: calls 'std::partition_copy<int *, int *, int *
+// expect: stone: assuming
 int partition_copy_fits() {
   std::array<int, 3> a{1, 2, 3};
   std::array<int, 3> yes{};
