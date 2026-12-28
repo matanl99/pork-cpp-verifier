@@ -109,6 +109,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and on to SAT as before without an answer. More functions can be Silver
   for every size, and the configuration, so the Silver cache, changes.
 
+- **Silver: the predicate of find_if, find_if_not, any_of, all_of and
+  none_of may be applied after the deciding element** (SLV-48). The
+  standard promises "at most last - first applications"
+  ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]). An exact count
+  of the calls, which libstdc++ gives, is now a finding. So is a
+  predicate that is unsafe on an element after the one that decides the
+  answer, such as a division by zero there. The result, and a count up to
+  last - first, are still proved. count_if is exact, as before.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

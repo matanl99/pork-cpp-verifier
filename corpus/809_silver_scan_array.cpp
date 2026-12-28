@@ -85,10 +85,11 @@ bool found_last_wrong() {
   return yes;
 }
 
-// any_of stops at the first match: the predicate never sees -1, where it
-// would divide by zero.
+// any_of may stop at the first match, but may also apply the predicate to
+// the rest ("at most last - first applications", [alg.any.of]): it may see
+// -1, where it divides by zero.
 // rules: SLV-48
-// expect: silver: std::any_of
+// expect: stone: not silver: division by zero
 bool stops_early() {
   std::array<int, 2> marks{-2, -1};
   bool yes = std::any_of(marks.begin(), marks.end(), [](int m) { return 10 / (m + 1) < 0; });

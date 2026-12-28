@@ -403,7 +403,14 @@ loop to the first match or last; `find` only for a scalar element type, and
 `none_of`, `count` and `count_if`. `all_of`, `any_of`, `none_of`, `count`
 and `count_if` also run over positions in a std::array or an owned array
 (STN-191), to the first element that decides the answer or to last, up to
-the array's true size (SLV-130). A local iterator may change: `++it` needs
+the array's true size (SLV-130). The predicate of `find_if`, `find_if_not`,
+`any_of`, `all_of` and `none_of` is applied "at most last - first" times
+([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]): after that element
+it may be applied again, any number of times up to last - first in all,
+each time to any element of [first, last), so a proof holds for every
+implementation (a count of the calls, or a predicate that is unsafe on a
+later element, is a finding); `count_if` applies it exactly last - first
+times ([alg.count]). A local iterator may change: `++it` needs
 it != end(), `--it` needs it != begin(), and `it + n`, `it - n`, `it += n`,
 `it -= n`, `it[n]`, `std::next` and `std::prev` need a result in
 [begin(), end()] (and `it[n]` an element); `it = x` needs x in the same

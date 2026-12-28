@@ -2793,7 +2793,7 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
   std::string k = std::to_string(++loops_);
   std::string text = "({ unsigned long pork_fs = " + sc.start + "; unsigned long pork_fe = " + sc.end + "; " + sc.pre +
                      body + " })";
-  for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn", "pork_fw"})
+  for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn", "pork_fw", "pork_fb"})
     for (std::string::size_type at = 0; (at = text.find(v, at)) != std::string::npos;) {
       text.insert(at + std::string(v).size(), k);
       at += std::string(v).size() + k.size();
@@ -2801,11 +2801,24 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
   return text;
 }
 
-// Index för första elementet där `hit` gäller, annars slutet.
-std::string Translator::scanFirst(const Scan& sc, const std::string& hit) {
+// The index of the first element where `hit` holds, else last.
+// SLV-48: `more`, the predicate of find_if, find_if_not, all_of, any_of
+// and none_of, may then be applied again, to any elements of the range
+// and any number of times up to last - first applications in all
+// ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of] say "at most",
+// not "exactly", as count_if does): a nondet number of further calls,
+// each on a nondet element, so a proof holds for every implementation.
+std::string Translator::scanFirst(const Scan& sc, const std::string& hit, const std::string& more) {
   // SLV-130: an array runs to its true size, not PORK_CAP.
-  return scanText(sc, "while (pork_fs < pork_fe && pork_fs < " + (sc.size.empty() ? bound() : sc.size) + " && !" + hit +
-                          ") pork_fs = pork_fs + 1; pork_fs;");
+  const std::string cap = sc.size.empty() ? bound() : sc.size;
+  std::string body = "unsigned long pork_fb = pork_fs; while (pork_fs < pork_fe && pork_fs < " + cap + " && !" + hit +
+                     ") pork_fs = pork_fs + 1; ";
+  if (!more.empty())
+    body += "{ unsigned long pork_fw = pork_fs; unsigned long pork_fn = pork_fs - pork_fb + (pork_fs < pork_fe && "
+            "pork_fs < " + cap + " ? 1ul : 0ul); while (pork_fn < pork_fe - pork_fb && " + nondet("_Bool") +
+            ") { pork_fs = " + nondet("unsigned long") + "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs < pork_fe "
+            "&& pork_fs < " + cap + "); (void)" + more + "; pork_fn = pork_fn + 1; } pork_fs = pork_fw; } ";
+  return scanText(sc, body + "pork_fs;");
 }
 
 std::optional<std::expected<Translator::Iter, std::string>> Translator::findLoop(const CallExpr& c) {
@@ -2814,7 +2827,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::findLoop
   if (!*sc) return std::unexpected((*sc).error());
   const std::string& a = (*sc)->algo;
   if (a != "find" && a != "find_if" && a != "find_if_not") return std::nullopt;
-  return Iter{(*sc)->container, scanFirst(**sc, a == "find_if_not" ? "(!" + (*sc)->match + ")" : (*sc)->match)};
+  return Iter{(*sc)->container, scanFirst(**sc, a == "find_if_not" ? "(!" + (*sc)->match + ")" : (*sc)->match,
+                                          a == "find" ? std::string{} : (*sc)->match)};
 }
 
 // any_of, all_of, none_of (bool) och count, count_if (antal).
@@ -2835,7 +2849,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
     return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " +
                                 (s.size.empty() ? bound() : s.size) + "; pork_fs = pork_fs + 1) if " + s.match +
                                 " pork_fn = pork_fn + 1; pork_fn;"));
-  std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match);
+  std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match, s.match);
   std::string end = "pork_fe" + std::to_string(loops_);  // samma nummer som scanText gav
   // first slutar med `pork_fsK; })`: jämför i stället med slutet.
   std::string k = std::to_string(loops_);

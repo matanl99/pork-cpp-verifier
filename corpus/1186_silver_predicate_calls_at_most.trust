@@ -1,0 +1,18 @@
+type std::vector
+std::vector::*
+type std::allocator
+std::allocator::*
+type __gnu_cxx::__normal_iterator
+__gnu_cxx::__normal_iterator::*
+__gnu_cxx::operator==
+__gnu_cxx::operator!=
+__gnu_cxx::operator+
+std::find
+std::find_if
+std::any_of
+std::all_of
+std::count_if
+std::ranges::find_if_not
+std::ranges::none_of
+type std::array
+std::array::*
