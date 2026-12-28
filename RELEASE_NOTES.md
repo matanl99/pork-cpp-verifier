@@ -77,6 +77,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   refused; a returned position into either array is still the loan
   model's.
 
+- **Stone: `std::not_fn(f)` as a predicate** (STN-262).
+  `std::partition(b, e, std::not_fn(odd))` with a function `odd` that
+  reads its parameters was "expression of type _Not_fn<...>". It is now
+  allowed as the predicate argument of a std function or a std::ranges
+  algorithm, and odd is a callee as when given directly. Not as a
+  comparator (the negation of a strict weak ordering is none), nor as
+  the equivalence predicate of unique, unique_copy, is_permutation or
+  list::unique, not in a
+  local, not of a lambda, and not with an execution policy.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

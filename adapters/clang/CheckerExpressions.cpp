@@ -387,6 +387,19 @@ Reason Checker::expr(const Expr* e) {
   // declared, so it never outlives the operands.
   if (valarrayExpression(e->getType())) return std::nullopt;
   if (rangesProjection(e)) return std::nullopt;  // STN-261
+  // STN-262: the function std::not_fn wraps is called by the std function
+  // before it returns, as when it is given directly (callArgument).
+  if (const CallExpr* outer = notFnPredicate(e)) {
+    const FunctionDecl* f = notFnFunction(e);
+    const FunctionDecl& algorithm = *outer->getDirectCallee();
+    // With an execution policy the call is refused as a function object
+    // argument (STN-204) before this.
+    if (auto r = callsNow(algorithm)) return r;
+    for (const ParmVarDecl* p : f->parameters())
+      if (constCharPointer(p->getType()))
+        return "std::not_fn of '" + displayName(*f) + "', which takes a C string (STN-262)";
+    return recordCallee(*f);
+  }
   if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
       !(isVectorBoolEmplaceBack(e) && discardedCall(e)) &&
       // STN-170: `print(std::cout, p);`, a call of a function that returns
@@ -1609,6 +1622,84 @@ bool Checker::rangesProjection(const Expr* e) const {
     if (call->getArg(i)->IgnoreParenImpCasts() == u || call->getArg(i) == cur)
       return i - shift < fd->getNumParams() && fd->getParamDecl(i - shift)->getName().contains("proj");
   return false;
+}
+
+// STN-262: `std::not_fn(f)`, f a function of the program whose parameters
+// are read (by value or const&), as the predicate argument of a std
+// function (`std::partition(b, e, std::not_fn(odd))`): the wrapper
+// holds a decayed copy of f, a function pointer, and its call is
+// `!std::invoke(f, args...)` ([func.not.fn]); it holds no loan and owns
+// nothing, and f is a callee as when it is given directly. Any other use of
+// its result (a local, a field, a return) stays rejected.
+const FunctionDecl* Checker::notFnFunction(const Expr* e) const {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreParens());
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || call->getNumArgs() != 1 || !pork::library::systemDeclaration(*fd) ||
+      fd->getQualifiedNameAsString() != "std::not_fn")
+    return nullptr;
+  // `std::not_fn(odd)` binds the function by reference (no decay),
+  // `std::not_fn(&odd)` gives its address.
+  const Expr* a = call->getArg(0)->IgnoreParenImpCasts();
+  if (const auto* u = dyn_cast<UnaryOperator>(a); u != nullptr && u->getOpcode() == UO_AddrOf)
+    a = u->getSubExpr()->IgnoreParens();
+  const auto* dr = dyn_cast<DeclRefExpr>(a);
+  const auto* f = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
+  if (f == nullptr || isa<CXXMethodDecl>(f)) return nullptr;
+  std::vector<QualType> params;
+  for (const ParmVarDecl* p : f->parameters()) params.push_back(p->getType());
+  return readingParams(params) ? f : nullptr;
+}
+
+const CallExpr* Checker::notFnPredicate(const Expr* e) const {
+  if (notFnFunction(e) == nullptr) return nullptr;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* cur = e->IgnoreParens();
+  const CallExpr* call = nullptr;
+  for (;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.size() != 1) return nullptr;
+    const Stmt* up = parents[0].get<Stmt>();
+    if (const auto* ce = dyn_cast_or_null<CXXConstructExpr>(up);
+        ce != nullptr && !(ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor()))
+      return nullptr;
+    if (isa_and_nonnull<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr,
+                        CXXConstructExpr>(up)) {
+      cur = up;
+      continue;
+    }
+    call = dyn_cast_or_null<CallExpr>(up);
+    break;
+  }
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  // A std function, or the call operator of a std::ranges function object.
+  if (fd == nullptr || !pork::library::systemDeclaration(*fd) ||
+      !llvm::StringRef(fd->getQualifiedNameAsString()).starts_with("std::"))
+    return nullptr;
+  // The argument for the parameter libstdc++ names __pred (`pred` in
+  // [algorithms]); the object of an operator() call is argument 0. Not a
+  // comparator: the negation of a strict weak ordering is none
+  // (`std::sort(b, e, std::not_fn(less))` orders by >=, [alg.sorting]).
+  unsigned shift = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(fd) ? 1 : 0;
+  for (unsigned i = shift; i < call->getNumArgs(); ++i)
+    if (call->getArg(i) == cur || call->getArg(i)->IgnoreParenImpCasts() == e->IgnoreParens()) {
+      if (i - shift >= fd->getNumParams()) return nullptr;
+      if (!fd->getParamDecl(i - shift)->getName().contains("pred")) return nullptr;
+      // Nor where the predicate shall be an equivalence relation ([alg.unique],
+      // [alg.is.permutation], [list.ops]): the negation of one is
+      // irreflexive, so it is never one.
+      std::string name = fd->getQualifiedNameAsString();
+      for (const char* prefix : {"std::", "std::ranges::"})
+        for (const char* eq : {"unique", "unique_copy", "is_permutation"}) {
+          std::string q = std::string(prefix) + eq;
+          if (name == q || name.starts_with("std::ranges::__" + std::string(eq) + "_fn")) return nullptr;
+        }
+      if (const auto* md = dyn_cast<CXXMethodDecl>(fd);
+          md != nullptr && md->getName() == "unique" &&
+          (md->getParent()->getName() == "list" || md->getParent()->getName() == "forward_list"))
+        return nullptr;
+      return call;
+    }
+  return nullptr;
 }
 
 bool Checker::valarrayExpression(QualType t) const {

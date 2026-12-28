@@ -356,6 +356,7 @@ bool Checker::stdComparisonObject(const CXXRecordDecl* rd, const std::vector<con
 // scalars. Bodies are checked as callees, as before.
 bool Checker::readingCallable(const Expr* a) const {
   if (readingLambda(a)) return true;
+  if (notFnFunction(a->IgnoreImplicit()) != nullptr) return true;  // STN-262: reads as f does
   QualType t = a->getType().getNonReferenceType();
   if (t->isFunctionPointerType() || t->isFunctionType()) {
     const auto* fp = (t->isFunctionType() ? t : t->getPointeeType())->getAs<FunctionProtoType>();

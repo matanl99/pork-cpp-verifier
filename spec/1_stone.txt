@@ -7181,3 +7181,24 @@ no loan and owns nothing. Any other use of a pointer to member (a
 variable of its type, `p.*m`, a pointer to a member function, a field
 of pointer or class type) stays rejected (`expression of type int P::*
 (UnaryOperator)`, `local variable 'm' has type int P::*`).
+
+STN-262  std::not_fn of a function as a predicate  [allows]
+`std::not_fn(f)` or `std::not_fn(&f)`, f a function of the program (not a
+member function) whose parameters are taken by value or const&, shall be
+allowed as the predicate argument of a std function or a std::ranges
+algorithm (the parameter the library names pred, [algorithms]):
+`std::partition(b, e, std::not_fn(odd))`,
+`std::ranges::find_if(v, std::not_fn(odd))`. The wrapper holds a decayed
+copy of f, a function pointer, and its call is `!std::invoke(f,
+args...)` ([func.not.fn]); it holds no loan and owns nothing. f is a
+callee of the caller, as when it is given directly (STN-79), and a
+parameter of type `const char*` is rejected (the std function calls f
+with arguments Stone does not see). Not as a comparator: the negation of
+a strict weak ordering is none, so `std::sort(b, e, std::not_fn(less))`
+is undefined ([alg.sorting]). Nor as the predicate of std::unique,
+std::unique_copy, std::is_permutation (also as std::ranges algorithms) or
+list::unique and forward_list::unique, which shall be an equivalence
+relation ([alg.unique], [alg.is.permutation], [list.ops]): the negation
+of one is irreflexive. Any other use of its result (a local, a
+field, a return, a direct call), std::not_fn of a lambda or of a function
+object, and an execution policy (STN-204) stay rejected.
