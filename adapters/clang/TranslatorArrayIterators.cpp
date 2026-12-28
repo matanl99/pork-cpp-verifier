@@ -633,7 +633,7 @@ std::optional<Text> Translator::arrayCopyVariant(const CallExpr& c, const std::s
 //     so they are chosen freely;
 //   - rotate(first, middle, last): three reversals.
 // pred is a lambda without captures taking the element by value.
-std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::string& n) {
+std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::string& n, const Expr** result) {
   const bool rotate = n == "std::rotate", unique = n == "std::unique", replace = n.starts_with("std::replace");
   const bool pred = n.ends_with("_if");
   const unsigned args = rotate ? 3u : unique ? 2u : replace ? 4u : 3u;
@@ -656,8 +656,9 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
     if (!*tail) return Text(std::unexpected(tail->error()));
     if ((*tail)->o != (*r)->o) return Text(fail(n + " with first, middle and last in two containers"));
   }
-  if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
+  if (result == nullptr && !resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
   const AlgoRange& s = **r;
+  if (result != nullptr) *result = s.first.container;
   QualType et = elementOf(s).getCanonicalType().getUnqualifiedType();
   if (!et->isIntegerType() || et->isBooleanType())
     return Text(fail(n + " needs integer elements (not translated yet)"));
@@ -677,7 +678,8 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
     };
     return Text(head + rangeHead(u, n) + "__CPROVER_assert(" + s.l + " == " + u.f + ", " +
                 quoted("precondition of '" + n + "': middle is in [first, last]") + "); " + reverse(s.f, s.l) +
-                reverse(u.f, u.l) + reverse(s.f, u.l) + "})");
+                reverse(u.f, u.l) + reverse(s.f, u.l) +
+                (result != nullptr ? s.f + " + (" + u.l + " - " + u.f + "); " : std::string()) + "})");
   }
   std::string test;
   if (unique) {
@@ -706,7 +708,26 @@ std::optional<Text> Translator::arrayInPlace(const CallExpr& c, const std::strin
   return Text(head + "unsigned long " + w + " = " + s.f + "; for (unsigned long " + i + " = " + s.f + "; " +
               inRange(s, i) + "; ++" + i + ") if (" + keep + ") { " + at(w) + " = " + x + "; ++" + w +
               "; } for (unsigned long " + i + " = " + w + "; " + inRange(s, i) + "; ++" + i + ") " + x + " = " +
-              nondet(ct) + "; })");
+              nondet(ct) + "; " + (result != nullptr ? w + "; " : std::string()) + "})");
+}
+
+// SLV-226: the result of remove, remove_if, unique ([alg.remove],
+// [alg.unique]: the end of the kept elements) and rotate ([alg.rotate]:
+// first + (last - middle)) over iterators of a sequence, as a position in
+// it. Over a std::array or a std::span their results are not translated yet.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::inPlaceResult(const CallExpr& c) {
+  const FunctionDecl* f = c.getDirectCallee();
+  if (f == nullptr || isa<CXXOperatorCallExpr>(c) || c.getNumArgs() == 0) return std::nullopt;
+  std::string n = f->getQualifiedNameAsString();
+  if (n == "std::_V2::rotate") n = "std::rotate";
+  if (n != "std::remove" && n != "std::remove_if" && n != "std::unique" && n != "std::rotate") return std::nullopt;
+  if (iterSpec(c.getArg(0)->getType()) == nullptr) return std::nullopt;
+  const Expr* container = nullptr;
+  auto t = arrayInPlace(c, n, &container);
+  if (!t) return std::nullopt;
+  if (!*t) return std::unexpected(t->error());
+  if (container == nullptr) return fail(n + " whose result is used (not translated yet)");
+  return Iter{container, **t};
 }
 
 // `it == jt`, `it != jt` of positions into the same array: their indexes.

@@ -250,6 +250,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     if (std::optional<std::expected<Iter, std::string>> f = boundLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = adjacentLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = copyLoop(*c)) return *f;
+    if (std::optional<std::expected<Iter, std::string>> f = inPlaceResult(*c)) return *f;  // SLV-226
     if (std::optional<std::expected<Iter, std::string>> f = transformLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
   }

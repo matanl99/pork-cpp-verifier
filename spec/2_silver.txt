@@ -4231,8 +4231,7 @@ std::deque, ..., as std::reverse takes them), with the same translation
 and checks. std::move(first, last, d_first) of a range shall be
 std::copy's (SLV-95) under its own name: moving an integer copies it.
 Over a std::span's iterators they are not translated yet; their results
-are not translated yet, except in v.erase(std::remove(...), v.end())
-(the erase idiom, unchanged).
+are SLV-226's.
 
 SLV-225  copy_if and the backward and pairwise copies over sequences
 From a range [first, last) of a sequence, or the whole of a std::span, to
@@ -4251,3 +4250,13 @@ an iterator of a std::vector, std::deque, ... with the same element type:
     first2 holds last1 - first1 elements and, in one sequence, that the
     two ranges do not overlap; the result is first2 + (last1 - first1).
 Over a std::span as the destination they are not translated yet.
+
+SLV-226  The results of the modifying algorithms over sequences
+The result of SLV-224's remove, remove_if and unique shall be the position
+after the last kept element ([alg.remove], [alg.unique]), and rotate's
+first + (last - middle) ([alg.rotate]), as a position in the sequence that
+the iterator rules (SLV-55) then check: dereferencing it at the end is an
+error. The elements from the result on are unspecified after remove and
+unique (any value). v.erase(std::remove(...), v.end()) keeps its own
+translation. Over a std::array or a std::span the results are not
+translated yet.

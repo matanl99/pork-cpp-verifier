@@ -863,7 +863,10 @@ class Translator {
   std::optional<Text> arrayCopy(const CallExpr& c, const std::string& n);
   std::optional<Text> arrayPairCall(const CallExpr& c, const std::string& n);
   std::optional<Text> arrayCopyVariant(const CallExpr& c, const std::string& n);
-  std::optional<Text> arrayInPlace(const CallExpr& c, const std::string& n);
+  // `result`: the call's result is used; its container is set and the
+  // text's value is the result's index (SLV-226).
+  std::optional<Text> arrayInPlace(const CallExpr& c, const std::string& n, const Expr** result = nullptr);
+  std::optional<std::expected<Iter, std::string>> inPlaceResult(const CallExpr& c);
   std::optional<Text> arrayIterBinary(const BinaryOperator& b);
   std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
   std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,
