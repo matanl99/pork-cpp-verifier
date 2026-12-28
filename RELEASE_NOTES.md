@@ -227,6 +227,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   span, two positions of an array, std::less or std::greater) with the
   same insertion sort, which keeps equivalent elements in order.
 
+- **Silver: std::ranges::sort over a std::array or a C array** (SLV-131,
+  SLV-167). `std::ranges::sort(a)` on a `std::array<int, 4>` or an
+  `int a[3]` was "not silver (not supported)", and
+  `std::ranges::sort(v, std::ranges::greater{})` "not translated yet".
+  Both are now the model of std::sort over the two ends, with
+  std::ranges::less and std::ranges::greater as std::less and
+  std::greater, NaN check included.
+
 ## 0.18.0
 
 Changes since 0.17.0.

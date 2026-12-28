@@ -2525,7 +2525,11 @@ range-for. A range of two positions given to std::sort, std::fill,
 std::reverse or std::accumulate shall be the same model as over a
 std::vector (SLV-58 and the algorithms there), with N as the size of an
 owned array or a std::array: `std::sort(a, a + 4)` sorts the elements, and
-the precondition that [first, last) is a valid range is asserted. Other
+the precondition that [first, last) is a valid range is asserted.
+std::ranges::sort(a) over all of a std::array<T, N> or a C array T[N]
+(a variable or field, scalar T), without a projection, is std::sort over
+its two ends, and with std::ranges::less or std::ranges::greater as
+comparator, std::sort with std::less or std::greater (SLV-167). Other
 algorithms over pointers are not translated yet.
 
 SLV-132  A tip: at() for an index  [test: Silver.IndexOutOfRangeTipsAt, Silver.NoAtTipWithoutAt]
@@ -3177,7 +3181,9 @@ come first, and those with `!(value < e)` before those with `value < e`,
 [alg.binary.search]) and is true when an element is equivalent to value.
 std::sort(first, last, comp) with comp a std::less or std::greater object
 (of the element type or transparent) is std::sort in that order, with the
-same check for NaN. Other comparators are not translated yet.
+same check for NaN; std::ranges::sort(r, comp) with comp a
+std::ranges::less or std::ranges::greater object ([range.cmp]) likewise.
+Other comparators are not translated yet.
 std::stable_sort and std::ranges::stable_sort, in every form above that
 std::sort and std::ranges::sort take (the ranges of SLV-95 and SLV-131,
 std::less or std::greater), are the same insertion sort, with the same

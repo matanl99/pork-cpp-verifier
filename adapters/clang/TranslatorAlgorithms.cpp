@@ -1557,8 +1557,10 @@ std::optional<bool> Translator::orderObject(const Expr* e) const {
   const CXXRecordDecl* rd = e->getType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || pork::library::projectDeclaration(*rd)) return std::nullopt;
   std::string q = rd->getQualifiedNameAsString();
-  if (q == "std::greater") return true;
-  if (q == "std::less") return false;
+  // [range.cmp]: std::ranges::greater and std::ranges::less compare as
+  // std::greater<> and std::less<> do (SLV-167).
+  if (q == "std::greater" || q == "std::ranges::greater") return true;
+  if (q == "std::less" || q == "std::ranges::less") return false;
   return std::nullopt;
 }
 
@@ -1710,6 +1712,24 @@ Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
               j + " == " + b.l + "; })");
 }
 
+namespace {
+
+// N of a std::array<T, N> or of a C array T[N] (the type of a range
+// argument, behind a reference), else none.
+std::optional<std::uint64_t> fixedArrayLength(QualType t) {
+  t = t.getNonReferenceType().getCanonicalType();
+  if (const auto* a = dyn_cast<ConstantArrayType>(t.getTypePtr())) return a->getSize().getZExtValue();
+  return array_positions::stdArrayLength(t->getAsCXXRecordDecl());
+}
+
+// T of a std::array<T, N> (fixedArrayLength holds).
+QualType stdArrayElement(QualType t) {
+  const auto* spec = array_positions::stdArrayClass(t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  return spec->getTemplateArgs()[0].getAsType();
+}
+
+}  // namespace
+
 std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
@@ -1728,9 +1748,17 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
         (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()"))
       return std::nullopt;
     n = n == "std::ranges::__sort_fn::operator()" ? "std::ranges::sort" : "std::ranges::stable_sort";
-    bool defaults = true;  // jämförare och projektion som standardargument (less, identity)
-    for (unsigned i = 2; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
-    if (c.getNumArgs() < 2 || !defaults || sequenceSpec(c.getArg(1)->getType()) == nullptr || !stablePath(c.getArg(1)))
+    // The comparator: the default std::ranges::less, or ranges::less or
+    // ranges::greater given (SLV-167). The projection: the default
+    // std::identity only.
+    bool defaults = c.getNumArgs() >= 2;
+    if (c.getNumArgs() >= 3 && !isa<CXXDefaultArgExpr>(c.getArg(2))) {
+      greater = orderObject(c.getArg(2));
+      defaults = defaults && greater.has_value();
+    }
+    for (unsigned i = 3; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
+    if (!defaults || !stablePath(c.getArg(1)) ||
+        (sequenceSpec(c.getArg(1)->getType()) == nullptr && !fixedArrayLength(c.getArg(1)->getType())))
       return Text(fail(n + " with these arguments (not translated yet)"));
     whole = c.getArg(1);
   } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::stable_sort" ||
@@ -1758,7 +1786,23 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     return std::nullopt;
   }
   AlgoRange r;
-  if (whole != nullptr) {
+  if (const auto length = whole != nullptr ? fixedArrayLength(whole->getType()) : std::nullopt) {
+    // SLV-131: all of a std::array or a C array, as std::sort over its two
+    // ends: the elements in `.v`, the size N from the type.
+    QualType et = whole->getType().getNonReferenceType()->isArrayType()
+                      ? QualType(whole->getType().getNonReferenceType()->getArrayElementTypeNoTypeQual(), 0)
+                      : stdArrayElement(whole->getType());
+    et = et.getCanonicalType();
+    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    TRY(o, expr(whole));
+    TRY(ct, cType(et));
+    std::string k = std::to_string(++loops_);
+    r = AlgoRange{{whole, "0ul"}, {whole, std::to_string(*length) + "ul"}, o, "pork_af" + k, "pork_al" + k, ct, nullptr};
+    r.element = et;
+    r.data = ".v";
+    r.size = std::to_string(*length) + "ul";
+  } else if (whole != nullptr) {
     const auto* spec = sequenceSpec(whole->getType());
     QualType et = optionalValue(*spec).getCanonicalType();
     if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
@@ -2599,6 +2643,12 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
+  // SLV-131: std::ranges::sort over a std::array or a C array, which has no
+  // iterator among its arguments.
+  if (const FunctionDecl* f = c.getDirectCallee();
+      f != nullptr && isa<CXXOperatorCallExpr>(&c) && c.getNumArgs() >= 2 &&
+      f->getQualifiedNameAsString() == "std::ranges::__sort_fn::operator()" && fixedArrayLength(c.getArg(1)->getType()))
+    return algoCall(c);
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c))
