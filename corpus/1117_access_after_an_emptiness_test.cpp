@@ -2,8 +2,8 @@
 // of a std class whose member of that name is only const (std::string_view,
 // std::span) read the object as the member does. A test of its emptiness
 // stays across them, and two of them in one expression are no calls with
-// side effects. On a std::vector, a std::string or a class of the
-// program's own nothing changes.
+// side effects. On a class of the program's own nothing changes; std::data
+// of a std::vector reads it as v.data() does (STN-191).
 
 #include <iterator>
 #include <ranges>
@@ -98,9 +98,10 @@ char other_view(std::string_view s, std::string_view t) {
   return *p;
 }
 
-// std::vector's data() is not only const: the call is still a change.
-// rules: STN-78
-// expect: not-stone: side effect inside expression: call to 'std::data<std::vector<int>>' modifies its arguments
+// std::vector's data() is not only const, but std::data(v) changes no more
+// than v.data(), which is no change next to another call.
+// rules: STN-78, STN-191
+// expect: stone: assuming
 int vector_data(std::vector<int>& v) {
   if (v.empty()) return 0;
   return *std::data(v);

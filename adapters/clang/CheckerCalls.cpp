@@ -1906,9 +1906,11 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   if (ref == nullptr) return Mode::value;
   if (ref->getPointeeType().isConstQualified()) return Mode::constRef;
   // Getting the array address only reads the argument (std::data(a), and
-  // std::begin(a) and std::end(a) of a built-in array). Writes through the
-  // result belong to the enclosing expression.
-  if ((library::arrayData(callee) || library::arrayBound(callee) || library::viewData(callee)) &&
+  // std::begin(a) and std::end(a) of a built-in array; std::data(c) of a
+  // view, a vector or a string). Writes through the result belong to the
+  // enclosing expression.
+  if ((library::arrayData(callee) || library::arrayBound(callee) || library::viewData(callee) ||
+       library::ownerData(callee)) &&
       types_.libraryReads(callee))
     return Mode::constRef;
   // STN-72, [forward]: std::forward<T&>(x) is x as an lvalue

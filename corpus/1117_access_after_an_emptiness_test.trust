@@ -8,5 +8,6 @@ type std::allocator
 std::begin
 std::ranges::begin
 view:std::data
+owner:std::data
 view:std::ranges::data
 view:std::ranges::cdata

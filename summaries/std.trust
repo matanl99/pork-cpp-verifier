@@ -641,6 +641,10 @@ array:std::data
 # initializer_list (il.begin(), [support.initlist.range]): null for an
 # empty view unless it is known not to be empty.
 view:std::data
+# std::data of a std::vector or a std::basic_string: c.data(), the vector's
+# null when it is empty, the string's never ([vector.data],
+# [string.accessors]).
+owner:std::data
 view:std::ranges::data
 view:std::ranges::cdata
 # [iterator.range]: std::begin(c) is c.begin(), and so on.

@@ -706,7 +706,7 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
     q.isConstructor = isa<CXXConstructorDecl>(md);
   } else {
     q.name = fd->getNameAsString();
-    if (q.name == "data" && !library::arrayData(*fd)) return {};
+    if (q.name == "data" && !library::arrayData(*fd) && !library::ownerData(*fd)) return {};
     q.qualified = trustName(*fd);
   }
   return lib.find(q).value_or(LoanRule{});

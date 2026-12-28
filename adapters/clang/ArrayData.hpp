@@ -107,10 +107,33 @@ inline bool viewData(const clang::FunctionDecl& f) {
   return t->isLValueReferenceType() && constDataClass(t);
 }
 
+// std::data(c) on a std::vector or a std::basic_string as the library
+// declares them (no specialization of the program's): c.data(), std's own
+// code, which changes nothing in c ([iterator.range], [vector.data],
+// [string.accessors]). The non-const data() is chosen for a non-const c;
+// what is written through its result is the enclosing expression's, as for
+// c.data() itself. The result follows c.data(): null for an empty vector,
+// never for a string.
+inline bool ownerData(const clang::FunctionDecl& f) {
+  using namespace clang;
+  if (!f.getIdentifier() || f.getName() != "data" || isa<CXXMethodDecl>(&f) || !systemDeclaration(f) ||
+      !inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
+      !f.getParamDecl(0)->getType()->isLValueReferenceType())
+    return false;
+  const auto* c = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      f.getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (c == nullptr || c->getSpecializationKind() != TSK_ImplicitInstantiation || !systemDeclaration(*c)) return false;
+  const std::string n = c->getSpecializedTemplate()->getQualifiedNameAsString();
+  return n == "std::vector" || n == "std::basic_string";
+}
+
 // The key std.trust names the free form by (its template is std::data for
 // every container; only these forms are trusted). Empty: the call's own name.
 inline std::string dataTrustKey(const clang::FunctionDecl& f) {
-  return arrayData(f) ? "array:std::data" : viewData(f) ? "view:std::data" : std::string();
+  return arrayData(f)   ? "array:std::data"
+         : viewData(f)  ? "view:std::data"
+         : ownerData(f) ? "owner:std::data"
+                        : std::string();
 }
 
 // `c.name()` with no arguments: the call, its method, the object c and the
