@@ -304,6 +304,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   assignment does. Reading the value (`*p`, `p->m`, `p.value()`,
   `value_or`) is still rejected.
 
+- **Stone: std::equal over two ranges of one object** (STN-77).
+  `std::equal(a.begin(), a.begin() + 2, a.begin() + 2)` with non-const
+  iterators was "iterator arguments 1 and 3 of 'std::equal' may point into
+  the same object ... The algorithm may write through one of them", though
+  std::equal writes nothing; std::mismatch was already accepted. std::equal
+  and std::ranges::equal now read their ranges in the std summary.
+  std::swap_ranges, which writes both, is unchanged.
+
 ## 0.19.0
 
 Changes since 0.18.0.

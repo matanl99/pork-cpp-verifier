@@ -458,7 +458,7 @@ free rbegin(range,...) rend(range,...) crbegin(range,...) crend(range,...) : acc
 free distance(range,...) : reads
 free copy(range,...) copy_if(range,...) move(range,...) : default reach(1,0) resultInEach
 free copy_backward(range,...) move_backward(range,...) : default reachBack(1,0) resultInEach
-free equal(range,range,...) : default
+free equal(range,range,...) : reads
 # [alg.transform] p8: "result may be equal to first1 or first2"; in a
 # range form first1 is ranges::begin(r), written as the same expression.
 free transform(range,...) : default beginOf(0,1) reach(1,0) resultInEach
@@ -668,11 +668,15 @@ free reverse_copy(iterator,iterator,any) unique_copy(iterator,iterator,any,...) 
 free rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) reach(3,0) resultInEach
 free shift_left(iterator,iterator,any) shift_right(iterator,iterator,any) shuffle(iterator,iterator,any) : default interval(0,1)
 free rotate_copy(range,...) : default positionIn(0,1) resultInEach
-# [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
-free equal swap_ranges : default interval(0,1) interval(2,3) resultInEach
+# [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone). equal
+# reads both and gives a bool ([alg.equal]: it writes nothing; a predicate
+# is a call checked on its own, as for mismatch); swap_ranges writes both.
+free equal : reads interval(0,1) interval(2,3)
+free swap_ranges : default interval(0,1) interval(2,3) resultInEach
 # The forms with first2 alone read (equal) or swap (swap_ranges) as many
 # positions from first2 as [first1, last1) has (STN-191).
-free std::equal(iterator,iterator,iterator) std::swap_ranges(iterator,iterator,iterator) : default interval(0,1) reach(2,0)
+free std::equal(iterator,iterator,iterator) : reads interval(0,1) reach(2,0)
+free std::swap_ranges(iterator,iterator,iterator) : default interval(0,1) reach(2,0)
 # [algorithms.parallel.overloads]: an overload with an execution policy takes
 # the same arguments after it as the one without (STN-204).
 free std::for_each(policy,iterator,iterator,any) : default interval(1,2)
