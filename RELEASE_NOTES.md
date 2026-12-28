@@ -277,6 +277,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Silver`. Silver does not translate pointer iterators yet, so these
   functions stay Stone.
 
+- **Stone: raw-storage algorithms are rejected with a named reason**
+  (STN-263). std::uninitialized_*, destroy, destroy_n, destroy_at and
+  construct_at (std and std::ranges) were "the iterator arguments ... have
+  no roles in summaries/std.txt" or "no definition in the analysed
+  sources (trust it ...)". They stay rejected, since trusting them would
+  need a model of object lifetimes, and the reason now says so and points
+  to a container (std::vector, std::optional).
+
 ## 0.19.0
 
 Changes since 0.18.0.

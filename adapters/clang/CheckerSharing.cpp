@@ -733,6 +733,39 @@ bool Checker::readOnlyUse(const Expr* e) const {
   }
 }
 
+// STN-263: the algorithms of [specialized.algorithms] begin and end the
+// lifetime of objects in raw storage. Trusting them would need a model of
+// which elements are made, live and destroyed ([basic.life]): a read after
+// std::destroy, or a destroy twice, is undefined and no sanitizer sees it.
+// They are rejected with this reason, also when a trust file names them,
+// and the reason steers to a container.
+Reason Checker::rawStorageAlgorithm(const FunctionDecl& callee) {
+  if (!inSystemHeader(callee)) return std::nullopt;
+  std::string shown = niebloidName(callee);  // std::ranges::destroy
+  std::string name;
+  if (shown.starts_with("std::ranges::")) {
+    name = shown.substr(std::string_view("std::ranges::").size());
+  } else {
+    if (isa<CXXMethodDecl>(callee) || !callee.isInStdNamespace() || callee.getIdentifier() == nullptr)
+      return std::nullopt;
+    name = callee.getName().str();
+    shown = "std::" + name;
+  }
+  static const std::set<std::string, std::less<>> family = {
+      "uninitialized_copy",    "uninitialized_copy_n",
+      "uninitialized_move",    "uninitialized_move_n",
+      "uninitialized_fill",    "uninitialized_fill_n",
+      "uninitialized_default_construct", "uninitialized_default_construct_n",
+      "uninitialized_value_construct",   "uninitialized_value_construct_n",
+      "destroy",               "destroy_n",
+      "destroy_at",            "construct_at"};
+  if (!family.contains(name)) return std::nullopt;
+  return "calls " + shown +
+         ", a raw-storage algorithm ([specialized.algorithms]) that begins or ends the lifetime of objects, which "
+         "Stone does not follow: make and destroy the objects through a container (std::vector, std::optional) "
+         "(STN-263)";
+}
+
 // STN-118: make_unique_for_overwrite/make_shared_for_overwrite
 // standardinitierar (`new T`, [unique.ptr.create]): en skalär eller ett fält
 // utan initierare får ett obestämt värde.
@@ -964,6 +997,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
                                                                   !ctor->isCopyOrMoveConstructor())
     return ostreamIterator(c, *ctor);
   if (auto r = forOverwrite(*c.callee)) return r;
+  if (auto r = rawStorageAlgorithm(*c.callee)) return r;
   if (auto r = reversedRange(c)) return r;
   if (auto r = pointerReach(c)) return r;
   if (auto r = formatArguments(c)) return r;

@@ -889,6 +889,7 @@ class Checker {
   static bool constTarget(QualType t);
   bool readOnlyUse(const Expr* e) const;
   Reason forOverwrite(const FunctionDecl& callee);
+  Reason rawStorageAlgorithm(const FunctionDecl& callee);
   static bool formatOutput(const FunctionDecl& fd);
   static bool printsOutput(const FunctionDecl& fd);
   static bool formattable(const Expr* arg);

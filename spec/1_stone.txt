@@ -7276,3 +7276,20 @@ relation ([alg.unique], [alg.is.permutation], [list.ops]): the negation
 of one is irreflexive. Any other use of its result (a local, a
 field, a return, a direct call), std::not_fn of a lambda or of a function
 object, and an execution policy (STN-204) stay rejected.
+
+STN-263  Raw-storage algorithms  [rejects]
+A call of an algorithm of [specialized.algorithms] shall be rejected:
+std::uninitialized_copy, uninitialized_copy_n, uninitialized_move,
+uninitialized_move_n, uninitialized_fill, uninitialized_fill_n,
+uninitialized_default_construct, uninitialized_default_construct_n,
+uninitialized_value_construct, uninitialized_value_construct_n, destroy,
+destroy_n, destroy_at and construct_at, and their std::ranges function
+objects. They begin or end the lifetime of objects in storage
+([basic.life]); trusting them would need a model of which elements are
+made, live and destroyed, since a read after std::destroy, a destroy
+twice or a destroy of an object never made is undefined and no sanitizer
+reports it. The reason names the call and steers to a container, also
+when a trust file names the function: `calls std::destroy, a raw-storage
+algorithm ([specialized.algorithms]) that begins or ends the lifetime of
+objects, which Stone does not follow: make and destroy the objects through
+a container (std::vector, std::optional) (STN-263)`.
