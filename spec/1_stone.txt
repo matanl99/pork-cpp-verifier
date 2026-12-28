@@ -1043,7 +1043,11 @@ pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
     pointer to a function (a comparator `std::sort(a, a + 4, less_int)`) is
     no such pointer argument in a call whose result is discarded: it
     points into no array, and what it calls follows its own rules
-    (STN-177); a result such as std::find_if's may be the end;
+    (STN-177); a result such as std::find_if's may be the end; a
+    std::ranges algorithm, a call operator of a function object in
+    std::ranges (`std::ranges::sort(a, a + 4);`), is such a std function
+    when its result is discarded, its arguments counted without the
+    object;
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
     std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],

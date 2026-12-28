@@ -1829,24 +1829,43 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
         (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()"))
       return std::nullopt;
     n = n == "std::ranges::__sort_fn::operator()" ? "std::ranges::sort" : "std::ranges::stable_sort";
-    // The comparator: the default std::ranges::less, or ranges::less or
-    // ranges::greater given (SLV-167). The projection: the default
-    // std::identity only.
+    // SLV-204: the iterator form (first, last, comp, proj): arguments 1
+    // and 2 are iterators or pointers of one type (the sentinel is the
+    // iterator). Else the range form (r, comp, proj).
+    auto iterator = [&](const Expr* e) {
+      QualType t = e->getType().getCanonicalType().getNonReferenceType();
+      return t->isPointerType() || iterSpec(t) != nullptr;
+    };
+    const bool pair = c.getNumArgs() >= 3 && !isa<CXXDefaultArgExpr>(c.getArg(2)) && iterator(c.getArg(1)) &&
+                      ctx_.hasSameUnqualifiedType(c.getArg(1)->getType().getNonReferenceType(),
+                                                  c.getArg(2)->getType().getNonReferenceType());
+    const unsigned ci = pair ? 3 : 2;
+    // The comparator: the default std::ranges::less, ranges::less or
+    // ranges::greater given (SLV-167), or one of the program (SLV-203).
     bool defaults = c.getNumArgs() >= 2;
-    if (c.getNumArgs() >= 3 && !isa<CXXDefaultArgExpr>(c.getArg(2))) {
-      greater = orderObject(c.getArg(2));
-      if (!greater) comp = c.getArg(2);
+    if (c.getNumArgs() > ci && !isa<CXXDefaultArgExpr>(c.getArg(ci))) {
+      greater = orderObject(c.getArg(ci));
+      if (!greater) comp = c.getArg(ci);
     }
     // SLV-202: the projection `&P::k` (STN-261), a field of the elements.
-    if (c.getNumArgs() >= 4 && !isa<CXXDefaultArgExpr>(c.getArg(3))) {
-      key = projectedField(c.getArg(3));
+    if (c.getNumArgs() > ci + 1 && !isa<CXXDefaultArgExpr>(c.getArg(ci + 1))) {
+      key = projectedField(c.getArg(ci + 1));
       defaults = defaults && key != nullptr;
     }
-    for (unsigned i = 4; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
-    if (!defaults || !stablePath(c.getArg(1)) ||
-        (sequenceSpec(c.getArg(1)->getType()) == nullptr && !fixedArrayLength(c.getArg(1)->getType())))
-      return Text(fail(n + " with these arguments (not translated yet)"));
-    whole = c.getArg(1);
+    for (unsigned i = ci + 2; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
+    if (!defaults) return Text(fail(n + " with these arguments (not translated yet)"));
+    if (pair) {
+      first = c.getArg(1);
+      last = c.getArg(2);
+    } else {
+      // A std::span (SLV-204) as well as a sequence or an array.
+      QualType wt = c.getArg(1)->getType();
+      if (!stablePath(c.getArg(1)) ||
+          (sequenceSpec(wt) == nullptr && !fixedArrayLength(wt) &&
+           silverSpanSpec(wt.getNonReferenceType()) == nullptr))
+        return Text(fail(n + " with these arguments (not translated yet)"));
+      whole = c.getArg(1);
+    }
   } else if (n == "std::fill" || n == "std::reverse" || n == "std::sort" || n == "std::stable_sort" ||
              n == "std::accumulate" || n == "std::iota" || n == "std::binary_search") {
     // SLV-157: std::fill with an execution policy writes every element once,
@@ -1889,6 +1908,10 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     r.element = et;
     r.data = ".v";
     r.size = std::to_string(*length) + "ul";
+  } else if (whole != nullptr && silverSpanSpec(whole->getType().getNonReferenceType()) != nullptr) {
+    auto sr = spanRange(n, whole, true, comp != nullptr || key != nullptr);  // SLV-204: all of a std::span
+    if (!sr) return Text(std::unexpected(sr.error()));
+    r = *sr;
   } else if (whole != nullptr) {
     const auto* spec = sequenceSpec(whole->getType());
     QualType et = optionalValue(*spec).getCanonicalType();
@@ -1899,17 +1922,20 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     std::string k = std::to_string(++loops_);
     r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
   } else if (const Expr* s = wholeSpan(first, last)) {  // SLV-95: all of a std::span
-    auto sr = spanRange(n, s, n != "std::fill", comp != nullptr);
+    auto sr = spanRange(n, s, n != "std::fill", comp != nullptr || key != nullptr);
     if (!sr) return Text(std::unexpected(sr.error()));
     r = *sr;
-  } else if (auto pr = positionRange(n, first, last, n != "std::fill", comp != nullptr)) {  // STN-191
+  } else if (auto pr = positionRange(n, first, last, n != "std::fill", comp != nullptr || key != nullptr)) {  // STN-191
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
   } else {
-    auto ar = algoRange(n, first, last, n != "std::fill", comp != nullptr);
+    auto ar = algoRange(n, first, last, n != "std::fill", comp != nullptr || key != nullptr);
     if (!ar) return Text(std::unexpected(ar.error()));
     r = *ar;
   }
+  // SLV-202: the projection's field is one of the elements' class.
+  if (key != nullptr && !projectable(elementOf(r).getCanonicalType(), key))
+    return Text(fail(n + " with a non-scalar element type (not translated yet)"));
   std::string k = std::to_string(loops_);
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   std::string head = rangeHead(r, n);
@@ -2826,13 +2852,13 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
-  // SLV-131: std::ranges::sort and std::ranges::stable_sort over a
-  // std::array or a C array, which have no iterator among their arguments.
+  // SLV-131, SLV-204: std::ranges::sort and std::ranges::stable_sort, in
+  // every form: over a std::array, a C array or a std::span, which have no
+  // iterator among their arguments, and over pointers.
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && isa<CXXOperatorCallExpr>(&c) && c.getNumArgs() >= 2 &&
       (f->getQualifiedNameAsString() == "std::ranges::__sort_fn::operator()" ||
-       f->getQualifiedNameAsString() == "std::ranges::__stable_sort_fn::operator()") &&
-      fixedArrayLength(c.getArg(1)->getType()))
+       f->getQualifiedNameAsString() == "std::ranges::__stable_sort_fn::operator()"))
     return algoCall(c);
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;

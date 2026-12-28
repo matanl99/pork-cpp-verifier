@@ -556,7 +556,15 @@ class Finder : public DynamicRecursiveASTVisitor {
       stringCopy(*mc);
       return true;
     }
-    if (!library::inStdNamespace(*f)) return true;
+    // A std::ranges algorithm is a call operator of a function object in
+    // std::ranges (a niebloid), not a function in namespace std. Only a
+    // call whose result is discarded (`std::ranges::sort(a, a + 4);`): the
+    // position it returns may be the end, and nothing reads it then.
+    const auto* niebloid = isa<CXXOperatorCallExpr>(call) ? dyn_cast<CXXMethodDecl>(f) : nullptr;
+    if (!library::inStdNamespace(*f) &&
+        (niebloid == nullptr || !library::systemDeclaration(*niebloid) ||
+         !niebloid->getParent()->getQualifiedNameAsString().starts_with("std::ranges::") || !discarded(*call)))
+      return true;
     // The range: the two object pointers. A function pointer (a
     // comparator `less_int`) points into no array, and the rules of what
     // it calls are its own (STN-177), but only in a call whose result is
@@ -568,7 +576,14 @@ class Finder : public DynamicRecursiveASTVisitor {
       if (call->getArg(i)->getType()->isPointerType() &&
           !(unused && call->getArg(i)->getType()->isFunctionPointerType()))
         pointers.push_back(i);
-    if (pointers.size() != 2 || pointers[1] != pointers[0] + 1 || !isRange_(*f, pointers[0], pointers[1]))
+    // A niebloid's call (`std::ranges::sort(a, a + 4)`): argument 0 is
+    // the object; isRange_ counts the arguments without it.
+    const unsigned object = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) &&
+                                    !cast<CXXMethodDecl>(f)->isStatic()
+                                ? 1
+                                : 0;
+    if (pointers.size() != 2 || pointers[1] != pointers[0] + 1 || pointers[0] < object ||
+        !isRange_(*f, pointers[0] - object, pointers[1] - object))
       return true;
     auto first = position(call->getArg(pointers[0]), ctx_);
     auto last = position(call->getArg(pointers[1]), ctx_);

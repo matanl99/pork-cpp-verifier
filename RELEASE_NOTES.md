@@ -100,6 +100,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::ranges::sort over iterators and spans; Stone: over
+  pointers into a C array** (SLV-204, STN-191). `std::ranges::sort(v.begin(),
+  v.end())`, `std::ranges::sort(s)` with a std::span, and the same for
+  std::ranges::stable_sort were not translated, though std::sort over the
+  same elements was. `std::ranges::sort(c, c + 4)` on a C array was
+  rejected in Stone (`unsupported cast: ArrayToPointerDecay`). A std::ranges
+  algorithm whose result is discarded now counts as a std function for a
+  range of one array.
+
 - **Silver: function objects as std::sort's comparator; Stone: a function
   comparator over a C array** (SLV-203, STN-191). `std::sort(c.begin(),
   c.end(), Less{})` with a class of the program, also with a template call

@@ -3846,3 +3846,14 @@ element type is called): its value is taken once before the sort, as the
 copy the algorithm makes. A call operator that is overloaded, a lambda
 capturing by reference, and comparators of other algorithms are not
 translated yet.
+
+SLV-204  std::ranges::sort over iterators and spans
+std::ranges::sort and std::ranges::stable_sort shall also take their
+iterator form, (first, last, comp, proj) with first and last of one type,
+over the ranges std::sort(first, last) takes (SLV-95: iterators of a
+sequence or a std::span, positions in an array, STN-191), and a whole
+std::span that is a variable or a field, with the comparators of SLV-167
+and SLV-203 and the projection of SLV-202, each as in the range form; the
+check that [first, last) is a valid range is std::sort's. A span made in
+the call (`std::ranges::sort(s.subspan(1))`) is not translated yet.
+
