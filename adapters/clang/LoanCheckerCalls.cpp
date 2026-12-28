@@ -1324,6 +1324,10 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
                   State& s, const std::map<const Expr*, QualType, SrcLess>& parts) {
   for (std::size_t k = 0; k < ops.size(); ++k) {
     const Operand& o = ops[k];
+    if (md == nullptr || !niebloid(*md).empty()) {
+      storedThroughView(ops, k, call, s);
+      if (error_) return;
+    }
     QualType target;
     std::vector<PlaceRef> where;
     if (o.object) {
@@ -1489,6 +1493,60 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
     storeIn(where, incoming, call, s, own);
     if (error_) return;
   }
+}
+
+// STN-117 for a range: a view given by reference to a free function or a
+// niebloid (`std::ranges::fill(s, p)` with s a std::span) is written through. The
+// range overload does what the iterator one does with ranges::begin(s)
+// ([algorithms.requirements]), so the elements the view refers to get the
+// loans, as `std::fill(s.begin(), s.end(), p)` gives them. Below, as for an
+// iterator: a value of the element's type (or a position in elements of that
+// type) is copied in, so the elements hold what it holds; a number or
+// nullptr holds nothing; any other argument (a callable) can be stored as
+// it is. The view object itself is left to storedByCall as before.
+void LoanChecker::storedThroughView(const std::vector<Operand>& ops, std::size_t k, const Expr* call, State& s) {
+  const Operand& o = ops[k];
+  if (o.object || o.param.isNull() || !o.param->isReferenceType() || o.param->getPointeeType().isConstQualified())
+    return;
+  QualType view = o.param->getPointeeType();
+  if (view->isPointerType() || !viewLike(view)) return;
+  QualType element = elementType(view);
+  if (element.isNull() || element.isConstQualified() || !types_.loanBearing(element)) return;
+  std::vector<PlaceRef> where;
+  for (PlaceRef r : heldBy(o.e, s)) {
+    r.place = opened(r.place);
+    r.loan = -1;
+    where.push_back(r);
+  }
+  if (where.empty()) return;
+  auto sameType = [&](QualType t) {
+    return fd_.getASTContext().hasSameUnqualifiedType(t.getNonReferenceType().getCanonicalType(),
+                                                      element.getCanonicalType());
+  };
+  std::vector<PlaceRef> incoming;
+  for (std::size_t j = 0; j < ops.size(); ++j) {
+    if (j == k) continue;
+    const Operand& other = ops[j];
+    QualType t = other.e->getType().getNonReferenceType();
+    if (t->isIntegralOrEnumerationType() || t->isNullPtrType()) continue;
+    if (QualType r = iteratorReferent(t); iteratorType(t) && !r.isNull() && sameType(r)) {
+      auto inner = heldIn(values(other.e, s), r, other.e, s);
+      incoming.insert(incoming.end(), inner.begin(), inner.end());
+      continue;
+    }
+    if (operandLoanBearing(other)) {
+      auto held = other.e->isGLValue() ? heldBy(other.e, s) : values(other.e, s);
+      incoming.insert(incoming.end(), held.begin(), held.end());
+    }
+    if (sameType(t)) continue;
+    if (byReference(other))
+      for (PlaceRef r : operandPlaces(other, s)) {
+        r.place = opened(r.place);
+        r.loan = -1;
+        incoming.push_back(r);
+      }
+  }
+  if (!incoming.empty()) storeIn(where, incoming, call, s);
 }
 
 // The loans `incoming` may have been stored in `where`: a local variable gets

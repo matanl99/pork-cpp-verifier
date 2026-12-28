@@ -3652,6 +3652,16 @@ itself. The use of the elements after the lender changes is then rejected as
 for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
 and std::insert_iterator the writable type is the destination container's
 value_type. The container holds the loans of the inserted elements (STN-134).
+A view given as a range (a std::span, a gsl::Pointer class) by reference to
+such a function or to a std::ranges algorithm object (`std::ranges::fill(s,
+w)`, `std::ranges::replace(s, old, w)`) is written through in the same way:
+the range overload does what the iterator one does with ranges::begin(s)
+([algorithms.requirements]), so the elements the view refers to may get the
+loans, when their type can hold loans and is not const. As above, a value of
+the element type, or an iterator to elements of it, gives what it holds; a
+number or nullptr gives nothing (`not-stone: loans: may store a loan of 'x'`
+for `std::ranges::fill(s, &x)` with s a std::span<int*> parameter and x a
+local).
 
 STN-118  make_unique_for_overwrite  [rejects]
 std::make_unique_for_overwrite and std::make_shared_for_overwrite

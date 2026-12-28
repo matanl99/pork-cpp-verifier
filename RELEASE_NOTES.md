@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a std::ranges algorithm writes through a span** (STN-117).
+  `std::ranges::fill(s, p)`, `std::ranges::replace(s, nullptr, p)` and
+  `std::ranges::replace_if(s, pred, p)` with s a `std::span<int*>` and p
+  the address of a local were Stone, though the caller's elements then
+  point to the local after the function returns. The iterator form
+  (`std::ranges::fill(s.begin(), s.end(), p)`) was already rejected. A
+  view given as a range by reference to a std function or a std::ranges
+  algorithm now gives the elements it refers to what the value holds, as
+  the iterator form does.
+
 ### Stone and Silver
 
 ## 0.19.0
