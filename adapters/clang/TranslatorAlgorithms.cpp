@@ -2045,7 +2045,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::string before = greater.value_or(false) ? prev + " < " + at(t) : at(t) + " < " + prev;
   if (!stable && (key != nullptr || elementOf(r)->isRealFloatingType()))
     before = "(" + before + " || (!(" + prev + " < " + at(t) + ") && !(" + at(t) + " < " + prev + ") && " +
-             nondet("_Bool") + "))";
+             freeOrder() + "))";
   return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + r.o + r.data + "[" + i + "]; unsigned long " + j + " = " + i +
               "; while (" + j + " > " + r.f + " && " + before + ") { " + r.o +
@@ -2124,7 +2124,7 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
   if (!stable) {
     TRY(second, less(b2, prev, t));
     step += second;
-    pass = "(" + b1 + " || (!" + b2 + " && " + nondet("_Bool") + "))";
+    pass = "(" + b1 + " || (!" + b2 + " && " + freeOrder() + "))";
   }
   return Text("({ " + head + bindObject + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + el(i) + "; unsigned long " + j + " = " + i + "; while (" + j + " > " +

@@ -1369,6 +1369,7 @@ class Translator {
   Text knownStreamWrite(const VarDecl& vd, const Expr* chain);
   std::optional<Text> knownStreamMember(const Expr* e);
   std::string nondet(const std::string& ct);
+  std::string freeOrder();
   static std::string mangled(const std::string& ct);
   bool hasRefFields(const CXXRecordDecl* rd, int depth = 0);
   Text havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target);

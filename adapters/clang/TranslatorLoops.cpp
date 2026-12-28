@@ -1272,6 +1272,19 @@ std::string Translator::nondet(const std::string& ct) {
   return fn + "()";
 }
 
+// A free choice of a model that the standard leaves to the implementation
+// (the order of equivalent elements after an unstable sort): arbitrary in
+// a proof. The flow oracle (PORK_FLOW_ORACLE) runs the function twice with
+// the same inputs and takes any difference in the outputs for a
+// dependence, so there the choice is fixed: one implementation (the
+// stable insertion sort, a valid std::sort), deterministic as a real one.
+std::string Translator::freeOrder() {
+  out_.decls.emplace_back("macro:pork_free_order",
+                          "#ifdef PORK_FLOW_ORACLE\n#define pork_free_order(x) 0\n#else\n#define pork_free_order(x) (x)\n"
+                          "#endif\n");
+  return "pork_free_order(" + nondet("_Bool") + ")";
+}
+
 // An input of the harness: a variable of C type ct with an arbitrary value.
 // SLV-59: an object of at least kLargeObjectBytes is a static, assigned
 // its value: a local initialized from the call made cbmc keep the call's

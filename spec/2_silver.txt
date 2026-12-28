@@ -3914,7 +3914,12 @@ insertion sort moves an element past one when comp says it orders
 before; std::sort and std::ranges::sort may also move it past an
 equivalent one (neither orders before the other), by a free choice, so
 any order of equivalent elements is a result, while the stable sorts
-keep it ([stable.sort]). The check is the precondition itself, on the
+keep it ([stable.sort]). The flow oracle (--flow-oracle) fixes that
+choice and every other free choice of a sort (SLV-95 for floating-point
+elements, SLV-202 with a projection) to the stable order: it runs the
+function twice with the same inputs, and two orders of the same elements
+would look like a dependence on something else. A real sort is one
+deterministic implementation; the stable insertion sort is one of them. The check is the precondition itself, on the
 values sorted, so the caller needs no SLV-110 proof of comp's order: a
 lambda comparator no longer keeps it from silver. comp may also be a
 function object of the program, as std::transform takes one (SLV-112: a
