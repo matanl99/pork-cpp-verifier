@@ -1122,6 +1122,11 @@ Text Translator::stmt(const Stmt* s) {
     return proof + "__CPROVER_assume(0);\n}\n}\n#else\n" + plain + "#endif\n";
   }
   if (const auto* d = dyn_cast<DoStmt>(s)) {
+    if (!unrolling_)
+      if (std::optional<Induction> ind = induction(*d)) {  // SLV-125
+        TRY(proof, inductionLoop(*ind, at));
+        return orUnrolled(proof, *d);
+      }
     TRY(b, branch(d->getBody()));
     TRY(c, expr(d->getCond()));
     std::string condAt = lineOf(d->getCond()->getBeginLoc());  // villkoret står efter kroppen

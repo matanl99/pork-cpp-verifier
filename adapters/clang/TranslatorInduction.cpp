@@ -163,6 +163,17 @@ std::optional<Translator::Induction> Translator::induction(const ForStmt& f) con
   // SLV-125: `std::size_t k = K0; for (; <condition>; <step of k>)`, the
   // declaration right before the loop, as in the while form: k lives on
   // after the loop with the value it ends with.
+  // SLV-125: `for (T k = E; k > 0; --k)` with a round of statements
+  if (k == nullptr && f.getInit() != nullptr) {
+    const auto* ds = dyn_cast<DeclStmt>(f.getInit());
+    const auto* d = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (d == nullptr) return std::nullopt;
+    Induction ind;
+    ind.init = f.getInit();
+    ind.round = f.getBody();
+    if (!countdownRound(ind, *d, f.getCond(), f.getInc())) return std::nullopt;
+    return ind;
+  }
   if (k == nullptr && f.getInit() == nullptr) {
     DynTypedNodeList ps = ctx_.getParentMapContext().getParents(f);
     const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
@@ -356,12 +367,46 @@ std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) c
     before = c;
   }
   const VarDecl* k = counterDecl(before);
-  if (k == nullptr) return std::nullopt;
   const auto* inc = dyn_cast<Expr>(body->body_back());
+  if (inc == nullptr) return std::nullopt;
   Induction ind;
   ind.round = body->body_front();
   ind.incStmt = body->body_back();
-  if (inc == nullptr || !counted(ind, *k, w.getCond(), inc)) return std::nullopt;
+  if (k == nullptr) {
+    // SLV-125: `T k = E; while (k > 0) { <round> --k; }`
+    const auto* ds = dyn_cast_or_null<DeclStmt>(before);
+    const auto* d = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (d == nullptr || !countdownRound(ind, *d, w.getCond(), inc)) return std::nullopt;
+    return ind;
+  }
+  if (!counted(ind, *k, w.getCond(), inc)) return std::nullopt;
+  return ind;
+}
+
+// SLV-125: `k = K0; do { <round> <step of k>; } while (k < E);`, the
+// declaration of k right before the loop, a round of statements (no step
+// with PORK_POST), and the condition k < E or k + C <= E: with k != E or
+// E - k > 0 the first round runs also when E is K0, and k passes E.
+std::optional<Translator::Induction> Translator::induction(const DoStmt& d) const {
+  const auto* body = dyn_cast<CompoundStmt>(d.getBody());
+  if (body == nullptr || body->size() != 2) return std::nullopt;
+  DynTypedNodeList ps = ctx_.getParentMapContext().getParents(d);
+  const auto* outer = ps.size() == 1 ? ps[0].get<CompoundStmt>() : nullptr;
+  if (outer == nullptr) return std::nullopt;
+  const Stmt* before = nullptr;
+  for (const Stmt* c : outer->body()) {
+    if (c == &d) break;
+    before = c;
+  }
+  const VarDecl* k = counterDecl(before);
+  const auto* inc = dyn_cast<Expr>(body->body_back());
+  if (k == nullptr || inc == nullptr) return std::nullopt;
+  Induction ind;
+  ind.round = body->body_front();
+  ind.incStmt = body->body_back();
+  if (!counted(ind, *k, d.getCond(), inc)) return std::nullopt;
+  if (!ind.generic || ind.notEqual || ind.difference) return std::nullopt;
+  ind.doWhile = true;
   return ind;
 }
 
@@ -391,6 +436,37 @@ bool Translator::countedDown(Induction& ind, const VarDecl& k, const Expr* condi
   ind.width = 1;
   ind.backward = true;
   return inductionRound(ind.round, ind) && ind.partData == nullptr;
+}
+
+// SLV-125: `for (T k = E; k > 0; --k)` (or k--), T a std::size_t or a
+// signed type (int, long, long long) that E has too, and a round of
+// statements: the rounds run with k = E down to 1, so --k neither wraps
+// nor overflows (a negative E runs none).
+bool Translator::countdownRound(Induction& ind, const VarDecl& k, const Expr* condition,
+                                const Expr* decrement) const {
+  if (k.getInit() == nullptr || k.getType().isVolatileQualified() || k.getType()->isReferenceType() ||
+      !k.hasLocalStorage() || condition == nullptr || decrement == nullptr)
+    return false;
+  QualType kt = k.getType().getUnqualifiedType();
+  const bool isSigned =
+      ctx_.hasSameType(kt, ctx_.IntTy) || ctx_.hasSameType(kt, ctx_.LongTy) || ctx_.hasSameType(kt, ctx_.LongLongTy);
+  if (!isSigned && !ctx_.hasSameType(kt, ctx_.getSizeType())) return false;
+  if (!ctx_.hasSameUnqualifiedType(k.getInit()->IgnoreParenImpCasts()->getType(), kt)) return false;
+  const auto* cond = dyn_cast<BinaryOperator>(condition->IgnoreParenImpCasts());
+  if (cond == nullptr || cond->getOpcode() != BO_GT || refTo(cond->getLHS(), &k) == nullptr) return false;
+  auto zero = cond->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+  const auto* dec = dyn_cast<UnaryOperator>(decrement->IgnoreParens());
+  if (!zero || !zero->isZero() || dec == nullptr || !dec->isDecrementOp() || refTo(dec->getSubExpr(), &k) == nullptr)
+    return false;
+  if (!fixedBound(k.getInit(), k, ind)) return false;
+  ind.counter = &k;
+  ind.cond = condition;
+  ind.inc = decrement;
+  ind.bound = k.getInit();
+  ind.width = 1;
+  ind.countdown = true;
+  ind.signedCounter = isSigned;
+  return genericRound(ind, k);
 }
 
 // The condition, the step of k and the round of a counted loop.
@@ -428,10 +504,19 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     ind.fits = true;
   } else if (cond->getOpcode() == BO_NE && earlier.empty() && refTo(cond->getLHS(), k) != nullptr) {
     ind.notEqual = true;
+  } else if (const auto* sub = dyn_cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts());
+             cond->getOpcode() == BO_GT && earlier.empty() && sub != nullptr && sub->getOpcode() == BO_Sub &&
+             refTo(sub->getRHS(), k) != nullptr) {
+    auto zero = cond->getRHS()->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_);
+    if (!zero || !zero->isZero()) return false;
+    ind.difference = true;
   } else if (cond->getOpcode() != BO_LT || refTo(cond->getLHS(), k) == nullptr) {
     return false;
   }
-  ind.size = dyn_cast<CXXMemberCallExpr>(cond->getRHS()->IgnoreParenImpCasts());
+  // E: the right of k < E, or the left of E - k > 0
+  const Expr* limit = ind.difference ? cast<BinaryOperator>(cond->getLHS()->IgnoreParenImpCasts())->getLHS()
+                                     : cond->getRHS();
+  ind.size = dyn_cast<CXXMemberCallExpr>(limit->IgnoreParenImpCasts());
   const auto* dataRef = ind.size != nullptr && ind.size->getNumArgs() == 0 && ind.size->getMethodDecl() != nullptr &&
                                 memberName(*ind.size->getMethodDecl()) == "size" &&
                                 sizedContainer(ind.size->getObjectType())
@@ -445,20 +530,20 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     ind.size = nullptr;
     ind.data = nullptr;
     QualType kt = k->getType().getUnqualifiedType();
-    ind.signedCounter = cond->getOpcode() == BO_LT && earlier.empty() &&
+    ind.signedCounter = (cond->getOpcode() == BO_LT || ind.difference) && earlier.empty() &&
                         (ctx_.hasSameType(kt, ctx_.IntTy) || ctx_.hasSameType(kt, ctx_.LongTy) ||
                          ctx_.hasSameType(kt, ctx_.LongLongTy)) &&
-                        ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), kt);
+                        ctx_.hasSameUnqualifiedType(limit->getType(), kt);
     QualType bt = ind.signedCounter ? kt : ctx_.getSizeType();
-    if (!ctx_.hasSameUnqualifiedType(k->getType(), bt) || !ctx_.hasSameUnqualifiedType(cond->getRHS()->getType(), bt) ||
-        !fixedBound(cond->getRHS(), *k, ind))
+    if (!ctx_.hasSameUnqualifiedType(k->getType(), bt) || !ctx_.hasSameUnqualifiedType(limit->getType(), bt) ||
+        !fixedBound(limit, *k, ind))
       return false;
-    ind.bound = cond->getRHS();
+    ind.bound = limit;
   }
   std::optional<std::uint64_t> step = counterStep(increment, *k);
   if (!step) return false;
   ind.width = *step;
-  if (Induction before = ind; ind.notEqual || ind.signedCounter || !inductionRound(ind.round, ind)) {
+  if (Induction before = ind; ind.notEqual || ind.difference || ind.signedCounter || !inductionRound(ind.round, ind)) {
     ind = std::move(before);
     if (!genericRound(ind, *k)) return false;
   }
@@ -468,6 +553,13 @@ bool Translator::counted(Induction& ind, const VarDecl& kd, const Expr* conditio
     auto k0 = k->getInit() != nullptr ? k->getInit()->getIntegerConstantExpr(ctx_) : std::nullopt;
     if (!k0 || !k0->isZero() || ind.width != 1 || !ctx_.hasSameUnqualifiedType(k->getType(), ctx_.getSizeType()))
       return false;
+  }
+  // E - k > 0 is k < E in every round when k starts at 0 and steps by 1:
+  // then 0 <= k <= E, so E - k neither wraps nor overflows (a signed E may
+  // be negative: E - 0 is E, and the loop does not run).
+  if (ind.difference) {
+    auto k0 = k->getInit() != nullptr ? k->getInit()->getIntegerConstantExpr(ctx_) : std::nullopt;
+    if (!k0 || !k0->isZero() || ind.width != 1) return false;
   }
   // A signed counter starts at a constant of at least 0 and steps by 1.
   if (ind.signedCounter) {
@@ -1453,12 +1545,9 @@ Text Translator::roundLoopInvariant(const Stmt* body) {
   return "(" + *t + ")";
 }
 
-Text Translator::genericLoop(const Induction& ind, const std::string& at) {
-  TRY(init, stmt(ind.init));
-  TRY(c, expr(ind.cond));
-  TRY(inc, expr(ind.inc));
-  TRY(kt, cType(ind.counter->getType()));
-  TRY(size, expr(ind.bound));
+// What a later round of a generic round starts from: any value of the
+// locals the round writes, and of the elements it writes in spans.
+Text Translator::roundHavoc(const Induction& ind) {
   std::string havoc;
   for (const VarDecl* v : ind.roundState) {
     TRY(h, havocInto(v->getType(), varName(*v), true));
@@ -1470,6 +1559,20 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
     TRY(h, havocSpan(*silverSpanSpec(d->getType().getNonReferenceType()), target));
     havoc += h;
   }
+  return havoc;
+}
+
+// SLV-125: the do-while form, `k = K0; do { <round> <step of k>; } while
+// (k < E);` (or k + C <= E). The first round runs as written; a later
+// one starts from any k of the counter's sequence where the condition
+// holds. A round after which the condition holds goes on to the next: the
+// invariant is checked and the path ends. One after which it fails, or that breaks, goes on
+// after the loop.
+Text Translator::genericDoLoop(const Induction& ind, const std::string& at) {
+  TRY(c, expr(ind.cond));
+  TRY(inc, expr(ind.inc));
+  TRY(kt, cType(ind.counter->getType()));
+  TRY(havoc, roundHavoc(ind));
   std::string inv = "1", what;
   if (!ind.roundSteps.empty()) {
     TRY(x, roundInvariant(ind.roundSteps, &what));
@@ -1479,20 +1582,72 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   TRY(b, branch(ind.round));
   std::string k = varName(*ind.counter);
   llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
+  const std::string suffix = ind.signedCounter ? "" : "ul";
+  std::string from = llvm::toString(k0, 10) + suffix, m = std::to_string(ind.width) + suffix;
+  std::string condAt = lineOf(ind.cond->getBeginLoc());
+  std::string out = "{\nif (" + nondet("_Bool") + ") {\n";  // a later round
+  out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
+  out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  if (ind.fits) {
+    // k + C <= E without a wrap of k + C, as for the for loop
+    TRY(size, expr(ind.bound));
+    std::string margin = std::to_string(ind.margin) + "ul";
+    out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
+  }
+  out += "  __CPROVER_assume(" + c + ");\n";
+  if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
+  if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
+  out += "}\n" + at + "do {\n" + b;
+  if (!ind.signedCounter)
+    out += lineOf(ind.incStmt->getBeginLoc()) + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m +
+           ", " + quoted("loop counter wraps around") + ");\n";
+  out += reached(ind.incStmt) + "  " + inc + ";\n";
+  // the condition holds: the next round is a later one
+  out += condAt + "if (" + c + ") {\n";
+  if (!ind.roundSteps.empty()) out += condAt + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
+  if (!given.empty()) out += condAt + "__CPROVER_assert(" + given + ", " + quoted(loopInvariantKept) + ");\n";
+  out += "  __CPROVER_assume(0);\n}\n} while (0);\n}\n";
+  return out;
+}
+
+Text Translator::genericLoop(const Induction& ind, const std::string& at) {
+  TRY(init, stmt(ind.init));
+  TRY(c, expr(ind.cond));
+  TRY(inc, expr(ind.inc));
+  TRY(kt, cType(ind.counter->getType()));
+  TRY(size, expr(ind.bound));
+  TRY(havoc, roundHavoc(ind));
+  std::string inv = "1", what;
+  if (!ind.roundSteps.empty()) {
+    TRY(x, roundInvariant(ind.roundSteps, &what));
+    inv = x;
+  }
+  TRY(given, roundLoopInvariant(ind.round));
+  TRY(b, branch(ind.round));
+  std::string k = varName(*ind.counter);
   // a signed counter's constants keep its type: an unsigned K0 would let
   // a negative k pass k >= K0
   const std::string suffix = ind.signedCounter ? "" : "ul";
-  std::string from = llvm::toString(k0, 10) + suffix, m = std::to_string(ind.width) + suffix;
-  std::string first = k + "__first";
+  std::string m = std::to_string(ind.width) + suffix;
+  std::string first = k + "__first", top = k + "__top";
   std::string out = "{\n" + init + "_Bool " + first + " = 1;\n";
+  // the countdown starts at E, read once: a later round has 1 <= k <= E
+  if (ind.countdown) out += kt + " " + top + " = " + k + ";\n";
   out += "if (" + nondet("_Bool") + ") {\n";  // a later round
   out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
-  out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  if (ind.countdown) {
+    out += "  __CPROVER_assume(" + k + " >= 1" + suffix + " && " + k + " <= " + top + ");\n";
+  } else {
+    llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
+    std::string from = llvm::toString(k0, 10) + suffix;
+    out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  }
   std::string margin = std::to_string(ind.margin) + "ul";
   if (ind.fits)
     out += "  __CPROVER_assume(" + margin + " <= " + size + " && " + k + " <= " + size + " - " + margin + ");\n";
+  // before the condition, whose E - k is checked for overflow as it is read
+  if (ind.notEqual || ind.difference) out += "  __CPROVER_assume(" + k + " < " + size + ");\n";
   out += "  __CPROVER_assume(" + c + ");\n";
-  if (ind.notEqual) out += "  __CPROVER_assume(" + k + " < " + size + ");\n";
   if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
   if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
   out += "}\n";
@@ -1504,8 +1659,8 @@ Text Translator::genericLoop(const Induction& ind, const std::string& at) {
   if (!ind.roundSteps.empty()) out += at + "__CPROVER_assert(" + inv + ", " + quoted(what) + ");\n";
   if (!given.empty()) out += at + "__CPROVER_assert(" + given + ", " + quoted(loopInvariantKept) + ");\n";
   out += "  __CPROVER_assume(0);\n  }\n  " + first + " = 0;\n";
-  if (ind.signedCounter) {
-    // k < E, E of k's type: ++k stays in range
+  if (ind.signedCounter || ind.countdown) {
+    // k < E, E of k's type: ++k stays in range; k >= 1: --k does too
   } else if (!ind.fits)
     out += at + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m + ", " +
            quoted("loop counter wraps around") + ");\n";
@@ -1604,6 +1759,7 @@ Text Translator::genericRangeLoop(const CXXForRangeStmt& rf, const GenericRange&
 }
 
 Text Translator::inductionLoop(const Induction& ind, const std::string& at) {
+  if (ind.doWhile) return genericDoLoop(ind, at);
   if (ind.backward) return inductionDown(ind, at);
   if (ind.input != nullptr) return inductionInput(ind, at);
   if (ind.generic) return genericLoop(ind, at);

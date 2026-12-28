@@ -1075,9 +1075,15 @@ class Translator {
     const Expr* inc = nullptr;
     const Stmt* round = nullptr;
     const Stmt* incStmt = nullptr;
-    // `k != E` (a generic round, k a std::size_t from 0 by 1): the rounds
-    // run with k < E, which a later round assumes.
+    // `k != E` (a generic round, k a std::size_t from 0 by 1) or `E - k > 0`
+    // (k from 0 by 1): the rounds run with k < E, which a later round
+    // assumes.
     bool notEqual = false;
+    bool difference = false;  // the condition is `E - k > 0`
+    // `for (T k = E; k > 0; --k)` with a generic round: k from E down to 1
+    bool countdown = false;
+    // `k = K0; do { <round> <step of k>; } while (k < E);`, a generic round
+    bool doWhile = false;
     // `k < E` with k and E of one signed type (int, long, long long), a
     // generic round: k < E keeps ++k in range.
     bool signedCounter = false;
@@ -1129,8 +1135,10 @@ class Translator {
   std::optional<std::uint64_t> counterStep(const Expr* inc, const VarDecl& k) const;
   std::optional<Induction> induction(const ForStmt& f) const;
   std::optional<Induction> induction(const WhileStmt& w) const;
+  std::optional<Induction> induction(const DoStmt& d) const;
   bool countedDown(Induction& ind, const VarDecl& k, const Expr* condition) const;
   bool counted(Induction& ind, const VarDecl& kd, const Expr* condition, const Expr* increment) const;
+  bool countdownRound(Induction& ind, const VarDecl& k, const Expr* condition, const Expr* decrement) const;
   bool fixedBound(const Expr* e, const VarDecl& k, Induction& ind) const;
   std::optional<Induction> induction(const CXXForRangeStmt& rf) const;
   bool inductionRound(const Stmt* body, Induction& ind) const;
@@ -1172,6 +1180,8 @@ class Translator {
   bool genericRound(Induction& ind, const VarDecl& k) const;
   bool stepShaped(const Stmt* round) const;
   Text genericLoop(const Induction& ind, const std::string& at);
+  Text genericDoLoop(const Induction& ind, const std::string& at);
+  Text roundHavoc(const Induction& ind);
   // SLV-125: a range-for over a sequence whose round is statements, as the
   // counted for loop of genericRound: what the round writes, and its steps.
   struct GenericRange {

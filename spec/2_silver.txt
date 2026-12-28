@@ -2244,13 +2244,29 @@ that holds a pointer, a reference or a view; no write through *this, a
 pointer, a reference or a view, no lambda, new or delete, and every call
 has a known callee), none of them k, data or a variable or field path of
 the bound. Such a loop may also have the condition k != E with k a
-std::size_t from 0 by 1, which then holds as k < E in every round (k
-cannot pass E), or k < E with k and E of one signed type, int, long or
-long long, K0 a constant of at least 0 and the step 1 (k < E keeps the
-step in range; not k + C <= E or k != E, whose step or end may overflow
-or never come). A round starts at K0 or, by a jump, from any k of the
-counter's sequence where the condition holds (k + C <= E as above, also
-k < E for k != E) and any value of those locals; a round that goes on to the next (also by continue) ends the
+std::size_t from 0 by 1, or E - k > 0 with k from 0 by 1 (a std::size_t,
+or of E's signed type), which then hold as k < E in every round (k cannot
+pass E, so E - k neither wraps nor overflows), or k < E with k and E of
+one signed type, int, long or long long, K0 a constant of at least 0 and
+the step 1 (k < E keeps the step in range; not k + C <= E or k != E,
+whose step or end may overflow or never come). It may also be the loop
+down
+  for (T k = E; k > 0; --k)  (or k--)
+  T k = E; while (k > 0) { <round> --k; }  (no continue of this loop)
+with T a std::size_t or such a signed type and E of the forms of a fixed
+bound, of type T: its rounds run with k from E down to 1, and a later one
+from any k in [1, E], E as read before the first round. Or the do-while
+form
+  T k = K0; do { <round> <step of k>; } while (k < E);
+with the declaration of k right before the loop, the condition k < E or
+k + C <= E (not k != E or E - k > 0, which the first round may pass by
+running when E is K0) and no continue of this loop: the first round runs from K0 as
+written, a later one from any k of the counter's sequence where the
+condition holds, and a round after which the condition holds goes on to
+the next (the invariant is checked, the path ends). A round starts at K0
+or, by a jump, from any k of the counter's sequence where the condition
+holds (k + C <= E as above, also k < E for k != E and E - k > 0) and any
+value of those locals; a round that goes on to the next (also by continue) ends the
 path, a round that leaves (the condition fails, break, return, throw)
 goes on after the loop with the state it leaves. When the round calls
 steps as SLV-156 takes them (free functions with a contract, given state
