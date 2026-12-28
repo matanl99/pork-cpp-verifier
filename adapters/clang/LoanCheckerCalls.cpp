@@ -607,6 +607,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   // body itself reached no polymorphic object (changeOutside).
   const bool wholeEffect = known.source == CalleeSource::declared ||
                            (known.source == CalleeSource::analysed && known.summary != nullptr && known.summary->known);
+  const QualType copiedValue = own == nullptr ? copiedElementType(fd, ops) : QualType{};
   for (std::size_t k = 0; k < ops.size(); ++k) {
     const Operand& o = ops[k];
     bool loanBearing = operandLoanBearing(o);
@@ -684,6 +685,16 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         std::set<const CXXRecordDecl*, SrcLess> seen;
         if (memberwiseRunsNoUserCode(fd_.getASTContext().getCanonicalTagType(md->getParent()), seen)) writesThrough = false;
       }
+      // STN-117: an algorithm that only copies elements assigns copies of a
+      // value of the element type; it does not write through it. A container
+      // given as its range (`std::ranges::fill(v, p)`) gets new elements, which
+      // `written` covers; what the old ones point to is not written. A view's
+      // loans are the elements themselves and stay written through.
+      if (!copiedValue.isNull() && !o.object &&
+          (fd_.getASTContext().hasSameUnqualifiedType(o.e->getType().getNonReferenceType().getCanonicalType(),
+                                                      copiedValue) ||
+           (rangeType(o.e->getType()) && !viewLike(o.e->getType()) && ownsStorage(o.e->getType()))))
+        writesThrough = false;
       // STN-154: a lambda that writes what it captures by reference writes
       // through its loans also in a std function that itself only reads
       // (`find_if` is `access`): the call runs the lambda.
@@ -1379,11 +1390,18 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
     // that gives no loans, callableOnly): the target gets what the source
     // holds, not a loan of the source itself. Also a std::ranges algorithm
     // object, whose iterator form does the same.
+    // The elements the call may write: the referent of an iterator, or the
+    // value_type of a container given by reference (a range of a std::ranges
+    // algorithm: `std::ranges::fill(v, p)`).
+    QualType element = o.object ? QualType{} : !writableReferent(o.e->getType()).isNull() ? target : valueType(target);
+    bool rangeOperand = !o.object && writableReferent(o.e->getType()).isNull() && !o.param.isNull() &&
+                        o.param->isReferenceType() && rangeType(o.param) && !element.isNull();
     bool elementCopy = false;
-    if (!o.object && !writableReferent(o.e->getType()).isNull() && (md == nullptr || !niebloid(*md).empty())) {
+    if (!o.object && (!writableReferent(o.e->getType()).isNull() || rangeOperand) &&
+        (md == nullptr || !niebloid(*md).empty())) {
       auto sameType = [&](QualType t) {
         return !t.isNull() && fd_.getASTContext().hasSameUnqualifiedType(t.getCanonicalType(),
-                                                                         target.getCanonicalType());
+                                                                         element.getCanonicalType());
       };
       elementCopy = true;
       for (std::size_t j = 0; j < ops.size(); ++j) {
@@ -1398,7 +1416,7 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
                          rd->getName() == "less_equal" || rd->getName() == "greater_equal" ||
                          rd->getName() == "equal_to" || rd->getName() == "not_equal_to");
         bool ok = (iteratorType(t) && sameType(iteratorReferent(t))) || sameType(t) ||
-                  t->isIntegralOrEnumerationType() || t->isNullPtrType() || callableOnly(ops[j], target) || identity;
+                  t->isIntegralOrEnumerationType() || t->isNullPtrType() || callableOnly(ops[j], element) || identity;
         elementCopy = elementCopy && ok;
       }
     }
@@ -1424,9 +1442,6 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       }
       return true;
     };
-    // The elements the call may write: the referent of an iterator, or the
-    // value_type of a container given by reference.
-    QualType element = o.object ? QualType{} : !writableReferent(o.e->getType()).isNull() ? target : valueType(target);
     bool fromOwn = false;  // of the operand whose loans are being added
     for (std::size_t j = 0; j < ops.size(); ++j) {
       own.resize(incoming.size(), fromOwn);
@@ -1447,7 +1462,7 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       // not an iterator whose elements are copied.
       bool copied = elementCopy && iteratorType(other.e->getType()) &&
                     !fd_.getASTContext().hasSameUnqualifiedType(
-                        other.e->getType().getNonReferenceType().getCanonicalType(), target.getCanonicalType());
+                        other.e->getType().getNonReferenceType().getCanonicalType(), element.getCanonicalType());
       if (elementCopy && !copied) {
         // A value of the target's type (fill): what it holds, not itself.
         if (operandLoanBearing(other)) {
@@ -1575,6 +1590,41 @@ void LoanChecker::storedThroughView(const std::vector<Operand>& ops, std::size_t
       }
   }
   if (!incoming.empty()) storeIn(where, incoming, call, s);
+}
+
+// STN-117: a std algorithm that only copies elements (`std::fill(first,
+// last, p)`, fill_n, replace; [alg.fill], [alg.replace]): every argument is
+// an iterator to elements of one type E or a range of them, a value of type
+// E, a count or nullptr, and copying E runs no user code. The answer is E,
+// otherwise null. A pointer can be an iterator and a value at once
+// (`int*`): each kind the arguments offer is tried.
+QualType LoanChecker::copiedElementType(const FunctionDecl* fd, const std::vector<Operand>& ops) {
+  if (fd == nullptr || !freeStdFunction(fd)) return {};
+  auto elementOf = [&](const Operand& o) {
+    QualType t = o.e->getType().getNonReferenceType();
+    if (QualType r = writableReferent(t); !r.isNull()) return r;
+    if (!o.param.isNull() && o.param->isReferenceType() && !o.param->getPointeeType().isConstQualified() &&
+        rangeType(o.param)) {
+      QualType v = valueType(t);
+      return v.isNull() ? elementType(t) : v;
+    }
+    return QualType{};
+  };
+  auto same = [&](QualType a, QualType b) {
+    return !a.isNull() && !b.isNull() &&
+           fd_.getASTContext().hasSameUnqualifiedType(a.getCanonicalType(), b.getCanonicalType());
+  };
+  for (const Operand& c : ops) {
+    QualType e = elementOf(c);
+    if (e.isNull() || !elementsRunNoUserCode(e)) continue;
+    bool all = std::ranges::all_of(ops, [&](const Operand& o) {
+      if (o.object) return false;
+      QualType t = o.e->getType().getNonReferenceType();
+      return same(elementOf(o), e) || same(t, e) || t->isIntegralOrEnumerationType() || t->isNullPtrType();
+    });
+    if (all) return e.getCanonicalType().getUnqualifiedType();
+  }
+  return {};
 }
 
 // STN-117: a callable argument (a comparator, a predicate) of a call that may

@@ -3662,7 +3662,15 @@ checked in its own body. std::identity and std's comparison objects
 ([func.identity], [comparisons], [range.cmp]) and nullptr are no source
 either, and std::ranges algorithm objects copy elements as the free
 functions do (`std::ranges::sort(v, [&k](int* a, int* b) { … })` with v a
-std::vector<int*> is Stone). The use of the elements after the lender changes is then rejected as
+std::vector<int*> is Stone). When every argument of such a call is an iterator
+to elements of one type E, a range of them, a value of type E, a count or
+nullptr, and copying E runs no user code (`std::fill(first, last, p)`,
+fill_n, replace), the call assigns copies of the values: nothing is written
+through a value of type E, nor through what the old elements of a container
+given as the range point to (`std::fill(v.begin(), v.end(), p)` and
+`std::ranges::fill(v, p)` with v a std::vector<int*>& and p an int* parameter
+are Stone). A container given as such a range gets what the values hold, as
+its elements. The use of the elements after the lender changes is then rejected as
 for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
 and std::insert_iterator the writable type is the destination container's
 value_type. The container holds the loans of the inserted elements (STN-134).

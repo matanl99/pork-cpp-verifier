@@ -44,6 +44,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   iterator forms (`std::ranges::sort(s.begin(), s.end())`) are treated
   as the free functions are.
 
+- **Stone: std::fill of a pointer the caller gave** (STN-117).
+  `std::fill(v.begin(), v.end(), p)`, `std::ranges::fill(v, p)`,
+  `std::fill_n` and `std::replace` with v a `std::vector<int*>&` (or a
+  span) and p an int* parameter were refused ("changes 'p[*]'", "may
+  store a loan of 'p[*]'"). An algorithm that only copies elements assigns
+  copies of p. It writes neither through p nor through what the old
+  elements point to.
+
 ### Stone and Silver
 
 ## 0.19.0
