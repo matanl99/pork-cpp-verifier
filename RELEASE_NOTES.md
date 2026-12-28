@@ -386,6 +386,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   read-only interval, as for std::ranges::count: the iterators must be in
   the same object, and the bool result borrows nothing.
 
+- **Stone: a port argument the callee never uses** (STN-54) no longer
+  makes the call a side effect, so `high(g) + low(g)` is Stone when both
+  ignore g.
+
 ## 0.19.0
 
 Changes since 0.18.0.

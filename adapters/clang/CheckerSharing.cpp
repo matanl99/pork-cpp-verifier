@@ -1382,10 +1382,23 @@ Reason Checker::polymorphicSource(const CXXRecordDecl& klass, const Expr* a) {
 
 Reason Checker::portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere) {
   if (c.dispatch) recordDispatch(c, uses);
+  // STN-54: an argument whose parameter the callee's visible definition
+  // never names gives the callee no way to the implementation behind it.
+  auto unnamedInBody = [&c](const Expr* e) {
+    const FunctionDecl* def = nullptr;
+    if (c.dispatch || c.pointer != nullptr || c.callee == nullptr || e == c.object || !c.callee->hasBody(def) ||
+        def == nullptr)
+      return false;
+    const Expr* bare = e->IgnoreParenImpCasts();
+    for (unsigned i = 0; i < c.args.size() && i < def->getNumParams(); ++i)
+      if (c.args[i] != nullptr && c.args[i]->IgnoreParenImpCasts() == bare)
+        return !def->getParamDecl(i)->isReferenced();
+    return false;
+  };
   bool reaches = c.dispatch;
   for (const Use& u : uses)
     reaches = reaches || (u.e != nullptr && !temporary(u) && !ownPolymorphic(u.e) &&
-                          types_.reachesPort(u.e->getType(), u.e == c.object));
+                          types_.reachesPort(u.e->getType(), u.e == c.object) && !unnamedInBody(u.e));
   if (!reaches) return std::nullopt;
   std::string callee = c.pointer != nullptr ? "'" + c.pointer->getNameAsString() + "' (a function pointer, STN-203)"
                                              : "'" + displayName(*c.callee) + "'";

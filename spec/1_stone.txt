@@ -2519,7 +2519,11 @@ lambda follows STN-154.
 
 STN-54  Calls that reach a port
 A call reaches a port if it is dispatching (STN-52) or an argument (or the
-object) is or contains a port reference (STN-51). The implementation behind
+object) is or contains a port reference (STN-51). An argument does not
+count when the callee's definition is visible and never names the
+parameter it binds to (an unnamed parameter, or one its body does not
+use): the callee has no way to the implementation through it. The
+implementation behind
 a port may hold references to anything outside the function (bound in a
 constructor) and call back (re-entry). Such a call shall be a side effect
 (STN-20), also for a const member function: `call to 'f' reaches a port`.
