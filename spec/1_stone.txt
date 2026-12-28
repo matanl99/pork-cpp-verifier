@@ -1245,6 +1245,13 @@ output of two input ranges reaches as far as both together
 partition_copy reaches as far as its input ([alg.partitions]), and
 for_each_n's first as its count ([alg.foreach]). generate_n's output has
 no reach in std.txt yet.
+The filtering copies (copy_if, remove_copy, remove_copy_if, unique_copy,
+also the std::ranges forms) write only the elements they keep
+([alg.copy], [alg.remove], [alg.unique]): their reach is an upper bound,
+not a count (reachAtMost(k,i)), and a constant destination shorter than
+the range is Silver's question, as a run-time position is. A destination
+position past the array is still rejected where it is formed (STN-39).
+copy and copy_n keep their exact reach.
 A range argument that views an array has the length of what it views: a
 std::span of static extent its extent ([views.span]); a std::span or a
 std::ranges::subrange built in the argument from a whole array whose

@@ -456,7 +456,9 @@ free begin(range,...) end(range,...) cbegin(range,...) cend(range,...) : access
 free rbegin(range,...) rend(range,...) crbegin(range,...) crend(range,...) : access
 # [range.iter.op.distance]: ranges::distance(r) counts the range.
 free distance(range,...) : reads
-free copy(range,...) copy_if(range,...) move(range,...) : default reach(1,0) resultInEach
+free copy(range,...) move(range,...) : default reach(1,0) resultInEach
+# copy_if writes only the kept elements: at most the range (STN-191).
+free copy_if(range,...) : default reachAtMost(1,0) resultInEach
 free copy_backward(range,...) move_backward(range,...) : default reachBack(1,0) resultInEach
 free equal(range,range,...) : reads
 # [alg.transform] p8: "result may be equal to first1 or first2"; in a
@@ -547,7 +549,7 @@ free std::transform_inclusive_scan(iterator,iterator,iterator,...) std::transfor
 free remove remove_if unique : default interval(0,1) resultIn(0)
 # [alg.copy], [alg.move], [alg.transform]: result is not in [first, last).
 # copy_if: the ranges may not overlap at all.
-free copy_if : default interval(0,1) reach(2,0) resultInEach
+free copy_if : default interval(0,1) reachAtMost(2,0) resultInEach
 # [alg.copy] p3, [alg.move] p3: "result is not in the range [first, last)":
 # result may lie before first in the same object (STN-157).
 free copy : default interval(0,1) before(0,2) reach(2,0) resultInEach
@@ -573,7 +575,7 @@ free move(iterator,...) : default interval(0,1) before(0,2) reach(2,0) resultInE
 # Exact shapes: an execution policy first moves the result argument, and
 # std::move(x) on one iterator is the identity line above.
 free std::copy(iterator,iterator,iterator) : default interval(0,1) before(0,2) resultIn(2) reach(2,0)
-free std::copy_if(iterator,iterator,iterator,any) : default interval(0,1) resultIn(2) reach(2,0)
+free std::copy_if(iterator,iterator,iterator,any) : default interval(0,1) resultIn(2) reachAtMost(2,0)
 free std::copy_backward(iterator,iterator,iterator) std::move_backward(iterator,iterator,iterator) : default interval(0,1) after(1,2) resultIn(2) reachBack(2,0)
 free std::move(iterator,iterator,iterator) : default interval(0,1) before(0,2) resultIn(2) reach(2,0)
 free std::transform(iterator,iterator,iterator,any) : default interval(0,1) sameAs(0,2) resultIn(2) reach(2,0)
@@ -641,14 +643,14 @@ free set_difference(range,range,any,...) : default reach(2,0) resultInEach
 free std::merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4) reachSum(4,0,2)
 free merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachSum(4,0,2) resultInEach
 # [alg.remove], [alg.unique]. The output is separate from the input.
-free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2) reach(2,0)
-free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2) reach(2,0)
+free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2) reachAtMost(2,0)
+free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2) reachAtMost(2,0)
 # [alg.remove], [alg.replace], [alg.reverse], [alg.rotate],
 # [alg.random.sample]: the copying forms read [first, last) (rotate_copy:
 # [first, middle) and [middle, last)) and write an output that shall not
 # overlap it ("out is not in [first, last)" for sample); the result is a
 # position in the output.
-free std::remove_copy(iterator,iterator,any,any) : default interval(0,1) resultIn(2) reach(2,0)
+free std::remove_copy(iterator,iterator,any,any) : default interval(0,1) resultIn(2) reachAtMost(2,0)
 free std::replace_copy(iterator,iterator,any,any,any) std::replace_copy_if(iterator,iterator,any,any,any) : default interval(0,1) resultIn(2) reach(2,0)
 free std::reverse_copy(iterator,iterator,any) : default interval(0,1) resultIn(2) reach(2,0)
 free std::rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) resultIn(3) reach(3,0)
@@ -662,9 +664,10 @@ free std::shift_left(iterator,iterator,any) std::shift_right(iterator,iterator,a
 # results ({in, out}, a subrange) hold positions in the input and the output,
 # so they keep the cautious default. The range forms need no line except
 # rotate_copy, whose middle is a position in the range.
-free remove_copy(iterator,iterator,any,...) remove_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free remove_copy(iterator,iterator,any,...) remove_copy_if(iterator,iterator,any,...) : default interval(0,1) reachAtMost(2,0) resultInEach
 free replace_copy(iterator,iterator,any,...) replace_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
-free reverse_copy(iterator,iterator,any) unique_copy(iterator,iterator,any,...) sample(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free reverse_copy(iterator,iterator,any) sample(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free unique_copy(iterator,iterator,any,...) : default interval(0,1) reachAtMost(2,0) resultInEach
 free rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) reach(3,0) resultInEach
 free shift_left(iterator,iterator,any) shift_right(iterator,iterator,any) shuffle(iterator,iterator,any) : default interval(0,1)
 free rotate_copy(range,...) : default positionIn(0,1) resultInEach

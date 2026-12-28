@@ -250,9 +250,9 @@ TEST(LoanSummariesTest, ResultIn) {
   EXPECT_FALSE(sort->resultIn.has_value());
   LoanSummaries s;
   EXPECT_EQ(s.parse("free f : default resultIn(x)\n", "f").error(),
-            "f:1: unknown modifier 'resultIn(x)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'resultIn(x)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free f : default resultIn(1)y\n", "f").error(),
-            "f:1: unknown modifier 'resultIn(1)y' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'resultIn(1)y' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
 }
 
 // STN-191: how far an iterator argument reaches, read from std.txt and
@@ -275,6 +275,17 @@ TEST(LoanSummariesTest, Reach) {
   ASSERT_TRUE(s.parse("free f(iterator,iterator,iterator) : default interval(0,1) reach(2,0)\n", "f").has_value());
   EXPECT_FALSE(s.parse("free f : default reach(1,1)\n", "f").has_value());
   EXPECT_FALSE(s.parse("free f(iterator,any) : default reachCount(0,2)\n", "f").has_value());
+  // The filtering copies write at most the range: an upper bound only.
+  for (const char* name : {"copy_if", "remove_copy", "remove_copy_if", "unique_copy"}) {
+    auto filtered = find(builtin(), Cat::free, std::string("std::") + name, name,
+                         {true, true, true, std::string(name) != "unique_copy"});
+    ASSERT_TRUE(filtered.has_value()) << name;
+    EXPECT_EQ(filtered->reachAtMost, (Pairs{{2, 0}})) << name;
+    EXPECT_TRUE(filtered->reach.empty()) << name;
+  }
+  ASSERT_TRUE(s.parse("free f(iterator,iterator,iterator) : default interval(0,1) reachAtMost(2,0)\n", "f"));
+  EXPECT_FALSE(s.parse("free f : default reachAtMost(1,1)\n", "f").has_value());
+  EXPECT_FALSE(s.parse("free f(iterator,any) : default reachAtMost(0,2)\n", "f").has_value());
 }
 
 // STN-191: an output that reaches as far as two ranges together (merge) or
@@ -401,13 +412,13 @@ TEST(LoanSummariesTest, Errors) {
   EXPECT_EQ(s.parse("tree size : reads\n", "f").error(), "f:1: unknown category 'tree' (owner, pointer, free, calls, orders, reads)");
   EXPECT_EQ(s.parse("owner size : read\n", "f").error(), "f:1: unknown effect 'read'");
   EXPECT_EQ(s.parse("owner size : reads fast\n", "f").error(),
-            "f:1: unknown modifier 'fast' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'fast' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(1,0)\n", "f").error(),
-            "f:1: unknown modifier 'interval(1,0)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(1,0)' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(0, 1)\n", "f").error(),
-            "f:1: unknown modifier 'interval(0,' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(0,' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("free sort : default interval(0,1)x\n", "f").error(),
-            "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
+            "f:1: unknown modifier 'interval(0,1)x' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
   EXPECT_EQ(s.parse("# c\nowner size size : reads\n", "f").error(), "f:2: 'size' is listed twice for owner");
   EXPECT_EQ(s.parse("owner erase(key) : reads\n", "f").error(),
             "f:1: unknown parameter shape in 'erase(key)' (iterator, range, any, policy, ..., ending with '...')");

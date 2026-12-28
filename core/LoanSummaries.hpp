@@ -64,10 +64,12 @@ namespace pork {
 //                       (inte en annan position i samma objekt); godtas bara
 //                       när pork ser samma uttryck ([alg.transform]: result
 //                       får vara lika med first1 eller first2)
-//             reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k)
+//             reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k),
+//             reachAtMost(k,i)
 //                       how far parameter k reaches: as the range i starts
 //                       (on, or back from an end), as count n, or the one
-//                       position (STN-191)
+//                       position (STN-191); reachAtMost: at most as the
+//                       range i, a bound Stone does not check
 //             reachSum(k,i,j), reachMin(k,i,j)
 //                       as the ranges i and j start together, or as the
 //                       shorter of them (STN-191)
@@ -191,6 +193,11 @@ struct LoanRule {
   std::vector<std::pair<unsigned, unsigned>> reachBack{};
   std::vector<std::pair<unsigned, unsigned>> reachCount{};
   std::vector<unsigned> reachOne{};
+  // reachAtMost(k,i): parameter k is written at most as many positions on
+  // as the range i, as many as the elements kept (copy_if, remove_copy(_if),
+  // unique_copy: [alg.copy], [alg.remove], [alg.unique]). An upper bound,
+  // not a count: a destination shorter than the range is Silver's (STN-191).
+  std::vector<std::pair<unsigned, unsigned>> reachAtMost{};
   // reachSum(k,i,j): parameter k at most as many positions on as the ranges
   // that parameters i and j start together ([alg.merge] merge, set_union,
   // set_symmetric_difference); reachMin(k,i,j): as the shorter of them

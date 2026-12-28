@@ -209,6 +209,10 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (unsigned k = 0, i = 0; std::sscanf(m->c_str(), "reach(%u,%u)", &k, &i) == 2 &&
                                       *m == "reach(" + std::to_string(k) + "," + std::to_string(i) + ")" && k != i)
         rule.reach.emplace_back(k, i);
+      else if (unsigned k = 0, i = 0; std::sscanf(m->c_str(), "reachAtMost(%u,%u)", &k, &i) == 2 &&
+                                      *m == "reachAtMost(" + std::to_string(k) + "," + std::to_string(i) + ")" &&
+                                      k != i)
+        rule.reachAtMost.emplace_back(k, i);
       else if (unsigned k = 0, i = 0; std::sscanf(m->c_str(), "reachBack(%u,%u)", &k, &i) == 2 &&
                                       *m == "reachBack(" + std::to_string(k) + "," + std::to_string(i) + ")" && k != i)
         rule.reachBack.emplace_back(k, i);
@@ -232,7 +236,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
                                *m == "resultIn(" + std::to_string(i) + ")")
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
-                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, "
+                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, reach(k,i), reachBack(k,i), reachCount(k,n), reachOne(k), reachAtMost(k,i), reachSum(k,i,j) and reachMin(k,i,j) with i < j, resultIn(i), resultInEach, "
                        "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");
@@ -254,7 +258,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
     auto note = [&](unsigned j) { highest = std::max(highest.value_or(0), j); };
     for (const auto& v : {rule.intervals, rule.sameAs, rule.positionIn, rule.beginOf, rule.before, rule.after})
       for (const auto& [i, j] : v) note(j);
-    for (const auto& v : {rule.reach, rule.reachBack, rule.reachCount})
+    for (const auto& v : {rule.reach, rule.reachBack, rule.reachCount, rule.reachAtMost})
       for (const auto& [k, i] : v) note(std::max(k, i));
     for (unsigned k : rule.reachOne) note(k);
     for (const auto& v : {rule.reachSum, rule.reachMin})

@@ -200,6 +200,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (SLV-224), and std::move of a range, which now names itself in its
   checks.
 
+- **Stone: the filtering copies into a shorter array** (STN-191):
+  copy_if, remove_copy, remove_copy_if and unique_copy write only the kept
+  elements, so a constant destination shorter than the source is no longer
+  refused; Silver checks the room. copy and copy_n are refused as before.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

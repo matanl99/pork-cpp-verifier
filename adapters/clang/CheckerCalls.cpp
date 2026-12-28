@@ -1713,6 +1713,9 @@ Reason Checker::pointerReach(const CallParts& c) const {
       if (auto r = past(k, *m, false)) return r;
   for (unsigned k : rule.reachOne)
     if (auto r = past(k, 1, false)) return r;
+  // reachAtMost (copy_if, remove_copy(_if), unique_copy): how many elements
+  // are written depends on their values, so a destination shorter than the
+  // range is Silver's question, as a run-time position is. Nothing here.
   // [alg.merge] merge writes both ranges, the set operations at most that
   // ([alg.set.operations]); set_intersection and the two-range
   // std::ranges::transform at most the shorter one ([alg.transform]).
