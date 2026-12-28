@@ -564,6 +564,12 @@ class LoanChecker {
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s);
   const FieldDecl* observingField(const FieldDecl* f);
   bool observingElement(const Expr* e);
+  static bool holdsObservingArray(QualType t, int depth = 0);
+  static bool observingArrayPlace(const Place& p);
+  bool entryOrNonNull(const Place& m, const State& s);
+  void copyObservingArrays(const Place& dst, const Place* src, QualType t, State& s);
+  std::vector<std::pair<Place, bool>> observingArrayCopy(const Place& dst, const Place* src, QualType t, const State& s);
+  void setObservingArrays(const std::vector<std::pair<Place, bool>>& states, State& s);
   bool declaredEmptyOfPointers(const VarDecl& v) const;
   const VarDecl* localVectorOf(const Expr* object) const;
   std::optional<std::pair<Place, std::pair<unsigned long long, unsigned long long>>> sizeCapAfter(const Stmt* st, const State& s) const;

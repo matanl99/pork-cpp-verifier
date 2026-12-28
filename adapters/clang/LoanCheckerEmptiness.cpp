@@ -1182,7 +1182,8 @@ std::vector<Place> LoanChecker::targetsFor(const Expr* call, const std::vector<O
   // which has the states of what it copies (stmt), loans or not.
   const RecordDecl* cStruct = o->param.isNull() ? nullptr : o->param->getAsRecordDecl();
   bool byValue = !o->object && !o->param.isNull() && !o->param->isReferenceType() && !o->param->isPointerType() &&
-                 (!types_.loanBearing(o->param) || (cStruct != nullptr && !isa<CXXRecordDecl>(cStruct)));
+                 (!types_.loanBearing(o->param) ||
+                  (cStruct != nullptr && (!isa<CXXRecordDecl>(cStruct) || holdsObservingArray(o->param))));
   if (byValue) {
     Place t = tempPlace(o->e);
     t.path = path;
@@ -1197,7 +1198,7 @@ void LoanChecker::ownRequirements(const Expr* call, const FunctionDecl* fd, cons
                      const State& s) {
   std::string name = calleeName(fd);
   auto check = [&](const Place& m, bool all, unsigned slot = 0) {
-    if (all ? anyEmpty(m, s) : maybeEmpty(m, s)) {
+    if (all ? anyEmpty(m, s) : maybeEmpty(m, s) || !entryOrNonNull(m, s)) {
       std::string why = "passes '" + text(m) + "', which may be empty, to '" + name + "', which assumes it is not";
       const auto* md = dyn_cast<CXXMethodDecl>(fd);
       if (md && md->getParent()->isLambda() && slot && slot <= fd->getNumParams() &&
@@ -1470,10 +1471,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
   if (observingElement(e) && e->isGLValue()) {
     std::vector<Place> at = trackedPlaces(e, s);
     if (at.empty()) return Null::maybe;
+    // A lambda's copy of such a struct (`[r] { return r.p[0]->n; }`): the
+    // closure's copy does not get the states of what it copies, so a
+    // requirement on it would not be checked against them.
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+    bool lambda = md != nullptr && md->getParent()->isLambda();
     Null out = Null::no;
     for (const Place& p : at) {
       if (s.full.contains(p)) continue;
-      if (maybeEmpty(p, s)) return Null::maybe;
+      if (maybeEmpty(p, s) || (lambda && p.root.kind == Root::self)) return Null::maybe;
       if (p.root.kind != Root::referent && p.root.kind != Root::self && !isa_and_nonnull<ParmVarDecl>(p.root.decl))
         return Null::maybe;
       out = Null::assumed;
@@ -1705,6 +1711,80 @@ const FieldDecl* LoanChecker::observingField(const FieldDecl* f) {
   if (rd == nullptr || rd->isUnion() || rd->isLambda() || pork::library::systemDeclaration(*rd)) return nullptr;
   if (types_.owning(f)) return nullptr;
   return f;
+}
+
+// STN-260: the place p[*] of a field `const T *p[N]` (cObservingArray).
+bool LoanChecker::observingArrayPlace(const Place& p) {
+  return p.extra == 0 && p.path.size() >= 2 && p.path.back() == nullptr && p.path[p.path.size() - 2] != nullptr &&
+         cObservingArray(*p.path[p.path.size() - 2]);
+}
+
+// STN-260: a requirement on the place p[*] holds when the place is known
+// non-null, or when it comes from the function's entry (a parameter, a
+// referent, *this outside a lambda), which then requires it in turn. Any
+// other place p[*] has only the states its sources gave, and the sources
+// are not all followed (an array of structs, a container's elements): no
+// state is no proof. Places of other kinds keep maybeEmpty alone.
+bool LoanChecker::entryOrNonNull(const Place& m, const State& s) {
+  if (!observingArrayPlace(m) || s.full.contains(m)) return true;
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+  if (m.root.kind == Root::self && md != nullptr && md->getParent()->isLambda()) return false;
+  if (!emptySlot(m.root)) return false;
+  recordRequire(m, false);
+  return true;
+}
+
+// STN-260: the places p[*] in dst, a copy of src (nullptr: of something
+// not followed) of type t. p[*] is weak, which copyStates does not set:
+// the copy's is non-null when the source's is known so, or comes from the
+// function's entry (then required of the caller); else it may be null.
+void LoanChecker::copyObservingArrays(const Place& dst, const Place* src, QualType t, State& s) {
+  setObservingArrays(observingArrayCopy(dst, src, t, s), s);
+}
+
+// What copyObservingArrays sets, worked out before the copy changes the
+// states (the source may be under the destination): each place p[*] of
+// dst, and whether it is non-null.
+std::vector<std::pair<Place, bool>> LoanChecker::observingArrayCopy(const Place& dst, const Place* src, QualType t,
+                                                                    const State& s) {
+  std::vector<std::pair<Place, bool>> out;
+  std::vector<const FieldDecl*> path;
+  std::vector<std::vector<const FieldDecl*>> obs;
+  observingPaths(t, path, obs);
+  for (const auto& q : obs) {
+    Place to = dst;
+    to.path.insert(to.path.end(), q.begin(), q.end());
+    if (!observingArrayPlace(to)) continue;
+    bool nonNull = false;
+    if (src != nullptr) {
+      Place from = *src;
+      from.path.insert(from.path.end(), q.begin(), q.end());
+      nonNull = !maybeEmpty(from, s) && entryOrNonNull(from, s);
+    }
+    out.emplace_back(to, nonNull);
+  }
+  return out;
+}
+
+void LoanChecker::setObservingArrays(const std::vector<std::pair<Place, bool>>& states, State& s) {
+  for (const auto& [to, nonNull] : states) {
+    if (nonNull) {
+      s.empty.erase(to);
+      s.full.insert(to);
+    } else {
+      setEmpty(to, s);
+    }
+  }
+}
+
+// STN-260: a struct of C, or a C++ aggregate that is one, with a field
+// `const T *p[N]`, also in a struct field.
+bool LoanChecker::holdsObservingArray(QualType t, int depth) {
+  const RecordDecl* rd = t.getCanonicalType()->getAsRecordDecl();
+  if (rd == nullptr || depth > 8 || (rd = rd->getDefinition()) == nullptr) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (cObservingArray(*f) || holdsObservingArray(f->getType(), depth + 1)) return true;
+  return false;
 }
 
 // STN-260: `r.p[k]` for a field `const T *p[N]` of a struct of C.

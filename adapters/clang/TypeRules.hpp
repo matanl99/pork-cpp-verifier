@@ -3,6 +3,7 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
 #include "MutableLambda.hpp"
 #include <set>
@@ -1697,6 +1698,15 @@ class TypeRules {
           continue;
         case FieldKind::portArray:  // no port in a value type: judged by its type
         case FieldKind::other:
+          // STN-260 in C++: `const T *p[N]` in an aggregate that is a struct
+          // of C, each element an observing pointer field (STN-172).
+          if (cObservingArray(*o.field)) {
+            QualType element = ctx_.getAsConstantArrayType(o.type())->getElementType();
+            if (auto ow = whyNotObservingPointer(element, *o.field, *rd); ow && !ow->empty())
+              return field + " has type " + typeName(o.type()) + " (element type " + typeName(element) + *ow + ")";
+            else if (!ow)
+              break;
+          }
           if (auto w = whyNotFieldType(o.type())) return field + " has type " + typeName(o.type()) + *w;
           continue;
       }
@@ -1718,7 +1728,11 @@ class TypeRules {
   // värdetyp eller icke-polymorf objekttyp (som STN-112), inget delete av
   // fältet i klassen, inte i en union, och T når inte klassen (en graf).
   std::optional<std::string> whyNotObservingField(const FieldDecl& f, const CXXRecordDecl& rd) {
-    QualType t = f.getType();
+    return whyNotObservingPointer(f.getType(), f, rd);
+  }
+
+  // STN-172 for the type t of f, or of each element of f (cObservingArray).
+  std::optional<std::string> whyNotObservingPointer(QualType t, const FieldDecl& f, const CXXRecordDecl& rd) {
     if (t.isVolatileQualified()) return " (volatile)";
     QualType pointee = t->getPointeeType();
     if (pointee.isVolatileQualified()) return "";

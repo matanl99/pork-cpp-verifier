@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a null element of `const T *p[N]` passed on through an array
+  element** (STN-260). A struct of C that was an element of a local array
+  (`struct Pair v[1] = {{{NULL, &i}, 1}}; first(v[0]);`) met a callee's
+  requirement `non-empty 'r.p[*]'` although an element was null. A caller
+  now meets that requirement only with a place p[*] known non-null, or
+  one from its own entry, which it then requires in turn; the elements of
+  an array of structs or of a container may be null. A parameter struct
+  assigned whole (`r = r2; return r.p[0]->n;`) required `r.p[*]` instead
+  of `r2.p[*]`; an assignment now gives p[*] its source's states.
+
 - **Stone: std::ranges::begin and end of a string_view** (STN-89).
   `auto it = std::ranges::begin(s); return *it;` on a `std::string_view`
   or a `std::initializer_list` that may be empty was Stone, and so was
@@ -63,6 +73,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   [docs/shield.md](docs/shield.md#what-counts).
 
 ### Stone and Silver
+
+- **Stone: an array of observing pointers in a C++ aggregate** (STN-260,
+  STN-172). `struct A { const E *p[2]; int k; };` in C++ was rejected
+  (`field 'p' of A has type const E *[2]`); a C++ aggregate that is a
+  struct of C (no user-provided constructor or assignment, no bases,
+  nothing virtual, no default member initializer) now follows the C rule:
+  all elements are the weak place p[*], a read through `r.p[k]` of a
+  parameter or of `*this` is a requirement on the caller, and a by-value
+  argument copies the states (a lambda's copy does not).
 
 - **Stone: a C++ aggregate that is a struct of C is written field by field
   as in C** (STN-17, STN-260). `Q q; whole(&q, p);` with a callee that

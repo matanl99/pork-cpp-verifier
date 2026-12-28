@@ -1215,8 +1215,23 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     if (b->getOpcode() == BO_Assign && !fd_.getASTContext().getLangOpts().CPlusPlus &&
         b->getLHS()->getType()->isRecordType()) {
       std::vector<Place> assigned = trackedPlaces(b->getLHS(), s);
+      // STN-260: p[*] gets the states of the source's (a parameter's is
+      // then required of the caller), or may be null: the place's own
+      // entry no longer says what it holds (`r = r2; r.p[0]->n`).
+      // A braced value or a compound literal gives them its elements'
+      // states (listObserving).
+      const Expr* rhs = b->getRHS()->IgnoreParenImpCasts();
+      bool braced = isa<InitListExpr, CompoundLiteralExpr>(rhs);
+      std::vector<Place> from = rhs->isGLValue() ? trackedPlaces(rhs, s) : std::vector<Place>{};
+      std::vector<std::pair<Place, bool>> copied;
+      for (const Place& p : assigned)
+        if (!braced || assigned.size() != 1)
+          for (auto& c : observingArrayCopy(p, assigned.size() == 1 && from.size() == 1 ? &from.front() : nullptr,
+                                            b->getLHS()->getType(), s))
+            copied.push_back(std::move(c));
       for (const Place& p : assigned) clearUnder(p, s);
       if (assigned.size() == 1) listObserving(assigned.front(), b->getRHS(), s);
+      setObservingArrays(copied, s);
     }
     // `(c ? p : q) = v`: which one is changed is unknown, so a pointer that may
     // become null may be null afterwards (weak update).
@@ -1481,19 +1496,38 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     // constructor: its temporary gets the states of what it copies, a
     // local's or a compound literal's (`f((struct A){{&a, NULL}, 1})`), so
     // that the callee's requirements on its parts are checked against them.
+    // In C++, an aggregate that is a struct of C and holds `const T *p[N]`
+    // (STN-260) is copied by its trivial copy constructor, or initialised
+    // in place from a braced list (`f(A{{&a, nullptr}, 1})`).
     for (const Expr* arg : c->arguments()) {
       const RecordDecl* rd = arg->getType()->getAsRecordDecl();
-      if (rd == nullptr || isa<CXXRecordDecl>(rd) || arg->isGLValue()) continue;
+      if (rd == nullptr || arg->isGLValue()) continue;
+      if (isa<CXXRecordDecl>(rd) && !holdsObservingArray(arg->getType())) continue;
       Place copy = tempPlace(arg);
       const Expr* from = arg->IgnoreParenImpCasts();
+      if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(from)) from = fc->getSubExpr()->IgnoreParenImpCasts();
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
+          ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
+          ce->getConstructor()->isTrivial())
+        from = ce->getArg(0)->IgnoreParenImpCasts();
+      if (const auto* list = dyn_cast<InitListExpr>(from); list != nullptr && isa<CXXRecordDecl>(rd)) {
+        clearUnder(copy, s);
+        setEmpty(copy, s);
+        listObserving(copy, list, s);
+        continue;
+      }
       if (const auto* cl = dyn_cast<CompoundLiteralExpr>(from)) {
         clearUnder(copy, s);
         listObserving(copy, cl, s);
       } else if (from->isGLValue()) {
         std::vector<Place> src = trackedPlaces(from, s);
         clearUnder(copy, s);
-        if (src.size() == 1) copyStates(copy, src.front(), from->getType(), s);
-        else setEmpty(copy, s);
+        if (src.size() == 1) {
+          copyStates(copy, src.front(), from->getType(), s);
+          copyObservingArrays(copy, &src.front(), from->getType(), s);
+        } else {
+          setEmpty(copy, s);
+        }
       } else {
         // A call's result, or anything else: what it holds is not known.
         clearUnder(copy, s);

@@ -6912,7 +6912,26 @@ a non-null one leaves it as it was. A read through `r.p[k]` of a parameter's
 struct is a requirement on the caller (`requires non-empty 'r.p[*]'`); a
 struct passed by value is a copy whose parts have the states of what it
 copies, a compound literal's included, and a call's result may hold
-anything. The struct holds the loans of all its elements.
+anything. A caller meets the requirement only with a place p[*] known
+non-null, or one from its own entry (a parameter, what one refers or
+points to, `*this`), which it then requires in turn; any other p[*] (of
+an element of an array of structs or of a container, of a temporary that
+is the object of a call) may be null (`passes 'v[*].p[*]', which may be
+empty, to 'f', which assumes it is not`). A struct assigned whole
+(`r = r2`) gets p[*] from its source as a copy does: a parameter's is
+then required (`requires non-empty 'r2.p[*]'`), a call's result may hold
+anything. The struct holds the loans of
+all its elements.
+In C++ the same holds for a C++ aggregate that is a struct of C (STN-17:
+no user-provided constructor or assignment, no bases, nothing virtual,
+no default member initializer), with `nullptr` as a null element: a
+by-value argument is copied by the trivial copy constructor, or
+initialised in place from a braced list (`f(A{{&a, nullptr}, 1})`), and
+a method reads p[*] of `*this` as a parameter's. A lambda's copy of such
+a struct (`[r] { return r.p[0]->n; }`) does not get the states of what it
+copies: an element read through it may be null. A class with a
+user-provided constructor keeps the rule of STN-172 for the array
+(`field 'p' of B has type const E *[2] (element type const E *)`).
 An initialisation, assignment, argument or return copies every field. A
 local struct without an initializer has indeterminate fields, as an int
 local without one (STN-17): each field shall be written (`s.f = e`) before

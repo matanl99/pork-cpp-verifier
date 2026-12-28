@@ -1,4 +1,5 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "CObservingArray.hpp"
 #include "MutableLambda.hpp"
 #include "ArrayPositions.hpp"
 #include "LibraryOrigin.hpp"
@@ -211,9 +212,11 @@ std::optional<Reason> Checker::arrayFieldInit(const InitListExpr* parent, const 
   // (pekare, iteratorer) i ett arrayfält.
   QualType element = init->getType();
   while (const ArrayType* at = element->getAsArrayTypeUnsafe()) element = at->getElementType();
-  // STN-260: `const T *p[N]` in a struct of C, which the type rules took
-  // as a value type: each element is an observing pointer, as a field.
-  if (element->isPointerType() && !isa<CXXRecordDecl>(rd)) return arrayElements(init);
+  // STN-260: `const T *p[N]` in a struct of C, or in a C++ aggregate that
+  // is one, which the type rules took as a value type: each element is an
+  // observing pointer, as a field.
+  if (const auto* cxx = dyn_cast<CXXRecordDecl>(rd); element->isPointerType() && (cxx == nullptr || cLikeAggregate(*cxx)))
+    return arrayElements(init);
   if (!types_.isValueType(element))
     return std::string("array field of ") + types_.typeName(parent->getType()) + " with elements of type " +
            types_.typeName(element);

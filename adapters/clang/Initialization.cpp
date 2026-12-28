@@ -2,6 +2,8 @@
 // read, on every path (the initialization analysis of LocalCheck).
 #include "Initialization.hpp"
 
+#include "CObservingArray.hpp"
+
 #include "Dataflow.hpp"
 #include "Lookup.hpp"
 #include "Memset.hpp"
@@ -322,14 +324,7 @@ const RecordDecl* cStructDefinition(QualType t) {
   if (rd == nullptr || rd->isUnion() || (rd = rd->getDefinition()) == nullptr) return nullptr;
   const auto* cxx = dyn_cast<CXXRecordDecl>(rd);
   if (cxx == nullptr) return rd;
-  if (cxx->isLambda() || !cxx->isAggregate() || cxx->getNumBases() != 0 || cxx->isPolymorphic() ||
-      !cxx->hasTrivialDefaultConstructor() || !cxx->isTriviallyCopyable() || cxx->hasUserDeclaredCopyAssignment() ||
-      cxx->hasUserDeclaredMoveAssignment() || cxx->field_empty() || pork::library::systemDeclaration(*cxx) ||
-      library::inStdNamespace(*cxx))
-    return nullptr;
-  for (const FieldDecl* f : cxx->fields())
-    if (f->hasInClassInitializer() || f->getType()->isReferenceType() || f->isUnnamedBitField()) return nullptr;
-  return rd;
+  return cLikeAggregate(*cxx) ? rd : nullptr;
 }
 
 // STN-17: skrivs varje del av en variabel innan den läses?
