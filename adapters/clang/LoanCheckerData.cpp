@@ -719,6 +719,12 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
     }
     break;
   }
+  // C: a condition is a scalar compared with 0 (C17 6.8.4.1; the operand
+  // of !, 6.5.3.3; of && and ||, 6.5.13, 6.5.14; the first operand of ?:,
+  // 6.5.15), with no conversion to bool in the tree: a pointer standing as
+  // the condition is `p != 0`. In C++ the conversion is there
+  // (PointerToBoolean, above).
+  if (c->getType()->isPointerType()) return NullTest{c, true};
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
       mc != nullptr && isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()) &&
       isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))

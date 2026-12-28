@@ -6837,8 +6837,11 @@ assignment give the field what the pointer borrows, a copy holds the same
 loans (STN-93), and a struct holding a loan shall not outlive what it
 borrows (STN-92: returned, or stored outside the function, with a loan of
 a local is rejected). The field may be null wherever it is read: `*s.p`
-and `s.p->x` need a test (`s.p != NULL`) or an assignment of something that
-is not null on that path (`loans: dereferences a pointer, which may be
+and `s.p->x` need a test (`s.p != NULL`, or the bare pointer as the
+condition: `if (s.p)`, `!s.p`, `s.p && ...`, `s.p ? ... : ...`, which C
+compares with 0 without a conversion to bool, C17 6.8.4.1, 6.5.3.3,
+6.5.13 to 6.5.15) or an assignment of something that is not null on that
+path (`loans: dereferences a pointer, which may be
 null`). Only reads through it, no indexing and no arithmetic, as for any
 pointer. A T that reaches the struct (`struct Node { const struct Node
 *next; }`) is a graph and rejected (`a link in a graph, not a loan`). A
