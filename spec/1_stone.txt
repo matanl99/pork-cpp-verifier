@@ -1243,8 +1243,9 @@ output of two input ranges reaches as far as both together
 (reachMin(k,i,j): set_intersection, the two-range std::ranges::transform,
 [alg.transform]), or as the first (set_difference); each output of
 partition_copy reaches as far as its input ([alg.partitions]), and
-for_each_n's first as its count ([alg.foreach]). generate_n's output has
-no reach in std.txt yet.
+for_each_n's first as its count ([alg.foreach]). std::generate_n's output
+reaches as far as its count ([alg.generate], reachCount(0,1)), and its
+result is a position in the output (resultIn(0)).
 The filtering copies (copy_if, remove_copy, remove_copy_if, unique_copy,
 also the std::ranges forms) write only the elements they keep
 ([alg.copy], [alg.remove], [alg.unique]): their reach is an upper bound,
@@ -1621,6 +1622,9 @@ allowed. In the flow (BRZ-2) the write is the same as the statement form,
 and a write after `&&` or `||` or in a branch of `?:` may not happen. In
 Silver each such side effect is evaluated once (SLV-2); a translation that
 would write it twice is not made.
+In the mutable generator of STN-40, an arithmetic capture by copy counts
+as a local for this rule. The borrow and occurrence checks apply inside
+the call operator, to the copy.
 
 STN-21  Calls that modify their arguments
 A direct standard-library instantiation does not write through a pointer
@@ -2248,6 +2252,15 @@ and every use of the local reads one of its members. Otherwise (a
 std::array<T, 0>, an assignment to the local or a member, its address, a
 reference to it, a capture) a member may be null, as before.
 STN-40  Lambdas
+As an exception to the mutable restriction below, a lambda expression
+given directly as the third and last argument of std::generate or
+std::generate_n may be mutable ([alg.generate]). It shall capture at least
+one variable, each by copy and of a non-borrowing value type. The usual
+checks on the initializers and call operator still apply. The algorithm
+may copy the generator ([algorithms.requirements]). Acceptance does not
+promise a particular sequence of counter values. This exception does not
+apply to execution policies, ranges algorithms or stored closures.
+
 A lambda shall be allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars; init
 captures per STN-219; of references only a reference parameter, STN-155, and a local

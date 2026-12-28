@@ -13,6 +13,18 @@ keep separate states, so which copy is called decides the result. As a comparato
 (`std::sort`), state that changes the answer breaks the strict weak ordering, and
 the sort is undefined.
 
+For a counter that belongs to a generator, Stone accepts a mutable lambda
+passed directly to the sequential `std::generate` or `std::generate_n` call.
+
+```cpp
+std::generate_n(out.begin(), count, [next = 1u]() mutable { return next++; });
+```
+
+All captures must be owned copies. A reference, a borrowed view, a policy
+overload or another algorithm falls outside this exception (STN-40).
+Algorithms may copy a generator. If one shared sequence is essential, use
+an explicit loop.
+
 **Instead:** keep the state where it can be seen. Either in a local that the lambda
 captures by reference, or in a small class whose member function is not `const`.
 

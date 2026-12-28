@@ -705,7 +705,7 @@ bool Checker::inSystemHeader(const FunctionDecl& fd) {
 // --- Lambdor ---------------------------------------------------------------
 // Fångster: lokala variabler av värdetyp, med referens eller som kopia.
 // Inte this, init-fångster, lokala referenser/lån eller andra lambdor.
-Reason Checker::captures(const LambdaExpr& le) {
+Reason Checker::captures(const LambdaExpr& le, bool generator) {
   // STN-40: an explicit object parameter (`[](this auto self, int n)`) makes
   // the call operator a non-const member function without being mutable:
   // say which it is.
@@ -724,7 +724,15 @@ Reason Checker::captures(const LambdaExpr& le) {
       return std::string("lambda with captures and an explicit object parameter that is a non-const reference "
                          "(state between calls, STN-218)");
   }
-  if (mutableLambda(le) && !explicitObject) return std::string("mutable lambda (state between calls)");
+  if (mutableLambda(le) && !explicitObject) {
+    // STN-40: a sequential generator may keep state in its own copies.
+    // Even a copy of a view would let it write outside the closure.
+    if (!generator || le.capture_size() == 0) return std::string("mutable lambda (state between calls)");
+    for (const LambdaCapture& c : le.captures())
+      if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy ||
+          types_.borrows(c.getCapturedVar()->getType().getNonReferenceType()))
+        return std::string("mutable lambda (state between calls)");
+  }
   for (const LambdaCapture& c : le.captures()) {
     if (c.capturesThis() && c.getCaptureKind() == LCK_StarThis) {
       const auto* md = dyn_cast<CXXMethodDecl>(le.getLambdaClass()->getDeclContext());
@@ -1499,8 +1507,17 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
       return std::string("lambda converted to std::function that captures by reference, captures this or a type "
                          "that is not a value type: the std::function keeps it (STN-199)");
     }
-    if (!variable)
-      if (auto r = captures(*le)) return r;
+    if (!variable) {
+      // Only a literal generator passed last to the three-argument
+      // algorithm. Policy overloads and ranges objects keep their rules.
+      bool generator = false;
+      if (mutableLambda(*le) && a == c.args.back() && c.args.size() == 3 &&
+          inSystemHeader(*c.callee) && library::inStdNamespace(*c.callee)) {
+        const auto name = trustName(*c.callee);
+        generator = name == "std::generate" || name == "std::generate_n";
+      }
+      if (auto r = captures(*le, generator)) return r;
+    }
     std::vector<const CXXMethodDecl*> ops;
     const CXXRecordDecl* cls = le->getLambdaClass();
     if (const FunctionTemplateDecl* t = cls->getDependentLambdaCallOperator()) {

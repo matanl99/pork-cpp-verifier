@@ -556,6 +556,7 @@ class Checker {
   OneCall oneEffectCall(const Expr* e);
   Reason innerSideEffect(const Expr* op, const Expr* target, const Expr* value, const std::string& opText);
   static bool insideTry(const Expr& e, ParentMapContext& pm);
+  bool generatorCopy(const VarDecl& v) const;
   bool unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& named) const;
   static const Expr* valueCall(const Expr* e);
   bool inertArgument(const Expr* e, const std::set<const VarDecl*>& named) const;
@@ -948,7 +949,7 @@ class Checker {
   static bool mentions(const Stmt* s, const ValueDecl* d);
   bool iteratorStep(const Expr* pointer, const Expr* offset) const;
   static bool inSystemHeader(const FunctionDecl& fd);
-  Reason captures(const LambdaExpr& le);
+  Reason captures(const LambdaExpr& le, bool generator = false);
   Reason copiedBy(const Expr* init);
   static bool initCapture(const LambdaCapture& c);  // STN-219: [x = expr]
   Reason lambdaVariable(const VarDecl& vd);

@@ -1041,7 +1041,8 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
   if (!v->hasLocalStorage()) return notAllowed(n + " is not a local variable");
   if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType()) || t->isBooleanType())
     return notAllowed(n + " is not a number");
-  if (dr->refersToEnclosingVariableOrCapture()) return notAllowed(n + " is captured by a lambda");
+  if (dr->refersToEnclosingVariableOrCapture() && !generatorCopy(*v))
+    return notAllowed(n + " is captured by a lambda");
   if (!unreachedBy(*v, {})) return notAllowed(n + " is borrowed (a reference, a pointer or a capture by reference)");
   ParentMapContext& pm = v->getASTContext().getParentMapContext();
   // `++i` och `i = n` är lvalues: ett resultat som inte bara läses (`int& r
@@ -1120,6 +1121,17 @@ bool Checker::insideTry(const Expr& e, ParentMapContext& pm) {
   }
 }
 
+// STN-40 admits a mutable closure only as a sequential generator.
+// The borrow check for a private copy sees only the call operator.
+bool Checker::generatorCopy(const VarDecl& v) const {
+  if (lambdaOperator_ == nullptr || lambdaOperator_->isConst() || lambdaOperator_->isStatic() ||
+      lambdaOperator_->isExplicitObjectMemberFunction())
+    return false;
+  for (const LambdaCapture& cap : lambdaOperator_->getParent()->captures())
+    if (cap.capturesVariable() && cap.getCaptureKind() == LCK_ByCopy && cap.getCapturedVar() == &v) return true;
+  return false;
+}
+
 // Kan inget anrop i uttrycket nå v? En konstant, eller en lokal
 // skalär (eller värdeparameter) som anropet inte nämner och som inget i
 // funktionen lånar: varje förekomst läses, skrivs med =, op= eller ++/--,
@@ -1134,7 +1146,8 @@ bool Checker::unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& name
   QualType t = v.getType();
   if (!(t->isIntegralOrEnumerationType() || t->isRealFloatingType())) return false;
   if (named.contains(&v)) return false;
-  if (moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
+  const FunctionDecl* owner = generatorCopy(v) ? lambdaOperator_ : moveFunction_;
+  if (owner == nullptr || !owner->hasBody()) return false;
   bool borrowed = false;
   ParentMapContext& pm = v.getASTContext().getParentMapContext();
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
@@ -1175,7 +1188,7 @@ bool Checker::unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& name
     }
     for (const Stmt* k : s->children()) scan(k);
   };
-  scan(moveFunction_->getBody());
+  scan(owner->getBody());
   return !borrowed;
 }
 

@@ -696,6 +696,8 @@ std::copy_n
 std::copy_backward
 std::move_backward
 std::fill_n
+std::generate
+std::generate_n
 # std::data: only the array overload and ordinary std::array instantiations.
 array:std::data
 # std::data, std::ranges::data and cdata on a std class whose data() is
