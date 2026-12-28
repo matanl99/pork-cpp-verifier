@@ -6,7 +6,7 @@ struct Mut { int *p; };
 struct Void { const void *p; };
 struct PtrPtr { const int **p; };
 struct Fn { int (*f)(int); };
-struct Arr { const int *a[2]; };
+struct Arr { int *a[2]; };
 struct Node { const struct Node *next; int v; };
 struct G1 { const struct G2 *g; };
 struct G2 { struct G1 g1; };
@@ -30,7 +30,7 @@ int pointer_to_pointer(struct PtrPtr p) { return p.p != 0; }
 int function_pointer(struct Fn f) { return f.f != 0; }
 
 // rules: STN-260
-// expect: not-stone: parameter 'a' has type struct Arr (field 'a' of Arr is an array of pointers (STN-260: not yet in a struct of C))
+// expect: not-stone: parameter 'a' has type struct Arr (field 'a' of Arr, an array whose element is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C
 int pointer_array(struct Arr a) { return a.a[0] != 0; }
 
 // rules: STN-260, STN-172

@@ -353,7 +353,15 @@ class TypeRules {
       if (inner.isVolatileQualified()) return field + " is volatile (STN-260)";
       if (inner->isAtomicType()) return field + " is _Atomic (STN-260)";
       if (inner->isPointerType()) {
-        if (t->isArrayType()) return field + " is an array of pointers (STN-260: not yet in a struct of C)";
+        // A fixed array of observing pointers (`const struct E *p[2]`):
+        // each element is such a field, all of them the place p[*].
+        if (t->isArrayType()) {
+          const auto* a = ctx_.getAsConstantArrayType(t);
+          if (a == nullptr || a->getSize() == 0 || !a->getElementType()->isPointerType())
+            return field + " is an array of pointers other than `const T *p[N]` (STN-260)";
+          if (auto w = whyNotCObservingField(a->getElementType(), *rd)) return field + ", an array whose element" + *w;
+          continue;
+        }
         if (auto w = whyNotCObservingField(t, *rd)) return field + *w;
         continue;
       }

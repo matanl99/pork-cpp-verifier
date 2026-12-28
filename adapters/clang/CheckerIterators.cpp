@@ -211,6 +211,9 @@ std::optional<Reason> Checker::arrayFieldInit(const InitListExpr* parent, const 
   // (pekare, iteratorer) i ett arrayfält.
   QualType element = init->getType();
   while (const ArrayType* at = element->getAsArrayTypeUnsafe()) element = at->getElementType();
+  // STN-260: `const T *p[N]` in a struct of C, which the type rules took
+  // as a value type: each element is an observing pointer, as a field.
+  if (element->isPointerType() && !isa<CXXRecordDecl>(rd)) return arrayElements(init);
   if (!types_.isValueType(element))
     return std::string("array field of ") + types_.typeName(parent->getType()) + " with elements of type " +
            types_.typeName(element);

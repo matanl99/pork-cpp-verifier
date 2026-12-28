@@ -1,5 +1,6 @@
 // Checker's rules for statements, try and throw, constant tables, views, range for, paths and writes, returned references.
 #include "Checker.hpp"
+#include "CObservingArray.hpp"
 #include "ProofCondition.hpp"
 #include "PlainChar.hpp"
 #include "JoinLoop.hpp"
@@ -1403,7 +1404,8 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
 // bara här, som en del av indexeringen.
 const Expr* Checker::ownedArrayBase(const ArraySubscriptExpr& subscript) const {
   if (const auto* m = dyn_cast<MemberExpr>(subscript.getBase()->IgnoreParenImpCasts()))
-    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f && arrayLength(*f)) return m;
+    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f && (arrayLength(*f) || cObservingArray(*f)))
+      return m;  // STN-260: also `r.p[k]` with `const T *p[N]`
   const auto* cast = dyn_cast<ImplicitCastExpr>(stripNoOp(subscript.getBase()));
   if (cast == nullptr || cast->getCastKind() != CK_ArrayToPointerDecay) return nullptr;
   const Expr* array = stripNoOp(cast->getSubExpr());
@@ -1432,6 +1434,9 @@ bool Checker::isOwnedArrayName(const Expr* e) const {
       if (isa<ParmVarDecl>(dr->getDecl()) && dr->getType()->isPointerType() &&
           dr->getType()->getPointeeType()->isVariableArrayType())
         return types_.isLoanValue(dr->getType());
+  // STN-260: `r.p` for a field `const T *p[N]` of a struct of C.
+  if (const auto* m = dyn_cast<MemberExpr>(e); m != nullptr && e->isGLValue())
+    if (const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl()); f != nullptr && cObservingArray(*f)) return true;
   if (!e->isGLValue() || !types_.isOwnedArray(e->getType())) return false;
   if (const auto* m = dyn_cast<MemberExpr>(e)) return isa<FieldDecl>(m->getMemberDecl());
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return isa<VarDecl>(dr->getDecl());

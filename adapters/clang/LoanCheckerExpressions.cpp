@@ -168,6 +168,16 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
     if (u->getOpcode() == UO_Deref) return values(u->getSubExpr(), s);
     if (u->getOpcode() == UO_PreInc || u->getOpcode() == UO_PreDec) return places(u->getSubExpr(), s);
   }
+  // STN-260: `r.p[k]` with `const T *p[N]` in a struct of C is the place
+  // r.p[*], one slot for all elements, as a field of r.
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e); a != nullptr && observingElement(a)) {
+    std::vector<PlaceRef> base = places(a->getBase()->IgnoreParenImpCasts(), s);
+    for (PlaceRef& r : base) {
+      r.place.path.push_back(nullptr);
+      r.loan = -1;
+    }
+    return base;
+  }
   if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
     std::vector<PlaceRef> base = values(a->getBase(), s);
     for (PlaceRef& r : base) r.place = opened(r.place, false), r.loan = -1;

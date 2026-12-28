@@ -3,6 +3,7 @@
 #include "FunctionPointer.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
+#include "CObservingArray.hpp"
 #include "Lookup.hpp"
 #include "Checker.hpp"
 
@@ -1177,8 +1178,11 @@ std::vector<Place> LoanChecker::targetsFor(const Expr* call, const std::vector<O
   }
   const Operand* o = operandFor(ops, slot);
   if (o == nullptr) return {};
+  // STN-260: a struct of C by value is a copy in the caller's temporary,
+  // which has the states of what it copies (stmt), loans or not.
+  const RecordDecl* cStruct = o->param.isNull() ? nullptr : o->param->getAsRecordDecl();
   bool byValue = !o->object && !o->param.isNull() && !o->param->isReferenceType() && !o->param->isPointerType() &&
-                 !types_.loanBearing(o->param);
+                 (!types_.loanBearing(o->param) || (cStruct != nullptr && !isa<CXXRecordDecl>(cStruct)));
   if (byValue) {
     Place t = tempPlace(o->e);
     t.path = path;
@@ -1459,6 +1463,24 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     }
     return out;
   }
+  // STN-260: an element of `const T *p[N]` in a struct of C, the place
+  // p[*] of all of them: non-null when every element is (initialised so,
+  // or required of the caller); a test of one element says nothing of the
+  // place, and a write of a null one makes it maybe null.
+  if (observingElement(e) && e->isGLValue()) {
+    std::vector<Place> at = trackedPlaces(e, s);
+    if (at.empty()) return Null::maybe;
+    Null out = Null::no;
+    for (const Place& p : at) {
+      if (s.full.contains(p)) continue;
+      if (maybeEmpty(p, s)) return Null::maybe;
+      if (p.root.kind != Root::referent && p.root.kind != Root::self && !isa_and_nonnull<ParmVarDecl>(p.root.decl))
+        return Null::maybe;
+      out = Null::assumed;
+      if (assumed != nullptr) assumed->push_back(p);
+    }
+    return out;
+  }
   // STN-172: an observing pointer field: null until a test or an
   // assignment says otherwise, also in a parameter and in *this (no requirement).
   if (const FieldDecl* of = observingMember(e); of != nullptr && e->isGLValue()) {
@@ -1685,6 +1707,14 @@ const FieldDecl* LoanChecker::observingField(const FieldDecl* f) {
   return f;
 }
 
+// STN-260: `r.p[k]` for a field `const T *p[N]` of a struct of C.
+bool LoanChecker::observingElement(const Expr* e) {
+  const auto* a = dyn_cast<ArraySubscriptExpr>(e->IgnoreParenImpCasts());
+  const auto* m = a != nullptr ? dyn_cast<MemberExpr>(a->getBase()->IgnoreParenImpCasts()) : nullptr;
+  const auto* f = m != nullptr ? dyn_cast<FieldDecl>(m->getMemberDecl()) : nullptr;
+  return f != nullptr && cObservingArray(*f);
+}
+
 const FieldDecl* LoanChecker::observingMember(const Expr* e) {
   const auto* m = dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
   return m != nullptr ? observingField(dyn_cast<FieldDecl>(m->getMemberDecl())) : nullptr;
@@ -1725,13 +1755,19 @@ bool LoanChecker::neverNullField(const FieldDecl& f) {
 // bases; not through elements or references).
 void LoanChecker::observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
                     int depth) {
-  const CXXRecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  // A struct of C as well (STN-260), which has no bases.
+  const RecordDecl* rd = t.getNonReferenceType().getCanonicalType()->getAsRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || pork::library::systemDeclaration(*rd))
     return;
-  for (const CXXBaseSpecifier& b : rd->bases()) observingPaths(b.getType(), path, out, depth + 1);
+  if (const auto* cxx = dyn_cast<CXXRecordDecl>(rd))
+    for (const CXXBaseSpecifier& b : cxx->bases()) observingPaths(b.getType(), path, out, depth + 1);
   for (const FieldDecl* f : rd->fields()) {
     path.push_back(f);
-    if (observingField(f) != nullptr) out.push_back(path);
+    if (cObservingArray(*f)) {  // STN-260: the elements' place p[*]
+      path.push_back(nullptr);
+      out.push_back(path);
+      path.pop_back();
+    } else if (observingField(f) != nullptr) out.push_back(path);
     else if (!f->getType()->isReferenceType() && !f->getType()->isPointerType())
       observingPaths(f->getType(), path, out, depth + 1);
     path.pop_back();
@@ -1783,12 +1819,37 @@ void LoanChecker::listObserving(const Place& at, const Expr* init, State& s) {
     Place p = at;
     p.path.push_back(f);
     if (observingField(f) != nullptr && pointerNull(e, s) == Null::no) setFull(p, s);
-    else if (!f->getType()->isPointerType()) listObserving(p, e, s);
+    else if (cObservingArray(*f)) {
+      // STN-260: `{&a, &b}` for `const T *p[2]`: p[*] is non-null when every
+      // element is given and none may be null (a missing one is zero).
+      p.path.push_back(nullptr);
+      const auto* elements = dyn_cast<InitListExpr>(e->IgnoreImplicit());
+      const auto* type = f->getASTContext().getAsConstantArrayType(f->getType());
+      bool full = elements != nullptr && type != nullptr && !elements->hasArrayFiller() &&
+                  elements->getNumInits() == type->getSize().getZExtValue();
+      for (unsigned k = 0; full && k < elements->getNumInits(); ++k)
+        full = pointerNull(elements->getInit(k), s) == Null::no;
+      // p[*] is weak, which setFull leaves alone: "full" here says that
+      // every element is non-null, until a write of one that may be null.
+      if (full) {
+        s.empty.erase(p);
+        s.full.insert(p);
+      } else {
+        setEmpty(p, s);
+      }
+    } else if (!f->getType()->isPointerType()) listObserving(p, e, s);
   }
 }
 
 void LoanChecker::assignObserving(const Expr* field, const Expr* value, State& s) {
   bool nonNull = pointerNull(value, s) == Null::no;
+  // STN-260: one element of p[*]: a value that may be null makes the place
+  // maybe null; a non-null one leaves what the other elements are.
+  if (observingElement(field)) {
+    if (!nonNull)
+      for (const Place& p : trackedPlaces(field, s)) setEmpty(p, s);
+    return;
+  }
   for (const Place& p : trackedPlaces(field, s)) {
     forgetHeld(p, s);  // the field points elsewhere
     if (nonNull) setFull(p, s);

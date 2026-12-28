@@ -6867,7 +6867,7 @@ anonymous struct or union member, a packed struct
 (`__attribute__((packed))`, `#pragma pack`), an `_Atomic` field, a
 `volatile` field, a pointer field other than the two below (`T *` without
 const, `void *`, a pointer to a pointer, a function pointer, an array of
-pointers), a union field. A union of C is no value type (`U is a union`),
+pointers other than the one below), a union field. A union of C is no value type (`U is a union`),
 as in C++.
 An observing pointer field is a field `const T *` (also `const T * const`;
 not volatile, `_Atomic` or `restrict`) where T is a value type, as STN-172
@@ -6890,6 +6890,17 @@ the unit, is a handle as STN-181 says: copied, compared, tested and passed
 on, never read through. A handle that is not const (`struct File *`) is
 an ownership question and rejected. memset, memcpy and memcmp of a struct
 with a pointer field stay rejected (STN-17).
+A field `const T *p[N]` (N > 0) whose element is an observing pointer as
+above is a fixed array of them, and all its elements are one place p[*]:
+a test of one element says nothing of the place. p[*] is non-null after a
+braced initializer that gives every element something not null (a
+missing element is null, C11 6.7.9p21); a write of an element that may be
+null, or a call that may write the struct, makes it maybe null; a write of
+a non-null one leaves it as it was. A read through `r.p[k]` of a parameter's
+struct is a requirement on the caller (`requires non-empty 'r.p[*]'`); a
+struct passed by value is a copy whose parts have the states of what it
+copies, a compound literal's included, and a call's result may hold
+anything. The struct holds the loans of all its elements.
 An initialisation, assignment, argument or return copies every field. A
 local struct without an initializer has indeterminate fields, as an int
 local without one (STN-17): each field shall be written (`s.f = e`) before

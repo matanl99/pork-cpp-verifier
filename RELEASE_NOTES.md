@@ -170,6 +170,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   acc`, and inline rounds whose locals call a step. Such pairs were `gold
   (up to 16 elements)` and are now diamond for every length.
 
+- **Stone: an array of observing pointers in a struct of C** (STN-260).
+  A field `const T *p[N]` was refused as "an array of pointers (not yet)".
+  Its elements are now one place p[*] of the struct: a read through
+  `r.p[k]` needs every element known non-null, by a braced initializer
+  that gives them all, or by the caller (`requires non-empty 'r.p[*]'`);
+  a test of one element does not count. A null element in a local, a
+  compound literal or a call's result passed by value is refused at the
+  call. Silver does not translate such a struct yet ("not supported").
+
 ## 0.18.0
 
 Changes since 0.17.0.

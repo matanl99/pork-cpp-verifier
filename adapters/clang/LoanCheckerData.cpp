@@ -1206,7 +1206,8 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
     if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
     // An observing pointer field gets the value's null state.
-    if (b->getOpcode() == BO_Assign && observingMember(b->getLHS()) != nullptr) assignObserving(b->getLHS(), b->getRHS(), s);
+    if (b->getOpcode() == BO_Assign && (observingMember(b->getLHS()) != nullptr || observingElement(b->getLHS())))
+      assignObserving(b->getLHS(), b->getRHS(), s);
     // STN-172, STN-260: a struct of C assigned whole is a plain `=` (no
     // operator= to follow): what was known of the observing fields under
     // the place is gone, and a braced or compound-literal value gives them
@@ -1475,6 +1476,29 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       else setEmpty(*exchangedOut, s);
       exchangedIn = Place{rootOf(c->getCallee(), Root::temporary), {}};
       initFrom(*exchangedIn, c->getArg(1), s);
+    }
+    // STN-260: a struct of C passed by value is a copy without a
+    // constructor: its temporary gets the states of what it copies, a
+    // local's or a compound literal's (`f((struct A){{&a, NULL}, 1})`), so
+    // that the callee's requirements on its parts are checked against them.
+    for (const Expr* arg : c->arguments()) {
+      const RecordDecl* rd = arg->getType()->getAsRecordDecl();
+      if (rd == nullptr || isa<CXXRecordDecl>(rd) || arg->isGLValue()) continue;
+      Place copy = tempPlace(arg);
+      const Expr* from = arg->IgnoreParenImpCasts();
+      if (const auto* cl = dyn_cast<CompoundLiteralExpr>(from)) {
+        clearUnder(copy, s);
+        listObserving(copy, cl, s);
+      } else if (from->isGLValue()) {
+        std::vector<Place> src = trackedPlaces(from, s);
+        clearUnder(copy, s);
+        if (src.size() == 1) copyStates(copy, src.front(), from->getType(), s);
+        else setEmpty(copy, s);
+      } else {
+        // A call's result, or anything else: what it holds is not known.
+        clearUnder(copy, s);
+        setEmpty(copy, s);
+      }
     }
     // Array transitions describe exits. Keep the independent entry
     // requirements inferred for direct exchange from a live source.
