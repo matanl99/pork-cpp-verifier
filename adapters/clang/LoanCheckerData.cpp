@@ -486,6 +486,11 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
     const LoanRule rule = fd != nullptr ? libraryRuleImpl(ctx_.lib, fd) : LoanRule{};
     bool std = fd != nullptr && library::usesLibraryLoanRules(*fd);
     if (std && !rule.origin.empty() && (rule.effect == Effect::reads || rule.effect == Effect::access)) return;
+    // std::as_const(x) gives x as a const lvalue and changes nothing in it
+    // ([utility.as.const]): what is known of x stays.
+    if (std && fd->getIdentifier() != nullptr && fd->getName() == "as_const" && library::inStdNamespace(*fd) &&
+        args.size() == 1)
+      return;
     const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
     if (object != nullptr && !(md != nullptr && md->isConst()) && object->isGLValue())
       for (const Place& p : trackedPlaces(object, s)) forget(p);

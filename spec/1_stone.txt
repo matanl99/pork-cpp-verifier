@@ -1147,7 +1147,8 @@ the member does: no second call with a side effect, and a test of its
 emptiness stays (`if (s.empty()) return 0; return *std::ranges::begin(s);`).
 std::data, std::ranges::data and cdata are trusted on a built-in array,
 a std::array and such a class only. std::as_const(x) is x as a const
-lvalue ([utility.as.const]): it changes nothing in x (STN-21), and of a
+lvalue ([utility.as.const]): it changes nothing in x (STN-21; what is known
+of x, such as a test of its emptiness, stays), and of a
 built-in array it names the same array, as a position and as an array
 operand (`std::begin(std::as_const(a))`, `std::as_const(a)[1]`). Of a std::vector,
 std::basic_string or std::span, whose size is not in the type, only the

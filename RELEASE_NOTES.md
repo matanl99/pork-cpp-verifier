@@ -89,6 +89,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   or a C++ enum, `*out = (T){0}` for a struct of C, `*out = 0` for an
   arithmetic type (STN-17).
 
+- A test of emptiness holds across `std::as_const` (STN-89): after
+  `if (s.empty()) return 0;`, `*std::as_const(s).data()` is Stone, as
+  `*s.data()` was. std::as_const changes nothing in its argument
+  ([utility.as.const]), and the call no longer makes Stone forget what
+  is known of it.
+
 ## 0.18.0
 
 Changes since 0.17.0.
