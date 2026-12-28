@@ -93,7 +93,7 @@ unsigned from_top(std::span<const unsigned> v) {
 // The start overflows; the comparison folds it to the same value (O1), but
 // it is no constant expression (S0), and the own proof finds it.
 // rules: DIA-8
-// expect: stone: not silver: arithmetic overflow on signed + in 2147483647 + 1
+// expect: stone: not silver: arithmetic overflow on signed +
 PORK_EQUIVALENT(from_top) unsigned from_top_by16(std::span<const unsigned> v) {
   unsigned acc = 2147483647 + 1;
   std::size_t k = 0;

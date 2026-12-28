@@ -31,6 +31,9 @@ constexpr const char* kCompat = R"(/* pork: CBMC builtins mapped to ESBMC */
 } while (0)
 #define __CPROVER_assert(c, msg) __ESBMC_assert((c), (msg))
 #define __CPROVER_assume(c) __ESBMC_assume(c)
+/* Names an input in a counterexample trace (the DIA-8 round harnesses);
+   nothing for ESBMC to evaluate. */
+#define __CPROVER_input(label, ...) ((void)0)
 #define __CPROVER_isnanf(x) __builtin_isnan(x)
 #define __CPROVER_isinff(x) __builtin_isinf(x)
 #define __CPROVER_isnand(x) __builtin_isnan(x)
