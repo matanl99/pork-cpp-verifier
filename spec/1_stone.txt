@@ -3583,7 +3583,9 @@ transform, merge, the set operations, remove_copy, replace_copy,
 reverse_copy, rotate_copy, unique_copy, copy_n, swap_ranges) are
 `resultInEach` too: each member borrows the range or output it is a
 position in, in the order of the arguments (an iterator pair is one), so
-`r.out == o.begin() + 4` compares two positions in o. A file
+`r.out == o.begin() + 4` compares two positions in o.
+std::swap_ranges(first1, last1, first2) gives first2 + (last1 - first1),
+which borrows the second range only (`resultIn(2)`). A file
 that cannot be read or has an unknown category, effect or modifier is an
 error.
 A call to a function defined in the same translation unit (not in std or a

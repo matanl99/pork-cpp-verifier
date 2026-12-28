@@ -679,10 +679,14 @@ free rotate_copy(range,...) : default positionIn(0,1) resultInEach
 # is a call checked on its own, as for mismatch); swap_ranges writes both.
 free equal : reads interval(0,1) interval(2,3)
 free swap_ranges : default interval(0,1) interval(2,3) resultInEach
+# [alg.swap]: std::ranges::swap_ranges(r1, r2) gives {first1 + M, first2 + M},
+# a position in each range (in_in_result).
+free swap_ranges(range,range,...) : default resultInEach
 # The forms with first2 alone read (equal) or swap (swap_ranges) as many
-# positions from first2 as [first1, last1) has (STN-191).
+# positions from first2 as [first1, last1) has (STN-191). swap_ranges gives
+# first2 + (last1 - first1), a position in the second range ([alg.swap]).
 free std::equal(iterator,iterator,iterator) : reads interval(0,1) reach(2,0)
-free std::swap_ranges(iterator,iterator,iterator) : default interval(0,1) reach(2,0)
+free std::swap_ranges(iterator,iterator,iterator) : default interval(0,1) reach(2,0) resultIn(2)
 # [algorithms.parallel.overloads]: an overload with an execution policy takes
 # the same arguments after it as the one without (STN-204).
 free std::for_each(policy,iterator,iterator,any) : default interval(1,2)

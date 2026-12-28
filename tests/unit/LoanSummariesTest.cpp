@@ -238,6 +238,16 @@ TEST(LoanSummariesTest, ResultInEach) {
   auto find_ = find(builtin(), Cat::free, "std::find", "find", {true, true, false});
   ASSERT_TRUE(find_.has_value());
   EXPECT_FALSE(find_->resultInEach);
+  // [alg.swap]: std::ranges::swap_ranges gives {in1, in2}, one in each range;
+  // std::swap_ranges gives a position in the second range only.
+  auto rs = find(builtin(), Cat::free, "std::ranges::__swap_ranges_fn::operator()", "swap_ranges",
+                 {true, true, true, true});
+  ASSERT_TRUE(rs.has_value());
+  EXPECT_TRUE(rs->resultInEach);
+  auto s = find(builtin(), Cat::free, "std::swap_ranges", "swap_ranges", {true, true, true});
+  ASSERT_TRUE(s.has_value());
+  EXPECT_FALSE(s->resultInEach);
+  EXPECT_EQ(s->resultIn, std::optional<unsigned>{2});
 }
 
 TEST(LoanSummariesTest, ResultIn) {

@@ -225,6 +225,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **Silver: std::ranges::swap_ranges** (SLV-231), which swaps as many
   elements as the shorter range has.
 
+- **Stone: the results of swap_ranges** (STN-62): std::ranges::swap_ranges'
+  {in1, in2} borrows each range on its own, and std::swap_ranges' result
+  the second range, so comparing them with their own range's end is Stone.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
