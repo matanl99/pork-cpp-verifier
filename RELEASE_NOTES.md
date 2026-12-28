@@ -7,6 +7,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Diamond compares the counted loops that Silver now proves by
+  induction** (DIA-4). A replacement whose loop over the span runs down
+  from `v.size()` (`for (k = v.size(); k > 0; --k)`, also as a while
+  loop), counts from 0 with `k != v.size()` or `v.size() - k > 0`, or is a
+  while or do-while loop with `k < v.size()` was "not silver (model limit):
+  normal return requires an assumption-free body" since those loops are
+  proved by induction; the comparison now runs them as written again, so a
+  difference is found and an equal replacement is compared.
+
 - **Stone: a null element of `const T *p[N]` passed on through an array
   element** (STN-260). A struct of C that was an element of a local array
   (`struct Pair v[1] = {{{NULL, &i}, 1}}; first(v[0]);`) met a callee's

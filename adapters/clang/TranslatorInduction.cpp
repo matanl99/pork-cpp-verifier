@@ -1225,6 +1225,28 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
     bool direct = false;
     if (const auto* range = dyn_cast<CXXForRangeStmt>(&loop))
       direct = refTo(range->getRangeInit(), span) != nullptr;
+    auto sizeOfSpan = [&](const Expr* e) -> const CXXMemberCallExpr* {
+      const auto* size = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
+      return size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span) ? size : nullptr;
+    };
+    // The bound: v.size(), or a const local of its type set to v.size()
+    // or v.size() / c with a positive constant c (`const std::size_t h =
+    // v.size() / 2;`, a loop split in two): no more rounds either way.
+    auto bounded = [&](const Expr* e) {
+      if (sizeOfSpan(e) != nullptr) return true;
+      const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || vd->getType()->isReferenceType() ||
+          !vd->getType().isConstQualified() || vd->getInit() == nullptr)
+        return false;
+      const Expr* init = vd->getInit()->IgnoreParenImpCasts();
+      const CXXMemberCallExpr* size = sizeOfSpan(init);
+      if (const auto* div = dyn_cast<BinaryOperator>(init); size == nullptr && div != nullptr && div->getOpcode() == BO_Div) {
+        const auto* c = dyn_cast<IntegerLiteral>(div->getRHS()->IgnoreParenImpCasts());
+        if (c != nullptr && c->getValue().isStrictlyPositive()) size = sizeOfSpan(div->getLHS());
+      }
+      return size != nullptr && ctx_.hasSameUnqualifiedType(vd->getType(), size->getType());
+    };
     if (const auto* f = dyn_cast<ForStmt>(&loop); f && f->getCond()) {
       // k < v.size(), or k + c <= v.size() with a positive constant c (a
       // loop by blocks of c): either runs at most v.size() rounds.
@@ -1235,30 +1257,67 @@ Text Translator::orUnrolled(const std::string& proof, const Stmt& loop, bool roo
         const auto* c = dyn_cast<IntegerLiteral>(sum->getRHS()->IgnoreParenImpCasts());
         return c != nullptr && c->getValue().isStrictlyPositive();
       };
-      auto sizeOfSpan = [&](const Expr* e) -> const CXXMemberCallExpr* {
-        const auto* size = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
-        return size && isVectorSize(size) && refTo(size->getImplicitObjectArgument(), span) ? size : nullptr;
-      };
-      // The bound: v.size(), or a const local of its type set to v.size()
-      // or v.size() / c with a positive constant c (`const std::size_t h =
-      // v.size() / 2;`, a loop split in two): no more rounds either way.
-      auto bounded = [&](const Expr* e) {
-        if (sizeOfSpan(e) != nullptr) return true;
-        const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
-        const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-        if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->hasLocalStorage() || vd->getType()->isReferenceType() ||
-            !vd->getType().isConstQualified() || vd->getInit() == nullptr)
-          return false;
-        const Expr* init = vd->getInit()->IgnoreParenImpCasts();
-        const CXXMemberCallExpr* size = sizeOfSpan(init);
-        if (const auto* div = dyn_cast<BinaryOperator>(init); size == nullptr && div != nullptr && div->getOpcode() == BO_Div) {
-          const auto* c = dyn_cast<IntegerLiteral>(div->getRHS()->IgnoreParenImpCasts());
-          if (c != nullptr && c->getValue().isStrictlyPositive()) size = sizeOfSpan(div->getLHS());
-        }
-        return size != nullptr && ctx_.hasSameUnqualifiedType(vd->getType(), size->getType());
-      };
       if (test && (test->getOpcode() == BO_LT || (test->getOpcode() == BO_LE && blockBound(*test))))
         direct = bounded(test->getRHS());
+    }
+    // The other counted spellings proved by induction run at most v.size()
+    // rounds as well: k from 0 by 1 with k != E or E - k > 0, k < E as a
+    // while or do-while loop with the step last, and the loop down from E
+    // (k > 0, --k). The do-while runs a first round also when E is 0.
+    if (!direct) {
+      const Expr* condition = nullptr;
+      const Expr* step = nullptr;
+      const Stmt* init = nullptr;
+      auto last = [](const Stmt* body) -> const Expr* {
+        const auto* c = dyn_cast_or_null<CompoundStmt>(body);
+        return c != nullptr && !c->body_empty() ? dyn_cast<Expr>(c->body_back()) : nullptr;
+      };
+      if (const auto* f = dyn_cast<ForStmt>(&loop)) {
+        condition = f->getCond();
+        step = f->getInc();
+        init = f->getInit();
+      } else if (const auto* w = dyn_cast<WhileStmt>(&loop)) {
+        condition = w->getCond();
+        step = last(w->getBody());
+      } else if (const auto* d = dyn_cast<DoStmt>(&loop)) {
+        condition = d->getCond();
+        step = last(d->getBody());
+      }
+      const auto* test = condition != nullptr ? dyn_cast<BinaryOperator>(condition->IgnoreParenImpCasts()) : nullptr;
+      const auto* sub = test != nullptr ? dyn_cast<BinaryOperator>(test->getLHS()->IgnoreParenImpCasts()) : nullptr;
+      if (sub != nullptr && sub->getOpcode() != BO_Sub) sub = nullptr;
+      const Expr* counterRef = sub != nullptr ? sub->getRHS() : test != nullptr ? test->getLHS() : nullptr;
+      const auto* kr = counterRef != nullptr ? dyn_cast<DeclRefExpr>(counterRef->IgnoreParenImpCasts()) : nullptr;
+      const auto* k = kr != nullptr ? dyn_cast<VarDecl>(kr->getDecl()) : nullptr;
+      // k's first value: the for loop's own declaration or assignment, else
+      // the initializer of a local declared before the loop.
+      const Expr* start = nullptr;
+      if (k != nullptr && !isa<ParmVarDecl>(k) && k->hasLocalStorage() && !k->getType()->isReferenceType()) {
+        if (const auto* ds = dyn_cast_or_null<DeclStmt>(init); ds != nullptr && ds->isSingleDecl() && ds->getSingleDecl() == k)
+          start = k->getInit();
+        else if (const auto* as = dyn_cast_or_null<BinaryOperator>(init);
+                 as != nullptr && as->getOpcode() == BO_Assign && refTo(as->getLHS(), k) != nullptr)
+          start = as->getRHS();
+        else if (init == nullptr)
+          start = k->getInit();
+      }
+      auto isZero = [&](const Expr* e) {
+        auto v = e != nullptr ? e->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx_) : std::nullopt;
+        return v && v->isZero();
+      };
+      const auto* op = step != nullptr ? dyn_cast<UnaryOperator>(step->IgnoreParens()) : nullptr;
+      const bool stepsK = op != nullptr && refTo(op->getSubExpr(), k) != nullptr;
+      const bool up = stepsK && op->isIncrementOp(), down = stepsK && op->isDecrementOp();
+      if (start != nullptr && test != nullptr) {
+        if (sub != nullptr)
+          direct = test->getOpcode() == BO_GT && isZero(test->getRHS()) && up && isZero(start) && bounded(sub->getLHS());
+        else if (test->getOpcode() == BO_NE)
+          direct = up && isZero(start) && bounded(test->getRHS());
+        else if (test->getOpcode() == BO_LT)
+          direct = up && !isa<ForStmt>(&loop) && bounded(test->getRHS());
+        else if (test->getOpcode() == BO_GT)
+          direct = down && isZero(test->getRHS()) && bounded(start);
+      }
     }
     if (direct) spanLoops_.emplace_back(block, *plain);
   }
