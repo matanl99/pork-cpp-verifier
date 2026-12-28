@@ -1375,10 +1375,12 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
         continue;
     }
     // STN-117: an algorithm that only copies elements of the target's type (fill,
-    // copy, move, swap_ranges; no callable arguments): the target gets what the
-    // source holds, not a loan of the source itself.
+    // copy, move, swap_ranges, sort, replace_if; no callable argument but one
+    // that gives no loans, callableOnly): the target gets what the source
+    // holds, not a loan of the source itself. Also a std::ranges algorithm
+    // object, whose iterator form does the same.
     bool elementCopy = false;
-    if (!o.object && !writableReferent(o.e->getType()).isNull() && md == nullptr) {
+    if (!o.object && !writableReferent(o.e->getType()).isNull() && (md == nullptr || !niebloid(*md).empty())) {
       auto sameType = [&](QualType t) {
         return !t.isNull() && fd_.getASTContext().hasSameUnqualifiedType(t.getCanonicalType(),
                                                                          target.getCanonicalType());
@@ -1387,7 +1389,16 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       for (std::size_t j = 0; j < ops.size(); ++j) {
         if (j == k) continue;
         QualType t = ops[j].e->getType().getNonReferenceType();
-        bool ok = (iteratorType(t) && sameType(iteratorReferent(t))) || sameType(t) || t->isIntegralOrEnumerationType();
+        // std::identity, the default projection ([func.identity]), gives the
+        // element itself; std's comparisons ([comparisons], [range.cmp]) give
+        // a bool.
+        const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+        bool identity = rd != nullptr && inStd(*rd) && rd->getIdentifier() != nullptr &&
+                        (rd->getName() == "identity" || rd->getName() == "less" || rd->getName() == "greater" ||
+                         rd->getName() == "less_equal" || rd->getName() == "greater_equal" ||
+                         rd->getName() == "equal_to" || rd->getName() == "not_equal_to");
+        bool ok = (iteratorType(t) && sameType(iteratorReferent(t))) || sameType(t) ||
+                  t->isIntegralOrEnumerationType() || t->isNullPtrType() || callableOnly(ops[j], target) || identity;
         elementCopy = elementCopy && ok;
       }
     }
@@ -1413,12 +1424,16 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       }
       return true;
     };
+    // The elements the call may write: the referent of an iterator, or the
+    // value_type of a container given by reference.
+    QualType element = o.object ? QualType{} : !writableReferent(o.e->getType()).isNull() ? target : valueType(target);
     bool fromOwn = false;  // of the operand whose loans are being added
     for (std::size_t j = 0; j < ops.size(); ++j) {
       own.resize(incoming.size(), fromOwn);
       fromOwn = false;
       if (j == k) continue;
       const Operand& other = ops[j];
+      if (callableOnly(other, element)) continue;
       fromOwn = intoObject(other);
       // STN-199, [func.wrap.func.con]: `f = callable` keeps a copy of a
       // callable that holds no loans (LocalCheck allows no other).
@@ -1541,7 +1556,7 @@ void LoanChecker::storedThroughView(const std::vector<Operand>& ops, std::size_t
     if (j == k) continue;
     const Operand& other = ops[j];
     QualType t = other.e->getType().getNonReferenceType();
-    if (t->isIntegralOrEnumerationType() || t->isNullPtrType()) continue;
+    if (t->isIntegralOrEnumerationType() || t->isNullPtrType() || callableOnly(other, element)) continue;
     if (QualType r = iteratorReferent(t); iteratorType(t) && !r.isNull() && sameType(r)) {
       auto inner = heldIn(values(other.e, s), r, other.e, s);
       incoming.insert(incoming.end(), inner.begin(), inner.end());
@@ -1560,6 +1575,35 @@ void LoanChecker::storedThroughView(const std::vector<Operand>& ops, std::size_t
       }
   }
   if (!incoming.empty()) storeIn(where, incoming, call, s);
+}
+
+// STN-117: a callable argument (a comparator, a predicate) of a call that may
+// write elements of a scalar or object pointer type: a lambda or class with
+// operator() and no conversion but to a function pointer cannot become such
+// an element, and when no operator() returns a type that can hold loans no
+// call of it gives one ([alg.sort] permutes, [alg.replace] writes new_value). What it does
+// through its captures is checked in its own body. A template operator()
+// (a generic lambda) has no known result: not this case.
+bool LoanChecker::callableOnly(const Operand& other, QualType element) {
+  if (element.isNull()) return false;
+  QualType e = element.getCanonicalType();
+  if (!(e->isObjectPointerType() || e->isArithmeticType() || e->isEnumeralType())) return false;
+  const CXXRecordDecl* rd = other.e->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+  // A lambda without captures converts to a function pointer, which no
+  // element of these types can hold; any other conversion may give one.
+  for (const NamedDecl* d : rd->getVisibleConversionFunctions()) {
+    const auto* conv = dyn_cast<CXXConversionDecl>(d->getUnderlyingDecl());
+    if (conv == nullptr || !conv->getConversionType()->isFunctionPointerType()) return false;
+  }
+  bool any = false;
+  for (const NamedDecl* d :
+       rd->lookup(fd_.getASTContext().DeclarationNames.getCXXOperatorName(OO_Call))) {
+    const auto* m = dyn_cast<CXXMethodDecl>(d);
+    if (m == nullptr || types_.loanBearing(m->getReturnType())) return false;
+    any = true;
+  }
+  return any;
 }
 
 // The loans `incoming` may have been stored in `where`: a local variable gets

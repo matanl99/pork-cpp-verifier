@@ -33,6 +33,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   lost, and the caller's elements then pointed to x after it was gone. A
   value of the element's own type is now a value.
 
+- **Stone: a comparator or predicate over pointer elements** (STN-117).
+  `std::sort(s.begin(), s.end(), [&k](int* a, int* b) { … })`,
+  `std::ranges::sort(v, …)`, `std::stable_sort` and
+  `std::replace_if(…, [&k](int* a) { … }, nullptr)` over elements of type
+  int* with a lambda that captures a local by reference were "may store a
+  loan of 'k'". These algorithms never store the callable in an element.
+  A callable whose calls give no loans, std::identity, std's comparison
+  objects and nullptr now add nothing to the elements. The std::ranges
+  iterator forms (`std::ranges::sort(s.begin(), s.end())`) are treated
+  as the free functions are.
+
 ### Stone and Silver
 
 ## 0.19.0

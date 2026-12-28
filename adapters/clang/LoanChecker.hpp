@@ -419,6 +419,7 @@ class LoanChecker {
   void storeIn(const std::vector<PlaceRef>& where, const std::vector<PlaceRef>& incoming, const Expr* call,
                State& s, const std::vector<bool>& own = {});
   void storedThroughView(const std::vector<Operand>& ops, std::size_t k, const Expr* call, State& s);
+  bool callableOnly(const Operand& other, QualType element);
   static QualType absolutePlaceType(const Place& m);
   std::vector<PlaceRef> contextAtCaller(const Place& m, bool exclusive, const CXXRecordDecl& cls,
                                         const std::vector<Operand>& ops, const State& s);

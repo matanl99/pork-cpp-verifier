@@ -3652,7 +3652,17 @@ itself. A value of the referent's own type is such a value, also when that
 type is a pointer: `std::fill(v.begin(), v.end(), &x)` with v a
 `std::vector<int*>&` stores a loan of x in v (`not-stone: loans: may store a
 loan of 'x'` for a local x); a pointer argument is an iterator only when it
-points to elements of the referent's type. The use of the elements after the lender changes is then rejected as
+points to elements of the referent's type. A callable argument (a comparator, a predicate:
+a lambda or a class with operator()) is no source when the elements are
+numbers, enums or object pointers, it has no conversion but to a function
+pointer, and no operator() returns a type that can hold loans: it cannot
+become an element, and its calls give none ([alg.sort] permutes,
+[alg.replace] writes new_value). What it does through its captures is
+checked in its own body. std::identity and std's comparison objects
+([func.identity], [comparisons], [range.cmp]) and nullptr are no source
+either, and std::ranges algorithm objects copy elements as the free
+functions do (`std::ranges::sort(v, [&k](int* a, int* b) { … })` with v a
+std::vector<int*> is Stone). The use of the elements after the lender changes is then rejected as
 for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
 and std::insert_iterator the writable type is the destination container's
 value_type. The container holds the loans of the inserted elements (STN-134).
