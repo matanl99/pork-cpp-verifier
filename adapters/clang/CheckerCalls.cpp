@@ -1600,23 +1600,11 @@ Reason Checker::pointerReach(const CallParts& c) const {
     }
     return out;
   };
-  // The most positions a range reaches: the range from arg i at
-  // known positions of one array, or a range argument of an array type.
-  auto rangeLength = [&](unsigned i) -> std::optional<std::uint64_t> {
-    const Expr* e = arg(i);
-    if (e == nullptr) return std::nullopt;
-    QualType t = e->getType().getNonReferenceType();
-    if (const auto* at = ctx.getAsConstantArrayType(t)) return at->getSize().getZExtValue();
-    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl())
-      if (auto n = array_positions::stdArrayLength(rd)) return n;
-    // the longest range i starts: rotate_copy's [first, last), not
-    // [first, middle)
-    std::optional<unsigned> end;
-    for (const auto& [x, y] : rule.intervals)
-      if (x == i && (!end || y > *end)) end = y;
-    if (!end) return std::nullopt;
-    auto firsts = fixed(e);
-    auto lasts = fixed(arg(*end));
+  // The most positions two pointers span: both at known positions of one
+  // array, the end not before the start.
+  auto between = [&](const Expr* first, const Expr* last) -> std::optional<std::uint64_t> {
+    auto firsts = fixed(first);
+    auto lasts = fixed(last);
     if (firsts.empty() || lasts.empty()) return std::nullopt;
     std::uint64_t most = 0;
     for (const auto& f : firsts)
@@ -1625,6 +1613,70 @@ Reason Checker::pointerReach(const CallParts& c) const {
         most = std::max(most, l.at - f.at);
       }
     return most;
+  };
+  // A range argument that is a view of an array: a std::span of static
+  // extent ([views.span]: N elements), or a std::span or
+  // std::ranges::subrange built here from a whole array of a length in its
+  // type, from two known positions of one array, or (a span) from a
+  // pointer and a constant count ([span.cons], [range.subrange.ctor]).
+  auto viewLength = [&](const Expr* e, const CXXRecordDecl* rd) -> std::optional<std::uint64_t> {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr) return std::nullopt;
+    const std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if (name != "std::span" && name != "std::ranges::subrange") return std::nullopt;
+    const auto& targs = spec->getTemplateArgs();
+    if (name == "std::span" && targs.size() >= 2 && targs[1].getKind() == TemplateArgument::Integral &&
+        !targs[1].getAsIntegral().isMaxValue())
+      return targs[1].getAsIntegral().getZExtValue();
+    // The object built in the argument itself, through the temporary and
+    // a functional cast (`std::ranges::subrange(f, l)`, `std::span<int>(a)`).
+    for (;;) {
+      e = e->IgnoreImplicit()->IgnoreParens();
+      if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(e)) e = fc->getSubExpr();
+      else break;
+    }
+    const auto* ce = dyn_cast<CXXConstructExpr>(e);
+    if (ce == nullptr || ce->getConstructor()->isCopyOrMoveConstructor()) return std::nullopt;
+    // (first, last): both of either view ([span.cons], [range.subrange.ctor]).
+    if (ce->getNumArgs() == 2 && ce->getArg(0)->getType()->isPointerType() &&
+        ce->getArg(1)->getType()->isPointerType())
+      return between(ce->getArg(0), ce->getArg(1));
+    // std::span(first, count) with a constant count: count elements.
+    if (name == "std::span" && ce->getNumArgs() == 2 && ce->getArg(0)->getType()->isPointerType() &&
+        ce->getArg(1)->getType()->isIntegerType()) {
+      Expr::EvalResult r;
+      const Expr* size = ce->getArg(1);
+      if (size->isValueDependent() || !size->EvaluateAsInt(r, ctx) || r.Val.getInt().isNegative() ||
+          r.Val.getInt().getActiveBits() > 63)
+        return std::nullopt;
+      return r.Val.getInt().getZExtValue();
+    }
+    // Either view of a whole array whose length is in its type.
+    if (ce->getNumArgs() == 1) {
+      QualType from = ce->getArg(0)->IgnoreImplicit()->getType().getNonReferenceType();
+      if (const auto* at = ctx.getAsConstantArrayType(from)) return at->getSize().getZExtValue();
+      if (const CXXRecordDecl* fr = from->getAsCXXRecordDecl()) return array_positions::stdArrayLength(fr);
+    }
+    return std::nullopt;
+  };
+  // The most positions a range reaches: the range from arg i at
+  // known positions of one array, or a range argument of an array type.
+  auto rangeLength = [&](unsigned i) -> std::optional<std::uint64_t> {
+    const Expr* e = arg(i);
+    if (e == nullptr) return std::nullopt;
+    QualType t = e->getType().getNonReferenceType();
+    if (const auto* at = ctx.getAsConstantArrayType(t)) return at->getSize().getZExtValue();
+    if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl()) {
+      if (auto n = array_positions::stdArrayLength(rd)) return n;
+      if (auto n = viewLength(e, rd)) return n;
+    }
+    // the longest range i starts: rotate_copy's [first, last), not
+    // [first, middle)
+    std::optional<unsigned> end;
+    for (const auto& [x, y] : rule.intervals)
+      if (x == i && (!end || y > *end)) end = y;
+    if (!end) return std::nullopt;
+    return between(e, arg(*end));
   };
   auto count = [&](unsigned n) -> std::optional<std::uint64_t> {
     const Expr* e = arg(n);

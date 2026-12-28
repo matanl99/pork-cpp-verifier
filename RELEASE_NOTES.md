@@ -7,6 +7,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a span or subrange of a std::array as a range argument**
+  (STN-191). `std::ranges::copy(std::ranges::subrange(a.begin(),
+  a.end()), b.begin() + 1)` and the same with `std::span<int, 3>(a)` were
+  Stone, while `std::ranges::copy(a, b.begin() + 1)` was rejected. A
+  std::span of static extent, and a std::span or std::ranges::subrange
+  built in the argument from a whole array, from two known positions of
+  one array, or (a span) from a pointer and a constant count, now have
+  that length, so a reach past the output array is rejected the same
+  way. A span of dynamic extent from
+  elsewhere stays Silver's question.
+
 - **Stone: merge, the set operations, partition_copy and for_each_n past
   a std::array** (STN-191). `std::merge` of two `std::array<int, 2>` into
   a `std::array<int, 3>`, `std::set_union` likewise, and

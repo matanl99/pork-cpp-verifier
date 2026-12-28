@@ -1181,6 +1181,16 @@ output of two input ranges reaches as far as both together
 partition_copy reaches as far as its input ([alg.partitions]), and
 for_each_n's first as its count ([alg.foreach]). generate_n's output has
 no reach in std.txt yet.
+A range argument that views an array has the length of what it views: a
+std::span of static extent its extent ([views.span]); a std::span or a
+std::ranges::subrange built in the argument from a whole array whose
+length is in its type that length, from two positions known as above in
+one array their distance, and a std::span from a pointer and a constant
+count that count ([span.cons], [range.subrange.ctor]):
+`std::ranges::copy(std::ranges::subrange(a.begin(), a.end()), b.begin() +
+1)` reaches as `std::ranges::copy(a, b.begin() + 1)`. A std::span of
+dynamic extent that is not built in the argument has a length known only
+at run time: Silver's question.
 `c.data()` of a std::array<T, N> is a position as `a` is; the call reads c
 also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no
 second call with a side effect (STN-21). So do std::data(a), std::begin(a)
