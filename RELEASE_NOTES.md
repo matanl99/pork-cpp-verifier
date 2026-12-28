@@ -74,6 +74,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: a local copy of a struct with `const T *p[N]`** (STN-260).
+  `struct Pair q = r;` and, in C++, `Pair q = r;` and `q = r;` left p[*]
+  of q without a state, so a read through `q.p[k]` was rejected. A copy
+  now takes the source's states, as a by-value argument does.
+
 - **Stone: an array of observing pointers in a C++ aggregate** (STN-260,
   STN-172). `struct A { const E *p[2]; int k; };` in C++ was rejected
   (`field 'p' of A has type const E *[2]`); a C++ aggregate that is a

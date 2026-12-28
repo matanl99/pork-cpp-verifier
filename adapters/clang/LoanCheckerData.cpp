@@ -1172,6 +1172,26 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (vd->hasLocalStorage()) {
         assignOrigin(vd, init, st, s);
         listObserving({rootOf(vd, Root::object), {}}, init, s);  // STN-172
+        // STN-260: a copy of a struct with `const T *p[N]` (`A q = r;`, the
+        // trivial copy constructor in C++) gives p[*] the source's states,
+        // a call's result unknown ones.
+        if (holdsObservingArray(vd->getType())) {
+          const Expr* from = init->IgnoreParenImpCasts();
+          if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
+              ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
+              ce->getConstructor()->isTrivial())
+            from = ce->getArg(0)->IgnoreParenImpCasts();
+          // A compound literal (a glvalue in C) is a braced value, which
+          // listObserving has followed.
+          bool braced = isa<CompoundLiteralExpr, InitListExpr>(from);
+          if (!braced && from->isGLValue()) {
+            std::vector<Place> src = trackedPlaces(from, s);
+            copyObservingArrays({rootOf(vd, Root::object), {}}, src.size() == 1 ? &src.front() : nullptr,
+                                vd->getType(), s);
+          } else if (!braced && isa<CallExpr>(from)) {
+            copyObservingArrays({rootOf(vd, Root::object), {}}, nullptr, vd->getType(), s);
+          }
+        }
         if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
         else if (!vd->getType()->isReferenceType() && containsUnique(vd->getType()))
           initFrom({rootOf(vd, Root::object), {}}, init, s);
@@ -1409,6 +1429,22 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     const Expr* lhs = assign ? assign->getArg(0) : nullptr;
     const Expr* rhs = assign ? assign->getArg(1) : nullptr;
     std::optional<Place> source;
+    // STN-260: C++'s trivial operator= of a struct of C that holds `const T
+    // *p[N]` gives p[*] the source's states (worked out before the call, as
+    // in C's `=`; set after its effects).
+    std::vector<std::pair<Place, bool>> observingCopy;
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c);
+        op != nullptr && op->getOperator() == OO_Equal && op->getNumArgs() == 2 && amd != nullptr &&
+        !amd->isUserProvided() && (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
+        holdsObservingArray(op->getArg(0)->getType())) {
+      std::vector<Place> to = trackedPlaces(op->getArg(0), s);
+      const Expr* from = op->getArg(1)->IgnoreParenImpCasts();
+      std::vector<Place> src = from->isGLValue() ? trackedPlaces(from, s) : std::vector<Place>{};
+      for (const Place& t : to)
+        for (auto& p : observingArrayCopy(t, to.size() == 1 && src.size() == 1 ? &src.front() : nullptr,
+                                          op->getArg(0)->getType(), s))
+          observingCopy.push_back(std::move(p));
+    }
     if (rhs && !rhs->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
       source = Place{rootOf(c, Root::temporary), {}};
       initFrom(*source, rhs, s);
@@ -1591,6 +1627,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       }
       if (source) clearUnder(*source, s);
     }
+    setObservingArrays(observingCopy, s);
     for (std::size_t k = 0; k < swapped.size(); ++k) {
       const std::vector<Place>& to = swapTargets[1 - k];
       for (const Place& t : to) {

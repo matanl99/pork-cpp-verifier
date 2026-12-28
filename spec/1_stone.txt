@@ -6918,9 +6918,10 @@ points to, `*this`), which it then requires in turn; any other p[*] (of
 an element of an array of structs or of a container, of a temporary that
 is the object of a call) may be null (`passes 'v[*].p[*]', which may be
 empty, to 'f', which assumes it is not`). A struct assigned whole
-(`r = r2`) gets p[*] from its source as a copy does: a parameter's is
-then required (`requires non-empty 'r2.p[*]'`), a call's result may hold
-anything. The struct holds the loans of
+(`r = r2`, C++'s trivial operator= too) and a local initialised from one
+(`struct Pair q = r;`, the trivial copy constructor in C++) get p[*] from
+the source as a copy does: a parameter's is then required (`requires
+non-empty 'r2.p[*]'`), a call's result may hold anything. The struct holds the loans of
 all its elements.
 In C++ the same holds for a C++ aggregate that is a struct of C (STN-17:
 no user-provided constructor or assignment, no bases, nothing virtual,
