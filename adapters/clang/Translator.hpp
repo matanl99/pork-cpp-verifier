@@ -634,6 +634,7 @@ class Translator {
   Text variantDefault(const ClassTemplateSpecializationDecl& spec);
   static std::string variantAlt(const std::string& v, std::size_t k, const std::string& what);
   std::optional<Text> variantFunction(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> getIfTest(const Expr* e);
   Text variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);

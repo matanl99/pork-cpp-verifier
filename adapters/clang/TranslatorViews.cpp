@@ -1040,6 +1040,36 @@ std::string Translator::variantAlt(const std::string& v, std::size_t k, const st
          quoted("precondition of '" + what + "': holds_alternative") + "), &" + v + ".u.a" + std::to_string(k) + "))";
 }
 
+// [variant.get]: std::get_if<T>(&v) and std::get_if<I>(&v) are null
+// exactly when v does not hold that alternative, so as a test (against
+// nullptr, or as a bool) they are holds_alternative. The pointer itself
+// is not translated.
+std::optional<Text> Translator::getIfTest(const Expr* e) {
+  const auto* c = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  const FunctionDecl* callee = c != nullptr ? c->getDirectCallee() : nullptr;
+  if (callee == nullptr || c->getNumArgs() != 1 || callee->getQualifiedNameAsString() != "std::get_if")
+    return std::nullopt;
+  const auto* addr = dyn_cast<UnaryOperator>(c->getArg(0)->IgnoreParenImpCasts());
+  if (addr == nullptr || addr->getOpcode() != UO_AddrOf) return std::nullopt;
+  const Expr* object = addr->getSubExpr();
+  const auto* spec = variantSpec(object->getType());
+  const TemplateArgumentList* targs = callee->getTemplateSpecializationArgs();
+  if (spec == nullptr || targs == nullptr || targs->size() < 1) return std::nullopt;
+  std::size_t k = 0;
+  if (targs->get(0).getKind() == TemplateArgument::Type) {
+    auto at = altIndex(*spec, targs->get(0).getAsType());
+    if (!at) return Text(std::unexpected(at.error()));
+    k = *at;
+  } else if (targs->get(0).getKind() == TemplateArgument::Integral) {
+    k = targs->get(0).getAsIntegral().getZExtValue();
+    if (k >= variantAlternatives(*spec).size()) return std::nullopt;
+  } else {
+    return std::nullopt;
+  }
+  TRY(v, expr(object));
+  return Text("(" + v + ".index == " + std::to_string(k) + "ul)");
+}
+
 // Fria funktioner för std::variant: holds_alternative, get, visit.
 std::optional<Text> Translator::variantFunction(const CallExpr& c, const FunctionDecl& callee) {
   std::string name = callee.getQualifiedNameAsString();

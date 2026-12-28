@@ -514,6 +514,17 @@ Text Translator::unmarkedExpr(const Expr* e) {
   }
   if (const auto* u = dyn_cast<UnaryOperator>(e)) return unary(*u);
   if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+    // `std::get_if<T>(&v) != nullptr`: v holds T ([variant.get]).
+    if (b->isEqualityOp()) {
+      const Expr* l = b->getLHS()->IgnoreParenImpCasts();
+      const Expr* r = b->getRHS()->IgnoreParenImpCasts();
+      if (l->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull) std::swap(l, r);
+      if (l->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) != Expr::NPCK_NotNull)
+        if (auto t = getIfTest(r)) {
+          if (!*t) return *t;
+          return std::string(b->getOpcode() == BO_EQ ? "!" : "") + **t;
+        }
+    }
     if (auto t = arrayIterBinary(*b)) return *t;  // SLV-134
     if (b->getOpcode() == BO_Cmp && isOrdering(b->getType()) && b->getLHS()->getType()->isIntegralOrEnumerationType() &&
         b->getRHS()->getType()->isIntegralOrEnumerationType()) {  // SLV-60
@@ -553,6 +564,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
         TRY(t, dynamicCastTest(*dc));
         return std::string(b->getOpcode() == BO_EQ ? "!" : "") + t;
       }
+
     }
     if (b->isEqualityOp() && (owningField(b->getLHS()) != nullptr || owningField(b->getRHS()) != nullptr)) {
       const Expr* f = owningField(b->getLHS()) != nullptr ? b->getLHS() : b->getRHS();
@@ -835,6 +847,7 @@ Text Translator::castExpr(const CastExpr& c) {
     case CK_PointerToBoolean: {
       if (const auto* dc = dyn_cast<CXXDynamicCastExpr>(sub->IgnoreParenImpCasts()))  // SLV-165
         return dynamicCastTest(*dc);
+      if (auto t = getIfTest(sub)) return *t;
       if (unusedPointerRead(sub) != nullptr) {
         TRY(id, unusedPointerId(sub));
         return "(" + id + " != 0)";

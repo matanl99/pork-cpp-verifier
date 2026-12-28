@@ -48,3 +48,24 @@ int variant_member_swap_wrong() {
   assert(v.index() == 0);
   return 0;
 }
+
+// [variant.get]: get_if is null exactly when v holds another alternative,
+// so as a test it is holds_alternative.
+// rules: SLV-25
+// expect: silver: assuming
+int get_if_tests() {
+  std::variant<int, long> v{1};
+  assert(std::get_if<int>(&v) != nullptr);
+  assert(std::get_if<long>(&v) == nullptr);
+  assert(!std::get_if<1>(&v));
+  return 0;
+}
+
+// rules: SLV-25
+// expect: stone: not silver: assertion 'std::get_if<long>(&v) != nullptr'
+int get_if_test_wrong(bool b) {
+  std::variant<int, long> v{1};
+  if (b) v = 3L;
+  assert(std::get_if<long>(&v) != nullptr);
+  return 0;
+}

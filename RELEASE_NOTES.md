@@ -28,6 +28,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `o.swap(p)` and `v.swap(w)` were "not supported" while std::swap was
   proved. They are now translated as std::swap.
 
+- **Silver: std::get_if as a test** (SLV-25). `std::get_if<int>(&v) !=
+  nullptr` was "type std::variant<...> * is not supported". Against
+  nullptr, or as a bool, it is now holds_alternative.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation
