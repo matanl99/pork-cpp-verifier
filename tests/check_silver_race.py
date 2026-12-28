@@ -82,7 +82,7 @@ struct Point {
 bool by_row(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 bool clearly_less(int a, int b) { return a / 2 < b / 2 - 2; }
 void sort_roughly(std::array<int, 3>& xs) { std::sort(xs.begin(), xs.end(), clearly_less); }
-void heap_rows(std::vector<int>& xs) { std::make_heap(xs.begin(), xs.end()); }
+void rotate_rows(std::vector<int>& xs) { std::rotate(xs.begin(), xs.begin(), xs.end()); }
 """)
     for selected in ([], ["--silver-function=sort_roughly"]):
         report.unlink(missing_ok=True)
@@ -96,7 +96,7 @@ void heap_rows(std::vector<int>& xs) { std::make_heap(xs.begin(), xs.end()); }
         assert "(error)" in reason and "incomparability is transitive" in reason, reason
         assert "sort_roughly stage=2" not in result.stderr, result.stderr
         if not selected:
-            assert "(not supported)" in rows["heap_rows"]["verdict"], rows["heap_rows"]
+            assert "(not supported)" in rows["rotate_rows"]["verdict"], rows["rotate_rows"]
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'

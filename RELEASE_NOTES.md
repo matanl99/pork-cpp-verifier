@@ -108,6 +108,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   shares, calling nothing with shared state or I/O; the elements are objects
   of their own. Without a comparison, only scalar elements are allowed.
 
+- **Silver: the heap operations** (SLV-206). make_heap, push_heap,
+  pop_heap, sort_heap and is_heap over scalars, with operator<, std::less
+  or std::greater, are translated by their postconditions: the range
+  becomes any permutation that is a heap (or sorted, for sort_heap), so
+  the layout the standard leaves open is not fixed. Their preconditions
+  are checked: a heap before pop_heap and sort_heap, a nonempty range.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

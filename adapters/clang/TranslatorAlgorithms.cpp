@@ -1888,6 +1888,19 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     if (c.getNumArgs() != want) return Text(fail(n + " with these arguments (not translated yet)"));
     first = c.getArg(a0);
     last = c.getArg(a0 + 1);
+  } else if (n == "std::make_heap" || n == "std::push_heap" || n == "std::pop_heap" || n == "std::sort_heap" ||
+             n == "std::is_heap") {
+    // SLV-206: the heap operations over scalars, with operator<, std::less
+    // or std::greater (SLV-167).
+    if (policyFirst(c)) return std::nullopt;
+    if (c.getNumArgs() == 3) {
+      greater = orderObject(c.getArg(2));
+      if (!greater) return Text(fail(n + " with a comparator of the program (not translated yet)"));
+    } else if (c.getNumArgs() != 2) {
+      return Text(fail(n + " with these arguments (not translated yet)"));
+    }
+    first = c.getArg(0);
+    last = c.getArg(1);
   } else {
     return std::nullopt;
   }
@@ -1939,6 +1952,13 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::string k = std::to_string(loops_);
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   std::string head = rangeHead(r, n);
+  if (n == "std::make_heap" || n == "std::push_heap" || n == "std::pop_heap" || n == "std::sort_heap" ||
+      n == "std::is_heap") {
+    QualType et = elementOf(r).getCanonicalType();
+    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    return heapAlgorithm(r, n, greater.value_or(false), head);
+  }
   // SLV-71: fill konverterar värdet till elementtypen vid varje
   // tilldelning (`*first = value`), accumulate summan till startvärdets typ
   // (`init = init + *first`). Kontrollen ligger i loopen: ett tomt
@@ -2130,6 +2150,62 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
               ") { " + r.et + " " + t + " = " + el(i) + "; unsigned long " + j + " = " + i + "; while (" + j + " > " +
               r.f + ") { " + step + "if (!" + pass + ") break; " + el(j) + " = " + prev + "; " + j + " = " + j +
               " - 1; } " + el(j) + " = " + t + "; } })");
+}
+
+// SLV-206: the heap operations ([alg.heap.operations]) over scalar
+// elements, ordered by operator< (or std::greater: greater). A heap with
+// respect to comp: no parent p and child x with comp(p, x). The layout the standard leaves open is not fixed: an
+// operation that rearranges a range makes it an arbitrary permutation of
+// its elements (an inside-out shuffle with free choices, which can give
+// every one) and assumes the postcondition of that permutation: a heap
+// (make_heap, push_heap, the rest of pop_heap) or sorted (sort_heap). Such
+// a permutation exists whatever the elements, so the assumption cuts no
+// path. The preconditions are checked first: no NaN (operator< is then a
+// strict weak ordering), a heap before pop_heap and sort_heap, a heap
+// before the last element for push_heap, and a nonempty range for
+// push_heap and pop_heap. std::is_heap tells whether the range is a heap.
+Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head) {
+  std::string k = std::to_string(loops_);
+  std::string q = "pork_hq" + k, s = "pork_hs" + k, t = "pork_ht" + k;
+  auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  auto lt = [&](const std::string& x, const std::string& y) { return greater ? y + " < " + x : x + " < " + y; };
+  auto pre = [&](const std::string& what) { return quoted("precondition of '" + n + "': " + what); };
+  // `_Bool name = [f, e) is a heap;` (e is r.l or r.l - 1)
+  auto heap = [&](const std::string& name, const std::string& e) {
+    return "_Bool " + name + " = 1; for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) + " && " + q +
+           " < " + e + "; ++" + q + ") if (" + lt(el(r.f + " + (" + q + " - " + r.f + " - 1) / 2"), el(q)) + ") " +
+           name + " = 0; ";
+  };
+  // [f, e) becomes an arbitrary permutation of itself
+  auto shuffle = [&](const std::string& e) {
+    return "for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) + " && " + q + " < " + e + "; ++" + q +
+           ") { unsigned long " + s + " = " + r.f + " + " + nondet("unsigned long") + " % (" + q + " - " + r.f +
+           " + 1); " + r.et + " " + t + " = " + el(q) + "; " + el(q) + " = " + el(s) + "; " + el(s) + " = " + t +
+           "; } ";
+  };
+  std::string nan;
+  if (elementOf(r)->isRealFloatingType())
+    nan = "for (unsigned long " + q + " = " + r.f + "; " + inRange(r, q) + "; ++" + q + ") __CPROVER_assert(" +
+          el(q) + " == " + el(q) + ", " + pre("operator< is a strict weak ordering (no NaN)") + "); ";
+  std::string h = "pork_hh" + k, last = r.l + " - 1";
+  std::string out = "({ " + head + nan;
+  if (n == "std::is_heap") return Text(out + heap(h, r.l) + h + "; })");
+  if (n == "std::make_heap")
+    return Text(out + shuffle(r.l) + heap(h, r.l) + "__CPROVER_assume(" + h + "); })");
+  if (n == "std::push_heap")
+    return Text(out + "__CPROVER_assert(" + r.f + " < " + r.l + ", " + pre("[first, last) is not empty") + "); " +
+                heap(h + "p", last) + "__CPROVER_assert(" + h + "p, " + pre("[first, last - 1) is a heap") + "); " +
+                shuffle(r.l) + heap(h, r.l) + "__CPROVER_assume(" + h + "); })");
+  if (n == "std::pop_heap")
+    return Text(out + "__CPROVER_assert(" + r.f + " < " + r.l + ", " + pre("[first, last) is not empty") + "); " +
+                heap(h + "p", r.l) + "__CPROVER_assert(" + h + "p, " + pre("[first, last) is a heap") + "); if (" +
+                r.f + " < " + r.l + ") { " + r.et + " " + t + "m = " + el(r.f) + "; " + el(r.f) + " = " + el(last) +
+                "; " + el(last) + " = " + t + "m; } " + shuffle(last) + heap(h, last) + "__CPROVER_assume(" + h +
+                "); })");
+  // sort_heap: sorted, equivalent elements in any order
+  return Text(out + heap(h + "p", r.l) + "__CPROVER_assert(" + h + "p, " + pre("[first, last) is a heap") + "); " +
+              shuffle(r.l) + "_Bool " + h + " = 1; for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) +
+              "; ++" + q + ") if (" + lt(el(q), el(q + " - 1")) + ") " + h + " = 0; __CPROVER_assume(" + h + "); })");
 }
 
 // std::max_element / std::min_element(first, last) utan jämförare, för
