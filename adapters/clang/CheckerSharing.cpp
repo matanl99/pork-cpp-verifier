@@ -985,6 +985,22 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (auto r = moveOrder(c)) return r;
   std::vector<Use> captured;
   if (auto r = lambdaArguments(c, captured)) return r;
+  // STN-204: a std algorithm called with an execution policy other than
+  // std::execution::seq may run its element access functions in several
+  // threads at once or interleave them in one ([algorithms.parallel.exec]).
+  // Only the algorithms STN-204 checks for that are allowed; under seq
+  // the calls run in the calling thread one at a time, as without a policy.
+  if (callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType()) &&
+      !sequencedPolicy(callee.getParamDecl(0)->getType())) {
+    std::string n = trustName(callee);
+    static const std::set<std::string, std::less<>> parallel = {"std::for_each", "std::for_each_n", "std::transform",
+                                                                "std::count_if", "std::fill",     "std::count",
+                                                                "std::reduce"};
+    if (n.starts_with("std::") && !parallel.contains(n))
+      return "calls " + n +
+             " with an execution policy other than std::execution::seq, which may run its calls in several "
+             "threads at once or interleave them (STN-204)";
+  }
   // STN-204: std::fill and std::count with an execution policy reach the
   // elements from several threads at once: objects of their own, as for
   // the algorithms with a function.

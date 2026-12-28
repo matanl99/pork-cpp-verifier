@@ -184,7 +184,8 @@ void sort_down(std::vector<int>& v) {
 // An overload with a policy has its iterators one position later: the roles
 // of the line for the overload without it do not apply. std::count has a
 // line of its own for the policy form, whose range is checked; std::sort
-// has none, so its roles are unknown.
+// has none, so its roles are unknown (under seq; another policy is refused
+// before, STN-204).
 // rules: STN-77
 // expect: not-stone: loans: the range (first, last) of 'std::count' is 'a[*]' to 'b[*]', which are not known to be the same object
 long count_across(std::vector<int>& a, std::vector<int>& b) {
@@ -194,5 +195,5 @@ long count_across(std::vector<int>& a, std::vector<int>& b) {
 // rules: STN-77
 // expect: not-stone: loans: the iterator arguments of 'std::sort' have no roles in summaries/std.txt
 void sort_across(std::vector<int>& a, std::vector<int>& b) {
-  std::sort(std::execution::par, a.begin(), b.end());
+  std::sort(std::execution::seq, a.begin(), b.end());
 }

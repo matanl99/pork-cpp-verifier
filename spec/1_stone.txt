@@ -3128,8 +3128,12 @@ variable copied there (`std::ranges::find_if(r, same_kind)`), if it
 satisfies STN-40 and writes nothing it captures by reference (except as
 allowed by STN-154): the std function keeps and calls a copy, and such a write
 would not show in the call. An overload whose first parameter is an
-execution policy (`std::execution::par`, also `seq`) is never marked; STN-204
-allows three of them under rules of their own. A std
+execution policy (`std::execution::par`, also `unseq`) is never marked; STN-204
+allows three of them under rules of their own. Under `std::execution::seq`
+the element access functions are invoked in the calling thread and not
+interleaved ([algorithms.parallel.exec]), as without the policy: such a call
+is marked when the function is, and its roles are its own lines in
+summaries/std.txt (STN-77). A std
 function that stores the callable and calls it later (a view adaptor, the
 comparator of std::set) is not marked: such a lambda is rejected, and its
 type, as a template argument of the stored object, is not a value type
@@ -4813,8 +4817,11 @@ elements and a scalar init (`calls std::reduce with an execution policy and
 an operation other than std::plus over scalars: only a built-in + runs in
 several threads at once`); a lambda as the operation keeps STN-79. Its
 roles are a line of its own in summaries/std.txt (STN-77).
-std::sort and the other algorithms with a policy stay rejected (STN-79,
-STN-77).
+std::sort and the other algorithms with a policy other than
+std::execution::seq stay rejected (`calls std::inplace_merge with an
+execution policy other than std::execution::seq, which may run its calls in
+several threads at once or interleave them`); under seq they follow STN-79
+and STN-77 as without the policy.
 
 STN-205  std::async with disjoint parts of an array  [allows]
 An argument of a std::async call (STN-190 (b)) may be a std::span<T>, T not

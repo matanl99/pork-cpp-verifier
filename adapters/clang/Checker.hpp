@@ -958,6 +958,7 @@ class Checker {
   static bool returnsLambdaArgument(const Expr* e);
   static const LambdaExpr* lambdaArgument(const Expr* e);
   static bool executionPolicy(QualType t);
+  static bool sequencedPolicy(QualType t);
   Reason callsNow(const FunctionDecl& callee) const;
   static bool parallelAlgorithm(const FunctionDecl& callee);
   // Arguments 1 up to end (not included); the value of std::fill and

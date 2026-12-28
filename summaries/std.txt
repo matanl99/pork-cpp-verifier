@@ -593,6 +593,14 @@ free std::count(policy,iterator,iterator,any) std::count_if(policy,iterator,iter
 free std::fill(policy,iterator,iterator,any) : default interval(1,2)
 # [reduce] with a policy: reads [first, last) and writes nothing through it.
 free std::reduce(policy,iterator,iterator,...) : reads interval(1,2)
+# STN-79, STN-204: under std::execution::seq the other algorithms run as
+# without the policy; any other policy is refused before these lines are
+# read (CheckerSharing). The roles of the form without one, one position
+# later: [alg.merge], [is.heap].
+free std::merge(policy,iterator,iterator,iterator,iterator,any,...) : default interval(1,2) interval(3,4) bothInput(1,3) bothInput(1,4) bothInput(2,3) bothInput(2,4) resultIn(5)
+free std::inplace_merge(policy,iterator,iterator,iterator,...) : default interval(1,2) interval(2,3) interval(1,3)
+free std::is_heap(policy,iterator,iterator,...) : reads interval(1,2)
+free std::is_heap_until(policy,iterator,iterator,...) : access interval(1,2) resultIn(1)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
 free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
 # [alg.rotate]: "Returns: first + (last - middle)", a position in [first, last].

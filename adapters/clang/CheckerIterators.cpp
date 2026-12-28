@@ -989,15 +989,27 @@ const LambdaExpr* Checker::lambdaArgument(const Expr* e) {
   return dyn_cast<LambdaExpr>(e);
 }
 
-// STN-79: bara en std-funktion som summaries/std.txt markerar
-// (`calls`) anropar lambdan innan den returnerar, i anroparens tråd och ett
-// anrop i taget. Aldrig en överlagring med körpolicy (std::execution::par
-// kör lambdan i flera trådar samtidigt), och aldrig utan sammanfattningar.
+// STN-79: only a std function that summaries/std.txt marks (`calls`) calls
+// the lambda before it returns, in the calling thread and one call at a
+// time. Never an overload with an execution policy (std::execution::par runs
+// the lambda in several threads at once), except std::execution::seq
+// (sequencedPolicy), and never without summaries.
 bool Checker::executionPolicy(QualType t) {
   const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr) return false;
   std::string q = rd->getQualifiedNameAsString();
   return q.find("execution::") != std::string::npos && rd->getName().ends_with("_policy");
+}
+
+// STN-79, [algorithms.parallel.exec]: under std::execution::seq every
+// element access function is invoked in the calling thread, and the
+// invocations are not interleaved, as without a policy. Not unseq: its
+// invocations may be interleaved in the calling thread. libstdc++ declares
+// the type in __pstl::execution::v1, and std::execution names it with a
+// using-declaration.
+bool Checker::sequencedPolicy(QualType t) {
+  const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && executionPolicy(t) && rd->getName() == "sequenced_policy";
 }
 
 // STN-204: std::for_each, std::for_each_n, std::transform or std::count_if
@@ -1083,7 +1095,8 @@ Reason Checker::callsNow(const FunctionDecl& callee) const {
       jthreadInit_->getConstructor()->getCanonicalDecl() == callee.getCanonicalDecl())
     return std::nullopt;
   if (threadName(name) && !types_.trustsFunction(name)) return std::string(threadsNotSupported);
-  bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType());
+  bool policy = callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType()) &&
+                !sequencedPolicy(callee.getParamDecl(0)->getType());
   if (!policy && types_.callsNow(name)) return std::nullopt;
   return "lambda argument of '" + name + "', which may call it after it returns or in another thread (STN-79)";
 }

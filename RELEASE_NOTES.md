@@ -7,6 +7,19 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: std algorithms with `std::execution::seq`** (STN-79, STN-204).
+  Under seq the element access functions run in the calling thread, one
+  at a time, as without the policy, so a lambda is allowed there as
+  without it.
+  - `std::merge`, `std::inplace_merge`, `std::is_heap` and
+    `std::is_heap_until` have policy lines in summaries/std.txt, so
+    `std::inplace_merge(std::execution::seq, b, m, e, cmp)` is Stone.
+  - Another policy (par, unseq, par_unseq) with an algorithm that STN-204
+    does not check is refused by name: "calls std::sort with an execution
+    policy other than std::execution::seq ... (STN-204)". It was refused
+    before through its missing roles, which a policy line would have
+    lifted.
+
 - **Diamond compares the counted loops that Silver now proves by
   induction** (DIA-4). A replacement whose loop over the span runs down
   from `v.size()` (`for (k = v.size(); k > 0; --k)`, also as a while
