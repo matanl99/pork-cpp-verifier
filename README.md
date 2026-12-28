@@ -1,6 +1,6 @@
 # 🐷 pork
 
-**Version 0.19.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
+**Version 0.20.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
 
 Pork verifies C++ function by function, in levels. It uses Clang to find
 the functions written in an analyzable subset of C++, checks their
