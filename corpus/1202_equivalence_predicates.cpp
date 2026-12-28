@@ -63,7 +63,7 @@ int unique_by_std_less(std::vector<int>& v) {
 }
 
 // rules: STN-177
-// expect: ranges_unique_differs: not-stone: calls std::ranges::unique with the predicate a lambda (b != a, that is a != b), which is not an equivalence relation
+// expect: ranges_unique_differs: not-stone: calls std::ranges::unique with the predicate a lambda (a != b), which is not an equivalence relation
 int ranges_unique_differs(std::vector<int>& v) {
   auto r = std::ranges::unique(v, [](int a, int b) { return b != a; });
   return static_cast<int>(r.begin() - v.begin());
@@ -141,7 +141,7 @@ int unique_by_not_same(std::vector<int>& v) {
 }
 
 // rules: STN-177
-// expect: unique_by_reversed_at_least: not-stone: calls std::unique with the predicate a lambda (b >= a, that is a <= b), which is not an equivalence relation
+// expect: unique_by_reversed_at_least: not-stone: calls std::unique with the predicate a lambda (a <= b), which is not an equivalence relation
 int unique_by_reversed_at_least(std::vector<int>& v) {
   auto e = std::unique(v.begin(), v.end(), [](int a, int b) { return b >= a; });
   return static_cast<int>(e - v.begin());

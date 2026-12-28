@@ -961,7 +961,10 @@ is only `return a OP b;` with OP one of <=, >=, == and !=, where the operands
 are the two parameters or the same member of each (`a.level <= b.level`),
 shall be rejected the same way: comp(x, x) holds for it. So shall
 `return !(b < a);` and `!(a > b)` (a <= b) and their mirror images (a >= b),
-`return true;`, and an `||` with such a side (`a < b || a == b`).
+`return true;`, and an `||` with such a side (`a < b || a == b`). Any
+number of `!` (and parentheses) around such a comparison or constant is
+read, each one negating it: `!!(a <= b)` is a <= b, `!(a != b)` is
+a == b, `!false` is true.
 The function that compares is a function, every instance of a lambda's call
 operator, or the call operator of a function object class as name lookup
 finds it (in a base, through a using-declaration, every instance of a
@@ -1011,9 +1014,9 @@ std::greater, std::less_equal, std::greater_equal and std::not_equal_to
 (with a type, `<>` or in std::ranges::) never are, and neither is a
 predicate of the program (a function, `&` of one, a lambda, also generic,
 or the call operator of a function object class) whose body is only
-`return a OP b;` or `return !(a OP b);` with OP a comparison between the
-two parameters or the same member of each, that is not a == b (`!(a != b)`
-is), or `return false;`: <, > and != are irreflexive, and <= and >= are not
+`return a OP b;`, negated by any number of `!` as above, with OP a
+comparison between the two parameters or the same member of each that is
+not a == b (`!(a != b)` is), or `return false;` (also `!true`): <, > and != are irreflexive, and <= and >= are not
 symmetric. The analysis shall reject such a call (`calls std::unique
 with the predicate 'lt' (a < b), which is not an equivalence relation
 (STN-177, [alg.unique])`). Any other predicate of the program is an

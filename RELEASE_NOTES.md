@@ -305,6 +305,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   named as an assumption (`equivalence relation 'same'`). The same holds
   for unique_copy, the std::ranges forms and forward_list::unique.
 
+- **Stone: the comparator form check reads any number of `!`** (STN-177).
+  `std::sort` with a lambda `return !!(a <= b);` or `!(a != b)` was
+  assumed a strict weak order, though `a <= b` and `a == b` are refused;
+  likewise unique's `!!(a < b)`. Each `!` now negates the comparison, and
+  the result is checked as the plain form is.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

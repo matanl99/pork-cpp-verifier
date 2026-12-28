@@ -56,57 +56,75 @@ inline bool mirrored(const clang::Expr* x, const clang::Expr* y, const clang::Pa
   return false;
 }
 
-// A body for which comp(x, x) holds for every x (so comp is not irreflexive):
-// `true`, a <= b, a >= b, a == b, !(b < a), !(a > b) (and mirrored) between
-// mirrored operands, or an `||` with such a side (`a < b || a == b`).
-inline std::optional<std::string> reflexiveExpr(const clang::Expr* e, const clang::ParmVarDecl* a,
-                                                const clang::ParmVarDecl* b) {
+// A comparison of the two parameters, read as `a OP b`: op is one of <, >,
+// <=, >=, == and != (or "true"/"false" for a constant), text says how it is
+// written. Any number of `!` (and parens) is stripped, each one negating
+// the operator: !(b < a) is a <= b, !!(a == b) is a == b. Operands are the
+// parameters or the same member of each (see mirrored).
+struct ParamComparison {
+  std::string op;
+  std::string text;
+};
+
+inline std::optional<ParamComparison> comparisonOf(const clang::Expr* e, const clang::ParmVarDecl* a,
+                                              const clang::ParmVarDecl* b) {
+  int nots = 0;
   e = e->IgnoreParenImpCasts();
-  if (const auto* t = llvm::dyn_cast<clang::CXXBoolLiteralExpr>(e)) {
-    if (t->getValue()) return std::string("always true");
-    return std::nullopt;
+  while (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e)) {
+    if (un->getOpcode() != clang::UO_LNot) return std::nullopt;
+    ++nots;
+    e = un->getSubExpr()->IgnoreParenImpCasts();
   }
-  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->getOpcode() == clang::BO_LOr) {
-    if (auto l = reflexiveExpr(bo->getLHS(), a, b)) return "an || with " + *l;
-    if (auto r = reflexiveExpr(bo->getRHS(), a, b)) return "an || with " + *r;
-    return std::nullopt;
+  const bool negated = nots % 2 == 1;
+  if (const auto* t = llvm::dyn_cast<clang::CXXBoolLiteralExpr>(e)) {
+    const bool value = t->getValue() != negated;
+    return ParamComparison{value ? "true" : "false", value ? "always true" : "always false"};
   }
   const clang::Expr *l = nullptr, *r = nullptr;
-  // `!(b < a)` is a <= b, `!(a > b)` too (and >= for the others).
-  if (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e); un != nullptr && un->getOpcode() == clang::UO_LNot) {
-    const clang::Expr* in = un->getSubExpr()->IgnoreParenImpCasts();
-    bool less = false;
-    if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(in);
-        bo != nullptr && (bo->getOpcode() == clang::BO_LT || bo->getOpcode() == clang::BO_GT))
-      l = bo->getLHS(), r = bo->getRHS(), less = bo->getOpcode() == clang::BO_LT;
-    else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(in);
-             oc != nullptr && oc->getNumArgs() == 2 &&
-             (oc->getOperator() == clang::OO_Less || oc->getOperator() == clang::OO_Greater))
-      l = oc->getArg(0), r = oc->getArg(1), less = oc->getOperator() == clang::OO_Less;
-    if (l == nullptr) return std::nullopt;
-    if (mirrored(l, r, a, b)) return std::string(less ? "!(a < b), that is a >= b" : "!(a > b), that is a <= b");
-    if (mirrored(l, r, b, a)) return std::string(less ? "!(b < a), that is a <= b" : "!(b > a), that is a >= b");
-    return std::nullopt;
-  }
   std::string op;
-  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e)) {
-    switch (bo->getOpcode()) {
-      case clang::BO_LE: case clang::BO_GE: case clang::BO_EQ: break;
-      default: return std::nullopt;
-    }
+  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e);
+      bo != nullptr && bo->isComparisonOp() && bo->getOpcode() != clang::BO_Cmp) {
     l = bo->getLHS(), r = bo->getRHS(), op = bo->getOpcodeStr().str();
   } else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() == 2) {
     switch (oc->getOperator()) {
-      case clang::OO_LessEqual: case clang::OO_GreaterEqual: case clang::OO_EqualEqual: break;
+      case clang::OO_Less: case clang::OO_Greater: case clang::OO_LessEqual: case clang::OO_GreaterEqual:
+      case clang::OO_EqualEqual: case clang::OO_ExclaimEqual: break;
       default: return std::nullopt;
     }
     l = oc->getArg(0), r = oc->getArg(1), op = clang::getOperatorSpelling(oc->getOperator());
   } else {
     return std::nullopt;
   }
-  if (!mirrored(l, r, a, b) && !mirrored(l, r, b, a)) return std::nullopt;
-  // `y >= x` with the parameters (x, y) is a <= b: the operands say which.
-  return "a " + (mirrored(l, r, a, b) ? op : turned(op)) + " b";
+  const bool swapped = mirrored(l, r, b, a);
+  if (!swapped && !mirrored(l, r, a, b)) return std::nullopt;
+  std::string norm = op;
+  if (negated) {
+    static const std::map<std::string, std::string> opposite = {{"<", ">="}, {">", "<="}, {"<=", ">"},
+                                                                {">=", "<"}, {"==", "!="}, {"!=", "=="}};
+    norm = opposite.at(op);
+  }
+  if (swapped) norm = turned(norm);
+  std::string as = "a " + norm + " b";
+  if (nots == 0) return ParamComparison{norm, as};
+  std::string written = std::string(static_cast<std::size_t>(nots), '!') + "(" + (swapped ? "b " : "a ") + op +
+                        (swapped ? " a" : " b") + ")";
+  return ParamComparison{norm, written + ", that is " + as};
+}
+
+// A body for which comp(x, x) holds for every x (so comp is not irreflexive):
+// `true`, a <= b, a >= b, a == b, also negated (!(b < a), !!(a <= b)), between
+// mirrored operands, or an `||` with such a side (`a < b || a == b`).
+inline std::optional<std::string> reflexiveExpr(const clang::Expr* e, const clang::ParmVarDecl* a,
+                                                const clang::ParmVarDecl* b) {
+  e = e->IgnoreParenImpCasts();
+  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->getOpcode() == clang::BO_LOr) {
+    if (auto l = reflexiveExpr(bo->getLHS(), a, b)) return "an || with " + *l;
+    if (auto r = reflexiveExpr(bo->getRHS(), a, b)) return "an || with " + *r;
+    return std::nullopt;
+  }
+  std::optional<ParamComparison> c = comparisonOf(e, a, b);
+  if (c && (c->op == "true" || c->op == "<=" || c->op == ">=" || c->op == "==")) return c->text;
+  return std::nullopt;
 }
 
 // Den egna jämförarens kropp `return E;` när E inte är en strikt svag
@@ -123,13 +141,7 @@ inline std::optional<std::string> nonStrictBody(const clang::FunctionDecl* fd) {
   const clang::ParmVarDecl* b = fd->getParamDecl(1);
   const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
   if (auto r = reflexiveExpr(e, a, b)) return r;
-  const clang::Expr *l = nullptr, *r = nullptr;
-  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->getOpcode() == clang::BO_NE)
-    l = bo->getLHS(), r = bo->getRHS();
-  else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e);
-           oc != nullptr && oc->getNumArgs() == 2 && oc->getOperator() == clang::OO_ExclaimEqual)
-    l = oc->getArg(0), r = oc->getArg(1);
-  if (l != nullptr && (mirrored(l, r, a, b) || mirrored(l, r, b, a))) return std::string("a != b");
+  if (std::optional<ParamComparison> c = comparisonOf(e, a, b); c && c->op == "!=") return c->text;
   return std::nullopt;
 }
 
@@ -401,7 +413,8 @@ inline std::optional<std::string> invalidOrdering(clang::QualType t) {
 // equivalence relation. A body `return E;` that is never one: `false`, or
 // a comparison of the two operands other than a == b (a < b, a > b and
 // a != b are irreflexive; a <= b and a >= b are not symmetric), also
-// negated (`!(a == b)`). The text for the reason, or nothing.
+// negated any number of times (see comparisonOf). The text for the
+// reason, or nothing.
 inline std::optional<std::string> nonEquivalenceBody(const clang::FunctionDecl* fd) {
   if (fd == nullptr) return std::nullopt;
   if (const clang::FunctionDecl* def = fd->getDefinition()) fd = def;
@@ -412,47 +425,11 @@ inline std::optional<std::string> nonEquivalenceBody(const clang::FunctionDecl* 
   if (ret == nullptr || ret->getRetValue() == nullptr) return std::nullopt;
   const clang::ParmVarDecl* a = fd->getParamDecl(0);
   const clang::ParmVarDecl* b = fd->getParamDecl(1);
-  const clang::Expr* e = ret->getRetValue()->IgnoreParenImpCasts();
-  if (const auto* t = llvm::dyn_cast<clang::CXXBoolLiteralExpr>(e); t != nullptr && !t->getValue())
-    return std::string("always false");
-  // `!(x OP y)` is the negated comparison: !(a == b) is a != b, !(b < a)
-  // is a <= b (as STN-177 reads a sort's comparator).
-  bool negated = false;
-  if (const auto* un = llvm::dyn_cast<clang::UnaryOperator>(e); un != nullptr && un->getOpcode() == clang::UO_LNot) {
-    negated = true;
-    e = un->getSubExpr()->IgnoreParenImpCasts();
-  }
-  const clang::Expr *l = nullptr, *r = nullptr;
-  std::string op;
-  if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(e); bo != nullptr && bo->isComparisonOp() &&
-                                                                 bo->getOpcode() != clang::BO_Cmp) {
-    l = bo->getLHS(), r = bo->getRHS(), op = bo->getOpcodeStr().str();
-  } else if (const auto* oc = llvm::dyn_cast<clang::CXXOperatorCallExpr>(e); oc != nullptr && oc->getNumArgs() == 2) {
-    switch (oc->getOperator()) {
-      case clang::OO_Less: case clang::OO_Greater: case clang::OO_LessEqual: case clang::OO_GreaterEqual:
-      case clang::OO_EqualEqual: case clang::OO_ExclaimEqual: break;
-      default: return std::nullopt;
-    }
-    l = oc->getArg(0), r = oc->getArg(1), op = clang::getOperatorSpelling(oc->getOperator());
-  } else {
-    return std::nullopt;
-  }
-  bool swapped = false;
-  if (mirrored(l, r, b, a)) swapped = true;
-  else if (!mirrored(l, r, a, b)) return std::nullopt;
-  std::string written = (negated ? "!(" : "") + std::string(swapped ? "b " : "a ") + op + (swapped ? " a" : " b") +
-                        (negated ? ")" : "");
-  if (negated) {
-    static const std::map<std::string, std::string> opposite = {{"<", ">="}, {">", "<="}, {"<=", ">"},
-                                                                {">=", "<"}, {"==", "!="}, {"!=", "=="}};
-    op = opposite.at(op);
-  }
-  if (swapped) op = turned(op);
   // a == b may be one; every other comparison of the two is not (<, >, !=
-  // are irreflexive; <=, >= are not symmetric).
-  if (op == "==") return std::nullopt;
-  std::string as = "a " + op + " b";
-  return written == as ? as : written + ", that is " + as;
+  // are irreflexive; <=, >= are not symmetric), nor is `false`.
+  std::optional<ParamComparison> c = comparisonOf(ret->getRetValue(), a, b);
+  if (!c || c->op == "true" || c->op == "==") return std::nullopt;
+  return c->text;
 }
 
 // A lambda type, or a function object class of the program, whose call
