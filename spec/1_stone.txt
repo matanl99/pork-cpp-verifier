@@ -1272,8 +1272,8 @@ writing all of 'out'`, `which is not analysed`).
 The out-pointer form is the same for `&x` given to a `T *out` parameter
 (T the local's type, not const): the callee writes all of `*out` on every
 normal return path before any read of it, `*out = e` for the whole and
-`out->f = e` or `(*out).f = e` for a field (for a struct of C, STN-260, a
-field that is a struct is written whole). It uses the pointer only as
+`out->f = e` or `(*out).f = e` for a field (for a struct of C, STN-260, and the
+same aggregate in C++, a field that is a struct is written whole). It uses the pointer only as
 `*out` and `out->f`, written with `=` or read: it does not store it,
 pass it on, compare it or offset it (`which uses 'out' other than as
 '*out' or 'out->f'`). After the call the local counts as assigned, and
@@ -6924,6 +6924,14 @@ of `*out` before reading it and uses the pointer only as `*out` and
 `out->f`; otherwise rejected with the callee's reason. Any other `&s`
 before every field is written is rejected (`the function takes the
 address of 's' before every field is written`).
+The same rules for a local without an initializer, field by field, a
+nested struct written whole and the out-pointer form, hold in C++ for an
+aggregate that is the same struct: no bases, nothing virtual, no default
+member initializer, reference field or unnamed bit-field, its default
+construction and its copies trivial (no user-declared assignment), not a
+lambda and not a std type. Its fields may then be of any type the type
+rules allow, an observing pointer field included, and `s.inner = t` is
+the implicit trivial `operator=`.
 Padding: the bytes between and after the fields have indeterminate values
 (C11 6.2.6.1p6), also after a braced initializer. `memcpy` of a whole
 struct into a struct of the same type is an assignment, and `memset` of a

@@ -64,6 +64,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: a C++ aggregate that is a struct of C is written field by field
+  as in C** (STN-17, STN-260). `Q q; whole(&q, p);` with a callee that
+  writes `out->in = p; out->z = 3;`, `Ref r; set(&r, &v);` with an
+  observing pointer field, and `o.in = In{a, 2}; o.k = 3;` were Stone in a
+  .c file and "local variable 'q' is not initialized" in a .cpp file.
+  They are now Stone in both, for an aggregate with no bases, nothing
+  virtual, no default member initializers and trivial default
+  construction and copies; reads before the writes stay refused, with
+  the same reasons as in C.
+
 - Silver translates the reverse iterators of a std::array, a
   std::string_view and an array of the program's own, and std::rbegin,
   std::rend, std::crbegin and std::crend and their std::ranges objects

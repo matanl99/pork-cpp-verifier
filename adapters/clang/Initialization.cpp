@@ -312,11 +312,24 @@ std::optional<std::set<const VarDecl*>> inputAssignedLocals(const FunctionDecl& 
 namespace {
 
 // STN-260: the definition of a struct of C (a RecordDecl that is no C++
-// class, not a union), or nullptr.
+// class, not a union), or nullptr. In C++ (STN-17), an aggregate that is
+// the same struct: no bases, nothing virtual, no default member
+// initializers or reference fields, its default construction and its
+// copies trivial (no user-provided constructor or assignment), not a
+// lambda or a std type. Its fields are then written and read as in C.
 const RecordDecl* cStructDefinition(QualType t) {
   const RecordDecl* rd = t.getCanonicalType()->getAsRecordDecl();
-  if (rd == nullptr || isa<CXXRecordDecl>(rd) || rd->isUnion()) return nullptr;
-  return rd->getDefinition();
+  if (rd == nullptr || rd->isUnion() || (rd = rd->getDefinition()) == nullptr) return nullptr;
+  const auto* cxx = dyn_cast<CXXRecordDecl>(rd);
+  if (cxx == nullptr) return rd;
+  if (cxx->isLambda() || !cxx->isAggregate() || cxx->getNumBases() != 0 || cxx->isPolymorphic() ||
+      !cxx->hasTrivialDefaultConstructor() || !cxx->isTriviallyCopyable() || cxx->hasUserDeclaredCopyAssignment() ||
+      cxx->hasUserDeclaredMoveAssignment() || cxx->field_empty() || pork::library::systemDeclaration(*cxx) ||
+      library::inStdNamespace(*cxx))
+    return nullptr;
+  for (const FieldDecl* f : cxx->fields())
+    if (f->hasInClassInitializer() || f->getType()->isReferenceType() || f->isUnnamedBitField()) return nullptr;
+  return rd;
 }
 
 // STN-17: skrivs varje del av en variabel innan den läses?
@@ -874,14 +887,21 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             s.insert({v, m->getMemberDecl()->getNameAsString()});
       }
       if (const VarDecl* dst = assignedStruct(st)) all(s, dst);
+      // STN-260 in C++: `q.in = p` with a trivial operator= writes the field.
+      if (const CXXOperatorCallExpr* op = trivialAssign(st))
+        if (const auto* m = dyn_cast<MemberExpr>(op->getArg(0)->IgnoreParens()); m != nullptr && !m->isArrow())
+          if (const VarDecl* v = target(m->getBase()); v != nullptr && cStructDefinition(v->getType()) != nullptr)
+            s.insert({v, m->getMemberDecl()->getNameAsString()});
       // STN-17, the out-pointer form: `*p = e` writes all of it, `p->f = e`
       // and `(*p).f = e` the field (after the right operand).
       if (const auto* bo = dyn_cast<BinaryOperator>(st); bo != nullptr && bo->getOpcode() == BO_Assign) {
         if (const VarDecl* p = pointee(bo->getLHS())) all(s, p);
         if (auto f = pointeeField(bo->getLHS())) s.insert(*f);
       }
-      if (const CXXOperatorCallExpr* op = trivialAssign(st))
+      if (const CXXOperatorCallExpr* op = trivialAssign(st)) {
         if (const VarDecl* p = pointee(op->getArg(0))) all(s, p);
+        if (auto f = pointeeField(op->getArg(0))) s.insert(*f);  // `p->in = v` in C++
+      }
       if (const auto* call = dyn_cast<CallExpr>(st); call != nullptr && fillCalls.contains(call))
         all(s, fillCalls.at(call));
       if (const auto* call = dyn_cast<CallExpr>(st))
@@ -1012,6 +1032,9 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         if (const auto* bo = dyn_cast_or_null<BinaryOperator>(mparent);
             bo != nullptr && bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == mchild)
           continue;  // v.f = e
+        if (const CXXOperatorCallExpr* op = trivialAssign(mparent);
+            op != nullptr && op->getArg(0)->IgnoreParens() == mchild && cStructDefinition(v->getType()) != nullptr)
+          continue;  // v.in = e in C++ (STN-260), written at the assignment
         if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent); c != nullptr && c->getCastKind() == CK_LValueToRValue)
           needed = {field};
         // `x.f[k]`, an array field indexed: a use of the field (written by a
@@ -1073,9 +1096,16 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
       }
       // STN-260: `init(&s)` before every field of a struct of C is
       // written, as `init(&x)` for an int (STN-17).
+      // `memcpy(&a, &s, ...)` reads s: that reason below.
+      auto byteSource = [&](const UnaryOperator* u) {
+        const Stmt* above = up(u).second;
+        while (isa_and_nonnull<ImplicitCastExpr, ParenExpr>(above)) above = up(above).second;
+        const auto* call = dyn_cast_or_null<CallExpr>(above);
+        return call != nullptr && byteFunction(*call);
+      };
       if (const auto* u = dyn_cast_or_null<UnaryOperator>(parent);
           !ok && record && !res.violation.contains(v) && u != nullptr && u->getOpcode() == UO_AddrOf &&
-          cStructDefinition(v->getType()) != nullptr)
+          cStructDefinition(v->getType()) != nullptr && !byteSource(u))
         res.violation[v] = "takes the address of '" + v->getNameAsString() +
                            "' before every field is written (as for an int, STN-17)";
       if (!ok && record && !res.violation.contains(v)) {
