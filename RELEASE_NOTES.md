@@ -361,6 +361,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   The inputs are now intervals, each in one object, and an output into an
   input is refused, as for `std::set_union` ([alg.set.operations]).
 
+- **Stone: `std::sort_heap`, `std::is_heap` and the std::ranges heap
+  operations' iterator forms have roles** (STN-4, STN-62). They were "the
+  iterator arguments ... have no roles". `[first, last)` is now an
+  interval in one object, and the std::ranges forms return a position in
+  it ([alg.heap.operations], [is.heap]). `std::is_heap(std::begin(a),
+  std::end(a))` over a C array is accepted with them.
+
 ## 0.18.0
 
 Changes since 0.17.0.

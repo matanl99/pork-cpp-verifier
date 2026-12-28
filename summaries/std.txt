@@ -541,6 +541,14 @@ free std::stable_partition(iterator,iterator,any) : default interval(0,1) result
 free std::make_heap(iterator,iterator,...) : default interval(0,1)
 free std::push_heap(iterator,iterator,...) : default interval(0,1)
 free std::pop_heap(iterator,iterator,...) : default interval(0,1)
+free std::sort_heap(iterator,iterator,...) : default interval(0,1)
+# [is.heap]: is_heap reads [first, last) and gives a bool (std:: and the
+# std::ranges iterator form).
+free is_heap(iterator,iterator,...) : reads interval(0,1)
+# The std::ranges iterator forms (unqualified lines: a niebloid is looked up
+# by its bare name) return last, a position in the range.
+free make_heap(iterator,iterator,...) push_heap(iterator,iterator,...) : default interval(0,1) resultIn(0)
+free pop_heap(iterator,iterator,...) sort_heap(iterator,iterator,...) : default interval(0,1) resultIn(0)
 free std::shuffle(iterator,iterator,any) : default interval(0,1)
 # [alg.lex.comparison], [includes]. Both input ranges may coincide.
 free std::lexicographical_compare(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
