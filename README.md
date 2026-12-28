@@ -15,7 +15,7 @@ AdaCore. [What a verdict promises](docs/verification-confidence.md)
 
 | | Level | Aims for | Example |
 |---|---|---|---|
-| 🗿 | **Stone** | Every value initialized, side effects visible, no hidden aliasing, no dangling references. [Spec](spec/1_stone.txt) | [stone.cpp](examples/showcase/stone.cpp) |
+| 🗿 | **Stone** | Every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds and empty values, which [Silver proves](docs/what_stone_sees.md#what-stone-leaves-to-silver). [Spec](spec/1_stone.txt) | [stone.cpp](examples/showcase/stone.cpp) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Spec](spec/3_bronze.txt) | [bronze.cpp](examples/showcase/bronze.cpp) |
 | 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent. [Spec](spec/2_silver.txt) | [silver.cpp](examples/showcase/silver.cpp) |
 | 🥇 | **Gold** | Silver and a proved `PORK_POST` that rules out at least one otherwise valid output. | [examples/gold](examples/gold/README.md) |

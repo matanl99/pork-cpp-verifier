@@ -190,6 +190,33 @@ Each of these is Stone for the function that does the work.
 The same choices apply to `std::span`, to a reference into a container (`const int& first =
 v[0];`), and to an iterator: each borrows storage that another object owns.
 
+## What Stone leaves to Silver
+
+Stone is memory safe except for bounds and empty values. Stone assumes that
+an index is in bounds and that a value is there to read. Silver proves
+each of these as the precondition of the operation. Each function below
+is Stone, and each is not Silver until the caller rules out the case in
+the comment:
+
+```cpp
+int value(const std::optional<int>& o) { return *o; }              // no value
+int first(const std::vector<int>& v) { return v.front(); }          // empty vector
+int begin_of(const std::vector<int>& v) { return *v.begin(); }      // begin() == end()
+int at(std::span<const int> s, std::size_t i) { return s[i]; }      // i >= size()
+```
+
+| Operation | Silver's precondition |
+|---|---|
+| `*o` on a `std::optional` | `std::optional::operator*`: `has_value()` |
+| `v.front()` on a `std::vector` | `std::vector::front`: `!empty()` |
+| `*it` on a vector iterator | `std::vector::iterator::operator*`: `it != end()` |
+| `s[i]` on a `std::span` | `std::span::operator[]`: `index < size()` |
+
+The same holds for subscripts of `std::vector`, `std::string`, `std::array` and owned C
+arrays. A pointer that may be null is different: Stone refuses `*std::get_if<int>(&v)`, and a
+dereference of a `T*` parameter becomes `requires non-null 'p'`. [Coverage](coverage.md#memory-and-lifetime)
+lists each case with its rules.
+
 ## See also
 
 - [HLP-PORT-1](help/HLP-PORT-1.md): the short form of this page, named on the verdict's line.
