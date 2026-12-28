@@ -150,6 +150,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::exchange(x, std::optional(std::make_unique<int>(3)))` were refused
   as maybe empty.
 
+- Silver translates rvalue reference parameters (`void keep(T&& t)`) as
+  pointers, a temporary argument to one as a C object of the caller, and
+  std::exchange(obj, v) with a temporary or scalar new value (SLV-76).
+  Before, such functions were "not silver (not supported)".
+
 ## 0.18.0
 
 Changes since 0.17.0.

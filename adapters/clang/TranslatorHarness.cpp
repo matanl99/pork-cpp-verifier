@@ -206,12 +206,9 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
       return fail("lambda closure parameter");
     bool pointer = false;
     if (const auto* ref = t->getAs<ReferenceType>()) {
-      // SLV-76: källan i en egen flyttkonstruktor är en pekare, som T&.
-      const auto* mc = dyn_cast<CXXConstructorDecl>(&fd_);
-      const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
-      const bool ownerMove = method && i == 0 && translatedAssignment(*method, owning_);
-      if (!isa<LValueReferenceType>(ref) && !ownerMove && !(mc != nullptr && mc->isMoveConstructor() && i == 0))
-        return fail("rvalue reference parameter");
+      // SLV-76: a T&& parameter is a pointer, as T& is: the source of a
+      // move constructor, or any other function's (`void keep(T&& t)`).
+      // The caller passes the moved path, or a temporary of its own block.
       pointer = viaPointer(t, &fd_);  // const T& blir ett värde, utom const std::string& (SLV-59)
       t = ref->getPointeeType();
     }

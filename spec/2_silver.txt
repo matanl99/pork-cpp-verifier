@@ -1290,6 +1290,13 @@ SLV-76  User-provided move constructors
 A class with a user-provided move constructor shall be translated; the move constructor shall be translated
 with its source as a pointer and called wherever it runs, with the moved
 path itself as the source (`T&&` from `std::move(x)` is x, not a copy).
+Any other `T&&` parameter (`void keep(std::vector<int>&& v)`) shall be a
+pointer as `T&` is, given the moved path, or for a prvalue argument a
+temporary in the caller's block. std::exchange(obj, v) ([utility.exchange])
+on a path obj that is no owning field shall be translated as v's value
+first, then obj's old value kept as the result, then obj = v, when v has
+obj's type and is a temporary or a scalar (or a null pointer constant for a
+pointer obj); any other new value is "not translated yet".
 In it, `std::exchange(o.f, nullptr)` for an owning field (SLV-75) shall be
 o.f's value, after which o.f is empty; so shall `f(o.f)` with `o.f =
 nullptr;` first in the body (STN-106 c). Where such a move constructor would

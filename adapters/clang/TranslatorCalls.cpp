@@ -471,6 +471,39 @@ std::optional<Text> Translator::byteCall(const CallExpr& c) {
   return std::nullopt;
 }
 
+// SLV-76, [utility.exchange]: std::exchange(obj, v) is `T old =
+// std::move(obj); obj = std::forward<U>(v); return old;`, with v bound
+// before the body runs. In C: v's value first, then obj's, then the store.
+// obj is a path that is no owning field (those have their own forms), and
+// v a value of obj's type that nothing reads afterwards: a temporary, or a
+// path of a scalar type (a copy); a null pointer constant for a pointer.
+std::optional<Text> Translator::exchangeFunction(const CallExpr& c, const FunctionDecl& callee) {
+  if (c.getNumArgs() != 2 || !pork::library::systemDeclaration(callee) ||
+      callee.getQualifiedNameAsString() != "std::exchange")
+    return std::nullopt;
+  const Expr* obj = c.getArg(0);
+  if (owningField(obj) != nullptr) return std::nullopt;
+  if (!isPath(obj, true)) return fail("std::exchange of this object (not translated yet)");
+  QualType t = obj->getType().getNonReferenceType().getUnqualifiedType();
+  const Expr* value = strip(c.getArg(1));
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(value)) value = strip(m->getSubExpr());
+  const bool null = t->isPointerType() && value->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull);
+  const bool same = ctx_.hasSameUnqualifiedType(t, value->getType().getNonReferenceType());
+  if (!null && !(same && (!value->isGLValue() || t->isScalarType())))
+    return fail("std::exchange with this new value (not translated yet)");
+  TRY(ct, cType(t));
+  TRY(x, expr(obj));
+  std::string y = "0";
+  if (!null) {
+    TRY(v, expr(value));
+    y = v;
+  }
+  std::string n = std::to_string(++loops_);
+  std::string in = "pork_exv" + n, old = "pork_exo" + n;
+  return Text("({ " + ct + " " + in + " = " + y + "; " + ct + " " + old + " = " + x + "; " + x + " = " + in + "; " +
+              old + "; })");
+}
+
 // SLV-162: the variable a reference field of an aggregate is bound to, when
 // its C object is the C++ object: a local or a value parameter (not a
 // reference, not static), or a T& parameter (a pointer in C). A const T&
@@ -599,7 +632,10 @@ Text Translator::pointerArgument(QualType param, const Expr* arg) {
   // SLV-76: T&& från std::move(x): x själv (flyttkonstruktorn ändrar källan).
   if (param->isRValueReferenceType())
     if (const Expr* src = movedPath(arg)) return address(src);
-  if (!t.isConstant(ctx_) || isPath(arg)) return address(arg);
+  // A prvalue bound to T&& (`std::exchange(x, T(...))`, `keep(T(...))`):
+  // the temporary, a C object of the caller's block, below.
+  const bool temporary = param->isRValueReferenceType() && isa<MaterializeTemporaryExpr>(strip(arg));
+  if (!temporary && (!t.isConstant(ctx_) || isPath(arg))) return address(arg);
   TRY(ct, cType(t.getUnqualifiedType()));
   TRY(x, expr(arg));
   return "&((" + ct + "[1]){ " + x + " })[0]";
@@ -1084,6 +1120,7 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = tupleFunction(c, *callee)) return *r;
     if (auto r = uniqueFunction(c, *callee)) return *r;
     if (auto r = indirectFunction(c, *callee)) return *r;
+    if (auto r = exchangeFunction(c, *callee)) return *r;
   }
 
   const Expr* object = nullptr;

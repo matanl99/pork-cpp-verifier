@@ -308,6 +308,7 @@ class Translator {
   Text bitsetCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text swapPaths(const Expr* a, const Expr* b, const std::string& what);
   std::optional<Text> arrayFunction(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> exchangeFunction(const CallExpr& c, const FunctionDecl& callee);
   Text arrayCompare(const Expr* a, const Expr* b, const ConstantArrayType& at, bool order);
   std::optional<Text> arrayRelational(const CXXRewrittenBinaryOperator& rw);
   Text arrayStruct(const ConstantArrayType& at);
