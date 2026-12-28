@@ -185,7 +185,28 @@ function, and why: [What Stone sees](docs/what_stone_sees.md).
 
 ## Help for AI-written code
 
-Pork's verdicts are machine-readable, one line per function with a reason.
+Start with `pork --ai-output --silver file.cpp -- -std=c++23`. The
+[compact report](docs/reference.md#output) shows functions below the
+requested level and keeps conditional proofs visible. It groups identical
+reasons, shows up to five names per group and counts assumptions in the
+summary. Omit `--silver` for Stone and declared Bronze checks.
+
+Use any of these options separately. Explicit settings on the command
+line or in `pork.toml` override the compact defaults.
+
+- `--progress=no` hides progress and `--color=never` keeps the text plain.
+- `--hints=yes` adds help IDs. Try `pork --explain=HLP-GLOBAL-1` for one.
+- `--silver-findings=first` shows the first finding and counts the rest.
+- `--assumptions=short` groups trusted members by class. `--summary=yes`
+  gives the totals for all reported functions.
+
+To narrow the work, use `--only=src` for a directory or
+`--silver-function=ns::parse` with Silver for a function and its proof
+dependencies. For the complete data, `--verdicts-out=verdicts.jsonl` and
+`--reasons-out=reasons.jsonl` write [verdicts](docs/verdicts.md) and
+[reasons for failing Stone](docs/reasons.md) to files. They leave the
+text report unchanged.
+
 `PORK_STONE` and `PORK_DEPENDS` turn them into requirements: Pork exits
 with status 1 when a marked function is not Stone or breaks its declared
 data flow, so an assistant can run Pork after each change and revise the
