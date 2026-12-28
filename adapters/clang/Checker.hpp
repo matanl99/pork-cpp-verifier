@@ -549,6 +549,7 @@ class Checker {
   };
   static bool onlyObjectChanges(const FunctionDecl& fd);
   static bool argumentOf(const CallExpr& c, const Expr* top);
+  static bool onlyNumbersBeside(const Stmt* list, const Stmt* self, const CallExpr& accessor);
   static bool iteratorConversion(const CXXConstructExpr& c);
   static bool plainCopy(const CXXConstructorDecl* ctor, int depth = 0);
   static bool writesInside(const Stmt* s);

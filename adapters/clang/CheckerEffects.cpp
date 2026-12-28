@@ -558,6 +558,9 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
     if (up == top) {
       // An argument or the object of top, not its callee.
       if (const auto* tc = dyn_cast<CallExpr>(top)) return tc->getCallee() != at;
+      // `Hold h{v[0], w[0]};`: an element of an aggregate initialization
+      // (below) that is the whole initializer, with only numbers beside it.
+      if (isa<InitListExpr, CXXParenListInitExpr>(top)) return onlyNumbersBeside(top, at, c);
       return isa<CXXConstructExpr>(top);
     }
     if (const auto* ce = dyn_cast<CXXConstructExpr>(up)) {
@@ -570,6 +573,18 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
     } else if (const auto* u = dyn_cast<UnaryOperator>(up); u != nullptr && u->getOpcode() == UO_AddrOf) {
       // `f(&v[0])`: the address of the element is access to it, as the
       // element bound to a T& parameter (`f(v[0])`).
+    } else if (isa<InitListExpr, CXXParenListInitExpr>(up)) {
+      // `f(Hold{v[0]})`, `f(Hold(v[0]))`: aggregate initialization
+      // ([dcl.init.aggr]) binds a reference member to the element or
+      // copies it into a member; it runs no code of its own (a member's
+      // constructor would be a CXXConstructExpr in between, checked above).
+      // The loan model follows the reference member. Only beside numbers
+      // (onlyNumbersBeside): the callee does not check the fields of one
+      // parameter against each other, so a reference to the container next
+      // to its element (`H2{w, w[0]}`, `H2{vv[0], e}` with `int& e =
+      // vv[0][0]`, also through another name) would let it invalidate the
+      // element.
+      if (!onlyNumbersBeside(up, at, c)) return false;
     } else if (const auto* m = dyn_cast<MemberExpr>(up)) {
       // The object of a member call: allowed only when the member call is top.
       DynTypedNodeList mp = pm.getParents(*m);
@@ -580,6 +595,32 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
     }
     at = up;
   }
+}
+
+// The other initializers of the aggregate initialization `list` than
+// `self` hold no access to a container the accessor's result may be in:
+// numbers or enumerators copied into a member (prvalues), or implicit ones
+// (a default member initializer, a value-initialized member). When the
+// accessor itself gives a number (an int& to an element), a number bound
+// to a reference member beside it (another element) is fine too: no
+// container is in the aggregate, and numbers do not invalidate each
+// other. When it gives a container (`vv[0]`), an `int&` beside it may be
+// its element.
+bool Checker::onlyNumbersBeside(const Stmt* list, const Stmt* self, const CallExpr& accessor) {
+  QualType given = accessor.getType().getNonReferenceType().getCanonicalType();
+  bool numberGiven = given->isArithmeticType() || given->isEnumeralType();
+  llvm::ArrayRef<Expr*> inits;
+  if (const auto* il = dyn_cast<InitListExpr>(list)) inits = il->inits();
+  else if (const auto* pl = dyn_cast<CXXParenListInitExpr>(list)) inits = pl->getInitExprs();
+  else return false;
+  for (const Expr* e : inits) {
+    if (e == nullptr || e == self) continue;
+    if (isa<ImplicitValueInitExpr, CXXDefaultInitExpr>(e->IgnoreParenImpCasts())) continue;
+    QualType t = e->getType().getNonReferenceType().getCanonicalType();
+    if (!t->isArithmeticType() && !t->isEnumeralType()) return false;
+    if (e->isGLValue() && !numberGiven) return false;
+  }
+  return true;
 }
 
 // A std iterator converted to its const form (iterator to const_iterator

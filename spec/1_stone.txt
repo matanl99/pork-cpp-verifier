@@ -1601,7 +1601,20 @@ The address of what an accessor returns is access to the element, as the
 element itself: `birthday(&v[0])` hands the element to the call as
 `birthday(v[0])` does with a `T&` parameter, and the outermost `&` around
 a call is no other operand, so `Person* x = &v[0];` binds the element as
-`Person& x = v[0];` does. A std constructor that summaries/std.txt says
+`Person& x = v[0];` does. So does an aggregate initialization
+([dcl.init.aggr]) of an argument or of the whole initialiser, which only
+binds a reference member to the element or copies it into a member:
+`k(v, Hold{w[0]})` hands w's element to k as `k(v, w[0])` does with an
+`int&` parameter, and `Two t{v[0], w[0]};` binds both elements; the loan
+model follows the reference members (`k(v, Hold{v[0]})` is rejected
+there). Only where every other initializer of that aggregate, and of each
+one around it, is a number or an enumerator copied into a member, or,
+when the accessor itself gives a number, also a number bound to a
+reference member: the callee does not check the fields of one parameter
+against each other, so `f(H{w, w[0]})` with a `std::vector<int>&` field
+beside the `int&` stays rejected, also when the container is named
+otherwise (`auto& x = w; H h{x, w[0]};`) and when the accessor gives the
+container (`int& e = vv[0][0]; f(H{vv[0], e})`). A std constructor that summaries/std.txt says
 only reads or gives access (std::span from a std::array or a built-in
 array, `access`) changes nothing in its `T&` argument, as a std
 constructor with a forwarding reference does not:
