@@ -595,17 +595,20 @@ class Finder : public DynamicRecursiveASTVisitor {
     // std::ranges (a niebloid), not a function in namespace std. Only a
     // call whose result is discarded (`std::ranges::sort(a, a + 4);`): the
     // position it returns may be the end, and nothing reads it then.
+    // A result that is no position (a bool, or only the `found` of an
+    // in_found_result) counts as one discarded.
     const auto* niebloid = isa<CXXOperatorCallExpr>(call) ? dyn_cast<CXXMethodDecl>(f) : nullptr;
     if (!library::inStdNamespace(*f) &&
         (niebloid == nullptr || !library::systemDeclaration(*niebloid) ||
-         !niebloid->getParent()->getQualifiedNameAsString().starts_with("std::ranges::") || !discarded(*call)))
+         !niebloid->getParent()->getQualifiedNameAsString().starts_with("std::ranges::") ||
+         !(discarded(*call) || noPosition(*call))))
       return true;
     // The range: the two object pointers. A function pointer (a
     // comparator `less_int`) points into no array, and the rules of what
     // it calls are its own (STN-177), but only in a call whose result is
     // discarded (`std::sort(a, a + 4, less_int);`): std::find_if(a, a + 4,
     // f) returns a position that may be the end.
-    const bool unused = discarded(*call);
+    const bool unused = discarded(*call) || noPosition(*call);
     std::vector<unsigned> pointers;
     for (unsigned i = 0; i < call->getNumArgs(); ++i)
       if (call->getArg(i)->getType()->isPointerType() &&
@@ -708,6 +711,72 @@ class Finder : public DynamicRecursiveASTVisitor {
       at = up;
     }
   }
+  // The value of the call is no position: a bool ([alg.permutation.generators],
+  // [includes], [alg.equal], [alg.sorted]: next_permutation, includes, equal,
+  // is_sorted, binary_search), or a std::ranges::in_found_result whose
+  // `found` alone is read, at the call or through a local of it, as a bool
+  // ([algorithms.results]: `in` is last).
+  bool noPosition(const CallExpr& call) {
+    QualType t = call.getType();
+    if (t->isBooleanType()) return true;
+    const auto* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !library::systemDeclaration(*rd) || rd->getIdentifier() == nullptr ||
+        rd->getName() != "in_found_result")
+      return false;
+    const Stmt* at = &call;
+    for (;;) {
+      DynTypedNodeList ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      if (const auto* m = ps[0].get<MemberExpr>()) return !m->isArrow() && foundMember(*m);
+      if (const auto* v = ps[0].get<VarDecl>()) return v->getInit() != nullptr && onlyFound(*v);
+      const auto* up = ps[0].get<Expr>();
+      if (up == nullptr ||
+          !isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr, ImplicitCastExpr, ParenExpr>(up))
+        return false;
+      at = up;
+    }
+  }
+  static bool foundMember(const MemberExpr& m) {
+    const auto* f = dyn_cast<FieldDecl>(m.getMemberDecl());
+    return f != nullptr && f->getIdentifier() != nullptr && f->getName() == "found";
+  }
+  // Every use of v in the block that declares it is `v.found`.
+  bool onlyFound(const VarDecl& v) {
+    DynTypedNodeList ds = ctx_.getParents(v);
+    if (ds.size() != 1 || ds[0].get<DeclStmt>() == nullptr) return false;
+    DynTypedNodeList block = ctx_.getParents(*ds[0].get<DeclStmt>());
+    if (block.size() != 1 || block[0].get<CompoundStmt>() == nullptr) return false;
+    OnlyFound uses(&v, ctx_);
+    uses.TraverseStmt(const_cast<CompoundStmt*>(block[0].get<CompoundStmt>()));
+    return uses.ok;
+  }
+  class OnlyFound : public DynamicRecursiveASTVisitor {
+   public:
+    OnlyFound(const VarDecl* v, ASTContext& ctx) : v_(v), ctx_(ctx) { ShouldVisitImplicitCode = true; }
+    bool ok = true;
+    bool VisitDeclRefExpr(DeclRefExpr* d) override {
+      if (d->getDecl() != v_) return true;
+      const Stmt* at = d;
+      for (;;) {
+        DynTypedNodeList ps = ctx_.getParents(*at);
+        if (ps.size() != 1) break;
+        const auto* x = ps[0].get<Expr>();
+        if (x == nullptr) break;
+        if (isa<ParenExpr>(x) || (isa<ImplicitCastExpr>(x) && cast<ImplicitCastExpr>(x)->getCastKind() == CK_NoOp)) {
+          at = x;
+          continue;
+        }
+        if (const auto* m = dyn_cast<MemberExpr>(x); m != nullptr && !m->isArrow() && foundMember(*m)) return true;
+        break;
+      }
+      ok = false;
+      return false;
+    }
+
+   private:
+    const VarDecl* v_;
+    ASTContext& ctx_;
+  };
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
     if (p && p->readable()) commit(*p);

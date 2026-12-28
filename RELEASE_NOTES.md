@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: a bool result counts as discarded for a C array range**
+  (STN-191). `const bool r = std::next_permutation(c, c + 3, less_int)`
+  and `auto r = std::ranges::next_permutation(c, c + 3); return r.found;`
+  over an `int c[3]` were "unsupported cast: ArrayToPointerDecay", while
+  the same calls with a discarded result were Stone. A result that is a
+  bool, or a std::ranges::in_found_result of which only `found` is read,
+  is no position, so the range now counts as the array's. A returned
+  position (std::find_if, min_element with a function comparator, or
+  `r.in`) is still refused: it may be the end.
+
 - **Stone: `auto& r = v.emplace_back(x)` on a std::vector, and
   `std::stack::top()` inside an assert** (STN-36, STN-21). The reference
   std::vector's emplace_back returns refers into the vector only, as on

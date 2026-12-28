@@ -1050,7 +1050,11 @@ pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
     std::ranges algorithm, a call operator of a function object in
     std::ranges (`std::ranges::sort(a, a + 4);`), is such a std function
     when its result is discarded, its arguments counted without the
-    object;
+    object; a result that is no position counts as discarded in both: a
+    bool (`std::next_permutation(a, a + 3, less_int)`,
+    `std::ranges::is_sorted(a, a + 3)`), or a std::ranges::in_found_result
+    of which only `found` is read, at the call or through a local of it
+    ([algorithms.results]: `in` is last);
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
     std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],
