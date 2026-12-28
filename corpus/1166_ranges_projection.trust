@@ -1,0 +1,7 @@
+type std::vector
+std::vector::*
+std::ranges::sort
+std::ranges::__sort_fn::operator()
+std::ranges::find
+std::ranges::__find_fn::operator()
+std::ranges::greater::operator()

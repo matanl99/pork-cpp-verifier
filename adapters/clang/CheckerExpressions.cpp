@@ -375,6 +375,7 @@ Reason Checker::expr(const Expr* e) {
   // parameter, a field or a result of its type is rejected where it is
   // declared, so it never outlives the operands.
   if (valarrayExpression(e->getType())) return std::nullopt;
+  if (rangesProjection(e)) return std::nullopt;  // STN-261
   if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
       !(isVectorBoolEmplaceBack(e) && discardedCall(e)) &&
       // STN-170: `print(std::cout, p);`, a call of a function that returns
@@ -1552,6 +1553,47 @@ void Checker::randomDeviceInput() {
 
 // A local std::random_device: built by std's default constructor (or with
 // a token that is a literal), not const or volatile, never a copy.
+// STN-261: `&P::k`, a pointer to a data member k of arithmetic or enum
+// type, as the projection argument of a std::ranges algorithm
+// (`std::ranges::sort(v, {}, &P::k)`): std::invoke reads `x.*proj`, the
+// field of an element ([func.invoke]), and the pointer names a field; it
+// holds no loan and owns nothing. Any other use of a pointer to member
+// stays rejected.
+bool Checker::rangesProjection(const Expr* e) const {
+  const auto* u = dyn_cast<UnaryOperator>(e->IgnoreParens());
+  if (u == nullptr || u->getOpcode() != UO_AddrOf || !u->getType()->isMemberDataPointerType()) return false;
+  const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens());
+  const auto* f = dr != nullptr ? dyn_cast<FieldDecl>(dr->getDecl()) : nullptr;
+  if (f == nullptr || f->isBitField() || f->isMutable() ||
+      !(f->getType()->isArithmeticType() || f->getType()->isEnumeralType()))
+    return false;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  const Stmt* cur = u;
+  const CallExpr* call = nullptr;
+  for (;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.size() != 1) return false;
+    const Stmt* up = parents[0].get<Stmt>();
+    if (isa_and_nonnull<ParenExpr, ImplicitCastExpr, MaterializeTemporaryExpr>(up)) {
+      cur = up;
+      continue;
+    }
+    call = dyn_cast_or_null<CallExpr>(up);
+    break;
+  }
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || !pork::library::systemDeclaration(*fd) ||
+      !llvm::StringRef(fd->getQualifiedNameAsString()).starts_with("std::ranges::"))
+    return false;
+  // The argument for the parameter libstdc++ names __proj (`proj` in
+  // [algorithms]); the object of an operator() call is argument 0.
+  unsigned shift = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(fd) ? 1 : 0;
+  for (unsigned i = shift; i < call->getNumArgs(); ++i)
+    if (call->getArg(i)->IgnoreParenImpCasts() == u || call->getArg(i) == cur)
+      return i - shift < fd->getNumParams() && fd->getParamDecl(i - shift)->getName().contains("proj");
+  return false;
+}
+
 bool Checker::valarrayExpression(QualType t) const {
   const auto* spec = t.isNull() ? nullptr : dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
   return spec != nullptr && spec->getSpecializedTemplate()->getQualifiedNameAsString() == "std::_Expr" &&

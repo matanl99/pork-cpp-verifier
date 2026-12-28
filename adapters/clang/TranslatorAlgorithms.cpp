@@ -1714,6 +1714,29 @@ Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
 
 namespace {
 
+// SLV-202: elements a sort can order: scalars, or with a projection the
+// class that has the key field (of arithmetic or enum type, STN-261).
+bool projectable(QualType et, const FieldDecl* key) {
+  if (key == nullptr) return et->isIntegralOrEnumerationType() || et->isRealFloatingType();
+  const auto* rd = et->getAsCXXRecordDecl();
+  return rd != nullptr && key->getParent()->getCanonicalDecl() == rd->getCanonicalDecl() &&
+         (key->getType()->isIntegralOrEnumerationType() || key->getType()->isRealFloatingType());
+}
+
+// `&P::k` (STN-261): the field k, else nullptr.
+const FieldDecl* projectedField(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else break;
+  }
+  const auto* u = dyn_cast<UnaryOperator>(e);
+  if (u == nullptr || u->getOpcode() != UO_AddrOf || !u->getType()->isMemberDataPointerType()) return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens());
+  const auto* f = dr != nullptr ? dyn_cast<FieldDecl>(dr->getDecl()) : nullptr;
+  return f != nullptr && !f->isBitField() ? f : nullptr;
+}
+
 // N of a std::array<T, N> or of a C array T[N] (the type of a range
 // argument, behind a reference), else none.
 std::optional<std::uint64_t> fixedArrayLength(QualType t) {
@@ -1739,6 +1762,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
+  const FieldDecl* key = nullptr;  // ranges::sort's projection &P::k
   unsigned a0 = 0;              // 1 after an execution policy
   // std::stable_sort is std::sort's model: the insertion sort below moves
   // an element only past a strictly greater one (strictly smaller with
@@ -1756,7 +1780,12 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
       greater = orderObject(c.getArg(2));
       defaults = defaults && greater.has_value();
     }
-    for (unsigned i = 3; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
+    // SLV-202: the projection `&P::k` (STN-261), a field of the elements.
+    if (c.getNumArgs() >= 4 && !isa<CXXDefaultArgExpr>(c.getArg(3))) {
+      key = projectedField(c.getArg(3));
+      defaults = defaults && key != nullptr;
+    }
+    for (unsigned i = 4; i < c.getNumArgs(); ++i) defaults = defaults && isa<CXXDefaultArgExpr>(c.getArg(i));
     if (!defaults || !stablePath(c.getArg(1)) ||
         (sequenceSpec(c.getArg(1)->getType()) == nullptr && !fixedArrayLength(c.getArg(1)->getType())))
       return Text(fail(n + " with these arguments (not translated yet)"));
@@ -1793,8 +1822,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
                       ? QualType(whole->getType().getNonReferenceType()->getArrayElementTypeNoTypeQual(), 0)
                       : stdArrayElement(whole->getType());
     et = et.getCanonicalType();
-    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
-      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    if (!projectable(et, key)) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
@@ -1805,8 +1833,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   } else if (whole != nullptr) {
     const auto* spec = sequenceSpec(whole->getType());
     QualType et = optionalValue(*spec).getCanonicalType();
-    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
-      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    if (!projectable(et, key)) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
@@ -1908,17 +1935,24 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
                 r.data + "[" + r.l + " - 1 - " + i + "]; " + r.o + r.data + "[" + r.l + " - 1 - " + i + "] = " + t + "; } })");
   // sort: insättningssortering. För flyttal är < en strikt svag ordning
   // bara utan NaN ([alg.sorting]).
+  // SLV-202: with a projection the elements compare by that field, and
+  // elements with equivalent keys may end in any order (std::ranges::sort
+  // is not stable, [sort]): an insertion may pass an equivalent element or
+  // not.
+  auto at = [&](const std::string& x) { return key != nullptr ? "(" + x + ")." + key->getNameAsString() : x; };
   std::string nan;
-  if (elementOf(r)->isRealFloatingType())
-    nan = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") __CPROVER_assert(" + r.o +
-          r.data + "[" + i + "] == " + r.o + r.data + "[" + i + "], " +
+  if ((key != nullptr ? key->getType() : elementOf(r))->isRealFloatingType())
+    nan = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") __CPROVER_assert(" +
+          at(r.o + r.data + "[" + i + "]") + " == " + at(r.o + r.data + "[" + i + "]") + ", " +
           quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
+  std::string prev = at(r.o + r.data + "[" + j + " - 1]");
+  std::string before = greater.value_or(false) ? prev + " < " + at(t) : at(t) + " < " + prev;
+  if (key != nullptr)
+    before = "(" + before + " || (!(" + prev + " < " + at(t) + ") && !(" + at(t) + " < " + prev + ") && " +
+             nondet("int") + " != 0))";
   return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + r.o + r.data + "[" + i + "]; unsigned long " + j + " = " + i +
-              "; while (" + j + " > " + r.f + " && " +
-              (greater.value_or(false) ? r.o + r.data + "[" + j + " - 1] < " + t
-                                       : t + " < " + r.o + r.data + "[" + j + " - 1]") +
-              ") { " + r.o +
+              "; while (" + j + " > " + r.f + " && " + before + ") { " + r.o +
               r.data + "[" + j + "] = " + r.o + r.data + "[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + r.data + "[" +
               j + "] = " + t + "; } })");
 }

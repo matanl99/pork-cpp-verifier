@@ -743,6 +743,7 @@ class Checker {
   bool randomDevice(const CXXRecordDecl* rd) const;
   void randomDeviceInput();
   bool valarrayExpression(QualType t) const;
+  bool rangesProjection(const Expr* e) const;
   bool randomDeviceObject(const Expr* e);
   Reason randomDeviceLocal(const VarDecl& vd);
   // STN-190: a local std::vector<std::future<R>> filled by std::async and

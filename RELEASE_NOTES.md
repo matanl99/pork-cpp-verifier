@@ -235,6 +235,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::ranges::less and std::ranges::greater as std::less and
   std::greater, NaN check included.
 
+- **Stone and Silver: std::ranges::sort by a field** (STN-261, SLV-202).
+  `std::ranges::sort(v, {}, &P::k)` was rejected (`expression of type int
+  P::* (UnaryOperator)`). A pointer to a data member of arithmetic or enum
+  type is now allowed as the projection of a std::ranges algorithm, and
+  nowhere else. Silver sorts by that field, and lets elements with equal
+  keys end in any order (the sort is not stable). A vector of structs at
+  the default bound of 16 may get no answer in the quick level; a size
+  test before the sort helps.
+
 ## 0.18.0
 
 Changes since 0.17.0.

@@ -6975,3 +6975,15 @@ STN-181 applies to `const struct E *`, E declared but not defined in the
 unit. Silver translates a struct of C as itself (SLV-200); a field that
 is a pointer to such an E is a placeholder, and any other use of such a
 pointer is not translated (as in C++).
+
+STN-261  A pointer to a data member as a projection  [allows]
+`&P::k`, a pointer to a data member k of arithmetic or enumeration type
+(not a bit-field, not mutable), shall be allowed as the projection
+argument of a std::ranges algorithm (the parameter the library names
+proj, [algorithms]): `std::ranges::sort(v, {}, &P::k)`,
+`std::ranges::find(v, 3, &P::k)`. The algorithm reads `x.*proj`, the
+field of an element ([func.invoke]); the pointer names the field, holds
+no loan and owns nothing. Any other use of a pointer to member (a
+variable of its type, `p.*m`, a pointer to a member function, a field
+of pointer or class type) stays rejected (`expression of type int P::*
+(UnaryOperator)`, `local variable 'm' has type int P::*`).

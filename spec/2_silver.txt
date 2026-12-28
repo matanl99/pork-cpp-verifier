@@ -3791,3 +3791,16 @@ model does not assume it, so the function is "not silver" unless the
 element is tested on the path or its value is known (a braced
 initializer, an assignment of `&x`). The elements of a braced initializer
 and the right side of an assignment take the forms above.
+
+SLV-202  std::ranges::sort by a field
+std::ranges::sort(r, comp, &P::k) over the ranges of SLV-95 and SLV-131,
+with comp the default std::ranges::less, or std::ranges::less or
+std::ranges::greater (SLV-167), and the projection of STN-261 (a field
+of arithmetic or enumeration type of the element class P), shall sort the
+elements by that field: they move whole, and are ordered by the field.
+Elements whose fields are equivalent may end in any order (the sort is
+not stable, [sort]): the model lets each insertion pass an equivalent
+element or not, so a claim on their order is a finding. A floating-point
+field is checked for NaN as in SLV-95. Other projections, and the
+projection of the other algorithms, are not translated yet.
+
