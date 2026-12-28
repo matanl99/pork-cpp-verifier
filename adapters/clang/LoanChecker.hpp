@@ -328,6 +328,7 @@ class LoanChecker {
   static bool ownerOperand(const Operand& o);
   bool lambdaWritesCaptures(const CXXRecordDecl& rd);
   CalleeKnowledge calleeKnowledge(const FunctionDecl* fd, const Expr* call = nullptr);
+  std::vector<const Summary*> destructorSummaries(QualType t);
   const Summary* ownSummary(const FunctionDecl* fd, const Expr* call = nullptr) {
     return calleeKnowledge(fd, call).summary;
   }

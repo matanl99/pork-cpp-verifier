@@ -2284,11 +2284,7 @@ void LoanChecker::destroy(const Expr* object, State& s) {
   std::vector<PlaceRef> borrowed = object->isGLValue() ? heldBy(object, s) : values(object, s);
   std::set<const CXXRecordDecl*> classes;
   if (!writesThroughHeld(t, classes)) return;
-  // What the destructor may write: everything under what the object
-  // borrows exclusively may be empty or null afterwards.
-  for (const PlaceRef& r : borrowed) {
-    if (!r.exclusive) continue;
-    Place p = r.place;
+  auto forget = [&](Place p) {
     widen(p);
     auto under = [&](const Place& f) { return covers(p, f) || overlap(p, f); };
     std::erase_if(s.full, under);
@@ -2299,7 +2295,103 @@ void LoanChecker::destroy(const Expr* object, State& s) {
     std::erase_if(s.holds, [&](const auto& h) { return under(h.first); });
     s.empty.insert(p);
     s.emptied.insert(p);
+  };
+  // STN-172: when the summaries of all the destructors the death runs are
+  // known, it changes what they say they write through the references the
+  // object holds (`~W() { s.n = s.n + 1; }` writes s.n, not s.p).
+  if (std::vector<const Summary*> sums = destructorSummaries(t); !sums.empty()) {
+    // A place behind a reference field of the class is that place in each
+    // object the dying one borrows (as contextAtCaller maps it at a call);
+    // any other place is changed as it is.
+    auto written = [&](const Place& m) {
+      const auto* f = dyn_cast_or_null<FieldDecl>(m.root.decl);
+      if (m.root.kind != Root::referent || m.root.held || f == nullptr || !f->getType()->isLValueReferenceType())
+        return forget(m);
+      for (const PlaceRef& r : borrowed) {
+        if (!r.exclusive) continue;
+        Place p = r.place;
+        for (unsigned i = 0; i < p.extra; ++i) p.path.push_back(nullptr);
+        p.extra = 0;
+        p.path.insert(p.path.end(), m.path.begin(), m.path.end());
+        p.extra = m.extra;
+        forget(p);
+      }
+      forget(m);
+    };
+    for (const Summary* own : sums) {
+      for (const Place& m : own->absoluteWrites) written(m);
+      for (const Place& m : own->exitEmptyAbs) written(m);
+      // Through a pointer-like field ([*] first, as callEffects maps it):
+      // that place in each object the dying one borrows.
+      for (const auto& [slot, path] : own->heldWrites)
+        for (const PlaceRef& r : borrowed) {
+          if (!r.exclusive) continue;
+          Place p = r.place;
+          if (!path.empty()) p.path.insert(p.path.end(), path.begin() + 1, path.end());
+          forget(p);
+        }
+    }
+    return;
   }
+  // Otherwise what the destructor may write: everything under what the
+  // object borrows exclusively may be empty or null afterwards.
+  for (const PlaceRef& r : borrowed)
+    if (r.exclusive) forget(r.place);
+}
+
+// The summaries of every destructor of program code that the death of a t
+// runs: its own class's, those of its bases and fields, and of the
+// elements of a standard type it holds (userDestructor's walk), when each
+// is known and says all it changes outside its object in its absolute
+// writes and its writes through what the object holds: no shared objects,
+// no stored loans, no virtual base. Else empty.
+std::vector<const Summary*> LoanChecker::destructorSummaries(QualType t) {
+  std::vector<const Summary*> out;
+  std::set<const CXXRecordDecl*> seen;
+  bool ok = true;
+  std::function<void(QualType)> walk = [&](QualType u) {
+    if (!ok) return;
+    u = u.getNonReferenceType();
+    while (const ArrayType* at = u->getAsArrayTypeUnsafe()) u = at->getElementType();
+    if (u->isReferenceType() || u->isPointerType()) return;
+    const CXXRecordDecl* rd = u->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    if (!seen.insert(rd).second) return;
+    const CXXDestructorDecl* dtor = rd->getDestructor();
+    if (dtor == nullptr || dtor->isTrivial()) return;
+    if (pork::library::systemDeclaration(*dtor)) {
+      if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : spec->getTemplateArgs().asArray()) {
+          if (a.getKind() == TemplateArgument::Type) walk(a.getAsType());
+          if (a.getKind() == TemplateArgument::Pack)
+            for (const TemplateArgument& q : a.pack_elements())
+              if (q.getKind() == TemplateArgument::Type) walk(q.getAsType());
+        }
+      return;
+    }
+    if (rd->getNumVBases() != 0) {
+      ok = false;
+      return;
+    }
+    if (dtor->isUserProvided()) {
+      const Summary* own = ownSummary(dtor);
+      if (own == nullptr || !own->known || !own->sharedWrites.empty() || !own->stores.empty() ||
+          own->exitOutsideEmpty || own->throwOutsideEmpty) {
+        ok = false;
+        return;
+      }
+      out.push_back(own);
+    } else if (!dtor->isDefaulted()) {
+      ok = false;
+      return;
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) walk(b.getType());
+    for (const FieldDecl* f : rd->fields()) walk(f->getType());
+  };
+  walk(t);
+  if (!ok) out.clear();
+  return out;
 }
 
 // vd goes out of scope at `trigger`: nothing that lives (`live`) may borrow it.

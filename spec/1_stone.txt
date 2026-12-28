@@ -5551,7 +5551,15 @@ or a condition too) or of the declaration that extends it (a reference,
 a range-for's range): when the object can write through what it holds (a
 reference or pointer to non-const), everything under what it borrows
 exclusively may be null afterwards (`~W() { c.r = nullptr; }` with a
-member `Chain& c`).
+member `Chain& c`). When every destructor of program code that the death
+runs (the object's own, those of its bases and fields, those of a
+standard type's elements) has a summary that says all it writes outside
+the object (through its reference fields and what its pointer fields and
+views point to; no shared object, no stored loan, no virtual base), only
+the places those summaries write are forgotten, in each object the dying
+one borrows exclusively: `~W() { s.n = s.n + 1; }` with a member
+`Slot& s` keeps what was known of s.p, as a call of a member function
+writing s.n would.
 A dereference (`*f`, `f->m`) of a field that may be null is rejected
 (`not-stone: loans: dereferences a pointer, which may be null`). A field
 `const T* const` of a class that is not an aggregate, which every
