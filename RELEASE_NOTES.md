@@ -301,6 +301,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the default bound of 16 may get no answer in the quick level; a size
   test before the sort helps.
 
+- Silver translates the iterators of an empty `std::array<T, 0>`: `std::sort`,
+  `std::stable_sort`, `std::fill` and `std::accumulate` over its
+  `[begin(), end())` are proved; they were "not silver (not supported):
+  iterator of a std::array of size 0" (SLV-134).
+
 ## 0.18.0
 
 Changes since 0.17.0.

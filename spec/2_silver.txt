@@ -2775,8 +2775,8 @@ whatever the verdict, and --hints=no leaves it out. It is written once per
 place.
 
 SLV-134  Iterators of a std::array
-A local variable that is an iterator of a std::array<T, N> with N > 0 (a
-pointer, which Stone lets step as an iterator, STN-39) shall be an index
+A local variable that is an iterator of a std::array<T, N> (a pointer,
+which Stone lets step as an iterator, STN-39) shall be an index
 into the array's elements `v` (SLV-44), when it is initialized with a
 position of an array that is a variable, a field or `*this`: begin(), end(),
 cbegin() and cend() of it, std::begin, std::end, std::cbegin and std::cend
@@ -2798,6 +2798,8 @@ a position of another array or with nullptr, a conversion) is not
 translated yet, nor is an iterator that is a parameter: its N is not known
 from its type, since `std::array<T, 4>::iterator` is `T*` and may point into
 any array.
+For N = 0, begin() and end() are index 0: a range of them is empty, and
+every element read through a position fails its check.
 
 SLV-138  std::ostream& parameters and user inserters
 A std::ostream (std::basic_ostream<char>) holds nothing of the program's

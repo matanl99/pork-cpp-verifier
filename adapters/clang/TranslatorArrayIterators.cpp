@@ -120,8 +120,10 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
   }
   if (auto end = arrayEnd(e)) {
     const ConstantArrayType* at = ownedArray(end->first->getType());
-    if (at == nullptr || at->getSize() == 0)
-      return Result(fail("iterator of a std::array of size 0 (not translated yet)"));
+    // SLV-134: a std::array of size 0 has begin() == end() at index 0; its
+    // C struct keeps one unused element (SLV-79), and every read through a
+    // position checks index < 0, so each is a finding.
+    if (at == nullptr) return Result(fail("iterator of a std::array (not translated yet)"));
     if (!stablePath(end->first))
       return Result(fail("iterator into a std::array that is not a variable or field (not translated yet)"));
     std::uint64_t n = at->getSize().getZExtValue();
