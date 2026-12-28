@@ -23,6 +23,44 @@ TEST(CbmcProver, KnownSmtSolversUseTheirOwnFlag) {
   EXPECT_EQ(CbmcProver::solverFlags("bitwuzla"), std::vector<std::string>{"--bitwuzla"});
 }
 
+// SLV-89: cbmc's SMT output for a float read out of a union clashes with
+// the solver's sorts (cvc5's and z3's own words); the reason names it.
+TEST(CbmcProver, SmtSortClashBetweenBitsAndFloatIsNamed) {
+  const std::string cvc5 = CbmcProver::smtSolverError(
+      "cvc5", "child type:  (_ BitVec 32) | not type: (_ FloatingPoint 8 24) | in term : (let ((_let_1 ...");
+  EXPECT_TRUE(cvc5.starts_with("cvc5 rejected cbmc's SMT output: a bit-vector where a floating-point value")) << cvc5;
+  const std::string z3 = CbmcProver::smtSolverError(
+      "z3", "(error \"line 309 column 298: Sorts (_ FloatingPoint 8 24) and (_ BitVec 32) are incompatible\")");
+  EXPECT_TRUE(z3.starts_with("z3 rejected cbmc's SMT output")) << z3;
+}
+
+// The same clash as cbmc's own ERROR message, when the solver's parse
+// error stops the run.
+TEST(CbmcProver, SmtParseErrorWithTheSortClashIsNamed) {
+  CbmcProver::Options o;
+  o.solver = "cvc5";
+  const std::string json = R"js([{"program": "CBMC"}, {"messageText": "SMT2 solver returned error message:\n\t'Parse Error: x.smt2:2777.348: bad type for constructor argument:\nchild type:  (_ BitVec 32)\nnot type: (_ FloatingPoint 8 24)", "messageType": "ERROR"}])js";
+  auto r = CbmcProver::interpret(json, 6, o, false);
+  ASSERT_FALSE(r);
+  EXPECT_TRUE(r.error().message.starts_with("cbmc: SMT2 solver returned an error: cvc5 rejected cbmc's SMT output"))
+      << r.error().message;
+  o.solver = "minisat";
+  auto plain = CbmcProver::interpret(json, 6, o, false);
+  ASSERT_FALSE(plain);
+  EXPECT_TRUE(plain.error().message.starts_with("cbmc: SMT2 solver returned error message:")) << plain.error().message;
+}
+
+TEST(CbmcProver, SmtSolverErrorWithoutAReasonNamesTheSolver) {
+  EXPECT_EQ(CbmcProver::smtSolverError("bitwuzla", ""), "bitwuzla gave no answer and printed no reason");
+  EXPECT_EQ(CbmcProver::smtSolverError("z3", "line 1: unknown"), "z3 failed (stderr: line 1: unknown)");
+}
+
+TEST(CbmcProver, SatSolversKeepTheGenericReason) {
+  EXPECT_EQ(CbmcProver::smtSolverError("minisat", "BitVec FloatingPoint"), "");
+  EXPECT_EQ(CbmcProver::smtSolverError("cadical", "BitVec FloatingPoint"), "");
+  EXPECT_EQ(CbmcProver::smtSolverError("", ""), "");
+}
+
 TEST(CbmcProver, AnythingElseIsAnExternalSatSolver) {
   EXPECT_EQ(CbmcProver::solverFlags("cadical"), (std::vector<std::string>{"--external-sat-solver", "cadical"}));
   EXPECT_EQ(CbmcProver::solverFlags("/opt/kissat"), (std::vector<std::string>{"--external-sat-solver", "/opt/kissat"}));

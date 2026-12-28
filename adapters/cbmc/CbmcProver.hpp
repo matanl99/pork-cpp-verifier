@@ -72,6 +72,13 @@ class CbmcProver : public IProver {
   // cbmc-flaggorna för en lösare.
   static std::vector<std::string> solverFlags(const std::string& solver);
 
+  // SLV-89: the reason for a property an SMT solver left undecided (status
+  // ERROR), from the end of cbmc's stderr, which carries the solver's
+  // message: the solver by name, and for a sort clash between a bit-vector
+  // and a floating-point value, that cbmc's SMT output is the limit.
+  // Empty for the SAT solvers, whose ERROR keeps the generic reason.
+  static std::string smtSolverError(const std::string& solver, std::string_view stderrTail);
+
   // cbmc:s JSON utan "trace"-arrayerna. Ett motexempel i ett stort program kan
   // ha tiotusentals steg per underkänd egenskap (över 100 MB text), och som
   // JSON-träd tar det mångdubbelt mer minne. Spåren behövs bara för

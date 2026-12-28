@@ -118,6 +118,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   answer, such as a division by zero there. The result, and a count up to
   last - first, are still proved. count_if is exact, as before.
 
+- **Silver: an SMT solver's undecided property names the solver**
+  (SLV-89). With `--silver-solver=z3`, `cvc5` or `bitwuzla`, a property
+  left at status ERROR said "solver error?". The reason now names the
+  solver and what it printed, or says that it printed nothing. When the
+  solver rejects a bit-vector where a floating-point value is expected,
+  the reason says the limit is cbmc's SMT output: cbmc writes a float
+  read out of a union as its bits, and the SAT solvers take the program.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

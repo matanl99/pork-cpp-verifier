@@ -1557,6 +1557,14 @@ the time alone. The
 proved function's own come first, then those of the functions it inlines,
 each in the order of their lines. An inlined loop or recursive call
 names its function. A location in a different file includes the file name.
+When cbmc runs an SMT solver (--silver-solver=z3, cvc5, bitwuzla ...) and a
+property is left undecided (status ERROR), the reason shall name the solver
+with what it printed, or say that it printed nothing, in place of
+"solver error?". When that is a clash between a bit-vector and a
+floating-point sort, the reason shall say that cbmc's SMT output is the
+limit: cbmc writes a float read out of a union, also in an element of an
+array of them, as the bits it extracts, and the SAT solvers take the same
+program.
 
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts

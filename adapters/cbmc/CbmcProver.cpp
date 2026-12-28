@@ -150,6 +150,32 @@ std::vector<std::string> CbmcProver::solverFlags(const std::string& solver) {
   return {"--external-sat-solver", solver};
 }
 
+// cbmc 6.11 writes a float read out of a union (also an element of an
+// array of them) as the bits it extracts, where the solver expects a
+// floating-point term: cvc5 "child type: (_ BitVec 32) | not type: (_
+// FloatingPoint 8 24)", z3 "Sorts (_ FloatingPoint 8 24) and (_ BitVec 32)
+// are incompatible". Bitwuzla prints nothing through cbmc.
+static bool floatSortClash(std::string_view text) {
+  return text.find("FloatingPoint") != std::string_view::npos && text.find("BitVec") != std::string_view::npos;
+}
+
+static bool smtSolver(const std::string& solver) {
+  std::vector<std::string> flags = CbmcProver::solverFlags(solver);
+  return !flags.empty() && flags.front() != "--external-sat-solver";
+}
+
+static std::string sortClashReason(const std::string& solver) {
+  return solver + " rejected cbmc's SMT output: a bit-vector where a floating-point value is expected (cbmc writes "
+                  "a float read out of a union as bits; the SAT solvers take the program)";
+}
+
+std::string CbmcProver::smtSolverError(const std::string& solver, std::string_view stderrTail) {
+  if (!smtSolver(solver)) return {};
+  if (floatSortClash(stderrTail)) return sortClashReason(solver);
+  if (stderrTail.empty()) return solver + " gave no answer and printed no reason";
+  return solver + " failed (stderr: " + std::string(stderrTail) + ")";
+}
+
 CbmcProver::CbmcProver(Options options)
     : options_(std::move(options)), solverFlags_(solverFlags(options_.solver)) {}
 
@@ -677,8 +703,20 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
   buf->reset();
   ProofResult r = interpret(text, rc, queryOptions, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
-  if (!r && !r.error().timedOut && r.error().gaveUpAt == 0)
-    if (std::string tail = stderrTail(errors.path); !tail.empty()) r.error().message += " (stderr: " + tail + ")";
+  if (!r && !r.error().timedOut && r.error().gaveUpAt == 0) {
+    std::string tail = stderrTail(errors.path);
+    std::string& m = r.error().message;
+    static constexpr std::string_view kGeneric = "; solver error?";
+    // SLV-89: an SMT solver that left a property undecided is named, with
+    // its reason, in place of the generic question.
+    if (std::string named = solver ? smtSolverError(options_.solver, tail) : std::string();
+        !named.empty() && m.ends_with(kGeneric)) {
+      m.resize(m.size() - kGeneric.size());
+      m += "; " + named;
+    } else if (!tail.empty()) {
+      m += " (stderr: " + tail + ")";
+    }
+  }
   return {std::move(r), ""};
 }
 
@@ -725,6 +763,9 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
         return std::unexpected(ProverError{"cbmc ran out of memory at " + std::to_string(options.memoryLimitMB) +
                                                " MB (raise --silver-memory)",
                                            false, 0, options.memoryLimitMB});
+      // SLV-89: the solver's parse error, which cbmc passes on whole.
+      if (smtSolver(options.solver) && floatSortClash(text))
+        return std::unexpected(ProverError{"cbmc: SMT2 solver returned an error: " + sortClashReason(options.solver)});
       return std::unexpected(ProverError{"cbmc: " + text});
     }
     if (auto st = o->getString("cProverStatus")) cproverStatus = st->str();
