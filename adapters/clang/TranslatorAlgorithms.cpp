@@ -2647,6 +2647,34 @@ std::optional<std::expected<std::pair<const Expr*, std::string>, std::string>> T
   return std::pair<const Expr*, std::string>{object, an == "std::remove" ? "erase" : "erase_if"};
 }
 
+namespace {
+// SLV-48: a copy of t holds values only, nothing that refers to other
+// objects: arithmetic and enum types, std::vector, std::basic_string,
+// std::array and std::optional of such, and classes of the program whose
+// bases and fields are such. A pointer, a reference, a view (std::span,
+// std::string_view) or any other class may reach state outside the copy.
+bool valuesOnly(QualType t, int depth = 0) {
+  t = t.getCanonicalType().getNonReferenceType();
+  if (depth > 8) return false;
+  if (t->isArithmeticType() || t->isEnumeralType()) return true;
+  if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return valuesOnly(at->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*spec)) {
+    const std::string name = spec->getName().str();
+    if (name != "vector" && name != "basic_string" && name != "array" && name != "optional") return false;
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    return args.size() >= 1 && args[0].getKind() == TemplateArgument::Type && valuesOnly(args[0].getAsType(), depth + 1);
+  }
+  if (library::systemDeclaration(*rd)) return false;
+  for (const CXXBaseSpecifier& b : rd->getDefinition()->bases())
+    if (!valuesOnly(b.getType(), depth + 1)) return false;
+  for (const FieldDecl* f : rd->getDefinition()->fields())
+    if (f->isMutable() || !valuesOnly(f->getType(), depth + 1)) return false;
+  return true;
+}
+}  // namespace
+
 std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(const CallExpr& c) {
   static const std::set<std::string> algos{"find", "find_if", "find_if_not", "any_of",
                                            "all_of", "none_of", "count", "count_if"};
@@ -2768,6 +2796,11 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     }
     const CXXMethodDecl* op = callOperatorFor(*le, et);
     if (op == nullptr || op->getNumParams() != 1) return fail("no lambda call operator for " + et.getAsString());
+    out.stateful = le->isMutable();
+    for (const LambdaCapture& cap : le->captures())
+      if (cap.capturesThis() || cap.getCaptureKind() != LCK_ByCopy || !cap.capturesVariable() ||
+          !valuesOnly(cap.getCapturedVar()->getType()))
+        out.stateful = true;
     // Som parametern i lambdaFunction (SLV-59: också const T& med en sträng).
     std::string arg = viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem;
     auto call = lambdaCall(*op, *le, var, {arg});
@@ -2793,7 +2826,8 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
   std::string k = std::to_string(++loops_);
   std::string text = "({ unsigned long pork_fs = " + sc.start + "; unsigned long pork_fe = " + sc.end + "; " + sc.pre +
                      body + " })";
-  for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn", "pork_fw", "pork_fb"})
+  for (const char* v : {"pork_fs", "pork_fe", "pork_fx", "pork_fn", "pork_fw", "pork_fb", "pork_fl", "pork_fo",
+                        "pork_ft", "pork_fj"})
     for (std::string::size_type at = 0; (at = text.find(v, at)) != std::string::npos;) {
       text.insert(at + std::string(v).size(), k);
       at += std::string(v).size() + k.size();
@@ -2802,22 +2836,43 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
 }
 
 // The index of the first element where `hit` holds, else last.
-// SLV-48: `more`, the predicate of find_if, find_if_not, all_of, any_of
-// and none_of, may then be applied again, to any elements of the range
-// and any number of times up to last - first applications in all
-// ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of] say "at most",
-// not "exactly", as count_if does): a nondet number of further calls,
-// each on a nondet element, so a proof holds for every implementation.
-std::string Translator::scanFirst(const Scan& sc, const std::string& hit, const std::string& more) {
+// SLV-48: with a predicate (`calls`: find_if, find_if_not, all_of, any_of,
+// none_of) the standard promises the result and at most last - first
+// applications ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]),
+// neither which elements are tested nor in what order.
+// - A predicate without state gives each element one answer, so only
+//   which elements it is applied to can be seen: the scan in order, then
+//   a nondet number of further calls, each on a nondet element, up to
+//   last - first in all.
+// - A predicate with state (Scan::stateful) can see the order too: a
+//   nondet number of calls up to last - first, each on a nondet element,
+//   and a result r that those calls justify: every element before r was
+//   seen to give false, and r gave true (or r is the end). The scan in
+//   order is one such run.
+std::string Translator::scanFirst(const Scan& sc, const std::string& hit, bool calls) {
   // SLV-130: an array runs to its true size, not PORK_CAP.
   const std::string cap = sc.size.empty() ? bound() : sc.size;
+  if (calls && sc.stateful) {
+    const std::string body =
+        "unsigned long pork_fb = pork_fs; unsigned long pork_fl = pork_fe < " + cap + " ? pork_fe : " + cap +
+        "; if (pork_fl < pork_fb) pork_fl = pork_fb; _Bool pork_fo[" + cap + "]; _Bool pork_ft[" + cap +
+        "]; for (unsigned long pork_fj = pork_fb; pork_fj < pork_fl; pork_fj = pork_fj + 1) { pork_fo[pork_fj] = 0; "
+        "pork_ft[pork_fj] = 0; } unsigned long pork_fn = 0; while (pork_fn < pork_fl - pork_fb && " +
+        nondet("_Bool") + ") { pork_fs = " + nondet("unsigned long") +
+        "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs < pork_fl); if (" + hit +
+        ") pork_ft[pork_fs] = 1; else pork_fo[pork_fs] = 1; pork_fn = pork_fn + 1; } pork_fs = " +
+        nondet("unsigned long") + "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs <= pork_fl); for (unsigned long "
+        "pork_fj = pork_fb; pork_fj < pork_fs; pork_fj = pork_fj + 1) __CPROVER_assume(pork_fo[pork_fj]); "
+        "__CPROVER_assume(pork_fs == pork_fl || pork_ft[pork_fs]); ";
+    return scanText(sc, body + "pork_fs;");
+  }
   std::string body = "unsigned long pork_fb = pork_fs; while (pork_fs < pork_fe && pork_fs < " + cap + " && !" + hit +
                      ") pork_fs = pork_fs + 1; ";
-  if (!more.empty())
+  if (calls)
     body += "{ unsigned long pork_fw = pork_fs; unsigned long pork_fn = pork_fs - pork_fb + (pork_fs < pork_fe && "
             "pork_fs < " + cap + " ? 1ul : 0ul); while (pork_fn < pork_fe - pork_fb && " + nondet("_Bool") +
             ") { pork_fs = " + nondet("unsigned long") + "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs < pork_fe "
-            "&& pork_fs < " + cap + "); (void)" + more + "; pork_fn = pork_fn + 1; } pork_fs = pork_fw; } ";
+            "&& pork_fs < " + cap + "); (void)" + hit + "; pork_fn = pork_fn + 1; } pork_fs = pork_fw; } ";
   return scanText(sc, body + "pork_fs;");
 }
 
@@ -2827,8 +2882,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::findLoop
   if (!*sc) return std::unexpected((*sc).error());
   const std::string& a = (*sc)->algo;
   if (a != "find" && a != "find_if" && a != "find_if_not") return std::nullopt;
-  return Iter{(*sc)->container, scanFirst(**sc, a == "find_if_not" ? "(!" + (*sc)->match + ")" : (*sc)->match,
-                                          a == "find" ? std::string{} : (*sc)->match)};
+  return Iter{(*sc)->container,
+              scanFirst(**sc, a == "find_if_not" ? "(!" + (*sc)->match + ")" : (*sc)->match, a != "find")};
 }
 
 // any_of, all_of, none_of (bool) och count, count_if (antal).
@@ -2849,7 +2904,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
     return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " +
                                 (s.size.empty() ? bound() : s.size) + "; pork_fs = pork_fs + 1) if " + s.match +
                                 " pork_fn = pork_fn + 1; pork_fn;"));
-  std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match, s.match);
+  std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match, true);
   std::string end = "pork_fe" + std::to_string(loops_);  // samma nummer som scanText gav
   // first slutar med `pork_fsK; })`: jämför i stället med slutet.
   std::string k = std::to_string(loops_);

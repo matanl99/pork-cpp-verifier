@@ -181,6 +181,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   predicate that is unsafe on an element after the one that decides the
   answer, such as a division by zero there. The result, and a count up to
   last - first, are still proved. count_if is exact, as before.
+- **Silver: the order of a stateful predicate's calls is not promised**
+  (SLV-48). find_if, find_if_not, any_of, all_of and none_of promise
+  neither the order of the calls nor which element is tested first. A
+  predicate with a capture by reference (or of this, a pointer or a view)
+  could prove an order no implementation must follow: `if (first < 0)
+  first = x;` then `assert(first == 1)` was silver. Such predicates are
+  now applied to any elements in any order, up to last - first times, and
+  the result must be one the calls justify. A claim about the order is a
+  finding. The result and the count bound are still proved. Predicates
+  without state run in order, as before, at the same cost.
 
 - **Silver: an SMT solver's undecided property names the solver**
   (SLV-89). With `--silver-solver=z3`, `cvc5` or `bitwuzla`, a property

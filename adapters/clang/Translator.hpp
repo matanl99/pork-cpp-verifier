@@ -793,12 +793,16 @@ class Translator {
     // PORK_CAP. Null for a sequence of the model.
     QualType element{};
     std::string o{}, size{};
+    // SLV-48: the predicate has state that its calls can change or read
+    // (a capture by reference, of this or of a pointer, or mutable): then
+    // the order of its calls can be seen.
+    bool stateful = false;
   };
   std::optional<std::expected<Scan, std::string>> scan(const CallExpr& c);
   const Expr* throughIterConversions(const Expr* e) const;
   std::optional<std::expected<std::pair<const Expr*, std::string>, std::string>> eraseRemove(const CallExpr& c);
   std::string scanText(const Scan& sc, const std::string& body);
-  std::string scanFirst(const Scan& sc, const std::string& hit, const std::string& more = {});
+  std::string scanFirst(const Scan& sc, const std::string& hit, bool calls);
   std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c);
   std::optional<Text> scanCall(const CallExpr& c);
   std::optional<Text> iteratorCall(const CallExpr& c);

@@ -409,8 +409,21 @@ the array's true size (SLV-130). The predicate of `find_if`, `find_if_not`,
 it may be applied again, any number of times up to last - first in all,
 each time to any element of [first, last), so a proof holds for every
 implementation (a count of the calls, or a predicate that is unsafe on a
-later element, is a finding); `count_if` applies it exactly last - first
-times ([alg.count]). A local iterator may change: `++it` needs
+later element, is a finding). Neither is the order of the calls promised,
+nor which element is tested first. A predicate with state its calls can
+change or read (a capture by reference, of this or of a pointer, or of a
+class that may refer to other objects, such as std::span) is therefore
+applied up to last - first times, each time to any element, and the
+result is a position the calls justify: every element before it was seen
+to give false, and it gave true (or it is last). So a claim about the
+first element tested or the order is a finding (`if (first < 0) first =
+x;` then `assert(first == 1)`), while the result, and a count from the
+position plus one up to last - first, are proved. A predicate without such
+state (no captures, or captures by copy of arithmetic and enum values,
+std::vector, std::basic_string, std::array and std::optional of such, and
+classes of the program made of those) gives each element one answer, so
+the order cannot be seen, and it runs in order as above. `count_if`
+applies it exactly last - first times ([alg.count]). A local iterator may change: `++it` needs
 it != end(), `--it` needs it != begin(), and `it + n`, `it - n`, `it += n`,
 `it -= n`, `it[n]`, `std::next` and `std::prev` need a result in
 [begin(), end()] (and `it[n]` an element); `it = x` needs x in the same
