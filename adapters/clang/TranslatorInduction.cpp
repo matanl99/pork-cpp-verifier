@@ -383,10 +383,10 @@ std::optional<Translator::Induction> Translator::induction(const WhileStmt& w) c
   return ind;
 }
 
-// SLV-125: `k = K0; do { <round> <step of k>; } while (k < E);`, the
-// declaration of k right before the loop, a round of statements (no step
-// with PORK_POST), and the condition k < E or k + C <= E: with k != E or
-// E - k > 0 the first round runs also when E is K0, and k passes E.
+// SLV-125: `k = K0; do { <round> <step of k>; } while (k < E);` (also
+// k + C <= E, and k != E or E - k > 0 of the for loop), or the countdown
+// `k = E; do { <round> --k; } while (k > 0);`, the declaration of k right
+// before the loop and a round of statements (no step with PORK_POST).
 std::optional<Translator::Induction> Translator::induction(const DoStmt& d) const {
   const auto* body = dyn_cast<CompoundStmt>(d.getBody());
   if (body == nullptr || body->size() != 2) return std::nullopt;
@@ -400,12 +400,18 @@ std::optional<Translator::Induction> Translator::induction(const DoStmt& d) cons
   }
   const VarDecl* k = counterDecl(before);
   const auto* inc = dyn_cast<Expr>(body->body_back());
-  if (k == nullptr || inc == nullptr) return std::nullopt;
+  if (inc == nullptr) return std::nullopt;
   Induction ind;
   ind.round = body->body_front();
   ind.incStmt = body->body_back();
-  if (!counted(ind, *k, d.getCond(), inc)) return std::nullopt;
-  if (!ind.generic || ind.notEqual || ind.difference) return std::nullopt;
+  if (k == nullptr) {
+    // `T k = E; do { <round> --k; } while (k > 0);`
+    const auto* ds = dyn_cast_or_null<DeclStmt>(before);
+    const auto* v = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    if (v == nullptr || !countdownRound(ind, *v, d.getCond(), inc)) return std::nullopt;
+  } else if (!counted(ind, *k, d.getCond(), inc) || !ind.generic) {
+    return std::nullopt;
+  }
   ind.doWhile = true;
   return ind;
 }
@@ -1563,9 +1569,9 @@ Text Translator::roundHavoc(const Induction& ind) {
 }
 
 // SLV-125: the do-while form, `k = K0; do { <round> <step of k>; } while
-// (k < E);` (or k + C <= E). The first round runs as written; a later
-// one starts from any k of the counter's sequence where the condition
-// holds. A round after which the condition holds goes on to the next: the
+// (k < E);` (or another condition of induction(const DoStmt&)). The first
+// round runs as written; a later one starts from any k of the counter's
+// sequence where the condition holds. A round after which the condition holds goes on to the next: the
 // invariant is checked and the path ends. One after which it fails, or that breaks, goes on
 // after the loop.
 Text Translator::genericDoLoop(const Induction& ind, const std::string& at) {
@@ -1581,13 +1587,38 @@ Text Translator::genericDoLoop(const Induction& ind, const std::string& at) {
   TRY(given, roundLoopInvariant(ind.round));
   TRY(b, branch(ind.round));
   std::string k = varName(*ind.counter);
-  llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
   const std::string suffix = ind.signedCounter ? "" : "ul";
-  std::string from = llvm::toString(k0, 10) + suffix, m = std::to_string(ind.width) + suffix;
+  std::string m = std::to_string(ind.width) + suffix;
   std::string condAt = lineOf(ind.cond->getBeginLoc());
-  std::string out = "{\nif (" + nondet("_Bool") + ") {\n";  // a later round
+  // The first round runs whatever E is. When it starts below E (above 0
+  // for the countdown), k steps by 1 to E (to 0) and stops there, so a
+  // later round has k < E (k < E as read at the do); else a later round
+  // has only the condition.
+  std::string below = k + "__below", top = k + "__top", from;
+  std::string out = "{\n";
+  if (ind.countdown) {
+    out += kt + " " + top + " = " + k + ";\n_Bool " + below + " = " + top + " > 0" + suffix + ";\n";
+  } else {
+    llvm::APSInt k0 = *ind.counter->getInit()->getIntegerConstantExpr(ctx_);
+    from = llvm::toString(k0, 10) + suffix;
+    if (ind.notEqual || ind.difference) {
+      TRY(size, expr(ind.bound));
+      out += "_Bool " + below + " = " + from + " < " + size + ";\n";
+    }
+  }
+  out += "if (" + nondet("_Bool") + ") {\n";  // a later round
   out += "  " + k + " = " + nondet(kt) + ";\n" + havoc;
-  out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  if (ind.countdown) {
+    out += "  __CPROVER_assume(" + k + " >= 1" + suffix + ");\n";
+    out += "  if (" + below + ") __CPROVER_assume(" + k + " < " + top + ");\n";
+  } else {
+    out += "  __CPROVER_assume(" + k + " >= " + from + " && (" + k + " - " + from + ") % " + m + " == 0);\n";
+  }
+  if (ind.notEqual || ind.difference) {
+    // before the condition, whose E - k is checked for overflow as it is read
+    TRY(size, expr(ind.bound));
+    out += "  if (" + below + ") __CPROVER_assume(" + k + " < " + size + ");\n";
+  }
   if (ind.fits) {
     // k + C <= E without a wrap of k + C, as for the for loop
     TRY(size, expr(ind.bound));
@@ -1598,7 +1629,7 @@ Text Translator::genericDoLoop(const Induction& ind, const std::string& at) {
   if (!ind.roundSteps.empty()) out += "  __CPROVER_assume(" + inv + ");\n";
   if (!given.empty()) out += "  __CPROVER_assume(" + given + ");\n";
   out += "}\n" + at + "do {\n" + b;
-  if (!ind.signedCounter)
+  if (!ind.signedCounter && !ind.countdown)
     out += lineOf(ind.incStmt->getBeginLoc()) + "__CPROVER_assert(" + k + " <= 18446744073709551615ul - " + m +
            ", " + quoted("loop counter wraps around") + ");\n";
   out += reached(ind.incStmt) + "  " + inc + ";\n";

@@ -2258,12 +2258,17 @@ bound, of type T: its rounds run with k from E down to 1, and a later one
 from any k in [1, E], E as read before the first round. Or the do-while
 form
   T k = K0; do { <round> <step of k>; } while (k < E);
-with the declaration of k right before the loop, the condition k < E or
-k + C <= E (not k != E or E - k > 0, which the first round may pass by
-running when E is K0) and no continue of this loop: the first round runs from K0 as
-written, a later one from any k of the counter's sequence where the
-condition holds, and a round after which the condition holds goes on to
-the next (the invariant is checked, the path ends). A round starts at K0
+  T k = E; do { <round> --k; } while (k > 0);
+with the declaration of k right before the loop, a condition of the for
+loop above (k < E, k + C <= E, k != E or E - k > 0 with their counters)
+or k > 0 for the countdown, and no continue of this loop: the first round
+runs from K0 (from E) as written, a later one from any k of the counter's
+sequence where the condition holds (k >= 1 for the countdown), and a
+round after which the condition holds goes on to the next (the invariant
+is checked, the path ends). Since the first round runs whatever E is, a
+later round of k != E or E - k > 0 has k < E only when K0 < E held at the
+do, and one of the countdown k < E only when E > 0 held there; else it
+has only the condition. A round starts at K0
 or, by a jump, from any k of the counter's sequence where the condition
 holds (k + C <= E as above, also k < E for k != E and E - k > 0) and any
 value of those locals; a round that goes on to the next (also by continue) ends the

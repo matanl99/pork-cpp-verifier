@@ -4,9 +4,10 @@
 // with the condition E - k > 0 (k from 0 by 1), as the loop down
 // `for (T k = E; k > 0; --k)` (also as a while loop), and as the do-while
 // form `T k = K0; do { <round> <step of k>; } while (k < E);` (or
-// k + C <= E). The proof is not bound by the number of rounds. E - k > 0 from another start or by
-// another step, a do-while with k != E, and a do-while with a continue,
-// keep the old proof, bounded by the unrolling.
+// k + C <= E, and k != E behind a guard as in 1142). The proof is not
+// bound by the number of rounds. E - k > 0 from another start or by
+// another step, and a do-while with a continue, keep the old proof,
+// bounded by the unrolling.
 
 // std-trust: builtin
 #include <cstddef>
@@ -212,7 +213,7 @@ int do_break(std::span<const int> s) {
 }
 
 // rules: SLV-125
-// expect: silver: assuming std::span size <= 16
+// expect: silver: assuming std::span size <= PTRDIFF_MAX / element size
 int do_not_equal(std::span<const int> s) {
   const std::size_t n = s.size();
   int r = 0;
