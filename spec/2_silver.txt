@@ -1757,12 +1757,21 @@ input ranges are valid and sorted. For multiplicities m and n, emit
 min(m,n), max(m,n) and max(m-n,0) copies respectively, in sorted order.
 Apply the output checks and result rules above.
 
-For std::partition and std::stable_partition on an integer vector as
-above, the predicate is a captureless lambda with a single side-effect-free
-return expression. Return the position after the matching group. Preserve
+For std::partition and std::stable_partition, accept a bool predicate
+on the element by value or const reference. A lambda may capture values
+by copy. A function or a const function object with scalar fields is
+also accepted. The range may be a sequence, an array interval or a
+whole span with scalar or trivially copyable record elements.
+Return the position after the matching group. Preserve
 each element and the positions outside the range. stable_partition keeps
 the relative order in each group. For partition any permutation within
 each group is possible, independently of the order in the other group.
+is_partitioned tests whether all matches precede all nonmatches.
+partition_point requires this property and returns the boundary.
+partition_copy as a statement writes each element to the next position
+of its group in input order, checking space in each destination vector
+separately. The ranges forms use the same rules without projections,
+with the composite results discarded.
 
 SLV-96  Local spans
 size(), empty(), front(), back(), operator[] and range-for on a local

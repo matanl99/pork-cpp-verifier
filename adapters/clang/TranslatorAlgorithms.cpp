@@ -720,7 +720,10 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   const std::string name = fd->getQualifiedNameAsString();
-  if (name == "std::partition" || name == "std::stable_partition") return partitionRange(c, name);
+  if (name == "std::partition" || name == "std::stable_partition" || name == "std::partition_point")
+    return partitionRange(c, name);
+  if (isa<CXXOperatorCallExpr>(c) && trustName(*fd) == "std::ranges::partition_point")
+    return partitionRange(c, "std::ranges::partition_point");
   if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference")
     return setOperation(c, name, indexOnly);
   if (name == "std::unique_copy" || name == "std::remove_copy_if" || name == "std::copy_if")  // SLV-225
@@ -3707,6 +3710,17 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = scanCall(c)) return *r;
   if (auto r = equalCall(c)) return *r;  // SLV-213
   if (auto r = permutationCall(c)) return *r;  // SLV-215
+  if (const auto* fd = c.getDirectCallee(); fd && library::systemDeclaration(*fd)) {
+    const std::string n = trustName(*fd);
+    if (n == "std::partition" || n == "std::stable_partition" || n == "std::partition_point" ||
+        n == "std::is_partitioned" || n == "std::partition_copy" || n == "std::ranges::partition" ||
+        n == "std::ranges::stable_partition" || n == "std::ranges::partition_point" ||
+        n == "std::ranges::is_partitioned" || n == "std::ranges::partition_copy") {
+      auto r = partitionRange(c, n);
+      if (!r) return Text(std::unexpected(r.error()));
+      return Text(r->index);
+    }
+  }
   // SLV-131, SLV-204: std::ranges::sort and std::ranges::stable_sort, in
   // every form: over a std::array, a C array or a std::span, which have no
   // iterator among their arguments, and over pointers. SLV-227: the same

@@ -135,27 +135,82 @@ std::expected<Translator::Iter, std::string> Translator::setOperation(
 // First form the stable partition. Move a matching element to the end of
 // the matching prefix, shifting only the intervening non-matches.
 std::expected<Translator::Iter, std::string> Translator::partitionRange(const CallExpr& c, const std::string& n) {
-  if (c.getNumArgs() != 3 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
-  auto input = algoRange(n, c.getArg(0), c.getArg(1), true);
+  const bool ranges = n.starts_with("std::ranges::");
+  const bool copy = n.ends_with("partition_copy"), point = n.ends_with("partition_point");
+  const bool query = n.ends_with("is_partitioned");
+  const unsigned a = ranges ? 1 : 0;
+  const unsigned count = (copy ? 5 : 3) + (ranges ? 2 : 0);
+  const bool whole = ranges && c.getNumArgs() == count - 1;
+  if ((!whole && c.getNumArgs() != count) || (!ranges && policyFirst(c)) ||
+      (ranges && !isa<CXXDefaultArgExpr>(c.getArg(c.getNumArgs() - 1))))
+    return fail(n + " with these arguments (not translated yet)");
+  if ((copy || (ranges && !point && !query)) && !discarded(c))
+    return fail(n + " with a used composite result (not translated yet)");
+  const Expr* x = c.getArg(a);
+  auto read = [&]() -> std::expected<AlgoRange, std::string> {
+    if (whole) return wholeRange(n, x);
+    const Expr* y = c.getArg(a + 1);
+    if (auto p = positionRange(n, x, y, true, true)) return *p;
+    if (const Expr* span = wholeSpan(x, y)) return spanRange(n, span, true, true);
+    return algoRange(n, x, y, true, true);
+  };
+  auto input = read();
   if (!input) return std::unexpected(input.error());
   const auto& r = *input;
-  QualType type = elementOf(r).getCanonicalType();
-  if (!vectorSpec(r.spec) || !type->isIntegerType() || type->isBooleanType())
-    return fail(n + " needs an integer vector (not translated yet)");
-  const auto* le = dyn_cast<LambdaExpr>(c.getArg(2)->IgnoreImplicit()->IgnoreParens());
-  const auto* body = le ? dyn_cast<CompoundStmt>(le->getBody()) : nullptr;
-  const auto* ret = body && body->size() == 1 ? dyn_cast<ReturnStmt>(*body->body_begin()) : nullptr;
-  if (!ret || !ret->getRetValue() || ret->getRetValue()->HasSideEffects(ctx_))
-    return fail(n + " needs a single side-effect-free return expression");
+  QualType type = elementOf(r).getCanonicalType().getUnqualifiedType();
+  if (const auto* rd = type->getAsCXXRecordDecl(); rd && !rd->isTriviallyCopyable())
+    return fail(n + " with a nontrivial element");
   std::string i = r.f + "_i", j = r.f + "_j", mid = r.f + "_mid", tmp = r.f + "_tmp";
   auto at = [&](const std::string& pos) { return r.o + r.data + "[" + pos + "]"; };
-  TRY(match, integerPredicate(c.getArg(2), type, at(i)));
+  const unsigned dest = a + (whole ? 1 : 2);
+  const Expr* pred = operationArgument(c.getArg(dest + (copy ? 2 : 0)));
+  std::string setup = rangeHead(r, n);
+  auto predicate = [&]() -> Text {
+    auto valid = [&](const FunctionDecl* f) {
+      return f && f->getNumParams() == 1 && f->getReturnType()->isBooleanType() &&
+             readsKey(f->getParamDecl(0)->getType(), type);
+    };
+    if (const auto* le = dyn_cast<LambdaExpr>(pred)) {
+      const auto* op = callOperatorFor(*le, type);
+      if (!valid(op) || le->isMutable()) return fail(n + " with this predicate lambda");
+      for (const auto& cap : le->captures())
+        if (!cap.capturesVariable() || cap.getCaptureKind() != LCK_ByCopy ||
+            !cap.getCapturedVar()->getType()->isIntegralOrEnumerationType())
+          return fail(n + " with a stateful predicate");
+      return lambdaCall(*op, *le, nullptr, {viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + at(i) : at(i)});
+    }
+    if (const auto* d = dyn_cast<DeclRefExpr>(pred))
+      if (const auto* f = dyn_cast<FunctionDecl>(d->getDecl()); valid(f))
+        return keyMethodCall(*f, "", {at(i)});
+    auto op = functionObjectOperator(pred->getType(), n, false);
+    if (!op || !*op || !valid(**op)) return fail(n + " with this predicate");
+    TRY(ct, cType(pred->getType().getUnqualifiedType()));
+    TRY(init, expr(pred));
+    setup += ct + " " + i + "_pred = " + init + "; ";
+    return keyMethodCall(***op, i + "_pred", {at(i)});
+  };
+  TRY(match, predicate());
   std::string loop = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") ";
-  std::string code = "({ " + rangeHead(r, n) + "unsigned long " + mid + " = " + r.f + "; " +
+  if (copy) {
+    auto yes = vectorOutput(c, n, dest, type, true);
+    if (!yes) return std::unexpected(yes.error());
+    auto no = vectorOutput(c, n, dest + 1, type, true);
+    if (!no) return std::unexpected(no.error());
+    return Iter{r.first.container, "({ " + setup + yes->setup + no->setup + loop + "{ if (" + match + ") { " +
+                writeElement(*yes, at(i), n) + "} else { " + writeElement(*no, at(i), n) + "} } (void)0; })"};
+  }
+  if (query || point) {
+    std::string ok = mid + "_ok";
+    std::string check = "({ " + setup + "unsigned long " + mid + " = " + r.f + "; _Bool " + ok + " = 1; " +
+                        loop + "{ if (" + match + ") { " + ok + " &= " + i + " == " + mid + "; ++" + mid + "; } } ";
+    if (point) check += "__CPROVER_assert(" + ok + ", " + quoted("precondition of '" + n + "': partitioned range") + "); ";
+    return Iter{r.first.container, check + (point ? mid : ok) + "; })"};
+  }
+  std::string code = "({ " + setup + "unsigned long " + mid + " = " + r.f + "; " +
                      loop + "{ if (" + match + ") { " + r.et + " " + tmp + " = " + at(i) +
                      "; for (unsigned long " + j + " = " + i + "; " + j + " > " + mid + "; --" + j +
                      ") " + at(j) + " = " + at(j + " - 1") + "; " + at(mid) + " = " + tmp + "; ++" + mid + "; } } ";
-  if (n == "std::partition") {
+  if (n.ends_with("::partition")) {
     // At each position any remaining element of the same group may
     // be selected. Skipping a swap is also possible. Thus every pair
     // of permutations is represented, with no change to the boundary.

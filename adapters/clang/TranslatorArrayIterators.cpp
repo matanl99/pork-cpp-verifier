@@ -28,6 +28,13 @@ namespace pork::ctranslate {
 
 namespace {
 
+bool partitionPosition(const CallExpr& c) {
+  const auto* f = c.getDirectCallee();
+  if (!f || c.getNumArgs() != 3 || !library::systemDeclaration(*f)) return false;
+  std::string n = f->getQualifiedNameAsString();
+  return n == "std::partition" || n == "std::stable_partition" || n == "std::partition_point";
+}
+
 const Expr* peelPosition(const Expr* e) {
   for (;;) {
     e = strip(e);
@@ -81,6 +88,8 @@ bool Translator::isArrayPosition(const Expr* e) const {
     const auto* vd = dyn_cast<VarDecl>(d->getDecl());
     return vd != nullptr && arrayIters_.contains(vd);
   }
+  if (const auto* c = dyn_cast<CallExpr>(e); c && partitionPosition(*c))
+    return isArrayPosition(c->getArg(0));
   if (arrayEnd(e)) return true;
   if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub))
     return b->getLHS()->getType()->isPointerType() ? isArrayPosition(b->getLHS())
@@ -139,6 +148,13 @@ std::optional<std::expected<Translator::ArrayPos, std::string>> Translator::arra
     auto moved = arrayMove(**p, left ? b->getRHS() : b->getLHS(), b->getOpcode() == BO_Sub, op);
     if (!moved) return Result(std::unexpected(moved.error()));
     return Result(ArrayPos{(*p)->array, (*p)->n, *moved});
+  }
+  if (const auto* c = dyn_cast<CallExpr>(e); c && partitionPosition(*c)) {
+    auto first = arrayPosition(c->getArg(0));
+    if (!first || !*first) return first;
+    auto pos = partitionRange(*c, c->getDirectCallee()->getQualifiedNameAsString());
+    if (!pos) return Result(std::unexpected(pos.error()));
+    return Result(ArrayPos{(*first)->array, (*first)->n, "(long)" + pos->index});
   }
   // SLV-112: std::transform into a std::array: d_first + (last - first),
   // which its precondition keeps in [0, N].
@@ -235,7 +251,7 @@ std::optional<Text> Translator::arrayIterLocal(const VarDecl& vd) {
   const auto* call = dyn_cast<CallExpr>(peelPosition(vd.getInit()));
   const bool transformed = call != nullptr && call->getDirectCallee() != nullptr &&
                            (call->getDirectCallee()->getQualifiedNameAsString() == "std::transform" ||
-                            prefixSum(*call)) &&
+                            prefixSum(*call) || partitionPosition(*call)) &&
                            vd.getType()->isPointerType() && isArrayPosition(vd.getInit());
   if (!isStdIteratorPointer(vd.getType()) && !transformed) return std::nullopt;
   auto p = arrayPosition(vd.getInit());
