@@ -1039,7 +1039,11 @@ pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
   - one range of one array given to a std function: two pointer arguments
     next to each other, positions i <= j of the same array, and no other
     pointer argument (`std::sort(a, a + 4)`, `std::fill(a + 1, std::end(a) - 1,
-    0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound);
+    0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound); a
+    pointer to a function (a comparator `std::sort(a, a + 4, less_int)`) is
+    no such pointer argument in a call whose result is discarded: it
+    points into no array, and what it calls follows its own rules
+    (STN-177); a result such as std::find_if's may be the end;
     positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
     std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],

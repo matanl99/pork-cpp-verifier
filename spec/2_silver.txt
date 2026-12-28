@@ -3837,6 +3837,12 @@ equivalent one (neither orders before the other), by a free choice, so
 any order of equivalent elements is a result, while the stable sorts
 keep it ([stable.sort]). The check is the precondition itself, on the
 values sorted, so the caller needs no SLV-110 proof of comp's order: a
-lambda comparator no longer keeps it from silver. A function object of
-the program's class, a lambda capturing by reference, and comparators of
-other algorithms are not translated yet.
+lambda comparator no longer keeps it from silver. comp may also be a
+function object of the program, as std::transform takes one (SLV-112: a
+class without bases, one call operator that is a const member function,
+fields that are scalar values and not mutable, no user-provided copy),
+whose call operator may here also be a template (the instance for the
+element type is called): its value is taken once before the sort, as the
+copy the algorithm makes. A call operator that is overloaded, a lambda
+capturing by reference, and comparators of other algorithms are not
+translated yet.

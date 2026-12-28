@@ -557,9 +557,17 @@ class Finder : public DynamicRecursiveASTVisitor {
       return true;
     }
     if (!library::inStdNamespace(*f)) return true;
+    // The range: the two object pointers. A function pointer (a
+    // comparator `less_int`) points into no array, and the rules of what
+    // it calls are its own (STN-177), but only in a call whose result is
+    // discarded (`std::sort(a, a + 4, less_int);`): std::find_if(a, a + 4,
+    // f) returns a position that may be the end.
+    const bool unused = discarded(*call);
     std::vector<unsigned> pointers;
     for (unsigned i = 0; i < call->getNumArgs(); ++i)
-      if (call->getArg(i)->getType()->isPointerType()) pointers.push_back(i);
+      if (call->getArg(i)->getType()->isPointerType() &&
+          !(unused && call->getArg(i)->getType()->isFunctionPointerType()))
+        pointers.push_back(i);
     if (pointers.size() != 2 || pointers[1] != pointers[0] + 1 || !isRange_(*f, pointers[0], pointers[1]))
       return true;
     auto first = position(call->getArg(pointers[0]), ctx_);
@@ -634,6 +642,22 @@ class Finder : public DynamicRecursiveASTVisitor {
     commit(*p);
   }
 
+  // The value of e is not used: e is a statement of a block (behind the
+  // implicit nodes of a full expression), or cast to void.
+  bool discarded(const Expr& e) {
+    const Stmt* at = &e;
+    for (;;) {
+      DynTypedNodeList ps = ctx_.getParents(*at);
+      if (ps.size() != 1) return false;
+      if (ps[0].get<CompoundStmt>() != nullptr) return true;
+      const auto* up = ps[0].get<Expr>();
+      if (up == nullptr) return false;
+      if (const auto* c = dyn_cast<CastExpr>(up); c != nullptr && c->getCastKind() == CK_ToVoid) return true;
+      if (!isa<ExprWithCleanups, CXXBindTemporaryExpr, MaterializeTemporaryExpr, ImplicitCastExpr, ParenExpr>(up))
+        return false;
+      at = up;
+    }
+  }
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
     if (p && p->readable()) commit(*p);

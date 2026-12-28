@@ -100,6 +100,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: function objects as std::sort's comparator; Stone: a function
+  comparator over a C array** (SLV-203, STN-191). `std::sort(c.begin(),
+  c.end(), Less{})` with a class of the program, also with a template call
+  operator, was "with this operation (not translated yet)"; it is now
+  called as the class's call operator. `std::sort(a, a + 4, less_int)` on
+  a C array was rejected in Stone (`unsupported cast: ArrayToPointerDecay`):
+  the function pointer counted as a third pointer argument. It no longer
+  does.
+
 - **Silver: std::sort and std::stable_sort with a comparator of the
   program** (SLV-203). A lambda or a function given as the comparator was
   "not translated yet". Silver now calls it on the elements, also elements

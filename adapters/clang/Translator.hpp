@@ -724,7 +724,8 @@ class Translator {
   bool discarded(const Expr& e);
   std::expected<Iter, std::string> copyFromArray(const Expr& a, const Expr* dFirst);
   std::optional<std::expected<Iter, std::string>> transformLoop(const CallExpr& c, bool position = false);
-  std::optional<std::expected<const CXXMethodDecl*, std::string>> functionObjectOperator(QualType t);
+  std::optional<std::expected<const CXXMethodDecl*, std::string>> functionObjectOperator(
+      QualType t, const std::string& n = "std::transform", bool templates = false);
   static bool readOnlyCapture(const VarDecl& vd, const Stmt* body);
   std::string reduceLoop(const AlgoRange& r, const std::string& n, QualType rt, const std::string& ct,
                          const std::string& init, const std::string& call, const std::string& k,
@@ -740,8 +741,11 @@ class Translator {
     QualType result;
     const FunctionDecl* op;  // the function called
   };
+  // `object`: the C variable holding a function object op (bound once by
+  // the caller); without it a function object is not translated.
   std::expected<BinaryCall, std::string> binaryCall(const std::string& n, const Expr* opArg, QualType t0,
-                                                    const std::string& x0, QualType t1, const std::string& x1);
+                                                    const std::string& x0, QualType t1, const std::string& x1,
+                                                    const std::string* object = nullptr);
   static const Expr* operationArgument(const Expr* opArg);
   Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,
                       const std::string& head);

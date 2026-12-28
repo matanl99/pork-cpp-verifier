@@ -818,18 +818,22 @@ bool Translator::readOnlyCapture(const VarDecl& vd, const Stmt* body) {
 // The call operator of a function object of type t (SLV-112): nullopt when
 // t is no class of the program, an error when it is one that is not
 // translated.
-std::optional<std::expected<const CXXMethodDecl*, std::string>> Translator::functionObjectOperator(QualType t) {
+// `templates` (SLV-203): one call operator that is a template is taken
+// too, as its templated declaration; the caller picks the instance.
+std::optional<std::expected<const CXXMethodDecl*, std::string>> Translator::functionObjectOperator(QualType t,
+                                                                                                 const std::string& n,
+                                                                                                 bool templates) {
   using Result = std::expected<const CXXMethodDecl*, std::string>;
-  const CXXRecordDecl* rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || rd->isLambda() || !rd->hasDefinition() || pork::library::systemDeclaration(*rd))
     return std::nullopt;
-  const std::string what = "std::transform with the function object " + recordName(*rd);
+  const std::string what = n + " with the function object " + recordName(*rd);
   const CXXMethodDecl* op = nullptr;
   for (const Decl* d : rd->decls()) {
     const auto* ft = dyn_cast<FunctionTemplateDecl>(d);
     const auto* md = ft != nullptr ? dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl()) : dyn_cast<CXXMethodDecl>(d);
     if (md == nullptr || md->getOverloadedOperator() != OO_Call) continue;
-    if (ft != nullptr || op != nullptr)
+    if ((ft != nullptr && !templates) || op != nullptr)
       return Result(fail(what + ", whose call operator is overloaded or a template (not translated yet)"));
     op = md;
   }
@@ -1629,7 +1633,8 @@ const Expr* Translator::operationArgument(const Expr* opArg) {
 // or by const reference) as it is.
 std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const std::string& n, const Expr* opArg,
                                                                           QualType t0, const std::string& x0,
-                                                                          QualType t1, const std::string& x1) {
+                                                                          QualType t1, const std::string& x1,
+                                                                          const std::string* object) {
   const Expr* p = operationArgument(opArg);
   QualType accType = t0, elemType = t1;
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
@@ -1637,7 +1642,14 @@ std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const 
   // A function of the program by its name: its preconditions are checked
   // at each call.
   const FunctionDecl* named = nullptr;
-  if (le == nullptr) {
+  // SLV-203: a function object of the program (functionObjectOperator),
+  // in `object`.
+  const CXXMethodDecl* fop = nullptr;
+  if (le == nullptr && object != nullptr) {
+    if (auto f = functionObjectOperator(p->getType(), n, true); f && !*f) return std::unexpected(f->error());
+    else if (f) fop = **f;
+  }
+  if (le == nullptr && fop == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     named = dr != nullptr ? dyn_cast<FunctionDecl>(dr->getDecl()) : nullptr;
@@ -1657,12 +1669,17 @@ std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const 
     for (const LambdaCapture& cap : le->captures())
       if (cap.capturesThis() || cap.getCaptureKind() == LCK_ByRef)
         return fail(n + " with a lambda that captures by reference (not translated yet)");
-  const FunctionDecl* op =
-      named != nullptr ? named : callOperatorFor(*le, accType.getCanonicalType().getUnqualifiedType());
-  // A generic lambda: the instance for the accumulator and the element type.
-  if (le != nullptr && le->getCallOperator()->getDescribedFunctionTemplate() != nullptr) {
+  const FunctionDecl* op = named != nullptr ? named
+                           : fop != nullptr ? fop
+                                            : callOperatorFor(*le, accType.getCanonicalType().getUnqualifiedType());
+  // A generic lambda, or a function object's template call operator: the
+  // instance for the two argument types.
+  const FunctionTemplateDecl* tpl = le != nullptr  ? le->getCallOperator()->getDescribedFunctionTemplate()
+                                    : fop != nullptr ? fop->getDescribedFunctionTemplate()
+                                                     : nullptr;
+  if (tpl != nullptr) {
     op = nullptr;
-    for (const FunctionDecl* sp : le->getCallOperator()->getDescribedFunctionTemplate()->specializations()) {
+    for (const FunctionDecl* sp : tpl->specializations()) {
       auto same = [&](unsigned k, QualType t) {
         return ctx_.hasSameUnqualifiedType(sp->getParamDecl(k)->getType().getNonReferenceType().getUnqualifiedType(),
                                            t.getCanonicalType().getUnqualifiedType());
@@ -1700,6 +1717,11 @@ std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const 
   if (named != nullptr) {
     call = cFunctionName(*named) + "(";
     for (std::size_t a = 0; a < args.size(); ++a) call += (a == 0 ? "" : ", ") + args[a];
+    call += ")";
+  } else if (fop != nullptr) {
+    const auto& m = *cast<CXXMethodDecl>(op);
+    call = cFunctionName(m) + "(" + (constSelfPointer(m) ? "&" + *object : *object);
+    for (const std::string& a : args) call += ", " + a;
     call += ")";
   } else {
     TRY(lc, lambdaCall(*cast<CXXMethodDecl>(op), *le, var, args));
@@ -2019,18 +2041,32 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
   std::string k = std::to_string(loops_);
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   QualType vt = key != nullptr ? key->getType() : elementOf(r);
+  // A function object of the program: its value once, as the copy the
+  // algorithm takes ([alg.sorting] takes comp by value).
+  std::string fobj = "pork_afo" + k, bindObject;
+  const std::string* object = nullptr;
+  const Expr* op = operationArgument(comp);
+  if (auto f = functionObjectOperator(op->getType(), n, true)) {
+    if (!*f) return std::unexpected(f->error());
+    TRY(ft, cType(op->getType().getCanonicalType().getNonReferenceType().getUnqualifiedType()));
+    TRY(fv, expr(op));
+    bindObject = ft + " " + fobj + " = " + fv + "; ";
+    object = &fobj;
+  }
   auto at = [&](const std::string& x) { return key != nullptr ? "(" + x + ")." + key->getNameAsString() : x; };
   // `_Bool name = comp(x, y);`
   auto less = [&](const std::string& name, const std::string& x, const std::string& y) -> Text {
-    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y));
+    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y), object);
     if (!bc) return std::unexpected(bc.error());
     // SLV-110 needs no proof of the order of what compares here: the
     // check below is its precondition on these elements. A generic
     // lambda: Stone names each of its call operators.
     out_.orderChecked.insert(usrOf(*bc->op));
+    const FunctionTemplateDecl* tpl = bc->op->getPrimaryTemplate();
     if (const auto* m = dyn_cast<CXXMethodDecl>(bc->op); m != nullptr && m->getParent()->isLambda())
-      if (const FunctionTemplateDecl* tpl = m->getParent()->getLambdaCallOperator()->getDescribedFunctionTemplate())
-        for (const FunctionDecl* sp : tpl->specializations()) out_.orderChecked.insert(usrOf(*sp));
+      tpl = m->getParent()->getLambdaCallOperator()->getDescribedFunctionTemplate();
+    if (tpl != nullptr)
+      for (const FunctionDecl* sp : tpl->specializations()) out_.orderChecked.insert(usrOf(*sp));
     return bc->bind + "_Bool " + name + " = (" + bc->call + ") != 0; ";
   };
   auto order = [&](const std::string& what) {
@@ -2064,7 +2100,7 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
     step += second;
     pass = "(" + b1 + " || (!" + b2 + " && " + nondet("_Bool") + "))";
   }
-  return Text("({ " + head + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
+  return Text("({ " + head + bindObject + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + el(i) + "; unsigned long " + j + " = " + i + "; while (" + j + " > " +
               r.f + ") { " + step + "if (!" + pass + ") break; " + el(j) + " = " + prev + "; " + j + " = " + j +
               " - 1; } " + el(j) + " = " + t + "; } })");
