@@ -247,6 +247,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
   if (const auto* c = dyn_cast<CallExpr>(e)) {
     if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
+    if (std::optional<std::expected<Iter, std::string>> f = boundLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = copyLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = transformLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
@@ -2333,6 +2334,48 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::extremeL
                   " = " + f + " < " + l + " ? " + f + " : " + l + "; for (unsigned long " + i + " = " + f +
                   " + 1; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") if (" + better + ") " +
                   b + " = " + i + "; " + b + "; })"};
+}
+
+// SLV-209: std::lower_bound and std::upper_bound(first, last, value) over
+// a sequence of numbers, without a comparator. [alg.binary.search] asks
+// only that [first, last) be partitioned with respect to e < value (lower)
+// or !(value < e) (upper), not sorted: checked on every element. The
+// result is the first position where e < value fails (lower) or value < e
+// holds (upper), last if there is none.
+std::optional<std::expected<Translator::Iter, std::string>> Translator::boundLoop(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  std::string n = fd->getQualifiedNameAsString();
+  if (n != "std::lower_bound" && n != "std::upper_bound") return std::nullopt;
+  if (c.getNumArgs() != 3) return fail(n + " with a comparator (not translated yet)");
+  auto p = iterPair(c.getArg(0), c.getArg(1));
+  if (!p) return std::unexpected(n + ": " + p.error());
+  const auto* spec = sequenceSpec(p->first.container->getType());
+  if (spec == nullptr) return fail(n + " over this container (not translated yet)");
+  QualType et = optionalValue(*spec).getCanonicalType();
+  QualType vt = c.getArg(2)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  if (!et->isArithmeticType() || !vt->isArithmeticType() || et->isEnumeralType() || vt->isEnumeralType())
+    return fail(n + " over non-arithmetic elements or value (not translated yet)");
+  TRY(o, expr(p->first.container));
+  TRY(vct, cType(vt));
+  TRY(v, expr(c.getArg(2)));
+  std::string k = std::to_string(++loops_);
+  std::string f = "pork_bf" + k, l = "pork_bl" + k, i = "pork_bi" + k, t = "pork_bt" + k, r = "pork_br" + k,
+              seen = "pork_bs" + k, h = "pork_bh" + k;
+  const bool lower = n == "std::lower_bound";
+  std::string e = o + ".data[" + i + "]";
+  std::string hit = lower ? "!(" + e + " < " + t + ")" : "(" + t + " < " + e + ")";
+  std::string what = lower ? "e < value" : "!(value < e)";
+  return Iter{p->first.container,
+              "({ unsigned long " + f + " = " + p->first.index + "; unsigned long " + l + " = " + p->second.index +
+                  "; __CPROVER_assert(" + f + " <= " + l + " && " + l + " <= " + o + ".size, " +
+                  quoted("precondition of '" + n + "': [first, last) is a valid range") + "); " + vct + " " + t +
+                  " = " + v + "; unsigned long " + r + " = " + l + "; _Bool " + seen + " = 0; for (unsigned long " +
+                  i + " = " + f + "; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") { _Bool " +
+                  h + " = " + hit + "; __CPROVER_assert(" + h + " || !" + seen + ", " +
+                  quoted("precondition of '" + n + "': [first, last) is partitioned with respect to " + what) +
+                  "); if (" + h + " && !" + seen + ") " + r + " = " + i + "; if (" + h + ") " + seen + " = 1; } " + r +
+                  "; })"};
 }
 
 // SLV-180: r.first and r.second of `auto r = m.equal_range(k)`, and

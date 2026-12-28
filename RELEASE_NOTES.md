@@ -126,6 +126,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   partial_sort and the element at nth are proved, the order the standard
   leaves open is not.
 
+- **Silver: std::lower_bound and std::upper_bound** (SLV-209). Over a
+  vector (or other sequence) of numbers without a comparator they give the
+  first position where the test flips, after checking that the range is
+  partitioned (not necessarily sorted) as [alg.binary.search] requires.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

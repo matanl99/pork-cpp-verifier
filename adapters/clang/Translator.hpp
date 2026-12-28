@@ -817,6 +817,7 @@ class Translator {
   std::string scanText(const Scan& sc, const std::string& body);
   std::string scanFirst(const Scan& sc, const std::string& hit, bool calls);
   std::optional<std::expected<Iter, std::string>> findLoop(const CallExpr& c);
+  std::optional<std::expected<Iter, std::string>> boundLoop(const CallExpr& c);
   std::optional<Text> scanCall(const CallExpr& c);
   std::optional<Text> iteratorCall(const CallExpr& c);
 
