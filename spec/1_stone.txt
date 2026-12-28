@@ -3784,7 +3784,8 @@ its elements. The use of the elements after the lender changes is then rejected 
 for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
 and std::insert_iterator the writable type is the destination container's
 value_type. The container holds the loans of the inserted elements (STN-134).
-A view given as a range (a std::span, a gsl::Pointer class) by reference to
+A view given as a range (a std::span, a gsl::Pointer class with begin(); not
+an iterator) by reference to
 such a function or to a std::ranges algorithm object (`std::ranges::fill(s,
 w)`, `std::ranges::replace(s, old, w)`) is written through in the same way:
 the range overload does what the iterator one does with ranges::begin(s)

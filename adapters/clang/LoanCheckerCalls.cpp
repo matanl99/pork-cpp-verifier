@@ -1552,7 +1552,10 @@ void LoanChecker::storedThroughView(const std::vector<Operand>& ops, std::size_t
   if (o.object || o.param.isNull() || !o.param->isReferenceType() || o.param->getPointeeType().isConstQualified())
     return;
   QualType view = o.param->getPointeeType();
-  if (view->isPointerType() || !viewLike(view)) return;
+  // A range (it has begin()), not an iterator: an iterator given by
+  // reference (`std::ranges::iter_swap(c.begin(), c.end() - 1)`, forwarding
+  // references) is a position, which STN-117 and the call's own rules cover.
+  if (view->isPointerType() || !viewLike(view) || !rangeType(view)) return;
   QualType element = elementType(view);
   if (element.isNull() || element.isConstQualified() || !types_.loanBearing(element)) return;
   std::vector<PlaceRef> where;
