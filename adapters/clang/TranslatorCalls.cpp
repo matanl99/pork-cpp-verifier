@@ -69,6 +69,14 @@ Text Translator::member(const MemberExpr& m) {
     TRY(b, expr(m.getBase()));
     return "(" + b + ")->" + name;
   }
+  // std::get_if<A>(&v)->f, as *std::get_if<A>(&v) (unary).
+  if (const auto* g = dyn_cast<CallExpr>(m.getBase()->IgnoreParenImpCasts());
+      m.isArrow() && g != nullptr && g->getDirectCallee() != nullptr &&
+      g->getDirectCallee()->getQualifiedNameAsString() == "std::get_if") {
+    auto slot = getIfSlot(*g, m.getBase()->getType()->getPointeeType());
+    if (!slot) return std::unexpected(slot.error());
+    return "(" + slot->first + " ? &" + slot->second + " : 0)->" + name;
+  }
   if (m.isArrow() && !isThis(m.getBase()) && isa<DeclRefExpr>(m.getBase()->IgnoreParenImpCasts())) {  // x->f, get_if
     TRY(b, expr(m.getBase()));
     return b + "->" + name;
@@ -121,6 +129,15 @@ Text Translator::unary(const UnaryOperator& u) {
   if (u.getOpcode() == UO_AddrOf) return address(u.getSubExpr());  // SLV-50
   if (u.getOpcode() == UO_Deref && isThis(u.getSubExpr())) return selfValue();
   if (u.getOpcode() == UO_Deref && isa<CXXThisExpr>(strip(u.getSubExpr()))) return selfValue();
+  // *std::get_if<A>(&v) in an expression ([variant.get]): the alternative,
+  // or null when v holds another, which the prover checks at the read.
+  if (const auto* g = dyn_cast<CallExpr>(u.getSubExpr()->IgnoreParenImpCasts());
+      u.getOpcode() == UO_Deref && g != nullptr && g->getDirectCallee() != nullptr &&
+      g->getDirectCallee()->getQualifiedNameAsString() == "std::get_if") {
+    auto slot = getIfSlot(*g, u.getType());
+    if (!slot) return std::unexpected(slot.error());
+    return "(*(" + slot->first + " ? &" + slot->second + " : 0))";
+  }
   if (auto t = arrayIterUnary(u)) return *t;  // SLV-134
   if (u.getOpcode() == UO_Deref)
     if (auto p = arrayPosition(u.getSubExpr())) {

@@ -139,6 +139,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   is (SLV-113): it was "not silver (not supported)". After it the object
   holds a value, so `error()` is a finding.
 
+- Silver translates `*std::get_if<A>(&v)` and `std::get_if<A>(&v)->m`
+  outside a pointer declaration, and std::variant::emplace<A>(x) with an
+  argument of the alternative's type (SLV-25). They were "not silver (not
+  supported)" where Stone accepts them after a test or an emplace.
+
 ## 0.18.0
 
 Changes since 0.17.0.

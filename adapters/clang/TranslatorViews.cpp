@@ -1082,6 +1082,32 @@ Text Translator::variantCall(const CallExpr& c, const CXXMethodDecl& md, const E
     TRY(v, variantOf(spec, *k, x));
     return "(" + o + " = " + v + ")";
   }
+  // [variant.mod]: emplace<T>(x) and emplace<I>(x) destroy the value and
+  // make x alternative T (or I); the result is the new value, an lvalue.
+  // Only an argument of the alternative's own type.
+  if (member == "emplace" && nargs == 1 && isPath(object, true)) {
+    const TemplateArgumentList* targs = md.getTemplateSpecializationArgs();
+    std::vector<QualType> alts = variantAlternatives(spec);
+    std::optional<std::size_t> k;
+    if (targs != nullptr && targs->size() >= 1 && targs->get(0).getKind() == TemplateArgument::Type) {
+      auto at = altIndex(spec, targs->get(0).getAsType());
+      if (!at) return std::unexpected(at.error());
+      k = *at;
+    } else if (targs != nullptr && targs->size() >= 1 && targs->get(0).getKind() == TemplateArgument::Integral &&
+               targs->get(0).getAsIntegral().getZExtValue() < alts.size()) {
+      k = targs->get(0).getAsIntegral().getZExtValue();
+    }
+    const Expr* arg = c.getArg(first);
+    if (!k || !ctx_.hasSameUnqualifiedType(alts[*k], arg->getType().getNonReferenceType()))
+      return fail("std::variant::emplace with these arguments (not translated yet)");
+    TRY(x, expr(arg));
+    TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+    TRY(v, variantOf(spec, *k, x));
+    // The object once, before the write (as std::optional::emplace).
+    std::string t = "pork_em" + std::to_string(++loops_);
+    return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = " + v + "; &" + t + "->u.a" +
+           std::to_string(*k) + "; }))";
+  }
   return fail("std::variant::" + member + " is not supported");
 }
 

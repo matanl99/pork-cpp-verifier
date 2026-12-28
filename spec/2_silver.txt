@@ -431,7 +431,11 @@ iterator operations are not translated yet.
 
 SLV-25  std::variant model
 std::variant shall be `{index, union}`; get_if, holds_alternative, get and
-visit with lambdas modelled exactly. std::nullptr_t and std::monostate have
+visit with lambdas modelled exactly: get_if<A>(&v) also as an expression
+(`*std::get_if<int>(&v)`, `std::get_if<P>(&v)->m`), a read of the
+alternative that is null when v holds another; emplace<A>(x) and
+emplace<I>(x) with an x of the alternative's type set the index and the
+alternative and give it ([variant.mod]). std::nullptr_t and std::monostate have
 one value each, as alternatives or elsewhere: in C a byte that is never
 read (nullptr_t, read only as the null pointer) and a struct with one such
 byte (monostate). An expression of type std::nullptr_t that is not a
