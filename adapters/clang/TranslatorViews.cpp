@@ -1139,12 +1139,14 @@ Text Translator::variantCall(const CallExpr& c, const CXXMethodDecl& md, const E
            std::to_string(*k) + "; }))";
   }
   // [variant.status]: valueless_by_exception() is true only after a
-  // construction of an alternative threw while v was changed. With
-  // trivially copyable alternatives none of them can throw, so it is false.
+  // construction of an alternative threw while v was changed. Making a
+  // scalar cannot throw, so with scalar alternatives it is false. A trivially
+  // copyable class is not enough: another constructor of it may throw in
+  // emplace ([variant.mod]).
   if (member == "valueless_by_exception" && nargs == 0) {
     for (QualType a : variantAlternatives(spec))
-      if (!a.isTriviallyCopyableType(ctx_))
-        return fail("std::variant::valueless_by_exception with an alternative that is not trivially copyable");
+      if (!a->isScalarType())
+        return fail("std::variant::valueless_by_exception with an alternative that is not a scalar");
     return "((void)(" + o + "), 0)";
   }
   // [variant.swap]: v.swap(w) exchanges the two, as std::swap(v, w).

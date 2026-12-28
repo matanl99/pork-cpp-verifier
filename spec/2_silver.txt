@@ -477,8 +477,9 @@ constructors with std::in_place_index<I> or std::in_place_type<T> and one
 value, and the converting constructor, make the alternative they name or
 that overload resolution chooses ([variant.ctor]), from a value of its type
 or an arithmetic value converted as in SLV-71; valueless_by_exception() is
-false when every alternative is trivially copyable, since only a
-construction that throws leaves a variant without a value
+false when every alternative is a scalar, since only a construction
+that throws leaves a variant without a value, and a scalar's cannot (a
+trivially copyable class may have a constructor that throws)
 ([variant.status]); the six comparisons of two variants of the same type
 order by index first, then by the held alternatives ([variant.relops],
 scalar alternatives); emplace<A>(x) and

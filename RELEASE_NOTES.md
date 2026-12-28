@@ -52,8 +52,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   hold there.
 
 - **Silver: std::variant::valueless_by_exception** (SLV-25) is false for a
-  variant whose alternatives are all trivially copyable. Other variants
-  are still not translated.
+  variant whose alternatives are all scalars. Other variants are still not
+  translated.
 
 - **Silver: comparisons of std::optional and std::variant** (SLV-23,
   SLV-25). `<`, `>`, `<=` and `>=` of an optional (with another, a value

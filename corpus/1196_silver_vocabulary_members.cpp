@@ -233,3 +233,18 @@ int variant_index_orders_first() {
   assert(z < v);
   return 0;
 }
+
+// A class alternative, even a trivially copyable one, may have a
+// constructor that throws, and an emplace that throws may leave the variant
+// without a value ([variant.mod]); only scalar alternatives rule it out.
+struct MayThrow {
+  int x;
+  // expect: silver
+  explicit MayThrow(int v) : x(v) {}
+};
+// rules: SLV-25
+// expect: stone: not silver (not supported): cannot translate to C: std::variant::valueless_by_exception with an alternative that is not a scalar
+int variant_class_may_be_valueless() {
+  std::variant<int, MayThrow> v{3};
+  return v.valueless_by_exception() ? 1 : 0;
+}
