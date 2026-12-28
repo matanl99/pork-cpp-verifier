@@ -88,12 +88,27 @@ bool empty_is_not_equal() {
 }
 
 // The variant holds the int: the double branch at line 97 is never run.
-// rules: SLV-22
-// expect: stone: not silver (model limit): line 97 is never reached
+// std::visit's instance for double is never entered, and SLV-70 does not
+// require it to be.
+// rules: SLV-22, SLV-70
+// expect: silver: assuming
 int visit_names_the_dead_branch() {
   std::variant<int, double> v{3};
   return std::visit([](const auto& a) -> int {
     if constexpr (std::is_same_v<std::decay_t<decltype(a)>, int>) return a;
     else return static_cast<int>(a);
+  }, v);
+}
+
+// Both instances are entered, and neither reaches the scaled return, which
+// could overflow: the line is named.
+// rules: SLV-52
+// expect: stone: not silver (model limit): line 111 is never reached
+int visit_names_a_dead_line(bool wide) {
+  std::variant<int, long> v{3};
+  if (wide) v = 4L;
+  return std::visit([](const auto& a) -> int {
+    if (a > 100) return static_cast<int>(a * 30000000);
+    return static_cast<int>(a);
   }, v);
 }

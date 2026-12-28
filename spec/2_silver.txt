@@ -881,7 +881,7 @@ counts the same, since nothing about it was proved, except as SLV-70 allows.
 A statement of a template or a generic lambda has a statement in each
 instantiation (std::visit calls one per alternative), and each must be
 reached. The line named is one that no instantiation reaches when there is
-one (the branch of an alternative the variant never holds), otherwise the
+one (a branch no alternative takes), otherwise the
 reason ends `(in one instantiation of its template or generic lambda)`.
 The statements of a called function whose body is part of the proof (not
 replaced by its contract) shall be checked the same way when the model
