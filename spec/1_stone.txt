@@ -2771,7 +2771,12 @@ begin()/end(), changes v, through the iterators (STN-62, STN-77).
 algorithm object (a niebloid, `std::ranges::sort(v.begin(), v.end())`) is a
 free function here, as in the loan model. The same
 holds for a std free function on the container that summaries/std.txt says
-only reads (`std::begin(v)`, [iterator.range]: it returns v.begin()).
+only reads (`std::begin(v)`, [iterator.range]: it returns v.begin()), and
+for the range access objects of [range.access] (`std::ranges::begin(v)`,
+end, cbegin, cend, rbegin, rend, crbegin, crend) on a std class or a
+built-in array: `assert(r != std::ranges::end(v));` reads v as
+`assert(r != v.end());`. On a class of the program they call its own
+begin()/end(), which are checked as calls of their own.
 
 STN-85  The erase-remove idiom
 `c.erase(A(c.begin(), c.end(), ...), c.end());` where A is std::remove,

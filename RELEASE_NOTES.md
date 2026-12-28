@@ -149,6 +149,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   sorted and that middle lies in the range. Before, it was "not translated
   yet".
 
+- **Stone: std::ranges::begin and std::ranges::end read a container
+  inside an expression** (STN-78). `assert(r != std::ranges::end(c));` on
+  a non-const std container or built-in array was rejected as a call that
+  "modifies its arguments", though `assert(r != c.end());` was accepted.
+  std::ranges::begin, end, cbegin, cend, rbegin, rend, crbegin and crend of
+  a std class or a built-in array now read it, as `c.end()`; the free
+  forms are in the std summary. On a class of the program they still call
+  its own begin()/end().
+
 ## 0.19.0
 
 Changes since 0.18.0.

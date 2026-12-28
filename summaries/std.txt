@@ -436,6 +436,11 @@ free is_sorted(range,...) binary_search(range,...) : reads
 # [range.prim.size], [range.prim.ssize], [range.prim.empty]: ranges::size,
 # ranges::ssize and ranges::empty read the range and give a number or a bool.
 free size(range,...) ssize(range,...) empty(range,...) : reads
+# [range.access.begin], [range.access.end] and the c/r forms: ranges::begin(r)
+# and ranges::end(r) return r.begin() / r.end() (or the free begin(r) found
+# by lookup), a position in r that changes nothing, as `c.end()`.
+free begin(range,...) end(range,...) cbegin(range,...) cend(range,...) : access
+free rbegin(range,...) rend(range,...) crbegin(range,...) crend(range,...) : access
 # [range.iter.op.distance]: ranges::distance(r) counts the range.
 free distance(range,...) : reads
 free copy(range,...) copy_if(range,...) move(range,...) : default reach(1,0)

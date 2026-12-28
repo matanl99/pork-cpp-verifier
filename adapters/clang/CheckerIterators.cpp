@@ -189,6 +189,39 @@ const Expr* Checker::iteratorSource(const Expr* e) const {
     fiter = fiter || (fres != nullptr && types_.libraryHoldsWhole(*fd));
     return fiter && types_.libraryReads(*fd) ? fc : nullptr;
   }
+  // std::ranges::begin(v) and the other customization point objects of
+  // [range.access] (end, cbegin, cend, rbegin, rend, crbegin, crend): the
+  // call operator of a function object, the range its one argument after
+  // the object. As std::begin(v), when std.txt says it only reads.
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+      oc != nullptr && oc->getOperator() == OO_Call && oc->getNumArgs() == 2) {
+    const FunctionDecl* fd = oc->getDirectCallee();
+    static const std::set<std::string> access = {"begin", "end", "cbegin", "cend",
+                                                 "rbegin", "rend", "crbegin", "crend"};
+    const std::string name = fd != nullptr ? niebloid(*fd) : std::string();
+    if (fd == nullptr || !inSystemHeader(*fd) || !access.contains(name)) return nullptr;
+    // Only a built-in array, or a std class whose own member of that name
+    // (begin for cbegin, rbegin for crbegin) std.txt says only gives
+    // access: the program's own begin() is code of its own, and a view's
+    // begin() may run the program's predicate (filter_view).
+    QualType range = oc->getArg(1)->getType().getNonReferenceType();
+    if (!range->isArrayType()) {
+      const CXXRecordDecl* rd = range->getAsCXXRecordDecl();
+      if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || !library::inStdNamespace(*rd)) return nullptr;
+      const std::string member = name.starts_with("c") ? name.substr(1) : name;
+      bool any = false;
+      for (const NamedDecl* d : lookupName(*rd, member)) {
+        const auto* m = dyn_cast<CXXMethodDecl>(d);
+        if (m == nullptr || m->isStatic() || m->getNumParams() != 0) continue;
+        if (!types_.libraryReads(*m)) return nullptr;
+        any = true;
+      }
+      if (!any) return nullptr;
+    }
+    const CXXRecordDecl* res = fd->getReturnType()->getAsCXXRecordDecl();
+    bool iter = fd->getReturnType()->isPointerType() || (res != nullptr && TypeRules::isGslPointerRecord(*res));
+    return iter && types_.libraryReads(*fd) ? oc : nullptr;
+  }
   const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
   // getMethodDecl() is null for a call through a member pointer, `(s.*pm)(x)`.
   if (mc == nullptr || mc->getMethodDecl() == nullptr) return nullptr;
