@@ -106,8 +106,10 @@ void copy_n_self(std::vector<int>& v) {
   if (v.size() > 2) std::copy_n(v.begin(), 2, v.begin() + 1);
 }
 
+// iter_swap(a, b) swaps *a and *b: two positions of one vector of a
+// trivially copyable type, where a swap with itself is defined.
 // rules: STN-77, STN-78
-// expect: not-stone: may point into the same object
+// expect: stone: std::iter_swap
 void swap_ends(std::vector<int>& v) {
   if (!v.empty()) std::iter_swap(v.begin(), v.end() - 1);
 }

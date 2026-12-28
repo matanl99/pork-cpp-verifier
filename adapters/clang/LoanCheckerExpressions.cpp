@@ -644,6 +644,50 @@ bool LoanChecker::selfSwapDefined(const FunctionDecl* fd, const Stmt* call, cons
   return ta == tb && !ta->isArrayType() && ta.isTriviallyCopyableType(fd->getASTContext());
 }
 
+// [alg.swap]: std::iter_swap(a, b) swaps *a and *b. Two positions of one
+// object are its usual use; a swap of an element with itself is defined when
+// the element type is trivially copyable, as for selfSwapDefined. Only for
+// iterators of class type.
+bool LoanChecker::selfIterSwapDefined(const FunctionDecl* fd, const Stmt* call) const {
+  if (fd == nullptr || pork::library::projectDeclaration(*fd) || fd->getQualifiedNameAsString() != "std::iter_swap")
+    return false;
+  const auto* c = dyn_cast<CallExpr>(call);
+  if (c == nullptr || c->getNumArgs() != 2) return false;
+  // Class iterators only: a pointer (std::array's iterator) may be one past
+  // the end, and Stone rejects a read there only through this overlap check
+  // (STN-39); a class iterator's end is Silver's, as for *v.end().
+  auto element = [](const Expr* e) {
+    QualType t = e->getType().getNonReferenceType().getCanonicalType();
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return QualType();
+    for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+      if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) return m->getReturnType().getNonReferenceType();
+    return QualType();
+  };
+  QualType ta = element(c->getArg(0));
+  QualType tb = element(c->getArg(1));
+  if (ta.isNull() || tb.isNull()) return false;
+  ta = ta.getCanonicalType().getUnqualifiedType();
+  tb = tb.getCanonicalType().getUnqualifiedType();
+  if (ta != tb || ta->isArrayType() || !ta.isTriviallyCopyableType(fd->getASTContext())) return false;
+  // iter_swap calls swap(*a, *b) found by argument-dependent lookup: a swap
+  // of the program would get two references to one object, which it is
+  // checked not to expect. Only an instance whose every call is to std.
+  const Stmt* body = fd->getBody();
+  if (body == nullptr) return false;
+  auto stdOnly = [](auto& self, const Stmt* st) -> bool {
+    if (st == nullptr) return true;
+    if (const auto* inner = dyn_cast<CallExpr>(st)) {
+      const FunctionDecl* callee = inner->getDirectCallee();
+      if (callee == nullptr || pork::library::projectDeclaration(*callee)) return false;
+    }
+    for (const Stmt* child : st->children())
+      if (!self(self, child)) return false;
+    return true;
+  };
+  return stdOnly(stdOnly, body);
+}
+
 // a trivial copy or move assignment (implicit or `= default`, with
 // trivial members) copies the object representation, so `a = a` leaves the
 // object unchanged, as `x = x` does for an int. It reads the argument's

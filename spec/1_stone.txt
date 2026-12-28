@@ -2589,6 +2589,15 @@ the overload is chosen (`std::move(first, last, d)` on std::array). Two other it
 pointer arguments that may point into the same object, where the function
 may write through one, are rejected: `std::copy(b, e, d)` with d in [b, e)
 violates [alg.copy] ("result is not in the range [first, last)").
+`std::iter_swap(a, b)` swaps *a and *b ([alg.swap]): its two positions may
+be in one object when they are iterators of class type (not pointers, which
+may be one past the end, STN-39), the element type is trivially copyable, where a swap
+of an element with itself is defined, as for std::swap
+(`std::iter_swap(v.begin(), v.end() - 1)` on a std::vector<int>), and every
+call the instance makes is to std: iter_swap calls swap(*a, *b) found by
+argument-dependent lookup, and a swap of the program would get two
+references to one object. For a std::vector<std::string>, or elements with
+a swap of the program, they are rejected as above.
 For `std::copy_n(src.begin(), n, out.begin())`, the caller can establish
 that a span field `out` and an array reference `src` are separate
 (STN-239). Otherwise a value parameter gives the algorithm a separate

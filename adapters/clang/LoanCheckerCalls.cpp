@@ -957,7 +957,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         // STN-77: a std function without a summary that can write through the
         // iterators: overlapping iterators must be a range (first, last).
         // std::copy(b, e, d) with d in [b, e) is UB.
-        if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) &&
+        if (own == nullptr && effect == Effect::standard && freeStdFunction(fd) && !selfIterSwapDefined(fd, call) &&
             !inInterval(rule, refs[i].operand, refs[j].operand, firstArg) &&
             !bothInput(rule, refs[i].operand, refs[j].operand, firstArg) &&
             !samePosition(rule, refs[i].operand, refs[j].operand, firstArg, ops) &&

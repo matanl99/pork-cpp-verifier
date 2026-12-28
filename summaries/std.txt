@@ -400,7 +400,7 @@ free sort(range,...) stable_sort(range,...) reverse(range,...) for_each(range,..
 # [alg.fill]: "Assigns value through all the iterators in the range
 # [first, last)": every element is written, none is read (STN-17).
 free fill(range,...) : default fills
-free replace(range,...) replace_if(range,...) : default
+free replace(range,...) replace_if(range,...) : default resultIn(0)
 # [alg.count], [alg.all.of], [alg.any.of], [alg.none.of], [alg.is.sorted],
 # [binary.search]: read the range and give a number or a bool; write
 # nothing. Code they run (predicate, comparison) is calls checked on their
@@ -633,6 +633,13 @@ free rotate : default interval(0,1) interval(1,2) interval(0,2) resultIn(0)
 # [alg.copy] copy_n(first, n, result), [alg.fill] fill_n, [alg.swap] iter_swap(a, b):
 # no ranges, each iterator is a position of its own.
 free copy_n fill_n iter_swap : default
+# [alg.fill]: fill_n(first, n, value) returns first + n, a position in what
+# first points into; it borrows nothing from value (std:: and the std::ranges
+# iterator form).
+free fill_n(iterator,any,any) : default resultIn(0)
+# [alg.replace]: the std::ranges iterator forms of replace and replace_if
+# return last, a position in the range (std::replace returns nothing).
+free replace(iterator,iterator,...) replace_if(iterator,iterator,...) : default interval(0,1) resultIn(0)
 
 # --- Callable arguments that are called now (STN-79) ---------------
 # `calls`: std functions that call their callable arguments before they

@@ -7,6 +7,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: `std::iter_swap` of two positions in one object, and the
+  results of `fill_n` and the ranges `replace` forms** (STN-77, STN-62).
+  - `std::iter_swap(v.begin(), v.end() - 1)` was "may point into the same
+    object". It is allowed now for iterators of class type when the
+    element type is trivially copyable and the instance calls only std,
+    where a swap with itself is defined, as for std::swap. Pointer
+    iterators (std::array) and elements with a swap of the program stay
+    rejected.
+  - `auto r = std::fill_n(c.begin(), 3, 4)` and the results of
+    `std::ranges::replace` and `replace_if` were "'r' borrows a temporary
+    ... '4'". They are positions in their first argument now.
+
 - **Stone: std algorithms with `std::execution::seq`** (STN-79, STN-204).
   Under seq the element access functions run in the calling thread, one
   at a time, as without the policy, so a lambda is allowed there as

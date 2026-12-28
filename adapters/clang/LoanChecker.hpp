@@ -309,6 +309,7 @@ class LoanChecker {
     bool object = false;
   };
   bool selfSwapDefined(const FunctionDecl* fd, const Stmt* call, const Expr* a, const Expr* b) const;
+  bool selfIterSwapDefined(const FunctionDecl* fd, const Stmt* call) const;
   static bool selfAssignDefined(const FunctionDecl* fd);
   bool distinctElements(const Expr* a, const Expr* b) const;
   QualType paramType(const FunctionDecl* fd, unsigned i);
