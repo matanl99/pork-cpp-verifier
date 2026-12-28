@@ -3368,7 +3368,14 @@ gsl::Owner/gsl::Pointer category, the name and which parameters are
 iterators; insertion into a node-based container (`insert`) keeps loans of
 its elements, a `position` argument may point into the object, and a
 `consumes` iterator argument may be invalidated only when the result is
-assigned directly back to the same variable (`it = c.erase(it)`). A file
+assigned directly back to the same variable (`it = c.erase(it)`). The
+result of a function that only reads (`access`) borrows what its first
+argument points into, except a result that holds a position in each of
+two ranges (std::mismatch and std::ranges::mismatch, `resultInEach`): its
+first member (first, in1) borrows the first range and its second (second,
+in2) the second, so changing the second range while r.second is used later
+is rejected, changing it while only r.first is used is not, and r.second
+compared with the first range's end is a comparison of two objects. A file
 that cannot be read or has an unknown category, effect or modifier is an
 error.
 A call to a function defined in the same translation unit (not in std or a

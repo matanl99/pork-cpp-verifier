@@ -358,10 +358,11 @@ free exchange : default exchanges
 # user types) gets the cautious default.
 free move(any) forward(any) as_const(any) : identity
 # [alg.find], [alg.search], [alg.binary.search] and others: the result is a
-# position in the first range (resultIn(0); mismatch gives a pair).
+# position in the first range (resultIn(0)). [mismatch]: the result is the
+# pair {first1 + n, first2 + n}, a position in each range (resultInEach).
 free find find_if find_if_not adjacent_find search_n : access interval(0,1) resultIn(0)
 free find_end find_first_of search : access interval(0,1) interval(2,3) resultIn(0)
-free mismatch : access interval(0,1) interval(2,3)
+free mismatch : access interval(0,1) interval(2,3) resultInEach
 free lower_bound upper_bound partition_point min_element max_element : access interval(0,1) resultIn(0)
 free is_sorted_until is_heap_until : access interval(0,1) resultIn(0)
 # [alg.min.max]: minmax_element gives a pair of positions in [first, last).
@@ -387,7 +388,7 @@ free find_last(range,...) find_last_if(range,...) find_last_if_not(range,...) : 
 free lower_bound(range,...) upper_bound(range,...) equal_range(range,...) partition_point(range,...) : access
 free min_element(range,...) max_element(range,...) is_sorted_until(range,...) is_heap_until(range,...) : access
 free minmax_element(range,...) : access
-free mismatch(range,range,...) : access
+free mismatch(range,range,...) : access resultInEach
 free find_end(range,range,...) find_first_of(range,range,...) search(range,range,...) : access
 # [alg.remove], [alg.unique]: the result is {i, last}, a subrange of r (STN-85).
 free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn(0)

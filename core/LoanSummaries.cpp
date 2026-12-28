@@ -183,6 +183,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
       else if (*m == "invalidatesIterators") rule.invalidatesIterators = true;
       else if (*m == "resets") rule.resets = true;
       else if (*m == "holdsWhole") rule.holdsWhole = true;
+      else if (*m == "resultInEach") rule.resultInEach = true;
       else if (*m == "fills") rule.fills = true;
       else if (unsigned i = 0, j = 0; std::sscanf(m->c_str(), "interval(%u,%u)", &i, &j) == 2 &&
                                       *m == "interval(" + std::to_string(i) + "," + std::to_string(j) + ")" && i < j)
@@ -209,7 +210,7 @@ std::expected<void, std::string> LoanSummaries::parse(std::string_view text, con
                                *m == "resultIn(" + std::to_string(i) + ")")
         rule.resultIn = i;
       else return fail("unknown modifier '" + *m +
-                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), "
+                       "' (position, range, consumes, forwards, copies, interval(i,j) with i < j, sameAs(i,j), bothInput(i,j) with i < j, positionIn(i,j) and beginOf(i,j) with i < j, before(i,j) and after(i,j) with i < j, resultIn(i), resultInEach, "
                        "nonEmpty, resultNonEmpty, resultNullIfEmpty, keepsElements, insertsArguments, pairArguments, nodeArguments, swaps, exchanges, copiesIn, keepsValues, invalidatesIterators, resets, holdsWhole, fills)");
     }
     if (rule.pairArguments && !rule.insertsArguments) return fail("pairArguments needs insertsArguments");

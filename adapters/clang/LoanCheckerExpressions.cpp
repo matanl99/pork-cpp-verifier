@@ -303,7 +303,10 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
     if (tmp != nullptr && (p.place.path.empty() || stdResult || fieldOfTemporary ||
                            (p.place.root.kind == Root::extended && !tmpsInProgress_.contains(tmp)))) {
       tmpsInProgress_.insert(tmp);
-      for (const PlaceRef& r : values(tmp->getSubExpr(), s)) out.push_back(r);
+      // a field holds only the loans that lie in it, or whose field is
+      // unknown (mismatch(a, b).in1 holds a's position, not b's).
+      for (const PlaceRef& r : values(tmp->getSubExpr(), s))
+        if (slotMayHold(r.slot, p.place.path)) out.push_back(r);
       tmpsInProgress_.erase(tmp);
       continue;
     }
@@ -1582,19 +1585,56 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
     }
   }
   // The result only points into the object (or arg0): access, insertion
-  // (the iterator/reference to the inserted element).
-  bool onlyFirst = effect == Effect::access || effect == Effect::writeAccess || effect == Effect::insert;
+  // (the iterator/reference to the inserted element). Not a pair of
+  // positions in two ranges (resultInEach: std::mismatch's second points
+  // into the second range).
+  bool onlyFirst = (effect == Effect::access || effect == Effect::writeAccess || effect == Effect::insert) &&
+                   !rule.resultInEach;
   QualType rt = c->getCallReturnType(fd_.getASTContext());
   bool constResult = rt->isReferenceType() ? rt->getPointeeType().isConstQualified()
                      : rt->isPointerType() ? rt->getPointeeType().isConstQualified()
                                            : false;
   std::vector<PlaceRef> out;
   const std::set<const Expr*> copied = copiedIntoMadeObject(c, fd);
+  // resultInEach ([mismatch]): the result's first field (pair::first,
+  // in_in_result::in1) is a position in the first range, its second field in
+  // the second. The first range is argument 0 in a range form, arguments 0
+  // and 1 (first1, last1) with iterators; each loan goes into its field.
+  std::array<const FieldDecl*, 2> eachField{};
+  std::size_t firstRangeArgs = 0;
+  if (rule.resultInEach)
+    if (const CXXRecordDecl* rd = rt->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition()) {
+      auto f = rd->field_begin();
+      for (std::size_t k = 0; k < eachField.size() && f != rd->field_end(); ++k, ++f) eachField[k] = *f;
+      // a range (an array, or a class with begin(): vector, std::array,
+      // span) is one argument; an iterator pair is two.
+      auto isRange = [&](const Operand& op) {
+        QualType t = operandType(op).getNonReferenceType();
+        if (t->isArrayType()) return true;
+        const CXXRecordDecl* r = t->getAsCXXRecordDecl();
+        return r != nullptr && r->hasDefinition() &&
+               !r->lookup(&fd_.getASTContext().Idents.get("begin")).empty();
+      };
+      auto first = std::ranges::find_if(ops, [](const Operand& op) { return !op.object; });
+      firstRangeArgs = first != ops.end() && isRange(*first) ? 1 : 2;
+    }
+  std::size_t operandIndex = 0;
+  const std::size_t objects =
+      static_cast<std::size_t>(std::ranges::count_if(ops, [](const Operand& op) { return op.object; }));
   for (const Operand& o : ops) {
+    const std::size_t index = operandIndex++;
+    const std::size_t before = out.size();
+    // the field (of a resultInEach result) this operand's loans go into
+    auto intoField = [&] {
+      if (eachField[1] == nullptr || o.object) return;
+      const FieldDecl* f = eachField[index - objects < firstRangeArgs ? 0 : 1];
+      for (std::size_t k = before; k < out.size(); ++k) out[k].slot = {f};
+    };
     if (copied.contains(o.e)) continue;
     if (!o.object && movedIntoMade(fd, o.e, c->getNumArgs())) {
       std::vector<PlaceRef> held = o.e->isGLValue() ? heldBy(o.e, s) : values(o.e, s);
       out.insert(out.end(), held.begin(), held.end());
+      intoField();
       continue;
     }
     std::vector<PlaceRef> got;
@@ -1655,6 +1695,7 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
         out.push_back(q);
       }
     }
+    intoField();
     if (onlyFirst) break;
   }
   return out;

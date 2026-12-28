@@ -323,6 +323,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   is one; otherwise it needs a test first, `r != std::end(a)` (now
   understood for an owned array too) or `r != a.end()`.
 
+- In the result of `std::mismatch` and `std::ranges::mismatch`, the
+  second position now borrows the second range. Before, the whole result
+  borrowed only the first, so changing the second range (`d.clear()`) and
+  then reading through `r.second` was Stone, a use after free. Each member
+  now borrows its own range: `r.first != c.end()` together with
+  `r.second != d.end()` is Stone, and `r.second != c.end()` is rejected
+  (STN-62).
+
 ## 0.18.0
 
 Changes since 0.17.0.

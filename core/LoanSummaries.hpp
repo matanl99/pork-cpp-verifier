@@ -72,6 +72,10 @@ namespace pork {
 //                       in i, och lånar inget annat ([alg.remove], [alg.unique]:
 //                       slutet på det nya intervallet). För iteratorer, och
 //                       för std::from_chars_result/to_chars_result (ptr).
+//             resultInEach  the result is a pair of positions, one in each
+//                       range ([mismatch]: {first1 + n, first2 + n}): with
+//                       the effect access it borrows what every argument
+//                       points into, not only the first
 //             nonEmpty  objektet får inte vara tomt (std::unique_ptr::operator*, STN-89)
 //             resultNonEmpty  resultatet är inte tomt (std::make_unique)
 //             resultNullIfEmpty  resultatet är en nullpekare om objektet är tomt (get)
@@ -146,6 +150,7 @@ struct LoanRule {
   std::vector<std::pair<unsigned, unsigned>> intervals{};
   bool copies = false;
   std::optional<unsigned> resultIn{};  // resultIn(i): resultatet pekar dit parameter i pekar
+  bool resultInEach = false;  // resultInEach: the result holds a position in each range ([mismatch])
   // sameAs(i,j): parametern j får vara samma position som parametern i (inte
   // en annan i samma objekt): [alg.transform] result == first1.
   std::vector<std::pair<unsigned, unsigned>> sameAs{};
