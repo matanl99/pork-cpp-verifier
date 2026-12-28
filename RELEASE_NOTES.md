@@ -3,7 +3,7 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.20.0
 
 ### Changes that may change a verdict or stop a run
 
@@ -389,6 +389,104 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **Stone: a port argument the callee never uses** (STN-54) no longer
   makes the call a side effect, so `high(g) + low(g)` is Stone when both
   ignore g.
+
+- **Stone: a mutable generator in std::generate and std::generate_n**
+  (STN-20, STN-40). `std::generate(b, e, [n = 0]() mutable { return n++; })`
+  was refused as a mutable lambda. A lambda written directly as the last
+  argument of std::generate or std::generate_n may now be mutable if it
+  captures at least one variable, each by copy and of a value type that
+  borrows nothing. Execution policies, the ranges forms and stored
+  closures are still refused. std::generate_n's output reaches as far as
+  its count, and its result is a position in the output.
+
+- **Stone: the results of std::equal_range** (STN-87, STN-123). Both
+  iterators of std::equal_range and the ends of the
+  std::ranges::equal_range subrange borrow the input range; the value
+  searched for lends nothing. The two-pointer forms of std::distance and
+  std::ranges::distance only read their arguments, as a pointer
+  difference does.
+
+- **Silver: std::begin, std::cbegin, std::end and std::cend on a
+  sequence** (SLV-48) give the same positions as `c.begin()` and
+  `c.end()` instead of "not supported".
+
+- **Silver: an empty range at the end of data()** (SLV-131). The range from
+  `c.data() + c.size()` to itself is empty even when c is not, and is no
+  longer read as a range from the start.
+
+- **Silver: the std::ranges folds** (SLV-95). fold_left, fold_right,
+  fold_left_first, fold_right_last, fold_left_with_iter and
+  fold_left_first_with_iter over a sequence, span or array consume the
+  elements in order, with one arithmetic type and the operations of
+  std::accumulate. std::ranges::for_each and std::ranges::for_each_n with
+  the default projection are translated as std::for_each.
+
+- **Silver: the partition queries** (SLV-95). std::partition and
+  std::stable_partition take a predicate that is a lambda capturing values
+  by copy, a function, or a const function object with scalar fields,
+  over sequences, array ranges and spans. is_partitioned, partition_point
+  and partition_copy are translated, and so are their ranges forms
+  without projections.
+
+- **Silver: the ordered set operations** (SLV-95). std::includes,
+  set_intersection, set_union, set_difference and set_symmetric_difference
+  check that both inputs are sorted under the same comparison, including
+  a comparator of the program (SLV-203), and keep the elements the
+  standard says each operation takes from runs of equivalent elements.
+  The ranges forms are translated without projections.
+
+- **Silver: projected searches** (SLV-48). std::ranges::find and its
+  relatives take a field or lambda projection, a named function or a
+  const function object as predicate, and iterator pairs as well as whole
+  ranges. find_last, find_last_if and find_last_if_not give the subrange
+  from the last match.
+
+- **Silver: min, max, minmax and clamp** (SLV-95) compare with the
+  element's own order or the given comparator, checked as in SLV-203. Of
+  equivalent elements the first wins, except for the maximum of minmax,
+  which is the last. A braced list or a whole range must be nonempty, and
+  clamp's upper bound shall not precede its lower one.
+
+- **Silver: sorting class elements and with a lambda projection**
+  (SLV-202, SLV-203). std::ranges::sort and stable_sort with a captureless
+  lambda projection returning an integer compare the projected keys. A
+  trivially copyable class ordered by its own operator< or operator<=> is
+  sorted with that operator, which is checked to be a strict weak
+  ordering.
+
+- **Silver: associative container results and sequence edits** (SLV-58,
+  SLV-84). The iterator of an insert's result, find on a multiset or
+  multimap (any of the equivalent keys), erase at an iterator of an
+  unordered container and distance over an ordered one are translated.
+  So are insert(pos, count, value) and assign from a braced list on
+  vector, deque and list, list::remove_if and list::sort.
+
+- **Silver: the numeric operations** (SLV-95, SLV-175). std::gcd and
+  std::lcm check that the result fits, std::midpoint of doubles and of
+  positions in one array is translated, partial_sum,
+  adjacent_difference, inclusive_scan and exclusive_scan may write in
+  place, and reduce and transform_reduce with std::minus or
+  std::multiplies are checked in every order the standard allows.
+
+- **Silver: lexicographical comparison** (SLV-95). std::lexicographical_compare,
+  its ranges form and std::lexicographical_compare_three_way compare
+  integer ranges of sequences, arrays and spans, with less, greater or a
+  comparator of the program (SLV-203). A proper prefix precedes the
+  longer range even with std::greater.
+
+### Changes to the output
+
+- **`--ai-output`**: a compact report for AI-assisted work. It shows
+  each function below the requested level, folds identical reasons, keeps
+  conditional proofs (a size bound, a restricted domain, assumptions)
+  visible and counts assumptions by kind. Exit codes and JSON are
+  unchanged; `[output]` in the TOML file sets the same options. See
+  docs/reference.md and the README.
+
+### Documentation
+
+- **docs/loops.md**: which loop forms Silver proves, with the measured
+  cost of 34 forms (`tools/loop_bench.py`).
 
 ## 0.19.0
 
