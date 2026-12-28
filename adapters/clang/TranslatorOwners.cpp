@@ -2186,6 +2186,8 @@ Text Translator::optionalCall(const CallExpr& c, const CXXMethodDecl& md, const 
     return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = (" + name + "){1, " + v + "}; &" + t +
            "->v; }))";
   }
+  // [optional.swap]: o.swap(p) exchanges the two, as std::swap(o, p).
+  if (member == "swap" && c.getNumArgs() == first + 1) return swapPaths(object, c.getArg(first), "std::optional::swap");
   return fail("std::optional::" + member + " is not supported");
 }
 

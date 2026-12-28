@@ -1108,6 +1108,8 @@ Text Translator::variantCall(const CallExpr& c, const CXXMethodDecl& md, const E
     return "(*({ " + name + " *" + t + " = &(" + o + "); *" + t + " = " + v + "; &" + t + "->u.a" +
            std::to_string(*k) + "; }))";
   }
+  // [variant.swap]: v.swap(w) exchanges the two, as std::swap(v, w).
+  if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), "std::variant::swap");
   return fail("std::variant::" + member + " is not supported");
 }
 

@@ -24,6 +24,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   31})` is an error. Comparing two optionals of a class was refused
   before; it is now translated the same way.
 
+- **Silver: member swap of std::optional and std::variant** (SLV-177).
+  `o.swap(p)` and `v.swap(w)` were "not supported" while std::swap was
+  proved. They are now translated as std::swap.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation
