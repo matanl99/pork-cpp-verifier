@@ -15,6 +15,7 @@
 // expect: silver: assuming std::array::operator[], std::ranges::sort, type std::array
 int array_ascending(std::array<int, 4> a) {
   std::ranges::sort(a);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0] <= a[1] && a[1] <= a[2] && a[2] <= a[3] ? 1 : 0);
 }
 
@@ -30,6 +31,7 @@ int array_ascending_bad(std::array<int, 3> a) {
 int c_array_ascending(int x, int y, int z) {
   int a[3] = {x, y, z};
   std::ranges::sort(a);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0] <= a[1] && a[1] <= a[2] ? 1 : 0);
 }
 
@@ -45,6 +47,7 @@ int c_array_strict_bad(int x, int y) {
 // expect: silver: assuming std::array::operator[], std::ranges::sort, type std::array
 int array_greater(std::array<int, 3> a) {
   std::ranges::sort(a, std::ranges::greater{});
+  // analyzer: core.DivideZero: CSA does not model std::ranges::sort; Silver proves the divisor is 1
   return 10 / (a[0] >= a[1] && a[1] >= a[2] ? 1 : 0);
 }
 

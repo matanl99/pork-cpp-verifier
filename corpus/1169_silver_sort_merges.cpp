@@ -23,6 +23,7 @@ struct P {
 int stable_by_key_keeps_order() {
   P a[3] = {{2, 0}, {1, 1}, {1, 2}};
   std::ranges::stable_sort(a, {}, &P::k);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::stable_sort; Silver proves the divisor is 1
   return 10 / (a[0].w == 1 && a[1].w == 2 && a[2].w == 0 ? 1 : 0);
 }
 
@@ -31,6 +32,7 @@ int stable_by_key_keeps_order() {
 int stable_by_key_descending_keeps_order() {
   std::array<P, 3> a = {{{1, 1}, {2, 0}, {1, 2}}};
   std::ranges::stable_sort(a, std::ranges::greater{}, &P::k);
+  // analyzer: core.DivideZero: CSA does not model std::ranges::stable_sort; Silver proves the divisor is 1
   return 10 / (a[0].w == 0 && a[1].w == 1 && a[2].w == 2 ? 1 : 0);
 }
 
