@@ -933,6 +933,8 @@ class Translator {
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);
+  std::optional<Text> stdMemberCall(const CallExpr& c, const CXXMethodDecl& member, const Expr* object, unsigned first);
+  std::optional<Text> sizeAccessCall(const CallExpr& c, const FunctionDecl& callee);
   Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor);
   Text constructorCall(const CXXConstructorDecl& ctor, const CXXConstructExpr& c, const std::string& self);
   const CXXConstructExpr* makeUniqueConstruct(const FunctionDecl& callee);

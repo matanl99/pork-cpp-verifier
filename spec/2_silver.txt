@@ -344,6 +344,13 @@ itself (`std::vector<Node>` in Node, also through a std::variant,
 std::optional or std::map) has no such C struct: it is not translated
 (`recursive type Node (not translated yet)`), and the verdict names the help
 entry HLP-RECURSIVE-1, a table of nodes linked by index.
+std::size(c), std::ssize(c) and std::empty(c), and the std::ranges objects
+of those names, shall be c.size(), c.size() as a signed value and
+c.empty() of a std container that Silver translates (a std::vector, a
+std::string_view, ...), and of an array its length N ([iterator.range],
+[range.prim.size], [range.prim.empty]): `if (std::empty(v)) return 0;
+return v.front();` is proved as with `v.empty()`, and a read that the test
+does not cover is a finding.
 
 SLV-35  std::string model
 std::string (std::basic_string<char>, a trusted type, STN-4) shall be a
@@ -2132,8 +2139,8 @@ local or parameter x, or of a field path x of one or of *this
 variable the round writes (st, or an argument to a T& parameter; a field
 path also not one in a written field path, nor any of *this when step
 writes *this; x.size() of a std::array is its type's), or +, -, * or / of
-such bounds (not std::size(a), whose contract gives a new value at every
-call; `k < kN` for a C array). The condition may have
+such bounds (not std::size(a), which is no such form although Silver
+answers it as the length N (SLV-24); `k < kN` for a C array). The condition may have
 further conjuncts `&& k < F` or `&& k <= F`, k a std::size_t and F of the
 forms of a fixed bound: they end the loop earlier (`k < 10000 && k <
 stop`), and the condition is assumed and checked whole. The same loop as a

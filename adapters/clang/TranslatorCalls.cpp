@@ -749,6 +749,175 @@ std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDec
   return Text("({ " + discarded(c.getArg(first), *x) + "; " + nondet(*t) + "; })");
 }
 
+// A member function of a std class that Silver translates itself: the
+// call c of md on object, its arguments from argument `first` on. none
+// when md is none of those (the call is then a call of a contract).
+std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethodDecl& member, const Expr* object,
+                                              unsigned first) {
+  const CXXMethodDecl* md = &member;
+  // SLV-121: the index of a bounds-checked operator[] or at().
+  if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
+    QualType owner = ctx_.getCanonicalTagType(md->getParent());
+    if (stdArraySpec(owner) != nullptr || vectorSpec(md->getParent()) != nullptr ||
+        inplaceVectorSpec(md->getParent()) != nullptr || dequeSpec(md->getParent()) != nullptr || stringSpec(md->getParent()) != nullptr ||
+        silverSpanSpec(owner) != nullptr || viewSpec(owner) != nullptr)
+      if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
+        checkedIndex_.insert(ic);
+  }
+  if (const auto* spec = optionalSpec(md->getParent()))
+    return optionalCall(c, *md, object, first, *spec);
+  if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))
+    return expectedCall(c, *md, object, first, *spec);
+  if (unexpectedSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
+    if (memberName(*md) != "error" || c.getNumArgs() != first)
+      return fail("std::unexpected::" + memberName(*md) + " is not supported");
+    TRY(o, objectExpr(object));
+    return "(" + o + ").e";
+  }
+  // SLV-158: whether a stop was requested, or could be, is an unknown
+  // value at every query: another thread may request it at any time.
+  if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && pork::library::systemDeclaration(*md)) {
+    std::string m = memberName(*md);
+    if (m == "stop_possible" && c.getNumArgs() == first) return "((_Bool)" + nondet("_Bool") + ")";
+    // SLV-159: the thread notes that it saw a stop (stopSeen).
+    // [stoptoken.mem]: a stop once requested stays requested, so on a
+    // parameter of this function, one stop state while it runs, a query
+    // after a true one is true (stopState).
+    if (m == "stop_requested" && c.getNumArgs() == first) {
+      const std::string seen = stopSeen();
+      std::string now = nondet("_Bool");
+      std::string keep;
+      if (const auto* dr = dyn_cast_or_null<DeclRefExpr>(object != nullptr ? object->IgnoreParenImpCasts() : nullptr))
+        if (const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl()); p != nullptr && stopState(*p)) {
+          now = varName(*p) + "__stopped | " + now;
+          keep = varName(*p) + "__stopped = pork_stop; ";
+        }
+      return "({ _Bool pork_stop = " + now + "; " + keep + seen + " = " + seen + " | pork_stop; pork_stop; })";
+    }
+    return fail("std::stop_token::" + m + " is not supported");
+  }
+  if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
+  if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
+  if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);
+  if (const auto* spec = assocOfMember(*md, object)) {
+    object = flatObject(*md, object);
+    TRY(r, assocCall(c, *md, object, first, *spec));
+    // SLV-182: a change of a followed unordered container makes its
+    // bucket count any value again (rehash and reserve set it themselves).
+    std::string m = memberName(*md);
+    if (const VarDecl* state = bucketStateOf(object);
+        state != nullptr && !md->isConst() && m != "rehash" && m != "reserve") {
+      TRY(o, objectExpr(object));
+      std::string bc = varName(*state) + "__bc";
+      std::string havoc = bc + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + bc + " >= " +
+                          bucketLeast(o) + ");";
+      if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + havoc + " })";
+      std::string v = "pork_br" + std::to_string(++loops_);
+      if (md->getReturnType()->isReferenceType())
+        return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + havoc + " " + v + "; }))";
+      return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + havoc + " " + v + "; })";
+    }
+    return r;
+  }
+  if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
+      conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
+    return viewFromString(conv->getConversionType(), object);
+  if (const auto* spec = stringSpec(md->getParent()))
+    return stringCall(c, *md, object, first, *spec);
+  if (const auto* spec = vectorSpec(md->getParent())) {
+    TRY(r, vectorCall(c, *md, object, first, *spec));
+    // SLV-179: an insertion reallocates a followed vector exactly when
+    // the new size is greater than its capacity ([vector.modifiers]),
+    // which is then at least the new size; resize as the insertion.
+    std::string m = memberName(*md);
+    if (const VarDecl* followed = capacityFloorOf(object);
+        followed != nullptr && (m == "push_back" || m == "emplace_back" || m == "resize")) {
+      TRY(o, objectExpr(object));
+      std::string cap = varName(*followed) + "__cap";
+      std::string grow = "if (" + o + ".size > " + cap + ") { " + cap + " = " + nondet("unsigned long") +
+                         "; __CPROVER_assume(" + cap + " >= " + o + ".size); }";
+      if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + grow + " })";
+      std::string v = "pork_cr" + std::to_string(++loops_);
+      if (md->getReturnType()->isReferenceType())
+        return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + grow + " " + v + "; }))";
+      return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + grow + " " + v + "; })";
+    }
+    return r;
+  }
+  if (const auto* spec = inplaceVectorSpec(md->getParent()))  // SLV-147
+    return vectorCall(c, *md, object, first, *spec);
+  if (const auto* spec = dequeSpec(md->getParent()))
+    return vectorCall(c, *md, object, first, *spec);
+  if (const auto* spec = listSpec(md->getParent()))
+    return vectorCall(c, *md, object, first, *spec);
+  if (const auto* spec = priorityQueueSpec(md->getParent()))
+    return priorityQueueCall(c, *md, object, first, *spec);
+  if (adaptorSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)  // SLV-168
+    return adaptorCall(c, *md, object, first);
+  if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
+    return spanCall(c, *md, object, first);
+  if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
+  if (const auto* spec = variantSpec(md->getParent()))
+    return variantCall(c, *md, object, first, *spec);
+  if (valarraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return valarrayCall(c, *md, object, first);
+  if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
+    return arrayCall(c, *md, object, first);
+  if (bitsetSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return bitsetCall(c, *md, object, first);
+  if (initListSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {  // SLV-187
+    std::string m = memberName(*md);
+    TRY(o, objectExpr(object));
+    if (m == "size" && c.getNumArgs() == first) return "(" + o + ").size";
+    if (m == "begin" && c.getNumArgs() == first) return "(" + o + ").data";
+    if (m == "end" && c.getNumArgs() == first) return "((" + o + ").size ? (" + o + ").data + (" + o + ").size : (" + o + ").data)";
+    return fail("std::initializer_list::" + m + " (not translated yet)");
+  }
+  return std::nullopt;
+}
+
+// [iterator.range], [range.prim.size], [range.prim.empty]: std::size(c),
+// std::ssize(c) and std::empty(c), and the std::ranges objects of those
+// names, are c.size() and c.empty() of a std container, ssize signed; of
+// an array of the program's own, its length N. none for any other call.
+std::optional<Text> Translator::sizeAccessCall(const CallExpr& c, const FunctionDecl& callee) {
+  std::string name;
+  const Expr* arg = nullptr;
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
+    if (oc->getOperator() != OO_Call || oc->getNumArgs() != 2) return std::nullopt;
+    const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
+    const auto* var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (var == nullptr || var->getIdentifier() == nullptr || !library::rangesNamespace(var->getDeclContext()))
+      return std::nullopt;
+    name = var->getName().str();
+    arg = oc->getArg(1);
+  } else if (!isa<CXXMethodDecl>(callee) && callee.getIdentifier() != nullptr && c.getNumArgs() == 1 &&
+             library::inStdNamespace(callee)) {
+    name = callee.getName().str();
+    arg = c.getArg(0);
+  }
+  if (arg == nullptr || (name != "size" && name != "ssize" && name != "empty")) return std::nullopt;
+  QualType t = arg->getType().getNonReferenceType();
+  TRY(ct, cType(c.getType()));
+  if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(t)) {
+    TRY(a, expr(arg));
+    std::string n = llvm::toString(at->getSize(), 10, false);
+    if (name == "empty") return Text("((void)(" + a + "), " + std::string(at->getSize() == 0 ? "1" : "0") + ")");
+    return Text("((void)(" + a + "), (" + ct + ")" + n + "ul)");
+  }
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !library::inStdNamespace(*rd)) return std::nullopt;
+  const std::string member = name == "ssize" ? "size" : name;
+  const CXXMethodDecl* md = nullptr;
+  for (const CXXMethodDecl* m : rd->methods())
+    if (m->getIdentifier() != nullptr && m->getName() == member && m->getNumParams() == 0 && m->isConst() &&
+        !m->isStatic())
+      md = m;
+  if (md == nullptr || !objectMember(md)) return std::nullopt;
+  auto r = stdMemberCall(c, *md, arg, c.getNumArgs());
+  if (!r) return std::nullopt;
+  if (!*r) return r;
+  return Text("((" + ct + ")" + **r + ")");
+}
+
 Text Translator::call(const CallExpr& c) {
   // SLV-75: the value of a release() call is translated only where it is
   // taken over at once (delete, std::unique_ptr).
@@ -828,6 +997,7 @@ Text Translator::call(const CallExpr& c) {
   if (auto r = fromCharsCall(c, *callee)) return *r;
   if (auto r = toCharsCall(c, *callee)) return *r;
   if (auto r = formatCall(c, *callee)) return *r;
+  if (auto r = sizeAccessCall(c, *callee)) return *r;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
     // STN-218: the closure as an explicit object parameter has no C form yet.
     if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
@@ -966,124 +1136,8 @@ Text Translator::call(const CallExpr& c) {
         }
         return fail("std::inplace_vector::" + m + " (not translated yet)");
       }
-  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && objectMember(md)) {
-    // SLV-121: the index of a bounds-checked operator[] or at().
-    if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
-      QualType owner = ctx_.getCanonicalTagType(md->getParent());
-      if (stdArraySpec(owner) != nullptr || vectorSpec(md->getParent()) != nullptr ||
-          inplaceVectorSpec(md->getParent()) != nullptr || dequeSpec(md->getParent()) != nullptr || stringSpec(md->getParent()) != nullptr ||
-          silverSpanSpec(owner) != nullptr || viewSpec(owner) != nullptr)
-        if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
-          checkedIndex_.insert(ic);
-    }
-    if (const auto* spec = optionalSpec(md->getParent()))
-      return optionalCall(c, *md, object, first, *spec);
-    if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))
-      return expectedCall(c, *md, object, first, *spec);
-    if (unexpectedSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {
-      if (memberName(*md) != "error" || c.getNumArgs() != first)
-        return fail("std::unexpected::" + memberName(*md) + " is not supported");
-      TRY(o, objectExpr(object));
-      return "(" + o + ").e";
-    }
-    // SLV-158: whether a stop was requested, or could be, is an unknown
-    // value at every query: another thread may request it at any time.
-    if (md->getParent()->getQualifiedNameAsString() == "std::stop_token" && pork::library::systemDeclaration(*md)) {
-      std::string m = memberName(*md);
-      if (m == "stop_possible" && c.getNumArgs() == first) return "((_Bool)" + nondet("_Bool") + ")";
-      // SLV-159: the thread notes that it saw a stop (stopSeen).
-      // [stoptoken.mem]: a stop once requested stays requested, so on a
-      // parameter of this function, one stop state while it runs, a query
-      // after a true one is true (stopState).
-      if (m == "stop_requested" && c.getNumArgs() == first) {
-        const std::string seen = stopSeen();
-        std::string now = nondet("_Bool");
-        std::string keep;
-        if (const auto* dr = dyn_cast_or_null<DeclRefExpr>(object != nullptr ? object->IgnoreParenImpCasts() : nullptr))
-          if (const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl()); p != nullptr && stopState(*p)) {
-            now = varName(*p) + "__stopped | " + now;
-            keep = varName(*p) + "__stopped = pork_stop; ";
-          }
-        return "({ _Bool pork_stop = " + now + "; " + keep + seen + " = " + seen + " | pork_stop; pork_stop; })";
-      }
-      return fail("std::stop_token::" + m + " is not supported");
-    }
-    if (tupleSpec(md->getParent()) != nullptr) return tupleCall(c, *md, object, first);
-    if (uniqueSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return uniqueCall(c, *md, object, first);
-    if (indirectSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return indirectCall(c, *md, object, first);
-    if (const auto* spec = assocOfMember(*md, object)) {
-      object = flatObject(*md, object);
-      TRY(r, assocCall(c, *md, object, first, *spec));
-      // SLV-182: a change of a followed unordered container makes its
-      // bucket count any value again (rehash and reserve set it themselves).
-      std::string m = memberName(*md);
-      if (const VarDecl* state = bucketStateOf(object);
-          state != nullptr && !md->isConst() && m != "rehash" && m != "reserve") {
-        TRY(o, objectExpr(object));
-        std::string bc = varName(*state) + "__bc";
-        std::string havoc = bc + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + bc + " >= " +
-                            bucketLeast(o) + ");";
-        if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + havoc + " })";
-        std::string v = "pork_br" + std::to_string(++loops_);
-        if (md->getReturnType()->isReferenceType())
-          return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + havoc + " " + v + "; }))";
-        return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + havoc + " " + v + "; })";
-      }
-      return r;
-    }
-    if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
-        conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
-      return viewFromString(conv->getConversionType(), object);
-    if (const auto* spec = stringSpec(md->getParent()))
-      return stringCall(c, *md, object, first, *spec);
-    if (const auto* spec = vectorSpec(md->getParent())) {
-      TRY(r, vectorCall(c, *md, object, first, *spec));
-      // SLV-179: an insertion reallocates a followed vector exactly when
-      // the new size is greater than its capacity ([vector.modifiers]),
-      // which is then at least the new size; resize as the insertion.
-      std::string m = memberName(*md);
-      if (const VarDecl* followed = capacityFloorOf(object);
-          followed != nullptr && (m == "push_back" || m == "emplace_back" || m == "resize")) {
-        TRY(o, objectExpr(object));
-        std::string cap = varName(*followed) + "__cap";
-        std::string grow = "if (" + o + ".size > " + cap + ") { " + cap + " = " + nondet("unsigned long") +
-                           "; __CPROVER_assume(" + cap + " >= " + o + ".size); }";
-        if (md->getReturnType()->isVoidType()) return "({ " + r + "; " + grow + " })";
-        std::string v = "pork_cr" + std::to_string(++loops_);
-        if (md->getReturnType()->isReferenceType())
-          return "(*({ __typeof__(" + r + ")* " + v + " = &(" + r + "); " + grow + " " + v + "; }))";
-        return "({ __typeof__(" + r + ") " + v + " = " + r + "; " + grow + " " + v + "; })";
-      }
-      return r;
-    }
-    if (const auto* spec = inplaceVectorSpec(md->getParent()))  // SLV-147
-      return vectorCall(c, *md, object, first, *spec);
-    if (const auto* spec = dequeSpec(md->getParent()))
-      return vectorCall(c, *md, object, first, *spec);
-    if (const auto* spec = listSpec(md->getParent()))
-      return vectorCall(c, *md, object, first, *spec);
-    if (const auto* spec = priorityQueueSpec(md->getParent()))
-      return priorityQueueCall(c, *md, object, first, *spec);
-    if (adaptorSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)  // SLV-168
-      return adaptorCall(c, *md, object, first);
-    if (silverSpanSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
-      return spanCall(c, *md, object, first);
-    if (viewSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return viewCall(c, *md, object, first);
-    if (const auto* spec = variantSpec(md->getParent()))
-      return variantCall(c, *md, object, first, *spec);
-    if (valarraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return valarrayCall(c, *md, object, first);
-    if (stdArraySpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)
-      return arrayCall(c, *md, object, first);
-    if (bitsetSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) return bitsetCall(c, *md, object, first);
-    if (initListSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr) {  // SLV-187
-      std::string m = memberName(*md);
-      TRY(o, objectExpr(object));
-      if (m == "size" && c.getNumArgs() == first) return "(" + o + ").size";
-      if (m == "begin" && c.getNumArgs() == first) return "(" + o + ").data";
-      if (m == "end" && c.getNumArgs() == first) return "((" + o + ").size ? (" + o + ").data + (" + o + ").size : (" + o + ").data)";
-      return fail("std::initializer_list::" + m + " (not translated yet)");
-    }
-  }
+  if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && objectMember(md))
+    if (auto r = stdMemberCall(c, *md, object, first)) return *r;
 
   std::string name;
   if (auto s = toStringCall(c, *callee)) return *s;  // SLV-169

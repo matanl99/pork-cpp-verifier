@@ -127,6 +127,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   now checked as `it + 1` is: `std::next(a.end())` and
   `std::advance(it, 1)` from the end were accepted and are refused.
 
+- Silver answers std::size, std::ssize and std::empty, and
+  std::ranges::size and std::ranges::empty, as the members c.size() and
+  c.empty(), and as the length of an array (SLV-24). A guard
+  `if (std::empty(v)) return 0;` before `v.front()` was "not silver (not
+  supported): no contract for 'std::empty'"; it is now proved, and a read
+  the guard does not cover is found.
+
 ## 0.18.0
 
 Changes since 0.17.0.
