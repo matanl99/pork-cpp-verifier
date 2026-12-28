@@ -70,13 +70,14 @@ int normal() {
 // rules: STN-175
 // expect: stone: assuming std::make_unique, std::optional::optional, std::optional::reset, std::unique_ptr::operator*, type std::default_delete, type std::optional, type std::unique_ptr
 void refill(std::optional<int>& a) {
+  // expect-warning: the assignment to 'a' has no effect
   a.reset();
   auto n = std::make_unique<int>(2);
   a = *n;
 }
 
 // rules: STN-175
-// expect: not-stone: loans: dereferences 'a', which may be empty (line 83)
+// expect: not-stone: loans: dereferences 'a', which may be empty (line 84)
 int optional_after_catch() {
   std::optional<int> a(1);
   try { refill(a); } catch (...) {}
@@ -91,7 +92,7 @@ void refill_vector(std::vector<int>& a) {
 }
 
 // rules: STN-175
-// expect: not-stone: loans: dereferences a pointer, which may be null (line 98)
+// expect: not-stone: loans: dereferences a pointer, which may be null (line 99)
 int vector_after_catch(std::vector<int>& a) {
   if (a.empty()) return 0;
   try { refill_vector(a); } catch (...) {}
@@ -125,7 +126,7 @@ int checked_pointer() {
 }
 
 // rules: STN-175
-// expect: not-stone: loans: dereferences 'a', which may be empty (line 136)
+// expect: not-stone: loans: dereferences 'a', which may be empty (line 137)
 int optional_inline() {
   std::optional<int> a(1);
   try {
@@ -141,7 +142,7 @@ int optional_inline() {
 int read_value(const std::optional<int>& a) { return *a; }
 
 // rules: STN-175
-// expect: not-stone: loans: passes 'a', which may be empty, to 'read_value', which assumes it is not (line 148)
+// expect: not-stone: loans: passes 'a', which may be empty, to 'read_value', which assumes it is not (line 149)
 int optional_indirect() {
   std::optional<int> a(1);
   try { refill(a); } catch (...) {}
