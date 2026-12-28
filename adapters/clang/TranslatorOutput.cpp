@@ -75,8 +75,8 @@ std::expected<Translator::Iter, std::string> Translator::filteredCopy(
   if (unique) {
     keep = i + " == " + r.f + " || " + x + " != " + r.o + ".data[" + i + " - 1]";
   } else {
-    TRY(remove, integerPredicate(c.getArg(3), type, x));
-    keep = "!(" + remove + ")";
+    TRY(pred, integerPredicate(c.getArg(3), type, x));
+    keep = n == "std::copy_if" ? pred : "!(" + pred + ")";
   }
   return Iter{out->container, "({ " + rangeHead(r, n) + out->setup + "for (unsigned long " + i + " = " +
               r.f + "; " + inRange(r, i) + "; ++" + i + ") { if (" + keep + ") { " +

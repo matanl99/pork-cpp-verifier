@@ -205,6 +205,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   elements, so a constant destination shorter than the source is no longer
   refused; Silver checks the room. copy and copy_n are refused as before.
 
+- **Silver: copy_if, copy_backward, move_backward and swap_ranges over
+  vectors and deques** (SLV-225), with their results.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

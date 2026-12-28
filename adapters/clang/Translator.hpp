@@ -725,6 +725,7 @@ class Translator {
   Text integerPredicate(const Expr* predicate, QualType type, const std::string& value);
   std::expected<Iter, std::string> filteredCopy(const CallExpr& c, const std::string& n, bool indexOnly);
   std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c, bool indexOnly = false);
+  std::expected<Iter, std::string> sequencePairLoop(const CallExpr& c, const std::string& n);
   std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar,
                                                   bool records = false);
   std::expected<AlgoRange, std::string> wholeRange(const std::string& n, const Expr* whole);

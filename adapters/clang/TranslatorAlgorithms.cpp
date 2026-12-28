@@ -707,7 +707,10 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
   if (name == "std::partition" || name == "std::stable_partition") return partitionRange(c, name);
   if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference")
     return setOperation(c, name, indexOnly);
-  if (name == "std::unique_copy" || name == "std::remove_copy_if") return filteredCopy(c, name, indexOnly);
+  if (name == "std::unique_copy" || name == "std::remove_copy_if" || name == "std::copy_if")  // SLV-225
+    return filteredCopy(c, name, indexOnly);
+  if (name == "std::copy_backward" || name == "std::move_backward" || name == "std::swap_ranges")  // SLV-225
+    return sequencePairLoop(c, name);
   std::string n = "std::copy";
   const Expr* whole = nullptr;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
@@ -765,6 +768,62 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
                   "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd + " + (" + i +
                   " - " + r->f + ") < " + dobj + ".size; ++" + i + ") " + dobj + ".data[" + dd + " + (" + i + " - " +
                   r->f + ")] = " + r->o + r->data + "[" + i + "]; " + dd + " + (" + r->l + " - " + r->f + "); })"};
+}
+
+// SLV-225: from a range of a sequence (or the whole of a std::span) to a
+// position in a sequence, with elements of one type:
+//   - copy_backward(first, last, d_last) and move_backward ([alg.copy],
+//     [alg.move]): the elements from the back, *(d_last - k) = *(last - k)
+//     for k = 1 .. last - first; the destination holds them before d_last,
+//     and d_last is not in (first, last]. The result is d_last - (last -
+//     first).
+//   - swap_ranges(first1, last1, first2) ([alg.swap]): element i of the
+//     two ranges exchanged; first2 holds [first1, last1) and the two ranges
+//     do not overlap. The result is first2 + (last1 - first1).
+std::expected<Translator::Iter, std::string> Translator::sequencePairLoop(const CallExpr& c, const std::string& n) {
+  if (c.getNumArgs() != 3 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
+  const bool swap = n == "std::swap_ranges";
+  std::expected<AlgoRange, std::string> r = std::unexpected(std::string());
+  if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, swap);
+  else r = algoRange(n, c.getArg(0), c.getArg(1), swap);
+  if (!r) return std::unexpected(r.error());
+  auto it = iterOf(c.getArg(2));
+  if (!it) return std::unexpected(n + ": " + it.error());
+  const auto* dspec = sequenceSpec(it->container->getType());
+  if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
+  if (!ctx_.hasSameType(optionalValue(*dspec).getCanonicalType().getUnqualifiedType(),
+                        elementOf(*r).getCanonicalType().getUnqualifiedType()))
+    return fail(n + " into another element type (not translated yet)");
+  TRY(dobj, expr(it->container));
+  std::string k = std::to_string(++loops_);
+  std::string dd = "pork_bd" + k, i = "pork_bi" + k, t = "pork_bt" + k;
+  const std::string pre = "precondition of '" + n + "': ";
+  const std::string count = "(" + r->l + " - " + r->f + ")";
+  const std::string head = "({ " + rangeHead(*r, n) + "unsigned long " + dd + " = " + it->index + "; ";
+  const bool same = dobj == r->o;
+  if (swap) {
+    std::string code = head + "__CPROVER_assert(" + dd + " <= " + dobj + ".size && " + count + " <= " + dobj +
+                       ".size - " + dd + ", " + quoted(pre + "first2 holds [first1, last1)") + "); ";
+    if (same)
+      code += "__CPROVER_assert(" + dd + " + " + count + " <= " + r->f + " || " + r->l + " <= " + dd + ", " +
+              quoted(pre + "the two ranges do not overlap") + "); ";
+    const std::string a = r->o + r->data + "[" + i + "]", b = dobj + ".data[" + dd + " + (" + i + " - " + r->f + ")]";
+    return Iter{it->container, code + "for (unsigned long " + i + " = " + r->f + "; " + inRange(*r, i) + " && " + dd +
+                                   " + (" + i + " - " + r->f + ") < " + dobj + ".size; ++" + i + ") { " + r->et +
+                                   " " + t + " = " + a + "; " + a + " = " + b + "; " + b + " = " + t + "; } " + dd +
+                                   " + " + count + "; })"};
+  }
+  std::string code = head + "__CPROVER_assert(" + dd + " <= " + dobj + ".size && " + count + " <= " + dd + ", " +
+                     quoted(pre + "the destination holds [first, last) before d_last") + "); ";
+  if (same)
+    code += "__CPROVER_assert(!(" + r->f + " < " + dd + " && " + dd + " <= " + r->l + "), " +
+            quoted(pre + "d_last is not in (first, last]") + "); ";
+  // From the back: the index i runs from last - 1 down to first.
+  return Iter{it->container, code + "for (unsigned long " + i + " = " + r->l + "; " + i + " > " + r->f + " && " + i +
+                                 " - 1 < " + sizeOf(*r) + rangeLimit(*r, i + " - 1") + " && " + dd + " - (" + r->l + " - " +
+                                 i + ") >= 1 && " + dd + " - (" + r->l + " - " + i + ") - 1 < " + dobj +
+                                 ".size; --" + i + ") " + dobj + ".data[" + dd + " - (" + r->l + " - " + i +
+                                 ") - 1] = " + r->o + r->data + "[" + i + " - 1]; " + dd + " - " + count + "; })"};
 }
 
 // SLV-95: std::copy(a.begin(), a.end(), d_first) with a a whole std::array:
