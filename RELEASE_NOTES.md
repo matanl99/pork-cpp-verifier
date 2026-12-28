@@ -3,6 +3,12 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Changes that may change a verdict or stop a run
+
+### Stone and Silver
+
 ## 0.19.0
 
 Changes since 0.18.0.
