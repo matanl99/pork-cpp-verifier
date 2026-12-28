@@ -4260,3 +4260,12 @@ error. The elements from the result on are unspecified after remove and
 unique (any value). v.erase(std::remove(...), v.end()) keeps its own
 translation. Over a std::array or a std::span the results are not
 translated yet.
+
+SLV-227  std::ranges::fill and std::ranges::reverse
+std::ranges::fill(r, value) and fill(first, last, value), and
+std::ranges::reverse(r) and reverse(first, last), shall be std::fill's and
+std::reverse's translations (SLV-71) over [ranges::begin(r),
+ranges::end(r)) or [first, last) ([alg.fill], [alg.reverse]): r a
+sequence, a std::array, a C array or a std::span, as for
+std::ranges::sort (SLV-131, SLV-204). As statements; their results (the
+end iterator) are not translated yet.

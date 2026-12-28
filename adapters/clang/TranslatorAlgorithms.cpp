@@ -1907,11 +1907,39 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* comp = nullptr;      // SLV-203: sort's comparator, a lambda or function of the program
   const Expr* middle = nullptr;    // SLV-205: inplace_merge's middle
   unsigned a0 = 0;              // 1 after an execution policy
-  // std::stable_sort and std::ranges::stable_sort share std::sort's
-  // insertion sort; where the two differ is said at the insertion below.
-  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c)) {
-    if (oc->getOperator() != OO_Call ||
-        (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()"))
+  std::string base;             // SLV-227: the classic algorithm whose translation it takes
+  const auto* niebloid = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (niebloid != nullptr && niebloid->getOperator() != OO_Call) return std::nullopt;
+  if (niebloid != nullptr &&
+      (n == "std::ranges::__fill_fn::operator()" || n == "std::ranges::__reverse_fn::operator()")) {
+    // SLV-227: std::ranges::fill(r, value), fill(first, last, value),
+    // reverse(r) and reverse(first, last) are std::fill's and
+    // std::reverse's over [ranges::begin(r), ranges::end(r)) or [first,
+    // last) ([alg.fill], [alg.reverse]), as statements.
+    const bool fill = n == "std::ranges::__fill_fn::operator()";
+    n = fill ? "std::ranges::fill" : "std::ranges::reverse";
+    base = fill ? "std::fill" : "std::reverse";
+    if (!resultUnused(c)) return Text(fail(n + " whose result is used (not translated yet)"));
+    QualType t1 = c.getNumArgs() >= 2 ? c.getArg(1)->getType().getCanonicalType().getNonReferenceType() : QualType();
+    const bool pair = c.getNumArgs() >= 3 && (t1->isPointerType() || iterSpec(t1) != nullptr) &&
+                      ctx_.hasSameUnqualifiedType(t1, c.getArg(2)->getType().getNonReferenceType());
+    if (c.getNumArgs() != 1u + (pair ? 2u : 1u) + (fill ? 1u : 0u))
+      return Text(fail(n + " with these arguments (not translated yet)"));
+    if (pair) {
+      first = c.getArg(1);
+      last = c.getArg(2);
+      a0 = 1;  // fill's value is argument 3
+    } else {
+      QualType wt = c.getArg(1)->getType();
+      if (!stablePath(c.getArg(1)) || (sequenceSpec(wt) == nullptr && !fixedArrayLength(wt) &&
+                                       silverSpanSpec(wt.getNonReferenceType()) == nullptr))
+        return Text(fail(n + " with these arguments (not translated yet)"));
+      whole = c.getArg(1);
+    }
+  } else if (niebloid != nullptr) {
+    // std::stable_sort and std::ranges::stable_sort share std::sort's
+    // insertion sort; where the two differ is said at the insertion below.
+    if (n != "std::ranges::__sort_fn::operator()" && n != "std::ranges::__stable_sort_fn::operator()")
       return std::nullopt;
     n = n == "std::ranges::__sort_fn::operator()" ? "std::ranges::sort" : "std::ranges::stable_sort";
     // SLV-204: the iterator form (first, last, comp, proj): arguments 1
@@ -2008,6 +2036,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   } else {
     return std::nullopt;
   }
+  if (base.empty()) base = n;
   AlgoRange r;
   if (const auto length = whole != nullptr ? fixedArrayLength(whole->getType()) : std::nullopt) {
     // SLV-131: all of a std::array or a C array, as std::sort over its two
@@ -2039,14 +2068,14 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     std::string k = std::to_string(++loops_);
     r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
   } else if (const Expr* s = wholeSpan(first, last)) {  // SLV-95: all of a std::span
-    auto sr = spanRange(n, s, n != "std::fill", comp != nullptr || key != nullptr);
+    auto sr = spanRange(n, s, base != "std::fill", comp != nullptr || key != nullptr);
     if (!sr) return Text(std::unexpected(sr.error()));
     r = *sr;
-  } else if (auto pr = positionRange(n, first, last, n != "std::fill", comp != nullptr || key != nullptr)) {  // STN-191
+  } else if (auto pr = positionRange(n, first, last, base != "std::fill", comp != nullptr || key != nullptr)) {  // STN-191
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
   } else {
-    auto ar = algoRange(n, first, last, n != "std::fill", comp != nullptr || key != nullptr);
+    auto ar = algoRange(n, first, last, base != "std::fill", comp != nullptr || key != nullptr);
     if (!ar) return Text(std::unexpected(ar.error()));
     r = *ar;
   }
@@ -2077,7 +2106,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   // tilldelning (`*first = value`), accumulate summan till startvärdets typ
   // (`init = init + *first`). Kontrollen ligger i loopen: ett tomt
   // intervall konverterar inget.
-  if (n == "std::fill") {
+  if (base == "std::fill") {
     const Expr* value = c.getArg(a0 + 2);
     QualType vt = value->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
     TRY(vct, cType(vt));
@@ -2148,7 +2177,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
                 " = 1; if (!(" + e + " < " + t + ") && !(" + t + " < " + e + ")) " + found + " = 1; } " + found +
                 "; })");
   }
-  if (n == "std::reverse")
+  if (base == "std::reverse")
     return Text("({ " + head + "for (unsigned long " + i + " = 0; " + i + " < (" + r.l + " - " + r.f + ") / 2 && " +
                 r.l + " <= " + sizeOf(r) + rangeLimit(r, i) + "; ++" + i + ") { " + r.et + " " + t +
                 " = " + r.o + r.data + "[" + r.f + " + " + i + "]; " + r.o + r.data + "[" + r.f + " + " + i + "] = " + r.o +
@@ -3471,11 +3500,14 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = permutationCall(c)) return *r;  // SLV-215
   // SLV-131, SLV-204: std::ranges::sort and std::ranges::stable_sort, in
   // every form: over a std::array, a C array or a std::span, which have no
-  // iterator among their arguments, and over pointers.
+  // iterator among their arguments, and over pointers. SLV-227: the same
+  // for std::ranges::fill and std::ranges::reverse.
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && isa<CXXOperatorCallExpr>(&c) && c.getNumArgs() >= 2 &&
       (f->getQualifiedNameAsString() == "std::ranges::__sort_fn::operator()" ||
-       f->getQualifiedNameAsString() == "std::ranges::__stable_sort_fn::operator()"))
+       f->getQualifiedNameAsString() == "std::ranges::__stable_sort_fn::operator()" ||
+       f->getQualifiedNameAsString() == "std::ranges::__fill_fn::operator()" ||
+       f->getQualifiedNameAsString() == "std::ranges::__reverse_fn::operator()"))
     return algoCall(c);
   bool involves = iterSpec(c.getType()) != nullptr;
   for (const Expr* a : c.arguments()) involves = involves || iterSpec(a->getType()) != nullptr;
