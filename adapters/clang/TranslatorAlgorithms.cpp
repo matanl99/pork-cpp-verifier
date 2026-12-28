@@ -600,8 +600,9 @@ std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::pos
   AlgoRange r{{x, ""}, {y, ""}, *o, "pork_af" + k, "pork_al" + k, *ct, nullptr};
   r.element = et;
   if (first->runTimeLength()) {
-    r.first.index = "0ul";
-    r.last.index = !last->atEnd() ? std::string("0ul") : "(" + *o + ").size";
+    const std::string end = "(" + *o + ").size";
+    r.first.index = first->atEnd() ? end : "0ul";
+    r.last.index = last->atEnd() ? end : "0ul";
   } else {
     r.data = ".v";
     r.size = std::to_string(*first->length) + "ul";

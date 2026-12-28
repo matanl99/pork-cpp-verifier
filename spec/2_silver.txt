@@ -2618,6 +2618,9 @@ std::reverse or std::accumulate shall be the same model as over a
 std::vector (SLV-58 and the algorithms there), with N as the size of an
 owned array or a std::array: `std::sort(a, a + 4)` sorts the elements, and
 the precondition that [first, last) is a valid range is asserted.
+For either boundary, `c.data()` is index zero and `c.data() + c.size()`
+is index size. The range from the latter to itself is empty even when
+the container is nonempty.
 std::ranges::sort(a) over all of a std::array<T, N> or a C array T[N]
 (a variable or field, scalar T), without a projection, is std::sort over
 its two ends, and with std::ranges::less or std::ranges::greater as
