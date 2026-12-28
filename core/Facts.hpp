@@ -285,6 +285,9 @@ struct DiamondResult {
   std::set<std::string> shared{};
   std::string domain = "unchecked", status = "unchecked", detail{};
   bool proved = false;
+  // The implementation is Silver but for a line of its own that the proof
+  // never reaches: only a difference the comparison finds counts.
+  bool unreached = false;
   bool operator==(const DiamondResult&) const = default;
 };
 

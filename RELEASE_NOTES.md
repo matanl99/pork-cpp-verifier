@@ -160,6 +160,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   v.size(); ++k) ...`). It was "not silver (model limit): normal return
   requires an assumption-free body" (DIA-4).
 
+- Diamond compares a replacement that has a line its proof never reaches,
+  and reports a difference with its counterexample (DIA-2). Before, such a
+  pair was only "not silver (model limit): line N is never reached", even
+  when one element told the two apart.
+
 ## 0.18.0
 
 Changes since 0.17.0.

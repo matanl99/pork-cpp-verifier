@@ -8,6 +8,15 @@ struct Pair {
   bool bounded = false;
 };
 
+// The verdict of a function whose proof holds except that a line of its
+// own is never reached (dead, or beyond the model's bounds). Its body ran
+// without a failed check on every input the proof covers, so a difference
+// the comparison finds is a real one; an equal answer proves nothing.
+bool unreachedOnly(const Verdict& v) {
+  return v.kind == Verdict::Kind::stone && v.reason.starts_with("line ") &&
+         v.reason.contains(" is never reached in the proof: ") && !v.reason.contains(" of this caller");
+}
+
 // Only executable bodies can supply evidence. In particular, following
 // calls must cross modular boundaries, even when Silver used a contract.
 std::expected<Pair, std::string> independent(const FactsMap& facts, const Evidence& verdicts,
@@ -33,7 +42,9 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (it == facts.end()) return "missing executable body for " + id;
     const auto& f = it->second;
     if (f.replacement && id != impl.usr) return "nested or cyclic replacement contract";
-    if (!f.c || !*f.c || !verdicts.contains(id) || verdicts.at(id).kind != Verdict::Kind::silver)
+    if (f.c && *f.c && verdicts.contains(id) && id == impl.usr && unreachedOnly(verdicts.at(id)))
+      report.unreached = true;
+    else if (!f.c || !*f.c || !verdicts.contains(id) || verdicts.at(id).kind != Verdict::Kind::silver)
       return "requires independent Silver evidence for " + f.name;
     if (id != impl.usr && !verdicts.at(id).provedFor.empty())
       return "requires unrestricted Silver evidence for " + f.name;
@@ -319,7 +330,11 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         q.spanBound = 0;
       }
       if (stage != Stage::equality) next.push_back(std::move(q));
-      else {
+      else if (d.unreached) {
+        // No difference: the unreached line keeps the verdict.
+        d.status = "unknown";
+        d.detail = "the implementation has a line its proof never reaches";
+      } else {
         d.status = "equal";
         // A nonempty domain and two legal scalar outputs give a
         // restricting postcondition. Choose another scalar value.
@@ -339,6 +354,11 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
     if (!v.diamond || v.diamond->status == "equal") continue;
     if (v.diamond->status == "timeout") v.diamond->detail = "timeout: " + v.diamond->detail;
     failed.insert(id);
+    // A difference outweighs the unreached line: the pair is unequal.
+    if (v.diamond->unreached && v.diamond->status == "different") {
+      v.reason = "PORK_EQUIVALENT: " + v.diamond->detail;
+      v.limitHit = false;
+    }
     if (v.kind == Verdict::Kind::silver) {
       v.kind = Verdict::Kind::stone;
       v.reason = "PORK_EQUIVALENT: " + v.diamond->detail;

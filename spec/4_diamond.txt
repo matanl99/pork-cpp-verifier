@@ -33,6 +33,11 @@ The signature rules of DIA-1 and DIA-7 apply to I and R. A function
 they only call contributes its translated body and may take any parameter
 Silver translates (a step taking std::span<const T, C>); its body shall
 still return normally without an assumption (DIA-4).
+An I whose Silver proof holds except that a line of its own is never
+reached (dead code, or a path beyond the model's bounds) is still
+compared, for a counterexample only: a difference makes I's verdict
+`PORK_EQUIVALENT: different observable results` with the inputs, and an
+equal answer leaves the unreached line as the verdict (Diamond unknown).
 
 DIA-3  Domain and safety
 Let D be the common valid input states with the reported model bounds.
