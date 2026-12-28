@@ -461,6 +461,10 @@ free from_chars to_chars : default interval(0,1) resultIn(0)
 free count count_if all_of any_of none_of is_sorted binary_search distance : reads interval(0,1)
 # [numeric.iota]: iota writes ++value into each element of [first, last).
 free iota : default interval(0,1)
+# [alg.fold]: the folds read [first, last) as an interval; f is called with
+# iter_reference_t, so it may write the elements (no `reads`). The result of
+# the _with_iter forms holds a position in the range (in), so it borrows.
+free fold_left fold_left_first fold_right fold_right_last fold_left_with_iter fold_left_first_with_iter : default interval(0,1)
 # [accumulate], [reduce], [inner.product]: they read [first, last)
 # (and first2) and write nothing through them; the operation shall not
 # modify the elements ([accumulate]/1). The result is built from init and

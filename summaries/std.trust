@@ -553,6 +553,12 @@ std::ranges::stable_sort
 std::ranges::reverse
 std::ranges::fill
 std::ranges::iota
+std::ranges::fold_left
+std::ranges::fold_left_first
+std::ranges::fold_right
+std::ranges::fold_right_last
+std::ranges::fold_left_with_iter
+std::ranges::fold_left_first_with_iter
 std::ranges::replace
 std::ranges::replace_if
 std::ranges::remove

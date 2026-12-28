@@ -339,6 +339,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   range or two iterators, is trusted as `std::iota`; its result's `out`
   borrows the range.
 
+- **Stone: the std::ranges folds are trusted** (STN-4, STN-62).
+  `fold_left`, `fold_left_first`, `fold_right`, `fold_right_last`,
+  `fold_left_with_iter` and `fold_left_first_with_iter` were "calls ...
+  with no definition". They are trusted now, over a range or over first and
+  last, which must be in one object. The `in` member of a `_with_iter`
+  result borrows the range. Silver does not translate them yet.
+
 ## 0.18.0
 
 Changes since 0.17.0.
