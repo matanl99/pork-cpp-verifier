@@ -3708,9 +3708,12 @@ memset of the whole struct are as in C. A pointer to a struct declared
 but not defined in the unit (STN-181) is not translated (`incomplete type
 struct E`), as in C++: such a function is Stone but not Silver. An
 observing pointer field `const T *` (STN-260) is translated by SLV-201,
-as in a class. A handle field `const struct E *` (STN-181) is not
-translated (`pointer member 'h' of type const struct E * (not translated
-yet)`).
+as in a class. A handle field `const struct E *` (STN-181) is a
+placeholder (SLV-117), as in a class: a function that only passes the
+struct on or reads its other fields is proved, and a use of the field
+other than a null test or a null initializer is not translated
+(`incomplete type struct E`, `pointer member 'h' of type const struct E
+* (not translated yet)`).
 
 SLV-201  Observing pointer fields
 An observing pointer field `const T *` (STN-172 in a class, STN-260 in a

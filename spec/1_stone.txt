@@ -6921,5 +6921,6 @@ struct of C, and any read of its bytes through `unsigned char *`, is
 rejected, padded or not; the reason names the struct and says to compare
 the fields instead.
 STN-181 applies to `const struct E *`, E declared but not defined in the
-unit. Silver translates a struct of C as itself (SLV-200), except a
-pointer to such an E, which it does not translate (as in C++).
+unit. Silver translates a struct of C as itself (SLV-200); a field that
+is a pointer to such an E is a placeholder, and any other use of such a
+pointer is not translated (as in C++).

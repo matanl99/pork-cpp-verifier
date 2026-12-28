@@ -87,8 +87,14 @@ Text Translator::cRecord(const RecordDecl& decl) {
   if (!types_.insert(name).second) return name;
   std::string fields;
   for (const FieldDecl* f : rd->fields()) {
-    // STN-260: an observing pointer field (SLV-201); a handle to a struct
-    // the unit only declares is not translated (SLV-200).
+    // STN-260: an observing pointer field (SLV-201). Any other pointer
+    // field (a handle to a struct the unit only declares) is a placeholder
+    // as in C++ (SLV-117): a function that does not use it is proved, any
+    // use of it is not translated.
+    if (unusedPointer(f)) {
+      fields += "  " + unusedPointerStruct() + " " + f->getNameAsString() + ";\n";
+      continue;
+    }
     if (f->getType()->isPointerType() && !observedPointer(f)) return unusedPointerUse(*f);
     TRY(t, f->getType()->isPointerType() ? observedPointerType(*f) : cType(f->getType()));
     fields += "  " + t + " " + f->getNameAsString() + ";\n";

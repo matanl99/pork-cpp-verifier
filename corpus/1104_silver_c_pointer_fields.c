@@ -3,7 +3,8 @@
 // STN-260, SLV-200, SLV-201: an observing pointer field of a struct of C
 // is a pointer in C, as in a C++ class: null, or an object of its own for
 // an input. A read through it is checked. A handle to a struct the unit
-// only declares is not translated.
+// only declares is a placeholder (SLV-117), as in C++: the struct's other
+// fields are proved, a use of the handle is not translated.
 
 #include <stddef.h>
 
@@ -53,6 +54,21 @@ int reassigned(int a, int b) {
   return r.p->n;
 }
 
-// rules: STN-181, STN-260, SLV-200
-// expect: stone: not silver (not supported): cannot translate to C: pointer member 'h' of type const struct E * (not translated yet)
+// rules: STN-181, STN-260, SLV-200, SLV-117
+// expect: silver
 int handle(struct H h) { return h.k; }
+
+// rules: STN-181, STN-260, SLV-200, SLV-117
+// expect: silver
+int handle_tested(struct H h) {
+  if (h.h == NULL) return 0;
+  return h.k;
+}
+
+// rules: STN-181, STN-260, SLV-200, SLV-117
+// expect: stone: not silver (error): division by zero in 10 / h.k
+int handle_divides(struct H h) { return 10 / h.k; }
+
+// rules: STN-181, STN-260, SLV-200, SLV-117
+// expect: stone: not silver (not supported): cannot translate to C: incomplete type struct E
+const struct E *handle_given(struct H h) { return h.h; }
