@@ -58,6 +58,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   A struct of C++ may hold arrays of scalars among its fields for this.
   An element written alone gives `writes single elements of 'b->data'`.
 
+- **Silver: std::sort of floating-point elements no longer fixes the
+  order of equivalent ones** (SLV-95). The model sorted stably, so a
+  proof could rely on -0.0 staying before 0.0 (`assert(std::signbit(a[1]))`
+  after sorting `{0.0, -0.0, ...}`), which libstdc++ breaks. Equivalent
+  floating-point elements now come out in any order; integers keep the
+  exact model.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

@@ -1945,11 +1945,20 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     nan = "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i + ") __CPROVER_assert(" +
           at(r.o + r.data + "[" + i + "]") + " == " + at(r.o + r.data + "[" + i + "]") + ", " +
           quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
+  // std::sort is not stable ([sort]): equivalent elements may come out in
+  // any order. For integers and enumerations equivalent elements are equal,
+  // so the stable insertion sort is exact; -0.0 and 0.0 are equivalent and
+  // still tell apart (signbit, 1 / x), and with a projection (SLV-202)
+  // elements with equivalent keys differ in their other fields, so there an
+  // element may also move past an equivalent one, by a free choice: every
+  // order of the equivalent elements is a result. std::stable_sort keeps
+  // the stable model, with or without a projection.
+  bool stable = n == "std::stable_sort" || n == "std::ranges::stable_sort";
   std::string prev = at(r.o + r.data + "[" + j + " - 1]");
   std::string before = greater.value_or(false) ? prev + " < " + at(t) : at(t) + " < " + prev;
-  if (key != nullptr)
+  if (!stable && (key != nullptr || elementOf(r)->isRealFloatingType()))
     before = "(" + before + " || (!(" + prev + " < " + at(t) + ") && !(" + at(t) + " < " + prev + ") && " +
-             nondet("int") + " != 0))";
+             nondet("_Bool") + "))";
   return Text("({ " + head + nan + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
               ") { " + r.et + " " + t + " = " + r.o + r.data + "[" + i + "]; unsigned long " + j + " = " + i +
               "; while (" + j + " > " + r.f + " && " + before + ") { " + r.o +

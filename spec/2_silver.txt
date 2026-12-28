@@ -3190,6 +3190,12 @@ std::less or std::greater), are the same insertion sort, with the same
 NaN check: it moves an element only past one that orders strictly after
 it, so equivalent elements keep their relative order, as [stable.sort]
 requires.
+std::sort and std::ranges::sort are not stable ([sort]): over
+floating-point elements, which
+may be equivalent and still differ (-0.0 and 0.0: std::signbit, 1 / x),
+equivalent elements may come out in any order, so no order among them is
+proved. Over integers and enumerations equivalent elements are equal and
+the result is exact. std::list::sort is stable ([list.ops]).
 
 SLV-168  std::stack and std::queue
 std::stack<T, C> and std::queue<T, C> shall be translated as their
@@ -3801,6 +3807,8 @@ elements by that field: they move whole, and are ordered by the field.
 Elements whose fields are equivalent may end in any order (the sort is
 not stable, [sort]): the model lets each insertion pass an equivalent
 element or not, so a claim on their order is a finding. A floating-point
-field is checked for NaN as in SLV-95. Other projections, and the
-projection of the other algorithms, are not translated yet.
+field is checked for NaN as in SLV-95. std::ranges::stable_sort(r, comp,
+&P::k) is the same sort by the field, stable: elements whose fields are
+equivalent keep their relative order ([stable.sort]). Other projections,
+and the projection of the other algorithms, are not translated yet.
 
