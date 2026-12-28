@@ -1304,6 +1304,33 @@ std::optional<Text> Translator::stringFunction(const CallExpr& c) {
   return Text(std::string(op == OO_ExclaimEqual ? "!" : "") + optionalHelper(*name) + "__eq(" + *x + ", " + *y + ")");
 }
 
+// SLV-207: a == b and a != b of two sequences of one type (std::vector,
+// std::inplace_vector, std::deque, std::list; std::string is
+// stringFunction's): the same size and equal elements in order
+// ([container.reqmts]), each compared as elementEq does (numbers, enums,
+// strings, pairs and tuples of them). Each side is evaluated once.
+std::optional<Text> Translator::sequenceEquality(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+  const auto* spec = sequenceSpec(c.getArg(0)->getType());
+  if (spec == nullptr || stringSpec(c.getArg(0)->getType()) != nullptr) return std::nullopt;
+  if (!ctx_.hasSameType(c.getArg(0)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType(),
+                        c.getArg(1)->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType()))
+    return std::nullopt;
+  TRY(name, cType(ctx_.getCanonicalTagType(spec)));
+  TRY(x, expr(c.getArg(0)));
+  TRY(y, expr(c.getArg(1)));
+  std::string k = std::to_string(++loops_);
+  std::string a = "pork_qa" + k, b = "pork_qb" + k, i = "pork_qi" + k, r = "pork_qr" + k;
+  TRY(same, elementEq(optionalValue(*spec), a + ".data[" + i + "]", b + ".data[" + i + "]"));
+  return Text("({ " + name + " " + a + " = " + x + "; " + name + " " + b + " = " + y + "; _Bool " + r + " = " + a +
+              ".size == " + b + ".size; for (unsigned long " + i + " = 0; " + r + " && " + i + " < " + a + ".size && " +
+              i + " < " + bound() + "; ++" + i + ") if (!" + same + ") " + r + " = 0; " +
+              (op == OO_EqualEqual ? r : "!" + r) + "; })");
+}
+
 // Värdeinitiering T{} (resize(n)): fältinitierare, annars värdeinitierade fält.
 Text Translator::valueInit(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();

@@ -3993,3 +3993,13 @@ heap for pop_heap and sort_heap (`precondition of 'std::pop_heap':
 std::sort. std::is_heap tells whether the range is a heap. A comparator of
 the program, std::is_heap_until, the forms with an execution policy and
 the std::ranges forms are not translated yet.
+
+SLV-207  Equality of sequences
+`a == b` and `a != b` of two sequences of the same type (std::vector,
+std::inplace_vector, std::deque, std::list; std::string as before) shall
+be translated as [container.reqmts] defines them: the same size and equal
+elements in order, each compared as `==` of its type (numbers, enums,
+strings, pairs and tuples of them; -0.0 equals 0.0, NaN equals nothing),
+each side evaluated once. `c == std::vector<int>{1, 2, 3, 4}` is then a
+claim Silver proves or refutes. The associative containers are not
+translated yet.

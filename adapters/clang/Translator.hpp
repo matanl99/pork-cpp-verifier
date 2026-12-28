@@ -563,6 +563,7 @@ class Translator {
   std::optional<Text> countConstruct(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> orderingFunction(const CallExpr& c);
   std::optional<Text> stringFunction(const CallExpr& c);
+  std::optional<Text> sequenceEquality(const CallExpr& c);
   Text valueInit(QualType t);
   Text spanStruct(const ClassTemplateSpecializationDecl& spec);
   static std::string spanMessage(const std::string& op);

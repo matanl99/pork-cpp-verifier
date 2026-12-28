@@ -1122,6 +1122,7 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = vocabularyOrder(c)) return *r;
     if (auto r = orderingFunction(c)) return *r;
     if (auto r = stringFunction(c)) return *r;
+    if (auto r = sequenceEquality(c)) return *r;
     if (auto r = viewFunction(c)) return *r;
     if (auto r = arrayFunction(c, *callee)) return *r;
     if (auto r = tupleFunction(c, *callee)) return *r;

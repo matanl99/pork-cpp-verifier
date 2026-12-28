@@ -115,6 +115,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the layout the standard leaves open is not fixed. Their preconditions
   are checked: a heap before pop_heap and sort_heap, a nonempty range.
 
+- **Silver: == and != of sequences** (SLV-207). `c == std::vector<int>{1,
+  2, 3, 4}` had "no contract for 'std::operator=='". Two std::vector,
+  inplace_vector, deque or list of one type now compare by size and
+  elements in order.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
