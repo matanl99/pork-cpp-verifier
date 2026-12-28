@@ -3404,12 +3404,14 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::adjacent
 // SLV-213: std::equal(first1, last1, first2[, last2][, pred]) over
 // iterators of sequences: equal lengths (the 3-iterator form reads
 // last1 - first1 elements of the second range, which must have them) and
-// *i == *j (pred(*i, *j)) for every pair ([alg.equal]).
+// *i == *j (pred(*i, *j)) for every pair ([alg.equal]). Over arrays of
+// fixed size SLV-219 answers first.
 std::optional<Text> Translator::equalCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   std::string n = fd->getQualifiedNameAsString();
   if (n != "std::equal") return std::nullopt;
+  if (auto a = arrayPairCall(c, n)) return *a;
   const unsigned na = c.getNumArgs();
   if (na < 3 || na > 5 || policyFirst(c)) return Text(fail(n + " with these arguments (not translated yet)"));
   // 3: f1 l1 f2; 4: f1 l1 f2 l2, or f1 l1 f2 pred; 5: f1 l1 f2 l2 pred.
