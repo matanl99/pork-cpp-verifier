@@ -205,6 +205,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   arguments, and the iterator form of std::ranges::lexicographical_compare
   has the roles of the std:: one. Silver does not translate them yet.
 
+- **Stone: the members of a std::ranges algorithm's result** (STN-62).
+  `auto r = std::ranges::copy(c, o.begin()); r.out == o.begin() + 4` was
+  "compares 'c[*]' with 'o[*]', which are not known to be the same
+  object": every member of the in_out_result borrowed every range. The
+  results of the std::ranges copy, move, transform, merge, set
+  operations, remove_copy, replace_copy, reverse_copy, rotate_copy,
+  unique_copy, copy_n and swap_ranges now give each member the loans of
+  the range or output it is a position in (`resultInEach`, as for
+  std::mismatch), so `r.out` compares with positions of the output and a
+  change of the output while `r.out` is used is still rejected.
+
 ## 0.19.0
 
 Changes since 0.18.0.

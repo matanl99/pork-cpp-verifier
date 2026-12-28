@@ -79,10 +79,13 @@ namespace pork {
 //                       in i, och lånar inget annat ([alg.remove], [alg.unique]:
 //                       slutet på det nya intervallet). För iteratorer, och
 //                       för std::from_chars_result/to_chars_result (ptr).
-//             resultInEach  the result is a pair of positions, one in each
-//                       range ([mismatch]: {first1 + n, first2 + n}): with
-//                       the effect access it borrows what every argument
-//                       points into, not only the first
+//             resultInEach  the result holds a position in each range, in
+//                       the order of the arguments ([mismatch]: {first1 + n,
+//                       first2 + n}; [algorithms.results]: in, in1, in2,
+//                       out, out1, out2): with the effect access it borrows
+//                       what every argument points into, not only the
+//                       first; a std::pair or std::ranges::*_result result
+//                       gets each range's loans in its own member
 //             nonEmpty  objektet får inte vara tomt (std::unique_ptr::operator*, STN-89)
 //             resultNonEmpty  resultatet är inte tomt (std::make_unique)
 //             resultNullIfEmpty  resultatet är en nullpekare om objektet är tomt (get)

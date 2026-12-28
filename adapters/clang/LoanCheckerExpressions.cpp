@@ -1654,27 +1654,27 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
                                            : false;
   std::vector<PlaceRef> out;
   const std::set<const Expr*> copied = copiedIntoMadeObject(c, fd);
-  // resultInEach ([mismatch]): the result's first field (pair::first,
-  // in_in_result::in1) is a position in the first range, its second field in
-  // the second. The first range is argument 0 in a range form, arguments 0
-  // and 1 (first1, last1) with iterators; each loan goes into its field.
-  std::array<const FieldDecl*, 2> eachField{};
-  std::size_t firstRangeArgs = 0;
+  // resultInEach ([mismatch], [algorithms.results]): the result's fields
+  // are positions in the ranges in their order: pair::first and
+  // in_in_result::in1 in the first range, in_out_result::out in the
+  // output, in_in_out_result::in2 in the second range. Each argument is a
+  // group of its own, except the last of an interval(i,j), which joins its
+  // first; group k's loans go into field k, and any later group into the
+  // last field. Only std::pair and the std::ranges result types are split:
+  // another result type holds every loan.
+  std::vector<const FieldDecl*> eachField;
+  std::map<unsigned, std::size_t> groupOf;
   if (rule.resultInEach)
-    if (const CXXRecordDecl* rd = rt->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition()) {
-      auto f = rd->field_begin();
-      for (std::size_t k = 0; k < eachField.size() && f != rd->field_end(); ++k, ++f) eachField[k] = *f;
-      // a range (an array, or a class with begin(): vector, std::array,
-      // span) is one argument; an iterator pair is two.
-      auto isRange = [&](const Operand& op) {
-        QualType t = operandType(op).getNonReferenceType();
-        if (t->isArrayType()) return true;
-        const CXXRecordDecl* r = t->getAsCXXRecordDecl();
-        return r != nullptr && r->hasDefinition() &&
-               !r->lookup(&fd_.getASTContext().Idents.get("begin")).empty();
-      };
-      auto first = std::ranges::find_if(ops, [](const Operand& op) { return !op.object; });
-      firstRangeArgs = first != ops.end() && isRange(*first) ? 1 : 2;
+    if (const CXXRecordDecl* rd = rt->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition() && inStd(*rd)) {
+      const std::string name = rd->getQualifiedNameAsString();
+      if (name == "std::pair" || (name.starts_with("std::ranges::") && name.ends_with("_result")))
+        for (const FieldDecl* f : rd->fields()) eachField.push_back(f);
+      std::size_t groups = 0;
+      const auto arguments = static_cast<unsigned>(std::ranges::count_if(ops, [](const Operand& op) { return !op.object; }));
+      for (unsigned a = 0; a < arguments; ++a) {
+        auto joins = std::ranges::find_if(rule.intervals, [&](const auto& iv) { return iv.second == a && iv.first < a; });
+        groupOf[a] = joins != rule.intervals.end() && groupOf.contains(joins->first) ? groupOf[joins->first] : groups++;
+      }
     }
   std::size_t operandIndex = 0;
   const std::size_t objects =
@@ -1684,8 +1684,10 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
     const std::size_t before = out.size();
     // the field (of a resultInEach result) this operand's loans go into
     auto intoField = [&] {
-      if (eachField[1] == nullptr || o.object) return;
-      const FieldDecl* f = eachField[index - objects < firstRangeArgs ? 0 : 1];
+      if (eachField.size() < 2 || o.object) return;
+      auto g = groupOf.find(static_cast<unsigned>(index - objects));
+      if (g == groupOf.end()) return;
+      const FieldDecl* f = eachField[std::min(g->second, eachField.size() - 1)];
       for (std::size_t k = before; k < out.size(); ++k) out[k].slot = {f};
     };
     if (copied.contains(o.e)) continue;

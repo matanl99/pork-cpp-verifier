@@ -382,6 +382,11 @@ free move(any) forward(any) as_const(any) : identity
 # [alg.find], [alg.search], [alg.binary.search] and others: the result is a
 # position in the first range (resultIn(0)). [mismatch]: the result is the
 # pair {first1 + n, first2 + n}, a position in each range (resultInEach).
+# [algorithms.results]: a std::ranges result with an output (in_out_result,
+# in_in_out_result) is resultInEach too: in/in1/in2/out are positions in the
+# ranges and the output in the order of the arguments. Not for
+# partition_copy (std::partition_copy's pair holds two outputs) or
+# minmax_element (both members in one range).
 free find find_if find_if_not adjacent_find search_n : access interval(0,1) resultIn(0)
 free find_end find_first_of search : access interval(0,1) interval(2,3) resultIn(0)
 free mismatch : access interval(0,1) interval(2,3) resultInEach
@@ -443,13 +448,13 @@ free begin(range,...) end(range,...) cbegin(range,...) cend(range,...) : access
 free rbegin(range,...) rend(range,...) crbegin(range,...) crend(range,...) : access
 # [range.iter.op.distance]: ranges::distance(r) counts the range.
 free distance(range,...) : reads
-free copy(range,...) copy_if(range,...) move(range,...) : default reach(1,0)
-free copy_backward(range,...) move_backward(range,...) : default reachBack(1,0)
+free copy(range,...) copy_if(range,...) move(range,...) : default reach(1,0) resultInEach
+free copy_backward(range,...) move_backward(range,...) : default reachBack(1,0) resultInEach
 free equal(range,range,...) : default
 # [alg.transform] p8: "result may be equal to first1 or first2"; in a
 # range form first1 is ranges::begin(r), written as the same expression.
-free transform(range,...) : default beginOf(0,1) reach(1,0)
-free transform(range,range,...) : default beginOf(0,2) beginOf(1,2) reachMin(2,0,1)
+free transform(range,...) : default beginOf(0,1) reach(1,0) resultInEach
+free transform(range,range,...) : default beginOf(0,2) beginOf(1,2) reachMin(2,0,1) resultInEach
 # [algorithms.requirements], [partial.sort], [alg.nth.element],
 # [alg.rotate], [alg.merge]: in the range forms (r, middle) the iterator is a
 # position in r ([begin(r), middle) and [middle, end(r)) are valid ranges).
@@ -534,23 +539,23 @@ free std::transform_inclusive_scan(iterator,iterator,iterator,...) std::transfor
 free remove remove_if unique : default interval(0,1) resultIn(0)
 # [alg.copy], [alg.move], [alg.transform]: result is not in [first, last).
 # copy_if: the ranges may not overlap at all.
-free copy_if : default interval(0,1) reach(2,0)
+free copy_if : default interval(0,1) reach(2,0) resultInEach
 # [alg.copy] p3, [alg.move] p3: "result is not in the range [first, last)":
 # result may lie before first in the same object (STN-157).
-free copy : default interval(0,1) before(0,2) reach(2,0)
+free copy : default interval(0,1) before(0,2) reach(2,0) resultInEach
 # [alg.copy] p17, [alg.move] p18: "result is not in the range (first, last]":
 # result may lie after last in the same object (STN-157).
-free copy_backward move_backward : default interval(0,1) after(1,2) reachBack(2,0)
+free copy_backward move_backward : default interval(0,1) after(1,2) reachBack(2,0) resultInEach
 # [alg.transform] p8 (Remarks): "result may be equal to first1 or first2", but
 # no other position in them.
-free transform : default interval(0,1) sameAs(0,2) reach(2,0)
-free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3) bothInput(0,2) bothInput(1,2)
+free transform : default interval(0,1) sameAs(0,2) reach(2,0) resultInEach
+free transform(iterator,iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,3) sameAs(2,3) bothInput(0,2) bothInput(1,2) resultInEach
 # [alg.transform] ranges::transform(first1, last1, first2, last2, result, op):
 # two ranges. std::transform(first1, last1, first2, result, op) has four
 # iterator parameters, and first2 stands alone there (the line above).
-free transform(iterator,iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) reachMin(4,0,2)
+free transform(iterator,iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) reachMin(4,0,2) resultInEach
 # The algorithm std::move(first, last, result), not std::move(x) ([forward]).
-free move(iterator,...) : default interval(0,1) before(0,2) reach(2,0)
+free move(iterator,...) : default interval(0,1) before(0,2) reach(2,0) resultInEach
 # [alg.copy] p4, p11, p19, [alg.move] p5, p20, [alg.transform] p7, [partial.sum]
 # p4, [adjacent.difference] p6: "Returns: result + N" (copy_backward,
 # move_backward: "result - N"), a position in what result points into
@@ -612,13 +617,13 @@ free std::set_symmetric_difference(iterator,iterator,iterator,iterator,any,...) 
 # an output into one of the ranges is the alias of an argument (HLP-ALIAS-1);
 # their lines below say only how far the output reaches (STN-191).
 free includes(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
-free set_union(iterator,iterator,iterator,iterator,any,...) set_symmetric_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachSum(4,0,2)
-free set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachMin(4,0,2)
-free set_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reach(4,0)
+free set_union(iterator,iterator,iterator,iterator,any,...) set_symmetric_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachSum(4,0,2) resultInEach
+free set_intersection(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachMin(4,0,2) resultInEach
+free set_difference(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reach(4,0) resultInEach
 # The range forms: only how far the output reaches (STN-191).
-free set_union(range,range,any,...) set_symmetric_difference(range,range,any,...) merge(range,range,any,...) : default reachSum(2,0,1)
-free set_intersection(range,range,any,...) : default reachMin(2,0,1)
-free set_difference(range,range,any,...) : default reach(2,0)
+free set_union(range,range,any,...) set_symmetric_difference(range,range,any,...) merge(range,range,any,...) : default reachSum(2,0,1) resultInEach
+free set_intersection(range,range,any,...) : default reachMin(2,0,1) resultInEach
+free set_difference(range,range,any,...) : default reach(2,0) resultInEach
 # [alg.merge]: two sorted input ranges, which may be the same; "The
 # resulting range shall not overlap with either of the original ranges."
 # std::merge returns result + N, a position in the output. The std::ranges
@@ -626,7 +631,7 @@ free set_difference(range,range,any,...) : default reach(2,0)
 # name) returns {in1, in2, out}, positions in all three, so its result keeps
 # the cautious default (it borrows everything).
 free std::merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) resultIn(4) reachSum(4,0,2)
-free merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachSum(4,0,2)
+free merge(iterator,iterator,iterator,iterator,any,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3) reachSum(4,0,2) resultInEach
 # [alg.remove], [alg.unique]. The output is separate from the input.
 free std::remove_copy_if(iterator,iterator,any,any) : default interval(0,1) resultIn(2) reach(2,0)
 free std::unique_copy(iterator,iterator,any,...) : default interval(0,1) resultIn(2) reach(2,0)
@@ -649,14 +654,14 @@ free std::shift_left(iterator,iterator,any) std::shift_right(iterator,iterator,a
 # results ({in, out}, a subrange) hold positions in the input and the output,
 # so they keep the cautious default. The range forms need no line except
 # rotate_copy, whose middle is a position in the range.
-free remove_copy(iterator,iterator,any,...) remove_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0)
-free replace_copy(iterator,iterator,any,...) replace_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0)
-free reverse_copy(iterator,iterator,any) unique_copy(iterator,iterator,any,...) sample(iterator,iterator,any,...) : default interval(0,1) reach(2,0)
-free rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) reach(3,0)
+free remove_copy(iterator,iterator,any,...) remove_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free replace_copy(iterator,iterator,any,...) replace_copy_if(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free reverse_copy(iterator,iterator,any) unique_copy(iterator,iterator,any,...) sample(iterator,iterator,any,...) : default interval(0,1) reach(2,0) resultInEach
+free rotate_copy(iterator,iterator,iterator,any) : default interval(0,1) interval(1,2) interval(0,2) reach(3,0) resultInEach
 free shift_left(iterator,iterator,any) shift_right(iterator,iterator,any) shuffle(iterator,iterator,any) : default interval(0,1)
-free rotate_copy(range,...) : default positionIn(0,1)
+free rotate_copy(range,...) : default positionIn(0,1) resultInEach
 # [alg.equal], [alg.swap]: two ranges (swap_ranges: first2 alone).
-free equal swap_ranges : default interval(0,1) interval(2,3)
+free equal swap_ranges : default interval(0,1) interval(2,3) resultInEach
 # The forms with first2 alone read (equal) or swap (swap_ranges) as many
 # positions from first2 as [first1, last1) has (STN-191).
 free std::equal(iterator,iterator,iterator) std::swap_ranges(iterator,iterator,iterator) : default interval(0,1) reach(2,0)
@@ -688,7 +693,7 @@ free rotate : default interval(0,1) interval(1,2) interval(0,2) resultIn(0)
 # no ranges, each iterator is a position of its own. copy_n reads and writes
 # n positions from first and result, iter_swap the one position each names
 # (STN-191).
-free copy_n : default reachCount(0,1) reachCount(2,1)
+free copy_n : default reachCount(0,1) reachCount(2,1) resultInEach
 free fill_n : default
 free iter_swap : default reachOne(0) reachOne(1)
 # [alg.fill]: fill_n(first, n, value) returns first + n, a position in what

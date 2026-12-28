@@ -3506,7 +3506,14 @@ two ranges (std::mismatch and std::ranges::mismatch, `resultInEach`): its
 first member (first, in1) borrows the first range and its second (second,
 in2) the second, so changing the second range while r.second is used later
 is rejected, changing it while only r.first is used is not, and r.second
-compared with the first range's end is a comparison of two objects. A file
+compared with the first range's end is a comparison of two objects. The
+std::ranges algorithms with an output whose result is an in_out_result,
+in_in_out_result or in_out_out_result ([algorithms.results]: copy, move,
+transform, merge, the set operations, remove_copy, replace_copy,
+reverse_copy, rotate_copy, unique_copy, copy_n, swap_ranges) are
+`resultInEach` too: each member borrows the range or output it is a
+position in, in the order of the arguments (an iterator pair is one), so
+`r.out == o.begin() + 4` compares two positions in o. A file
 that cannot be read or has an unknown category, effect or modifier is an
 error.
 A call to a function defined in the same translation unit (not in std or a
