@@ -144,6 +144,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   argument of the alternative's type (SLV-25). They were "not silver (not
   supported)" where Stone accepts them after a test or an emplace.
 
+- std::exchange(obj, v) of an owner, a std::unique_ptr or an optional or
+  struct holding one, gives the result obj's old states and obj v's
+  (STN-141). `*std::exchange(p, std::make_unique<int>(1))` and `**x` after
+  `std::exchange(x, std::optional(std::make_unique<int>(3)))` were refused
+  as maybe empty.
+
 ## 0.18.0
 
 Changes since 0.17.0.

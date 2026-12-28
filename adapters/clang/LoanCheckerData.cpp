@@ -1460,6 +1460,22 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
     }
     if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
+    // STN-141, [utility.exchange]: exchange(obj, v) of an owner (a
+    // std::unique_ptr, an optional of one, ...) moves obj's value out into
+    // the result and then v into obj: the result has obj's old states, obj
+    // v's, saved here before the call's effects as swap's are.
+    std::vector<Place> exchangeTargets;
+    std::optional<Place> exchangedIn, exchangedOut;
+    if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && !c->isGLValue() &&
+        !c->getArg(0)->getType()->isPointerType() && containsUnique(c->getArg(0)->getType().getNonReferenceType())) {
+      exchangeTargets = trackedPlaces(c->getArg(0), s);
+      exchangedOut = Place{rootOf(c->getArg(0), Root::temporary), {}};
+      clearUnder(*exchangedOut, s);
+      if (exchangeTargets.size() == 1) copyStates(*exchangedOut, exchangeTargets.front(), c->getType(), s);
+      else setEmpty(*exchangedOut, s);
+      exchangedIn = Place{rootOf(c->getCallee(), Root::temporary), {}};
+      initFrom(*exchangedIn, c->getArg(1), s);
+    }
     // Array transitions describe exits. Keep the independent entry
     // requirements inferred for direct exchange from a live source.
     if (!transfer && (!transitions || (own && amd->isMoveAssignmentOperator() &&
@@ -1482,6 +1498,17 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     if (transfer && amd->isMoveAssignmentOperator())
       for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
+    if (exchangedIn) {
+      for (const Place& t : exchangeTargets) {
+        if (exchangeTargets.size() == 1 && strong(t)) {
+          clearUnder(t, s);
+          copyStates(t, *exchangedIn, c->getArg(0)->getType().getNonReferenceType(), s);
+        } else if (anyEmpty(*exchangedIn, s)) {
+          setEmpty(t, s);
+        }
+      }
+      clearUnder(*exchangedIn, s);
+    }
     if (intoOptional) {
       auto targets = trackedPlaces(ops.front().e, s);
       for (const Place& t : targets) {
@@ -1565,6 +1592,12 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       }
     }
     resultEmptiness(c, lrule, own, s);
+    if (exchangedOut) {  // the result: obj's value from before the call
+      Place result = tempPlace(c);
+      clearUnder(result, s);
+      copyStates(result, *exchangedOut, c->getType(), s);
+      clearUnder(*exchangedOut, s);
+    }
     // Assignment to a loan-bearing local variable: it = m.find(k). To
     // anything else (a field, `out.text = t`): as a built-in assignment, a
     // store that the model checks but does not follow (storeOutside).

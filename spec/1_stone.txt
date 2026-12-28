@@ -4134,7 +4134,10 @@ moving new_val into obj and returning obj's old value: the result holds
 what obj held before the call, not a loan of new_val (a temporary such as
 `nullptr`), and obj holds what new_val holds, as after an assignment
 (STN-93). For a pointer obj the result is null exactly when obj was before
-the call, and obj is null exactly when new_val was (STN-112). A std call
+the call, and obj is null exactly when new_val was (STN-112). For an owner obj (a std::unique_ptr, a
+std::optional or struct holding one) the same holds of emptiness: the
+result has obj's states from before the call and obj new_val's, the place
+inside an optional included (STN-175). A std call
 without such a rule that may write a pointer through a reference leaves the
 pointer possibly null (`std::ranges::swap(p, z)`).
 
