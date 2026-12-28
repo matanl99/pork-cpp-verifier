@@ -4136,3 +4136,12 @@ for copy_n, the same for the source and "precondition of 'std::copy_n':
 the destination holds n elements" ([alg.fill], [alg.copy]). A count n <= 0
 writes nothing. value is converted to the element type as by an
 assignment. copy_n within one array is not translated (Stone refuses it).
+
+SLV-218  copy from an array of fixed size into another
+std::copy(first, last, d_first), as a statement, where [first, last) are
+positions in a std::array or a built-in array (STN-191, SLV-134) and
+d_first is a place in another such array (SLV-217), shall be translated as
+a loop, with the check "precondition of 'std::copy': the destination
+holds [first, last)" ([alg.copy]). A run-time offset of d_first or of
+first is checked. Other destinations keep their own translation; a copy
+within one array is not translated (Stone refuses it).

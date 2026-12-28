@@ -342,6 +342,7 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const std::string n = fd->getQualifiedNameAsString();
+  if (n == "std::copy") return arrayCopy(c);
   const bool fill = n == "std::fill_n";
   if (!fill && n != "std::copy_n") return std::nullopt;
   if (c.getNumArgs() != 3) return Text(fail(n + " with these arguments (not translated yet)"));
@@ -388,6 +389,35 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
               i + " < " + m + " && " + f + " + " + i + " < " + (*first)->size + " && " + d + " + " + i + " < " +
               (*out)->size + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " + " + i + "] = " + (*first)->obj +
               ".v[" + f + " + " + i + "]; })");
+}
+
+// SLV-218: std::copy(first, last, d_first) as a statement, from a range of
+// positions in an array of fixed size (positionRange) into a place in
+// another such array: d_first must hold last - first elements
+// ([alg.copy]). Other destinations are left to copyLoop.
+std::optional<Text> Translator::arrayCopy(const CallExpr& c) {
+  const std::string n = "std::copy";
+  if (c.getNumArgs() != 3) return std::nullopt;
+  auto out = arrayPlace(c.getArg(2));
+  if (!out) return std::nullopt;
+  if (!*out) return Text(std::unexpected(out->error()));
+  auto r = positionRange(n, c.getArg(0), c.getArg(1), true);
+  if (!r) return std::nullopt;
+  if (!*r) return Text(std::unexpected(r->error()));
+  if (!resultUnused(c)) return Text(fail(n + " over an array whose result is used (not translated yet)"));
+  if (!ctx_.hasSameType(elementOf(**r).getCanonicalType().getUnqualifiedType(),
+                        (*out)->element.getCanonicalType().getUnqualifiedType()))
+    return Text(fail(n + " into another element type (not translated yet)"));
+  if ((*out)->obj == (*r)->o) return Text(fail(n + " within one array (not translated yet)"));
+  std::string k = std::to_string(++loops_);
+  std::string d = "pork_cd" + k, i = "pork_ci" + k;
+  const AlgoRange& s = **r;
+  return Text("({ " + rangeHead(s, n) + "unsigned long " + d + " = " + (*out)->index + "; __CPROVER_assert(" + s.l +
+              " - " + s.f + " <= " + (*out)->size + " - " + d + ", " +
+              quoted("precondition of '" + n + "': the destination holds [first, last)") + "); for (unsigned long " +
+              i + " = " + s.f + "; " + inRange(s, i) + " && " + d + " + (" + i + " - " + s.f + ") < " +
+              (*out)->size + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " + (" + i + " - " + s.f + ")] = " + s.o +
+              s.data + "[" + i + "]; })");
 }
 
 // `it == jt`, `it != jt` of positions into the same array: their indexes.
