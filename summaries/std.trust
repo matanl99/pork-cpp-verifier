@@ -506,6 +506,7 @@ std::for_each
 std::transform
 std::accumulate
 std::lower_bound
+std::equal_range
 std::max_element
 std::min
 std::max
@@ -553,6 +554,7 @@ std::ranges::adjacent_find
 std::ranges::search
 std::ranges::equal
 std::ranges::lower_bound
+std::ranges::equal_range
 std::ranges::upper_bound
 std::ranges::binary_search
 std::ranges::min_element
