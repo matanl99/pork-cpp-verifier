@@ -3,17 +3,269 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.19.0
+
+Changes since 0.18.0.
 
 ### Changes that may change a verdict or stop a run
 
-- **Stone: a bool result counts as discarded for a C array range**
-  (STN-191). `const bool r = std::next_permutation(c, c + 3, less_int)`
-  and `auto r = std::ranges::next_permutation(c, c + 3); return r.found;`
-  over an `int c[3]` were "unsupported cast: ArrayToPointerDecay", while
-  the same calls with a discarded result were Stone. A result that is a
-  bool, or a std::ranges::in_found_result of which only `found` is read,
-  is no position, so the range now counts as the array's. A returned
+Several holes are closed, so code that was Stone or Silver in 0.18.0 may
+now be refused. Three false Silver proofs are closed: a defaulted
+comparison of two unnamed parameters, std::sort of floating-point
+elements fixing the order of equivalent ones, and the exact count and
+order of the calls find_if, any_of, all_of and none_of make. In Stone, a
+std algorithm or a constant position that reaches past a std::array, the
+position std::find returns read without a test, the second position of
+std::mismatch after its range changes, a test against the end of another
+object, std::ranges::begin and end of a string_view, std::next and
+std::advance from the end, and one argument that holds a loan of a
+container and of its element are now refused, and so are a predicate of
+std::unique or std::is_permutation that is never an equivalence relation
+and a middle or nth iterator of another range. In C, a dereference on
+the branch where a bare pointer condition says null is refused; it was
+Stone with a requirement on the caller. Read this section before
+upgrading a project that is checked in a build.
+
+- **Silver: a defaulted comparison of two unnamed parameters reads both**
+  (SLV-2). With `friend bool operator==(const P&, const P&) = default;`,
+  the C translation compared the first parameter with itself, so
+  `assert(a == b)` was proved silver for any two values of P (a false
+  proof). Each unnamed parameter is now named by its own place in the
+  body too. A member `operator==(const P&) const = default` was not
+  affected.
+
+- **Silver: std::sort of floating-point elements no longer fixes the
+  order of equivalent ones** (SLV-95). The model sorted stably, so a
+  proof could rely on -0.0 staying before 0.0 (`assert(std::signbit(a[1]))`
+  after sorting `{0.0, -0.0, ...}`), which libstdc++ breaks. Equivalent
+  floating-point elements now come out in any order; integers keep the
+  exact model.
+
+- **Silver: the predicate of find_if, find_if_not, any_of, all_of and
+  none_of is applied as the standard promises, no more** (SLV-48). The
+  standard promises "at most last - first applications"
+  ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]), and neither
+  the order of the calls nor which element is tested first.
+  - An exact count of the calls, which libstdc++ gives, is now a finding.
+    So is a predicate that is unsafe on an element after the one that
+    decides the answer, such as a division by zero there.
+  - A predicate with a capture by reference (or of this, a pointer or a
+    view) could prove an order no implementation must follow: `if (first
+    < 0) first = x;` then `assert(first == 1)` was silver. Such
+    predicates are now applied to any elements in any order, up to last -
+    first times, and the result must be one the calls justify. A claim
+    about the order is a finding.
+  - The result, and a count up to last - first, are still proved.
+    Predicates without state run in order, as before, at the same cost.
+    count_if is exact, as before.
+
+- **Stone: a std algorithm that reaches past a std::array** (STN-191,
+  STN-39). A std::array's iterator is a pointer, and calls such as
+  `std::fill_n(a.begin(), 5, 1)` on a `std::array<int, 4>`, `std::copy`
+  into `b.begin() + 1` of an array too short for the input, `std::equal`
+  and `std::swap_ranges` with a short second array,
+  `std::iter_swap(a.end(), b.begin())`, `std::set_union` of two
+  `std::array<int, 2>` into a `std::array<int, 3>`, and
+  `std::for_each_n(c.begin(), 5, f)` on a `std::array<int, 4>` were
+  Stone, while Silver does not translate the pointer. Where the count or
+  range is a constant and the pointer's position is known, a reach past
+  the array is now rejected (`calls std::fill_n so that it may reach 5
+  positions from 'a.begin()', which has 4 elements from it on in its
+  array of 4: past the array`).
+  - The same holds for `std::begin` of a built-in array, `a.data()` and
+    the std::ranges forms, and for std::merge, std::set_symmetric_difference
+    and std::partition_copy, which have roles now (see below).
+  - summaries/std.txt has the new modifiers reach, reachBack, reachCount
+    and reachOne, reachSum (merge, set_union and set_symmetric_difference
+    reach both input lengths together) and reachMin (set_intersection and
+    the two-range `std::ranges::transform` reach the shorter one);
+    set_difference reaches the first, each output of partition_copy its
+    input, and for_each_n its count. The std::ranges forms and std::merge
+    with std::execution::seq are covered too.
+  - A std::span of static extent, and a std::span or
+    std::ranges::subrange built in the argument from a whole array, from
+    two known positions of one array, or (a span) from a pointer and a
+    constant count, have that length as a range argument:
+    `std::ranges::copy(std::ranges::subrange(a.begin(), a.end()),
+    b.begin() + 1)` and the same with `std::span<int, 3>(a)` were Stone
+    and are rejected the same way. A span of dynamic extent from
+    elsewhere stays Silver's question.
+  - Run-time counts and positions are unchanged: Silver's question.
+
+- **Stone: a constant position at or past the end of a std::array**
+  (STN-39, STN-191). `*(a.begin() + 3)` of a `std::array<int, 3>` read
+  past it and was Stone. It is now rejected (`dereferences position 3 of
+  a std::array of 3`), and so is `*std::next(a.begin(), 3)`. A constant
+  step out of the array, `a.begin() + 5` or `std::next(a.begin(), 5)` of
+  a `std::array<int, 3>`, was Stone and is rejected where it is written,
+  and a local initialised past the last element is one past the end. A
+  variable stepped with ++, += or std::advance is still Silver's
+  question.
+
+- **Stone: the position std::find returns in an array may be its end**
+  (STN-77, STN-89). `*std::find(a, a + 4, 9)` on an `int a[4]`, or on a
+  std::array, was Stone and reads one past the end when 9 is missing. The
+  same held for std::lower_bound, std::upper_bound, std::remove and the
+  other algorithms that return a position of [first, last] over
+  pointers. Such a result is now an element only when the range's last
+  is one; otherwise it needs a test first, `r != std::end(a)` (now
+  understood for an owned array too) or `r != a.end()`. min_element and
+  max_element return last only for an empty range ([alg.min.max]), so
+  over known positions of one array with first before last
+  (`*std::min_element(c, c + 4)` over an `int[4]`,
+  `*std::max_element(c.begin(), c.end())` over a `std::array<int, 4>`),
+  or a range argument of nonzero length in its type
+  (`std::ranges::min_element(c)`), their result is still an element. An
+  `assert(r != c.end())` does not narrow (STN-130).
+
+- **Stone: in the result of `std::mismatch` and `std::ranges::mismatch`,
+  the second position borrows the second range** (STN-62). Before, the
+  whole result borrowed only the first, so changing the second range
+  (`d.clear()`) and then reading through `r.second` (after a test against
+  `c.end()`) was Stone, a use after free. Each member now borrows its own
+  range: `r.first != c.end()` together with `r.second != d.end()` is
+  Stone, and `r.second != c.end()` is rejected.
+
+- **Stone: a test against an end of another object** (STN-89).
+  `auto it = a.end(); return it == b.end() ? 0 : *it;` on two std::arrays
+  (and the same with two std::string_views) was Stone and read one past
+  the end: every end was taken as the model's null, whatever object it
+  belongs to. A test against an end now says something only of a pointer
+  whose loans are all into that end's object.
+
+- **Stone: std::ranges::begin and end of a string_view** (STN-89).
+  `auto it = std::ranges::begin(s); return *it;` on a `std::string_view`
+  or a `std::initializer_list` that may be empty was Stone, and so was
+  `*it` or `*(it - 1)` after `std::ranges::end(s)`. They are now rejected
+  as `s.begin()` and `s.end()` are: begin may be null unless the view is
+  known not to be empty, and end is one past the end.
+
+- **Stone: std::next, std::prev and std::advance are the steps of an
+  iterator that is a pointer** (STN-39). On std::array,
+  std::string_view and std::initializer_list, std::next, std::prev and
+  std::advance (and std::ranges::next, prev and advance) are the steps
+  `it + n`, `it - n` and `it += n`. The step itself is now checked as
+  `it + 1` is: `std::next(a.end())` and `std::advance(it, 1)` from the
+  end were accepted and are refused. In turn `*std::next(a.begin())`,
+  `*std::prev(a.end())` and `std::advance(it, 1); *it` are Stone as their
+  operator forms are, and `it = std::next(it)` keeps an iterator one
+  (STN-167).
+
+- **Stone: one argument that holds a loan of a container and a loan into
+  its elements** is refused at a call that can change the container
+  through it (STN-62): `auto& e = w[0]; f(H{w, e});` with `struct H {
+  std::vector<int>& a; int& e; }` was Stone, and f could append to w and
+  then write the freed element. It is checked as two such arguments are.
+  A const reference to the container, a callee that only reads, and a
+  different container stay Stone.
+
+- **C: a bare pointer as the condition is a null test** (STN-260). C
+  compares a condition with 0 without a conversion to bool in the tree
+  (C17 6.8.4.1; the operand of !, 6.5.3.3; of && and ||, 6.5.13, 6.5.14;
+  the first operand of ?:, 6.5.15), so `if (!r.p) return 0; return
+  r.p->n;` was refused (the test was not seen) and `if (!p)` on a
+  parameter left a precondition. A pointer standing as the condition is
+  now the test `p != 0`, as the PointerToBoolean conversion is in C++. A
+  dereference on the branch where the test says null is refused, as in
+  C++: `if (p) return 0; return p->n;` and `p || p->n > 0` were Stone
+  with `requires non-null 'p'` and are now `dereferences 'p', which may
+  be null`.
+
+- **Stone: the predicate of std::unique, is_permutation and list::unique
+  shall be an equivalence relation** (STN-177). `std::unique(b, e, lt)`
+  with `lt` returning `a < b` was Stone, though [alg.unique] makes it
+  undefined. A predicate that is never an equivalence relation (`<`, `>`,
+  `<=`, `>=`, `!=` between the parameters, also negated as in
+  `!(a == b)`, `false`, std::less, std::greater, std::less_equal,
+  std::greater_equal, std::not_equal_to) is now rejected; any other
+  predicate of the program is named as an assumption (`equivalence
+  relation 'same'`). The same holds for unique_copy, the std::ranges
+  forms and forward_list::unique.
+
+- **Stone: the comparator form check reads any number of `!`** (STN-177).
+  `std::sort` with a lambda `return !!(a <= b);` or `!(a != b)` was
+  assumed a strict weak order, though `a <= b` and `a == b` are refused;
+  likewise unique's `!!(a < b)`. Each `!` now negates the comparison, and
+  the result is checked as the plain form is.
+
+- **Stone: a middle or nth iterator must point into its range**
+  (STN-87). `std::ranges::rotate(v, w.begin())`,
+  `std::ranges::nth_element(v, w.begin())` and the like were Stone,
+  though an iterator outside the range is undefined. A position argument
+  that summaries/std.txt marks positionIn is now checked against its
+  range argument (for a std::span, what it holds). Rows of a container
+  of containers (`m[0]`, `m[1].begin()`) and a local std::ranges::subrange
+  are not told apart, and are rejected.
+
+### C
+
+- **An array of observing pointers in a struct of C** (STN-260, SLV-201).
+  A field `const T *p[N]` was refused as "an array of pointers (not
+  yet)". Its elements are now one place p[*] of the struct: a read
+  through `r.p[k]` needs every element known non-null, by a braced
+  initializer that gives them all, or by the caller (`requires non-empty
+  'r.p[*]'`); a test of one element does not count.
+  - A caller meets that requirement only with a place p[*] known
+    non-null, or one from its own entry, which it then requires in turn.
+    A null element in a local, a compound literal or a call's result
+    passed by value is refused at the call, and the elements of an array
+    of structs or of a container may be null (`struct Pair v[1] =
+    {{{NULL, &i}, 1}}; first(v[0]);` is refused).
+  - A copy takes the source's states, as a by-value argument does:
+    `struct Pair q = r;`, and in C++ `Pair q = r;` and `q = r;`, and an
+    assignment of a whole struct gives p[*] its source's states.
+  - In C++, an aggregate that is a struct of C (no user-provided
+    constructor or assignment, no bases, nothing virtual, no default
+    member initializer) follows the same rule: `struct A { const E
+    *p[2]; int k; };` was rejected (`field 'p' of A has type const E
+    *[2]`). A read through `r.p[k]` of a parameter or of `*this` is a
+    requirement on the caller, and a by-value argument copies the states
+    (a lambda's copy does not).
+  - Silver translates such a struct: each element of an input is null or
+    an object of its own, an index is checked, and a read through an
+    element is checked not to be null, since the model does not assume
+    Stone's requirement on the caller.
+
+- **Silver: a handle field of a struct of C is a placeholder, as in C++**
+  (SLV-117, STN-181). `struct H { const struct E *h; int k; }; int
+  handle(struct H h) { return h.k; }` with E only declared was proved
+  Silver in C++ but not translated in C (`pointer member 'h' of type
+  const struct E * (not translated yet)`). Such a field now gets the
+  placeholder a class gets (it knows only whether the pointer is null), so
+  a function that passes the struct on, tests the handle against null or
+  reads the other fields is proved in C as in C++, and every other use of
+  the handle is still not translated (`incomplete type struct E`).
+
+- **Stone: a C++ aggregate that is a struct of C is written field by
+  field as in C** (STN-17, STN-260). `Q q; whole(&q, p);` with a callee
+  that writes `out->in = p; out->z = 3;`, `Ref r; set(&r, &v);` with an
+  observing pointer field, and `o.in = In{a, 2}; o.k = 3;` were Stone in
+  a .c file and "local variable 'q' is not initialized" in a .cpp file.
+  They are now Stone in both, for an aggregate with no bases, nothing
+  virtual, no default member initializers and trivial default
+  construction and copies; reads before the writes stay refused, with
+  the same reasons as in C.
+
+- **Stone: an array field filled by a counting loop** (STN-17, STN-260).
+  `for (i = 0; i < N; ++i) b->data[i] = 0;` through an out pointer, and
+  `x.f[i] = e` in a local struct or through a `T&` out parameter, now
+  count as that field written, as the same loop does for a local array.
+  `struct buf b; buf_init(&b);` is Stone when buf_init fills every field.
+  A struct of C++ may hold arrays of scalars among its fields for this.
+  An element written alone gives `writes single elements of 'b->data'`.
+
+### Stone and Silver
+
+- **Stone: a range of pointers into a C array, with a function
+  comparator or given to a std::ranges algorithm** (STN-191).
+  `std::ranges::sort(c, c + 4)` and `std::sort(a, a + 4, less_int)` on a
+  C array were rejected (`unsupported cast: ArrayToPointerDecay`); the
+  function pointer counted as a third pointer argument, and it no longer
+  does. Such a range now counts as the array's when the call's result is
+  no position: discarded, a bool (`const bool r =
+  std::next_permutation(c, c + 3, less_int)`), or a
+  std::ranges::in_found_result of which only `found` is read (`auto r =
+  std::ranges::next_permutation(c, c + 3); return r.found;`). A returned
   position (std::find_if, min_element with a function comparator, or
   `r.in`) is still refused: it may be the end.
 
@@ -25,140 +277,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   stored in the vector. `assert(s.top() == 2)` on a std::stack was a
   side effect; top() returns a reference and changes nothing.
 
-- **Silver: `std::optional<P> == P` for a class P** (SLV-23, SLV-139).
-  The comparison of an optional with a value, or of two optionals,
-  holding a class was written as C `==` on a struct, which does not
-  compile (`not silver (no answer): ... the generated C does not
-  compile`). It now calls the class's own operator==, as a container's
-  key does, so `assert(o == P{3, 30})` is proved and `assert(o == P{3,
-  31})` is an error. Comparing two optionals of a class was refused
-  before; it is now translated the same way.
-
-- **Silver: member swap of std::optional and std::variant** (SLV-177).
-  `o.swap(p)` and `v.swap(w)` were "not supported" while std::swap was
-  proved. They are now translated as std::swap.
-
-- **Silver: std::get_if as a test** (SLV-25). `std::get_if<int>(&v) !=
-  nullptr` was "type std::variant<...> * is not supported". Against
-  nullptr, or as a bool, it is now holds_alternative.
-
-- **Silver: std::variant's in_place and converting constructors**
-  (SLV-25). `std::variant<int, long> v{std::in_place_index<1>, 5}`, the
-  in_place_type form and `std::variant<long, double> v{3}` were "not
-  supported". They now make the alternative named, or the one overload
-  resolution chooses.
-
-- **Silver: std::expected's tag constructors and comparisons** (SLV-113).
-  `{std::unexpect, e}`, which stopped most error-state cases, and
-  `{std::in_place, v}` were "not supported", and so was `==` with
-  another expected, a value or a std::unexpected. They are now translated
-  as [expected.object.cons] and [expected.object.eq] say, for scalar
-  values and errors.
-
-- **Silver: the monadic members of std::optional and std::expected**
-  (SLV-23, SLV-113). and_then, transform and or_else, and expected's
-  transform_error and error_or, with a lambda, were "not supported". f now
-  runs on the one path where the standard calls it, and its own checks
-  hold there.
-
-- **Silver: std::variant::valueless_by_exception** (SLV-25) is false for a
-  variant whose alternatives are all scalars. Other variants are still not
-  translated.
-
-- **Silver: comparisons of std::optional and std::variant** (SLV-23,
-  SLV-25). `<`, `>`, `<=` and `>=` of an optional (with another, a value
-  or std::nullopt), and all six comparisons of two variants, had no
-  contract. They now order as the standard says: an empty optional first,
-  and a variant by index and then by its alternative.
-
-- **Silver: the line named for an unreached statement of a generic
-  lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
-  named the line of an `if constexpr` that runs in one instantiation
-  but not in the other. It now names a line that no instantiation
-  reaches (the branch of an alternative the variant never holds). The
-  verdict is unchanged: every instantiation's statements must be
-  reached.
-
-- **Silver: a defaulted comparison of two unnamed parameters reads both**
-  (SLV-2). With `friend bool operator==(const P&, const P&) = default;`,
-  the C translation compared the first parameter with itself, so
-  `assert(a == b)` was proved silver for any two values of P (a false
-  proof). Each unnamed parameter is now named by its own place in the
-  body too. A member `operator==(const P&) const = default` was not
-  affected.
-
-- **Stone: min_element and max_element over a nonempty range give an
-  element** (STN-89). Since the position std::find returns may be the
-  range's end, `*std::min_element(c, c + 4)` over an `int[4]` and
-  `*std::max_element(c.begin(), c.end())` over a `std::array<int, 4>`
-  were refused as "may be null or one past the end". These algorithms
-  return last only for an empty range ([alg.min.max]), so over known
-  positions of one array with first before last, or a range argument of
-  nonzero length in its type (`std::ranges::min_element(c)`), the result
-  is now an element. An `assert(r != c.end())` still does not narrow
-  (STN-130).
-
-- **Stone: a span or subrange of a std::array as a range argument**
-  (STN-191). `std::ranges::copy(std::ranges::subrange(a.begin(),
-  a.end()), b.begin() + 1)` and the same with `std::span<int, 3>(a)` were
-  Stone, while `std::ranges::copy(a, b.begin() + 1)` was rejected. A
-  std::span of static extent, and a std::span or std::ranges::subrange
-  built in the argument from a whole array, from two known positions of
-  one array, or (a span) from a pointer and a constant count, now have
-  that length, so a reach past the output array is rejected the same
-  way. A span of dynamic extent from
-  elsewhere stays Silver's question.
-
-- **Stone: merge, the set operations, partition_copy and for_each_n past
-  a std::array** (STN-191). `std::merge` of two `std::array<int, 2>` into
-  a `std::array<int, 3>`, `std::set_union` likewise, and
-  `std::for_each_n(c.begin(), 5, f)` on a `std::array<int, 4>` were
-  Stone. Their reach is now in summaries/std.txt: merge, set_union and
-  set_symmetric_difference reach both input lengths together (the new
-  modifier reachSum), set_intersection and the two-range
-  `std::ranges::transform` the shorter one (reachMin), set_difference the
-  first, each output of partition_copy its input, and for_each_n its
-  count. With constant lengths and a known position, a reach past the
-  array is rejected (`calls std::merge so that it may reach 4 positions
-  from 'out.begin()', which has 3 elements from it on in its array of
-  3`). The std::ranges forms and std::merge with std::execution::seq are
-  covered too. Run-time counts and positions are unchanged: Silver's
-  question.
-
-- **Stone: a std algorithm that reaches past a std::array** (STN-191,
-  STN-39). A std::array's iterator is a pointer, and calls such as
-  `std::fill_n(a.begin(), 5, 1)` on a `std::array<int, 4>`, `std::copy`
-  into `b.begin() + 1` of an array too short for the input, `std::equal`
-  and `std::swap_ranges` with a short second array, and
-  `std::iter_swap(a.end(), ...)` were Stone, while Silver does not
-  translate the pointer. Where the count or range is a constant and the
-  pointer's position is known, a reach past the array is now rejected
-  (`calls std::fill_n so that it may reach 5 positions from 'a.begin()',
-  which has 4 elements from it on in its array of 4: past the array`).
-  The same holds for `std::begin` of a built-in array, `a.data()` and
-  the std::ranges forms. A constant step out of a std::array
-  (`a.begin() + 5` of a `std::array<int, 3>`) is rejected where it is
-  written. Run-time counts and positions are unchanged: Silver's
-  question. summaries/std.txt has the new modifiers reach, reachBack,
-  reachCount and reachOne.
-- **Stone: a constant position at or past the end of a std::array**
-  (STN-39, STN-191). `*(a.begin() + 3)` and `*std::next(a.begin(), 3)` of
-  a `std::array<int, 3>` read past it and were Stone. They are now
-  rejected (`dereferences position 3 of a std::array of 3`). A constant
-  step out of the array through std::next or std::prev
-  (`std::next(a.begin(), 5)`) is rejected as `a.begin() + 5` is, and a
-  local initialised past the last element is one past the end. A
-  variable stepped with ++, += or std::advance is still Silver's
-  question.
-
-- **Stone: `std::iter_swap` of two positions in one object, and the
-  results of `fill_n` and the ranges `replace` forms** (STN-77, STN-62).
+- **Stone: `std::iter_swap` and `std::ranges::iter_swap` of two positions
+  in one object, and the results of `fill_n` and the ranges `replace`
+  forms** (STN-77, STN-62).
   - `std::iter_swap(v.begin(), v.end() - 1)` was "may point into the same
     object". It is allowed now for iterators of class type when the
     element type is trivially copyable and the instance calls only std,
     where a swap with itself is defined, as for std::swap. Pointer
     iterators (std::array) and elements with a swap of the program stay
     rejected.
+  - std::ranges::iter_swap was refused as an untrusted call. It is
+    trusted now and follows the same rule, when every call it makes,
+    followed through std::ranges::swap, goes to std. A program swap found
+    by argument-dependent lookup is still refused for two positions of
+    one object.
   - `auto r = std::fill_n(c.begin(), 3, 4)` and the results of
     `std::ranges::replace` and `replace_if` were "'r' borrows a temporary
     ... '4'". They are positions in their first argument now.
@@ -176,396 +308,191 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
     before through its missing roles, which a policy line would have
     lifted.
 
-- **Diamond compares the counted loops that Silver now proves by
-  induction** (DIA-4). A replacement whose loop over the span runs down
-  from `v.size()` (`for (k = v.size(); k > 0; --k)`, also as a while
-  loop), counts from 0 with `k != v.size()` or `v.size() - k > 0`, or is a
-  while or do-while loop with `k < v.size()` was "not silver (model limit):
-  normal return requires an assumption-free body" since those loops are
-  proved by induction; the comparison now runs them as written again, so a
-  difference is found and an equal replacement is compared.
+- **Stone: std::begin, std::end, std::cbegin, std::cend, std::data and
+  the std::ranges access objects answer as the members** (STN-89,
+  STN-78, STN-191).
+  - After `if (s.empty()) return 0;`, `*std::ranges::begin(s)`,
+    `*std::begin(s)`, `*std::data(s)` and `*std::ranges::data(s)` on a
+    `std::string_view` or a `std::span` were rejected (the call counted
+    as a change of `s`, or the function was not trusted), while
+    `*s.begin()` and `*s.data()` were Stone. On a std class whose member
+    of that name is only const, these calls now read the object as the
+    member does, and std::data, std::ranges::data and cdata are trusted
+    there. On std::vector and std::string only std::data changes (see
+    below), and on a class of the program's own nothing changes.
+  - `*std::begin(a)` and `*(std::end(a) - 1)` on a std::array<T, N>,
+    `*(std::end(s) - 1)` and `it == std::end(s)` on a string_view after a
+    test, and std::begin, std::end and std::data of an initializer_list
+    known not to be empty were rejected where `a.begin()`, `s.end() - 1`
+    and `l.begin()` are Stone. std::data of an initializer_list is
+    trusted.
+  - std::data(c) of a std::vector or a std::basic_string runs c.data()
+    ([iterator.range]). It was trusted on neither a const nor a
+    non-const object, and on a non-const one it counted as a call that
+    modifies its argument: `static_cast<int>(v.size()) + *std::data(v)`
+    after an emptiness test was refused. It is now trusted, reads its
+    argument as the member does, takes the member's loan rule, and is
+    null as c.data() is: for an empty vector unless a test says
+    otherwise, never for a string. A write through the result stays the
+    enclosing expression's.
+  - `std::ranges::begin`, `end`, `cbegin` and `cend` of an array are
+    positions in it, as `std::begin` and `std::end` are:
+    `*(std::ranges::end(a) - 1)` on a C array and
+    `*(std::ranges::cend(a) - 1)` on a std::array were refused as pointer
+    arithmetic, and are Stone now. A step outside the array is still
+    refused.
 
-- **Stone: a null element of `const T *p[N]` passed on through an array
-  element** (STN-260). A struct of C that was an element of a local array
-  (`struct Pair v[1] = {{{NULL, &i}, 1}}; first(v[0]);`) met a callee's
-  requirement `non-empty 'r.p[*]'` although an element was null. A caller
-  now meets that requirement only with a place p[*] known non-null, or
-  one from its own entry, which it then requires in turn; the elements of
-  an array of structs or of a container may be null. A parameter struct
-  assigned whole (`r = r2; return r.p[0]->n;`) required `r.p[*]` instead
-  of `r2.p[*]`; an assignment now gives p[*] its source's states.
+- **Stone: more tests of emptiness** (STN-89).
+  - A comparison of `c.size()` (or `std::size`, `std::ranges::size`) with
+    any constant k >= 0 is a test of emptiness. The branch on which the
+    size is at least 1 makes c not empty: `if (s.size() < 2) return 0;
+    return *s.data();` is Stone, as `if (s.empty()) return 0;` already
+    was. It used to take only a comparison with 0.
+  - A test of emptiness holds across `std::as_const`: after
+    `if (s.empty()) return 0;`, `*std::as_const(s).data()` is Stone, as
+    `*s.data()` was. std::as_const changes nothing in its argument
+    ([utility.as.const]), and the call no longer makes Stone forget what
+    is known of it.
 
-- **Stone: std::ranges::begin and end of a string_view** (STN-89).
-  `auto it = std::ranges::begin(s); return *it;` on a `std::string_view`
-  or a `std::initializer_list` that may be empty was Stone, and so was
-  `*it` or `*(it - 1)` after `std::ranges::end(s)`. They are now rejected
-  as `s.begin()` and `s.end()` are: begin may be null unless the view is
-  known not to be empty, and end is one past the end.
+- **Stone: a struct `T&` out parameter written whole** with `out = e` (an
+  implicit trivial copy or move assignment, `out = S{1, 2}`, `out =
+  other`, `out = {}`) now gives the caller's local a value, as the spec
+  says and as `*out = e` through an out pointer already does (STN-17). It
+  used to count as a read of `out`.
 
-- **std::begin, std::data and the std::ranges access objects keep an
-  emptiness test** (STN-89, STN-78). After `if (s.empty()) return 0;`,
-  `*std::ranges::begin(s)`, `*std::begin(s)`, `*std::data(s)` and
-  `*std::ranges::data(s)` on a `std::string_view` or a `std::span` were
-  rejected (the call counted as a change of `s`, or the function was not
-  trusted), while `*s.begin()` and `*s.data()` were Stone. On a std class
-  whose member of that name is only const, these calls now read the
-  object as the member does, and std::data, std::ranges::data and cdata
-  are trusted there. On std::vector, std::string and a class of the
-  program's own nothing changes.
+- **Stone: a scalar local without initializer may be bound to a
+  reference** (`const int& r = x`, a `const T&` argument) where it is
+  assigned on every path there: by `=`, by a memset or memcpy of the
+  whole, or as an out argument (STN-17). It used to be refused at every
+  binding. Binding before the assignment, or where only some paths assign
+  it, stays refused.
 
-- **Stone: a test against an end of another object** (STN-89).
-  `auto it = a.end(); return it == b.end() ? 0 : *it;` on two std::arrays
-  (and the same with two std::string_views) was Stone and read one past
-  the end: every end was taken as the model's null, whatever object it
-  belongs to. A test against an end now says something only of a pointer
-  whose loans are all into that end's object.
+- **Stone: an out parameter is checked per part** (STN-17). A struct or
+  array local without initializer, given to one out-argument call (a
+  `T&` parameter, or `&x` to a `T *` one), needed the callee to write
+  all of it on every return, also when the caller then reads only the
+  fields the callee writes: `S x; writes_a(x); return x.a + v;` with
+  `void writes_a(S& out) { out.a = 1; }` was refused (`which may return
+  without writing all of 'out'`). The callee's summary now names the
+  parts it writes on every normal return, and the call is accepted when
+  those are the parts the caller needs from it. An array part written
+  element by element does not count as written. A local given to two
+  such calls, and a scalar, keep the rule that the callee writes all of
+  it.
 
-- **std::begin, std::end, std::cbegin, std::cend and std::data answer as
-  the members** (STN-89, STN-191). `*std::begin(a)` and `*(std::end(a) - 1)`
-  on a std::array<T, N>, `*(std::end(s) - 1)` and `it == std::end(s)` on a
-  string_view after a test, and std::begin, std::end and std::data of an
-  initializer_list known not to be empty were rejected where `a.begin()`,
-  `s.end() - 1` and `l.begin()` are Stone. std::data of an
-  initializer_list is trusted.
+- **Stone: the trivial assignment of a class with an array field is one
+  copy** (STN-17). `*out = A{}` with `struct A { int d[4]; int n; }` was
+  refused (`G1: '__builtin_memcpy' runs here (control-flow graph) but no
+  rule accounted for it`): clang's implicit operator= copies the array
+  field with __builtin_memcpy. An implicit trivial copy or move
+  assignment copies the object representation and runs no code of the
+  program ([class.copy.assign]/12), so it is taken whole, as for a class
+  without an array.
 
-- **Stone: an array field filled by a counting loop** (STN-17, STN-260).
-  `for (i = 0; i < N; ++i) b->data[i] = 0;` through an out pointer, and
-  `x.f[i] = e` in a local struct or through a `T&` out parameter, now
-  count as that field written, as the same loop does for a local array.
-  `struct buf b; buf_init(&b);` is Stone when buf_init fills every field.
-  A struct of C++ may hold arrays of scalars among its fields for this.
-  An element written alone gives `writes single elements of 'b->data'`.
+- **Stone: std::exchange(obj, v) of an owner**, a std::unique_ptr or an
+  optional or struct holding one, gives the result obj's old states and
+  obj v's (STN-141). `auto old = std::exchange(p,
+  std::make_unique<int>(2)); return *p + *old;` and `**x` after
+  `std::exchange(x, std::optional(std::make_unique<int>(3)))` were refused as
+  maybe empty.
 
-- **Silver: std::sort of floating-point elements no longer fixes the
-  order of equivalent ones** (SLV-95). The model sorted stably, so a
-  proof could rely on -0.0 staying before 0.0 (`assert(std::signbit(a[1]))`
-  after sorting `{0.0, -0.0, ...}`), which libstdc++ breaks. Equivalent
-  floating-point elements now come out in any order; integers keep the
-  exact model.
+- **Stone: the owner inside an optional has the state of its source**
+  (STN-175). `std::optional<std::unique_ptr<int>> x(std::make_unique<int>(3));
+  return **x;` was refused (`dereferences 'x[*]', which may be empty`).
+  The optional's converting constructor and its assignment from a
+  unique_ptr make the contained owner from that value ([optional.ctor],
+  [optional.assign]), and a std move assignment from another such
+  optional gives x the other's states; x[*] now has the source's state. A
+  moved-from optional stays engaged with an empty pointer, so a move of x
+  or *x, a reset and `x = std::nullopt` still leave x[*] empty. The
+  optional's own engagement stays Silver's.
 
-- **Silver: a sequence of any size goes to z3 first** (`--silver-solver=auto`,
-  `z3` on PATH). The proof in model B, where a span or vector has any
-  size, writes at a symbolic index into an object of symbolic size; MiniSAT
-  needed 11 to 42 seconds for a one-line write loop such as
-  `for (int i = 0; n - i > 0; ++i) s[i] = 0;`, so with the default 10
-  seconds the function was Silver only up to 16 elements. Such a query now
-  goes to z3 for at most 3 seconds (well under a second for these loops)
-  and on to SAT as before without an answer. More functions can be Silver
-  for every size, and the configuration, so the Silver cache, changes.
+- **Stone: std::get_if is non-null where the variant is known to hold the
+  alternative** (STN-112). `if (!std::holds_alternative<int>(x)) return
+  0; return *std::get_if<int>(&x);` was refused (`dereferences a pointer,
+  which may be null`). std::get_if<T>(&v) is null exactly when v does not
+  hold T ([variant.get]); Stone now keeps, per variant place, the
+  alternative a test said it holds (holds_alternative<T>(v), `v.index() ==
+  I`, `get_if<T>(&v) != nullptr`) or that emplace<T> or an assignment of
+  exactly one alternative's type gave it, and forgets it like the other
+  emptiness facts: any change of the place, a call that may reach it, a
+  join where one path does not know it, an assert, a new declaration. One
+  place only: a test through one of several aliases says nothing.
 
-- **Silver: the predicate of find_if, find_if_not, any_of, all_of and
-  none_of may be applied after the deciding element** (SLV-48). The
-  standard promises "at most last - first applications"
-  ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]). An exact count
-  of the calls, which libstdc++ gives, is now a finding. So is a
-  predicate that is unsafe on an element after the one that decides the
-  answer, such as a division by zero there. The result, and a count up to
-  last - first, are still proved. count_if is exact, as before.
-- **Silver: the order of a stateful predicate's calls is not promised**
-  (SLV-48). find_if, find_if_not, any_of, all_of and none_of promise
-  neither the order of the calls nor which element is tested first. A
-  predicate with a capture by reference (or of this, a pointer or a view)
-  could prove an order no implementation must follow: `if (first < 0)
-  first = x;` then `assert(first == 1)` was silver. Such predicates are
-  now applied to any elements in any order, up to last - first times, and
-  the result must be one the calls justify. A claim about the order is a
-  finding. The result and the count bound are still proved. Predicates
-  without state run in order, as before, at the same cost.
+- **Stone: std::make_optional is trusted** (STN-25, STN-62).
+  `std::make_optional(Point{1, 2})` was "calls 'std::make_optional<Point>'
+  with no definition". It is now in the built-in trust, as make_pair,
+  make_tuple and make_any are, and builds its result from its arguments
+  as the constructor does ([optional.specalg]): an argument counts as a
+  read unless code of the program it reaches may write it (a constructor
+  taking `int&`), and what a view argument borrows goes into the result.
 
-- **Silver: an SMT solver's undecided property names the solver**
-  (SLV-89). With `--silver-solver=z3`, `cvc5` or `bitwuzla`, a property
-  left at status ERROR said "solver error?". The reason now names the
-  solver and what it printed, or says that it printed nothing. When the
-  solver rejects a bit-vector where a floating-point value is expected,
-  the reason says the limit is cbmc's SMT output: cbmc writes a float
-  read out of a union as its bits, and the SAT solvers take the program.
+- **Stone: a made object holds what a copied argument holds, not the
+  argument** (STN-25). `auto u = std::make_unique<V>(V{slot}); return
+  u->s.n;` was refused (`'u' borrows a temporary that is destroyed at the
+  end of the full-expression: 'V{slot}'`), and so was `auto h =
+  std::make_pair(r, 2);` (`... '2'`): the result was given a loan of the
+  argument. The same held for make_shared, make_optional, make_tuple and
+  a std::variant's `h = t` and `h.emplace<T>(t)`. When the argument's own
+  type is the made element's and it is a number, an enumerator, or a class
+  whose copies and moves are the compiler's all the way down (no
+  user-provided copy or move constructor in it, its bases or its members'
+  classes, and a const copy parameter), the result holds what the
+  argument holds, and an lvalue such argument is only read. A user copy or
+  move constructor keeps the old rule.
 
-- **Stone: std::ranges::iter_swap is trusted** (STN-77). It was refused
-  as an untrusted call ("two calls with side effects in one expression").
-  It now follows std::iter_swap's rule: two positions of one object are
-  allowed for class iterators and a trivially copyable element type, when
-  every call it makes, followed through std::ranges::swap, goes to std. A
-  program swap found by argument-dependent lookup is still refused for
-  two positions of one object.
+- **Stone: an accessor in an aggregate initializer hands out the
+  element** (STN-21). `write_both(v, Hold{w[0]})` with `struct Hold { int&
+  r; }` was refused as two calls with side effects, while `write_both(v,
+  w[0])` with an `int&` parameter was allowed; so was `Two t{v[0],
+  w[0]};`. An aggregate initialization ([dcl.init.aggr]) only binds a
+  reference member to the element or copies it into a member, and runs no
+  code of its own, so an accessor whose result initializes an element of
+  it, as an argument or as the whole initializer, is an accessor handed to
+  the call or the variable. This holds only beside numbers and
+  enumerators copied into a member, or, when the accessor itself gives a
+  number, numbers bound to reference members. A container reference next
+  to a reference to its element (`f(H{w, w[0]})`) stays rejected.
+
+- **Stone: a destructor forgets only what its summary says it writes**
+  (STN-172). `if (slot.p == nullptr) return 0; { Count w{slot}; } return
+  *slot.p;` with `~Count() { s.n = s.n + 1; }` and a member `Slot& s` was
+  refused (`dereferences a pointer, which may be null`): the death of w
+  forgot everything under what w borrows. When every destructor of program
+  code the death runs (the object's own, its bases', its fields', the
+  elements' of a standard type) has a known summary with no shared writes,
+  no stored loans and no virtual base, only the places those summaries
+  write are forgotten, in each object the dying one borrows exclusively. A
+  destructor that may null the pointer still forgets the test.
+
+- **Stone: a lambda that writes only loan-free places stores no capture**
+  (STN-139). `[&] { if (!o) return 0; if (c) s.kill_reset(); return o ?
+  *o : 0; }()` with a member `std::unique_ptr<int>& o` that kill_reset
+  resets was refused (`may store a loan of 'c', which does not outlive the
+  function`): any write through a reference field in the lambda's summary
+  counted as a possible store into what it captures by reference. A write
+  to a place reached by fields only whose type carries no loans (an int, a
+  std::unique_ptr<int>) cannot store one and no longer counts. A write to
+  a pointer field through the reference still does.
+
+- **Stone: `[*this]` captures a copy of the object** (STN-40, STN-199).
+  `[*this] { return v[0] + n; }` was refused (`lambda captures 'this'`),
+  though it captures a copy of the current object
+  ([expr.prim.lambda.capture]), which the closure owns as it owns `[c =
+  *this]`. It is now allowed when the class is a value type; a closure
+  whose captures are only copies is a value type also with it, so
+  std::function and a returned closure take it as for an init-capture, and
+  a loan into the copy is a loan of the closure. Silver refuses such a
+  lambda where it would translate it (its C form has no place for the copy
+  yet).
 
 - **Stone: std::any_cast<T>(a) of a non-const std::any reads it** (STN-4).
-  `std::any_cast<int>(a) == 3` was "side effect inside expression: call to
-  'std::any_cast<int>' modifies its arguments" when a was not const, though
-  it copies the held value and changes nothing ([any.nonmembers]). It now
+  `std::any_cast<int>(a) + std::any_cast<int>(a)` was "side effect inside
+  expression: call to 'std::any_cast<int>' modifies its arguments" when a
+  was not const, though it copies the held value and changes nothing
+  ([any.nonmembers]). It now
   reads a; any_cast<int&>(a) gives access into a, and the loan model ends
   that loan when a changes.
-
-- **Stone: the predicate of std::unique, is_permutation and list::unique
-  shall be an equivalence relation** (STN-177). `std::unique(b, e, lt)`
-  with `lt` returning `a < b` was Stone, though [alg.unique] makes it
-  undefined. A predicate that is never an equivalence relation (`<`, `>`,
-  `<=`, `>=`, `!=` between the parameters, also negated as in
-  `!(a == b)`, `false`, std::less, std::greater, std::less_equal,
-  std::greater_equal, std::not_equal_to) is now rejected; any other predicate of the program is
-  named as an assumption (`equivalence relation 'same'`). The same holds
-  for unique_copy, the std::ranges forms and forward_list::unique.
-
-- **Stone: the comparator form check reads any number of `!`** (STN-177).
-  `std::sort` with a lambda `return !!(a <= b);` or `!(a != b)` was
-  assumed a strict weak order, though `a <= b` and `a == b` are refused;
-  likewise unique's `!!(a < b)`. Each `!` now negates the comparison, and
-  the result is checked as the plain form is.
-
-- **Stone: a middle or nth iterator must point into its range**
-  (STN-87). `std::ranges::rotate(v, w.begin())`,
-  `std::ranges::nth_element(v, w.begin())` and the like were Stone,
-  though an iterator outside the range is undefined. A position argument
-  that summaries/std.txt marks positionIn is now checked against its
-  range argument (for a std::span, what it holds). Rows of a container
-  of containers (`m[0]`, `m[1].begin()`) and a local std::ranges::subrange
-  are not told apart, and are rejected.
-
-### Documentation
-
-- **Gold has a specification of its own,**
-  [spec/6_gold.txt](spec/6_gold.txt) (GLD-n). It gathers what Gold
-  requires, what the witness question asks, what each `not gold:` reason
-  means, the size bound, the uniqueness report, and how a trusted
-  contract, a PORK_EQUIVALENT relation and Shield relate to Gold. The
-  behaviour is unchanged. The corpus has a `--gold` case.
-
-- **The README levels table** says what Gold and Diamond give, instead of
-  starting from the level below, and links the Gold specification. The
-  Shield cell is shorter; what counts in a product is in
-  [docs/shield.md](docs/shield.md#what-counts).
-
-### Stone and Silver
-
-- **Silver: std::ranges::sort over iterators and spans; Stone: over
-  pointers into a C array** (SLV-204, STN-191). `std::ranges::sort(v.begin(),
-  v.end())`, `std::ranges::sort(s)` with a std::span, and the same for
-  std::ranges::stable_sort were not translated, though std::sort over the
-  same elements was. `std::ranges::sort(c, c + 4)` on a C array was
-  rejected in Stone (`unsupported cast: ArrayToPointerDecay`). A std::ranges
-  algorithm whose result is discarded now counts as a std function for a
-  range of one array.
-
-- **Silver: function objects as std::sort's comparator; Stone: a function
-  comparator over a C array** (SLV-203, STN-191). `std::sort(c.begin(),
-  c.end(), Less{})` with a class of the program, also with a template call
-  operator, was "with this operation (not translated yet)"; it is now
-  called as the class's call operator. `std::sort(a, a + 4, less_int)` on
-  a C array was rejected in Stone (`unsupported cast: ArrayToPointerDecay`):
-  the function pointer counted as a third pointer argument. It no longer
-  does.
-
-- **Silver: std::sort and std::stable_sort with a comparator of the
-  program** (SLV-203). A lambda or a function given as the comparator was
-  "not translated yet". Silver now calls it on the elements, also elements
-  of class type, and checks before the sort, on the elements, that it is
-  a strict weak ordering. A NaN among the elements of `a < b` and an
-  overflow in the comparator are findings. Equal elements may end in any
-  order with std::sort. A lambda comparator no longer keeps the caller
-  from silver for lack of an SLV-110 proof. The message for a comparator
-  that is not an ordering is now the sort's precondition, `precondition of
-  'std::sort': the comparator is a strict weak ordering ([alg.sorting]):
-  ...`, in place of SLV-110's `the comparator 'f' is not shown to be a
-  strict weak order: ...`.
-
-- **Stone: a local copy of a struct with `const T *p[N]`** (STN-260).
-  `struct Pair q = r;` and, in C++, `Pair q = r;` and `q = r;` left p[*]
-  of q without a state, so a read through `q.p[k]` was rejected. A copy
-  now takes the source's states, as a by-value argument does.
-
-- **Stone: an array of observing pointers in a C++ aggregate** (STN-260,
-  STN-172). `struct A { const E *p[2]; int k; };` in C++ was rejected
-  (`field 'p' of A has type const E *[2]`); a C++ aggregate that is a
-  struct of C (no user-provided constructor or assignment, no bases,
-  nothing virtual, no default member initializer) now follows the C rule:
-  all elements are the weak place p[*], a read through `r.p[k]` of a
-  parameter or of `*this` is a requirement on the caller, and a by-value
-  argument copies the states (a lambda's copy does not).
-
-- **Stone: a C++ aggregate that is a struct of C is written field by field
-  as in C** (STN-17, STN-260). `Q q; whole(&q, p);` with a callee that
-  writes `out->in = p; out->z = 3;`, `Ref r; set(&r, &v);` with an
-  observing pointer field, and `o.in = In{a, 2}; o.k = 3;` were Stone in a
-  .c file and "local variable 'q' is not initialized" in a .cpp file.
-  They are now Stone in both, for an aggregate with no bases, nothing
-  virtual, no default member initializers and trivial default
-  construction and copies; reads before the writes stay refused, with
-  the same reasons as in C.
-
-- Silver translates the reverse iterators of a std::array, a
-  std::string_view and an array of the program's own, and std::rbegin,
-  std::rend, std::crbegin and std::crend and their std::ranges objects
-  (SLV-181). `*a.rbegin()`, `*std::rbegin(s)` and
-  `for (auto it = std::rbegin(a); it != std::rend(a); ++it)` were "not
-  silver (not supported)". The read is now checked: `*a.rbegin()` on a
-  std::array<T, 0>, or on a view that may be empty, is a Silver error,
-  `it != rend()`.
-
-- One argument that holds a loan of a container and a loan into its
-  elements is refused at a call that can change the container through it
-  (STN-62): `f(H{w, w[0]})` with `struct H { std::vector<int>& a; int& e; }`
-  was Stone, and f could append to w and then write the freed element. It
-  is checked as two such arguments are. A const reference to the
-  container, a callee that only reads, and a different container stay
-  Stone.
-
-- A comparison of `c.size()` (or `std::size`, `std::ranges::size`) with
-  any constant k >= 0 is a test of emptiness (STN-89). The branch on which
-  the size is at least 1 makes c not empty: `if (s.size() < 2) return 0;
-  return *s.data();` is Stone, as `if (s.empty()) return 0;` already was.
-  It used to take only a comparison with 0.
-
-- A struct `T&` out parameter written whole with `out = e` (an implicit
-  trivial copy or move assignment, `out = S{1, 2}`, `out = other`,
-  `out = {}`) now gives the caller's local a value, as the spec says and
-  as `*out = e` through an out pointer already does (STN-17). It used to
-  count as a read of `out`.
-
-- A scalar local without initializer may be bound to a reference
-  (`const int& r = x`, a `const T&` argument) where it is assigned on
-  every path there: by `=`, by a memset or memcpy of the whole, or as an
-  out argument (STN-17). It used to be refused at every binding. Binding
-  before the assignment, or where only some paths assign it, stays
-  refused.
-
-- `memset(out, 0, sizeof *out)` through a `T *out` out parameter is still
-  rejected, but the reason now names the form that is followed and writes
-  the same zeros, where one exists: `*out = T{}` for a trivial C++ class
-  or a C++ enum, `*out = (T){0}` for a struct of C, `*out = 0` for an
-  arithmetic type (STN-17).
-
-- A test of emptiness holds across `std::as_const` (STN-89): after
-  `if (s.empty()) return 0;`, `*std::as_const(s).data()` is Stone, as
-  `*s.data()` was. std::as_const changes nothing in its argument
-  ([utility.as.const]), and the call no longer makes Stone forget what
-  is known of it.
-
-- `std::ranges::begin`, `end`, `cbegin` and `cend` of an array are
-  positions in it, as `std::begin` and `std::end` are (STN-191):
-  `*(std::ranges::end(a) - 1)` on a C array and `*(std::ranges::cend(a) - 1)`
-  on a std::array were refused as pointer arithmetic, and are Stone now.
-  A step outside the array is still refused.
-
-- std::next, std::prev and std::advance (and std::ranges::next, prev and
-  advance) on an iterator that is a pointer (std::array, std::string_view,
-  std::initializer_list) are the steps `it + n`, `it - n` and `it += n`
-  (STN-39): `*std::next(a.begin())`, `*std::prev(a.end())` and
-  `std::advance(it, 1); *it` are Stone as their operator forms are, and
-  `it = std::next(it)` keeps an iterator one (STN-167). The step itself is
-  now checked as `it + 1` is: `std::next(a.end())` and
-  `std::advance(it, 1)` from the end were accepted and are refused.
-
-- Silver answers std::size, std::ssize and std::empty, and
-  std::ranges::size and std::ranges::empty, as the members c.size() and
-  c.empty(), and as the length of an array (SLV-24). A guard
-  `if (std::empty(v)) return 0;` before `v.front()` was "not silver (not
-  supported): no contract for 'std::empty'"; it is now proved, and a read
-  the guard does not cover is found.
-
-- Silver translates std::expected::emplace(v) with a value of the type,
-  and emplace() of a std::expected<void, E>, as std::optional::emplace
-  is (SLV-113): it was "not silver (not supported)". After it the object
-  holds a value, so `error()` is a finding.
-
-- Silver translates `*std::get_if<A>(&v)` and `std::get_if<A>(&v)->m`
-  outside a pointer declaration, and std::variant::emplace<A>(x) with an
-  argument of the alternative's type (SLV-25). They were "not silver (not
-  supported)" where Stone accepts them after a test or an emplace.
-
-- std::exchange(obj, v) of an owner, a std::unique_ptr or an optional or
-  struct holding one, gives the result obj's old states and obj v's
-  (STN-141). `*std::exchange(p, std::make_unique<int>(1))` and `**x` after
-  `std::exchange(x, std::optional(std::make_unique<int>(3)))` were refused
-  as maybe empty.
-
-- Silver translates rvalue reference parameters (`void keep(T&& t)`) as
-  pointers, a temporary argument to one as a C object of the caller, and
-  std::exchange(obj, v) with a temporary or scalar new value (SLV-76).
-  Before, such functions were "not silver (not supported)".
-
-- Diamond compares a replacement that splits its loop over the span at a
-  const `v.size() / C` (`for (k = 0; k < h; ++k) ...; for (k = h; k <
-  v.size(); ++k) ...`). It was "not silver (model limit): normal return
-  requires an assumption-free body" (DIA-4).
-
-- Diamond compares a replacement that has a line its proof never reaches,
-  and reports a difference with its counterexample (DIA-2). Before, such a
-  pair was only "not silver (model limit): line N is never reached", even
-  when one element told the two apart.
-
-- Diamond compares by rounds (DIA-8) a plain replacement loop (one element
-  a round), loops that step `k += 1`, inline rounds with `x < acc ? x :
-  acc`, and inline rounds whose locals call a step. Such pairs were `gold
-  (up to 16 elements)` and are now diamond for every length.
-
-- **Stone: an array of observing pointers in a struct of C** (STN-260).
-  A field `const T *p[N]` was refused as "an array of pointers (not yet)".
-  Its elements are now one place p[*] of the struct: a read through
-  `r.p[k]` needs every element known non-null, by a braced initializer
-  that gives them all, or by the caller (`requires non-empty 'r.p[*]'`);
-  a test of one element does not count. A null element in a local, a
-  compound literal or a call's result passed by value is refused at the
-  call. Silver does not translate such a struct yet ("not supported").
-
-- **Silver: an array of observing pointers in a struct of C** (SLV-201).
-  A struct with a field `const T *p[N]` (Stone since this release) was
-  "not supported" in Silver. It is now translated: each element of an
-  input is null or an object of its own, an index is checked, and a read
-  through an element is checked not to be null, since the model does not
-  assume Stone's requirement on the caller (`requires non-empty
-  'r.p[*]'`).
-
-- **Silver: std::stable_sort and std::ranges::stable_sort** (SLV-95,
-  SLV-131, SLV-167). They were "not translated yet". They now take every
-  form std::sort and std::ranges::sort take (a vector, a string, a whole
-  span, two positions of an array, std::less or std::greater) with the
-  same insertion sort, which keeps equivalent elements in order.
-
-- **Silver: std::ranges::sort over a std::array or a C array** (SLV-131,
-  SLV-167). `std::ranges::sort(a)` on a `std::array<int, 4>` or an
-  `int a[3]` was "not silver (not supported)", and
-  `std::ranges::sort(v, std::ranges::greater{})` "not translated yet".
-  Both are now the model of std::sort over the two ends, with
-  std::ranges::less and std::ranges::greater as std::less and
-  std::greater, NaN check included.
-
-- **Stone and Silver: std::ranges::sort by a field** (STN-261, SLV-202).
-  `std::ranges::sort(v, {}, &P::k)` was rejected (`expression of type int
-  P::* (UnaryOperator)`). A pointer to a data member of arithmetic or enum
-  type is now allowed as the projection of a std::ranges algorithm, and
-  nowhere else. Silver sorts by that field, and lets elements with equal
-  keys end in any order (the sort is not stable). A vector of structs at
-  the default bound of 16 may get no answer in the quick level; a size
-  test before the sort helps.
-
-- Silver translates the iterators of an empty `std::array<T, 0>`: `std::sort`,
-  `std::stable_sort`, `std::fill` and `std::accumulate` over its
-  `[begin(), end())` are proved; they were "not silver (not supported):
-  iterator of a std::array of size 0" (SLV-134).
-
-- `std::ranges::sort(r, comp, &P::k)` over a vector or a std::array of a
-  class with its own `operator<` or `operator<=>` no longer needs that
-  ordering to be proved a strict weak order: the projection compares the
-  field. Such calls were "not silver (callee): the comparator 'operator<=>'
-  of P is not shown to be a strict weak order" (SLV-202). Without a
-  projection, a C array of such a class now has its ordering checked as
-  a vector or std::array of it has (STN-177, SLV-110).
-
-- **The position std::find returns in an array may be its end** (STN-77).
-  `*std::find(a, a + 4, 9)` on an `int a[4]`, or on a std::array, was
-  Stone and reads one past the end when 9 is missing. The same held for
-  std::lower_bound, std::upper_bound, std::min_element, std::remove and
-  the other algorithms that return a position of [first, last] over
-  pointers. Such a result is now an element only when the range's last
-  is one; otherwise it needs a test first, `r != std::end(a)` (now
-  understood for an owned array too) or `r != a.end()`.
-
-- In the result of `std::mismatch` and `std::ranges::mismatch`, the
-  second position now borrows the second range. Before, the whole result
-  borrowed only the first, so changing the second range (`d.clear()`) and
-  then reading through `r.second` was Stone, a use after free. Each member
-  now borrows its own range: `r.first != c.end()` together with
-  `r.second != d.end()` is Stone, and `r.second != c.end()` is rejected
-  (STN-62).
 
 - **Stone: `std::transform_inclusive_scan`, `std::transform_exclusive_scan`
   and `std::ranges::iota` are trusted** (STN-4, STN-62). The two scans
@@ -582,20 +509,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   last, which must be in one object. The `in` member of a `_with_iter`
   result borrows the range. Silver does not translate them yet.
 
-- **Stone: `std::merge` and `std::ranges::merge` are trusted and have
-  roles** (STN-4, STN-62). Every merge was "the iterator arguments of
-  'std::merge' have no roles". The two inputs are now intervals, each in
-  one object, and may be the same range; an output that points into an
-  input is refused ([alg.merge]). std::merge's result is a position in the
-  output.
-
-- **Stone: `std::set_symmetric_difference`, the std::ranges set operations
-  and `std::ranges::includes` are trusted and have roles** (STN-4, STN-62).
-  `std::set_symmetric_difference` and the std::ranges iterator forms were
-  "the iterator arguments ... have no roles"; with a comparator or a
-  projection the std::ranges forms were "calls ... with no definition".
-  The inputs are now intervals, each in one object, and an output into an
-  input is refused, as for `std::set_union` ([alg.set.operations]).
+- **Stone: merge, `std::set_symmetric_difference`, the std::ranges set
+  operations and `std::ranges::includes` are trusted and have roles**
+  (STN-4, STN-62). Every merge, `std::set_symmetric_difference` and the
+  std::ranges iterator forms of the set operations were "the iterator
+  arguments ... have no roles"; with a comparator or a projection the
+  std::ranges set operations were "calls ... with no definition". The
+  inputs are now intervals, each in one object; the two inputs of a merge
+  may be the same range. An output that points into an input is refused,
+  as for `std::set_union` ([alg.merge], [alg.set.operations]).
+  std::merge's result is a position in the output.
 
 - **Stone: `std::sort_heap`, `std::is_heap` and the std::ranges heap
   operations' iterator forms have roles** (STN-4, STN-62). They were "the
@@ -618,6 +541,205 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
     `copy_backward`, `copy_n`, `fill_n`, `swap_ranges`, `shuffle`,
     `sample`, the shifts and the `_copy` forms. They were "calls ...
     with no definition".
+
+- **Silver: comparisons of std::optional and std::variant** (SLV-23,
+  SLV-25, SLV-139).
+  - The comparison of an optional with a value, or of two optionals,
+    holding a class was written as C `==` on a struct, which does not
+    compile (`not silver (no answer): ... the generated C does not
+    compile`). It now calls the class's own operator==, as a container's
+    key does, so `assert(o == P{3, 30})` is proved and `assert(o == P{3,
+    31})` is an error. Comparing two optionals of a class was refused
+    before; it is now translated the same way.
+  - `<`, `>`, `<=` and `>=` of an optional (with another, a value or
+    std::nullopt), and all six comparisons of two variants, had no
+    contract. They now order as the standard says: an empty optional
+    first, and a variant by index and then by its alternative.
+
+- **Silver: member swap of std::optional and std::variant** (SLV-177).
+  `o.swap(p)` and `v.swap(w)` were "not supported" while std::swap was
+  proved. They are now translated as std::swap.
+
+- **Silver: std::get_if and std::variant::emplace** (SLV-25).
+  `std::get_if<int>(&v) != nullptr` was "type std::variant<...> * is not
+  supported". Against nullptr, or as a bool, it is now
+  holds_alternative. `*std::get_if<A>(&v)` and `std::get_if<A>(&v)->m`
+  outside a pointer declaration, and std::variant::emplace<A>(x) with an
+  argument of the alternative's type, are translated too; they were "not
+  silver (not supported)" where Stone accepts them after a test or an
+  emplace.
+
+- **Silver: std::variant's in_place and converting constructors**
+  (SLV-25). `std::variant<int, long> v{std::in_place_index<1>, 5}`, the
+  in_place_type form and `std::variant<long, double> v{3}` were "not
+  supported". They now make the alternative named, or the one overload
+  resolution chooses.
+
+- **Silver: std::expected's tag constructors, comparisons and emplace**
+  (SLV-113). `{std::unexpect, e}`, which stopped most error-state cases,
+  and `{std::in_place, v}` were "not supported", and so was `==` with
+  another expected, a value or a std::unexpected. They are now translated
+  as [expected.object.cons] and [expected.object.eq] say, for scalar
+  values and errors. std::expected::emplace(v) with a value of the type,
+  and emplace() of a std::expected<void, E>, are translated as
+  std::optional::emplace is: they were "not silver (not supported)".
+  After it the object holds a value, so `error()` is a finding.
+
+- **Silver: the monadic members of std::optional and std::expected**
+  (SLV-23, SLV-113). and_then, transform and or_else, and expected's
+  transform_error and error_or, with a lambda, were "not supported". f now
+  runs on the one path where the standard calls it, and its own checks
+  hold there.
+
+- **Silver: std::variant::valueless_by_exception** (SLV-25) is false for a
+  variant whose alternatives are all scalars. Other variants are still not
+  translated.
+
+- **Silver: std::sort, std::stable_sort, std::ranges::sort and
+  std::ranges::stable_sort in more forms** (SLV-95, SLV-131, SLV-167,
+  SLV-203, SLV-204).
+  - A lambda or a function given as the comparator was "not translated
+    yet", and so was a function object of the program
+    (`std::sort(c.begin(), c.end(), Less{})`, also with a template call
+    operator). Silver now calls it on the elements, also elements of
+    class type, and checks before the sort, on the elements, that it is
+    a strict weak ordering. A NaN among the elements of `a < b` and an
+    overflow in the comparator are findings. Equal elements may end in
+    any order with std::sort. A lambda comparator no longer keeps the
+    caller from silver for lack of an SLV-110 proof. The message for a
+    comparator that is not an ordering is the sort's precondition,
+    `precondition of 'std::sort': the comparator is a strict weak
+    ordering ([alg.sorting]): ...`, in place of SLV-110's `the comparator
+    'f' is not shown to be a strict weak order: ...`.
+  - std::stable_sort and std::ranges::stable_sort were not translated.
+    They now take every form std::sort and std::ranges::sort take (a
+    vector, a string, a whole span, two positions of an array, a
+    std::array or a C array, std::less or std::greater, a comparator of
+    the program) with an insertion sort, which keeps equivalent elements
+    in order.
+  - `std::ranges::sort(v.begin(), v.end())` and `std::ranges::sort(s)`
+    with a std::span were not translated, though std::sort over the same
+    elements was. `std::ranges::sort(a)` on a `std::array<int, 4>` or an
+    `int a[3]` was "not silver (not supported)", and
+    `std::ranges::sort(v, std::ranges::greater{})` "not translated yet".
+    They are now the model of std::sort over the two ends, with
+    std::ranges::less and std::ranges::greater as std::less and
+    std::greater, NaN check included.
+
+- **Stone and Silver: std::ranges::sort by a field** (STN-261, SLV-202).
+  `std::ranges::sort(v, {}, &P::k)` was rejected (`expression of type int
+  P::* (UnaryOperator)`). A pointer to a data member of arithmetic or enum
+  type is now allowed as the projection of a std::ranges algorithm, and
+  nowhere else. Silver sorts by that field, and lets elements with equal
+  keys end in any order (the sort is not stable). Over a vector or a
+  std::array of a class with its own `operator<` or `operator<=>`, the
+  projection compares the field, so that ordering need not be proved a
+  strict weak order. A vector of structs at the default bound of 16 may
+  get no answer in the quick level; a size test before the sort helps.
+  Without a projection, a C array of such a class now has its ordering
+  checked as a vector or std::array of it has (STN-177, SLV-110).
+
+- Silver translates the iterators of an empty `std::array<T, 0>`: `std::sort`,
+  `std::stable_sort`, `std::fill` and `std::accumulate` over its
+  `[begin(), end())` are proved; they were "not silver (not supported):
+  iterator of a std::array of size 0" (SLV-134).
+
+- Silver translates the reverse iterators of a std::array, a
+  std::string_view and an array of the program's own, and std::rbegin,
+  std::rend, std::crbegin and std::crend and their std::ranges objects
+  (SLV-181). `*a.rbegin()`, `*std::rbegin(s)` and
+  `for (auto it = std::rbegin(a); it != std::rend(a); ++it)` were "not
+  silver (not supported)". The read is now checked: `*a.rbegin()` on a
+  std::array<T, 0>, or on a view that may be empty, is a Silver error,
+  `it != rend()`.
+
+- Silver answers std::size, std::ssize and std::empty, and
+  std::ranges::size and std::ranges::empty, as the members c.size() and
+  c.empty(), and as the length of an array (SLV-24). A guard
+  `if (std::empty(v)) return 0;` before `v.front()` was "not silver (not
+  supported): no contract for 'std::empty'"; it is now proved, and a read
+  the guard does not cover is found.
+
+- Silver translates rvalue reference parameters (`void keep(T&& t)`) as
+  pointers, a temporary argument to one as a C object of the caller, and
+  std::exchange(obj, v) with a temporary or scalar new value (SLV-76).
+  Before, such functions were "not silver (not supported)".
+
+- **Silver: more counted loops are proved by induction** (SLV-125). A
+  counted loop whose round is statements was proved by induction only as
+  a for loop with k < E (or k + C <= E) and a std::size_t counter; other
+  spellings of the same loop were unrolled and Silver only up to the
+  vector bound. Now also the while form with the step last, k != E and
+  E - k > 0 from 0 by 1, k < E with a signed counter from a constant of
+  at least 0 by 1, the loop down `for (T k = E; k > 0; --k)` (also as a
+  while loop), and the do-while forms. Signed k + C <= E and k != E keep
+  the bounded proof. Diamond runs these loops as written in the
+  comparison, as before (DIA-4).
+
+- **Silver: a sequence of any size goes to z3 first** (`--silver-solver=auto`,
+  `z3` on PATH). The proof in model B, where a span or vector has any
+  size, writes at a symbolic index into an object of symbolic size; MiniSAT
+  needed 11 to 42 seconds for a one-line write loop such as
+  `for (int i = 0; n - i > 0; ++i) s[i] = 0;`, so with the default 10
+  seconds the function was Silver only up to 16 elements. Such a query now
+  goes to z3 for at most 3 seconds (well under a second for these loops)
+  and on to SAT as before without an answer. More functions can be Silver
+  for every size, and the configuration, so the Silver cache, changes.
+
+### Diamond
+
+- **A loop split at a const `v.size() / C`** (DIA-4). Diamond compares a
+  replacement that splits its loop over the span there (`for (k = 0; k <
+  h; ++k) ...; for (k = h; k < v.size(); ++k) ...`). It was "not silver
+  (model limit): normal return requires an assumption-free body".
+
+- **A replacement with a line its proof never reaches** (DIA-2). Diamond
+  compares it and reports a difference with its counterexample. Before,
+  such a pair was only "not silver (model limit): line N is never
+  reached", even when one element told the two apart.
+
+- **More loops compared by rounds** (DIA-8): a plain replacement loop (one
+  element a round), loops that step `k += 1`, inline rounds with `x < acc
+  ? x : acc`, and inline rounds whose locals call a step. Such pairs were
+  `gold (up to 16 elements)` and are now diamond for every length.
+
+### Changes to the output
+
+- **Silver: the line named for an unreached statement of a generic
+  lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
+  named the line of an `if constexpr` that runs in one instantiation
+  but not in the other. It now names a line that no instantiation
+  reaches (the branch of an alternative the variant never holds). The
+  verdict is unchanged: every instantiation's statements must be
+  reached.
+
+- **Silver: an SMT solver's undecided property names the solver**
+  (SLV-89). With `--silver-solver=z3`, `cvc5` or `bitwuzla`, a property
+  left at status ERROR said "solver error?". The reason now names the
+  solver and what it printed, or says that it printed nothing. When the
+  solver rejects a bit-vector where a floating-point value is expected,
+  the reason says the limit is cbmc's SMT output: cbmc writes a float
+  read out of a union as its bits, and the SAT solvers take the program.
+
+- **Stone: `memset(out, 0, sizeof *out)` through a `T *out` out
+  parameter** is still rejected, but the reason now names the form that
+  is followed and writes the same zeros, where one exists: `*out = T{}`
+  for a trivial C++ class or a C++ enum, `*out = (T){0}` for a struct of
+  C, `*out = 0` for an arithmetic type (STN-17).
+
+### Documentation
+
+- **Gold has a specification of its own,**
+  [spec/6_gold.txt](spec/6_gold.txt) (GLD-n). It gathers what Gold
+  requires, what the witness question asks, what each `not gold:` reason
+  means, the size bound, the uniqueness report, and how a trusted
+  contract, a PORK_EQUIVALENT relation and Shield relate to Gold. The
+  behaviour is unchanged. The corpus has a `--gold` case.
+
+- **The README levels table** says what Gold and Diamond give, instead of
+  starting from the level below, and links the Gold specification. The
+  Shield cell is shorter; what counts in a product is in
+  [docs/shield.md](docs/shield.md#what-counts).
 
 ## 0.18.0
 
