@@ -281,6 +281,10 @@ std::optional<Text> Translator::evaluatedObject(const MemberExpr& m) {
 
 std::string Translator::varName(const VarDecl& vd, unsigned index) {
   std::string n = vd.getNameAsString();
+  // An unnamed parameter by its own index, in the signature and in the
+  // body alike: the body of a defaulted `friend bool operator==(const P&,
+  // const P&)` reads both (SLV-59).
+  if (const auto* pv = dyn_cast<ParmVarDecl>(&vd); n.empty() && pv != nullptr) index = pv->getFunctionScopeIndex();
   if (n.empty()) n = "pork_p" + std::to_string(index);
   // The translation names its own variables `pork_...` and the object of a
   // method `self`: a variable of the program with such a name gets the

@@ -33,6 +33,9 @@ variable in an inner block with the name of a parameter or of a local of
 an enclosing block gets a name of its own (`pork_l<k>_`), so the checks at
 a return there (PORK_POST, PORK_UNCHANGED, invariants) still read the
 parameter and a lambda call there passes the variable it captured.
+An unnamed parameter is `pork_p<i>` by its own place i, in the signature
+and in the body alike: the body clang writes for a defaulted
+`friend bool operator==(const P&, const P&)` reads both parameters.
 On targets providing __int128 and unsigned __int128, Silver shall retain
 all 128 bits in integer arithmetic, shifts, comparisons and conversions.
 The proof reports `target supports __int128`. Gold and Diamond compare

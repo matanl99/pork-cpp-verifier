@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Silver: a defaulted comparison of two unnamed parameters reads both**
+  (SLV-2). With `friend bool operator==(const P&, const P&) = default;`,
+  the C translation compared the first parameter with itself, so
+  `assert(a == b)` was proved silver for any two values of P (a false
+  proof). Each unnamed parameter is now named by its own place in the
+  body too. A member `operator==(const P&) const = default` was not
+  affected.
+
 - **Stone: min_element and max_element over a nonempty range give an
   element** (STN-89). Since the position std::find returns may be the
   range's end, `*std::min_element(c, c + 4)` over an `int[4]` and
