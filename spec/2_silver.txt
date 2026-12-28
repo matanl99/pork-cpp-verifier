@@ -344,6 +344,10 @@ class value the program's operator== of two such values, as for a
 container's key (SLV-139), on copies of both sides; for a std::string the
 string comparison. A class without such an operator, or values of two
 types, is not translated (`std::optional comparison of structs`).
+`<`, `>`, `<=` and `>=` of a std::optional with another, with std::nullopt
+or with a value shall be [optional.relops], [optional.nullops] and
+[optional.comp.with.t]: an empty optional is less than any value and equal
+to another empty one (scalar values).
 `o.and_then(f)`, `o.transform(f)` and `o.or_else(f)` with f a lambda (or a
 local lambda variable) shall be [optional.monadic]: f is called with the
 value when there is one (and_then gives its result, transform a value of
@@ -475,7 +479,9 @@ that overload resolution chooses ([variant.ctor]), from a value of its type
 or an arithmetic value converted as in SLV-71; valueless_by_exception() is
 false when every alternative is trivially copyable, since only a
 construction that throws leaves a variant without a value
-([variant.status]); emplace<A>(x) and
+([variant.status]); the six comparisons of two variants of the same type
+order by index first, then by the held alternatives ([variant.relops],
+scalar alternatives); emplace<A>(x) and
 emplace<I>(x) with an x of the alternative's type set the index and the
 alternative and give it ([variant.mod]). std::nullptr_t and std::monostate have
 one value each, as alternatives or elsewhere: in C a byte that is never

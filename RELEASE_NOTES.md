@@ -55,6 +55,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   variant whose alternatives are all trivially copyable. Other variants
   are still not translated.
 
+- **Silver: comparisons of std::optional and std::variant** (SLV-23,
+  SLV-25). `<`, `>`, `<=` and `>=` of an optional (with another, a value
+  or std::nullopt), and all six comparisons of two variants, had no
+  contract. They now order as the standard says: an empty optional first,
+  and a variant by index and then by its alternative.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation

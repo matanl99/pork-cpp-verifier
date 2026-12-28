@@ -1119,6 +1119,7 @@ Text Translator::call(const CallExpr& c) {
     }
     if (auto r = optionalCompare(c, *callee)) return *r;
     if (auto r = expectedCompare(c)) return *r;
+    if (auto r = vocabularyOrder(c)) return *r;
     if (auto r = orderingFunction(c)) return *r;
     if (auto r = stringFunction(c)) return *r;
     if (auto r = viewFunction(c)) return *r;

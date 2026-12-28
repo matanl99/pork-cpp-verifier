@@ -194,3 +194,42 @@ int variant_never_valueless(bool b) {
   assert(!v.valueless_by_exception());
   return 0;
 }
+
+// [optional.relops], [optional.nullops], [optional.comp.with.t]
+// rules: SLV-23
+// expect: silver: assuming
+int optional_order() {
+  std::optional<int> o{1};
+  std::optional<int> e;
+  assert(o < 2 && 0 < o && e < 0 && e < o && o > e && o >= 1);
+  assert(e <= e && !(e < e) && o > std::nullopt && !(e > std::nullopt));
+  return 0;
+}
+
+// rules: SLV-23
+// expect: stone: not silver: assertion 'e > 0'
+int optional_empty_is_less() {
+  std::optional<int> e;
+  assert(e > 0);
+  return 0;
+}
+
+// [variant.relops]: the index first, then the alternative.
+// rules: SLV-25
+// expect: silver: assuming
+int variant_order() {
+  std::variant<int, long> v{1};
+  std::variant<int, long> w{1};
+  std::variant<int, long> z{0L};
+  assert(v == w && v != z && v < z && z > w && v <= w && z >= v);
+  return 0;
+}
+
+// rules: SLV-25
+// expect: stone: not silver: assertion 'z < v'
+int variant_index_orders_first() {
+  std::variant<int, long> v{5};
+  std::variant<int, long> z{0L};
+  assert(z < v);
+  return 0;
+}

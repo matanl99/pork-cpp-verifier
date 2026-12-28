@@ -1206,6 +1206,82 @@ std::optional<Text> Translator::optionalCompare(const CallExpr& c, const Functio
   return Text(op == OO_EqualEqual ? eq : "(!" + eq + ")");
 }
 
+// [optional.relops], [optional.nullops], [optional.comp.with.t]: <, >, <=
+// and >= of a std::optional with another, with std::nullopt or with a
+// value; an empty optional is less than any value. [variant.relops]: the
+// six comparisons of two std::variant of the same type: by index, then by
+// the held alternatives. Scalar values and alternatives only.
+std::optional<Text> Translator::vocabularyOrder(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+  return vocabularyOrder(oc->getOperator(), c.getArg(0), c.getArg(1));
+}
+
+// `o > std::nullopt` and the like, rewritten from operator<=>.
+std::optional<Text> Translator::vocabularyOrder(const CXXRewrittenBinaryOperator& rw) {
+  OverloadedOperatorKind op = BinaryOperator::getOverloadedOperator(rw.getOpcode());
+  return vocabularyOrder(op, rw.getLHS(), rw.getRHS());
+}
+
+std::optional<Text> Translator::vocabularyOrder(OverloadedOperatorKind op, const Expr* a, const Expr* b) {
+  const char* sym = op == OO_Less ? "<" : op == OO_Greater ? ">" : op == OO_LessEqual ? "<=" :
+                    op == OO_GreaterEqual ? ">=" : op == OO_EqualEqual ? "==" : op == OO_ExclaimEqual ? "!=" : nullptr;
+  if (sym == nullptr) return std::nullopt;
+  const std::string k = std::to_string(++loops_);
+  const std::string l = "pork_ol" + k, r = "pork_or" + k;
+  // Two variants.
+  if (const auto* vs = variantSpec(a->getType()); vs != nullptr && variantSpec(b->getType()) == vs) {
+    std::vector<QualType> alts = variantAlternatives(*vs);
+    for (QualType t : alts)
+      if (!t->isScalarType()) return Text(fail("std::variant comparison of class alternatives (not translated yet)"));
+    TRY(vt, cType(ctx_.getCanonicalTagType(vs)));
+    TRY(x, expr(a));
+    TRY(y, expr(b));
+    std::string held = "0";
+    for (std::size_t i = alts.size(); i-- > 0;) {
+      std::string n = std::to_string(i);
+      held = "(" + l + ".index == " + n + "ul ? " + l + ".u.a" + n + " " + sym + " " + r + ".u.a" + n + " : " +
+             held + ")";
+    }
+    // Different indexes: the order of the indexes ([variant.relops]).
+    return Text("({ " + vt + " " + l + " = " + x + "; " + vt + " " + r + " = " + y + "; " + l + ".index != " + r +
+                ".index ? (" + l + ".index " + sym + " " + r + ".index) : " + held + "; })");
+  }
+  if (op == OO_EqualEqual || op == OO_ExclaimEqual) return std::nullopt;  // optionalCompare
+  const auto* as = optionalSpec(a->getType());
+  const auto* bs = optionalSpec(b->getType());
+  if (as == nullptr && bs == nullptr) return std::nullopt;
+  for (const auto* sp : {as, bs})
+    if (sp != nullptr && !optionalValue(*sp)->isScalarType())
+      return Text(fail("std::optional comparison of class values (not translated yet)"));
+  const bool an = isNullopt(a->getType()), bn = isNullopt(b->getType());
+  if ((as == nullptr && !an && !a->getType().getNonReferenceType()->isScalarType()) ||
+      (bs == nullptr && !bn && !b->getType().getNonReferenceType()->isScalarType()))
+    return Text(fail("std::optional comparison with a class value (not translated yet)"));
+  std::string decl;
+  // std::nullopt has no value to read: an empty side.
+  auto side = [&](const Expr* e, const ClassTemplateSpecializationDecl* sp, bool null,
+                  const std::string& name) -> Text {
+    if (null) return std::string("0");  // has
+    TRY(text, expr(e));
+    TRY(t, cType(e->getType().getNonReferenceType().getUnqualifiedType()));
+    decl += t + " " + name + " = " + text + "; ";
+    return sp != nullptr ? name + ".has" : std::string("1");
+  };
+  TRY(lh, side(a, as, an, l));
+  TRY(rh, side(b, bs, bn, r));
+  const std::string lv = as != nullptr ? l + ".v" : l, rv = bs != nullptr ? r + ".v" : r;
+  // An empty side is less than any value; two empty sides are equal.
+  std::string both = an || bn ? "0" : lv + " " + sym + " " + rv;
+  bool emptyLeftHolds = op == OO_Less || op == OO_LessEqual;   // nothing < something
+  bool emptyRightHolds = op == OO_Greater || op == OO_GreaterEqual;
+  bool bothEmptyHolds = op == OO_LessEqual || op == OO_GreaterEqual;
+  std::string body = "!" + lh + " && !" + rh + " ? " + (bothEmptyHolds ? "1" : "0") + " : !" + lh + " ? " +
+                     (emptyLeftHolds ? "1" : "0") + " : !" + rh + " ? " + (emptyRightHolds ? "1" : "0") + " : (" +
+                     both + ")";
+  return Text("({ " + decl + "(" + body + "); })");
+}
+
 // --- Lambdor ---------------------------------------------------------------
 // En instans av operator() blir en C-funktion: fångster med referens som
 // pekare, kopior som värden, sedan parametrarna.

@@ -436,6 +436,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
     if (auto r = seqRelational(*rw)) return *r;
     if (auto r = arrayRelational(*rw)) return *r;
     if (auto r = tupleRelational(*rw)) return *r;
+    if (auto r = vocabularyOrder(*rw)) return *r;
     return expr(rw->getSemanticForm());  // a != b -> !(a == b)
   }  // a != b -> !(a == b)
   if (const auto* p = dyn_cast<ParenExpr>(e)) {

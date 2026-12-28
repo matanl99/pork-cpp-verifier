@@ -639,6 +639,9 @@ class Translator {
                    const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> expectedCompare(const CallExpr& c);
+  std::optional<Text> vocabularyOrder(const CallExpr& c);
+  std::optional<Text> vocabularyOrder(const CXXRewrittenBinaryOperator& rw);
+  std::optional<Text> vocabularyOrder(OverloadedOperatorKind op, const Expr* a, const Expr* b);
   // The C function of a lambda's call operator; `le`, its expression when
   // there is one, places it (else the closure class does).
   // `[*this]`: the body's `this` is the closure's copy of the object,
