@@ -919,6 +919,7 @@ class Checker {
   static const Expr* throughConversions(const Expr* e);
   bool containerCall(const Expr* e, std::initializer_list<const char*> names, const Path& c) const;
   static bool isComparison(OverloadedOperatorKind k);
+  static bool iteratorDifference(const clang::FunctionDecl& f);
   static bool isConstIterator(QualType t);
   const Expr* iteratorSource(const Expr* e) const;
   std::optional<Reason> arrayFieldInit(const InitListExpr* parent, const Expr* init);

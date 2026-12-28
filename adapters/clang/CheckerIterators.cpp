@@ -49,7 +49,10 @@ void Checker::positionReads(const CallParts& c, bool effectHere) {
   }
   // `it != v.end()`: en jämförelse av iteratorer läser bara (lånemodellen
   // kräver att de pekar in i samma objekt).
-  if (inSystemHeader(*c.callee) && isComparison(c.callee->getOverloadedOperator())) {
+  // `r - v.begin()`: the difference of two iterators (an integer, not an
+  // iterator) reads them as a comparison does.
+  if (inSystemHeader(*c.callee) &&
+      (isComparison(c.callee->getOverloadedOperator()) || iteratorDifference(*c.callee))) {
     std::vector<const Expr*> all(c.args.begin(), c.args.end());
     if (c.object != nullptr) all.push_back(c.object);
     for (const Expr* a : all)
@@ -130,8 +133,18 @@ bool Checker::containerCall(const Expr* e, std::initializer_list<const char*> na
 }
 
 bool Checker::isComparison(OverloadedOperatorKind k) {
+  // `a <= b` on iterators with operator<=> (C++20) is a call of <=>.
   return k == OO_EqualEqual || k == OO_ExclaimEqual || k == OO_Less || k == OO_Greater || k == OO_LessEqual ||
-         k == OO_GreaterEqual;
+         k == OO_GreaterEqual || k == OO_Spaceship;
+}
+
+// A binary operator- whose result is an integer: the distance between two
+// iterators ([iterator.requirements]: b - a). `r - 1` gives an iterator
+// and is not this.
+bool Checker::iteratorDifference(const FunctionDecl& f) {
+  if (f.getOverloadedOperator() != OO_Minus || !f.getReturnType()->isIntegerType()) return false;
+  unsigned operands = f.getNumParams() + (isa<CXXMethodDecl>(f) && !cast<CXXMethodDecl>(f).isStatic() ? 1 : 0);
+  return operands == 2;
 }
 
 // En iterator vars operator* ger en const-referens (const_iterator).

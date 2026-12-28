@@ -164,6 +164,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   forms are in the std summary. On a class of the program they still call
   its own begin()/end().
 
+- **Stone: the difference of two iterators reads them** (STN-74,
+  STN-123). `assert(r - c.begin() == 2);` on a non-const vector was a side
+  effect of c.begin(), though `assert(r == c.begin() + 2);` was accepted,
+  and `r - c.begin()` with `const auto r` was "may copy it or write through
+  it". A std operator- that gives an integer now only reads both
+  iterators, as a comparison does, and so does `it <= v.end()` through
+  operator<=>. The loan model still requires both to point into the same
+  object.
+
 ## 0.19.0
 
 Changes since 0.18.0.

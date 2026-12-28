@@ -627,6 +627,8 @@ Reason Checker::viewArgument(const CallParts& c) {
     default:
       break;
   }
+  // `r - c.begin()` with r const: the distance reads both, as a comparison.
+  if (iteratorDifference(f)) return std::nullopt;
   if (isa<CXXConstructorDecl>(f)) return std::nullopt;  // viewCopy
   // STN-153: `it = x` med it en lokal läsvy håller fortfarande bara läsning.
   if (f.getOverloadedOperator() == OO_Equal && c.object != nullptr && readView(c.object)) return std::nullopt;

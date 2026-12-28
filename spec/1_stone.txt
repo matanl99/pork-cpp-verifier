@@ -2605,7 +2605,10 @@ point into v (the loan model, STN-62). An iterator from `v.begin()`/`v.end()` (a
 where the parameter is a const_iterator: the call only reads v
 (`v.insert(v.end(), x)`, `v.erase(v.begin() + i)`). The same holds for a
 comparison of iterators, also where the iterator is a pointer (std::array):
-`it != v.end()` only reads v.
+`it != v.end()` only reads v. A comparison through operator<=> (`it <= v.end()`)
+and the difference of two iterators (`r - v.begin()`, a std operator- giving
+an integer) read v likewise; the loan model still requires both to point into
+the same object.
 A std member function with no line in summaries/std.txt is a call without a
 summary (STN-62): it changes its object, so an argument that borrows the
 object, such as a position from it, overlaps a changed operand and the call
@@ -3814,7 +3817,8 @@ position points into it;
 (d) it shall not be passed by reference to a std function or an implicit
 member function, which may copy it or write through it (`passes a const
 std::span<unsigned int> to 'std::ranges::fill', which may copy it or write
-through it`); comparison operators only read;
+through it`); comparison operators only read, and so does the difference
+of two iterators (`r - c.begin()`, a std operator- giving an integer);
 (e) a pointer field to a non-const object read from a const object (type
 `int* const`) shall only be dereferenced for reading, compared, tested, or
 used in a pointer difference (STN-136), passed as an endpoint of the
