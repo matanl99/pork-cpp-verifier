@@ -165,6 +165,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   pair was only "not silver (model limit): line N is never reached", even
   when one element told the two apart.
 
+- Diamond compares by rounds (DIA-8) a plain replacement loop (one element
+  a round), loops that step `k += 1`, inline rounds with `x < acc ? x :
+  acc`, and inline rounds whose locals call a step. Such pairs were `gold
+  (up to 16 elements)` and are now diamond for every length.
+
 ## 0.18.0
 
 Changes since 0.17.0.

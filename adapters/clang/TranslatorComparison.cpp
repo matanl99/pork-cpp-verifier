@@ -60,10 +60,20 @@ bool sizeCall(const Expr* e, const ParmVarDecl& v) {
          call->getMethodDecl()->getName() == "size" && variable(call->getImplicitObjectArgument()) == &v;
 }
 
-// `++k` or `k++`.
-bool increment(const Expr* e, const VarDecl& k) {
-  const auto* op = dyn_cast_or_null<UnaryOperator>(bare(e));
-  return op != nullptr && op->isIncrementOp() && variable(op->getSubExpr()) == &k;
+// `++k`, `k++`, `k += 1` or `k = k + 1`.
+bool increment(const Expr* e, const VarDecl& k, const ASTContext& ctx) {
+  e = bare(e);
+  if (const auto* op = dyn_cast_or_null<UnaryOperator>(e)) return op->isIncrementOp() && variable(op->getSubExpr()) == &k;
+  auto one = [&](const Expr* x) {
+    auto c = intValue(x, ctx);
+    return c && *c == 1;
+  };
+  if (const auto* add = dyn_cast_or_null<CompoundAssignOperator>(e))
+    return add->getOpcode() == BO_AddAssign && variable(add->getLHS()) == &k && one(add->getRHS());
+  const auto* assign = dyn_cast_or_null<BinaryOperator>(e);
+  if (assign == nullptr || assign->getOpcode() != BO_Assign || variable(assign->getLHS()) != &k) return false;
+  const auto* sum = dyn_cast<BinaryOperator>(bare(assign->getRHS()));
+  return sum != nullptr && sum->getOpcode() == BO_Add && variable(sum->getLHS()) == &k && one(sum->getRHS());
 }
 
 // `k < v.size()`.
@@ -324,6 +334,7 @@ void Translator::buildRounds() {
   // kind), through integer operations: its value depends on the values
   // of the elements and not on where they are.
   std::set<const VarDecl*> roundLocals;
+  std::vector<const FunctionDecl*> roundCalls;
   auto pure = [&](this auto&& self, const Expr* e, const Reach& at) -> bool {
     if (e == nullptr) return false;
     if (leaf(e, at)) return true;
@@ -340,6 +351,24 @@ void Translator::buildRounds() {
     if (const auto* op = dyn_cast<UnaryOperator>(e))
       return (op->getOpcode() == UO_Not || op->getOpcode() == UO_Minus || op->getOpcode() == UO_Plus) &&
              self(op->getSubExpr(), at);
+    // `x < acc ? x : acc`: a comparison of such values chooses one.
+    if (const auto* choice = dyn_cast<ConditionalOperator>(e)) {
+      const auto* test = dyn_cast<BinaryOperator>(choice->getCond()->IgnoreParens());
+      return test != nullptr && (test->isRelationalOp() || test->isEqualityOp()) && self(test->getLHS(), at) &&
+             self(test->getRHS(), at) && self(choice->getTrueExpr(), at) && self(choice->getFalseExpr(), at);
+    }
+    // A step called on such values (`min_step(t0, v[k + 1])`): the step
+    // inlined, whose body is a function of its arguments (Silver on its
+    // own, as the steps of the rounds are).
+    if (const auto* call = dyn_cast<CallExpr>(e);
+        call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call) && call->getNumArgs() == 2) {
+      const FunctionDecl* f = call->getDirectCallee();
+      if (f == nullptr || isa<CXXMethodDecl>(f) || f->isVariadic() || f->getNumParams() != 2) return false;
+      f = f->getDefinition();
+      if (f == nullptr || !step(f, elem) || !self(call->getArg(0), at) || !self(call->getArg(1), at)) return false;
+      roundCalls.push_back(f);
+      return true;
+    }
     if (const auto* op = dyn_cast<BinaryOperator>(e)) {
       switch (op->getOpcode()) {
         case BO_Add: case BO_Sub: case BO_Mul: case BO_And: case BO_Or: case BO_Xor: case BO_Shl: case BO_Shr:
@@ -354,6 +383,7 @@ void Translator::buildRounds() {
   struct Round {
     std::string block, step;
     const FunctionDecl* callee = nullptr;
+    std::vector<const FunctionDecl*> inlined{};  // steps an inline round calls
   };
   const std::string accName = varName(*a);
   auto inlineRound = [&](const Stmt* stmt, const Reach& at) -> std::optional<Round> {
@@ -362,6 +392,7 @@ void Translator::buildRounds() {
     // round's kind (and may read the locals before it). Being declared in
     // the body, it is not seen after the round; only reads of it are pure.
     roundLocals.clear();
+    roundCalls.clear();
     std::string locals;
     if (const auto* body = dyn_cast_or_null<CompoundStmt>(stmt); body != nullptr && body->size() > 1) {
       for (const Stmt* part : llvm::make_range(body->body_begin(), body->body_end() - 1)) {
@@ -407,7 +438,7 @@ void Translator::buildRounds() {
                " " + varName(*at.k) + " = 0;\n";
     block += rounds.acc + " " + accName + " = pork_in_acc;\n" + locals + accName + " = (" + rounds.acc + ")(" +
              (op.empty() ? "" : accName + " " + op + " ") + "(" + *text + "));\npork_out = " + accName + ";\n}\n";
-    return Round{block, {}, nullptr};
+    return Round{block, {}, nullptr, roundCalls};
   };
   // `acc = r(acc, x)` or `acc = r(acc, v[k])`, or written inline.
   auto elementRound = [&](const Stmt* stmt, const Reach& at) -> std::optional<Round> {
@@ -419,6 +450,7 @@ void Translator::buildRounds() {
   };
   auto keep = [&](const Round& r) {
     if (r.callee != nullptr) rounds.steps.push_back(usrOf(*r.callee));
+    for (const FunctionDecl* f : r.inlined) rounds.steps.push_back(usrOf(*f));
   };
   if (s.size() == 3) {
     std::optional<Round> r;
@@ -431,7 +463,7 @@ void Translator::buildRounds() {
     } else if (const auto* loop = dyn_cast<ForStmt>(s[1])) {
       const VarDecl* k = nullptr;
       auto zero = declared(loop->getInit(), ctx_.getSizeType(), k, ctx_);
-      if (!zero || !zero->isZero() || !below(loop->getCond(), *k, v) || !increment(loop->getInc(), *k)) return;
+      if (!zero || !zero->isZero() || !below(loop->getCond(), *k, v) || !increment(loop->getInc(), *k, ctx_)) return;
       r = elementRound(loop->getBody(), Reach{nullptr, k, 1});
     }
     if (!r) return;
@@ -490,7 +522,7 @@ void Translator::buildRounds() {
   }
   if (!round) return;
   // `acc = r2(acc, v[k])` for the rest, or inline.
-  if (!below(rest->getCond(), *k, v) || !increment(rest->getInc(), *k)) return;
+  if (!below(rest->getCond(), *k, v) || !increment(rest->getInc(), *k, ctx_)) return;
   auto tail = elementRound(rest->getBody(), Reach{nullptr, k, 1});
   if (!tail) return;
   keep(*round);

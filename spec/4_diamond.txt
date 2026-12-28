@@ -172,9 +172,12 @@ Each of the three rounds may instead be written inline, as the loop body
 I's rest with e reading x (range-for) or v[k], the round of I's first loop
 with e reading v[k] and v[k + j], j a constant below C. e shall read
 nothing but acc, those elements and integer constants, through integer
-operations (+ - * & | ^ << >>, ~, unary - and +, and integer conversions):
-no call, no other variable, no assignment, and v and k only in those
-indices. Its value then depends on acc and the values of the elements,
+operations (+ - * & | ^ << >>, ~, unary - and +, and integer conversions),
+a choice `p ? e1 : e2` whose test p compares two such values (< <= > >=
+== !=), and a call of a step (a free function as r, A and T by value,
+returning A) on two such values, which then counts as a step of the
+rounds: no other call, no other variable, no assignment, and v and k only
+in those indices. Its value then depends on acc and the values of the elements,
 not on where they are. A round inline is translated from the same AST as
 the Silver proof of its function: a C block with fresh copies of acc, v
 (of the round's length) and k = 0 (or x), running the body's own
@@ -185,8 +188,12 @@ same kind as e, which may also read the locals declared before it; e
 may read them too. Each is written only by its initializer and, being
 declared in the body, is not seen after the round; it is a C local of
 the round's block with its translated initializer. Any other statement
-in the body (a second write, a call, a declaration of another kind)
-leaves the form. An inline round and a step may be mixed.
+in the body (a second write, another call, a declaration of another kind)
+leaves the form. An inline round and a step may be mixed. The index loops
+may step k as `++k`, `k++`, `k += 1` or `k = k + 1`. I may also have R's
+form (one element a round, C = 1, a plain replacement): then O3 alone,
+with I's round as r2, decides, and is proved even when both call the
+same step.
 The pair is equal for every v when three loop-free obligations hold for
 every value of their variables:
   O1  c0 == c1 (the values, compared without a solver);

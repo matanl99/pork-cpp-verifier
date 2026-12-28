@@ -148,8 +148,11 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
                                           const CFunction& ref, const std::string& program, std::string& words) {
   const auto& i = impl.comparison.rounds;
   const auto& r = ref.comparison.rounds;
-  if (!i || !r || i->chunk < 2 || r->chunk != 0 || i->acc != r->acc || i->elem != r->elem || i->start != r->start ||
-      i->rest.empty()) {
+  // I is either C elements a round then the rest, or (C = 1) one element
+  // a round as R: then only O3 holds, with I's round as its rest.
+  const bool plain = i && i->chunk == 0;
+  if (!i || !r || (i->chunk < 2 && !plain) || r->chunk != 0 || i->acc != r->acc || i->elem != r->elem ||
+      i->start != r->start || (!plain && i->rest.empty())) {
       return {};
   }
   auto unbounded = [&](const std::string& usr) {
@@ -183,6 +186,13 @@ std::vector<std::string> roundObligations(const FactsMap& facts, const Evidence&
   auto run = [&](const std::string& block, const std::string& from, const std::string& at, const std::string& into) {
     return "pork_in_acc = " + from + ";\npork_in_x = " + at + ";\n" + block + acc + " " + into + " = pork_out;\n";
   };
+  // A plain I: its round against R's round (O3), always proved, so that
+  // the rounds decide even when both call one step.
+  if (plain) {
+    words = "1 against 1";
+    return {harness(1, run(i->round, "pork_ra", "pork_rx", "pork_rs") + run(r->round, "pork_ra", "pork_rx", "pork_rt") +
+                           "__CPROVER_assert(pork_rs == pork_rt, \"" + std::string(kDiamondRounds) + "\");\n")};
+  }
   // O2: one round of I is chunk rounds of I's rest.
   std::string o2 = run(i->round, "pork_ra", "pork_rx", "pork_rq") + acc + " pork_rr0 = pork_ra;\n";
   for (unsigned j = 0; j < i->chunk; ++j)
