@@ -1397,6 +1397,28 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       source = Place{rootOf(c, Root::temporary), {}};
       initFrom(*source, rhs, s);
     }
+    // [optional.assign]: x = u on an optional<unique_ptr<T>> (engagement not
+    // tracked, STN-175) constructs or assigns the contained value from u:
+    // x[*] gets u's state, saved here as the source above is.
+    // A std move assignment from another such optional (`x =
+    // std::optional<U>(...)`) gives x the source's states, x[*] included.
+    std::optional<Place> intoOptional;
+    bool wholeOptional = false;
+    if (amd && !ops.empty() && ops.front().object && amd->getOverloadedOperator() == OO_Equal &&
+        c->getNumArgs() == 2 && !tracksEngagement(ops.front().e->getType())) {
+      const Expr* from = ownerIntoOptional(ops.front().e->getType(), c->getArg(1));
+      if (from == nullptr && inStd(*amd) && amd->isMoveAssignmentOperator() &&
+          !ownerOptionalValue(ops.front().e->getType()).isNull() &&
+          fd_.getASTContext().hasSameUnqualifiedType(c->getArg(1)->getType().getNonReferenceType(),
+                                                     ops.front().e->getType().getNonReferenceType())) {
+        from = c->getArg(1);
+        wholeOptional = true;
+      }
+      if (from != nullptr) {
+        intoOptional = Place{rootOf(c->getArg(0), Root::temporary), {}};
+        initFrom(*intoOptional, from, s);
+      }
+    }
     // release(): the pointer is null exactly when the source was empty; the state is saved
     // before the call (which empties the source) for the new owner (STN-90).
     if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
@@ -1460,6 +1482,21 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     if (transfer && amd->isMoveAssignmentOperator())
       for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
+    if (intoOptional) {
+      auto targets = trackedPlaces(ops.front().e, s);
+      for (const Place& t : targets) {
+        Place inner = wholeOptional ? t : opened(t);
+        if (targets.size() == 1 && strong(t)) {
+          // The optional now holds exactly that value: what the call's
+          // effects said of x (may be empty) is replaced.
+          clearUnder(t, s);
+          copyStates(inner, *intoOptional, c->getArg(1)->getType().getNonReferenceType(), s);
+        } else if (anyEmpty(*intoOptional, s)) {
+          setEmpty(inner, s);
+        }
+      }
+      clearUnder(*intoOptional, s);
+    }
     if (lhs) {
       std::vector<Place> target = trackedPlaces(lhs, s);
       for (const Place& t : target) {

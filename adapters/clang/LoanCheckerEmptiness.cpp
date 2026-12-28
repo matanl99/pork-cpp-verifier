@@ -1053,6 +1053,12 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
   }
   if (ctor->isCopyOrMoveConstructor() && c->getNumArgs() >= 1 && (!ctor->isUserProvided() || inStd(*ctor)))
     return initFrom(t, c->getArg(0), s);
+  // [optional.ctor]: optional<unique_ptr<T>>(u) constructs the contained
+  // value from u: x[*] has u's state (a non-empty make_unique, a moved
+  // local), as a unique_ptr built from u would.
+  if (const Expr* from = ownerIntoOptional(c->getType(), c->getNumArgs() == 1 ? c->getArg(0) : nullptr)) {
+    if (inStd(*ctor) && !ctor->isCopyOrMoveConstructor()) return initFrom(opened(t), from, s);
+  }
   if (inStd(*ctor)) {
     // vector(n): value-initialised elements; default construction of pair,
     // tuple, variant value-initialises the unique_ptr parts (empty). An empty
@@ -1077,6 +1083,29 @@ void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
           setFull(tf, s);
           if (containsUnique(elementType(f->getType()))) setEmpty(opened(tf), s);
         }
+}
+
+// std::optional<std::unique_ptr<T>>: the value type, else a null type.
+QualType LoanChecker::ownerOptionalValue(QualType opt) {
+  const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      opt.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (sp == nullptr || !inStd(*sp) || sp->getName() != "optional" || sp->getTemplateArgs().size() != 1 ||
+      sp->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return {};
+  QualType value = sp->getTemplateArgs()[0].getAsType();
+  return isUniquePtr(value) ? value : QualType();
+}
+
+// The unique_ptr `e` given as the value of a std::optional<unique_ptr<T>>
+// `opt` (its converting constructor, its assignment): e without its
+// conversions when its type is the optional's value type, else nullptr.
+const Expr* LoanChecker::ownerIntoOptional(QualType opt, const Expr* e) const {
+  QualType value = ownerOptionalValue(opt);
+  if (e == nullptr || value.isNull()) return nullptr;
+  const Expr* x = strip(e);
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(x)) x = strip(m->getSubExpr());
+  if (!fd_.getASTContext().hasSameUnqualifiedType(x->getType().getNonReferenceType(), value)) return nullptr;
+  return x;
 }
 
 // An aggregate initialization: field by field.

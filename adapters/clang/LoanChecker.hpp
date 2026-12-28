@@ -558,6 +558,8 @@ class LoanChecker {
   static const InitListExpr* listWrittenInPlace(const Expr* a);
   std::vector<Place> appendsNonNull(const Stmt* st, State& s);
   std::vector<Place> clearsPointers(const Stmt* st);
+  static QualType ownerOptionalValue(QualType opt);
+  const Expr* ownerIntoOptional(QualType opt, const Expr* e) const;
   bool elementKnownNonNull(const Place& p, const State& s) const;
   // std::get_if(&v) for an alternative v is known to hold (State::holds).
   bool heldGetIf(const CallExpr* call, const State& s);

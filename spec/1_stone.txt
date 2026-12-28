@@ -5756,7 +5756,13 @@ destructor rethrows when its handler ends, and is rejected.
   optional values (STN-198). It applies only to an optional whose value
   holds no owner: an engaged std::optional<std::unique_ptr<T>> may hold
   an empty pointer, so emplace, an assigned value and a successful
-  engagement test establish nothing about the owner inside (STN-89).
+  engagement test establish nothing about the owner inside (STN-89). What
+  the owner inside is known to hold comes from the value it is made from:
+  the optional constructed from a unique_ptr `u`, assigned `x = u`, or
+  move-assigned another such optional, has u's (or the other optional's)
+  state in x[*] ([optional.ctor], [optional.assign]); a moved-from
+  optional stays engaged with an empty pointer, so x[*] is empty after a
+  move of x or *x, as after its reset or x = std::nullopt.
 - Locals without a value. A local declared without an initializer outside
   the try block and assigned in it may be read unassigned in a handler or
   after the try statement (an exception may come before the assignment); a
