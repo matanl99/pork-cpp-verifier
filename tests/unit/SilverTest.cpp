@@ -1312,6 +1312,55 @@ TEST(Silver, AnInvariantInsideThatRulesALineOutIsNamed) {
   EXPECT_TRUE(v.reason.ends_with("(--vector-bound, --unwind) or is dead code")) << v.reason;
 }
 
+namespace {
+
+// The reachability program reaches the markers `hit` (ids in reach).
+class ReachedProver : public pork::IProver {
+ public:
+  std::vector<std::size_t> hit;
+  std::string configuration() const override { return "reached"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (!p.starts_with("#define PORK_REACH_")) return std::vector<ProofFailure>{};
+    std::vector<ProofFailure> out;
+    for (std::size_t k : hit) out.push_back({std::string(pork::kReachMarker) + " c_a " + std::to_string(k), "x.cpp", 3, ""});
+    return out;
+  }
+};
+
+Verdict runReached(std::vector<pork::ReachPoint> reach, std::vector<std::size_t> hit) {
+  ReachedProver prover;
+  prover.hit = std::move(hit);
+  FunctionFacts a = fn("a");
+  a.c->value().reach = std::move(reach);
+  FactsMap facts{{a.usr, a}};
+  std::map<std::string, Verdict> verdicts{{a.usr, Verdict::stone()}};
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(a.usr);
+}
+
+}  // namespace
+
+// A statement of a generic lambda has a marker in each instantiation at one
+// place (std::visit: `if constexpr` at line 3 in both, the int branch at
+// line 3 reached, the double branch at line 4 not): the line named is one
+// no instantiation reaches. Each marker still has to be reached.
+TEST(Silver, AnUnreachedLineIsOneNoInstantiationReaches) {
+  Verdict v = runReached({{3, 5, false}, {3, 5, false}, {4, 7, false}}, {0});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason,
+            "line 4 is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
+            "or is dead code");
+  // only the place another instantiation reaches is left
+  v = runReached({{3, 5, false}, {3, 5, false}, {4, 7, false}}, {0, 2});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason,
+            "line 3 is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
+            "or is dead code (in one instantiation of its template or generic lambda)");
+  // every marker reached: silver
+  v = runReached({{3, 5, false}, {3, 5, false}, {4, 7, false}}, {0, 1, 2});
+  EXPECT_EQ(v.kind, Verdict::Kind::silver) << v.reason;
+}
+
 TEST(Silver, ModelBDecidesALineModelANeverReaches) {
   // reached and proved in model B: silver for every size
   UnreachedInAProver p;

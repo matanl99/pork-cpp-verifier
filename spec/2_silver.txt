@@ -338,6 +338,12 @@ read what the write changes (`a[a[0].has_value() ? 1 : 0].emplace(7)`
 writes a[0]). With other arguments emplace is
 not translated (`std::optional::emplace with an argument of another type
 (not translated yet)`).
+`o == v`, `o != v`, `v == o` and `o == q` compare the values as
+[optional.comp.with.t] and [optional.relops] say, with `==` on them: for a
+class value the program's operator== of two such values, as for a
+container's key (SLV-139), on copies of both sides; for a std::string the
+string comparison. A class without such an operator, or values of two
+types, is not translated (`std::optional comparison of structs`).
 
 SLV-24  std::vector model
 std::vector<T> shall be `{size, data[N + G]}`, N = --vector-bound and G =
@@ -845,6 +851,11 @@ stone but not silver: `line <n> is never reached in the proof: it needs
 more than the model's bounds (--vector-bound, --unwind) or is dead code`
 (`if (v.size() > 16) return v[100];` with the default bound). Dead code
 counts the same, since nothing about it was proved, except as SLV-70 allows.
+A statement of a template or a generic lambda has a statement in each
+instantiation (std::visit calls one per alternative), and each must be
+reached. The line named is one that no instantiation reaches when there is
+one (the branch of an alternative the variant never holds), otherwise the
+reason ends `(in one instantiation of its template or generic lambda)`.
 The statements of a called function whose body is part of the proof (not
 replaced by its contract) shall be checked the same way when the model
 bounds the function's inputs, or arbitrary state in the proof: `line <n> of

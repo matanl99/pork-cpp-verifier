@@ -1203,13 +1203,26 @@ std::vector<ContractProbe> silver(
         std::vector<ReachPoint> dead;
         std::set<std::size_t> deadIds;
         bool allHarmless = true;
+        // A statement of a template or a generic lambda has a marker in each
+        // instantiation, at one place in the source. Each must be reached; the
+        // line named is one that no instantiation reaches when there is one
+        // (std::visit: the branch of the alternative the variant never holds),
+        // not a line another instantiation runs.
+        std::set<std::pair<unsigned, unsigned>> reachedAt;
+        for (std::size_t k : hit)
+          if (k < root.reach.size()) reachedAt.emplace(root.reach[k].line, root.reach[k].column);
+        std::optional<unsigned> sharedLine;
         for (std::size_t k = 0; k < root.reach.size(); ++k) {
           if (hit.contains(k)) continue;
           dead.push_back(root.reach[k]);
           deadIds.insert(k);
           allHarmless = allHarmless && root.reach[k].harmless;
-          if (!line || root.reach[k].line < *line) line = root.reach[k].line;
+          std::optional<unsigned>& at =
+              reachedAt.contains({root.reach[k].line, root.reach[k].column}) ? sharedLine : line;
+          if (!at || root.reach[k].line < *at) at = root.reach[k].line;
         }
+        bool inOneInstance = !line && sharedLine;
+        if (!line) line = sharedLine;
         if (line && !bounded && allHarmless) {
           v.deadCode = std::move(dead);
           line.reset();
@@ -1217,7 +1230,8 @@ std::vector<ContractProbe> silver(
         if (line) {
           why = "line " + std::to_string(*line) +
                 " is never reached in the proof: it needs more than the model's bounds (--vector-bound, --unwind) "
-                "or is dead code";
+                "or is dead code" +
+                (inOneInstance ? " (in one instantiation of its template or generic lambda)" : "");
           if (bounded) unreachedRoot.emplace(i, deadIds);
           if (v.sizeBound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unreachedInA.insert(i);
           // SLV-52: only statements of lambdas that a harness of their own

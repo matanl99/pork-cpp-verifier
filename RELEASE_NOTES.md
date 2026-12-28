@@ -7,6 +7,23 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Silver: `std::optional<P> == P` for a class P** (SLV-23, SLV-139).
+  The comparison of an optional with a value, or of two optionals,
+  holding a class was written as C `==` on a struct, which does not
+  compile (`not silver (no answer): ... the generated C does not
+  compile`). It now calls the class's own operator==, as a container's
+  key does, so `assert(o == P{3, 30})` is proved and `assert(o == P{3,
+  31})` is an error. Comparing two optionals of a class was refused
+  before; it is now translated the same way.
+
+- **Silver: the line named for an unreached statement of a generic
+  lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
+  named the line of an `if constexpr` that runs in one instantiation
+  but not in the other. It now names a line that no instantiation
+  reaches (the branch of an alternative the variant never holds). The
+  verdict is unchanged: every instantiation's statements must be
+  reached.
+
 - **Silver: a defaulted comparison of two unnamed parameters reads both**
   (SLV-2). With `friend bool operator==(const P&, const P&) = default;`,
   the C translation compared the first parameter with itself, so

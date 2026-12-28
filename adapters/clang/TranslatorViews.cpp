@@ -1128,17 +1128,40 @@ std::optional<Text> Translator::optionalCompare(const CallExpr& c, const Functio
   }
   TRY(x, expr(a));
   TRY(y, expr(b));
+  (void)callee;
+  QualType tl = (ao ? optionalValue(*optionalSpec(a->getType())) : a->getType().getNonReferenceType())
+                    .getCanonicalType()
+                    .getUnqualifiedType();
+  QualType tr = (bo ? optionalValue(*optionalSpec(b->getType())) : b->getType().getNonReferenceType())
+                    .getCanonicalType()
+                    .getUnqualifiedType();
+  // [optional.comp.with.t], [optional.relops]: the values compare with
+  // `*x == *y` or `*x == v`. For a class that is the program's operator==
+  // of two such values (SLV-139, as for a container's key): the values in
+  // locals, since the call takes lvalues. Other classes are not translated.
+  if (tl->getAsCXXRecordDecl() != nullptr || tr->getAsCXXRecordDecl() != nullptr) {
+    if (!ctx_.hasSameType(tl, tr) || (stringSpec(tl) == nullptr && keyEqualOperator(tl) == nullptr))
+      return fail("std::optional comparison of structs");
+    TRY(lt, cType(a->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType()));
+    TRY(rt, cType(b->getType().getNonReferenceType().getCanonicalType().getUnqualifiedType()));
+    std::string n = std::to_string(++loops_);
+    std::string l = "pork_ol" + n, r = "pork_or" + n;
+    std::string lv = ao ? l + ".v" : l, rv = bo ? r + ".v" : r;
+    TRY(same, keyEq(tl, lv, rv));
+    std::string has = ao && bo ? "(" + l + ".has == " + r + ".has && (!" + l + ".has || " + same + "))"
+                      : ao     ? "(" + l + ".has && " + same + ")"
+                               : "(" + r + ".has && " + same + ")";
+    std::string eq = "({ " + lt + " " + l + " = " + x + "; " + rt + " " + r + " = " + y + "; " + has + "; })";
+    return Text(op == OO_EqualEqual ? eq : "(!" + eq + ")");
+  }
   std::string eq;
   if (ao && bo) {
-    if (optionalValue(*optionalSpec(a->getType()))->getAsCXXRecordDecl() != nullptr)
-      return fail("std::optional comparison of structs");
     eq = "(" + x + ".has == " + y + ".has && (!" + x + ".has || " + x + ".v == " + y + ".v))";
   } else if (ao) {
     eq = "(" + x + ".has && " + x + ".v == " + y + ")";
   } else {
     eq = "(" + y + ".has && " + y + ".v == " + x + ")";
   }
-  (void)callee;
   return Text(op == OO_EqualEqual ? eq : "(!" + eq + ")");
 }
 

@@ -1,0 +1,7 @@
+type std::optional
+std::optional::*
+std::operator==
+std::operator!=
+type std::variant
+std::variant::*
+std::visit
