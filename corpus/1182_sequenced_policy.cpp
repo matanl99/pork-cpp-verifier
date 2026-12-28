@@ -79,9 +79,10 @@ bool heap_until_then_grow() {
   return r == c.end();
 }
 
-// unseq may interleave the calls in the calling thread: STN-79 as before.
-// rules: STN-79
-// expect: not-stone: lambda argument of 'std::inplace_merge', which may call it after it returns or in another thread (STN-79)
+// unseq may interleave the calls in the calling thread: STN-204 checks the
+// comparison as for par (a lambda that writes nothing it shares).
+// rules: STN-204
+// expect: stone: assuming
 bool merge_in_place_unsequenced() {
   std::vector<int> c{1, 2, 2, 2, 3};
   std::inplace_merge(std::execution::unseq, c.begin(), c.begin() + 3, c.end(),
@@ -91,15 +92,16 @@ bool merge_in_place_unsequenced() {
 
 // Without a lambda, the element's own operator< would run in several threads.
 // rules: STN-204
-// expect: not-stone: calls std::inplace_merge with an execution policy other than std::execution::seq
+// expect: not-stone: calls std::inplace_merge with an execution policy and no comparison over elements of type Mark: only a built-in < runs in several threads at once
 bool merge_in_place_parallel() {
   std::vector<Mark> c{{1}, {3}, {2}, {4}};
   std::inplace_merge(std::execution::par, c.begin(), c.begin() + 2, c.end());
   return c[0].v == 1;
 }
 
+// The elements are ints: a built-in < calls no code.
 // rules: STN-204
-// expect: not-stone: calls std::is_heap with an execution policy other than std::execution::seq
+// expect: stone: assuming
 bool heap_parallel_unsequenced() {
   std::vector<int> c{5, 1, 3};
   return std::is_heap(std::execution::par_unseq, c.begin(), c.end());

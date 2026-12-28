@@ -965,6 +965,7 @@ class Checker {
   static bool sequencedPolicy(QualType t);
   Reason callsNow(const FunctionDecl& callee) const;
   static bool parallelAlgorithm(const FunctionDecl& callee);
+  static bool parallelOrdering(const std::string& name);
   // Arguments 1 up to end (not included); the value of std::fill and
   // std::count is no range.
   Reason parallelElements(const CallParts& c, unsigned end = ~0u) const;

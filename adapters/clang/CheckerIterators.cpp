@@ -1017,10 +1017,21 @@ bool Checker::sequencedPolicy(QualType t) {
 // parameter is an execution policy: it calls its function from several
 // threads at once ([algorithms.parallel.exec]), each call on its own
 // element. lambdaArguments and callArgument check the rest of the rule.
+// Also the ordering algorithms (parallelOrdering) under a policy other than
+// seq, whose comparison reads two elements.
 bool Checker::parallelAlgorithm(const FunctionDecl& callee) {
   if (callee.getNumParams() == 0 || !executionPolicy(callee.getParamDecl(0)->getType())) return false;
   std::string n = trustName(callee);
-  return n == "std::for_each" || n == "std::for_each_n" || n == "std::transform" || n == "std::count_if";
+  // seq: an ordering algorithm runs as without a policy (STN-79).
+  return n == "std::for_each" || n == "std::for_each_n" || n == "std::transform" || n == "std::count_if" ||
+         (parallelOrdering(n) && !sequencedPolicy(callee.getParamDecl(0)->getType()));
+}
+
+// STN-204: the algorithms with an execution policy whose function is a
+// comparison of elements (summaries/std.txt has their policy forms).
+bool Checker::parallelOrdering(const std::string& name) {
+  return name == "std::merge" || name == "std::inplace_merge" || name == "std::is_heap" ||
+         name == "std::is_heap_until";
 }
 
 // STN-204: every range of a parallel algorithm holds elements that are

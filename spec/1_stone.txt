@@ -4965,6 +4965,18 @@ once`). The value is read by every call and written by none; a value that
 is an element of the range std::fill writes is rejected as without the
 policy (G3). Their roles are lines of their own in summaries/std.txt
 (STN-77).
+std::merge, std::inplace_merge, std::is_heap and std::is_heap_until with a
+policy (their policy forms are lines in summaries/std.txt) call a
+comparison of two elements, which only reads them (STN-189), in several
+threads at once or interleaved in the calling thread under unseq. They
+shall be allowed when the comparison follows (a), (b) and (d) and every
+range follows (c), as for the algorithms above; STN-177 applies to the
+comparison as without the policy. With no comparison argument the
+elements are compared by their operator<: allowed only for scalar
+elements, whose < is built in and calls no code (`calls
+std::inplace_merge with an execution policy and no comparison over
+elements of type K: only a built-in < runs in several threads at once;
+give a lambda`).
 std::reduce(policy, first, last[, init[, std::plus]]) adds the elements in
 several threads at once: it shall be allowed when the range follows (c) and
 the addition is a built-in one, std::plus (or the default) over scalar

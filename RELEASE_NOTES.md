@@ -101,6 +101,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   object", though [list.ops] requires those iterators to point into d.
   summaries/std.txt now gives them that role (positionIn).
 
+- **Stone: std::merge, inplace_merge, is_heap and is_heap_until with an
+  execution policy** (STN-204). They were refused for any policy but seq.
+  The comparison is now checked like the function of std::for_each with a
+  policy: a lambda or a function name, not mutable, writing nothing it
+  shares, calling nothing with shared state or I/O; the elements are objects
+  of their own. Without a comparison, only scalar elements are allowed.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

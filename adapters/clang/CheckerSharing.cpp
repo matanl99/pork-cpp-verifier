@@ -998,7 +998,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     static const std::set<std::string, std::less<>> parallel = {"std::for_each", "std::for_each_n", "std::transform",
                                                                 "std::count_if", "std::fill",     "std::count",
                                                                 "std::reduce"};
-    if (n.starts_with("std::") && !parallel.contains(n))
+    if (n.starts_with("std::") && !parallel.contains(n) && !parallelOrdering(n))
       return "calls " + n +
              " with an execution policy other than std::execution::seq, which may run its calls in several "
              "threads at once or interleave them (STN-204)";
@@ -1030,6 +1030,26 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
                types_.typeName(v) + ": only a built-in " + (n == "std::fill" ? "assignment" : "comparison") +
                " runs in several threads at once (STN-204)";
     }
+  // STN-204: an ordering algorithm with an execution policy (not seq) and no
+  // comparison argument compares the elements with their operator< in
+  // several threads at once: objects of their own, and a built-in <, which
+  // calls no code (an operator< of the program is not checked for (d)).
+  if (callee.getNumParams() > 0 && executionPolicy(callee.getParamDecl(0)->getType()) &&
+      !sequencedPolicy(callee.getParamDecl(0)->getType()) && parallelOrdering(trustName(callee)) &&
+      std::ranges::none_of(c.args, [](const Expr* a) { return callable(a); })) {
+    std::string n = trustName(callee);
+    if (auto r = parallelElements(c)) return r;
+    QualType it = c.args.size() > 1 ? c.args[1]->getType().getNonReferenceType().getCanonicalType() : QualType();
+    QualType e;
+    if (!it.isNull() && it->isPointerType()) e = it->getPointeeType();
+    else if (const CXXRecordDecl* rd = it.isNull() ? nullptr : it->getAsCXXRecordDecl(); rd != nullptr && rd->hasDefinition())
+      for (const CXXMethodDecl* m : rd->getDefinition()->methods())
+        if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) e = m->getReturnType().getNonReferenceType();
+    if (e.isNull() || !e->isScalarType())
+      return "calls " + n + " with an execution policy and no comparison over elements of type " +
+             (e.isNull() ? std::string("unknown") : types_.typeName(e.getUnqualifiedType())) +
+             ": only a built-in < runs in several threads at once; give a lambda (STN-204)";
+  }
   // STN-204: std::reduce with an execution policy adds the elements in
   // several threads at once: objects of their own, and a built-in +
   // (std::plus over scalars), which calls no code.
