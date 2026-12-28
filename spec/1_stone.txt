@@ -1233,7 +1233,8 @@ assigned. This holds for a scalar and for a struct whose fields are all
 scalars (no bases, no union, no const field), declared `P p;` with a trivial
 default constructor, which shall have each field written (`p.f = e` or the
 call) before that field is read and the whole before any other use.
-An implicit trivial copy or move assignment to the entire local writes
+An implicit trivial copy or move assignment to the entire local, or to
+the entire `T&` out parameter in the callee (`out = S{1, 2}`), writes
 all its fields after evaluating the right operand. Every read on the
 right still requires the corresponding fields to have values.
 The fact crosses translation units with the other facts; a callee without an

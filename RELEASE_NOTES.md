@@ -62,6 +62,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Shield cell is shorter; what counts in a product is in
   [docs/shield.md](docs/shield.md#what-counts).
 
+### Stone and Silver
+
+- A struct `T&` out parameter written whole with `out = e` (an implicit
+  trivial copy or move assignment, `out = S{1, 2}`, `out = other`,
+  `out = {}`) now gives the caller's local a value, as the spec says and
+  as `*out = e` through an out pointer already does (STN-17). It used to
+  count as a read of `out`.
+
 ## 0.18.0
 
 Changes since 0.17.0.

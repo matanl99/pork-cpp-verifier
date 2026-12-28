@@ -793,10 +793,12 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         !(method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator())) return nullptr;
     return op;
   };
+  // The local or the `T&` out parameter (`out = e`, STN-17) that an
+  // implicit trivial assignment writes whole.
   auto assignedStruct = [&](const Stmt* st) -> const VarDecl* {
     const CXXOperatorCallExpr* op = trivialAssign(st);
     const VarDecl* v = op != nullptr ? target(op->getArg(0)) : nullptr;
-    return v && targets.at(v).local && !targets.at(v).parts.contains("") ? v : nullptr;
+    return v && !targets.at(v).parts.contains("") ? v : nullptr;
   };
   using Part = std::pair<const VarDecl*, std::string>;
   using Set = std::set<Part>;
