@@ -2848,22 +2848,42 @@ std::string Translator::scanText(const Scan& sc, const std::string& body) {
 //   nondet number of calls up to last - first, each on a nondet element,
 //   and a result r that those calls justify: every element before r was
 //   seen to give false, and r gave true (or r is the end). The scan in
-//   order is one such run.
+//   order is one such run. What the calls saw is kept in two sets of
+//   positions: bits of a 64-bit mask when the bound of the proof
+//   (PORK_LIM, which the C tests, as each proof fixes it) or the array's
+//   size is at most 64 (the same sets, which a prover handles more cheaply
+//   than arrays read and written at chosen indexes), else arrays.
 std::string Translator::scanFirst(const Scan& sc, const std::string& hit, bool calls) {
   // SLV-130: an array runs to its true size, not PORK_CAP.
   const std::string cap = sc.size.empty() ? bound() : sc.size;
   if (calls && sc.stateful) {
-    const std::string body =
-        "unsigned long pork_fb = pork_fs; unsigned long pork_fl = pork_fe < " + cap + " ? pork_fe : " + cap +
-        "; if (pork_fl < pork_fb) pork_fl = pork_fb; _Bool pork_fo[" + cap + "]; _Bool pork_ft[" + cap +
+    // The calls, on element pork_fs each; `seen(v)` records that it gave v.
+    auto callLoop = [&](const std::string& onTrue, const std::string& onFalse) {
+      return "unsigned long pork_fn = 0; while (pork_fn < pork_fl - pork_fb && " + nondet("_Bool") +
+             ") { pork_fs = " + nondet("unsigned long") +
+             "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs < pork_fl); if (" + hit + ") " + onTrue + "; else " +
+             onFalse + "; pork_fn = pork_fn + 1; } pork_fs = " + nondet("unsigned long") +
+             "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs <= pork_fl); ";
+    };
+    // Up to 64 elements (cap is PORK_LIM, which each proof fixes, or an
+    // array's size): bit j of pork_fo (pork_ft) is element pork_fb + j.
+    const std::string bit = "(1ull << (pork_fs - pork_fb))";
+    const std::string masks =
+        "unsigned long long pork_fo = 0; unsigned long long pork_ft = 0; " +
+        callLoop("pork_ft = pork_ft | " + bit, "pork_fo = pork_fo | " + bit) +
+        "{ unsigned long long pork_fw = pork_fs - pork_fb == 64 ? ~0ull : (1ull << (pork_fs - pork_fb)) - 1ull; "
+        "__CPROVER_assume((pork_fo & pork_fw) == pork_fw); } __CPROVER_assume(pork_fs == pork_fl || ((pork_ft >> "
+        "(pork_fs - pork_fb)) & 1ull) != 0); ";
+    const std::string arrays =
+        "_Bool pork_fo[" + cap + "]; _Bool pork_ft[" + cap +
         "]; for (unsigned long pork_fj = pork_fb; pork_fj < pork_fl; pork_fj = pork_fj + 1) { pork_fo[pork_fj] = 0; "
-        "pork_ft[pork_fj] = 0; } unsigned long pork_fn = 0; while (pork_fn < pork_fl - pork_fb && " +
-        nondet("_Bool") + ") { pork_fs = " + nondet("unsigned long") +
-        "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs < pork_fl); if (" + hit +
-        ") pork_ft[pork_fs] = 1; else pork_fo[pork_fs] = 1; pork_fn = pork_fn + 1; } pork_fs = " +
-        nondet("unsigned long") + "; __CPROVER_assume(pork_fb <= pork_fs && pork_fs <= pork_fl); for (unsigned long "
-        "pork_fj = pork_fb; pork_fj < pork_fs; pork_fj = pork_fj + 1) __CPROVER_assume(pork_fo[pork_fj]); "
-        "__CPROVER_assume(pork_fs == pork_fl || pork_ft[pork_fs]); ";
+        "pork_ft[pork_fj] = 0; } " +
+        callLoop("pork_ft[pork_fs] = 1", "pork_fo[pork_fs] = 1") +
+        "for (unsigned long pork_fj = pork_fb; pork_fj < pork_fs; pork_fj = pork_fj + 1) "
+        "__CPROVER_assume(pork_fo[pork_fj]); __CPROVER_assume(pork_fs == pork_fl || pork_ft[pork_fs]); ";
+    const std::string body = "unsigned long pork_fb = pork_fs; unsigned long pork_fl = pork_fe < " + cap +
+                             " ? pork_fe : " + cap + "; if (pork_fl < pork_fb) pork_fl = pork_fb; if (" + cap +
+                             " <= 64) { " + masks + "} else { " + arrays + "} ";
     return scanText(sc, body + "pork_fs;");
   }
   std::string body = "unsigned long pork_fb = pork_fs; while (pork_fs < pork_fe && pork_fs < " + cap + " && !" + hit +
