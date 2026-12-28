@@ -68,6 +68,7 @@ struct RaceOptions {
   // preference are kept apart from the saved answers and the solver
   // preference of the CBMC participants.
   std::optional<StandaloneRacer> standalone = {};
+  bool quiet = false;
 };
 
 SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof& gate);

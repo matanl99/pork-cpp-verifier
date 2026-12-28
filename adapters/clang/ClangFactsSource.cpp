@@ -3105,6 +3105,9 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   }
   const LoanOptions& loans = withImports ? *withImports : loans_;
   ClangTool tool(db_, {file}, std::make_shared<PCHContainerOperations>(), llvm::vfs::createPhysicalFileSystem());
+  if (forceDiagnosticColor)
+    tool.appendArgumentsAdjuster(getInsertArgumentAdjuster(
+        *forceDiagnosticColor ? "-fcolor-diagnostics" : "-fno-color-diagnostics", ArgumentInsertPosition::END));
   // Utan detta letar LibTooling efter clangs inbyggda headers relativt
   // pork-binären och hittar inte t.ex. stddef.h.
   tool.appendArgumentsAdjuster(

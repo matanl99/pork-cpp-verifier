@@ -39,6 +39,64 @@ TEST(TextReport, Stone) {
   EXPECT_EQ(functionLine(pork::Verdict::stone()).out, "a.cpp:3:5: ns::f: stone\n");
 }
 
+TEST(TextReport, AiOutputKeepsQualificationsAndUnmetLevels) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setSilver(true);
+  r.setAiOutput(true);
+  auto f = fact();
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  f.name = "unconditional";
+  r.function(f, v);
+  f.name = "scoped";
+  v.provedFor = "x > 0";
+  r.function(f, v);
+  v.provedFor.clear();
+  f.name = "bounded";
+  v.sizeBound = 8;
+  r.function(f, v);
+  v.sizeBound = 0;
+  f.name = "conditional";
+  v.assumptions = {"output std::cout", "std::fabs", "std::vector size <= 8", pork::Assumption::contractOf("helper")};
+  r.function(f, v);
+  f.name = "no_post";
+  r.setGold(true);
+  v.assumptions.clear();
+  r.function(f, v);
+  f.name = "no_equivalence";
+  r.setDiamond(true);
+  v.gold.status = pork::GoldResult::Status::proved;
+  r.function(f, v);
+  r.finish();
+  EXPECT_FALSE(out.str().contains("unconditional"));
+  EXPECT_TRUE(out.str().contains("scoped: silver (proved for x > 0)"));
+  EXPECT_TRUE(out.str().contains("bounded: silver (up to 8 elements)"));
+  EXPECT_TRUE(out.str().contains("conditional: silver: assuming"));
+  EXPECT_TRUE(out.str().contains("no_post: silver\n"));
+  EXPECT_TRUE(out.str().contains("no_equivalence: gold\n"));
+  EXPECT_TRUE(out.str().contains("trusted=1 io=1 bound=1 unknown=0 contract=1"));
+}
+
+TEST(TextReport, AiOutputGroupsReasonsEvenWithoutSummary) {
+  std::ostringstream out, err;
+  pork::TextReport r(out, err);
+  r.setAiOutput(true);
+  r.setSummary(false);
+  auto f = fact();
+  for (int i = 1; i <= 7; ++i) {
+    f.name = "bad" + std::to_string(i);
+    r.function(f, pork::Verdict::notStone("same reason"));
+  }
+  auto v = pork::Verdict::stone();
+  v.bronze = "unexpected dependency";
+  r.function(fact(), v);
+  r.finish();
+  EXPECT_EQ(out.str(), "7 functions: not-stone: same reason (a.cpp:3: bad1, a.cpp:3: bad2, a.cpp:3: bad3, "
+                       "a.cpp:3: bad4, a.cpp:3: bad5, +2 more)\n"
+                       "a.cpp:3: ns::f: stone: not bronze: unexpected dependency\n");
+}
+
 TEST(TextReport, StoneWithAssumptionsSorted) {
   auto v = pork::Verdict::stone();
   v.assumptions = {"std::fabs", "hypot"};

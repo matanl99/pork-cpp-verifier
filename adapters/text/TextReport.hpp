@@ -74,7 +74,7 @@ class TextReport : public IReport {
   // line with its mark; without emojis `pork: 3 functions: 1 stone, ...` on
   // one line), for the levels stone to notStone of Badge.
   static void summary(std::ostream& out, bool color, VerdictStyle style, unsigned total,
-                      const std::array<SummaryCount, 7>& levels);
+                      const std::array<SummaryCount, 7>& levels, const std::string& suffix = {});
   // Sökvägen i början av raderna som den gavs (som clang och gcc): `given`
   // = absolut sökväg -> stavningen på kommandoraden; annan fil under `cwd`
   // relativt den, annars absolut. Utan anrop: sökvägen som den kom.
@@ -99,6 +99,7 @@ class TextReport : public IReport {
   // SLV-188: the prover that Silver runs (--silver-prover), named as the tool
   // of a limit when the reason does not name one.
   void setProver(std::string prover) { prover_ = std::move(prover); }
+  void setAiOutput(bool on) { aiOutput_ = on; }
   // Sammanfattningen sist på out (--summary, standard på).
   void setSummary(bool on) { summary_ = on; }
   // The classes and files that are wholly Stone, before the last line
@@ -138,6 +139,16 @@ class TextReport : public IReport {
   bool colorOut_;
   bool colorErr_;
   VerdictStyle style_;
+  bool aiOutput_ = false;
+  struct AiRow {
+    std::string locations, verdict;
+    unsigned count = 0;
+  };
+  std::vector<AiRow> aiRows_;
+  std::map<std::string, std::size_t> aiReasons_;
+  std::map<AssumptionKind, unsigned> assumptionCounts_;
+  void aiVerdict(const FunctionFacts& f, const Verdict& v, bool reached, std::string text);
+  void writeAiRows();
   bool summary_ = true;
   bool units_ = false;
   bool silver_ = false;

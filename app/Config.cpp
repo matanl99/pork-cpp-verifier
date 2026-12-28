@@ -51,6 +51,15 @@ std::string_view readSetting(AnalysisConfig& config, std::string_view group,
       return choice(config.level, {"bronze", "silver", "gold", "diamond", "all"},
                     "expected bronze, silver, gold, diamond or all");
     if (name == "jobs") return number(config.jobs);
+  } else if (group == "output") {
+    auto& o = config.output;
+    if (name == "ai_output") return boolean(o.aiOutput);
+    if (name == "progress") return choice(o.progress, {"auto", "yes", "no"}, "expected auto, yes or no");
+    if (name == "color") return choice(o.color, {"auto", "always", "never"}, "expected auto, always or never");
+    if (name == "hints") return choice(o.hints, {"yes", "no"}, "expected yes or no");
+    if (name == "silver_findings") return choice(o.silverFindings, {"first", "all"}, "expected first or all");
+    if (name == "summary") return choice(o.summary, {"yes", "no", "units"}, "expected yes, no or units");
+    if (name == "assumptions") return choice(o.assumptions, {"short", "full"}, "expected short or full");
   } else if (group == "silver") {
     auto& s = config.silver;
     if (name == "prover")
@@ -86,8 +95,8 @@ std::expected<void, std::string> merge(AnalysisConfig& config, const fs::path& p
   }
   for (const auto& [section, entries] : doc) {
     auto group = section.str();
-    if ((group != "analysis" && group != "silver") || !entries.is_table())
-      return std::unexpected(std::format("{}:{}: expected [analysis] or [silver], got '{}'",
+    if ((group != "analysis" && group != "silver" && group != "output") || !entries.is_table())
+      return std::unexpected(std::format("{}:{}: expected [analysis], [silver] or [output], got '{}'",
                                          path.string(), section.source().begin.line, group));
     for (const auto& [key, node] : *entries.as_table()) {
       if (auto why = readSetting(config, group, key.str(), node); !why.empty())

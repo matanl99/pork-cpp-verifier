@@ -55,15 +55,39 @@ analysis with exit code 2. See the [example file](../examples/pork.toml).
 | `[silver]` | `prover`, `effort` | Strings accepted by `--silver-prover` and `--silver-effort`. Gold and Diamond require CBMC. |
 | `[silver]` | `jobs`, `memory`, `timeout`, `budget`, `hunt` | Integers for the corresponding `--silver-*` options. Times are in seconds and memory is in MB. |
 | `[silver]` | `eva`, `fuzz_reach`, `strict`, `counterexample` | Booleans for `--silver-eva`, `--silver-fuzz-reach`, `--silver-strict` and `--silver-counterexample`. |
+| `[output]` | `ai_output` | Boolean for `--ai-output`. |
+| `[output]` | `progress`, `color`, `hints`, `silver_findings`, `summary`, `assumptions` | Strings accepted by the corresponding options, e.g. `summary = "no"`. |
 
-Pork validates both tables and applies the Silver settings only when
+Pork validates all three tables and applies the Silver settings only when
 Silver or higher is selected. Omit `eva` and `fuzz_reach` to let Pork detect
 the tools. An explicit `false` disables the step. Use `budget = 0` to
 disable the shared time limit even when Silver auto is enabled.
 
 ## Output
 
-Pork writes one line per function on stdout, sorted by file and line:
+Use `pork --ai-output --silver file.cpp -- -std=c++23` to see which
+functions still need work. Pork shows each function below the requested
+level, including trusted bodies and unmet Bronze dependencies. The default
+target is Stone with any declared Bronze dependencies. A proof with a size
+bound, a restricted domain, assumptions or entry requirements stays visible
+even when it reaches the target.
+
+The compact report groups identical verdicts with the same reason and
+shows the first five locations and names with the total count. The final
+summary still covers all functions. It counts assumptions by kind across
+the full verdicts, once per function and assumption as in `--verdicts-out`,
+before grouping trusted names. Use `--explain=HLP-…` for help or rerun
+without `--ai-output` for traces and all names. Exit codes and JSON output
+are unchanged.
+
+The defaults are `--progress=no`, `--color=never`, `--hints=yes`,
+`--silver-findings=first`, `--summary=yes` and `--assumptions=short`.
+An explicit setting in `[output]` overrides these defaults and a command-line
+option overrides both, in either order. The compact view omits routine
+warnings, cache reports and automatic induction statistics. Errors and
+violated requirements still go to stderr.
+
+By default Pork writes one line per function on stdout, sorted by file and line:
 
 ```
 file:line:col: name: diamond[: assuming a, b]

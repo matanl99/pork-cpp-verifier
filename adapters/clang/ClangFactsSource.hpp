@@ -157,6 +157,7 @@ class ClangFactsSource : public IFactsSource {
   // SHD-2, for a delivery: per source file, the linker name of each
   // delivered function -> its usrs.
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
+  std::optional<bool> forceDiagnosticColor;
   DeliveryFacts delivery;
   // Called after each translation unit (done of total, the unit's file),
   // from the thread that analysed it.

@@ -247,6 +247,82 @@ void TextReport::clearProgress() {
   progressShown_ = false;
 }
 
+namespace {
+void loanDetails(std::ostream& out, const FunctionFacts& f) {
+  if (f.loans) {
+    out << "  loans: ";
+    if (*f.loans) out << "rejected: " << **f.loans;
+    else out << "ok";
+    out << (f.rulesRejected ? "; local: rejected\n" : "; local: ok\n");
+  }
+}
+
+void findingDetails(std::ostream& out, const Verdict& v, bool allFindings) {
+  if (allFindings && v.kind == Verdict::Kind::stone)
+    for (const std::string& line : v.findings) out << "  finding: " << line << '\n';
+  for (const std::string& line : v.flow) out << "  flow: " << line << '\n';
+  for (const std::string& line : v.flowOracle) out << "  flow oracle: " << line << '\n';
+}
+}  // namespace
+
+// Count the same assumption entries as --verdicts-out, before shortening
+// class names. A restricted proof must remain visible even at the target.
+void TextReport::aiVerdict(const FunctionFacts& f, const Verdict& v, bool reached, std::string text) {
+  std::string last;
+  for (const auto& a : v.assumptions) {
+    auto shown = a.shown();
+    if (shown == last) continue;
+    ++assumptionCounts_[a.kind];
+    last = std::move(shown);
+  }
+  const bool failedBronze = v.bronze && !v.bronze->empty();
+  if (reached && !failedBronze && !v.sizeBound && v.provedFor.empty() && v.assumptions.empty() &&
+      f.requirements.empty() && v.unchecked.empty() && v.flow.empty() && v.flowOracle.empty() && !f.loans)
+    return;
+
+  // Keep the first line (a reason can be followed by a trace), including
+  // its qualifications. Never fold across levels, bounds or assumptions.
+  text = text.substr(0, text.find('\n'));
+  if (v.diamond && !v.diamond->proved) {
+    // The full detail can include a counterexample after the reason.
+    const auto& detail = v.diamond->detail;
+    const auto first = detail.substr(0, detail.find('\n'));
+    if (!first.empty() && !text.contains(first)) text += ": " + first;
+  }
+  if (hints_) text += helpSuffix(v);
+  std::ostringstream details;
+  loanDetails(details, f);
+  findingDetails(details, v, allFindings_);
+
+  std::size_t index = aiRows_.size();
+  if ((!v.reason.empty() || failedBronze || !v.gold.detail.empty()) && details.view().empty())
+    index = aiReasons_.try_emplace(text, index).first->second;
+  if (index == aiRows_.size()) {
+    if (!details.view().empty()) {
+      text += "\n" + details.str();
+      text.pop_back();  // writeAiRows supplies the last newline
+    }
+    aiRows_.push_back({"", std::move(text)});
+  }
+  auto& row = aiRows_[index];
+  if (++row.count <= 5) {
+    if (row.count > 1) row.locations += ", ";
+    row.locations += displayPath(f.file) + ":" + std::to_string(f.line) + ": " + f.name;
+  }
+}
+
+void TextReport::writeAiRows() {
+  for (const auto& row : aiRows_) {
+    if (row.count == 1) out_ << row.locations << ": " << row.verdict;
+    else {
+      out_ << row.count << " functions: " << row.verdict << " (" << row.locations;
+      if (row.count > 5) out_ << ", +" << row.count - 5 << " more";
+      out_ << ')';
+    }
+    out_ << '\n';
+  }
+}
+
 void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   clearProgress();
   Look look{colorOut_, style_, fullAssumptions_};
@@ -326,62 +402,63 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       ++ownReasons_;
     }
   }
-  out_ << leading(look, p.mark);
-  if (p.noAnswer) out_ << emoji(Mark::timeout) << ' ';  // `🗿 ⏳ a.cpp:3:5: f: stone: not silver: …`
-  where(out_, f.file, f.line, f.column);
-  out_ << f.name << ':';
-  if (look.words()) out_ << ' ' << p.word << p.rest;
-  else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
-  if (hints_) out_ << helpSuffix(v);
-  if (gold_ && v.kind == Verdict::Kind::silver && v.uniqueness != U::notRun && v.uniqueness != U::unsupported) {
-    out_ << "\n  POST return values per input: " << uniqueness;
-    if (!v.uniquenessWitness.empty()) {
-      std::string_view witness = v.uniquenessWitness;
-      if (witness.ends_with('\n')) witness.remove_suffix(1);
-      out_ << '\n' << witness;
-    }
-  }
-  out_ << '\n';
-  if (f.loans) {
-    out_ << "  loans: ";
-    if (*f.loans) out_ << "rejected: " << **f.loans;
-    else out_ << "ok";
-    out_ << (f.rulesRejected ? "; local: rejected\n" : "; local: ok\n");
-  }
   // SLV-188: what stopped Silver, and how to prove the function past it.
   const std::optional<Limit> limit =
       v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit, v.stop) : std::nullopt;
-  if (!v.unchecked.empty()) {
-    // SLV-150: what Silver did not check, beyond the model or at all.
-    out_ << (notSilverKind(v.reason) == "model limit" ? "  unchecked beyond the model: " : "  unchecked: ");
-    for (std::size_t i = 0; i < v.unchecked.size(); ++i) out_ << (i == 0 ? "" : ", ") << v.unchecked[i];
+  if (aiOutput_) {
+    const bool reached = diamond_ ? diamond : gold_ ? gold : silver_ ? v.kind == Verdict::Kind::silver : v.isStone();
+    std::string text = leading(look, p.mark);
+    if (p.noAnswer) text += std::string(emoji(Mark::timeout)) + ' ';
+    if (look.words()) text += p.word;
+    text += !look.words() && p.rest.starts_with(": ") ? p.rest.substr(2) : p.rest;
+    aiVerdict(f, v, reached, std::move(text));
+  } else {
+    out_ << leading(look, p.mark);
+    if (p.noAnswer) out_ << emoji(Mark::timeout) << ' ';  // `🗿 ⏳ a.cpp:3:5: f: stone: not silver: …`
+    where(out_, f.file, f.line, f.column);
+    out_ << f.name << ':';
+    if (look.words()) out_ << ' ' << p.word << p.rest;
+    else out_ << (p.rest.starts_with(": ") ? p.rest.substr(1) : p.rest);  // `🗿 parse: not bronze: …`
+    if (hints_) out_ << helpSuffix(v);
+    if (gold_ && v.kind == Verdict::Kind::silver && v.uniqueness != U::notRun && v.uniqueness != U::unsupported) {
+      out_ << "\n  POST return values per input: " << uniqueness;
+      if (!v.uniquenessWitness.empty()) {
+        std::string_view witness = v.uniquenessWitness;
+        if (witness.ends_with('\n')) witness.remove_suffix(1);
+        out_ << '\n' << witness;
+      }
+    }
     out_ << '\n';
+    loanDetails(out_, f);
+    if (!v.unchecked.empty()) {
+      // SLV-150: what Silver did not check, beyond the model or at all.
+      out_ << (notSilverKind(v.reason) == "model limit" ? "  unchecked beyond the model: " : "  unchecked: ");
+      for (std::size_t i = 0; i < v.unchecked.size(); ++i) out_ << (i == 0 ? "" : ", ") << v.unchecked[i];
+      out_ << '\n';
+    }
+    if (limit) out_ << "  limit: " << limitText(*limit) << '\n';
+    if (hints_ && inductionStats_ && v.safetyTimedOut && p.unanswered) {
+      unsigned missed = v.loopsSeen - v.loopsMatched;
+      if (missed)
+        out_ << "  induction: " << missed << (missed == 1 ? " loop did" : " loops did")
+             << " not match an induction form in this function. Try isolating the loop in a helper with a contract.\n";
+      else if (v.loopsMatched && v.retriedUnrolled)
+        out_ << "  induction: the proof matched a loop form but needed an unrolled retry. "
+                "Try isolating the loop in a helper with a contract.\n";
+      else if (!v.unmatchedCallee.empty())
+        out_ << "  induction: a loop in " << v.unmatchedCallee
+             << " did not match an induction form. Try a contract on that function.\n";
+    }
+    findingDetails(out_, v, allFindings_);
+    if (v.diamond) {
+      const auto& d = *v.diamond;
+      out_ << "  equivalent to " << d.binding.name << " [" << d.binding.reference << "] at "
+           << displayLocation(d.binding.location) << ", domain " << d.domain << ", " << d.status << '\n';
+      for (const auto& h : d.shared) out_ << "  shared helper " << h << '\n';
+      if (!d.detail.empty() && !v.reason.contains(d.detail)) out_ << "  " << d.detail << '\n';
+    }
+    if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;
   }
-  if (limit) out_ << "  limit: " << limitText(*limit) << '\n';
-  if (hints_ && inductionStats_ && v.safetyTimedOut && p.unanswered) {
-    unsigned missed = v.loopsSeen - v.loopsMatched;
-    if (missed)
-      out_ << "  induction: " << missed << (missed == 1 ? " loop did" : " loops did")
-           << " not match an induction form in this function. Try isolating the loop in a helper with a contract.\n";
-    else if (v.loopsMatched && v.retriedUnrolled)
-      out_ << "  induction: the proof matched a loop form but needed an unrolled retry. "
-              "Try isolating the loop in a helper with a contract.\n";
-    else if (!v.unmatchedCallee.empty())
-      out_ << "  induction: a loop in " << v.unmatchedCallee
-           << " did not match an induction form. Try a contract on that function.\n";
-  }
-  if (allFindings_ && v.kind == Verdict::Kind::stone)
-    for (const std::string& line : v.findings) out_ << "  finding: " << line << '\n';
-  for (const std::string& line : v.flow) out_ << "  flow: " << line << '\n';
-  for (const std::string& line : v.flowOracle) out_ << "  flow oracle: " << line << '\n';
-  if (v.diamond) {
-    const auto& d = *v.diamond;
-    out_ << "  equivalent to " << d.binding.name << " [" << d.binding.reference << "] at "
-         << displayLocation(d.binding.location) << ", domain " << d.domain << ", " << d.status << '\n';
-    for (const auto& h : d.shared) out_ << "  shared helper " << h << '\n';
-    if (!d.detail.empty() && !v.reason.contains(d.detail)) out_ << "  " << d.detail << '\n';
-  }
-  if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;
   if (json_ != nullptr) {
     VerdictParts plain = verdictParts(v, f.requirements, Look{false, style_, true}, gold, diamond);
     std::ostringstream loc;
@@ -523,6 +600,7 @@ void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
 }
 
 void TextReport::warning(const Warning& w) {
+  if (aiOutput_) return;
   clearProgress();
   Look look{colorErr_, style_};
   err_ << leading(look, Mark::warning);
@@ -532,7 +610,7 @@ void TextReport::warning(const Warning& w) {
 
 // A hint (`a.cpp:12:5: note: ... [HLP-FAST-BREAK-1]`); none with --hints=no.
 void TextReport::note(const Warning& n) {
-  if (!hints_) return;
+  if (aiOutput_ || !hints_) return;
   clearProgress();
   Look look{colorErr_, style_};
   where(err_, n.file, n.line, n.column);
@@ -541,6 +619,7 @@ void TextReport::note(const Warning& n) {
 
 // En varning från pork själv, utan plats (en trust-post utan verkan).
 void TextReport::notice(const std::string& message) {
+  if (aiOutput_) return;
   clearProgress();
   Look look{colorErr_, style_};
   err_ << leading(look, Mark::warning) << "pork: " << keyword(look, "warning:") << message << '\n';
@@ -677,7 +756,7 @@ std::string TextReport::leadingMark(bool color, VerdictStyle style, Badge badge)
 }
 
 void TextReport::summary(std::ostream& out, bool color, VerdictStyle style, unsigned total,
-                         const std::array<SummaryCount, 7>& levels) {
+                         const std::array<SummaryCount, 7>& levels, const std::string& suffix) {
   Look look{color, style};
   std::string pig = mark(color, style);
   out << (pig.empty() ? "pork:" : pig) << ' ' << total << (total == 1 ? " function" : " functions") << ':';
@@ -689,7 +768,7 @@ void TextReport::summary(std::ostream& out, bool color, VerdictStyle style, unsi
       if (!levels[i].shown) continue;
       out << emoji(kMarks[i]) << ' ' << levels[i].reached;
       if (look.words()) out << ' ' << paint(color, kColours[i], word(i));
-      out << levels[i].note << '\n';
+      out << levels[i].note << (i == 6 ? suffix : "") << '\n';
     }
   } else {
     const char* sep = " ";
@@ -698,13 +777,14 @@ void TextReport::summary(std::ostream& out, bool color, VerdictStyle style, unsi
       out << sep << levels[i].reached << ' ' << paint(color, kColours[i], word(i)) << levels[i].note;
       sep = ", ";
     }
-    out << '\n';
+    out << suffix << '\n';
   }
 }
 
 // SLV-89: sist, vilka som inte fick något svar och hur de prövas var för sig.
 void TextReport::finish() {
   clearProgress();
+  if (aiOutput_) writeAiRows();
   // The summary: per level the functions that reached it or a higher one
   // (Gold also counts towards Silver, Bronze and Stone),
   // and Diamond, then trusted and not-stone. Always show not-stone and,
@@ -741,13 +821,20 @@ void TextReport::finish() {
     };
     std::array<SummaryCount, 7> levels;
     for (int i = 0; i < 7; ++i) levels[i] = {reached[i], note(i), shown(i)};
-    summary(out_, colorOut_, style_, total, levels);
+    std::string tail;
+    if (aiOutput_) {
+      tail = "; assumptions:";
+      for (auto kind : {AssumptionKind::trusted, AssumptionKind::io, AssumptionKind::bound, AssumptionKind::unknown,
+                        AssumptionKind::contract, AssumptionKind::derived})
+        tail += " " + std::string(kindName(kind)) + "=" + std::to_string(assumptionCounts_[kind]);
+    }
+    summary(out_, colorOut_, style_, total, levels, tail);
   }
   if (summary_ && inductionStats_)
     err_ << "pork: silver: induction: " << loopsMatched_ << " of " << loopsSeen_
          << (loopsSeen_ == 1 ? " loop" : " loops") << " matched a form, " << loopsInSilver_ << " in Silver functions without an unrolled retry, "
          << loopsRetried_ << " retried by unrolling\n";
-  if (summary_ && !scopedFunctions_.empty()) {
+  if (!aiOutput_ && summary_ && !scopedFunctions_.empty()) {
     out_ << "  Outside the following ranges the proof gives no guarantee.\n";
     for (const auto& entry : scopedFunctions_) out_ << "    " << entry << '\n';
   }
@@ -758,6 +845,7 @@ void TextReport::finish() {
   else if (!silver_ && counts_[0] + counts_[1] + counts_[2] > 0)
     err_ << "pork: stone checks lifetimes, loans and ownership, not values: index bounds, overflow, division by "
             "zero and other run-time errors are checked by --silver\n";
+  if (aiOutput_) return;
   // SLV-149: the functions that are not silver, per kind of answer:
   // `pork: silver: 5 not silver: 2 errors, 1 model limit, 2 no answer`.
   if (summary_ && !notSilverKinds_.empty()) {

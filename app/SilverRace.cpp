@@ -270,6 +270,7 @@ struct Race {
     Answer independent{base.at(f.usr), {}, 0};
     StandaloneAttempt attempted;
     auto announce = [&] {
+      if (options.quiet) return;
       std::cerr << "pork: silver: " << f.name << " stage=" << stage << " " << options.standalone->name
                 << " budget=" << seconds << "s\n";
     };
@@ -282,8 +283,9 @@ struct Race {
       const auto& root = growth == options.growth ? f : wide.at(f.usr);
       const bool bounded = stage == 2 && root.c && *root.c && !(*root.c)->proofDomain.empty();
       participants.push_back(&engine(solver, growth, bounded));
-      std::cerr << "pork: silver: " << f.name << " stage=" << stage << " cbmc:" << solver
-                << " growth=" << growth << " budget=" << seconds << "s\n";
+      if (!options.quiet)
+        std::cerr << "pork: silver: " << f.name << " stage=" << stage << " cbmc:" << solver
+                  << " growth=" << growth << " budget=" << seconds << "s\n";
     }
 
 
@@ -381,8 +383,9 @@ struct Race {
     }
     if (!observation.empty()) std::cerr << observation << "\n";
     if (standalone && attempted.outcome != StandaloneAttempt::Outcome::proved) {
-      std::cerr << "pork: silver: " << f.name << " stage=" << stage << " " << options.standalone->name
-                << " no proof: " << attempted.detail << "\n";
+      if (!options.quiet)
+        std::cerr << "pork: silver: " << f.name << " stage=" << stage << " " << options.standalone->name
+                  << " no proof: " << attempted.detail << "\n";
       standalone = attempted.outcome == StandaloneAttempt::Outcome::stopped;
     }
     if (error) std::rethrow_exception(error);
@@ -426,12 +429,13 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
       if (hint) {
         auto preferred = std::ranges::find(solvers, hint->solver);
         std::rotate(solvers.begin(), preferred, preferred + 1);
-        std::cerr << "pork: silver: " << f.name << " preferred=cbmc:" << hint->solver
-                  << " growth=" << hint->growth << "\n";
+        if (!opts.quiet)
+          std::cerr << "pork: silver: " << f.name << " preferred=cbmc:" << hint->solver
+                    << " growth=" << hint->growth << "\n";
       }
       bool standalone = opts.standalone && closedForStandaloneProof(base.at(id), f) && opts.standalone->admits(f);
       const bool first = standalone && !opts.cache.proveAgain && opts.standalone->preferred(f);
-      if (first) std::cerr << "pork: silver: " << f.name << " preferred=" << opts.standalone->name << "\n";
+      if (first && !opts.quiet) std::cerr << "pork: silver: " << f.name << " preferred=" << opts.standalone->name << "\n";
       auto a = race.round(f, 1, solvers, budget, hint, standalone, first);
       if (a.verdict.kind != Verdict::Kind::silver && !a.hasFinding()) {
         bool exhausted;
@@ -445,7 +449,7 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
         }
         if (!exhausted) a = race.round(f, 2, solvers, budget, hint, standalone, first);
       }
-      if (a.verdict.kind == Verdict::Kind::silver || a.hasFinding())
+      if (!opts.quiet && (a.verdict.kind == Verdict::Kind::silver || a.hasFinding()))
         std::cerr << "pork: silver: " << f.name << " winner=" << a.source()
                   << (a.standalone.empty() ? " growth=" + std::to_string(a.growth) : std::string()) << "\n";
       if (a.verdict.kind == Verdict::Kind::silver && a.usedSolver && !a.fallback && !winner.save(a))
@@ -471,7 +475,7 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
     race.restore(verdicts, wanted, selected);
     for (const auto& [key, e] : race.engines) {
       auto total = e->cache.hits() + e->cache.misses();
-      if (total)
+      if (total && !opts.quiet)
         std::cerr << "pork: silver: cbmc:" << key.solver << " growth=" << key.growth << " "
                   << e->cache.hits() << " of " << total << " from cache\n";
     }

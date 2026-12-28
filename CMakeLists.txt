@@ -759,6 +759,9 @@ add_test(NAME system_includes
 add_test(NAME color
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_color.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/color)
+add_test(NAME ai_output
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ai_output.py $<TARGET_FILE:pork>)
+set_tests_properties(ai_output PROPERTIES LABELS silver TIMEOUT 180)
 add_test(NAME short_output
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_short_output.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/short_output)

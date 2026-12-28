@@ -10,6 +10,10 @@ namespace pork {
 struct AnalysisConfig {
   std::optional<std::string> level;
   std::optional<unsigned> jobs;
+  struct Output {
+    std::optional<bool> aiOutput;
+    std::optional<std::string> progress, color, hints, silverFindings, summary, assumptions;
+  } output;
   struct Silver {
     std::optional<std::string> prover, effort;
     std::optional<unsigned> jobs, memory, timeout, budget, hunt;
