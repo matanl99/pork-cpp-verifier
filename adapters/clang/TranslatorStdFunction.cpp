@@ -33,11 +33,15 @@ void Translator::scanStdFunctions() {
   for (auto& [v, g] : stdFunctions_)
     for (const FunctionTarget& t : g->targets)
       if (t.lambda != nullptr && g->reason.empty())
-        for (const LambdaCapture& cap : t.lambda->captures())
-          if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
-              cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType()))
+        for (const LambdaCapture& cap : t.lambda->captures()) {
+          if (cap.capturesThis()) {
+            g->reason = std::string("a lambda in a std::function that ") + starThisReason;
+          } else if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
+                     cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType())) {
             g->reason = "a lambda in a std::function that copies " + cv->getType().getAsString() +
                         ", which runs a user-provided copy constructor (not translated yet)";
+          }
+        }
 }
 
 // The argument of a std algorithm without its copy into the parameter.

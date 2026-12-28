@@ -2096,7 +2096,12 @@ A lambda shall be allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars; init
 captures per STN-219; of references only a reference parameter, STN-155, and a local
 reference captured by copy, STN-146), returns void or a value type, and is
-only called. A lambda may also return a `const T&`, T a value type, under
+only called. `[*this]` captures a copy of the current object
+([expr.prim.lambda.capture]): it is allowed when the class is a value
+type, and is then a capture by copy as `[c = *this]` is (the closure owns
+the copy, a closure with only such captures is a value type, STN-199
+takes it as one, and a loan into the copy is a loan of the closure).
+Silver does not translate it yet (`captures *this`). A lambda may also return a `const T&`, T a value type, under
 the rule for functions (STN-10): the reference shall point into a `const&`
 parameter of the lambda (`[](const auto& x) -> const auto& { return x; }`),
 not into a value parameter, a capture or a local, and the loan model

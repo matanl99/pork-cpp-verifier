@@ -674,6 +674,13 @@ Reason Checker::captures(const LambdaExpr& le) {
   }
   if (mutableLambda(le) && !explicitObject) return std::string("mutable lambda (state between calls)");
   for (const LambdaCapture& c : le.captures()) {
+    if (c.capturesThis() && c.getCaptureKind() == LCK_StarThis) {
+      const auto* md = dyn_cast<CXXMethodDecl>(le.getLambdaClass()->getDeclContext());
+      QualType self = md != nullptr ? md->getFunctionObjectParameterType() : QualType();
+      if (self.isNull()) return std::string("lambda captures '*this'");
+      if (auto w = types_.whyNotValue(self)) return "lambda captures '*this' of type " + types_.typeName(self) + *w;
+      continue;
+    }
     if (c.capturesThis()) return std::string("lambda captures 'this'");
     if (!c.capturesVariable()) return std::string("unsupported lambda capture");
     const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());

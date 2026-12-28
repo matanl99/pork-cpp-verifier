@@ -538,11 +538,15 @@ class TypeRules {
   // reference, no `this`) and whose call operator is const (not mutable): it
   // owns its state like a struct of those values, so it is a value type
   // (`auto make_adder(int n) { return [n](int x) { return x + n; }; }`).
+  // `*this` captures a copy of the current object ([expr.prim.lambda.capture]),
+  // a field of the closure like `[c = *this]`; the fields are checked below.
   bool valueClosure(const CXXRecordDecl& rd) {
     if (!rd.isLambda()) return false;
-    for (const LambdaCapture& c : rd.captures())
+    for (const LambdaCapture& c : rd.captures()) {
+      if (c.capturesThis() && c.getCaptureKind() == LCK_StarThis) continue;
       if (c.capturesThis() || c.capturesVLAType() || !c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy)
         return false;
+    }
     for (const FieldDecl* f : rd.fields())
       if (f->getType()->isReferenceType() || whyNotValue(f->getType())) return false;
     const CXXMethodDecl* op = rd.getLambdaCallOperator();

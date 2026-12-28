@@ -1149,6 +1149,7 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le) {
   const CXXRecordDecl& closure = *op.getParent();
   // STN-218: the closure as an explicit object parameter has no C form yet.
   if (op.isExplicitObjectMemberFunction()) return fail("lambda with an explicit object parameter");
+  if (capturesStarThis(closure)) return fail(starThisReason);
   if (auto it = lambdaNames_.find(&op); it != lambdaNames_.end()) return it->second;
   std::string name = out_.name + "__l" + std::to_string(lambdaNames_.size());
   lambdaNames_[&op] = name;
@@ -1266,6 +1267,7 @@ std::string Translator::captureArgs(const LambdaExpr& le, const VarDecl* lambdaV
 
 Text Translator::lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
                 const std::vector<std::string>& args) {
+  if (capturesStarThis(*le.getLambdaClass())) return fail(starThisReason);
   // STN-219: an init capture's value is taken where the lambda is made; only
   // a local lambda variable keeps it (a lambda argument would evaluate the
   // initializer at every call).

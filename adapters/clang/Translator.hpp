@@ -633,6 +633,14 @@ class Translator {
   std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);
   // The C function of a lambda's call operator; `le`, its expression when
   // there is one, places it (else the closure class does).
+  // `[*this]`: the body's `this` is the closure's copy of the object,
+  // which the C form of a lambda has no place for yet (not translated).
+  static bool capturesStarThis(const CXXRecordDecl& closure) {
+    for (const LambdaCapture& c : closure.captures())
+      if (c.capturesThis()) return true;
+    return false;
+  }
+  static constexpr const char* starThisReason = "captures *this (not translated yet)";
   Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le);
   std::string captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar);
   Text lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,

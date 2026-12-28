@@ -1142,6 +1142,7 @@ Text Translator::local(const VarDecl& vd) {
   if (const CXXRecordDecl* rd = vd.getType()->getAsCXXRecordDecl(); rd != nullptr && rd->isLambda()) {
     const auto* le = dyn_cast<LambdaExpr>(init->IgnoreImplicit());
     if (le == nullptr) return fail("lambda variable '" + name + "'");
+    if (capturesStarThis(*le->getLambdaClass())) return fail(starThisReason);
     lambdaVars_[&vd] = le;
     std::string out;  // kopiorna tas nu
     auto captureInit = le->capture_init_begin();
