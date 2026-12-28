@@ -1,6 +1,7 @@
 // Algorithms with a variable output length. Stone checks disjointness
 // (STN-77). Silver checks the actual writes, including model limits.
 #include "Translator.hpp"
+#include "Comparators.hpp"
 
 using namespace clang;
 
@@ -101,36 +102,135 @@ std::expected<Translator::Iter, std::string> Translator::filteredCopy(
 // on equality. This preserves the specified multiplicities of duplicates.
 std::expected<Translator::Iter, std::string> Translator::setOperation(
     const CallExpr& c, const std::string& n, bool indexOnly) {
-  if (c.getNumArgs() != 5 || policyFirst(c)) return fail(n + " with these arguments (not translated yet)");
-  auto left = algoRange(n, c.getArg(0), c.getArg(1), true);
+  const bool ranges = n.starts_with("std::ranges::"), includes = n.ends_with("::includes");
+  const unsigned first = ranges ? 1 : 0;
+  unsigned end = c.getNumArgs();
+  if (ranges) {
+    if (end < 6 || !isa<CXXDefaultArgExpr>(c.getArg(end - 1)) || !isa<CXXDefaultArgExpr>(c.getArg(end - 2)))
+      return fail(n + " with projections (not translated yet)");
+    end -= 2;
+    if (!includes && !discarded(c)) return fail(n + " with a used composite result");
+  } else if (policyFirst(c)) {
+    return fail(n + " with an execution policy");
+  }
+  const bool whole = ranges && end == first + (includes ? 3 : 4);
+  const unsigned dest = first + (whole ? 2 : 4), ci = dest + (includes ? 0 : 1);
+  if (end < ci || end > ci + 1) return fail(n + " with these arguments");
+  auto input = [&](unsigned arg) -> std::expected<AlgoRange, std::string> {
+    const Expr* x = c.getArg(arg);
+    if (whole) return wholeRange(n, x);
+    const Expr* y = c.getArg(arg + 1);
+    if (auto pos = positionRange(n, x, y, true, true)) return *pos;
+    if (const Expr* span = wholeSpan(x, y)) return spanRange(n, span, true, true);
+    return algoRange(n, x, y, true, true);
+  };
+  auto left = input(first);
   if (!left) return std::unexpected(left.error());
-  auto right = algoRange(n, c.getArg(2), c.getArg(3), true);
+  auto right = input(first + (whole ? 1 : 2));
   if (!right) return std::unexpected(right.error());
   const auto& a = *left;
   const auto& b = *right;
-  QualType type = elementOf(a).getCanonicalType();
-  if (!vectorSpec(a.spec) || !vectorSpec(b.spec) || !type->isIntegerType() || type->isBooleanType() ||
-      !ctx_.hasSameType(type, elementOf(b).getCanonicalType()))
-    return fail(n + " needs vectors of the same integer type (not translated yet)");
-  auto out = vectorOutput(c, n, 4, type, indexOnly);
+  QualType type = elementOf(a).getCanonicalType().getUnqualifiedType();
+  const auto* rd = type->getAsCXXRecordDecl();
+  if (!ctx_.hasSameUnqualifiedType(type, elementOf(b)) ||
+      (!type->isIntegralOrEnumerationType() && (!rd || !rd->isTriviallyCopyable() || rd->getNumBases())))
+    return fail(n + " with these element types");
+
+  const Expr* comp = end > ci && !isa<CXXDefaultArgExpr>(c.getArg(ci)) ? c.getArg(ci) : nullptr;
+  bool descending = false;
+  if (comp) {
+    if (auto order = orderObject(comp)) {
+      descending = *order;
+      const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(comp->getType()->getAsCXXRecordDecl());
+      if (spec && spec->getTemplateArgs().size() == 1) {
+        QualType arg = spec->getTemplateArgs()[0].getAsType();
+        if (!arg->isVoidType() && !ctx_.hasSameUnqualifiedType(type, arg)) return fail(n + " with a converting order");
+      }
+      comp = nullptr;
+    }
+  }
+  const FunctionDecl* own = nullptr;
+  if (!comp && rd) {
+    auto ops = userOrdering(rd, descending);
+    if (ops.size() != 1) return fail(n + " with this class order");
+    own = ops.front();
+    for (const ParmVarDecl* p : own->parameters())
+      if (!readsKey(p->getType(), type)) return fail(n + " with a converting comparison");
+    if (own->getOverloadedOperator() == OO_Spaceship ? !isOrdering(own->getReturnType())
+                                                     : !own->getReturnType()->isBooleanType())
+      return fail(n + " with this comparison result");
+    out_.orderChecked.insert(usrOf(*own));
+  }
+  auto less = [&](const std::string& x, const std::string& y) -> Text {
+    if (comp) {
+      auto call = binaryCall(n, comp, type, x, type, y);
+      if (!call) return std::unexpected(call.error());
+      if (!call->op->getReturnType()->isBooleanType()) return fail(n + " with a non-bool comparison");
+      out_.orderChecked.insert(usrOf(*call->op));
+      return "({ " + call->bind + call->call + "; })";
+    }
+    if (own) {
+      TRY(cmp, isa<CXXMethodDecl>(own) ? keyMethodCall(*own, x, {y}) : keyMethodCall(*own, "", {x, y}));
+      std::string test = own->getOverloadedOperator() == OO_Spaceship ? (descending ? " > 0" : " < 0") : "";
+      return "(" + cmp + test + ")";
+    }
+    return "(" + x + (descending ? " > " : " < ") + y + ")";
+  };
+  auto at = [](const AlgoRange& r, const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  std::string code = "({ " + rangeHead(a, n) + rangeHead(b, n);
+  if (comp || own) {
+    // Check strict weak ordering across both ranges, including comparisons
+    // between keys which never meet during the merge.
+    std::string na = "(" + a.l + " - " + a.f + ")", total = "(" + na + " + " + b.l + " - " + b.f + ")";
+    std::string pre = quoted("precondition of '" + n + "': strict weak ordering");
+    code += "if (" + total + " != 0) { ";
+    for (auto v : {"x", "y", "z"}) {
+      std::string p = a.f + "_pick" + v;
+      code += "unsigned long " + p + " = " + nondet("unsigned long") + " % " + total + "; " + a.et + " pork_" + v +
+              " = " + p + " < " + na + " ? " + at(a, a.f + " + " + p) + " : " + at(b, b.f + " + (" + p + " - " + na + ")") + "; ";
+    }
+    for (std::string pair : {"xx", "xy", "yx", "yz", "zy", "xz", "zx"}) {
+      TRY(test, less("pork_" + pair.substr(0, 1), "pork_" + pair.substr(1)));
+      code += "_Bool pork_" + pair + " = " + test + "; ";
+    }
+    code += "__CPROVER_assert(!pork_xx && (!(pork_xy && pork_yz) || pork_xz) && "
+            "(pork_xy || pork_yx || pork_yz || pork_zy || (!pork_xz && !pork_zx)), " + pre + "); } ";
+  }
+  auto sorted = [&](const AlgoRange& r, const std::string& which) -> Text {
+    if (!own && !comp && !descending) return checkSorted(r, n, which);
+    std::string s = r.f + "_sorted";
+    TRY(inversion, less(at(r, s), at(r, s + " - 1")));
+    return "for (unsigned long " + s + " = " + r.f + "; " + inRange(r, s) + "; ++" + s +
+           ") { if (" + s + " != " + r.f + ") __CPROVER_assert(!" + inversion + ", " +
+           quoted("precondition of '" + n + "': " + which + " range is sorted") + "); } ";
+  };
+  TRY(sa, sorted(a, "first"));
+  TRY(sb, sorted(b, "second"));
+  std::string i = a.f + "_pos", j = b.f + "_pos";
+  std::string x = at(a, i), y = at(b, j);
+  TRY(xy, less(x, y));
+  TRY(yx, less(y, x));
+  code += sa + sb + "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
+  std::string loop = "while (" + inRange(a, i) + " && " + inRange(b, j) + ") { ";
+  if (includes)
+    return Iter{a.first.container, code + loop + "if (" + yx + ") break; if (!" + xy + ") ++" + j +
+                "; ++" + i + "; } " + j + " == " + b.l + "; })"};
+  auto out = vectorOutput(c, n, dest, type, indexOnly);
   if (!out) return std::unexpected(out.error());
   if (out->object == a.o || out->object == b.o) return fail(n + " into its input (not translated yet)");
-
-  const bool intersection = n == "std::set_intersection", unite = n == "std::set_union";
-  std::string i = a.f + "_pos", j = b.f + "_pos";
-  std::string x = a.o + a.data + "[" + i + "]", y = b.o + b.data + "[" + j + "]";
+  const bool intersection = n.ends_with("::set_intersection"), unite = n.ends_with("::set_union");
+  const bool bothTails = unite || n.ends_with("::set_symmetric_difference");
   std::string emitX = writeElement(*out, x, n), emitY = writeElement(*out, y, n);
-  std::string code = "({ " + rangeHead(a, n) + rangeHead(b, n) + out->setup +
-                     checkSorted(a, n, "first") + checkSorted(b, n, "second") +
-                     "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
-  code += "while (" + inRange(a, i) + " && " + inRange(b, j) + ") { "
-          "if (" + x + " < " + y + ") { " + (intersection ? "" : emitX) + "++" + i + "; } "
-          "else if (" + y + " < " + x + ") { " + (unite ? emitY : "") + "++" + j + "; } "
-          "else { " + (unite || intersection ? emitX : "") + "++" + i + "; ++" + j + "; } } ";
+  // Match equal keys from the front. Unmatched copies therefore come
+  // from the tail of the longer run, even for distinguishable records.
+  code += out->setup + loop + "if (" + xy + ") { " + (intersection ? "" : emitX) + "++" + i + "; } "
+          "else if (" + yx + ") { " + (bothTails ? emitY : "") + "++" + j + "; } "
+          "else { " + (intersection || unite ? emitX : "") + "++" + i + "; ++" + j + "; } } ";
   if (!intersection) code += "while (" + inRange(a, i) + ") { " + emitX + "++" + i + "; } ";
-  if (unite) code += "while (" + inRange(b, j) + ") { " + emitY + "++" + j + "; } ";
+  if (bothTails) code += "while (" + inRange(b, j) + ") { " + emitY + "++" + j + "; } ";
   return Iter{out->container, code + out->cursor + "; })"};
 }
+
 
 // First form the stable partition. Move a matching element to the end of
 // the matching prefix, shifting only the intervening non-matches.

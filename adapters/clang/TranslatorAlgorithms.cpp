@@ -724,7 +724,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
     return partitionRange(c, name);
   if (isa<CXXOperatorCallExpr>(c) && trustName(*fd) == "std::ranges::partition_point")
     return partitionRange(c, "std::ranges::partition_point");
-  if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference")
+  if (name == "std::set_intersection" || name == "std::set_union" || name == "std::set_difference" ||
+      name == "std::set_symmetric_difference")
     return setOperation(c, name, indexOnly);
   if (name == "std::unique_copy" || name == "std::remove_copy_if" || name == "std::copy_if")  // SLV-225
     return filteredCopy(c, name, indexOnly);
@@ -1944,17 +1945,10 @@ Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
   std::string init = "unsigned long " + i + " = " + a.f + ", " + j + " = " + b.f + "; ";
   std::string both = inRange(a, i) + " && " + inRange(b, j);
   std::string x = at(a, i), y = at(b, j);
-  if (n == "std::lexicographical_compare") {
-    // Skip the common prefix. A proper prefix precedes the longer range.
-    return Text(head + init + "while (" + both + " && " + x + " == " + y + ") { ++" + i + "; ++" + j +
-                "; } " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
-                " < " + y + ")); })");
-  }
-  if (n != "std::includes") return fail(n + " with two ranges (not translated yet)");
-  // Match each occurrence once, including repeated elements.
-  return Text(head + checkSorted(a, n, "first") + checkSorted(b, n, "second") + init + "while (" + both + ") { if (" +
-              y + " < " + x + ") break; if (" + x + " == " + y + ") ++" + j + "; ++" + i + "; } " +
-              j + " == " + b.l + "; })");
+  // Skip the common prefix. A proper prefix precedes the longer range.
+  return Text(head + init + "while (" + both + " && " + x + " == " + y + ") { ++" + i + "; ++" + j +
+              "; } " + j + " < " + b.l + " && (" + i + " == " + a.l + " || (" + both + " && " + x +
+              " < " + y + ")); })");
 }
 
 namespace {
@@ -2104,7 +2098,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr) return std::nullopt;
   std::string n = fd->getQualifiedNameAsString();
-  if (n == "std::lexicographical_compare" || n == "std::includes") return compareRanges(c, n);
+  if (n == "std::lexicographical_compare") return compareRanges(c, n);
   const Expr* first = nullptr;
   const Expr* last = nullptr;
   const Expr* whole = nullptr;  // ranges::sort(c)
@@ -3708,6 +3702,16 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   }
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
+  if (const auto* fd = c.getDirectCallee(); fd && library::systemDeclaration(*fd)) {
+    const std::string n = trustName(*fd);
+    if (n == "std::includes" || n == "std::ranges::includes" || n == "std::ranges::set_union" ||
+        n == "std::ranges::set_difference" || n == "std::ranges::set_intersection" ||
+        n == "std::ranges::set_symmetric_difference") {
+      auto r = setOperation(c, n, true);
+      if (!r) return Text(std::unexpected(r.error()));
+      return Text(r->index);
+    }
+  }
   if (auto r = equalCall(c)) return *r;  // SLV-213
   if (auto r = permutationCall(c)) return *r;  // SLV-215
   if (const auto* fd = c.getDirectCallee(); fd && library::systemDeclaration(*fd)) {

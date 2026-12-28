@@ -1739,7 +1739,7 @@ over std::vector of the same integer type (except bool), check both
 ranges. Compare the first unequal elements, or the lengths for equal
 prefixes. For includes, check that each range is sorted in nondecreasing
 order and match each occurrence in the second range to a distinct equal
-element in the first. A custom comparator is not translated.
+element in the first. For includes, see also the set operations below.
 
 For std::unique_copy without predicate and std::remove_copy_if over
 std::vector with equal non-bool integer element types, check the input
@@ -1751,11 +1751,17 @@ and return the position following the last write. For a direct
 std::back_inserter(v) with discarded result, append to v and apply its
 model limit as for push_back. Stone checks disjointness (STN-77).
 
-For std::set_intersection, std::set_union and std::set_difference with
-the default comparison over the same integer vectors, check that both
-input ranges are valid and sorted. For multiplicities m and n, emit
-min(m,n), max(m,n) and max(m-n,0) copies respectively, in sorted order.
-Apply the output checks and result rules above.
+For includes and the set operations, check both input ranges for
+validity and sortedness under the same comparison. Accept integral and
+enumeration elements and trivially copyable records with a supported
+order. A program comparator is checked on triples from both ranges as
+in SLV-203. The ranges forms take no projection here. Only includes
+returns a value in the ranges forms, the composite results are discarded.
+For equivalent runs of lengths m and n, intersection takes the first
+min(m,n) from the first range, union takes all m then the remaining
+max(n-m,0) from the second. Difference keeps the last max(m-n,0)
+from the first. Symmetric difference keeps the last |m-n| from the
+longer run. Apply the vector output checks and result rules above.
 
 For std::partition and std::stable_partition, accept a bool predicate
 on the element by value or const reference. A lambda may capture values
