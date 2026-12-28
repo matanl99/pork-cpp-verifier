@@ -1053,6 +1053,54 @@ std::optional<std::string> Checker::memsetScalars(QualType t, bool& wide) const 
   return std::nullopt;
 }
 
+// STN-17, the out-pointer form: `memset(out, 0, sizeof *out)` (or
+// `sizeof(T)`) with out a `T *` parameter is not followed as a write of
+// *out. The reason names the assignment that writes the same zeros and
+// is followed: `*out = T{}` in C++ (a trivial class, an enum), `*out =
+// (T){0}` in C, `*out = 0` for an arithmetic scalar (or a C enum). Another
+// form or type: nullopt.
+Reason Checker::memsetThroughPointer(const CallExpr& c) const {
+  const ASTContext& ctx = types_.context();
+  const auto* d = dyn_cast<DeclRefExpr>(c.getArg(0)->IgnoreParenImpCasts());
+  const auto* p = d != nullptr ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+  const auto* n = dyn_cast<UnaryExprOrTypeTraitExpr>(c.getArg(2)->IgnoreParenImpCasts());
+  if (p == nullptr || !p->getType()->isPointerType() || n == nullptr || n->getKind() != UETT_SizeOf)
+    return std::nullopt;
+  QualType t = p->getType()->getPointeeType();
+  if (t.isConstQualified() || t->isVoidType() || t->isIncompleteType() || t->isPointerType()) return std::nullopt;
+  bool whole = false;
+  if (n->isArgumentType()) {
+    whole = ctx.hasSameUnqualifiedType(n->getArgumentType(), t);
+  } else if (const auto* u = dyn_cast<UnaryOperator>(n->getArgumentExpr()->IgnoreParens());
+             u != nullptr && u->getOpcode() == UO_Deref) {
+    const auto* r = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+    whole = r != nullptr && r->getDecl() == p;
+  }
+  std::optional<llvm::APSInt> v = c.getArg(1)->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx);
+  if (!whole || !v || *v != 0) return std::nullopt;
+  const std::string name = p->getNameAsString();
+  const std::string type = types_.typeName(t.getUnqualifiedType());
+  // Only a form that compiles and sets the same zeros: no array (not
+  // assignable), in C++ an enum as T{} (0 does not convert) and a class
+  // only when trivial (no default member initializer, no constructor).
+  std::string zero;
+  if (t->isArrayType()) return std::nullopt;
+  if (!ctx.getLangOpts().CPlusPlus) {
+    if (t->isScalarType()) zero = "0";
+    else if (t->isStructureType()) zero = "(" + type + "){0}";
+  } else if (t->isEnumeralType()) {
+    zero = type + "{}";
+  } else if (t->isArithmeticType()) {
+    zero = "0";
+  } else if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+             rd != nullptr && rd->hasDefinition() && !rd->isUnion() && rd->isTrivial()) {
+    zero = type + "{}";
+  }
+  if (zero.empty()) return std::nullopt;
+  return "memset through the pointer '" + name + "' is not followed as a write of *" + name + ": write '*" + name +
+         " = " + zero + "', which sets the same zeros (STN-17, the out-pointer form)";
+}
+
 // STN-17 (memset över hela objektet), som egen sats: `std::memset(&x, c,
 // sizeof x)` skriver hela x. Formen (memsetWhole), en trivialt kopierbar typ
 // utan pekare, och byten 0 om något i x är bool, enum eller flyttal.
@@ -1061,6 +1109,8 @@ Reason Checker::memsetStmt(const CallExpr& c) {
   auto m = memsetWhole(c);
   if (!m)
     if (auto w = bufferWrite(c)) return bufferWriteStmt(c, *w);
+  if (!m)
+    if (auto hint = memsetThroughPointer(c)) return hint;
   if (!m)
     return std::string("memset over something other than a whole local or reference parameter: the first argument "
                        "shall be &x (or an array x), the size sizeof x or sizeof(T) (STN-17, memset of a whole object)");

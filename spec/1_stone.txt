@@ -1256,6 +1256,11 @@ pass it on, compare it or offset it (`which uses 'out' other than as
 '*out' or 'out->f'`). After the call the local counts as assigned, and
 `&x` there is no address taken before assignment. All or nothing: a
 callee that writes only some fields gives the local no value.
+A memset through the out pointer (`memset(out, 0, sizeof *out)` or
+`sizeof(T)`) is no write of `*out`; it is rejected with a reason that
+names the assignment that writes the same zeros and is followed, where
+one exists: `*out = 0` for an arithmetic type (and a C enum), `*out = T{}`
+for a C++ enum or a trivial C++ class, `*out = (T){0}` for a struct of C.
 A path that ends in a call that does not return (a failed assert's
 `__assert_fail`, a trusted `abort`, a `[[noreturn]]` function, STN-113)
 is no return path, in both forms: `assert(a >= 0); e = a;` writes all of

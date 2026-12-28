@@ -77,6 +77,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   before the assignment, or where only some paths assign it, stays
   refused.
 
+- `memset(out, 0, sizeof *out)` through a `T *out` out parameter is still
+  rejected, but the reason now names the form that is followed and writes
+  the same zeros, where one exists: `*out = T{}` for a trivial C++ class
+  or a C++ enum, `*out = (T){0}` for a struct of C, `*out = 0` for an
+  arithmetic type (STN-17).
+
 ## 0.18.0
 
 Changes since 0.17.0.
