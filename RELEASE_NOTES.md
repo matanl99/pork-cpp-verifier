@@ -179,6 +179,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   reads its two ranges as std::lexicographical_compare does. Silver does
   not translate it yet.
 
+- **Stone: the partition algorithms** (STN-77, STN-87). std::is_partitioned
+  and std::partition_copy were "no definition in the analysed sources" or
+  had no iterator roles, and the std::ranges forms of partition,
+  stable_partition, is_partitioned, partition_copy and partition_point
+  were not trusted. They are now in the built-in std trust:
+  is_partitioned reads its range, partition_copy reads its range and
+  writes each output as far as the range, and std::ranges::partition and
+  stable_partition return a subrange that borrows the range.
+
 ## 0.19.0
 
 Changes since 0.18.0.

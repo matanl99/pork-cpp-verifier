@@ -571,6 +571,13 @@ free std::partial_sum(iterator,iterator,iterator,any) std::adjacent_difference(i
 # iterator arguments first so a policy cannot shift the range by one.
 free std::partition(iterator,iterator,any) : default interval(0,1) resultIn(0)
 free std::stable_partition(iterator,iterator,any) : default interval(0,1) resultIn(0)
+# [alg.partitions]: is_partitioned reads [first, last) and gives a bool
+# (std:: and the std::ranges iterator form); the std::ranges forms of
+# partition and stable_partition return a subrange of the range.
+free is_partitioned(iterator,iterator,...) : reads interval(0,1)
+free is_partitioned(range,...) : reads
+free partition(iterator,iterator,...) stable_partition(iterator,iterator,...) : default interval(0,1) resultIn(0)
+free partition(range,...) stable_partition(range,...) : default resultIn(0)
 free std::make_heap(iterator,iterator,...) : default interval(0,1)
 free std::push_heap(iterator,iterator,...) : default interval(0,1)
 free std::pop_heap(iterator,iterator,...) : default interval(0,1)
