@@ -248,6 +248,7 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     if (std::optional<std::expected<Iter, std::string>> f = extremeLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = findLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = boundLoop(*c)) return *f;
+    if (std::optional<std::expected<Iter, std::string>> f = adjacentLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = copyLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> f = transformLoop(*c)) return *f;
     if (std::optional<std::expected<Iter, std::string>> st = iterStep(*c)) return *st;
@@ -3164,6 +3165,99 @@ std::string Translator::scanFirst(const Scan& sc, const std::string& hit, bool c
   return scanText(sc, body + "pork_fs;");
 }
 
+// SLV-213: std::adjacent_find(first, last[, pred]) over iterators of a
+// sequence: the first i with *i == *(i + 1) (pred(*i, *(i + 1))), last if
+// there is none ([alg.adjacent.find]).
+std::optional<std::expected<Translator::Iter, std::string>> Translator::adjacentLoop(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  std::string n = fd->getQualifiedNameAsString();
+  if (n != "std::adjacent_find") return std::nullopt;
+  if (c.getNumArgs() != 2 && c.getNumArgs() != 3) return fail(n + " with these arguments (not translated yet)");
+  auto range = algoRange(n, c.getArg(0), c.getArg(1), false, c.getNumArgs() == 3);
+  if (!range) return std::unexpected(range.error());
+  const AlgoRange& r = *range;
+  std::string k = std::to_string(loops_);
+  std::string b = "pork_jb" + k, i = "pork_ji" + k, h = "pork_jh" + k;
+  auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  std::string test;
+  if (c.getNumArgs() == 3) {
+    auto bc = binaryCall(n, c.getArg(2), elementOf(r), el(i), elementOf(r), el(i + " + 1"));
+    if (!bc) return std::unexpected(bc.error());
+    test = bc->bind + "_Bool " + h + " = (" + bc->call + ") != 0; ";
+  } else {
+    QualType et = elementOf(r).getCanonicalType();
+    if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+      return fail(n + " with a non-scalar element type (not translated yet)");
+    test = "_Bool " + h + " = " + el(i) + " == " + el(i + " + 1") + "; ";
+  }
+  return Iter{r.first.container, "({ " + rangeHead(r, n) + "unsigned long " + b + " = " + r.l +
+                                     "; for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i + " + 1") +
+                                     "; ++" + i + ") { " + test + "if (" + h + ") { " + b + " = " + i +
+                                     "; break; } } " + b + "; })"};
+}
+
+// SLV-213: std::equal(first1, last1, first2[, last2][, pred]) over
+// iterators of sequences: equal lengths (the 3-iterator form reads
+// last1 - first1 elements of the second range, which must have them) and
+// *i == *j (pred(*i, *j)) for every pair ([alg.equal]).
+std::optional<Text> Translator::equalCall(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  std::string n = fd->getQualifiedNameAsString();
+  if (n != "std::equal") return std::nullopt;
+  const unsigned na = c.getNumArgs();
+  if (na < 3 || na > 5 || policyFirst(c)) return Text(fail(n + " with these arguments (not translated yet)"));
+  // 3: f1 l1 f2; 4: f1 l1 f2 l2, or f1 l1 f2 pred; 5: f1 l1 f2 l2 pred.
+  const bool fourIters = na == 5 || (na == 4 && iterSpec(c.getArg(3)->getType()) != nullptr);
+  const Expr* pred = na == 5 || (na == 4 && !fourIters) ? c.getArg(na - 1) : nullptr;
+  auto left = algoRange(n, c.getArg(0), c.getArg(1), false, pred != nullptr);
+  if (!left) return Text(std::unexpected(left.error()));
+  const AlgoRange& r = *left;
+  std::string k = std::to_string(loops_);
+  std::string f2 = "pork_ef" + k, l2 = "pork_el" + k, i = "pork_ei" + k, ok = "pork_eo" + k, h = "pork_eh" + k;
+  std::string o2, second, et2;
+  QualType t2;
+  if (fourIters) {
+    auto right = algoRange(n, c.getArg(2), c.getArg(3), false, pred != nullptr);
+    if (!right) return Text(std::unexpected(right.error()));
+    o2 = right->o;
+    t2 = elementOf(*right);
+    second = "unsigned long " + f2 + " = " + right->first.index + "; unsigned long " + l2 + " = " +
+             right->last.index + "; __CPROVER_assert(" + f2 + " <= " + l2 + " && " + l2 + " <= " + o2 + ".size, " +
+             quoted("precondition of '" + n + "': [first2, last2) is a valid range") + "); ";
+  } else {
+    auto it = iterOf(c.getArg(2));
+    if (!it) return Text(std::unexpected(n + ": " + it.error()));
+    const auto* spec = sequenceSpec(it->container->getType());
+    if (spec == nullptr) return Text(fail(n + " over this container (not translated yet)"));
+    TRY(o, expr(it->container));
+    o2 = o;
+    t2 = optionalValue(*spec);
+    second = "unsigned long " + f2 + " = " + it->index + "; unsigned long " + l2 + " = " + f2 + " + (" + r.l + " - " +
+             r.f + "); __CPROVER_assert(" + f2 + " <= " + o2 + ".size && " + r.l + " - " + r.f + " <= " + o2 +
+             ".size - " + f2 + ", " +
+             quoted("precondition of '" + n + "': [first2, first2 + (last1 - first1)) is a valid range") + "); ";
+  }
+  std::string x = r.o + r.data + "[" + r.f + " + " + i + "]", y = o2 + ".data[" + f2 + " + " + i + "]";
+  std::string test;
+  if (pred != nullptr) {
+    auto bc = binaryCall(n, pred, elementOf(r), x, t2, y);
+    if (!bc) return Text(std::unexpected(bc.error()));
+    test = bc->bind + "_Bool " + h + " = (" + bc->call + ") != 0; ";
+  } else {
+    QualType a = elementOf(r).getCanonicalType(), b = t2.getCanonicalType();
+    if (!(a->isIntegralOrEnumerationType() || a->isRealFloatingType()) ||
+        !(b->isIntegralOrEnumerationType() || b->isRealFloatingType()))
+      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    test = "_Bool " + h + " = " + x + " == " + y + "; ";
+  }
+  return Text("({ " + rangeHead(r, n) + second + "_Bool " + ok + " = " + r.l + " - " + r.f + " == " + l2 + " - " +
+              f2 + "; if (" + ok + ") for (unsigned long " + i + " = 0; " + i + " < " + r.l + " - " + r.f + " && " +
+              r.f + " + " + i + " < " + sizeOf(r) + "; ++" + i + ") { " + test + "if (!" + h + ") { " + ok +
+              " = 0; break; } } " + ok + "; })");
+}
+
 std::optional<std::expected<Translator::Iter, std::string>> Translator::findLoop(const CallExpr& c) {
   auto sc = scan(c);
   if (!sc) return std::nullopt;
@@ -3209,6 +3303,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   if (auto r = reverseCall(c)) return *r;  // SLV-181
   if (auto r = scanCall(c)) return *r;
+  if (auto r = equalCall(c)) return *r;  // SLV-213
   // SLV-131, SLV-204: std::ranges::sort and std::ranges::stable_sort, in
   // every form: over a std::array, a C array or a std::span, which have no
   // iterator among their arguments, and over pointers.

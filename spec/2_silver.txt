@@ -4071,3 +4071,17 @@ NaN's sign natively, which the provers' conversion drops: a NaN converts
 to a NaN chosen freely, so its sign is not proved either side. ESBMC's NaN
 check also reports arithmetic on a NaN that is already there (`NaN on
 addition`); CBMC's does not.
+
+SLV-213  adjacent_find and std::equal
+std::adjacent_find(first, last[, pred]) and std::equal(first1, last1,
+first2[, last2][, pred]) over iterators of sequences (SLV-48) shall be
+translated as [alg.adjacent.find] and [alg.equal] specify them, with ==
+over numbers and enums, or a predicate of the program (a lambda or a
+function, as SLV-59 calls it) over elements of any type it takes.
+adjacent_find gives the first i with *i == *(i + 1), last if there is
+none. equal is true when the lengths are equal and every pair of elements
+is; the form without last2 reads last1 - first1 elements of the second
+range, which is checked to have them (`precondition of 'std::equal':
+[first2, first2 + (last1 - first1)) is a valid range`). An execution
+policy, mismatch, the searches, other ranges (std::array, spans, C
+arrays) and the std::ranges forms are not translated yet.

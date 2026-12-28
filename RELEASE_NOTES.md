@@ -142,6 +142,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **Silver: NAN and quiet_NaN()** (SLV-212) are NaN values instead of calls
   without a contract, so claims about -0.0, 0.0 and NaN data can be proved.
 
+- **Silver: adjacent_find and std::equal** (SLV-213) over vector (and other
+  sequence) iterators, with == or a predicate of the program; the form of
+  std::equal without last2 checks that the second range is long enough.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
