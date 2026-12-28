@@ -4125,3 +4125,14 @@ iterator advance is `i += n`), with the same check that the result is in
 [begin(), end()]`): with a run-time n, the step Stone leaves to Silver
 (STN-39) is checked. std::advance on other iterators is not translated
 here.
+
+SLV-217  fill_n and copy_n over places in an array of fixed size
+std::fill_n(first, n, value) and std::copy_n(first, n, result), as a
+statement, where first (and result) are places in a std::array or a
+built-in array: a constant position or a std::array iterator (SLV-134).
+They shall be translated as a loop over the n places, with the checks
+"precondition of 'std::fill_n': [first, first + n) is a valid range" and,
+for copy_n, the same for the source and "precondition of 'std::copy_n':
+the destination holds n elements" ([alg.fill], [alg.copy]). A count n <= 0
+writes nothing. value is converted to the element type as by an
+assignment. copy_n within one array is not translated (Stone refuses it).

@@ -850,6 +850,14 @@ class Translator {
   std::optional<Text> arrayIterUnary(const UnaryOperator& u);
   std::optional<Text> arrayIterAssign(const BinaryOperator& b);
   std::optional<Text> arrayAdvance(const CallExpr& c);
+  // SLV-217: a place in an array of fixed size N: a constant position
+  // (array_positions) or a std::array iterator (arrayPosition, SLV-134).
+  struct ArrayPlace {
+    std::string obj, index, size;  // C texts: `obj.v[index]`, N as `<N>ul`
+    QualType element;
+  };
+  std::optional<std::expected<ArrayPlace, std::string>> arrayPlace(const Expr* e);
+  std::optional<Text> arrayCountCall(const CallExpr& c);
   std::optional<Text> arrayIterBinary(const BinaryOperator& b);
   std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
   std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,

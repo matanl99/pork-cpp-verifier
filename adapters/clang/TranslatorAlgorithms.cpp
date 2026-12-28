@@ -3424,6 +3424,7 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   const unsigned a0 = policyFirst(c) ? 1 : 0;
   if (!involves && c.getNumArgs() >= a0 + 2 && c.getArg(a0)->getType()->isPointerType() &&
       (array_positions::position(c.getArg(a0), ctx_) || isArrayPosition(c.getArg(a0)))) {  // and SLV-134
+    if (auto r = arrayCountCall(c)) return *r;  // SLV-217
     if (auto r = forEachCall(c)) return *r;
     if (auto r = transformLoop(c)) {  // SLV-112: a statement of its own over an array
       if (!*r) return Text(std::unexpected(r->error()));

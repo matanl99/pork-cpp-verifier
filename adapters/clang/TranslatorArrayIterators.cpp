@@ -315,6 +315,81 @@ std::optional<Text> Translator::arrayAdvance(const CallExpr& c) {
   return Text("((void)(" + varName(*vd) + " = " + *moved + "))");
 }
 
+std::optional<std::expected<Translator::ArrayPlace, std::string>> Translator::arrayPlace(const Expr* e) {
+  if (auto p = array_positions::position(e, ctx_); p && !p->runTimeLength()) {
+    auto o = expr(p->array);
+    if (!o) return std::unexpected(o.error());
+    return ArrayPlace{*o, std::to_string(p->at) + "ul", std::to_string(*p->length) + "ul", p->element};
+  }
+  auto ap = arrayPosition(e);
+  if (!ap) return std::nullopt;
+  if (!*ap) return std::unexpected(ap->error());
+  const ConstantArrayType* at = ownedArray((*ap)->array->getType());
+  if (at == nullptr) return std::nullopt;
+  auto o = expr((*ap)->array);
+  if (!o) return std::unexpected(o.error());
+  return ArrayPlace{*o, "(unsigned long)(" + (*ap)->index + ")", std::to_string((*ap)->n) + "ul",
+                    at->getElementType()};
+}
+
+// SLV-217: std::fill_n(first, n, value) and std::copy_n(first, n, result)
+// over places in arrays of fixed size, as a statement: for n > 0 the n
+// places from first (and from result) must exist ([alg.fill], [alg.copy]),
+// which a run-time n or position makes Silver's to check; n <= 0 does
+// nothing. copy_n within one array is not translated (the standard gives
+// no order for overlapping places).
+std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
+  const std::string n = fd->getQualifiedNameAsString();
+  const bool fill = n == "std::fill_n";
+  if (!fill && n != "std::copy_n") return std::nullopt;
+  if (c.getNumArgs() != 3) return Text(fail(n + " with these arguments (not translated yet)"));
+  auto first = arrayPlace(c.getArg(0));
+  if (!first) return std::nullopt;
+  if (!*first) return Text(std::unexpected(first->error()));
+  if (!resultUnused(c)) return Text(fail(n + " over an array whose result is used (not translated yet)"));
+  const Expr* count = c.getArg(1);
+  if (!count->getType()->isIntegerType()) return Text(fail(n + " with a count that is not an integer"));
+  QualType et = (*first)->element.getCanonicalType().getUnqualifiedType();
+  if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
+    return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+  TRY(cnt, expr(count));
+  std::string k = std::to_string(++loops_);
+  std::string f = "pork_cf" + k, m = "pork_cm" + k, i = "pork_ci" + k, v = "pork_cv" + k, d = "pork_cd" + k;
+  // m: the count as an unsigned value, 0 when n <= 0.
+  std::string head = "unsigned long " + f + " = " + (*first)->index + "; unsigned long long " + m + " = " +
+                     (count->getType()->isSignedIntegerType() ? "(long long)(" + cnt + ") > 0 ? (unsigned long long)(" +
+                                                                    cnt + ") : 0ull"
+                                                              : "(unsigned long long)(" + cnt + ")") +
+                     "; ";
+  auto holds = [&](const std::string& at, const std::string& size, const std::string& what) {
+    return "__CPROVER_assert(" + m + " <= (unsigned long long)(" + size + " - " + at + "), " +
+           quoted("precondition of '" + n + "': " + what) + "); ";
+  };
+  TRY(ct, cType(et));
+  if (fill) {
+    TRY(x, expr(c.getArg(2)));
+    TRY(val, convertedValue(c.getArg(2)->getType(), et, x, c.getArg(2)));
+    return Text("({ " + head + holds(f, (*first)->size, "[first, first + n) is a valid range") + ct + " " + v +
+                " = " + val + "; for (unsigned long long " + i + " = 0; " + i + " < " + m + " && " + f + " + " + i +
+                " < " + (*first)->size + "; ++" + i + ") " + (*first)->obj + ".v[" + f + " + " + i + "] = " + v +
+                "; })");
+  }
+  auto out = arrayPlace(c.getArg(2));
+  if (!out) return Text(fail(n + " into this container (not translated yet)"));
+  if (!*out) return Text(std::unexpected(out->error()));
+  if (!ctx_.hasSameType(et, (*out)->element.getCanonicalType().getUnqualifiedType()))
+    return Text(fail(n + " into another element type (not translated yet)"));
+  if ((*out)->obj == (*first)->obj) return Text(fail(n + " within one array (not translated yet)"));
+  return Text("({ " + head + "unsigned long " + d + " = " + (*out)->index + "; " +
+              holds(f, (*first)->size, "[first, first + n) is a valid range") +
+              holds(d, (*out)->size, "the destination holds n elements") + "for (unsigned long long " + i + " = 0; " +
+              i + " < " + m + " && " + f + " + " + i + " < " + (*first)->size + " && " + d + " + " + i + " < " +
+              (*out)->size + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " + " + i + "] = " + (*first)->obj +
+              ".v[" + f + " + " + i + "]; })");
+}
+
 // `it == jt`, `it != jt` of positions into the same array: their indexes.
 // Any other operator whose operand is such a position is left untranslated
 // (a comma translates its sides, and a position used as a value fails there).
