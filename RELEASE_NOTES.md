@@ -233,6 +233,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the reason says the limit is cbmc's SMT output: cbmc writes a float
   read out of a union as its bits, and the SAT solvers take the program.
 
+- **Stone: std::ranges::iter_swap is trusted** (STN-77). It was refused
+  as an untrusted call ("two calls with side effects in one expression").
+  It now follows std::iter_swap's rule: two positions of one object are
+  allowed for class iterators and a trivially copyable element type, when
+  every call it makes, followed through std::ranges::swap, goes to std. A
+  program swap found by argument-dependent lookup is still refused for
+  two positions of one object.
+
 ### Documentation
 
 - **Gold has a specification of its own,**

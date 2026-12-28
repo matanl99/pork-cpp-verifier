@@ -649,10 +649,14 @@ bool LoanChecker::selfSwapDefined(const FunctionDecl* fd, const Stmt* call, cons
 // the element type is trivially copyable, as for selfSwapDefined. Only for
 // iterators of class type.
 bool LoanChecker::selfIterSwapDefined(const FunctionDecl* fd, const Stmt* call) const {
-  if (fd == nullptr || pork::library::projectDeclaration(*fd) || fd->getQualifiedNameAsString() != "std::iter_swap")
-    return false;
+  if (fd == nullptr || pork::library::projectDeclaration(*fd)) return false;
+  // Also std::ranges::iter_swap, a customization point object whose call
+  // has the object as argument 0 ([iterator.cust.swap]).
+  const bool ranges = niebloid(*fd) == "iter_swap";
+  if (!ranges && fd->getQualifiedNameAsString() != "std::iter_swap") return false;
   const auto* c = dyn_cast<CallExpr>(call);
-  if (c == nullptr || c->getNumArgs() != 2) return false;
+  const unsigned first = c != nullptr && isa<CXXOperatorCallExpr>(c) ? 1 : 0;
+  if (c == nullptr || c->getNumArgs() != first + 2) return false;
   // Class iterators only: a pointer (std::array's iterator) may be one past
   // the end, and Stone rejects a read there only through this overlap check
   // (STN-39); a class iterator's end is Silver's, as for *v.end().
@@ -664,28 +668,38 @@ bool LoanChecker::selfIterSwapDefined(const FunctionDecl* fd, const Stmt* call) 
       if (m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0) return m->getReturnType().getNonReferenceType();
     return QualType();
   };
-  QualType ta = element(c->getArg(0));
-  QualType tb = element(c->getArg(1));
+  QualType ta = element(c->getArg(first));
+  QualType tb = element(c->getArg(first + 1));
   if (ta.isNull() || tb.isNull()) return false;
   ta = ta.getCanonicalType().getUnqualifiedType();
   tb = tb.getCanonicalType().getUnqualifiedType();
   if (ta != tb || ta->isArrayType() || !ta.isTriviallyCopyableType(fd->getASTContext())) return false;
-  // iter_swap calls swap(*a, *b) found by argument-dependent lookup: a swap
-  // of the program would get two references to one object, which it is
-  // checked not to expect. Only an instance whose every call is to std.
+  // iter_swap calls swap(*a, *b) found by argument-dependent lookup, and
+  // std::ranges::iter_swap does so through std::ranges::swap: a swap of the
+  // program would get two references to one object, which it is checked
+  // not to expect. Only an instance whose calls, followed through the std
+  // functions it calls, all go to std; one whose calls go deeper than the
+  // walk follows is refused.
   const Stmt* body = fd->getBody();
   if (body == nullptr) return false;
-  auto stdOnly = [](auto& self, const Stmt* st) -> bool {
+  std::set<const FunctionDecl*> seen{fd->getCanonicalDecl()};
+  auto stdOnly = [&seen](auto& self, const Stmt* st, int depth) -> bool {
     if (st == nullptr) return true;
     if (const auto* inner = dyn_cast<CallExpr>(st)) {
       const FunctionDecl* callee = inner->getDirectCallee();
-      if (callee == nullptr || pork::library::projectDeclaration(*callee)) return false;
+      // A trivial special member (Cell's implicit operator= in std::swap)
+      // copies the representation and runs no code of the program.
+      if (callee == nullptr || (pork::library::projectDeclaration(*callee) && !callee->isTrivial())) return false;
+      const FunctionDecl* def = nullptr;
+      if (callee->getBody(def) != nullptr && seen.insert(def->getCanonicalDecl()).second &&
+          (depth >= 8 || !self(self, def->getBody(), depth + 1)))
+        return false;
     }
     for (const Stmt* child : st->children())
-      if (!self(self, child)) return false;
+      if (!self(self, child, depth)) return false;
     return true;
   };
-  return stdOnly(stdOnly, body);
+  return stdOnly(stdOnly, body, 0);
 }
 
 // a trivial copy or move assignment (implicit or `= default`, with

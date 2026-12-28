@@ -129,3 +129,38 @@ int swap_array_ends() {
   std::iter_swap(a.begin(), a.end());
   return a[0];
 }
+
+// std::ranges::iter_swap ([iterator.cust.swap]) under the same rule.
+// rules: STN-77
+// expect: stone: std::ranges::iter_swap
+int ranges_swap_ends() {
+  std::vector<int> c{1, 2, 3};
+  std::ranges::iter_swap(c.begin(), c.end() - 1);
+  return c[0];
+}
+
+// rules: STN-77
+// expect: stone: std::ranges::iter_swap
+int ranges_swap_two_vectors() {
+  std::vector<int> c{1, 2, 3};
+  std::vector<int> d{4};
+  std::ranges::iter_swap(c.begin(), d.begin());
+  return c[0] + d[0];
+}
+
+// Through std::ranges::swap, the program's geo::swap.
+// rules: STN-62
+// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::iter_swap' may point into the same object ('c[*]')
+int ranges_swap_points() {
+  std::vector<geo::Point> c{{1, 2}, {3, 4}};
+  std::ranges::iter_swap(c.begin(), c.begin() + 1);
+  return c[0].x;
+}
+
+// rules: STN-62, STN-39
+// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::iter_swap' may point into the same object ('a[*]')
+int ranges_swap_array_ends() {
+  std::array<int, 3> a{1, 2, 3};
+  std::ranges::iter_swap(a.begin(), a.end());
+  return a[0];
+}

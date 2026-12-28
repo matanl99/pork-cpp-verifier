@@ -571,6 +571,7 @@ std::ranges::copy_backward
 std::ranges::move
 std::ranges::move_backward
 std::ranges::swap_ranges
+std::ranges::iter_swap
 std::ranges::shift_left
 std::ranges::shift_right
 std::ranges::shuffle

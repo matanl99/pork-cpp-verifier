@@ -124,6 +124,11 @@ std::string niebloid(const FunctionDecl& fd) {
       ns != nullptr && (ns->getName() == "__access" || ns->getName() == "__cust_access") && name.consume_front("_") &&
       !name.empty() && !name.starts_with("_"))
     return name.lower();
+  // std::ranges::iter_swap, `std::ranges::__iswap::_IterSwap`
+  // ([iterator.cust.swap]).
+  if (const auto* ns = dyn_cast<NamespaceDecl>(md->getParent()->getDeclContext()->getRedeclContext());
+      ns != nullptr && ns->getName() == "__iswap" && name == "_IterSwap")
+    return "iter_swap";
   if (!name.consume_front("__") || !name.consume_back("_fn")) return {};
   return name.str();
 }
