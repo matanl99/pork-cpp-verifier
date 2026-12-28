@@ -212,6 +212,15 @@ std::expected<Translator::Iter, std::string> Translator::iterOf(const Expr* e) {
     if (const auto* d = dyn_cast<DeclRefExpr>(strip(m->getBase())))
       if (const auto* v = dyn_cast<VarDecl>(d->getDecl()); v && foldResults_.contains(v))
         return Iter{foldResults_.at(v), varName(*v) + "__in"};
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e); mc && mc->getMethodDecl() && !mc->getNumArgs()) {
+    const auto* d = dyn_cast<DeclRefExpr>(strip(mc->getImplicitObjectArgument()));
+    const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v && searchRanges_.contains(v)) {
+      std::string method = memberName(*mc->getMethodDecl());
+      if (method == "begin" || method == "end")
+        return Iter{searchRanges_.at(v), varName(*v) + "__" + method};
+    }
+  }
   if (auto p = rangePairIter(e)) return *p;  // SLV-180
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
@@ -3248,27 +3257,57 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
   const FunctionDecl* f = c.getDirectCallee();
   if (f == nullptr) return std::nullopt;
   Scan out;
+  const Expr* projection = nullptr;
   const Expr* what = nullptr;
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
     const auto* md = dyn_cast<CXXMethodDecl>(f);
     std::string n = md != nullptr ? md->getParent()->getQualifiedNameAsString() : "";
     if (!n.starts_with("std::ranges::__") || !n.ends_with("_fn")) return std::nullopt;
     out.algo = n.substr(15, n.size() - 18);
-    if (!algos.contains(out.algo)) return std::nullopt;
+    if (!algos.contains(out.algo) && out.algo != "contains" && out.algo != "find_last" &&
+        out.algo != "find_last_if" && out.algo != "find_last_if_not") return std::nullopt;
     std::string full = "std::ranges::" + out.algo;
-    if (c.getNumArgs() < 3 || iterSpec(c.getArg(1)->getType()) != nullptr)
-      return fail(full + " over iterators (not translated yet)");
-    for (unsigned i = 3; i < c.getNumArgs(); ++i)
-      if (!isa<CXXDefaultArgExpr>(c.getArg(i))) return fail(full + " with a projection (not translated yet)");
+    const bool pair = c.getNumArgs() == 5;
+    if (!pair && c.getNumArgs() != 4) return fail(full + " with these arguments");
     const Expr* range = c.getArg(1);
-    what = c.getArg(2);
-    if (sequenceSpec(range->getType()) == nullptr) return fail(full + " over a non-sequence");
-    if (!stablePath(range)) return fail("iterator into a container that is not a variable or field (not translated yet)");
+    what = c.getArg(pair ? 3 : 2);
+    if (!isa<CXXDefaultArgExpr>(c.getArg(c.getNumArgs() - 1)))
+      projection = operationArgument(c.getArg(c.getNumArgs() - 1));
     out.container = range;
-    auto o = expr(range);
-    if (!o) return std::unexpected(o.error());
-    out.start = "0ul";
-    out.end = "(" + *o + ").size";
+    if (pair) {
+      auto read = [&]() -> std::expected<AlgoRange, std::string> {
+        const Expr* last = c.getArg(2);
+        if (auto pos = positionRange(full, range, last, true, true)) return *pos;
+        if (const Expr* span = wholeSpan(range, last)) return spanRange(full, span, true, true);
+        return algoRange(full, range, last, true, true);
+      };
+      auto r = read();
+      if (!r) return std::unexpected(r.error());
+      out.container = r->first.container;
+      out.element = elementOf(*r);
+      out.o = r->o + r->data;
+      out.size = sizeOf(*r);
+      out.start = r->first.index;
+      out.end = r->last.index;
+      out.pre = "__CPROVER_assert(pork_fs <= pork_fe && pork_fe <= " + out.size + ", " +
+                quoted("precondition of '" + full + "': [first, last) is a valid range") + "); ";
+    } else {
+      if (!stablePath(range)) return fail(full + " over an unstable range");
+      TRY(o, expr(range));
+      out.start = "0ul";
+      QualType t = range->getType().getNonReferenceType();
+      if (auto length = fixedArrayLength(t)) {
+        out.element = t->isArrayType() ? QualType(t->getArrayElementTypeNoTypeQual(), 0) : stdArrayElement(t);
+        out.o = o + ".v";
+        out.size = out.end = std::to_string(*length) + "ul";
+      } else {
+        out.end = "(" + o + ").size";
+        if (const auto* span = silverSpanSpec(t)) {
+          out.element = spanElement(*span);
+          out.o = o + ".data";
+        } else if (!sequenceSpec(t)) return fail(full + " over a non-sequence");
+      }
+    }
   } else if (auto er = eraseRemove(c)) {
     // SLV-55, STN-85: `v.erase(std::remove(v.begin(), v.end(), x), v.end());`
     // as a statement is std::erase(v, x), and with std::remove_if
@@ -3344,7 +3383,44 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     if (!o) return std::unexpected(o.error());
     elem = *o + ".data[pork_fs]";
   }
-  if (out.algo != "find" && out.algo != "count" && out.algo != "erase") {
+  if (projection) {
+    if (const FieldDecl* key = projectedField(projection); key && projectable(et, key)) {
+      elem = "(" + elem + ")." + key->getNameAsString();
+      et = key->getType();
+    } else if (const auto* le = dyn_cast<LambdaExpr>(projection)) {
+      const auto* op = callOperatorFor(*le, et.getCanonicalType().getUnqualifiedType());
+      if (!op || le->capture_size() || op->getNumParams() != 1 || !op->isConst() ||
+          !readsKey(op->getParamDecl(0)->getType(), et) || !op->getReturnType()->isIntegralOrEnumerationType())
+        return fail("unsupported search projection");
+      TRY(value, lambdaCall(*op, *le, nullptr, {viaPointer(op->getParamDecl(0)->getType(), op) ? "&" + elem : elem}));
+      et = op->getReturnType();
+      TRY(ct, cType(et));
+      // A compound literal is an lvalue even for a const-reference predicate.
+      elem = "((" + ct + "){ " + value + " })";
+    } else return fail("unsupported search projection");
+  }
+  if (out.algo != "find" && out.algo != "find_last" && out.algo != "contains" &&
+      out.algo != "count" && out.algo != "erase") {
+    const Expr* target = operationArgument(what);
+    const auto* d = dyn_cast<DeclRefExpr>(target->IgnoreParenImpCasts());
+    const auto* fn = d ? dyn_cast<FunctionDecl>(d->getDecl()) : nullptr;
+    auto functor = functionObjectOperator(target->getType(), out.algo, false);
+    if (fn || functor) {
+      if (functor && !*functor) return std::unexpected(functor->error());
+      std::string self;
+      if (functor) {
+        fn = **functor;
+        TRY(ct, cType(target->getType().getUnqualifiedType()));
+        TRY(init, expr(target));
+        self = "pork_pred" + std::to_string(++loops_);
+        out.pre += ct + " " + self + " = " + init + "; ";
+      }
+      if (!fn || fn->getNumParams() != 1 || !readsKey(fn->getParamDecl(0)->getType(), et) ||
+          !fn->getReturnType()->isBooleanType()) return fail("unsupported search predicate");
+      TRY(value, keyMethodCall(*fn, self, {elem}));
+      out.match = "(" + value + ")";
+      return out;
+    }
     const Expr* p = what;
     for (;;) {
       p = p->IgnoreImplicit();
@@ -3681,6 +3757,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
     return Text(scanText(s, "long pork_fn = 0; for (; pork_fs < pork_fe && pork_fs < " +
                                 (s.size.empty() ? bound() : s.size) + "; pork_fs = pork_fs + 1) if " + s.match +
                                 " pork_fn = pork_fn + 1; pork_fn;"));
+  if (s.algo.starts_with("find_last")) return Text(fail("find_last without a local subrange"));
   std::string first = scanFirst(s, s.algo == "all_of" ? "(!" + s.match + ")" : s.match, true);
   std::string end = "pork_fe" + std::to_string(loops_);  // samma nummer som scanText gav
   // first slutar med `pork_fsK; })`: jämför i stället med slutet.
@@ -3688,7 +3765,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
   std::string tail = "pork_fs" + k + "; })";
   if (!first.ends_with(tail)) return Text(fail("internal: scan text"));
   first.resize(first.size() - tail.size());
-  std::string cmp = s.algo == "any_of" ? " < " : " >= ";
+  std::string cmp = s.algo == "any_of" || s.algo == "contains" ? " < " : " >= ";
   return Text(first + "pork_fs" + k + cmp + end + "; })");
 }
 
@@ -3701,6 +3778,16 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
     if (auto r = forEachCall(c)) return *r;
   }
   if (auto r = reverseCall(c)) return *r;  // SLV-181
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c); mc && mc->getMethodDecl() && !mc->getNumArgs()) {
+    const auto* d = dyn_cast<DeclRefExpr>(strip(mc->getImplicitObjectArgument()));
+    const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v && searchRanges_.contains(v)) {
+      std::string method = memberName(*mc->getMethodDecl());
+      std::string name = varName(*v);
+      if (method == "empty") return Text("(" + name + "__begin == " + name + "__end)");
+      if (method == "size") return Text("(" + name + "__end - " + name + "__begin)");
+    }
+  }
   if (auto r = scanCall(c)) return *r;
   if (const auto* fd = c.getDirectCallee(); fd && library::systemDeclaration(*fd)) {
     const std::string n = trustName(*fd);
@@ -3801,6 +3888,11 @@ std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
   }
   const FunctionDecl* f = c.getDirectCallee();
   std::string name = f != nullptr && oc == nullptr ? f->getQualifiedNameAsString() : "";
+  if (oc && f && trustName(*f) == "std::ranges::distance" && c.getNumArgs() == 3) {
+    auto p = iterPair(c.getArg(1), c.getArg(2));
+    if (!p || !sequenceSpec(p->first.container->getType())) return Text(fail("ranges::distance over these iterators"));
+    return Text("((long)(" + p->second.index + ") - (long)(" + p->first.index + "))");
+  }
   if (name == "std::distance" && two) {
     auto p = iterPair(c.getArg(0), c.getArg(1));
     if (!p) return Text(fail("std::distance of " + p.error()));

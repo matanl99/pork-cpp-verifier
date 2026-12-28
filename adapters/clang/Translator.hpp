@@ -1533,6 +1533,7 @@ class Translator {
   std::map<const Expr*, Task> vectorTasks_;
   std::set<const VarDecl*> taskElements_;
   std::set<const Type*> taskElementTypes_;
+  std::map<const VarDecl*, const Expr*> searchRanges_;
   std::map<const VarDecl*, const Expr*> iters_;
   // SLV-180: `auto r = m.equal_range(k)`: the container of r.first and r.second.
   std::map<const VarDecl*, const Expr*> rangePairs_;

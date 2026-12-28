@@ -418,9 +418,15 @@ give the same index as `c.begin()`, and `std::end(c)` and `std::cend(c)` as
 index is not below size. Comparing iterators into different containers is
 not translated. `std::find` and `std::find_if` over [first, last) of one
 container (first <= last is a precondition), and `std::ranges::find` and
-`std::ranges::find_if` over a container without a projection, shall be a
-loop to the first match or last; `find` only for a scalar element type, and
-`find_if` only with a lambda; likewise `find_if_not`, `any_of`, `all_of`,
+`std::ranges::find_if` over a container, shall be a loop to the first
+match or last. A scalar key may come from a field projection or a
+captureless lambda. A predicate may be a lambda, a named function or
+a const function object with scalar fields. For a sequence, a local
+find_last, find_last_if or find_last_if_not result with a stateless
+predicate runs from the last match to the original end, or is empty
+there. The ranges calls accept iterator pairs as well as whole ranges,
+including arrays and spans for counts and tests. The same applies to
+`find_if_not`, `contains`, `any_of`, `all_of`,
 `none_of`, `count` and `count_if`. `all_of`, `any_of`, `none_of`, `count`
 and `count_if` also run over positions in a std::array or an owned array
 (STN-191), to the first element that decides the answer or to last, up to

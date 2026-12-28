@@ -1175,6 +1175,22 @@ Text Translator::local(const VarDecl& vd) {
     }
     return out;
   }
+  if (const auto* call = dyn_cast<CXXOperatorCallExpr>(init->IgnoreImplicit());
+      call && call->getDirectCallee() && trustName(*call->getDirectCallee()).starts_with("std::ranges::find_last")) {
+    auto scanResult = scan(*call);
+    if (!scanResult || !*scanResult) return fail(scanResult ? scanResult->error() : "unsupported search");
+    const Scan& sc = **scanResult;
+    if (!sc.container || !sequenceSpec(sc.container->getType()) || sc.stateful || vd.getType()->isReferenceType())
+      return fail("find_last with this subrange or predicate");
+    searchRanges_[&vd] = sc.container;
+    std::string hit = sc.algo == "find_last_if_not" ? "(!" + sc.match + ")" : sc.match;
+    // Search from the end. Include every predicate call permitted after
+    // a match: such a call could still violate a precondition.
+    std::string body = name + "__end = pork_fe; unsigned long pork_fw = pork_fe; "
+                       "while (pork_fs < pork_fe) { --pork_fe; unsigned long pork_fb = pork_fs; pork_fs = pork_fe; "
+                       "if (" + hit + " && pork_fw == " + name + "__end) pork_fw = pork_fs; pork_fs = pork_fb; } pork_fw;";
+    return "unsigned long " + name + "__end; unsigned long " + name + "__begin = " + scanText(sc, body) + ";\n";
+  }
   if (auto t = arrayIterLocal(vd)) return *t;  // SLV-134
   if (vd.getType()->isPointerType()) return getIf(vd);
   if (!vd.getType()->isReferenceType())
