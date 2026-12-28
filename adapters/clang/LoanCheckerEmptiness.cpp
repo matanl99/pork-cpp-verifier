@@ -177,6 +177,9 @@ bool LoanChecker::nothingRequiredOf(const Expr* call, const FunctionDecl* fd, co
 // std::unique_ptr, std::shared_ptr (STN-88), std::indirect (STN-196) or
 // std::polymorphic (STN-197): an owner whose emptiness STN-89 follows.
 bool LoanChecker::isUniquePtr(QualType t) {
+  // elementType gives no type for a class whose first template argument is
+  // not a type (std::variant's is a pack).
+  if (t.isNull()) return false;
   const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
       t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
   if (rd == nullptr) return false;

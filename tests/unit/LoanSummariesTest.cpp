@@ -179,7 +179,11 @@ TEST(LoanSummariesTest, LineWithoutPolicyDoesNotMatchPolicyOverload) {
 // identity bara för std::move(x) med en parameter (`any`).
 TEST(LoanSummariesTest, PositionAndIdentityOnlyForTheirOverloads) {
   LoanSummaries s = builtin();
-  EXPECT_FALSE(find(s, Cat::owner, "std::optional::emplace", "emplace", {true, true}));
+  // optional::emplace has its own line (writeAccess), without a position.
+  auto optionalEmplace = find(s, Cat::owner, "std::optional::emplace", "emplace", {true, true});
+  ASSERT_TRUE(optionalEmplace);
+  EXPECT_FALSE(optionalEmplace->position);
+  EXPECT_EQ(optionalEmplace->effect, LoanEffect::writeAccess);
   EXPECT_TRUE(find(s, Cat::owner, "std::vector::emplace", "emplace", {true, false})->position);
   EXPECT_TRUE(find(s, Cat::owner, "std::basic_string::insert", "insert", {true, false})->position);
   EXPECT_EQ(find(s, Cat::free, "std::move", "move", {false})->effect, LoanEffect::identity);

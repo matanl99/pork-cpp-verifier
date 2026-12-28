@@ -848,6 +848,14 @@ std::expected<std::pair<std::string, std::string>, std::string> Translator::elem
     TRY(x, expr(c));
     return std::pair{std::string(), "&" + x};
   }
+  // [optional.assign], [variant.mod], [expected.object.emplace]: the
+  // reference emplace returns is the new value in the object, the lvalue
+  // its translation gives.
+  if (member == "emplace" && (optionalSpec(md->getParent()) != nullptr || variantSpec(md->getParent()) != nullptr ||
+                              expectedSpec(ctx_.getCanonicalTagType(md->getParent())) != nullptr)) {
+    TRY(x, expr(c));
+    return std::pair{std::string(), "&" + x};
+  }
   return fail("local reference to " + displayName(*md) + " is not supported");
 }
 

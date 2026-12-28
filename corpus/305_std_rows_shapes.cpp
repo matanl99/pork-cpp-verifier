@@ -10,8 +10,9 @@
 #include <vector>
 
 // rules: STN-62
-// expect: not-stone: side effect inside expression
-// loans: rejected: changes 'o' while 'it' borrows 'o[*][*]' and is used later
+// emplace gives access into o (writeAccess): it borrows o, and the reset
+// ends the loan.
+// expect: not-stone: loans: changes 'o' while 'it' borrows 'o[*][*]' and is used later
 int emplace_range_into_optional(const std::vector<int>& v) {
   std::optional<std::vector<int>> o;
   auto it = o.emplace(v.begin(), v.end()).begin();

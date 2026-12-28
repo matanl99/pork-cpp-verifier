@@ -3353,7 +3353,8 @@ STN-75) and other forms shall be rejected.
 STN-59  References to std results
 A local reference bound to the result of a trusted std call whose summary
 effect is access, writeAccess or insert (summaries/std.txt: map::at,
-map::operator[], vector::front, std::get ...) borrows the object (or the
+map::operator[], vector::front, std::get, emplace of std::optional,
+std::variant and std::expected ...) borrows the object (or the
 first argument of a free function), independently of the other arguments.
 The call's side effects shall be checked as a mutating call before the loan
 begins.

@@ -52,6 +52,21 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   copies of p. It writes neither through p nor through what the old
   elements point to.
 
+- **Stone and Silver: the exceptions of the vocabulary types** (STN-175,
+  SLV-43). A handler for std::bad_optional_access, std::bad_variant_access,
+  std::bad_expected_access<E>, std::bad_any_cast or std::bad_cast was
+  rejected; they are now allowed. In Silver, std::optional::value() and
+  std::get of a variant now throw, as [optional.observe] and [variant.get]
+  say, so an enclosing handler catches them; their findings read
+  `std::optional::value throws std::bad_optional_access: !has_value()` and
+  `std::get throws std::bad_variant_access: !holds_alternative` (they were
+  preconditions). operator* keeps its precondition.
+- **Stone and Silver: a reference to what emplace returns** (STN-59).
+  `auto& r = o.emplace(4);` of a std::optional, std::variant or
+  std::expected was "local reference 'r' may refer to more than one
+  object". It now borrows the object, and a later change of the object ends
+  the loan; Silver binds it to the new value.
+
 ### Stone and Silver
 
 ## 0.19.0

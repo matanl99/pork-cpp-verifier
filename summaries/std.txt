@@ -99,6 +99,11 @@ owner value_or : reads
 # and change nothing, not in a non-const overload either. value() throws
 # bad_expected_access when there is no value, like optional::value.
 pointer std::expected::value std::expected::error std::expected::operator* std::expected::operator-> : access
+# [optional.assign], [variant.mod], [expected.object.emplace]: emplace(args)
+# destroys the value it holds (every loan into it ends), makes a new one
+# from args and returns a reference to it, in the object.
+owner std::optional::emplace std::variant::emplace : writeAccess insertsArguments
+pointer std::expected::emplace : writeAccess insertsArguments
 owner operator== operator!= operator< operator> operator<= operator>= operator<=> conversion : reads
 
 # Insertion at a position: the position points into the container by
