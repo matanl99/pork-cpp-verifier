@@ -1993,6 +1993,22 @@ Text Translator::expectedConstruct(const CXXConstructExpr& c, const ClassTemplat
       return fail("default constructor of " + recordName(spec) + " (not translated yet)");
     return "(" + name + "){1}";
   }
+  // [expected.object.cons]: (std::unexpect, e) makes the error from e,
+  // (std::in_place, v) the value from v, (std::in_place) of
+  // std::expected<void, E> a value.
+  auto tag = [&](const Expr* a) -> std::string {
+    const CXXRecordDecl* rd = a->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && library::inStdNamespace(*rd) ? rd->getName().str() : std::string();
+  };
+  if (c.getNumArgs() == 2 && tag(c.getArg(0)) == "unexpect_t") {
+    TRY(e, convertedTo(c.getArg(1), expectedError(spec)));
+    return "(" + name + "){.has = 0, .e = " + e + "}";
+  }
+  if (c.getNumArgs() == 2 && tag(c.getArg(0)) == "in_place_t" && !vt->isVoidType()) {
+    TRY(v, convertedTo(c.getArg(1), vt));
+    return "(" + name + "){.has = 1, .v = " + v + "}";
+  }
+  if (c.getNumArgs() == 1 && tag(c.getArg(0)) == "in_place_t" && vt->isVoidType()) return "(" + name + "){1}";
   if (c.getNumArgs() != 1) return fail("constructor of " + recordName(spec) + " with these arguments");
   const Expr* a = c.getArg(0);
   if (unexpectedSpec(a->getType()) != nullptr) {
@@ -2112,6 +2128,52 @@ Text Translator::expectedCall(const CallExpr& c, const CXXMethodDecl& md, const 
     }
   }
   return fail("std::expected::" + member + " is not supported");
+}
+
+// [expected.object.eq], [expected.void.eq]: == and != of a std::expected
+// with another, with a value, or with a std::unexpected. Two expecteds are
+// equal when both hold a value and the values are equal (both void: no
+// value to compare), or both hold an error and the errors are equal; a
+// value needs a value equal to it; a std::unexpected needs an error equal
+// to its own. Values and errors of a scalar type only.
+std::optional<Text> Translator::expectedCompare(const CallExpr& c) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+  if (oc == nullptr || c.getNumArgs() != 2) return std::nullopt;
+  OverloadedOperatorKind op = oc->getOperator();
+  if (op != OO_EqualEqual && op != OO_ExclaimEqual) return std::nullopt;
+  const Expr* a = c.getArg(0);
+  const Expr* b = c.getArg(1);
+  if (expectedSpec(a->getType()) == nullptr) std::swap(a, b);
+  const auto* spec = expectedSpec(a->getType());
+  if (spec == nullptr) return std::nullopt;
+  QualType vt = expectedValue(*spec);
+  auto scalar = [](QualType t) { return t->isVoidType() || t->isScalarType(); };
+  if (!scalar(vt) || !expectedError(*spec)->isScalarType())
+    return Text(fail("std::expected comparison of class values (not translated yet)"));
+  TRY(x, expr(a));
+  TRY(y, expr(b));
+  std::string k = std::to_string(++loops_);
+  std::string l = "pork_xq" + k, r = "pork_yq" + k;
+  TRY(lt, cType(a->getType().getNonReferenceType().getUnqualifiedType()));
+  std::string eq;
+  if (const auto* other = expectedSpec(b->getType())) {
+    QualType ov = expectedValue(*other);
+    if (vt->isVoidType() != ov->isVoidType() || !scalar(ov) || !expectedError(*other)->isScalarType())
+      return Text(fail("std::expected comparison of these types (not translated yet)"));
+    TRY(rt, cType(b->getType().getNonReferenceType().getUnqualifiedType()));
+    std::string values = vt->isVoidType() ? "1" : l + ".v == " + r + ".v";
+    eq = "({ " + lt + " " + l + " = " + x + "; " + rt + " " + r + " = " + y + "; " + l + ".has == " + r +
+         ".has && (" + l + ".has ? " + values + " : " + l + ".e == " + r + ".e); })";
+  } else if (const auto* u = unexpectedSpec(b->getType())) {
+    if (!u->getTemplateArgs()[0].getAsType()->isScalarType())
+      return Text(fail("std::expected comparison of these types (not translated yet)"));
+    eq = "({ " + lt + " " + l + " = " + x + "; !" + l + ".has && " + l + ".e == (" + y + ").e; })";
+  } else {
+    if (vt->isVoidType() || !b->getType().getNonReferenceType()->isScalarType())
+      return Text(fail("std::expected comparison of these types (not translated yet)"));
+    eq = "({ " + lt + " " + l + " = " + x + "; " + l + ".has && " + l + ".v == " + y + "; })";
+  }
+  return Text(op == OO_EqualEqual ? eq : "(!" + eq + ")");
 }
 
 // Anrop till en medlem i std::optional, modellerat direkt.

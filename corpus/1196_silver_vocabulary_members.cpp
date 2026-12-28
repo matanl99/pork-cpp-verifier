@@ -4,6 +4,7 @@
 // SLV-48 family: members of the vocabulary types that Silver translates as
 // the free functions they mirror.
 #include <cassert>
+#include <expected>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -91,5 +92,46 @@ int variant_constructors() {
 int variant_converting_wrong() {
   std::variant<long, double> c{3};
   assert(c.index() == 1);
+  return 0;
+}
+
+// [expected.object.cons]: the unexpect and in_place tags.
+// rules: SLV-113
+// expect: silver: assuming
+int expected_tags() {
+  std::expected<int, int> e{std::unexpect, 5};
+  std::expected<int, int> v{std::in_place, 3};
+  std::expected<void, int> w{std::unexpect, 2};
+  assert(!e.has_value() && e.error() == 5);
+  assert(*v == 3);
+  assert(!w && w.error() == 2);
+  return *v;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: precondition of 'std::expected::operator*': has_value()
+int expected_unexpect_read() {
+  std::expected<int, int> e{std::unexpect, 5};
+  return *e;
+}
+
+// [expected.object.eq]: with another expected, a value, an unexpected.
+// rules: SLV-113
+// expect: silver: assuming
+int expected_compare() {
+  std::expected<int, int> x{3};
+  std::expected<int, int> y{3};
+  std::expected<int, int> z{std::unexpect, 3};
+  assert(x == 3 && x != 4 && 3 == x);
+  assert(x == y && x != z);
+  assert(z == std::unexpected(3) && z != 3);
+  return 0;
+}
+
+// rules: SLV-113
+// expect: stone: not silver: assertion 'x == std::unexpected(k)'
+int expected_compare_wrong(int k) {
+  std::expected<int, int> x{k};
+  assert(x == std::unexpected(k));
   return 0;
 }

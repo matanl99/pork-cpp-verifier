@@ -38,6 +38,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   supported". They now make the alternative named, or the one overload
   resolution chooses.
 
+- **Silver: std::expected's tag constructors and comparisons** (SLV-113).
+  `{std::unexpect, e}`, which stopped most error-state cases, and
+  `{std::in_place, v}` were "not supported", and so was `==` with
+  another expected, a value or a std::unexpected. They are now translated
+  as [expected.object.cons] and [expected.object.eq] say, for scalar
+  values and errors.
+
 - **Silver: the line named for an unreached statement of a generic
   lambda** (SLV-52). With `std::visit` over a generic lambda, the reason
   named the line of an `if constexpr` that runs in one instantiation

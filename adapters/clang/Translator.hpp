@@ -638,6 +638,7 @@ class Translator {
   Text variantCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec);
   std::optional<Text> optionalCompare(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> expectedCompare(const CallExpr& c);
   // The C function of a lambda's call operator; `le`, its expression when
   // there is one, places it (else the closure class does).
   // `[*this]`: the body's `this` is the closure's copy of the object,
