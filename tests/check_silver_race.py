@@ -74,6 +74,7 @@ exec "$REAL_CBMC" "$@"
     orders.write_text("""
 #include <algorithm>
 #include <array>
+#include <random>
 #include <vector>
 struct Point {
   int x = 0;
@@ -82,7 +83,7 @@ struct Point {
 bool by_row(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 bool clearly_less(int a, int b) { return a / 2 < b / 2 - 2; }
 void sort_roughly(std::array<int, 3>& xs) { std::sort(xs.begin(), xs.end(), clearly_less); }
-void rotate_rows(std::vector<int>& xs) { std::rotate(xs.begin(), xs.begin(), xs.end()); }
+void shuffle_rows(std::vector<int>& xs) { std::shuffle(xs.begin(), xs.end(), std::minstd_rand{}); }
 """)
     for selected in ([], ["--silver-function=sort_roughly"]):
         report.unlink(missing_ok=True)
@@ -96,7 +97,7 @@ void rotate_rows(std::vector<int>& xs) { std::rotate(xs.begin(), xs.begin(), xs.
         assert "(error)" in reason and "incomparability is transitive" in reason, reason
         assert "sort_roughly stage=2" not in result.stderr, result.stderr
         if not selected:
-            assert "(not supported)" in rows["rotate_rows"]["verdict"], rows["rotate_rows"]
+            assert "(not supported)" in rows["shuffle_rows"]["verdict"], rows["shuffle_rows"]
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'
