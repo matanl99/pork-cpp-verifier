@@ -193,6 +193,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   writes each output as far as the range, and std::ranges::partition and
   stable_partition return a subrange that borrows the range.
 
+- **Stone: std::minmax and std::ranges::min, max, clamp and
+  lexicographical_compare** (STN-23, STN-77). They were "no definition in
+  the analysed sources" under the built-in std trust, though std::min,
+  std::max, std::clamp and std::lexicographical_compare were trusted. They
+  are now trusted as those are; a result reference still borrows its
+  arguments, and the iterator form of std::ranges::lexicographical_compare
+  has the roles of the std:: one. Silver does not translate them yet.
+
 ## 0.19.0
 
 Changes since 0.18.0.

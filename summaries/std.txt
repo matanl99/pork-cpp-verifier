@@ -592,6 +592,8 @@ free pop_heap(iterator,iterator,...) sort_heap(iterator,iterator,...) : default 
 free std::shuffle(iterator,iterator,any) : default interval(0,1)
 # [alg.lex.comparison], [includes]. Both input ranges may coincide.
 free std::lexicographical_compare(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
+# The std::ranges iterator form (a niebloid, looked up by its bare name).
+free lexicographical_compare(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
 free std::includes(iterator,iterator,iterator,iterator,...) : default interval(0,1) interval(2,3) bothInput(0,2) bothInput(0,3) bothInput(1,2) bothInput(1,3)
 # [alg.three.way]: lexicographical_compare_three_way reads both ranges and
 # gives a comparison category; its comparison is a call of its own.
