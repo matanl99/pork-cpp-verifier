@@ -391,7 +391,8 @@ std::vector<ContractProbe> silver(
     unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
     const std::function<bool(const FunctionFacts&)>& chosen,
     const std::function<void(std::size_t, std::size_t)>& progress,
-    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted) {
+    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted,
+    const std::set<std::string>* roots) {
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -452,6 +453,10 @@ std::vector<ContractProbe> silver(
     if (candidate(*g) && queued.insert(g).second) todo.push_back(g);
   };
   for (const auto& [usr, f] : facts) {
+    if (roots != nullptr) {
+      if (roots->contains(usr)) enqueue(&f);
+      continue;
+    }
     // Implementationer av kontrakterade metoder bevisas alltid: anropare bygger på dem.
     bool implements = false;
     for (const auto& [m, c] : interfaceContracts) implements = implements || m == usr || f.overrides.contains(m);

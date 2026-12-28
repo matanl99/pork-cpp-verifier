@@ -20,7 +20,7 @@ bool unreachedOnly(const Verdict& v) {
 // Only executable bodies can supply evidence. In particular, following
 // calls must cross modular boundaries, even when Silver used a contract.
 std::expected<Pair, std::string> independent(const FactsMap& facts, const Evidence& verdicts,
-                                             const FunctionFacts& impl, DiamondResult& report) {
+                                             const FunctionFacts& impl, DiamondResult& report, bool deferred = false) {
   const auto& b = report.binding;
   if (!b.error.empty()) return std::unexpected(b.error);
   // Report an ineligible reference before checking the replacement body.
@@ -42,9 +42,13 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (it == facts.end()) return "missing executable body for " + id;
     const auto& f = it->second;
     if (f.replacement && id != impl.usr) return "nested or cyclic replacement contract";
+    // DIA-8 (--silver-via-equivalent): an implementation whose own proof
+    // waits for the round comparison is Stone so far.
+    const bool waiting = deferred && id == impl.usr && f.c && *f.c && verdicts.contains(id) &&
+                         verdicts.at(id).kind == Verdict::Kind::stone && verdicts.at(id).reason.empty();
     if (f.c && *f.c && verdicts.contains(id) && id == impl.usr && unreachedOnly(verdicts.at(id)))
       report.unreached = true;
-    else if (!f.c || !*f.c || !verdicts.contains(id) || verdicts.at(id).kind != Verdict::Kind::silver)
+    else if (!waiting && (!f.c || !*f.c || !verdicts.contains(id) || verdicts.at(id).kind != Verdict::Kind::silver))
       return "requires independent Silver evidence for " + f.name;
     if (id != impl.usr && !verdicts.at(id).provedFor.empty())
       return "requires unrestricted Silver evidence for " + f.name;
@@ -297,8 +301,8 @@ void silverVia(const FactsMap& facts, const Evidence& verdicts, const Query& q, 
 }
 
 std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence& verdicts,
-                                          const FunctionFacts& f, DiamondResult& d) {
-  auto pair = independent(facts, verdicts, f, d);
+                                          const FunctionFacts& f, DiamondResult& d, bool deferred = false) {
+  auto pair = independent(facts, verdicts, f, d, deferred);
   if (!pair) return std::unexpected(pair.error());
   auto program = comparisonProgram(pair->bodies);
   if (!program) return std::unexpected(program.error());
@@ -348,6 +352,65 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
 }
 
 }  // namespace
+
+std::set<std::string> silverViaFirst(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigned jobs,
+                                     const std::set<std::string>& deferred) {
+  struct Try {
+    std::string id;
+    Query q;
+    std::size_t first, count;
+  };
+  std::vector<Try> tries;
+  std::vector<std::string> programs;
+  for (const auto& id : deferred) {
+    const auto& f = facts.at(id);
+    const auto& v = verdicts.at(id);
+    if (!f.replacement || v.kind != Verdict::Kind::stone || !v.reason.empty()) continue;
+    DiamondResult d;
+    d.binding = *f.replacement;
+    auto q = prepare(facts, verdicts, f, d, true);
+    if (!q || q->rounds.empty() || q->safety.empty() || !q->startConstant) continue;
+    auto rv = verdicts.find(d.binding.reference);
+    if (rv == verdicts.end() || rv->second.kind != Verdict::Kind::silver || rv->second.sizeBound != 0 ||
+        !rv->second.provedFor.empty())
+      continue;
+    // O2 and O3 (the induction, O1 is part of the forms), then S1, S2,
+    // L1 and L2: each its own program, each with an answer and no failure.
+    Try t{id, std::move(*q), programs.size(), 0};
+    for (const auto* list : {&t.q.rounds, &t.q.safety})
+      for (const auto& p : *list) programs.push_back(p);
+    t.count = programs.size() - t.first;
+    tries.push_back(std::move(t));
+  }
+  std::set<std::string> named;
+  if (tries.empty()) return named;
+  auto answers = runPrograms(programs, prover, jobs, {}, {});
+  for (const auto& t : tries) {
+    bool all = true;
+    for (std::size_t k = t.first; k < t.first + t.count; ++k) all = all && answers[k] && answers[k]->empty();
+    if (!all) continue;
+    const auto& f = facts.at(t.id);
+    const auto& c = **f.c;
+    auto& v = verdicts.at(t.id);
+    v.kind = Verdict::Kind::silver;
+    // The assumptions of the function's translation and of what it calls,
+    // without the bound of its own (unrun) proof; the reference's are
+    // joined by diamond().
+    v.assumptions.insert(c.assumptions.begin(), c.assumptions.end());
+    for (const auto& [target, callee] : f.callees)
+      if (auto cv = verdicts.find(target); cv != verdicts.end())
+        v.assumptions.insert(cv->second.assumptions.begin(), cv->second.assumptions.end());
+    if (c.sizeBound != 0) {
+      const std::string bound = " size <= " + std::to_string(c.sizeBound);
+      std::erase_if(v.assumptions, [&](const Assumption& a) { return a.text.ends_with(bound); });
+    }
+    const auto& ref = f.replacement->reference;
+    v.silverVia = facts.at(ref).name;
+    v.silverViaUsr = ref;
+    named.insert(t.id);
+  }
+  return named;
+}
 
 void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigned jobs, bool viaEquivalent) {
   std::vector<Query> pending;

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -144,12 +145,37 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     if (portfolio && !replacements) {
       portfolio(*facts, verdict, wanted, targets, chars);
     } else {
-      auto probes = silver(*facts, verdict, *prover, jobs, wanted, targets,
-                         [&](std::size_t done, std::size_t total) {
-                           report.progress(std::string(levelTitle(LevelName::silver)) +
-                                               " proofs done (a function can need several)",
-                                           done, total);
-                         }, chars, silverBudget);
+      auto progress = [&](std::size_t done, std::size_t total) {
+        report.progress(std::string(levelTitle(LevelName::silver)) + " proofs done (a function can need several)",
+                        done, total);
+      };
+      // DIA-8 (--silver-via-equivalent): a replacement in the loop forms
+      // that nothing else calls waits: the round comparison may make it
+      // Silver without its own proof, which then runs only for the rest.
+      std::set<std::string> deferred;
+      if (silverViaEquivalent && !additional)
+        for (const auto& [id, f] : *facts) {
+          if (!f.replacement || !f.c || !*f.c || !(**f.c).comparison.rounds || !(**f.c).goldEntry.empty() ||
+              !wanted(f) || (targets && !targets(f)))
+            continue;
+          const bool called = std::ranges::any_of(*facts, [&](const auto& other) {
+            return other.second.callees.contains(id) ||
+                   (other.second.replacement && other.second.replacement->reference == id);
+          });
+          if (!called) deferred.insert(id);
+        }
+      auto first = [&](const FunctionFacts& f) { return !deferred.contains(f.usr) && wanted(f); };
+      auto probes = silver(*facts, verdict, *prover, jobs, first, targets, progress, chars, silverBudget);
+      if (!deferred.empty()) {
+        const auto named = silverViaFirst(*facts, verdict, *prover, jobs, deferred);
+        std::set<std::string> rest;
+        std::ranges::set_difference(deferred, named, std::inserter(rest, rest.end()));
+        if (!rest.empty()) {
+          auto more = silver(*facts, verdict, *prover, jobs, wanted, targets, progress, chars, silverBudget, false,
+                             nullptr, &rest);
+          std::ranges::move(more, std::back_inserter(probes));
+        }
+      }
       if (additional) {
         for (const auto& [id, f] : *facts) {
           auto& v = verdict.at(id);

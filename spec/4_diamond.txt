@@ -258,6 +258,13 @@ and the rounds are not refuted, but O2 or O3 gives no answer and S1 or S2
 fails, I keeps its own bounded verdict with the note `PORK_EQUIVALENT(R):
 the round comparison does not hold for every accumulator (...); Silver is
 the function's own proof (DIA-8)`.
+I's own proof waits when no other function calls I or names it as a
+reference and the run asks for no Gold of I: the proofs of everything else
+run first, then the queries above with I not yet proved, and I's own proof
+runs only when they do not give the named form (a failed S1 or S2
+included, so the note above still comes from it). When I is called, or
+Gold is asked for, its own proof runs first and the named form replaces
+only a bounded verdict, as above.
 Why this is sound: I runs only its start declarations (S0, and k = 0), the
 loop tests and steps (L1, L2), the rounds (S1, S2, and the steps, Silver on
 their own without a precondition) and `return acc`. With k <= n kept by

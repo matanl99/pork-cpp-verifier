@@ -357,6 +357,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   line that the reading program checks. The function's own proof still
   runs; skipping it is not part of this change.
 
+  line that the reading program checks. A replacement that nothing else
+  calls and whose Gold is not asked for skips its own proof when the named
+  form holds; that proof runs only when it does not (on the Silver
+  corpus file of the rule, 40 s became 21 s).
+
 ## 0.19.0
 
 Changes since 0.18.0.
