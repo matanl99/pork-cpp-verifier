@@ -22,14 +22,15 @@ bool by_row(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 // expect: silver
 bool clearly_less(int a, int b) { return a / 2 < b / 2 - 2; }
 
-// rules: STN-177
-// expect: stone: not silver: cannot translate to C: std::sort
+// SLV-203: the sort checks the order on the elements it sorts.
+// rules: STN-177, SLV-203
+// expect: silver: assuming std::sort, std::vector size <= 16
 void sort_rows(std::vector<Point>& points) {
   std::sort(points.begin(), points.end(), by_row);
 }
 
-// rules: STN-177
-// expect: stone: not silver: the comparator 'clearly_less' is not shown to be a strict weak order: strict weak order of 'clearly_less' ([alg.sorting]): incomparability is transitive
+// rules: STN-177, SLV-203
+// expect: stone: not silver (error): precondition of 'std::sort': the comparator is a strict weak ordering ([alg.sorting]): incomparability is transitive
 void sort_roughly(std::vector<int>& xs) {
   std::sort(xs.begin(), xs.end(), clearly_less);
 }

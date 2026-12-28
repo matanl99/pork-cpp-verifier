@@ -58,8 +58,8 @@ int past_end(int k) {
   return a[static_cast<unsigned>(k)];
 }
 
-// rules: SLV-167
-// expect: stone: not silver (not supported): cannot translate to C: std::stable_sort with a comparator other than std::less or std::greater
+// rules: SLV-203
+// expect: silver: assuming std::stable_sort, std::vector size <= 16
 int by_lambda(std::vector<int>& v) {
   std::stable_sort(v.begin(), v.end(), [](int x, int y) { return x < y; });
   return 0;

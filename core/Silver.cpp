@@ -1752,8 +1752,13 @@ std::vector<ContractProbe> silver(
     if (vt == verdicts.end()) continue;
     Verdict& v = vt->second;
     if (v.kind != Verdict::Kind::silver && v.kind != Verdict::Kind::stone) continue;
+    const auto own = jobOfUsr.find(usr);
+    const CFunction* root = own != jobOfUsr.end() && !work[own->second].parts.empty() ? work[own->second].parts.front()
+                                                                                       : nullptr;
     for (const auto& [calleeUsr, callee] : g.callees) {
       if (!calleeUsr.starts_with(kOrderPrefix)) continue;
+      // SLV-203: the proof of this function checked the order itself.
+      if (root != nullptr && root->orderChecked.contains(calleeUsr.substr(kOrderPrefix.size()))) continue;
       const std::string shown = callee.name;
       auto j = jobOfUsr.find(calleeUsr.substr(kOrderPrefix.size()));
       const Job* job = j != jobOfUsr.end() ? &work[j->second] : nullptr;

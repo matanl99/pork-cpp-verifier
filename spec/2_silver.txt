@@ -1882,7 +1882,8 @@ counterexample is the caller's reason, also over another reason
 (`the comparator 'clearly_less' is not shown to be a strict weak order:
 ... incomparability is transitive`); a comparator without such a proof (a
 lambda, a member function, one not translated) keeps the caller from
-silver. The runtime oracle counts an alarm in a function whose Stone
+silver, unless the caller's translation checks the order where it sorts
+(SLV-203). The runtime oracle counts an alarm in a function whose Stone
 verdict assumes a strict weak order as Silver's, as for an index.
 
 SLV-111  std::from_chars for an integer or a floating-point value
@@ -3183,7 +3184,7 @@ std::sort(first, last, comp) with comp a std::less or std::greater object
 (of the element type or transparent) is std::sort in that order, with the
 same check for NaN; std::ranges::sort(r, comp) with comp a
 std::ranges::less or std::ranges::greater object ([range.cmp]) likewise.
-Other comparators are not translated yet.
+Other comparators are SLV-203's.
 std::stable_sort and std::ranges::stable_sort, in every form above that
 std::sort and std::ranges::sort take (the ranges of SLV-95 and SLV-131,
 std::less or std::greater), are the same insertion sort, with the same
@@ -3812,3 +3813,30 @@ field is checked for NaN as in SLV-95. std::ranges::stable_sort(r, comp,
 equivalent keep their relative order ([stable.sort]). Other projections,
 and the projection of the other algorithms, are not translated yet.
 
+SLV-203  Sorting with a comparator of the program
+std::sort(first, last, comp), std::stable_sort(first, last, comp),
+std::ranges::sort(r, comp) and std::ranges::stable_sort(r, comp), over
+the ranges of SLV-95, SLV-131 and SLV-202 (also with the projection
+&P::k), with comp a lambda that is not mutable and captures nothing by
+reference, or a function of the program by its name, shall call comp as
+the program's function on the elements (on the field, with a
+projection). The elements may then also be of class type, passed to a
+parameter of that class by value or by const reference. Before the sort
+the precondition ([alg.sorting]: comp induces a strict weak ordering on
+the values) is checked on three arbitrary elements x, y and z of the
+range, so on every three: comp(x, x) is false; comp(x, y) and comp(y, z)
+give comp(x, z); and x and z are incomparable when x and y, and y and z,
+are (asymmetry follows from the first two). A failure is `precondition
+of 'std::sort': the comparator is a strict weak ordering ([alg.sorting]):
+incomparability is transitive` (or the property that fails); a NaN among
+the elements of `[](double a, double b) { return a < b; }` is one, and
+an error inside comp (an overflow) is a finding at its line. The
+insertion sort moves an element past one when comp says it orders
+before; std::sort and std::ranges::sort may also move it past an
+equivalent one (neither orders before the other), by a free choice, so
+any order of equivalent elements is a result, while the stable sorts
+keep it ([stable.sort]). The check is the precondition itself, on the
+values sorted, so the caller needs no SLV-110 proof of comp's order: a
+lambda comparator no longer keeps it from silver. A function object of
+the program's class, a lambda capturing by reference, and comparators of
+other algorithms are not translated yet.

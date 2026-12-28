@@ -81,6 +81,19 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::sort and std::stable_sort with a comparator of the
+  program** (SLV-203). A lambda or a function given as the comparator was
+  "not translated yet". Silver now calls it on the elements, also elements
+  of class type, and checks before the sort, on the elements, that it is
+  a strict weak ordering. A NaN among the elements of `a < b` and an
+  overflow in the comparator are findings. Equal elements may end in any
+  order with std::sort. A lambda comparator no longer keeps the caller
+  from silver for lack of an SLV-110 proof. The message for a comparator
+  that is not an ordering is now the sort's precondition, `precondition of
+  'std::sort': the comparator is a strict weak ordering ([alg.sorting]):
+  ...`, in place of SLV-110's `the comparator 'f' is not shown to be a
+  strict weak order: ...`.
+
 - **Stone: a local copy of a struct with `const T *p[N]`** (STN-260).
   `struct Pair q = r;` and, in C++, `Pair q = r;` and `q = r;` left p[*]
   of q without a state, so a read through `q.p[k]` was rejected. A copy

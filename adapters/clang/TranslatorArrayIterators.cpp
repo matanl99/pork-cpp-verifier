@@ -336,7 +336,7 @@ std::optional<Text> Translator::arrayIterArgument(const FunctionDecl& callee, co
 // positionRange does for an owned array; rangeHead asserts first <= last.
 std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::arrayIterRange(const std::string& n,
                                                                                          const Expr* x, const Expr* y,
-                                                                                         bool scalar) {
+                                                                                         bool scalar, bool records) {
   using Result = std::expected<AlgoRange, std::string>;
   auto first = arrayPosition(x);
   auto last = arrayPosition(y);
@@ -345,8 +345,7 @@ std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::arr
   if (!*last) return Result(std::unexpected(last->error()));
   const ConstantArrayType* at = ownedArray((*first)->array->getType());
   QualType et = at->getElementType().getCanonicalType().getUnqualifiedType();
-  if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
-    return Result(fail(n + " with a non-scalar element type (not translated yet)"));
+  if (!rangeElement(et, scalar, records)) return Result(fail(n + " with a non-scalar element type (not translated yet)"));
   auto o = expr((*first)->array);
   if (!o) return Result(std::unexpected(o.error()));
   auto other = expr((*last)->array);

@@ -549,15 +549,19 @@ std::string Translator::inplaceGrow(const ClassTemplateSpecializationDecl& spec,
          "); __CPROVER_assume(" + c + "); ";
 }
 
-std::expected<Translator::AlgoRange, std::string> Translator::algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar) {
+bool Translator::rangeElement(QualType et, bool scalar, bool records) {
+  if (records && et->isRecordType()) return true;
+  return et->isScalarType() && (!scalar || et->isIntegralOrEnumerationType() || et->isRealFloatingType());
+}
+
+std::expected<Translator::AlgoRange, std::string> Translator::algoRange(const std::string& n, const Expr* x, const Expr* y,
+                                                                        bool scalar, bool records) {
   auto p = iterPair(x, y);
   if (!p) return std::unexpected(n + ": " + p.error());
   const auto* spec = sequenceSpec(p->first.container->getType());
   if (spec == nullptr) return fail(n + " over this container (not translated yet)");
   QualType et = optionalValue(*spec).getCanonicalType();
-  if (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
-    return fail(n + " with a non-scalar element type (not translated yet)");
-  if (!et->isScalarType()) return fail(n + " with a non-scalar element type (not translated yet)");
+  if (!rangeElement(et, scalar, records)) return fail(n + " with a non-scalar element type (not translated yet)");
   TRY(o, expr(p->first.container));
   TRY(ct, cType(et));
   std::string k = std::to_string(++loops_);
@@ -567,12 +571,13 @@ std::expected<Translator::AlgoRange, std::string> Translator::algoRange(const st
 // STN-191: two positions of the same array or data() as Stone permits them:
 // `std::sort(a, a + 4)`, `std::fill(v.data(), v.data() + v.size(), 0)`.
 std::optional<std::expected<Translator::AlgoRange, std::string>> Translator::positionRange(const std::string& n, const Expr* x, const Expr* y,
-                                                                    bool scalar) {
+                                                                    bool scalar, bool records) {
   auto first = array_positions::position(x, ctx_);
   auto last = array_positions::position(y, ctx_);
-  if (!first || !last || first->key != last->key || first->place() > last->place()) return arrayIterRange(n, x, y, scalar);
+  if (!first || !last || first->key != last->key || first->place() > last->place())
+    return arrayIterRange(n, x, y, scalar, records);
   QualType et = first->element;
-  if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
+  if (!rangeElement(et.getCanonicalType(), scalar, records))
     return std::expected<AlgoRange, std::string>(fail(n + " with a non-scalar element type (not translated yet)"));
   auto o = expr(first->array);
   if (!o) return std::expected<AlgoRange, std::string>(std::unexpected(o.error()));
@@ -617,11 +622,11 @@ std::string Translator::inRange(const AlgoRange& r, const std::string& i) const 
 // variable (wholeSpan): its model has the elements in `.data` and the size
 // in `.size`, as a sequence's.
 std::expected<Translator::AlgoRange, std::string> Translator::spanRange(const std::string& n, const Expr* span,
-                                                                      bool scalar) {
+                                                                      bool scalar, bool records) {
   const auto* spec = silverSpanSpec(span->getType().getNonReferenceType());
   if (spec == nullptr) return fail(n + " over this span (not translated yet)");
   QualType et = spanElement(*spec).getCanonicalType();
-  if (!et->isScalarType() || (scalar && !et->isIntegralOrEnumerationType() && !et->isRealFloatingType()))
+  if (!rangeElement(et, scalar, records))
     return fail(n + " with a non-scalar element type (not translated yet)");
   TRY(o, expr(span));
   TRY(ct, cType(et));
@@ -1571,13 +1576,7 @@ std::optional<bool> Translator::orderObject(const Expr* e) const {
 std::expected<std::string, std::string> Translator::accumulateStep(const std::string& n, const Expr* opArg, QualType accType,
                                                                     QualType elemType, const std::string& acc,
                                                                     const std::string& elem) {
-  const Expr* p = opArg;
-  for (;;) {
-    p = p->IgnoreImplicit();
-    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
-    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
-    else break;
-  }
+  const Expr* p = operationArgument(opArg);
   // std::plus<T> and std::plus<> ([arithmetic.operations.plus]): x + y,
   // in T or in the common type of the operands. Only types of int's rank
   // or above, whose + is the one of C without promotion.
@@ -1600,6 +1599,39 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
     TRY(back, convertedValue(st, accType, r));
     return sct + " " + r + " = (" + sct + ")(" + x + ") + (" + sct + ")(" + y + "); " + acc + " = " + back + ";";
   }
+  auto bc = binaryCall(n, p, accType, acc, elemType, elem);
+  if (!bc) return std::unexpected(bc.error());
+  QualType ort = bc->result;
+  std::string r = "pork_ar" + std::to_string(loops_);
+  TRY(orct, cType(ort));
+  TRY(back, convertedValue(ort, accType, r));
+  return bc->bind + orct + " " + r + " = " + bc->call + "; " + acc + " = " + back + ";";
+}
+
+// The operation argument of an algorithm, without the copy or conversion
+// that passes it.
+const Expr* Translator::operationArgument(const Expr* opArg) {
+  const Expr* p = opArg;
+  for (;;) {
+    p = p->IgnoreImplicit();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(p)) p = m->getSubExpr();
+    else if (const auto* ce = dyn_cast<CXXConstructExpr>(p); ce != nullptr && ce->getNumArgs() == 1) p = ce->getArg(0);
+    else break;
+  }
+  return p;
+}
+
+// SLV-112, SLV-203: op(x0, x1), op a lambda that is not mutable and
+// captures nothing by reference, or a function of the program by its name
+// (its preconditions are checked at each call). A scalar argument is
+// converted to the parameter's type as by an initialization (SLV-71); an
+// argument of class type is passed to a parameter of that class (by value
+// or by const reference) as it is.
+std::expected<Translator::BinaryCall, std::string> Translator::binaryCall(const std::string& n, const Expr* opArg,
+                                                                          QualType t0, const std::string& x0,
+                                                                          QualType t1, const std::string& x1) {
+  const Expr* p = operationArgument(opArg);
+  QualType accType = t0, elemType = t1;
   const LambdaExpr* le = dyn_cast<LambdaExpr>(p);
   const VarDecl* var = nullptr;
   // A function of the program by its name: its preconditions are checked
@@ -1645,15 +1677,21 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
   std::string k = std::to_string(++loops_);
   std::string out;
   std::vector<std::string> args;
-  const std::pair<QualType, std::string> given[2] = {{accType, acc}, {elemType, elem}};
+  const std::pair<QualType, std::string> given[2] = {{t0, x0}, {t1, x1}};
   for (unsigned a = 0; a < 2; ++a) {
     QualType pt = op->getParamDecl(a)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
-    if (!pt->isIntegralOrEnumerationType() && !pt->isRealFloatingType())
+    bool sameClass = pt->isRecordType() &&
+                     ctx_.hasSameUnqualifiedType(pt, given[a].first.getCanonicalType().getNonReferenceType());
+    if (!pt->isIntegralOrEnumerationType() && !pt->isRealFloatingType() && !sameClass)
       return fail(n + " with a lambda whose parameter is not a scalar (not translated yet)");
     if (op->getParamDecl(a)->getType()->isReferenceType() && !op->getParamDecl(a)->getType().getNonReferenceType().isConstQualified())
       return fail(n + " with a lambda that takes a non-const reference (not translated yet)");
     TRY(pct, cType(pt));
-    TRY(conv, convertedValue(given[a].first, pt, given[a].second));
+    std::string conv = given[a].second;
+    if (!sameClass) {
+      TRY(cv, convertedValue(given[a].first, pt, given[a].second));
+      conv = cv;
+    }
     std::string name = "pork_aa" + std::to_string(a) + "_" + k;
     out += pct + " " + name + " = " + conv + "; ";
     args.push_back(viaPointer(op->getParamDecl(a)->getType(), op) ? "&" + name : name);
@@ -1667,10 +1705,7 @@ std::expected<std::string, std::string> Translator::accumulateStep(const std::st
     TRY(lc, lambdaCall(*cast<CXXMethodDecl>(op), *le, var, args));
     call = lc;
   }
-  TRY(orct, cType(ort));
-  std::string r = "pork_ar" + k;
-  TRY(back, convertedValue(ort, accType, r));
-  return out + orct + " " + r + " = " + call + "; " + acc + " = " + back + ";";
+  return BinaryCall{out, call, ort, op};
 }
 
 std::string Translator::checkSorted(const AlgoRange& r, const std::string& n, const std::string& which) const {
@@ -1763,6 +1798,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   const Expr* whole = nullptr;  // ranges::sort(c)
   std::optional<bool> greater;  // sort's comparator: std::greater (true) or std::less
   const FieldDecl* key = nullptr;  // ranges::sort's projection &P::k
+  const Expr* comp = nullptr;      // SLV-203: sort's comparator, a lambda or function of the program
   unsigned a0 = 0;              // 1 after an execution policy
   // std::stable_sort and std::ranges::stable_sort share std::sort's
   // insertion sort; where the two differ is said at the insertion below.
@@ -1777,7 +1813,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     bool defaults = c.getNumArgs() >= 2;
     if (c.getNumArgs() >= 3 && !isa<CXXDefaultArgExpr>(c.getArg(2))) {
       greater = orderObject(c.getArg(2));
-      defaults = defaults && greater.has_value();
+      if (!greater) comp = c.getArg(2);
     }
     // SLV-202: the projection `&P::k` (STN-261), a field of the elements.
     if (c.getNumArgs() >= 4 && !isa<CXXDefaultArgExpr>(c.getArg(3))) {
@@ -1802,9 +1838,10 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     // SLV-112: std::accumulate(first, last, init, op).
     if (n == "std::accumulate" && c.getNumArgs() == 4) want = 4;
     // SLV-167: sort with std::less or std::greater as its comparator.
+    // SLV-203: another comparator is called as the program's function.
     if (sort && c.getNumArgs() == 3) {
       greater = orderObject(c.getArg(2));
-      if (!greater) return Text(fail(n + " with a comparator other than std::less or std::greater (not translated yet)"));
+      if (!greater) comp = c.getArg(2);
       want = 3;
     }
     if (c.getNumArgs() != want) return Text(fail(n + " with these arguments (not translated yet)"));
@@ -1821,7 +1858,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
                       ? QualType(whole->getType().getNonReferenceType()->getArrayElementTypeNoTypeQual(), 0)
                       : stdArrayElement(whole->getType());
     et = et.getCanonicalType();
-    if (!projectable(et, key)) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    if (!projectable(et, key) && (comp == nullptr || key != nullptr || !et->isRecordType()))
+      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
@@ -1832,20 +1870,21 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   } else if (whole != nullptr) {
     const auto* spec = sequenceSpec(whole->getType());
     QualType et = optionalValue(*spec).getCanonicalType();
-    if (!projectable(et, key)) return Text(fail(n + " with a non-scalar element type (not translated yet)"));
+    if (!projectable(et, key) && (comp == nullptr || key != nullptr || !et->isRecordType()))
+      return Text(fail(n + " with a non-scalar element type (not translated yet)"));
     TRY(o, expr(whole));
     TRY(ct, cType(et));
     std::string k = std::to_string(++loops_);
     r = AlgoRange{{whole, "0ul"}, {whole, "(" + o + ").size"}, o, "pork_af" + k, "pork_al" + k, ct, spec};
   } else if (const Expr* s = wholeSpan(first, last)) {  // SLV-95: all of a std::span
-    auto sr = spanRange(n, s, n != "std::fill");
+    auto sr = spanRange(n, s, n != "std::fill", comp != nullptr);
     if (!sr) return Text(std::unexpected(sr.error()));
     r = *sr;
-  } else if (auto pr = positionRange(n, first, last, n != "std::fill")) {  // STN-191
+  } else if (auto pr = positionRange(n, first, last, n != "std::fill", comp != nullptr)) {  // STN-191
     if (!*pr) return Text(std::unexpected(pr->error()));
     r = **pr;
   } else {
-    auto ar = algoRange(n, first, last, n != "std::fill");
+    auto ar = algoRange(n, first, last, n != "std::fill", comp != nullptr);
     if (!ar) return Text(std::unexpected(ar.error()));
     r = *ar;
   }
@@ -1953,6 +1992,7 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   // order of the equivalent elements is a result. std::stable_sort keeps
   // the stable model, with or without a projection.
   bool stable = n == "std::stable_sort" || n == "std::ranges::stable_sort";
+  if (comp != nullptr) return comparatorSort(r, n, comp, key, stable, head);
   std::string prev = at(r.o + r.data + "[" + j + " - 1]");
   std::string before = greater.value_or(false) ? prev + " < " + at(t) : at(t) + " < " + prev;
   if (!stable && (key != nullptr || elementOf(r)->isRealFloatingType()))
@@ -1963,6 +2003,71 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
               "; while (" + j + " > " + r.f + " && " + before + ") { " + r.o +
               r.data + "[" + j + "] = " + r.o + r.data + "[" + j + " - 1]; " + j + " = " + j + " - 1; } " + r.o + r.data + "[" +
               j + "] = " + t + "; } })");
+}
+
+// SLV-203: sort with a comparator of the program, comp, called as the
+// program's function (on the projected field with a projection). Its
+// precondition ([alg.sorting]): comp induces a strict weak ordering on the
+// values, checked before the sort on three arbitrary elements of the
+// range, so on every three: irreflexive, transitive, and with
+// incomparability transitive (asymmetry follows from the first two).
+// The insertion sort calls comp(t, prev); unless the sort is stable an
+// insertion may also pass an element equivalent to t (neither comp(t,
+// prev) nor comp(prev, t)), by a free choice.
+Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key,
+                                bool stable, const std::string& head) {
+  std::string k = std::to_string(loops_);
+  std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
+  QualType vt = key != nullptr ? key->getType() : elementOf(r);
+  auto at = [&](const std::string& x) { return key != nullptr ? "(" + x + ")." + key->getNameAsString() : x; };
+  // `_Bool name = comp(x, y);`
+  auto less = [&](const std::string& name, const std::string& x, const std::string& y) -> Text {
+    auto bc = binaryCall(n, comp, vt, at(x), vt, at(y));
+    if (!bc) return std::unexpected(bc.error());
+    // SLV-110 needs no proof of the order of what compares here: the
+    // check below is its precondition on these elements. A generic
+    // lambda: Stone names each of its call operators.
+    out_.orderChecked.insert(usrOf(*bc->op));
+    if (const auto* m = dyn_cast<CXXMethodDecl>(bc->op); m != nullptr && m->getParent()->isLambda())
+      if (const FunctionTemplateDecl* tpl = m->getParent()->getLambdaCallOperator()->getDescribedFunctionTemplate())
+        for (const FunctionDecl* sp : tpl->specializations()) out_.orderChecked.insert(usrOf(*sp));
+    return bc->bind + "_Bool " + name + " = (" + bc->call + ") != 0; ";
+  };
+  auto order = [&](const std::string& what) {
+    return quoted("precondition of '" + n + "': the comparator is a strict weak ordering ([alg.sorting]): " + what);
+  };
+  std::string x = "pork_ax" + k, y = "pork_ay" + k, z = "pork_az" + k;
+  auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  std::string pick;
+  for (const std::string& v : {x, y, z})
+    pick += "unsigned long " + v + " = " + r.f + " + " + nondet("unsigned long") + " % (" + r.l + " - " + r.f + "); ";
+  std::string calls;
+  const std::string pairs[7][3] = {{"xx", x, x}, {"xy", x, y}, {"yx", y, x}, {"yz", y, z},
+                                   {"zy", z, y}, {"xz", x, z}, {"zx", z, x}};
+  for (const auto& pr : pairs) {
+    TRY(one, less("pork_c" + pr[0] + k, el(pr[1]), el(pr[2])));
+    calls += one;
+  }
+  auto cv = [&](const std::string& p) { return "pork_c" + p + k; };
+  auto eq = [&](const std::string& a, const std::string& b) { return "(!" + cv(a + b) + " && !" + cv(b + a) + ")"; };
+  std::string check = "if (" + r.f + " < " + r.l + ") { " + pick + calls + "__CPROVER_assert(!" + cv("xx") + ", " +
+                      order("comp(x, x) is false") + "); __CPROVER_assert(!(" + cv("xy") + " && " + cv("yz") + ") || " +
+                      cv("xz") + ", " + order("comp(x, y) and comp(y, z) give comp(x, z)") +
+                      "); __CPROVER_assert(!(" + eq("x", "y") + " && " + eq("y", "z") + ") || " + eq("x", "z") + ", " +
+                      order("incomparability is transitive") + "); } ";
+  std::string prev = el(j + " - 1");
+  std::string b1 = "pork_cb" + k, b2 = "pork_cc" + k;
+  TRY(first, less(b1, t, prev));
+  std::string step = first, pass = b1;
+  if (!stable) {
+    TRY(second, less(b2, prev, t));
+    step += second;
+    pass = "(" + b1 + " || (!" + b2 + " && " + nondet("_Bool") + "))";
+  }
+  return Text("({ " + head + check + "for (unsigned long " + i + " = " + r.f + " + 1; " + inRange(r, i) + "; ++" + i +
+              ") { " + r.et + " " + t + " = " + el(i) + "; unsigned long " + j + " = " + i + "; while (" + j + " > " +
+              r.f + ") { " + step + "if (!" + pass + ") break; " + el(j) + " = " + prev + "; " + j + " = " + j +
+              " - 1; } " + el(j) + " = " + t + "; } })");
 }
 
 // std::max_element / std::min_element(first, last) utan jämförare, för

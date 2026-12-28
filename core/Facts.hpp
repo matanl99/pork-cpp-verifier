@@ -388,6 +388,11 @@ struct CFunction {
   // with TranslateOptions::outsideContracts; empty when it cannot be made.
   std::string outside;
   std::set<std::string> contractCallees;  // USR för funktioner som PRE/POST/invarianter anropar
+  // SLV-203: the usrs of comparators whose strict weak order the
+  // translation checks where it sorts by them (on the elements sorted), so
+  // that this function needs no SLV-110 proof of their order. Only for an
+  // algorithm whose every use of the comparator is so checked.
+  std::set<std::string> orderChecked;
   // SLV-68: callees given a std::span over an owned array larger than the
   // model's capacity (USR -> its number of elements). The proof takes their
   // contract; it holds only if each is silver for every size.

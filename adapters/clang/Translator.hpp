@@ -695,9 +695,13 @@ class Translator {
   static std::string sizeOf(const AlgoRange& r) { return r.size.empty() ? r.o + ".size" : r.size; }
   std::string rangeLimit(const AlgoRange& r, const std::string& i) const;
   QualType elementOf(const AlgoRange& r) { return r.element.isNull() ? optionalValue(*r.spec) : r.element; }
-  std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar);
+  // `scalar`: arithmetic or enumeration elements only; `records`
+  // (SLV-203): elements of class type too.
+  static bool rangeElement(QualType et, bool scalar, bool records);
+  std::expected<AlgoRange, std::string> algoRange(const std::string& n, const Expr* x, const Expr* y, bool scalar,
+                                                  bool records = false);
   std::optional<std::expected<AlgoRange, std::string>> positionRange(const std::string& n, const Expr* x, const Expr* y,
-                                                                      bool scalar);
+                                                                      bool scalar, bool records = false);
   std::string rangeHead(const AlgoRange& r, const std::string& n) const;
   std::string inRange(const AlgoRange& r, const std::string& i) const;
   // SLV-95: output position shared by algorithms writing a variable number of elements.
@@ -712,7 +716,8 @@ class Translator {
   Text integerPredicate(const Expr* predicate, QualType type, const std::string& value);
   std::expected<Iter, std::string> filteredCopy(const CallExpr& c, const std::string& n, bool indexOnly);
   std::optional<std::expected<Iter, std::string>> copyLoop(const CallExpr& c, bool indexOnly = false);
-  std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar);
+  std::expected<AlgoRange, std::string> spanRange(const std::string& n, const Expr* span, bool scalar,
+                                                  bool records = false);
   std::expected<AlgoRange, std::string> wholeRange(const std::string& n, const Expr* whole);
   const Expr* spanBegin(const Expr* e) const;
   bool spanIterator(QualType t) const;
@@ -727,6 +732,19 @@ class Translator {
   std::expected<std::string, std::string> accumulateStep(const std::string& n, const Expr* opArg, QualType accType,
                                                          QualType elemType, const std::string& acc,
                                                          const std::string& elem);
+  // op(x0, x1) with op a lambda or a function of the program: the
+  // statements that bind the arguments, the call, and its result type.
+  struct BinaryCall {
+    std::string bind;
+    std::string call;
+    QualType result;
+    const FunctionDecl* op;  // the function called
+  };
+  std::expected<BinaryCall, std::string> binaryCall(const std::string& n, const Expr* opArg, QualType t0,
+                                                    const std::string& x0, QualType t1, const std::string& x1);
+  static const Expr* operationArgument(const Expr* opArg);
+  Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,
+                      const std::string& head);
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;
@@ -799,7 +817,8 @@ class Translator {
   std::optional<Text> arrayIterBinary(const BinaryOperator& b);
   std::optional<Text> arrayIterArgument(const FunctionDecl& callee, const Expr* arg);
   std::optional<std::expected<AlgoRange, std::string>> arrayIterRange(const std::string& n, const Expr* x,
-                                                                       const Expr* y, bool scalar);
+                                                                       const Expr* y, bool scalar,
+                                                                       bool records = false);
   std::optional<Text> iterRelational(const CXXRewrittenBinaryOperator& rw);
   std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw);
   Text visit(const CallExpr& c);
