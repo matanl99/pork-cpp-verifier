@@ -3648,7 +3648,11 @@ last, w)`, the output of `std::copy`, `std::transform`, `std::swap_ranges`,
 call that object borrows what the other arguments hold, and when the function
 only copies elements of the referent's type (iterators to it, values of it,
 integers; no callable), what the source elements hold instead of the source
-itself. The use of the elements after the lender changes is then rejected as
+itself. A value of the referent's own type is such a value, also when that
+type is a pointer: `std::fill(v.begin(), v.end(), &x)` with v a
+`std::vector<int*>&` stores a loan of x in v (`not-stone: loans: may store a
+loan of 'x'` for a local x); a pointer argument is an iterator only when it
+points to elements of the referent's type. The use of the elements after the lender changes is then rejected as
 for any loan (STN-62). For std::back_insert_iterator, std::front_insert_iterator
 and std::insert_iterator the writable type is the destination container's
 value_type. The container holds the loans of the inserted elements (STN-134).

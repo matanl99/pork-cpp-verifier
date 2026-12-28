@@ -25,6 +25,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   The span keeps what it refers to, and the result of std::ranges::fill
   is a position in its range (summaries/std.txt).
 
+- **Stone: std::fill of a pointer into elements of pointer type**
+  (STN-117). `std::fill(v.begin(), v.end(), &x)` and
+  `std::fill_n(s.begin(), 1, p)`, with v a `std::vector<int*>&` or s a
+  `std::span<int*>` parameter and x a local (p = &x), were Stone. The
+  pointer value was taken as an iterator to int, so the loan of x was
+  lost, and the caller's elements then pointed to x after it was gone. A
+  value of the element's own type is now a value.
+
 ### Stone and Silver
 
 ## 0.19.0

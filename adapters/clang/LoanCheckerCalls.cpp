@@ -1427,7 +1427,12 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       // to anything (`m.emplace(std::string_view(s), v)` in map<std::string, V>).
       if (o.object)
         if (auto part = parts.find(other.e); part != parts.end() && !types_.loanBearing(part->second)) continue;
-      bool copied = elementCopy && iteratorType(other.e->getType());
+      // A value of the target's own type is a value, also when that type is a
+      // pointer (`std::fill(v.begin(), v.end(), &x)` with v a vector<int*>):
+      // not an iterator whose elements are copied.
+      bool copied = elementCopy && iteratorType(other.e->getType()) &&
+                    !fd_.getASTContext().hasSameUnqualifiedType(
+                        other.e->getType().getNonReferenceType().getCanonicalType(), target.getCanonicalType());
       if (elementCopy && !copied) {
         // A value of the target's type (fill): what it holds, not itself.
         if (operandLoanBearing(other)) {
