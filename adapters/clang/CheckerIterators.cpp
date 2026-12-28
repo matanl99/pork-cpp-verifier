@@ -1125,9 +1125,17 @@ std::optional<std::vector<const FunctionDecl*>> Checker::elementOrdering(const C
   bool greater = false;
   std::vector<const CXXRecordDecl*> elements;
   bool seen = false;
+  // A projection through a pointer to a data member (std::ranges::sort(r,
+  // {}, &P::k)): the values compared are the member's, not the elements'.
+  const MemberPointerType* projection = nullptr;
   for (unsigned i = first; i < call.getNumArgs(); ++i) {
     const Expr* arg = call.getArg(i);
     if (isa<CXXDefaultArgExpr>(arg->IgnoreImplicit())) continue;
+    if (const auto* mp = arg->getType().getNonReferenceType()->getAs<MemberPointerType>();
+        mp != nullptr && !mp->isMemberFunctionPointer()) {
+      projection = mp;
+      continue;
+    }
     if (callable(arg)) {
       const CXXRecordDecl* rd = arg->getType().getNonReferenceType()->getAsCXXRecordDecl();
       if (rd == nullptr || pork::library::projectDeclaration(*rd)) return std::nullopt;
@@ -1137,6 +1145,10 @@ std::optional<std::vector<const FunctionDecl*>> Checker::elementOrdering(const C
       continue;
     }
     if (!seen) orderedClasses(arg->getType(), elements), seen = true;
+  }
+  if (projection != nullptr) {
+    elements.clear();
+    orderedClasses(projection->getPointeeType(), elements);
   }
   std::vector<const FunctionDecl*> ops;
   for (const CXXRecordDecl* e : elements)

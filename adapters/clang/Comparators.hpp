@@ -186,13 +186,15 @@ inline std::vector<const clang::FunctionDecl*> comparingFunctions(const clang::C
 
 // the classes whose values an ordering compares by their own operator<:
 // the type itself (std::min(a, b)), the pointee of a pointer, the value_type
-// of an iterator or a range, and the members of std::pair, std::tuple,
-// std::optional and std::variant (compared member by member). Only classes of
-// the program, not std's.
+// of an iterator or a range, the element of a C array (a range too), and the
+// members of std::pair, std::tuple, std::optional and std::variant (compared
+// member by member). Only classes of the program, not std's.
 inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecordDecl*>& out, int depth = 0) {
   if (t.isNull() || depth > 4) return;
   t = t.getNonReferenceType().getCanonicalType();
   if (t->isPointerType()) return orderedClasses(t->getPointeeType(), out, depth + 1);
+  if (const clang::ArrayType* at = t->getAsArrayTypeUnsafe())
+    return orderedClasses(at->getElementType(), out, depth + 1);
   const clang::CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return;
   rd = rd->getDefinition();

@@ -306,6 +306,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `[begin(), end())` are proved; they were "not silver (not supported):
   iterator of a std::array of size 0" (SLV-134).
 
+- `std::ranges::sort(r, comp, &P::k)` over a vector or a std::array of a
+  class with its own `operator<` or `operator<=>` no longer needs that
+  ordering to be proved a strict weak order: the projection compares the
+  field. Such calls were "not silver (callee): the comparator 'operator<=>'
+  of P is not shown to be a strict weak order" (SLV-202). Without a
+  projection, a C array of such a class now has its ordering checked as
+  a vector or std::array of it has (STN-177, SLV-110).
+
 ## 0.18.0
 
 Changes since 0.17.0.
