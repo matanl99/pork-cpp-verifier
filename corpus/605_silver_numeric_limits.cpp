@@ -6,9 +6,9 @@
 // nothing, so Silver gives their values as constants. An overflow check
 // written with them proves; before, each call was an unknown value and the
 // check itself overflowed. infinity() is the compiler's constant for it, as
-// the macros INFINITY and HUGE_VAL are. quiet_NaN() has no constant that
-// every prover reads, and long double none that pork writes: they stay
-// calls without a contract.
+// the macros INFINITY and HUGE_VAL are. quiet_NaN() is a NaN value
+// (SLV-212); long double has no constant that pork writes, so its calls
+// stay calls without a contract.
 
 #include <algorithm>
 #include <cmath>
@@ -148,8 +148,8 @@ double macro() { return INFINITY; }
 // expect: silver: assuming __builtin_huge_val
 double huge() { return HUGE_VAL; }
 
-// rules: SLV-137
-// expect: stone: not silver: no contract for 'std::numeric_limits::quiet_NaN'
+// rules: SLV-137, SLV-212
+// expect: silver: assuming std::numeric_limits
 double no_constant() { return std::numeric_limits<double>::quiet_NaN(); }
 
 // rules: SLV-137

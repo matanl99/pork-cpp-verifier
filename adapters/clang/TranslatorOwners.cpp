@@ -1903,8 +1903,7 @@ Text Translator::convertedValue(QualType from, QualType to, const std::string& x
   if (ctx_.hasSameType(from, to)) return x;
   if (from->isRealFloatingType() && to->isIntegralOrEnumerationType() && !to->isBooleanType())
     return floatToInt(from, to, x);
-  if (from->isRealFloatingType() && to->isRealFloatingType() && ctx_.getFloatingTypeOrder(to, from) < 0)
-    return narrowFloat(from, to, x);
+  if (from->isRealFloatingType() && to->isRealFloatingType()) return floatCast(from, to, x, constant);
   if (options_.strict && from->isIntegralOrEnumerationType() && to->isIntegralOrEnumerationType() &&
       !to->isBooleanType() && !fits(from, to) && (constant == nullptr || !constantFits(*constant, to)))
     return intToInt(from, to, x);

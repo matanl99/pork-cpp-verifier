@@ -3061,6 +3061,19 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     auto call = lambdaCall(*op, *le, var, {arg});
     if (!call) return std::unexpected(call.error());
     out.match = "(" + *call + ")";
+  } else if (QualType rt = et.getCanonicalType().getUnqualifiedType();
+             rt->isRecordType() && keyEqualOperator(rt) != nullptr &&
+             ctx_.hasSameUnqualifiedType(rt, what->getType().getCanonicalType())) {
+    // SLV-211: class elements compared with the program's operator== (the
+    // `*i == value` of [alg.find] and [alg.count]), as a key of SLV-139.
+    auto x = expr(what);
+    if (!x) return std::unexpected(x.error());
+    auto t = cType(rt);
+    if (!t) return std::unexpected(t.error());
+    auto eq = keyEq(rt, elem, "pork_fx");
+    if (!eq) return std::unexpected(eq.error());
+    out.pre += *t + " pork_fx = " + *x + "; ";
+    out.match = "(" + *eq + ")";
   } else {
     QualType ct = et.getCanonicalType();
     if (!(ct->isIntegralOrEnumerationType() || ct->isRealFloatingType()) ||

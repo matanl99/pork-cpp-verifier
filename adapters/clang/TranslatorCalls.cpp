@@ -759,10 +759,30 @@ void Translator::externalCall(const FunctionDecl& callee, const std::string& nam
 // SLV-137: a static member function of std::numeric_limits<T> for an
 // arithmetic T (max(), min(), lowest(), epsilon(), ...) is constexpr and
 // takes nothing: clang evaluates it, and C gets the value as a constant.
-// infinity() is the compiler's constant for it. A NaN stays a call.
+// infinity() is the compiler's constant for it. SLV-212: a quiet NaN
+// (quiet_NaN(), and the macro NAN, __builtin_nan("")) is a value the provers
+// read as NaN.
 std::optional<Text> Translator::limitsCall(const CallExpr& c, const FunctionDecl& callee) {
   // The compiler's infinity, as the macros INFINITY and HUGE_VAL spell it.
   unsigned builtin = callee.getBuiltinID();
+  if (const auto* bt = c.getType().getCanonicalType()->getAs<BuiltinType>();
+      bt != nullptr && (bt->getKind() == BuiltinType::Float || bt->getKind() == BuiltinType::Double)) {
+    bool nan = (builtin == Builtin::BI__builtin_nan || builtin == Builtin::BI__builtin_nanf) && c.getNumArgs() == 1 &&
+               isa<StringLiteral>(c.getArg(0)->IgnoreParenImpCasts());
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+        md != nullptr && md->isStatic() && c.getNumArgs() == 0 && md->getName() == "quiet_NaN" &&
+        md->getParent()->getQualifiedNameAsString() == "std::numeric_limits")
+      nan = true;
+    if (nan) {
+      // A NaN made by 0.0 / 0.0 or the provers' __builtin_nan would be their
+      // --nan-check's finding: a value chosen freely among the NaNs instead
+      // (sign and payload open: [c.math] and IEEE 754 fix neither).
+      std::string t = bt->getKind() == BuiltinType::Float ? "float" : "double";
+      std::string v = "pork_nan" + std::to_string(++loops_);
+      return Text("({ " + t + " " + v + " = " + nondet(t) + "; __CPROVER_assume(" + v + " != " + v + "); " + v +
+                  "; })");
+    }
+  }
   bool infinity = builtin == Builtin::BI__builtin_inf || builtin == Builtin::BI__builtin_inff ||
                   builtin == Builtin::BI__builtin_huge_val || builtin == Builtin::BI__builtin_huge_valf;
   if (!infinity) {

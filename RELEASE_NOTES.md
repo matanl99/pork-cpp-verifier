@@ -137,6 +137,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::less and std::greater over numbers work as the built-in order. The
   first of equivalent extremes is returned.
 
+- **Silver: find and count over class elements** (SLV-211), compared with
+  the program's operator== (defaulted field by field, or its own, called).
+- **Silver: NAN and quiet_NaN()** (SLV-212) are NaN values instead of calls
+  without a contract, so claims about -0.0, 0.0 and NaN data can be proved.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

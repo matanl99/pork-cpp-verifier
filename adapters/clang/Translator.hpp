@@ -927,6 +927,8 @@ class Translator {
   bool isByte(QualType t) const;
   Text implicitIntToInt(QualType from, QualType to, const std::string& x);
   Text narrowFloat(QualType from, QualType to, const std::string& x);
+  // SLV-212: float <-> double, with a NaN's sign kept open.
+  Text floatCast(QualType from, QualType to, const std::string& x, const Expr* source = nullptr);
   Text floatToInt(QualType from, QualType to, const std::string& x);
   Text declRef(const DeclRefExpr& d);
   Text constantVar(const VarDecl& vd);

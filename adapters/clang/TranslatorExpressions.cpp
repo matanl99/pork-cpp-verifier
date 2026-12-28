@@ -824,9 +824,9 @@ Text Translator::castExpr(const CastExpr& c) {
       }
       [[fallthrough]];
     case CK_FloatingCast:
-      if (c.getCastKind() == CK_FloatingCast && ctx_.getFloatingTypeOrder(c.getType(), sub->getType()) < 0) {
+      if (c.getCastKind() == CK_FloatingCast) {
         TRY(x, expr(sub));
-        return narrowFloat(sub->getType(), c.getType(), x);
+        return floatCast(sub->getType(), c.getType(), x, sub);
       }
       [[fallthrough]];
     case CK_IntegralToFloating:
@@ -1291,6 +1291,35 @@ Text Translator::narrowFloat(QualType from, QualType to, const std::string& x) {
   if (sfx == nullptr) return fail("floating-point conversion to " + to.getAsString());
   return checkedConversion(f, t, x, std::string("!__CPROVER_isinf") + sfx + "((" + t + ")pork_cv)",
                            "floating-point conversion overflow");
+}
+
+// SLV-212: a conversion between float and double. The provers turn a NaN
+// into the target's one NaN and drop its sign, which the conversion keeps
+// natively ([conv.fpprom], [conv.double], IEEE 754): a NaN converts to a
+// NaN chosen freely instead, so no claim on its sign is proved. A
+// constant that is not a NaN converts as before.
+Text Translator::floatCast(QualType from, QualType to, const std::string& x, const Expr* source) {
+  from = from.getCanonicalType().getUnqualifiedType();
+  to = to.getCanonicalType().getUnqualifiedType();
+  const bool narrow = ctx_.getFloatingTypeOrder(to, from) < 0;
+  Expr::EvalResult r;
+  if (source != nullptr && !source->isValueDependent() && source->EvaluateAsRValue(r, ctx_) && !r.HasSideEffects &&
+      r.Val.isFloat() && !r.Val.getFloat().isNaN()) {
+    if (narrow) return narrowFloat(from, to, x);
+    TRY(t, cType(to));
+    return "((" + t + ")" + x + ")";
+  }
+  TRY(f, cType(from));
+  TRY(t, cType(to));
+  std::string k = std::to_string(++loops_);
+  std::string s = "pork_fcs" + k, d = "pork_fcd" + k;
+  std::string conv = "((" + t + ")" + s + ")";
+  if (narrow) {
+    TRY(n, narrowFloat(from, to, s));
+    conv = n;
+  }
+  return "({ " + f + " " + s + " = " + x + "; " + t + " " + d + " = " + conv + "; if (" + s + " != " + s + ") { " +
+         d + " = " + nondet(t) + "; __CPROVER_assume(" + d + " != " + d + "); } " + d + "; })";
 }
 
 // Flyttal -> heltal är odefinierat om värdet inte ryms.

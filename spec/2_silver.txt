@@ -2019,8 +2019,8 @@ literal. infinity() of float or double shall be translated as the
 compiler's constant for it (`__builtin_inf()`, `__builtin_inff()`), and so
 shall the calls the macros INFINITY and HUGE_VAL stand for; a prover that
 does not know the constant gives no proof of that program. A value without
-such a constant (quiet_NaN(), signaling_NaN(), a long double) stays a call
-of a trusted function without a contract. The static data members (digits, is_signed, ...) are
+such a constant (signaling_NaN(), a long double) stays a call of a trusted
+function without a contract; quiet_NaN() is SLV-212's. The static data members (digits, is_signed, ...) are
 constant variables already. The assumption `std::numeric_limits` stays.
 
 SLV-112  std::transform with one or two input sequences, std::tolower and std::toupper
@@ -4048,3 +4048,26 @@ be a strict weak ordering on the elements (`precondition of
 std::less and std::greater over scalars are the built-in comparison
 (SLV-167). minmax_element, std::array, span and C-array ranges and the
 std::ranges forms are not translated yet.
+
+SLV-211  find and count over class elements
+std::find(first, last, value) and std::count(first, last, value) over
+iterators of a sequence whose elements are of a class of the program, with
+value of that class, shall compare `*i == value` ([alg.find], [alg.count])
+with the class's operator== as a key's (SLV-139): a defaulted member
+operator== field by field, the program's own (member, hidden friend or a
+function in the class's namespace) called, its preconditions checked at
+each call.
+
+SLV-212  A quiet NaN
+std::numeric_limits<float or double>::quiet_NaN() and __builtin_nan or
+__builtin_nanf with a string literal (the macro NAN) shall be translated
+as a value chosen freely among the NaNs of the type: neither the standard
+nor IEEE 754 fixes its sign or payload. Making it by 0.0 / 0.0, or by the
+provers' own __builtin_nan, would be their NaN check's finding. A NaN then
+compares unequal to everything, itself included, and the operations that
+need no NaN find it (`precondition of 'std::sort': operator< is a strict
+weak ordering (no NaN)`). A conversion between float and double keeps a
+NaN's sign natively, which the provers' conversion drops: a NaN converts
+to a NaN chosen freely, so its sign is not proved either side. ESBMC's NaN
+check also reports arithmetic on a NaN that is already there (`NaN on
+addition`); CBMC's does not.
