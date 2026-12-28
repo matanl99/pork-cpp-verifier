@@ -969,11 +969,44 @@ const VarDecl* LoanChecker::decremented(const Stmt* st) {
   return dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
 }
 
+// The object an argument names: std::begin, std::end and std::data of an
+// initializer_list take it by value ([support.initlist.range]), a copy that
+// views the same elements, so the copy's source.
+static const Expr* copiedObject(const Expr* e) {
+  const Expr* x = e->IgnoreParenImpCasts();
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(x);
+      ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+    return ce->getArg(0)->IgnoreParenImpCasts();
+  return e;
+}
+
+// STN-89: the object c of an end whose iterator is a pointer: `c.end()`,
+// `c.cend()`, std::end(c), std::cend(c), and the std::ranges objects end
+// and cend of a std class ([iterator.range], [range.access.end]).
+const Expr* LoanChecker::pointerEndObject(const Expr* e) const {
+  if (library::pointerEndCall(e))
+    return cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts())->getImplicitObjectArgument();
+  const auto* call = dyn_cast_or_null<CallExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+  const FunctionDecl* callee = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (callee == nullptr || !call->getType()->isPointerType() || isa<CXXMemberCallExpr>(call)) return nullptr;
+  std::string name = niebloid(*callee);
+  if (name.empty() && !isa<CXXMethodDecl>(callee) && callee->getIdentifier() != nullptr &&
+      library::inStdNamespace(*callee))
+    name = callee->getName().str();
+  const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;
+  if ((name != "end" && name != "cend") || call->getNumArgs() != first + 1) return nullptr;
+  const Expr* c = call->getArg(first);
+  const CXXRecordDecl* rd = c->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && library::inStdNamespace(*rd) ? copiedObject(c) : nullptr;
+}
+
 // STN-191: `a.end() - k` on a std::array<T, N> with a constant 1 <= k <= N
-// is element N - k.
+// is element N - k, also through std::end(a) and std::cend(a).
 std::optional<bool> LoanChecker::stepBackFromEnd(const BinaryOperator& b) const {
-  if (b.getOpcode() != BO_Sub || !emptyArrayPosition(b.getLHS())) return std::nullopt;
-  const std::uint64_t n = array_positions::stdArrayMemberPlace(b.getLHS())->length;
+  if (b.getOpcode() != BO_Sub) return std::nullopt;
+  auto place = array_positions::stdArrayPlace(b.getLHS()->IgnoreParenImpCasts(), fd_.getASTContext());
+  if (!place || !place->end()) return std::nullopt;
+  const std::uint64_t n = place->length;
   Expr::EvalResult k;
   if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext())) return false;
   llvm::APSInt v = k.Val.getInt();
@@ -985,12 +1018,12 @@ std::optional<bool> LoanChecker::stepBackFromEnd(const BinaryOperator& b) const 
 // (a test, a list written with elements): the last element. Only 1: the
 // model knows that c is not empty, not its size.
 bool LoanChecker::lastOfNonEmpty(const BinaryOperator& b, const State& s) {
-  if (b.getOpcode() != BO_Sub || !library::pointerEndCall(b.getLHS())) return false;
+  const Expr* c = b.getOpcode() == BO_Sub ? pointerEndObject(b.getLHS()) : nullptr;
+  if (c == nullptr) return false;
   Expr::EvalResult k;
   if (b.getRHS()->isValueDependent() || !b.getRHS()->EvaluateAsInt(k, fd_.getASTContext()) || k.Val.getInt() != 1)
     return false;
-  const auto* mc = cast<CXXMemberCallExpr>(b.getLHS()->IgnoreParenImpCasts());
-  return knownNonEmpty(mc->getImplicitObjectArgument(), s);
+  return knownNonEmpty(c, s);
 }
 
 void LoanChecker::constructEmptiness(const CXXConstructExpr* c, State& s) {
@@ -1499,7 +1532,7 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
       // empty range unless the range is known not to be empty
       // ([range.access.begin]: r.begin(), [range.access.end]: r.end()).
       if (call->getType()->isPointerType())
-        return !end && knownNonEmpty(call->getArg(first), s) ? Null::no : Null::maybe;
+        return !end && knownNonEmpty(copiedObject(call->getArg(first)), s) ? Null::no : Null::maybe;
       // An iterator of another std range, as its begin() member gives
       // (a class, not a pointer: whether it is valid is Silver's).
       return Null::no;
@@ -1793,10 +1826,12 @@ const Expr* LoanChecker::emptyDataObject(const Expr* e) const {
   const Expr* c = call->getArg(first);
   const CXXRecordDecl* rd = c->getType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || isUniquePtr(c->getType().getNonReferenceType())) return nullptr;
-  for (const NamedDecl* d : rd->getDefinition()->lookup(&fd_.getASTContext().Idents.get("data")))
+  // [support.initlist.range]: std::data(il) is il.begin().
+  const bool list = free && rd->getQualifiedNameAsString() == "std::initializer_list";
+  for (const NamedDecl* d : rd->getDefinition()->lookup(&fd_.getASTContext().Idents.get(list ? "begin" : "data")))
     if (const auto* m = dyn_cast<CXXMethodDecl>(d);
         m != nullptr && m->getNumParams() == 0 && libraryRuleImpl(ctx_.lib, m).resultNullIfEmpty)
-      return c;
+      return copiedObject(c);
   return nullptr;
 }
 

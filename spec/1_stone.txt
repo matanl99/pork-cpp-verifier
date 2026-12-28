@@ -894,7 +894,12 @@ a braced list with elements is not empty ([dcl.init.list]); `c.end() - 1`
 (the model knows that it is not empty, not its size, so only 1), and end() and cend()
 of any std class are one past the end, the null of the model, as for a
 std::array: `*s.begin()` is rejected, and `p != s.end()` makes p
-non-null on its branch. Another std member function returning a pointer
+non-null on its branch when every loan of p is into s (`it != t.end()`
+with it into another object s says nothing of it). Every spelling of
+these (std::begin, std::end, std::cbegin, std::cend, std::data and the
+std::ranges objects, of an initializer_list too, which they take by
+value) answers as the member: `*(std::end(s) - 1)` after a test,
+`it == std::ranges::end(s)`. Another std member function returning a pointer
 gives an iterator, whose validity is a range question for Silver, as for
 std iterators. A check makes a pointer non-null on its branch, and a
 dereference (`*e`, `e->m`) of any pointer expression that may be null is

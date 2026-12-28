@@ -1,0 +1,12 @@
+type std::array
+std::array::*
+type std::basic_string_view
+std::basic_string_view::*
+type std::initializer_list
+std::initializer_list::*
+std::begin
+std::end
+std::cend
+std::ranges::begin
+std::ranges::cend
+view:std::data

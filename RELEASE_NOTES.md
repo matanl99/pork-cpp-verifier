@@ -25,6 +25,21 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   are trusted there. On std::vector, std::string and a class of the
   program's own nothing changes.
 
+- **Stone: a test against an end of another object** (STN-89).
+  `auto it = a.end(); return it == b.end() ? 0 : *it;` on two std::arrays
+  (and the same with two std::string_views) was Stone and read one past
+  the end: every end was taken as the model's null, whatever object it
+  belongs to. A test against an end now says something only of a pointer
+  whose loans are all into that end's object.
+
+- **std::begin, std::end, std::cbegin, std::cend and std::data answer as
+  the members** (STN-89, STN-191). `*std::begin(a)` and `*(std::end(a) - 1)`
+  on a std::array<T, N>, `*(std::end(s) - 1)` and `it == std::end(s)` on a
+  string_view after a test, and std::begin, std::end and std::data of an
+  initializer_list known not to be empty were rejected where `a.begin()`,
+  `s.end() - 1` and `l.begin()` are Stone. std::data of an
+  initializer_list is trusted.
+
 ## 0.18.0
 
 Changes since 0.17.0.

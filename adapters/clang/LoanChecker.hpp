@@ -497,6 +497,7 @@ class LoanChecker {
   static bool emptyArrayPosition(const Expr* e);
   const Expr* emptyDataObject(const Expr* e) const;
   bool lastOfNonEmpty(const BinaryOperator& b, const State& s);
+  const Expr* pointerEndObject(const Expr* e) const;
   static bool endOfNonEmptyArray(const Expr* e);
   static const VarDecl* decremented(const Stmt* st);
   std::optional<bool> stepBackFromEnd(const BinaryOperator& b) const;
@@ -586,6 +587,7 @@ class LoanChecker {
   struct NullTest {
     const Expr* e;
     bool positive;  // true condition = not empty
+    const Expr* end = nullptr;  // `e == c.end()`: the end it is compared with
   };
   std::optional<NullTest> nullTest(const Expr* c) const;
   std::vector<Place> testedPlaces(const Expr* e, const State& s);

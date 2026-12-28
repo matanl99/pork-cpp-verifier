@@ -92,14 +92,19 @@ inline bool constDataClass(clang::QualType t) {
   return any;
 }
 
-// std::data(v) on such a class: the free template, one lvalue reference.
+// std::data(v) on such a class: the free template, one lvalue reference;
+// and std::data(il) of an initializer_list, by value, il.begin()
+// ([support.initlist.range]).
 inline bool viewData(const clang::FunctionDecl& f) {
   using namespace clang;
   if (!f.getIdentifier() || f.getName() != "data" || isa<CXXMethodDecl>(&f) || !systemDeclaration(f) ||
-      !inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
-      !f.getParamDecl(0)->getType()->isLValueReferenceType())
+      !inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1)
     return false;
-  return constDataClass(f.getParamDecl(0)->getType());
+  QualType t = f.getParamDecl(0)->getType();
+  if (const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+      rd != nullptr && rd->getQualifiedNameAsString() == "std::initializer_list")
+    return true;
+  return t->isLValueReferenceType() && constDataClass(t);
 }
 
 // The key std.trust names the free form by (its template is std::data for

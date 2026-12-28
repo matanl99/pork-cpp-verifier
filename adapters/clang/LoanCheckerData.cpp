@@ -577,9 +577,10 @@ std::optional<LoanChecker::NullTest> LoanChecker::nullTest(const Expr* c) const 
   if (l->isNullPointerConstant(ast, Expr::NPC_ValueDependentIsNotNull)) return NullTest{r, ne};
   // `it != a.end()` on a std::array<T, 0>: the end is the null of the model;
   // so is the end of any std class whose iterator is a pointer
-  // (`p != s.end()` on a std::string_view or an initializer_list).
-  if (emptyArrayPosition(r) || library::pointerEndCall(r)) return NullTest{l, ne};
-  if (emptyArrayPosition(l) || library::pointerEndCall(l)) return NullTest{r, ne};
+  // (`p != s.end()` on a std::string_view or an initializer_list), also
+  // spelled std::end(s), std::cend(s) or std::ranges::end(s) (STN-89).
+  if (emptyArrayPosition(r) || pointerEndObject(r) != nullptr) return NullTest{l, ne, r};
+  if (emptyArrayPosition(l) || pointerEndObject(l) != nullptr) return NullTest{r, ne, l};
   return std::nullopt;
 }
 
@@ -661,6 +662,16 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
   }
   auto test = nullTest(c);
   if (!test) return;
+  // STN-89: an end is the model's null only for a pointer into the same
+  // object. `it == t.end()` with `it` into s says nothing of it: it may
+  // be s's end ([iterator.requirements]: an end is no element).
+  if (test->end != nullptr) {
+    std::vector<PlaceRef> mine = heldBy(test->e, e);
+    std::vector<PlaceRef> theirs = heldBy(test->end, e);
+    if (mine.empty() || theirs.size() != 1 ||
+        !std::ranges::all_of(mine, [&](const PlaceRef& r) { return covers(theirs.front().place, r.place); }))
+      return;
+  }
   bool nonEmpty = truth == test->positive;
   for (const Place& p : testedPlaces(test->e, e)) {
     if (nonEmpty) setFull(p, e);

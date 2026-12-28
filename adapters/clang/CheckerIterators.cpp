@@ -620,8 +620,23 @@ bool Checker::mentions(const Stmt* s, const ValueDecl* d) {
 // --- Iteratorlån ----------------------------------------------------------
 // STN-39: `it + n`, `it += n` på en std-behållares iterator som är en
 // pekare (std::array): som för en iteratorklass. Annars pekararitmetik.
+// [support.initlist.range]: std::begin(il) and std::end(il) (and cbegin,
+// cend) give a `const E*` without the iterator typedef: an iterator of il
+// all the same.
+static bool initializerListIterator(const Expr* e) {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (f == nullptr || isa<CXXMethodDecl>(f) || f->getIdentifier() == nullptr || !library::inStdNamespace(*f) ||
+      call->getNumArgs() != 1 || !call->getType()->isPointerType())
+    return false;
+  llvm::StringRef name = f->getName();
+  if (name != "begin" && name != "end" && name != "cbegin" && name != "cend") return false;
+  const CXXRecordDecl* rd = call->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getQualifiedNameAsString() == "std::initializer_list";
+}
+
 bool Checker::iteratorStep(const Expr* pointer, const Expr* offset) const {
-  return isStdIteratorPointer(pointer->getType()) &&
+  return (isStdIteratorPointer(pointer->getType()) || initializerListIterator(pointer)) &&
          offset->getType()->isIntegerType();
 }
 
