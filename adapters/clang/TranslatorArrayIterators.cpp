@@ -342,7 +342,7 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   if (fd == nullptr || isa<CXXOperatorCallExpr>(c)) return std::nullopt;
   const std::string n = fd->getQualifiedNameAsString();
-  if (n == "std::copy") return arrayCopy(c);
+  if (n == "std::copy" || n == "std::copy_backward" || n == "std::reverse_copy") return arrayCopy(c, n);
   if (n == "std::equal" || n == "std::swap_ranges" || n == "std::iter_swap") return arrayPairCall(c, n);
   const bool fill = n == "std::fill_n";
   if (!fill && n != "std::copy_n") return std::nullopt;
@@ -396,8 +396,10 @@ std::optional<Text> Translator::arrayCountCall(const CallExpr& c) {
 // positions in an array of fixed size (positionRange) into a place in
 // another such array: d_first must hold last - first elements
 // ([alg.copy]). Other destinations are left to copyLoop.
-std::optional<Text> Translator::arrayCopy(const CallExpr& c) {
-  const std::string n = "std::copy";
+// SLV-220: std::reverse_copy(first, last, d_first) the same, in reverse
+// order ([alg.reverse]); std::copy_backward(first, last, d_last) into the
+// last - first places before d_last ([alg.copy]).
+std::optional<Text> Translator::arrayCopy(const CallExpr& c, const std::string& n) {
   if (c.getNumArgs() != 3) return std::nullopt;
   auto out = arrayPlace(c.getArg(2));
   if (!out) return std::nullopt;
@@ -413,6 +415,22 @@ std::optional<Text> Translator::arrayCopy(const CallExpr& c) {
   std::string k = std::to_string(++loops_);
   std::string d = "pork_cd" + k, i = "pork_ci" + k;
   const AlgoRange& s = **r;
+  if (n == "std::copy_backward") {
+    // d: d_last's index; the places [d - (l - f), d) must exist.
+    return Text("({ " + rangeHead(s, n) + "unsigned long " + d + " = " + (*out)->index + "; __CPROVER_assert(" + s.l +
+                " - " + s.f + " <= " + d + ", " +
+                quoted("precondition of '" + n + "': [d_last - (last - first), d_last) is a valid range") +
+                "); for (unsigned long " + i + " = " + s.f + "; " + inRange(s, i) + " && " + s.l + " - " + s.f +
+                " <= " + d + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " - (" + s.l + " - " + i + ")] = " + s.o +
+                s.data + "[" + i + "]; })");
+  }
+  if (n == "std::reverse_copy")
+    return Text("({ " + rangeHead(s, n) + "unsigned long " + d + " = " + (*out)->index + "; __CPROVER_assert(" + s.l +
+                " - " + s.f + " <= " + (*out)->size + " - " + d + ", " +
+                quoted("precondition of '" + n + "': the destination holds [first, last)") +
+                "); for (unsigned long " + i + " = " + s.f + "; " + inRange(s, i) + " && " + d + " + (" + i + " - " +
+                s.f + ") < " + (*out)->size + "; ++" + i + ") " + (*out)->obj + ".v[" + d + " + (" + i + " - " + s.f +
+                ")] = " + s.o + s.data + "[" + s.l + " - 1ul - (" + i + " - " + s.f + ")]; })");
   return Text("({ " + rangeHead(s, n) + "unsigned long " + d + " = " + (*out)->index + "; __CPROVER_assert(" + s.l +
               " - " + s.f + " <= " + (*out)->size + " - " + d + ", " +
               quoted("precondition of '" + n + "': the destination holds [first, last)") + "); for (unsigned long " +

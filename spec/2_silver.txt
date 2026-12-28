@@ -4159,3 +4159,12 @@ with scalar elements of one type:
     holds [first1, last1)" ([alg.swap]);
   - std::iter_swap(a, b), as a statement, with the check "precondition of
     'std::iter_swap': both iterators name an element".
+
+SLV-220  copy_backward and reverse_copy between arrays of fixed size
+As SLV-218, std::reverse_copy(first, last, d_first) shall copy the range
+in reverse order, with the check "precondition of 'std::reverse_copy':
+the destination holds [first, last)" ([alg.reverse]), and
+std::copy_backward(first, last, d_last) shall copy into the last - first
+places before d_last, with the check "precondition of
+'std::copy_backward': [d_last - (last - first), d_last) is a valid range"
+([alg.copy]). Both as statements, into another array.

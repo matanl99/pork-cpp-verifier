@@ -177,6 +177,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (SLV-219): with run-time offsets into std::arrays or built-in arrays,
   Silver checks the reach instead of "not supported".
 
+- **Silver: std::copy_backward and std::reverse_copy between arrays**
+  (SLV-220): with a run-time destination in a std::array, Silver checks
+  that it holds the range.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
