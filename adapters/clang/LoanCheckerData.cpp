@@ -219,26 +219,39 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
             return EmptinessTest{a, ne};
     }
   }
+  // `n op k` with n = c.size() (or std::size(c), std::ranges::size(c)) and
+  // k a constant that is not negative, either side: the branch on which n
+  // is at least 1 is not empty. The other branch forgets what was known
+  // (a test of n == 0 also makes it empty there, as before).
   const auto* b = dyn_cast<BinaryOperator>(c);
-  if (b == nullptr) return std::nullopt;
-  auto zero = [&](const Expr* x) {
-    auto v = x->IgnoreParenImpCasts()->getIntegerConstantExpr(fd_.getASTContext());
-    return v && *v == 0;
+  if (b == nullptr || !b->isComparisonOp()) return std::nullopt;
+  auto constant = [&](const Expr* x) -> std::optional<llvm::APSInt> {
+    return x->IgnoreParenImpCasts()->getIntegerConstantExpr(fd_.getASTContext());
+  };
+  auto size = [&](const Expr* x) -> const Expr* {
+    const Expr* o = member(x, "size");
+    return o != nullptr ? o : free(x, "size");
   };
   BinaryOperatorKind op = b->getOpcode();
   const Expr* l = b->getLHS();
   const Expr* r = b->getRHS();
-  if (zero(l) && !zero(r)) {  // 0 == n, 0 != n, 0 < n
+  if (size(l) == nullptr && size(r) != nullptr) {  // k < n is n > k
     std::swap(l, r);
-    if (op == BO_LT) op = BO_GT;
-    else if (op != BO_EQ && op != BO_NE) return std::nullopt;
+    op = BinaryOperator::reverseComparisonOp(op);
   }
-  const Expr* o = member(l, "size");
-  if (o == nullptr) o = free(l, "size");
-  if (o == nullptr || !zero(r)) return std::nullopt;
-  if (op == BO_EQ) return EmptinessTest{o, false};
-  if (op == BO_NE || op == BO_GT) return EmptinessTest{o, true};
-  return std::nullopt;
+  const Expr* o = size(l);
+  std::optional<llvm::APSInt> k = constant(r);
+  if (o == nullptr || !k || k->isNegative()) return std::nullopt;
+  const bool zero = k->isZero();
+  switch (op) {
+    case BO_EQ: return EmptinessTest{o, !zero};  // n == 0: empty; n == k > 0: not empty
+    case BO_NE: return EmptinessTest{o, zero};   // n != 0: not empty; n != k > 0: not empty if false
+    case BO_GT: return EmptinessTest{o, true};   // n > k >= 0
+    case BO_GE: return zero ? std::nullopt : std::optional(EmptinessTest{o, true});   // n >= k >= 1
+    case BO_LT: return zero ? std::nullopt : std::optional(EmptinessTest{o, false});  // n < k >= 1: false gives n >= 1
+    case BO_LE: return EmptinessTest{o, false};  // n <= k >= 0: false gives n > k
+    default: return std::nullopt;
+  }
 }
 
 // set by callEffects, applied by afterStmt

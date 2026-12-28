@@ -878,7 +878,9 @@ no alias), until anything may change it
 `std::ranges::data(c)` and `std::ranges::cdata(c)` are `c.data()`
 ([iterator.range], [range.prim.data]), so a test of c's emptiness makes
 them non-null as it makes `c.data()`. A test of emptiness is
-`c.empty()`, `c.size()` against 0, `std::empty(c)`, `std::size(c)` and
+`c.empty()`, `c.size()` against a constant k >= 0 (with ==, !=, <, <=,
+>, >=, either side: the branch on which the size is at least 1 makes c
+not empty, as `c.size() < 2` does on its false branch), `std::empty(c)`, `std::size(c)` and
 `std::ranges::empty`/`size` of it ([iterator.range], [range.prim.empty],
 [range.prim.size]), and `c.begin()` against `c.end()` (also cbegin/cend;
 [container.reqmts]: empty() is begin() == end()), and

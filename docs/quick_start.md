@@ -421,7 +421,7 @@ Stone accepts each of these tests before the element is read:
 | Test | Example |
 |---|---|
 | `empty()` | `if (s.empty()) return 0; return *s.begin();` |
-| `size()` | `if (s.size() == 0) return 0; return *(s.end() - 1);` |
+| `size()` against a constant | `if (s.size() == 0) return 0; return *(s.end() - 1);`, also `if (s.size() < 2) return 0;` |
 | `std::empty` | `if (std::empty(s)) return 0; return *s.begin();` |
 | `begin() != end()` | `if (s.begin() != s.end()) return *s.begin();` |
 | a constant local built from a list with elements | `const std::initializer_list<int> l = {1, 2}; return *l.begin();` |

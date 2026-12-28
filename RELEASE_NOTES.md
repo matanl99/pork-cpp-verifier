@@ -64,6 +64,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- A comparison of `c.size()` (or `std::size`, `std::ranges::size`) with
+  any constant k >= 0 is a test of emptiness (STN-89). The branch on which
+  the size is at least 1 makes c not empty: `if (s.size() < 2) return 0;
+  return *s.data();` is Stone, as `if (s.empty()) return 0;` already was.
+  It used to take only a comparison with 0.
+
 - A struct `T&` out parameter written whole with `out = e` (an implicit
   trivial copy or move assignment, `out = S{1, 2}`, `out = other`,
   `out = {}`) now gives the caller's local a value, as the spec says and
