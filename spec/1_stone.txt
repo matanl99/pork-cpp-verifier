@@ -2615,7 +2615,17 @@ A call that summaries/std.txt marks `resets` (`clear`: no precondition,
 or on a path that holds it, ends the move like a whole assignment (STN-96);
 its arguments are checked like the right-hand side of one, so an argument
 that reaches the moved path is a use. Later uses are permitted. Any other
-call on the moved path counts as a use.
+call on the moved path counts as a use. std::optional's reset() and
+emplace(args) are such calls ([optional.mod]: afterwards *this is without a
+value, or holds the new one): `o = std::move(p); p.reset();` or
+`p.emplace("b");` makes p definite again, as `p = "b";` does.
+A std::optional local moved from whole (`o = std::move(p)`) keeps whether it
+has a value ([optional.ctor], [optional.assign]); only the value is
+moved-from, valid but unspecified ([lib.types.movedfrom]). So
+`p.has_value()` and its operator bool (`if (p)`, `static_cast<bool>(p)`) are
+no use of p. Reading the value (`*p`, `p->m`, `p.value()`, `p.value_or(x)`),
+a copy of p and any other call stay uses. Other moved-from objects are
+unchanged by this.
 
 STN-102  Destructors that see a moved field
 Where x in `std::move(x)` is a field, whether the root is used afterwards or

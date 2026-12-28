@@ -136,6 +136,7 @@ int pinned_back() {
 // expect: stone: assuming
 int gauge_in_place() {
   const std::optional<Gauge> g(std::in_place, 9);
+  // expect-warning: the initialisation of 'h' has no effect
   std::optional<Gauge> h;
   h.emplace(3);
   return g->level + h->level;

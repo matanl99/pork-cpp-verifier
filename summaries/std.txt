@@ -311,6 +311,10 @@ owner pop_back pop_front : default keepsElements
 # [string.modifiers]), so a moved-from object has a definite value again
 # ([lib.types.movedfrom]: valid but unspecified).
 owner clear : default keepsElements resets
+# [optional.mod]: reset() leaves *this without a value, and emplace(args)
+# makes a new value in it, whatever it held: a moved-from optional is
+# definite again (STN-101), as after an assignment.
+owner std::optional::reset std::optional::emplace : default resets
 # [string.assign], [sequence.reqmts] a.assign(i, j), a.assign(n, t),
 # a.assign(il): replace the whole contents. The preconditions (i, j and t do
 # not point into a) concern the arguments, which are checked as a right-hand

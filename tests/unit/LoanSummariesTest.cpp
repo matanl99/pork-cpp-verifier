@@ -184,6 +184,8 @@ TEST(LoanSummariesTest, PositionAndIdentityOnlyForTheirOverloads) {
   ASSERT_TRUE(optionalEmplace);
   EXPECT_FALSE(optionalEmplace->position);
   EXPECT_EQ(optionalEmplace->effect, LoanEffect::writeAccess);
+  // It also resets (STN-101).
+  EXPECT_TRUE(optionalEmplace->resets);
   EXPECT_TRUE(find(s, Cat::owner, "std::vector::emplace", "emplace", {true, false})->position);
   EXPECT_TRUE(find(s, Cat::owner, "std::basic_string::insert", "insert", {true, false})->position);
   EXPECT_EQ(find(s, Cat::free, "std::move", "move", {false})->effect, LoanEffect::identity);

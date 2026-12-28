@@ -2983,6 +2983,9 @@ Reason Checker::useAfterMove(const DeclRefExpr* dr, const Path& moved, const std
   if (!relevant) return std::nullopt;
   const Expr* top = largestPath(dr);
   if (d == moved.root && moved.fields.empty() && futureValidCall(dr)) return std::nullopt;  // STN-190: false, not undefined
+  // STN-96: has_value() of the optional itself, whether the whole was moved
+  // or its value (the path to the payload, std::move(p) of an optional).
+  if (d == moved.root && optionalStateCall(dr)) return std::nullopt;
   std::optional<Path> q = pathOf(top);
   if (!q) return "'" + d->getNameAsString() + "' is used after " + what;
   if (q->open && q->fields.empty())
@@ -3028,6 +3031,33 @@ bool Checker::futureValidCall(const Expr* e) const {
   const auto* mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
   const CXXMethodDecl* md = mc ? mc->getMethodDecl() : nullptr;
   return md != nullptr && md->getName() == "valid" && md->getNumParams() == 0;
+}
+
+// STN-96: is e a std::optional, the object of has_value() or of its
+// operator bool (`if (p)`, `static_cast<bool>(p)`)? A move from an optional
+// keeps whether it has a value ([optional.ctor], [optional.assign]: the
+// moved-from object's has_value() is unchanged), so asking is defined; the
+// value itself is moved-from, unspecified, and stays a use.
+bool Checker::optionalStateCall(const Expr* e) const {
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      e->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (spec == nullptr || !library::inStdNamespace(*spec) || spec->getName() != "optional") return false;
+  auto& ctx = const_cast<ASTContext&>(types_.context());
+  auto parents = ctx.getParents(*e);
+  while (parents.size() == 1 && parents[0].get<ImplicitCastExpr>() != nullptr &&
+         (parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_NoOp ||
+          parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_UncheckedDerivedToBase ||
+          parents[0].get<ImplicitCastExpr>()->getCastKind() == CK_DerivedToBase))
+    parents = ctx.getParents(*parents[0].get<ImplicitCastExpr>());
+  const auto* me = parents.size() == 1 ? parents[0].get<MemberExpr>() : nullptr;
+  if (me == nullptr || me->isArrow() || me->getBase()->IgnoreImpCasts() != e) return false;
+  auto up = ctx.getParents(*me);
+  const auto* mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
+  const CXXMethodDecl* md = mc ? mc->getMethodDecl() : nullptr;
+  if (md == nullptr || md->getNumParams() != 0 || !library::systemDeclaration(*md)) return false;
+  if (md->getIdentifier() != nullptr && md->getName() == "has_value") return true;
+  const auto* conv = dyn_cast<CXXConversionDecl>(md);
+  return conv != nullptr && conv->getConversionType()->isBooleanType();
 }
 
 // STN-101: är e objektet i ett anrop som std.txt märker `resets`? Då anropet.

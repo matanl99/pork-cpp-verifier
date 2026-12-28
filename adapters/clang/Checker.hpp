@@ -839,6 +839,7 @@ class Checker {
   Reason useAfterMove(const DeclRefExpr* dr, const Path& moved, const std::set<const DeclRefExpr*>& own, bool& kill);
   const CXXMemberCallExpr* resetCall(const Expr* e) const;
   bool futureValidCall(const Expr* e) const;
+  bool optionalStateCall(const Expr* e) const;
   const Expr* assignedFrom(const Expr* e) const;
   Reason sameExpression(const Expr* call, const Path& moved, bool source);
   const Expr* largestPath(const DeclRefExpr* dr) const;

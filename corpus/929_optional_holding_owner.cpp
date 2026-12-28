@@ -77,7 +77,9 @@ unsigned record_with_owner() {
 // rules: STN-175
 // expect: stone: assuming std::optional::emplace, std::optional::operator*, std::optional::optional, std::optional::reset, type std::optional
 int value_after_emplace() {
+  // expect-warning: the initialisation of 'o' has no effect
   std::optional<int> o;
+  // expect-warning: the assignment to 'o' has no effect
   o.reset();
   o.emplace(1);
   return *o;

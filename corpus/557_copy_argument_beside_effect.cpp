@@ -218,8 +218,9 @@ bool reuse_optional(std::optional<std::string> o) {
   return o.has_value();
 }
 
-// rules: STN-57
-// expect: not-stone: used after std::move
+// std::move(o) moves o whole; o keeps whether it has a value (STN-101).
+// rules: STN-57, STN-101
+// expect: stone: assuming
 bool reuse_after_value(std::optional<std::string> o) {
   std::string s = std::move(o).value();
   return o.has_value();

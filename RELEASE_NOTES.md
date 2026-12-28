@@ -296,6 +296,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and std::ranges::is_sorted_until are in the built-in trust. A middle
   with a variable offset stays rejected.
 
+- **Stone: a moved-from std::optional may be tested and re-initialised**
+  (STN-101). After `o = std::move(p)`, `p.has_value()`, `if (p)`,
+  `p.reset()` and `p.emplace(...)` were "'p' is used after std::move(p)".
+  A moved-from optional keeps whether it has a value, so the test is
+  allowed, and reset() and emplace() make p definite again, as an
+  assignment does. Reading the value (`*p`, `p->m`, `p.value()`,
+  `value_or`) is still rejected.
+
 ## 0.19.0
 
 Changes since 0.18.0.
