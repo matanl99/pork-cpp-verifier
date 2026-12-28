@@ -3243,6 +3243,14 @@ separately). The loan model shall reject a function
   - when two operands of a call may reach the same object and one of them is
     changed, counting the loans held by lambdas and classes with reference
     members (G3); two iterators or views may overlap;
+  - when one argument of a class of the program (or a lambda) holds an
+    exclusive loan of an object and a loan into that object's storage, the
+    class has a field through
+    which a non-const class object can be changed, and the call may write
+    through the operand's loans (G3 inside one argument: `f(H{w, w[0]})`
+    with `struct H { std::vector<int>& a; int& e; }`, where f can append to
+    w and then use the element); an implicit copy or move of the value is
+    no such call;
   - when it compares iterators that point into different objects
     ([iterator.requirements]: `==` is defined only within one sequence); a
     view with begin(), such as std::string_view, is a range, and `==` on it

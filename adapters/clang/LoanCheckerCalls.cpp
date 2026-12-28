@@ -9,6 +9,27 @@ using namespace clang;
 
 namespace pork::loancheck {
 
+namespace {
+// A class whose fields (also those of its value fields and bases) include a
+// reference or pointer to a non-const class object: a call given the class
+// can change such an object, and with it what lies in its storage.
+bool changesClassThrough(const CXXRecordDecl* rd, int depth = 0) {
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 4) return false;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType t = f->getType();
+    if (t->isReferenceType() || t->isPointerType()) {
+      QualType p = t->getPointeeType();
+      if (!p.isConstQualified() && p->isRecordType()) return true;
+    } else if (changesClassThrough(t->getAsCXXRecordDecl(), depth + 1)) {
+      return true;
+    }
+  }
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (changesClassThrough(b.getType()->getAsCXXRecordDecl(), depth + 1)) return true;
+  return false;
+}
+}  // namespace
+
 // The known path to the container that an iterator points into: without the last
 // level of owned storage (the elements). nullopt if a level before it is unknown
 // (an element in another container, a union): m[0] and m[1] are both m[*], and
@@ -516,6 +537,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
         ownKeeps[k].insert(ownKeeps[k].end(), m.size(), 0);
       }
   }
+  // What a loan-carrying class operand holds, when the call may write
+  // through it (G3 inside one argument).
+  std::vector<std::pair<std::size_t, std::vector<PlaceRef>>> heldLoans;
   // The operands that can reach the same object: reference operands (what they
   // denote) and loan-carrying operands (what they point to).
   struct Reach {
@@ -683,6 +707,19 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       const CXXRecordDecl* rd = type->getAsCXXRecordDecl();
       bool positions = type->isPointerType() || (rd != nullptr && isGslPointer(rd));
       refs.push_back({held, writesThrough && (!excl.empty() || heldWritable), positions, k});
+      // G3 inside one argument, checked below: an argument value that holds
+      // loans, given to a call that may write through them, whose class can
+      // change a class object through one of its fields. Not a copy or move
+      // of the value itself by an implicit constructor, which writes through
+      // nothing.
+      const auto* ctor = dyn_cast_or_null<CXXConstructorDecl>(fd);
+      bool copiesValue = ctor != nullptr && ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided();
+      // Only a class of the program's own: a std class that holds a
+      // container and a position in it (std::insert_iterator) keeps them
+      // in step itself.
+      if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object && !inStd(*rd) &&
+          changesClassThrough(rd))
+        heldLoans.push_back({k, held});
       // A comparison requires the same object only for positions (iterators,
       // pointers). A view (string_view, span) is itself a range, with begin():
       // `==` compares the contents (pork_examples_2/10).
@@ -970,6 +1007,23 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
                                   "' may be the same object and one is changed");
     }
   }
+  // G3 inside one argument: one value that holds an exclusive loan of an
+  // object and a loan into that object's storage, given to a call
+  // that may write through its loans, gives the callee two names for parts
+  // of one object, as two arguments would: `f(H{w, w[0]})` with
+  // `struct H { std::vector<int>& a; int& e; }`, where f appends to w and
+  // then writes the element. Loans of the same place (two positions in one
+  // range) are not checked here.
+  if (checking_)
+    for (const auto& [k, held] : heldLoans)
+      for (const PlaceRef& x : held)
+        for (const PlaceRef& y : held) {
+          if (!x.exclusive || x.place == y.place || !mayInvalidate(x.place, y.place)) continue;
+          return fail(call, "operand " + std::to_string(k + 1) + " of the call to '" + calleeName(fd) + "' holds '" +
+                                text(x.place) + "' and '" + text(y.place) +
+                                "': the call may change '" + text(x.place) + "' through one and use '" +
+                                text(y.place) + "' through the other");
+        }
   // STN-89: what a call without its own summary can change may be empty
   // afterwards; new elements in a container come from the arguments.
   if (own == nullptr && effect != Effect::identity) {

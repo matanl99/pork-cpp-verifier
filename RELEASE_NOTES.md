@@ -64,6 +64,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- One argument that holds a loan of a container and a loan into its
+  elements is refused at a call that can change the container through it
+  (STN-62): `f(H{w, w[0]})` with `struct H { std::vector<int>& a; int& e; }`
+  was Stone, and f could append to w and then write the freed element. It
+  is checked as two such arguments are. A const reference to the
+  container, a callee that only reads, and a different container stay
+  Stone.
+
 - A comparison of `c.size()` (or `std::size`, `std::ranges::size`) with
   any constant k >= 0 is a test of emptiness (STN-89). The branch on which
   the size is at least 1 makes c not empty: `if (s.size() < 2) return 0;
