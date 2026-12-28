@@ -239,6 +239,7 @@ int variant_index_orders_first() {
 // without a value ([variant.mod]); only scalar alternatives rule it out.
 struct MayThrow {
   int x;
+  // rules: SLV-25
   // expect: silver
   explicit MayThrow(int v) : x(v) {}
 };

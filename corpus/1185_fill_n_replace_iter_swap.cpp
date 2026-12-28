@@ -157,8 +157,8 @@ int ranges_swap_points() {
   return c[0].x;
 }
 
-// rules: STN-62, STN-39
-// expect: not-stone: loans: iterator arguments 1 and 2 of 'std::ranges::iter_swap' may point into the same object ('a[*]')
+// rules: STN-191
+// expect: not-stone: calls std::ranges::iter_swap so that it may reach 1 position from 'a.end()', which has 0 elements from it on in its array of 3
 int ranges_swap_array_ends() {
   std::array<int, 3> a{1, 2, 3};
   std::ranges::iter_swap(a.begin(), a.end());
