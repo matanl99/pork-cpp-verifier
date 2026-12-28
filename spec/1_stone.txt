@@ -1268,6 +1268,13 @@ and the bound N (`<`) or N - 1 (`<=`), a is named nowhere else in the loop,
 and the body has no jump at all. Element writes outside such a loop do not
 count: `local variable 'a' is not initialized: the function writes single
 elements of 'a' (only a loop that fills it counts)`.
+An array field of N scalars of such a struct counts the same way, as
+that field: `x.f[i] = e` for a local struct x or a `T&` out parameter, and
+`p->f[i] = e` or `(*p).f[i] = e` for an out pointer p, where x or p is
+named nowhere else in the loop. A struct of C++ may then hold such array
+fields among its scalar fields. A read `x.f[k]` or `p->f[k]` needs the
+field written; an element write outside the loop is `writes single
+elements of 'p->f' (only a loop that fills it counts)`.
 A call that summaries/std.txt marks `fills` (it assigns every element of its
 range without reading one, [alg.fill]) writes the whole array a when its
 range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval

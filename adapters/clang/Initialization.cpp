@@ -309,8 +309,9 @@ const RecordDecl* cStructDefinition(QualType t) {
 }
 
 // STN-17: skrivs varje del av en variabel innan den läses?
-// Delarna: "" för en skalär, fälten för en struct med bara skalära fält (inga
-// baser, ingen union). Andra typer följs inte (nullopt).
+// Delarna: "" för en skalär, fälten för en struct med bara skalära fält och
+// arrayer av skalärer (inga baser, ingen union). Andra typer följs inte
+// (nullopt).
 std::optional<std::set<std::string>> initParts(QualType t) {
   t = t.getCanonicalType().getUnqualifiedType();
   if (t->isIntegralOrEnumerationType() || t->isRealFloatingType()) return std::set<std::string>{""};
@@ -338,6 +339,12 @@ std::optional<std::set<std::string>> initParts(QualType t) {
   std::set<std::string> out;
   for (const FieldDecl* f : rd->fields()) {
     QualType ft = f->getType();
+    // An array of scalars is one part, written by a loop that fills it;
+    // not in a std type, whose fields are no user's (std::array).
+    if (const auto* at = dyn_cast<ConstantArrayType>(ft.getCanonicalType().getTypePtr())) {
+      if (rd->isInStdNamespace()) return std::nullopt;
+      ft = at->getElementType();
+    }
     if (!(ft->isIntegralOrEnumerationType() || ft->isRealFloatingType()) || ft.isConstQualified()) return std::nullopt;
     out.insert(f->getNameAsString());
   }
@@ -468,9 +475,10 @@ bool onlyRead(const Stmt* s, const VarDecl* i) {
 // utan att x eller a nämns före den eller i e (a inte alls i loopen utom
 // där, och inget hopp alls i kroppen), är variabeln skriven efter loopen. Den räknas då som skriven redan
 // vid loopens initiering: inget läser den i loopen före tilldelningen.
-std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDecl*, InitTarget>& targets,
-                                    ASTContext& ctx) {
-  std::set<const VarDecl*> out;
+std::set<std::pair<const VarDecl*, std::string>> loopWrites(const ForStmt& f,
+                                                            const std::map<const VarDecl*, InitTarget>& targets,
+                                                            ASTContext& ctx) {
+  std::set<std::pair<const VarDecl*, std::string>> out;
   const auto* ds = dyn_cast_or_null<DeclStmt>(f.getInit());
   const auto* i = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
   if (i == nullptr || !i->getType()->isIntegerType() || i->getInit() == nullptr || f.getConditionVariable() != nullptr)
@@ -496,17 +504,43 @@ std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDe
     if (bo != nullptr && bo->getOpcode() == BO_Assign) {
       const Expr* l = bo->getLHS()->IgnoreParens();
       const VarDecl* v = nullptr;
+      std::string part;  // "" the whole variable, else the array field it fills
       bool ok = false;
       if (const auto* d = dyn_cast<DeclRefExpr>(l)) {
         v = dyn_cast<VarDecl>(d->getDecl());
-        ok = v != nullptr && targets.contains(v) && !v->getType()->getAsArrayTypeUnsafe() &&
+        ok = v != nullptr && targets.contains(v) && !targets.at(v).pointer && !v->getType()->getAsArrayTypeUnsafe() &&
              targets.at(v).parts == std::set<std::string>{""};
       } else if (const auto* as = dyn_cast<ArraySubscriptExpr>(l)) {
-        const auto* base = dyn_cast<DeclRefExpr>(as->getBase()->IgnoreParenImpCasts());
+        const Expr* arrayBase = as->getBase()->IgnoreParenImpCasts();
+        const auto* base = dyn_cast<DeclRefExpr>(arrayBase);
         const auto* idx = dyn_cast<DeclRefExpr>(as->getIdx()->IgnoreParenImpCasts());
         v = base != nullptr ? dyn_cast<VarDecl>(base->getDecl()) : nullptr;
-        const auto* at = v != nullptr ? ctx.getAsConstantArrayType(v->getType().getNonReferenceType()) : nullptr;
-        if (at != nullptr && targets.contains(v) && idx != nullptr && idx->getDecl() == i) {
+        const ConstantArrayType* at = nullptr;
+        if (v != nullptr && targets.contains(v) && !targets.at(v).pointer)
+          at = ctx.getAsConstantArrayType(v->getType().getNonReferenceType());
+        else
+          v = nullptr;
+        // STN-17: an array field of a struct, `x.f[i]`, or through an out
+        // pointer, `p->f[i]` or `(*p).f[i]`: the loop writes that field.
+        if (const auto* m = dyn_cast<MemberExpr>(arrayBase); m != nullptr && isa<FieldDecl>(m->getMemberDecl())) {
+          const Expr* owner = m->getBase()->IgnoreParenImpCasts();
+          bool throughPointer = m->isArrow();
+          if (const auto* u = dyn_cast<UnaryOperator>(owner); !throughPointer && u != nullptr && u->getOpcode() == UO_Deref) {
+            owner = u->getSubExpr()->IgnoreParenImpCasts();
+            throughPointer = true;
+          }
+          const auto* od = dyn_cast<DeclRefExpr>(owner);
+          const auto* ov = od != nullptr ? dyn_cast<VarDecl>(od->getDecl()) : nullptr;
+          const std::string field = m->getMemberDecl()->getNameAsString();
+          const auto* fat = ctx.getAsConstantArrayType(m->getType());
+          if (ov != nullptr && targets.contains(ov) && targets.at(ov).pointer == throughPointer &&
+              targets.at(ov).parts.contains(field) && fat != nullptr) {
+            v = ov;
+            part = field;
+            at = fat;
+          }
+        }
+        if (at != nullptr && v != nullptr && idx != nullptr && idx->getDecl() == i) {
           int64_t n = static_cast<int64_t>(at->getSize().getZExtValue());
           ok = lo == 0 && (lessThan ? hi == n : hi == n - 1);
           // a nämns bara här i loopen.
@@ -531,7 +565,7 @@ std::set<const VarDecl*> loopWrites(const ForStmt& f, const std::map<const VarDe
       if (ok && !mentions(bo->getRHS(), v) && !mentions(f.getCond(), v) && !mentions(f.getInc(), v) &&
           std::ranges::none_of(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(k),
                                [&](const Stmt* p) { return mentions(p, v); }))
-        out.insert(v);
+        out.insert({v, part});
     }
     if (mayJump(body[k])) break;  // efter ett möjligt hopp: inte säkert varje varv
   }
@@ -589,7 +623,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   }
   prepareCfg(*cfg);
   ParentMap& pm = ac->getParentMap();
-  std::map<const DeclStmt*, std::set<const VarDecl*>> loopInit;
+  std::map<const DeclStmt*, std::set<std::pair<const VarDecl*, std::string>>> loopInit;
   std::map<const CallExpr*, const VarDecl*> fillCalls;
   std::set<const DeclRefExpr*> fillRefs;
   std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
@@ -606,7 +640,8 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
     if (const auto* f = dyn_cast<ForStmt>(st))
       if (auto w = loopWrites(*f, targets, fd.getASTContext()); !w.empty()) {
         loopInit[cast<DeclStmt>(f->getInit())] = w;
-        res.byLoop.insert(w.begin(), w.end());
+        for (const auto& [v, part] : w)
+          if (part.empty()) res.byLoop.insert(v);
       }
     for (const Stmt* k : st->children()) loops(k);
   };
@@ -782,7 +817,10 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
             std::erase_if(s, [&](const Part& p) { return p.first == v; });
       if (const auto* ds = dyn_cast<DeclStmt>(st))
         if (auto it = loopInit.find(ds); it != loopInit.end())
-          for (const VarDecl* v : it->second) all(s, v);
+          for (const auto& [v, part] : it->second) {
+            if (part.empty()) all(s, v);
+            else s.insert({v, part});
+          }
       if (const auto* le = dyn_cast<LambdaExpr>(st))
         for (const LambdaCapture& c : le->captures())
           if (c.capturesVariable())
@@ -905,10 +943,24 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
         if (plainWrite) continue;  // written at the assignment
         const auto* use = dyn_cast_or_null<ImplicitCastExpr>(tp);
         const auto* step = dyn_cast_or_null<UnaryOperator>(tp);
+        // An array field indexed, `p->f[k]`: a use of the field, which a
+        // loop that fills it writes (loopWrites); one element alone does not.
+        const auto* element = use != nullptr && use->getCastKind() == CK_ArrayToPointerDecay
+                                  ? dyn_cast_or_null<ArraySubscriptExpr>(up(use).second)
+                                  : nullptr;
+        if (element != nullptr && element->getBase()->IgnoreParens() != use) element = nullptr;
         bool read = lhs || (use != nullptr && use->getCastKind() == CK_LValueToRValue) ||
-                    (step != nullptr && step->isIncrementDecrementOp());
+                    (step != nullptr && step->isIncrementDecrementOp()) || element != nullptr;
         if (!read) {
           misuse();
+          continue;
+        }
+        if (element != nullptr && !std::ranges::all_of(needed, [&](const std::string& f) { return s.contains({pv, f}); })) {
+          const auto* bo2 = dyn_cast_or_null<BinaryOperator>(up(element).second);
+          if (bo2 != nullptr && bo2->isAssignmentOp() && bo2->getLHS()->IgnoreParens() == up(element).first)
+            res.violation[pv] = "writes single elements of " + what + " (only a loop that fills it counts)";
+          else
+            res.violation[pv] = "reads " + what + " before writing it";
           continue;
         }
         if (nested && lhs && !std::ranges::all_of(needed, [&](const std::string& f) { return s.contains({pv, f}); })) {
@@ -949,6 +1001,19 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
           continue;  // v.f = e
         if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent); c != nullptr && c->getCastKind() == CK_LValueToRValue)
           needed = {field};
+        // `x.f[k]`, an array field indexed: a use of the field (written by a
+        // loop that fills it, loopWrites); one element alone does not write it.
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(mparent);
+            c != nullptr && c->getCastKind() == CK_ArrayToPointerDecay && targets.at(v).parts.contains(field))
+          if (const auto* as = dyn_cast_or_null<ArraySubscriptExpr>(up(c).second);
+              as != nullptr && as->getBase()->IgnoreParens() == c) {
+            needed = {field};
+            if (const auto* bo = dyn_cast_or_null<BinaryOperator>(up(as).second);
+                bo != nullptr && bo->isAssignmentOp() && bo->getLHS()->IgnoreParens() == up(as).first && record &&
+                !s.contains({v, field}) && !res.violation.contains(v))
+              res.violation[v] = "writes single elements of '" + v->getNameAsString() + "." + field +
+                                 "' (only a loop that fills it counts)";
+          }
         // STN-260: a field of a nested struct of C. Reading `s.inner.x`
         // needs `s.inner` written; writing it is no write of `s.inner`,
         // which is written whole.

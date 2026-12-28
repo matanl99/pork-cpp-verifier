@@ -40,6 +40,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `s.end() - 1` and `l.begin()` are Stone. std::data of an
   initializer_list is trusted.
 
+- **Stone: an array field filled by a counting loop** (STN-17, STN-260).
+  `for (i = 0; i < N; ++i) b->data[i] = 0;` through an out pointer, and
+  `x.f[i] = e` in a local struct or through a `T&` out parameter, now
+  count as that field written, as the same loop does for a local array.
+  `struct buf b; buf_init(&b);` is Stone when buf_init fills every field.
+  A struct of C++ may hold arrays of scalars among its fields for this.
+  An element written alone gives `writes single elements of 'b->data'`.
+
 ### Documentation
 
 - **Gold has a specification of its own,**
