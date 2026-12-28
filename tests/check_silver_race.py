@@ -66,20 +66,37 @@ exec "$REAL_CBMC" "$@"
         return rows[name], p.stderr
 
     original = src.read_text()
-    corpus = Path(__file__).resolve().parents[1] / "corpus" / "483_comparator_order_silver.cpp"
+    # A whole file with two workers: two comparators Silver proves, a sort
+    # whose comparator is no strict weak order (found by the order proof of
+    # a three-element std::array, fast without the hunt) and a call Silver
+    # does not translate. With --silver-function only the chosen one runs.
+    orders = d / "orders.cpp"
+    orders.write_text("""
+#include <algorithm>
+#include <array>
+#include <vector>
+struct Point {
+  int x = 0;
+  int y = 0;
+};
+bool by_row(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+bool clearly_less(int a, int b) { return a / 2 < b / 2 - 2; }
+void sort_roughly(std::array<int, 3>& xs) { std::sort(xs.begin(), xs.end(), clearly_less); }
+void heap_rows(std::vector<int>& xs) { std::make_heap(xs.begin(), xs.end()); }
+""")
     for selected in ([], ["--silver-function=sort_roughly"]):
         report.unlink(missing_ok=True)
         args = [pork, "--silver", "--silver-racers=minisat,minisat-raw", "--silver-jobs=2",
                 "--silver-hunt=0", "--silver-eva=false", "--silver-fuzz-reach=false",
                 "--silver-cache="+str(d/("chosen" if selected else "full")),
-                "--verdicts-out="+str(report), *selected, corpus, "--", "-std=c++23"]
+                "--verdicts-out="+str(report), *selected, orders, "--", "-std=c++23"]
         result = subprocess.run(args, text=True, capture_output=True, timeout=40, check=True)
         rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
         reason = rows["sort_roughly"]["verdict"]
         assert "(error)" in reason and "incomparability is transitive" in reason, reason
         assert "sort_roughly stage=2" not in result.stderr, result.stderr
         if not selected:
-            assert "(not supported)" in rows["sort_rows"]["verdict"], rows["sort_rows"]
+            assert "(not supported)" in rows["heap_rows"]["verdict"], rows["heap_rows"]
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'
