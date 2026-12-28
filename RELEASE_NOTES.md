@@ -17,6 +17,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   algorithm now gives the elements it refers to what the value holds, as
   the iterator form does.
 
+- **Stone: a std::ranges algorithm on a span borrows no value argument**
+  (STN-117). `std::ranges::fill(s, 1)`, `std::ranges::replace(s, 0, 1)`
+  and `std::ranges::replace_if(s, pred, 1)` with s a std::span made s
+  "borrow a temporary". `auto e = std::ranges::fill(v, 3)` and
+  `auto e = std::ranges::fill(v.begin(), v.end(), 3)` did the same for e.
+  The span keeps what it refers to, and the result of std::ranges::fill
+  is a position in its range (summaries/std.txt).
+
 ### Stone and Silver
 
 ## 0.19.0

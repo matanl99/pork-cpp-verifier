@@ -3662,6 +3662,10 @@ the element type, or an iterator to elements of it, gives what it holds; a
 number or nullptr gives nothing (`not-stone: loans: may store a loan of 'x'`
 for `std::ranges::fill(s, &x)` with s a std::span<int*> parameter and x a
 local).
+A std::ranges algorithm object does not assign to a range argument
+([algorithms.requirements]): a view given as one keeps what it refers to and
+borrows none of the other arguments (`std::ranges::fill(s, 1)` and
+`std::ranges::replace(s, 0, 1)` with s a std::span<int> are Stone).
 
 STN-118  make_unique_for_overwrite  [rejects]
 std::make_unique_for_overwrite and std::make_shared_for_overwrite

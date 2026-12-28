@@ -415,8 +415,9 @@ free remove(range,...) remove_if(range,...) unique(range,...) : default resultIn
 # [alg.equal].
 free sort(range,...) stable_sort(range,...) reverse(range,...) for_each(range,...) : default
 # [alg.fill]: "Assigns value through all the iterators in the range
-# [first, last)": every element is written, none is read (STN-17).
-free fill(range,...) : default fills
+# [first, last)": every element is written, none is read (STN-17). The
+# result is ranges::end(r), a position in r.
+free fill(range,...) : default fills resultIn(0)
 free replace(range,...) replace_if(range,...) : default resultIn(0)
 # [alg.count], [alg.all.of], [alg.any.of], [alg.none.of], [alg.is.sorted],
 # [binary.search]: read the range and give a number or a bool; write
@@ -459,8 +460,9 @@ free next_permutation(range,...) prev_permutation(range,...) : default resultIn(
 # [numeric.iota], [accumulate], [iterator.operations] (distance).
 free sort stable_sort reverse for_each replace replace_if : default interval(0,1)
 # [alg.fill]: fill(first, last, value) assigns every element of
-# [first, last) without reading it (STN-17).
-free fill : default interval(0,1) fills
+# [first, last) without reading it (STN-17). ranges::fill returns last, a
+# position in the range (std::fill returns nothing).
+free fill : default interval(0,1) fills resultIn(0)
 # STN-17 (memset over the whole object): no line for memset. LocalCheck
 # accepts only `memset(&x, c, sizeof x)` as a statement of its own, and the
 # loan model treats it as an assignment of x (LoanCheck, memsetWhole). Other

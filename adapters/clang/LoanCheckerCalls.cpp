@@ -1337,6 +1337,14 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
     } else if (!o.param.isNull() && o.param->isLValueReferenceType()) {
       if (o.param->getPointeeType().isConstQualified()) continue;
       target = o.param->getPointeeType();
+      // STN-117: a std::ranges algorithm does with a range what its iterator
+      // form does with ranges::begin(r) and ranges::end(r)
+      // ([algorithms.requirements]); it does not assign to the range. A view
+      // given as one (`std::ranges::fill(s, 1)` with s a std::span) keeps what
+      // it refers to; its elements get the loans (storedThroughView).
+      if (md != nullptr && !niebloid(*md).empty() && !exchanges && rangeType(o.param) && !target->isPointerType() &&
+          viewLike(target))
+        continue;
       where = places(o.e, s);
     } else if (!o.param.isNull() && o.param->isPointerType()) {
       if (o.param->getPointeeType().isConstQualified()) continue;
