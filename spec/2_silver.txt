@@ -4191,3 +4191,14 @@ pred shall be a lambda without captures taking the element by value. The
 value arguments (old, new, value) shall be evaluated once, at the call,
 also for an empty range; new is converted to the element type only where
 it is written.
+
+SLV-221  An SMT solver's error, and what answered in its place  [test: CbmcPortfolio.ModelBProvedWithSatAfterZ3ErrorSaysSo, CbmcPortfolio.DiamondDivisionOnlyRoutesMarkedProgramsAndFallsBackOnToolError, CbmcProverCrash.ChosenSmtSolverIsNotRetriedWithMinisat]
+When pork chose an SMT solver for a query itself (bitwuzla for a diamond
+query, z3 for model B) and the solver ended with an error, not a time,
+memory or conflict limit, the usual way shall answer, and the verdict
+shall say so: `z3 gave ERROR (<reason>); proved with SAT (minisat)`, or
+"checked" when it found something. A limit is no error and gives no such
+note. An SMT solver the user chose with --silver-solver shall not be
+replaced: its error, or cbmc's crash with it, is the answer, with no retry
+with minisat. A SAT solver the user chose keeps the retry with minisat
+when it crashes.

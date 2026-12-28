@@ -815,9 +815,13 @@ esac
   o.diamondBitwuzla = true;
   CbmcProver p(o);
   EXPECT_NE(ordinary, p.configuration());
-  auto bad = p.prove(std::string(pork::kDiamondDivision) + "\n" + kOverflow);
+  const std::string marked = std::string(pork::kDiamondDivision) + "\n" + kOverflow;
+  auto bad = p.prove(marked);
   ASSERT_TRUE(bad && !bad->empty());
+  // Exit 6 reads as out of memory: a limit, not an error to report.
+  EXPECT_EQ(p.noteFor(marked), "");
   auto good = p.prove(kProvable);
+  EXPECT_EQ(p.noteFor(kProvable), "");
   ASSERT_TRUE(good && good->empty());
   auto calls = llvm::MemoryBuffer::getFile(log.path);
   ASSERT_TRUE(calls);
@@ -842,6 +846,7 @@ esac
   EXPECT_NE(ordinary, p.configuration());
   auto bad = p.prove(std::string("#define PORK_VECTOR_B\n") + kOverflow);
   ASSERT_TRUE(bad && !bad->empty());
+  EXPECT_EQ(p.noteFor(std::string("#define PORK_VECTOR_B\n") + kOverflow), "");
   auto good = p.prove(kProvable);
   ASSERT_TRUE(good && good->empty());
   EXPECT_EQ(p.vectorBQueries(), 1u);
@@ -849,6 +854,47 @@ esac
   auto calls = llvm::MemoryBuffer::getFile(log.path);
   ASSERT_TRUE(calls);
   EXPECT_EQ((*calls)->getBuffer().str(), "#!/bin/sh\nz3\n");
+}
+
+TEST(CbmcPortfolio, ModelBProvedWithSatAfterZ3ErrorSaysSo) {
+  if (!haveCbmc()) GTEST_SKIP();
+  Script tool(R"(case " $* " in
+  *" --z3 "*) echo "SMT2 solver returned error message" >&2; exit 0 ;;
+  *) exec cbmc "$@" ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.vectorBZ3 = true;
+  CbmcProver p(o);
+  const std::string program = std::string("#define PORK_VECTOR_B\n") + kProvable;
+  auto good = p.prove(program);
+  ASSERT_TRUE(good && good->empty());
+  // The error is visible in the verdict, with what answered in its place.
+  const std::string note = p.noteFor(program);
+  EXPECT_TRUE(note.starts_with("z3 gave ERROR (")) << note;
+  EXPECT_NE(note.find("SMT2 solver returned error message"), std::string::npos) << note;
+  EXPECT_TRUE(note.ends_with("); proved with SAT (minisat)")) << note;
+}
+
+// SLV-221: an SMT solver chosen by the user is not replaced when cbmc
+// crashes with it; a SAT solver still is (the crash retry).
+TEST(CbmcProverCrash, ChosenSmtSolverIsNotRetriedWithMinisat) {
+  if (!haveCbmc()) GTEST_SKIP();
+  Script tool(R"(case " $* " in
+  *" --z3 "*) kill -ABRT $$ ;;
+  *) exec cbmc "$@" ;;
+esac
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.solver = "z3";
+  CbmcProver p(o);
+  auto r = p.prove(kProvable);
+  ASSERT_FALSE(r);
+  EXPECT_NE(r.error().message.find("crashed"), std::string::npos) << r.error().message;
+  EXPECT_EQ(r.error().message.find("with minisat"), std::string::npos) << r.error().message;
+  EXPECT_EQ(p.noteFor(kProvable), "");
 }
 
 TEST(CbmcPortfolio, ModelBAnswerFromZ3IsTheVerdict) {
@@ -882,6 +928,8 @@ esac
       CbmcProver p(o);
       const auto bad = p.prove(query);
       ASSERT_TRUE(bad && !bad->empty());
+      // A time limit is no error: nothing to report.
+      EXPECT_EQ(p.noteFor(query).find("gave ERROR"), std::string::npos) << p.noteFor(query);
       unsigned expected = installed && automatic ? 1u : 0u;
       EXPECT_EQ(p.arithmeticQueries(), expected);
       EXPECT_EQ(p.retries(), expected);

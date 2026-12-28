@@ -412,6 +412,28 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
     if (!answer.crash.empty()) return std::unexpected(ProverError{answer.crash});
     return std::move(answer.result);
   }
+  // SLV-221: an SMT solver that pork chose itself (bitwuzla for a diamond
+  // query, z3 for model B) and that ended with an error, not a time or
+  // memory limit: the usual way answers, and the verdict says so.
+  std::string smtError;
+  auto smtFailed = [&](const std::string& smtSolver, const Attempt& a) {
+    if (!a.crash.empty()) {
+      smtError = smtSolver + " gave ERROR (" + a.crash + ")";
+    } else if (!a.result) {
+      const ProverError& e = a.result.error();
+      if (!e.timedOut && e.outOfMemoryAt == 0 && e.gaveUpAt == 0 && !e.notRun)
+        smtError = smtSolver + " gave ERROR (" + e.message + ")";
+    }
+  };
+  auto noted = [&](ProofResult r) {
+    if (r && !smtError.empty()) {
+      std::lock_guard lock(notesMutex_);
+      const std::string usual = options_.solver.empty() ? std::string("minisat") : options_.solver;
+      notes_[program] = smtError + "; " + (r->empty() ? "proved" : "checked") + " with " +
+                        (smtSolver(usual) ? usual : "SAT (" + usual + ")");
+    }
+    return r;
+  };
   const bool arithmetic = options_.portfolio && program.contains(kDiamondArithmetic);
   const bool equality = options_.diamondEquality && program.contains(kDiamondEquality);
   if (options_.diamondBitwuzla && (arithmetic || equality || program.contains(kDiamondDivision))) {
@@ -427,6 +449,7 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
     if (first.crash.empty() && first.result.error().timedOut && !equality)
       return finish(program, source.path.str().str(), std::move(first.result));
     // An incompatible SMT backend must not prevent the regular CBMC run.
+    smtFailed("bitwuzla", first);
   }
   if (options_.vectorBZ3 && program.contains("#define PORK_VECTOR_B\n")) {
     ++vectorBQueries_;
@@ -442,6 +465,7 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
     }
     // A timeout, a crash or a construct the SMT backend does not take: the
     // usual way follows.
+    smtFailed("z3", first);
   }
   bool solver = !solverFlags_.empty();
   // SLV-59: a huge input first with arrays as functions; no answer there
@@ -452,9 +476,9 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
   };
   if (unsigned rounds = shortRounds(program); rounds != 0) {
     Attempt quick = attemptAll(program, source.path.str().str(), solver, rounds, huge);
-    if (quick.crash.empty() && quick.result && quick.result->empty()) return std::move(quick.result);
+    if (quick.crash.empty() && quick.result && quick.result->empty()) return noted(std::move(quick.result));
     if (quick.crash.empty() && !quick.result && quick.result.error().timedOut && !huge)
-      return finish(program, source.path.str().str(), std::move(quick.result));
+      return noted(finish(program, source.path.str().str(), std::move(quick.result)));
   }
   Attempt first = attemptAll(program, source.path.str().str(), solver, 0, huge);
   // cbmc 6.11 can stop on an invariant with arrays as functions (an array
@@ -462,10 +486,13 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
   // expression"), whatever the solver. That is no answer either: the usual
   // way follows with the same solver, not the retry for a crashed solver.
   if (huge && (noAnswer(first) || !first.crash.empty())) first = attemptAll(program, source.path.str().str(), solver);
-  if (first.crash.empty()) return finish(program, source.path.str().str(), std::move(first.result));
+  if (first.crash.empty()) return noted(finish(program, source.path.str().str(), std::move(first.result)));
   // Lösaren (eller cbmc) kraschade. Svaret gäller inte; med en annan
   // lösare än minisat prövas samma program med cbmc:s inbyggda minisat.
-  if (!solver) return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
+  // SLV-221: an SMT solver the user chose with --silver-solver is not
+  // replaced: its error is the answer.
+  if (!solver || smtSolver(options_.solver))
+    return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
   Attempt second = attemptAll(program, source.path.str().str(), false);
   if (!second.crash.empty() || !second.result)
     return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail) +
@@ -473,7 +500,8 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
                                            (second.crash.empty() ? second.result.error().message
                                                                  : second.crash + (second.detail.empty() ? "" : ": " + second.detail)),
                                        second.crash.empty() && second.result.error().timedOut});
-  std::string note = first.crash + ", " + (second.result->empty() ? "proved" : "checked") + " with minisat";
+  std::string note = (smtError.empty() ? "" : smtError + "; ") + first.crash + ", " +
+                     (second.result->empty() ? "proved" : "checked") + " with minisat";
   {
     std::lock_guard lock(notesMutex_);
     notes_[program] = note;

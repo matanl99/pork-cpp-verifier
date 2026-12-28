@@ -185,6 +185,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (SLV-222, also the _if forms): with a run-time destination in a
   std::array, Silver checks that it has room instead of "not supported".
 
+- **Silver: an SMT solver's error is visible** (SLV-221): when pork picked
+  bitwuzla or z3 itself and it failed with an error, the SAT answer that
+  follows now says so in the verdict ("z3 gave ERROR (...); proved with SAT
+  (minisat)"). An SMT solver chosen with --silver-solver is no longer
+  retried with minisat after a crash: its error is the answer.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one
