@@ -2813,7 +2813,13 @@ no line gets the cautious default, and with two or more loan-bearing
 arguments it is rejected (STN-77).
 Two roles name the exceptions: `positionIn(i,j)`, argument j is a
 position in the range argument i (partial_sort, nth_element, rotate and
-inplace_merge take (r, middle), [algorithms.requirements]), and
+inplace_merge take (r, middle), [algorithms.requirements]); the position
+shall be known to point into that range, else the call is rejected
+(`std::ranges::rotate(v, w.begin())`, a field `s.b.begin()` for the range
+`s.a`, and `m[1].begin()` for `m[0]`, whose rows the loan model does not
+tell apart); for a view argument (a std::span) the range is what it
+holds, and a local std::ranges::subrange is not followed to its
+iterators (rejected); and
 `beginOf(i,j)`, argument j may be ranges::begin of the range argument i,
 written as `r.begin()`, `std::begin(r)` or `std::ranges::begin(r)` with r
 the same expression ([alg.transform]: result may be equal to first1); any

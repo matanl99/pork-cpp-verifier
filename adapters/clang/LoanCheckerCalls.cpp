@@ -871,6 +871,33 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           return fail(call, "the range (first, last) of '" + calleeName(fd) + "' is '" + d->first +
                                 "' to '" + d->second + "', which are not known to be the same object");
       }
+  // positionIn(i,j): parameter j is a position in the range parameter i
+  // ([alg.rotate] middle, [alg.nth.element] nth, [list.ops] splice's i):
+  // an iterator that is not known to point into that range is undefined
+  // (`std::ranges::rotate(v, w.begin())`). The range is what the operand
+  // denotes (a container) or, for a view, what it holds.
+  if (own == nullptr && fd != nullptr && pork::library::systemDeclaration(*fd))
+    for (const auto& [x, y] : rule.positionIn) {
+      // A view operand (std::span, a subrange) has both what it denotes
+      // and what it holds: its positions are in what it holds.
+      bool view = false;
+      for (const Reach& range : refs)
+        if (range.operand == x + firstArg && range.loanSet && !range.places.empty()) view = true;
+      for (const Reach& range : refs) {
+        if (range.operand != x + firstArg || range.places.empty() || range.loanSet != view) continue;
+        for (const Reach& pos : refs) {
+          if (pos.operand != y + firstArg || !pos.loanSet || pos.places.empty()) continue;
+          for (const PlaceRef& r : range.places)
+            for (const PlaceRef& q : pos.places) {
+              bool inside = range.loanSet ? mustBeSameObject(q.place, r.place) && !manyObjects(q.place.root)
+                                          : mustPointInto(q.place, r.place);
+              if (!inside)
+                return fail(call, "the position argument of '" + calleeName(fd) + "' is '" + text(q.place) +
+                                      "', which is not known to point into its range '" + text(r.place) + "'");
+            }
+        }
+      }
+    }
   // G3 through reference fields: the call writes what a reference field reaches
   // (absolute places, Spawner::game_). A reference operand into the same place is
   // changed during the call (`use(s, s.first())` where use does s.clear()).

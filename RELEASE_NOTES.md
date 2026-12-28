@@ -311,6 +311,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   likewise unique's `!!(a < b)`. Each `!` now negates the comparison, and
   the result is checked as the plain form is.
 
+- **Stone: a middle or nth iterator must point into its range**
+  (STN-87). `std::ranges::rotate(v, w.begin())`,
+  `std::ranges::nth_element(v, w.begin())` and the like were Stone,
+  though an iterator outside the range is undefined. A position argument
+  that summaries/std.txt marks positionIn is now checked against its
+  range argument (for a std::span, what it holds). Rows of a container
+  of containers (`m[0]`, `m[1].begin()`) and a local std::ranges::subrange
+  are not told apart, and are rejected.
+
 ### Documentation
 
 - **Gold has a specification of its own,**
