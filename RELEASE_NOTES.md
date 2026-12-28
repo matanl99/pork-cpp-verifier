@@ -373,6 +373,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   form holds; that proof runs only when it does not (on the Silver
   corpus file of the rule, 40 s became 21 s).
 
+- **Stone: the end pointer as a bound of a std::ranges algorithm** (STN-39).
+  `std::ranges::fold_left(v.data(), v.data() + v.size(), 0, f)` and
+  `std::ranges::for_each(v.data() + v.size(), v.data() + v.size(), f)` were
+  "the end pointer ... may be one past the end", although the std functions
+  of the same name took it. A std::ranges algorithm object now counts as the
+  function it names. The end pointer elsewhere in the call stays rejected.
+
 ## 0.19.0
 
 Changes since 0.18.0.

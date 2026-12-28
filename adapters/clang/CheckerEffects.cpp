@@ -1803,6 +1803,15 @@ Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
       for (unsigned k = 0; fd != nullptr && k < c->getNumArgs(); ++k)
         if (c->getArg(k) == at && inSystemHeader(*fd) && types_.libraryIntervalArg(*fd, k)) return std::nullopt;
     }
+    // A std::ranges algorithm object (`std::ranges::fold_left(v.data(),
+    // v.data() + v.size(), 0, f)`) is the free function it stands for:
+    // argument 0 of the call is the object, so k counts from 1.
+    if (const auto* c = dyn_cast<CXXOperatorCallExpr>(up); c != nullptr && c->getOperator() == OO_Call) {
+      const FunctionDecl* fd = c->getDirectCallee();
+      if (fd != nullptr && inSystemHeader(*fd) && !niebloid(*fd).empty())
+        for (unsigned k = 1; k < c->getNumArgs(); ++k)
+          if (c->getArg(k) == at && types_.libraryIntervalArg(*fd, k - 1)) return std::nullopt;
+    }
     if (const auto* c = dyn_cast<CXXConstructExpr>(up))
       for (unsigned k = 0; k < c->getNumArgs(); ++k)
         if (c->getArg(k) == at && inSystemHeader(*c->getConstructor()) &&

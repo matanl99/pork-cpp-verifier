@@ -2216,7 +2216,9 @@ std::from_chars_result and std::to_chars_result are loan values: the field
 summaries/std.txt) and may be the end. The end pointer and `ptr` (also as a
 structured binding, STN-84) shall be used only as the start or end of an
 interval argument of a std function or constructor (`interval(i,j)` in
-summaries/std.txt, STN-77), as an operand of `==` or `!=`, or as an operand
+summaries/std.txt, STN-77; a std::ranges algorithm object counts as the
+function it names, `std::ranges::fold_left(v.data(), v.data() + v.size(),
+0, f)`), as an operand of `==` or `!=`, or as an operand
 of `-` with another pointer; the loan model requires that the other operand
 points into the same object (STN-136). They are never dereferenced,
 indexed, offset, returned or passed elsewhere. They may initialise a local
