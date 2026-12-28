@@ -43,7 +43,7 @@ int function_by_name(std::vector<int> v) {
 }
 
 // rules: SLV-203
-// expect: silver: assuming std::sort, strict weak order 'lambda at line 47'
+// expect: silver: assuming std::sort, strict weak order 'lambda at line 49'
 int c_array() {
   int a[3] = {2, 3, 1};
   std::sort(a, a + 3, [](int x, int y) { return x > y; });
@@ -52,7 +52,7 @@ int c_array() {
 }
 
 // rules: SLV-203
-// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 54'
+// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 57'
 int generic_lambda(std::array<int, 3> a) {
   std::sort(a.begin(), a.end(), [](auto x, auto y) { return x < y; });
   // analyzer: core.DivideZero: CSA does not model std::sort; Silver proves the divisor is 1
@@ -61,7 +61,7 @@ int generic_lambda(std::array<int, 3> a) {
 
 // A capture by value.
 // rules: SLV-203
-// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 62'
+// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 66'
 int captured_bound(std::array<int, 3> a, int m) {
   std::sort(a.begin(), a.end(), [m](int x, int y) { return (x > m) < (y > m); });
   // analyzer: core.DivideZero: CSA does not model std::sort; Silver proves the divisor is 1
@@ -70,7 +70,7 @@ int captured_bound(std::array<int, 3> a, int m) {
 
 // Class elements, by a field, through const references.
 // rules: SLV-203
-// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 70'
+// expect: silver: assuming std::array::begin, std::array::end, std::array::operator[], std::sort, strict weak order 'lambda at line 75'
 int items_by_key(std::array<Item, 3> a) {
   std::sort(a.begin(), a.end(), [](const Item& x, const Item& y) { return x.key < y.key; });
   // analyzer: core.DivideZero: CSA does not model std::sort; Silver proves the divisor is 1
