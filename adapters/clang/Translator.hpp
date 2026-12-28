@@ -302,6 +302,7 @@ class Translator {
   void buildRounds();  // DIA-8
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
+  std::pair<std::string, std::string> revLength(const Expr* container, const std::string& o) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");
   Text arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text bitsetCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);

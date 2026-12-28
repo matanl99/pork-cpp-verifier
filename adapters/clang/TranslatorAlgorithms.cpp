@@ -1971,14 +1971,48 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::revIterO
   }
   const auto* mc = dyn_cast<CXXMemberCallExpr>(e);
   const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
-  if (md == nullptr || mc->getNumArgs() != 0) return fail("reverse iterator expression (not translated yet)");
-  std::string member = memberName(*md);
+  std::string member;
+  const Expr* object = nullptr;
+  if (md != nullptr && mc->getNumArgs() == 0) {
+    member = memberName(*md);
+    object = mc->getImplicitObjectArgument();
+  } else if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && mc == nullptr) {
+    // [iterator.range], [range.access.rbegin], [range.access.rend]:
+    // std::rbegin(c) is c.rbegin(), and of an array a it is the reverse
+    // iterator of a + N; rend, crbegin and crend, and the std::ranges
+    // objects of those names (an operator() call on the object), likewise.
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr) {
+      const auto* ref = oc->getOperator() == OO_Call && oc->getNumArgs() == 2
+                            ? dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts())
+                            : nullptr;
+      const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+      if (var != nullptr && var->getIdentifier() != nullptr && library::rangesNamespace(var->getDeclContext())) {
+        member = var->getName().str();
+        object = oc->getArg(1);
+      }
+    } else if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && c->getNumArgs() == 1 &&
+                                                              !isa<CXXMethodDecl>(f) && f->getIdentifier() != nullptr &&
+                                                              library::inStdNamespace(*f)) {
+      member = f->getName().str();
+      object = c->getArg(0);
+    }
+  }
   bool first = member == "rbegin" || member == "crbegin";
-  if (!first && member != "rend" && member != "crend") return fail("reverse iterator expression (not translated yet)");
-  const Expr* object = mc->getImplicitObjectArgument();
+  if (object == nullptr || (!first && member != "rend" && member != "crend"))
+    return fail("reverse iterator expression (not translated yet)");
   if (!stablePath(object)) return fail("iterator into a container that is not a variable or field (not translated yet)");
   auto o = expr(object);
   if (!o) return std::unexpected(o.error());
+  QualType ot = object->getType().getNonReferenceType();
+  // An array of the program's own or a std::array<T, N>: the base runs from
+  // N down to 0 (revLength).
+  if (const ConstantArrayType* at = ownedArray(ot); at != nullptr && bitsetSpec(ot.getCanonicalType()) == nullptr)
+    return Iter{object, first ? std::to_string(at->getSize().getZExtValue()) + "ul" : std::string("0ul")};
+  // A std::string or std::string_view, whose iterator is a pointer: as a
+  // sequence, size down to 0.
+  if (stringSpec(ot) != nullptr || viewSpec(ot) != nullptr)
+    return Iter{object, first ? "(" + *o + ").size" : std::string("0ul")};
+  if (md == nullptr) return fail("reverse iterator of this container (not translated yet)");
   if (sequenceSpec(md->getParent()) != nullptr && !forwardList(object->getType()))
     return Iter{object, first ? "(" + *o + ").size" : std::string("0ul")};
   if (const auto* as = assocSpec(ctx_.getCanonicalTagType(md->getParent())); as != nullptr && assocOrdered(*as)) {
@@ -2005,9 +2039,20 @@ Text Translator::revDeref(const Expr* e) {
            "); __CPROVER_assert(" + k + " < " + bound() + ", " + quoted(msg) + "); &" + o + ".data[" + k + " < " +
            bound() + " ? " + k + " : 0]; }))";
   }
-  return "(*({ unsigned long " + k + " = " + r.index + "; __CPROVER_assert(" + k + " > 0 && " + k + " <= " + o +
-         ".size, " + quoted(msg) + "); &" + o + ".data[" + k + " > 0 && " + k + " <= " + o + ".size ? " + k +
+  auto [size, elements] = revLength(r.container, o);
+  return "(*({ unsigned long " + k + " = " + r.index + "; __CPROVER_assert(" + k + " > 0 && " + k + " <= " + size +
+         ", " + quoted(msg) + "); &" + elements + "[" + k + " > 0 && " + k + " <= " + size + " ? " + k +
          " - 1 : 0]; }))";
+}
+
+// SLV-181: the length and the elements of what a reverse iterator walks:
+// N and `.v` of an array of the program's own or a std::array<T, N>,
+// `.size` and `.data` of a sequence or a string.
+std::pair<std::string, std::string> Translator::revLength(const Expr* container, const std::string& o) const {
+  QualType t = container->getType().getNonReferenceType();
+  if (const ConstantArrayType* at = ownedArray(t); at != nullptr && bitsetSpec(t.getCanonicalType()) == nullptr)
+    return {std::to_string(at->getSize().getZExtValue()) + "ul", o + ".v"};
+  return {o + ".size", o + ".data"};
 }
 
 std::optional<Text> Translator::reverseCall(const CallExpr& c) {
@@ -2053,7 +2098,8 @@ std::optional<Text> Translator::reverseCall(const CallExpr& c) {
                        "__after(" + o + ", " + n + ")";
     } else {
       step = inc ? "__CPROVER_assert(" + n + " > 0, " + quoted(msg) + "); " + n + " = " + n + " - 1"
-                 : "__CPROVER_assert(" + n + " < " + o + ".size, " + quoted(msg) + "); " + n + " = " + n + " + 1";
+                 : "__CPROVER_assert(" + n + " < " + revLength(container, o).first + ", " + quoted(msg) + "); " + n +
+                       " = " + n + " + 1";
     }
     if (c.getNumArgs() == 2) {  // r++: the old value
       std::string k = "pork_ro" + std::to_string(++loops_);

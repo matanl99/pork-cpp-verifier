@@ -300,7 +300,10 @@ bool reverseIterType(QualType t) {
   if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::reverse_iterator" ||
       spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
     return false;
-  return iterSpec(spec->getTemplateArgs()[0].getAsType()) != nullptr;
+  // SLV-181: also over a pointer, the iterator of a std::array, a
+  // std::string_view or a C array (std::rbegin(a)).
+  QualType base = spec->getTemplateArgs()[0].getAsType();
+  return iterSpec(base) != nullptr || base->isPointerType();
 }
 const ClassTemplateSpecializationDecl* iterSpec(QualType t) {
   if (assocIterType(t))

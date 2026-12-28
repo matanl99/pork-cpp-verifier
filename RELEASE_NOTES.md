@@ -64,6 +64,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- Silver translates the reverse iterators of a std::array, a
+  std::string_view and an array of the program's own, and std::rbegin,
+  std::rend, std::crbegin and std::crend and their std::ranges objects
+  (SLV-181). `*a.rbegin()`, `*std::rbegin(s)` and
+  `for (auto it = std::rbegin(a); it != std::rend(a); ++it)` were "not
+  silver (not supported)". The read is now checked: `*a.rbegin()` on a
+  std::array<T, 0>, or on a view that may be empty, is a Silver error,
+  `it != rend()`.
+
 - One argument that holds a loan of a container and a loan into its
   elements is refused at a call that can change the container through it
   (STN-62): `f(H{w, w[0]})` with `struct H { std::vector<int>& a; int& e; }`

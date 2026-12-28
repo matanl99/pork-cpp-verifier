@@ -3382,16 +3382,22 @@ equal_range is not translated yet.
 
 SLV-181  Reverse iterators
 A std::reverse_iterator over an iterator of a std::vector, std::deque,
-std::list, std::basic_string or an ordered associative container (SLV-58)
+std::list, std::basic_string, std::basic_string_view, a std::array<T, N>,
+an array of the program's own or an ordered associative container (SLV-58)
 that is a variable or field shall be its base iterator ([reverse.iterators]):
-rbegin() and crbegin() are end(), rend() and crend() are begin(); `*r` and
+rbegin() and crbegin() are end(), rend() and crend() are begin(), also
+spelled std::rbegin(c), std::rend(c), std::crbegin(c), std::crend(c) and
+the std::ranges objects of those names ([iterator.range],
+[range.access.rbegin]; of an array a, the reverse iterator of a + N); the
+base of an array runs from N down to 0, so a std::array<T, 0> has no
+element to read; `*r` and
 `r->m` are the element before the base, and require r != rend()
 (`precondition of 'std::reverse_iterator::operator*': it != rend()`);
 `++r` moves the base back (r != rend()) and `--r` forward (r != rbegin()),
 on a local reverse iterator; == and != compare the bases of two into the
 same container. A local reverse iterator is initialized from rbegin(),
 rend() or another. Any other use of a reverse iterator (an algorithm,
-base(), +=, a parameter, std::rbegin) is not translated yet.
+base(), +=, a parameter) is not translated yet.
 
 SLV-182  The bucket interface of unordered containers  [allows]
 bucket_count(), bucket(k), load_factor(), bucket_size(n),
