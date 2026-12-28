@@ -2053,7 +2053,7 @@ std::optional<LoanChecker::Null> LoanChecker::rangePositionNull(const FunctionDe
 // std::ranges function objects: they return last only for an empty range.
 bool LoanChecker::choosesElement(const FunctionDecl& callee) {
   std::string name = niebloid(callee);
-  if (name.empty() && !isa<CXXMethodDecl>(callee) && callee.isInStdNamespace() && callee.getIdentifier() != nullptr)
+  if (name.empty() && !isa<CXXMethodDecl>(callee) && library::inStdNamespace(callee) && callee.getIdentifier() != nullptr)
     name = callee.getName().str();
   return name == "min_element" || name == "max_element";
 }
