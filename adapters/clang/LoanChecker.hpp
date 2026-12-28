@@ -110,6 +110,10 @@ namespace loancheck {
 // STN-236: includes shared owners nested in fields and container elements.
 bool mayHoldShared(QualType t);
 
+// A class of the program whose copies and moves are the compiler's all the
+// way down (LoanCheckerExpressions.cpp), or a std class.
+bool implicitCopies(const CXXRecordDecl* rd, int depth = 0);
+
 // --- The check --------------------------------------------------------------
 
 // The loans per local variable, and emptiness (STN-89): places (std::unique_ptr, a local pointer
@@ -358,6 +362,13 @@ class LoanChecker {
   std::optional<std::pair<Place, Place>> overlappingTaskArguments(const std::vector<const Expr*>& args, const State& s);
   void asyncWaitedHere(const CallExpr& c, const Stmt* at, State& s);
   std::set<const Expr*> copiedIntoBuilt(const FunctionDecl* fd, QualType t, const std::vector<const Expr*>& args);
+  // A std maker whose result moves or copies the argument into a new object
+  // (make_unique<T>(T{...}), make_optional(x), make_tuple(x)).
+  bool movedIntoMade(const FunctionDecl* fd, const Expr* arg, unsigned nargs) const;
+  bool movedIntoMadeType(const FunctionDecl* fd, QualType argType, unsigned nargs) const;
+  // v = t or v.emplace<T>(t) on a std::variant, t of exactly one
+  // alternative's type, copied (implicitCopies) into it.
+  static bool variantTakesCopy(const CXXMethodDecl* md, QualType target, QualType arg);
   std::set<const Expr*> copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd);
   std::vector<PlaceRef> callResultUncached(const CallExpr* c, const State& s);
   std::vector<PlaceRef> constructResult(const CXXConstructExpr* c, const State& s);

@@ -1422,6 +1422,7 @@ void LoanChecker::storedByCall(const std::vector<Operand>& ops, const CXXMethodD
       // insert({k, v})): the element holds what the argument holds, not a loan of
       // the argument itself (which can be a temporary).
       if (o.object && operandLoanBearing(other) && copiesElement(target, other.e->getType())) continue;
+      if (o.object && operandLoanBearing(other) && variantTakesCopy(md, target, other.e->getType())) continue;
       // STN-168: an argument of the same type as the part it initializes is
       // copied in.
       if (auto part = parts.find(other.e);

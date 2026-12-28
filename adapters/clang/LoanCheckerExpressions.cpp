@@ -702,14 +702,23 @@ QualType LoanChecker::paramType(const FunctionDecl* fd, unsigned i) {
   if (ref == nullptr || !inStd(*fd)) return t;
   bool maker = ctor == nullptr && (fd->getQualifiedNameAsString() == "std::make_pair" ||
                                    fd->getQualifiedNameAsString() == "std::make_tuple");
-  if (ctor == nullptr && !maker) return t;
+  // make_unique, make_shared and make_optional only for a copied class
+  // (below): their T may be a class of the program with any constructor.
+  bool copyMaker = ctor == nullptr && (maker || fd->getQualifiedNameAsString() == "std::make_optional" ||
+                                       fd->getQualifiedNameAsString() == "std::make_unique" ||
+                                       fd->getQualifiedNameAsString() == "std::make_shared");
+  if (ctor == nullptr && !copyMaker) return t;
   QualType built = ctor != nullptr ? fd->getASTContext().getCanonicalTagType(ctor->getParent())
                                    : fd->getReturnType().getCanonicalType();
   QualType pointee = ref->getPointeeType();
   if (pointee.isConstQualified() || pointee.isVolatileQualified()) return t;
-  bool scalar = (pointee->isArithmeticType() || pointee->isEnumeralType()) && !types_.loanBearing(built);
-  bool view = types_.loanBearing(pointee) && stdOnly(pointee) && stdOnly(built);
-  if (!scalar && !view) return t;
+  bool scalar = (ctor != nullptr || maker) && (pointee->isArithmeticType() || pointee->isEnumeralType()) &&
+                !types_.loanBearing(built);
+  bool view = (ctor != nullptr || maker) && types_.loanBearing(pointee) && stdOnly(pointee) && stdOnly(built);
+  // A class of the program copied into the made object by the compiler's
+  // copy constructor (movedIntoMadeType): a read of the argument.
+  bool copied = copyMaker && pointee->isRecordType() && movedIntoMadeType(fd, pointee, fd->getNumParams());
+  if (!scalar && !view && !copied) return t;
   const FunctionDecl* pattern = fd->getTemplateInstantiationPattern();
   if (pattern == nullptr || pattern->getNumParams() == 0) return t;
   // A parameter pack (`tuple(UTypes&&...)`) is the pattern's last parameter.
@@ -1144,6 +1153,112 @@ std::set<const Expr*> LoanChecker::copiedIntoBuilt(const FunctionDecl* fd, QualT
   return out;
 }
 
+// [unique.ptr.create], [util.smartptr.shared.create], [optional.specalg],
+// [tuple.creation], [pairs.spec]: make_unique<T>(a) and make_shared<T>(a)
+// build T(std::forward(a)), make_optional(a) and make_optional<T>(a)
+// optional<T>(a), make_tuple and make_pair an element decay_t<A> from each
+// a. When the element is a's own class, that is a's copy or move
+// constructor; when the class does not provide one of its own (an
+// implicit one copies each member), the new object holds what a holds,
+// as a copy does (constructResult), not a's storage: the temporary in
+// make_unique<V>(V{slot}) may die, V's reference goes along.
+// A class of the program whose copies and moves are the compiler's all the
+// way down: no user-provided copy or move constructor in it, its bases or
+// the classes of its members, and a copy constructor taking const T&. Such
+// a copy holds what the source holds, and reads the source only. A std
+// class copies by its own specification.
+bool implicitCopies(const CXXRecordDecl* rd, int depth) {
+  if (rd == nullptr || depth > 16) return false;
+  if (pork::library::inStdNamespace(*rd)) return true;
+  if (!rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (!rd->hasCopyConstructorWithConstParam()) return false;
+  for (const CXXConstructorDecl* c : rd->ctors())
+    if (c->isCopyOrMoveConstructor() && c->isUserProvided()) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!implicitCopies(b.getType()->getAsCXXRecordDecl(), depth + 1)) return false;
+  for (const FieldDecl* f : rd->fields()) {
+    QualType t = f->getType();
+    if (t->isReferenceType()) continue;
+    while (const ArrayType* a = t->getAsArrayTypeUnsafe()) t = a->getElementType();
+    if (const CXXRecordDecl* m = t->getAsCXXRecordDecl(); m != nullptr && !implicitCopies(m, depth + 1)) return false;
+  }
+  return true;
+}
+
+// [variant.assign]: v = t with t of exactly one alternative's type T
+// chooses T (its conversion is the identity, better than any other) and
+// constructs or assigns a T from t; [variant.mod]: v.emplace<T>(t) and
+// emplace<I>(t) with one argument of that alternative's type construct it
+// from t. A scalar, a pointer, a std class or a class copied by the
+// compiler holds afterwards what t holds, not t itself (a temporary).
+bool LoanChecker::variantTakesCopy(const CXXMethodDecl* md, QualType target, QualType arg) {
+  if (md == nullptr) return false;
+  const auto* sp = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      target.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (sp == nullptr || sp->getName() != "variant" || !pork::library::inStdNamespace(*sp) ||
+      sp->getTemplateArgs().size() != 1 || sp->getTemplateArgs()[0].getKind() != TemplateArgument::Pack)
+    return false;
+  if (md->getParent()->getCanonicalDecl() != sp->getCanonicalDecl() || md->getPrimaryTemplate() == nullptr) return false;
+  QualType a = arg.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  std::optional<unsigned> index;
+  unsigned i = 0;
+  for (const TemplateArgument& t : sp->getTemplateArgs()[0].getPackAsArray()) {
+    if (t.getKind() == TemplateArgument::Type && t.getAsType().getCanonicalType().getUnqualifiedType() == a) {
+      if (index) return false;
+      index = i;
+    }
+    ++i;
+  }
+  if (!index) return false;
+  bool assign = md->getOverloadedOperator() == OO_Equal;
+  bool emplace = md->getIdentifier() != nullptr && md->getName() == "emplace" && md->getNumParams() == 1;
+  if (!assign && !emplace) return false;
+  if (emplace) {
+    const TemplateArgumentList* targs = md->getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() == 0) return false;
+    const TemplateArgument& n = targs->get(0);
+    bool same = n.getKind() == TemplateArgument::Integral ? n.getAsIntegral() == *index
+                : n.getKind() == TemplateArgument::Type
+                    ? n.getAsType().getCanonicalType().getUnqualifiedType() == a
+                    : false;
+    if (!same) return false;
+  }
+  if (a->isScalarType()) return true;
+  const CXXRecordDecl* rd = a->getAsCXXRecordDecl();
+  return rd != nullptr && implicitCopies(rd);
+}
+
+bool LoanChecker::movedIntoMade(const FunctionDecl* fd, const Expr* arg, unsigned nargs) const {
+  return movedIntoMadeType(fd, arg->getType(), nargs);
+}
+
+bool LoanChecker::movedIntoMadeType(const FunctionDecl* fd, QualType argType, unsigned nargs) const {
+  if (fd == nullptr || isa<CXXMethodDecl>(fd) || !inStd(*fd) || fd->getIdentifier() == nullptr) return false;
+  llvm::StringRef name = fd->getName();
+  bool one = name == "make_unique" || name == "make_shared" || name == "make_optional";
+  bool each = name == "make_tuple" || name == "make_pair";
+  if (!one && !each) return false;
+  if (one && nargs != 1) return false;
+  auto bare = [](QualType q) { return q.getNonReferenceType().getCanonicalType().getUnqualifiedType(); };
+  QualType a = bare(argType);
+  // A number or an enumerator is copied into an element of its own type
+  // and holds no loan (make_pair(r, 1)).
+  bool scalar = a->isArithmeticType() || a->isEnumeralType();
+  const CXXRecordDecl* rd = a->getAsCXXRecordDecl();
+  if (!scalar && (rd == nullptr || inStd(*rd) || !implicitCopies(rd))) return false;
+  if (one) {
+    // The element is T, the first template argument (deduced for
+    // make_optional(a): decay_t of a's type).
+    const TemplateArgumentList* targs = fd->getTemplateSpecializationArgs();
+    if (targs == nullptr || targs->size() == 0 || targs->get(0).getKind() != TemplateArgument::Type) return false;
+    QualType t = targs->get(0).getAsType();
+    if (t->isArrayType()) return false;
+    return bare(t) == a;
+  }
+  return true;  // decay_t<A> of a class that is not reference_wrapper (in std) is A
+}
+
 // std::make_unique<T>(args...): the arguments copied into the T.
 std::set<const Expr*> LoanChecker::copiedIntoMadeObject(const CallExpr* c, const FunctionDecl* fd) {
   if (fd == nullptr || !inStd(*fd) || fd->getNameAsString() != "make_unique") return {};
@@ -1467,6 +1582,11 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
   const std::set<const Expr*> copied = copiedIntoMadeObject(c, fd);
   for (const Operand& o : ops) {
     if (copied.contains(o.e)) continue;
+    if (!o.object && movedIntoMade(fd, o.e, c->getNumArgs())) {
+      std::vector<PlaceRef> held = o.e->isGLValue() ? heldBy(o.e, s) : values(o.e, s);
+      out.insert(out.end(), held.begin(), held.end());
+      continue;
+    }
     std::vector<PlaceRef> got;
     // A container with loan-carrying elements (gsl::Owner) is no pointer:
     // the result (vs[0], vs.begin()) borrows its owned storage, not what the

@@ -1776,6 +1776,21 @@ whose type cannot carry a loan is copied, so `std::make_unique<Q>(7)` with
 reference parameter, and a pointer, view or class holding one, still lends
 the argument; so does every argument when no such construction, or more
 than one constructor, is found.
+An argument whose own type is the made element's, and which is a number,
+an enumerator, or a class whose copies and moves are the compiler's all
+the way down (no user-provided copy or move constructor in it, its bases
+or its members' classes, and a copy constructor taking `const T&`), is
+copied or moved into the new object, which holds what the argument holds
+and not the argument: `std::make_unique<V>(V{slot})`,
+`std::make_shared<V>(V{slot})`, `std::make_optional(V{slot})` and
+`std::make_tuple(R{v[0]}, 2)` / `std::make_pair(r, 2)` hold slot or v's
+element, not the temporary V or R ([unique.ptr.create],
+[util.smartptr.shared.create], [optional.specalg], [tuple.creation],
+[pairs.spec]); an lvalue such argument is only read. Likewise `h = t` and
+`h.emplace<T>(t)` (or `emplace<I>`) on a std::variant with t of exactly
+one alternative's type T ([variant.assign], [variant.mod]). A user copy
+or move constructor (`Own(Own&& o) : p(&o.x)`) keeps the old rule: the
+result borrows the temporary.
 
 STN-26  Reference arguments are paths
 An argument for a `T&` parameter, or the object of a non-const method, shall
