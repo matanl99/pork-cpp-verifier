@@ -14,6 +14,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   as `s.begin()` and `s.end()` are: begin may be null unless the view is
   known not to be empty, and end is one past the end.
 
+- **std::begin, std::data and the std::ranges access objects keep an
+  emptiness test** (STN-89, STN-78). After `if (s.empty()) return 0;`,
+  `*std::ranges::begin(s)`, `*std::begin(s)`, `*std::data(s)` and
+  `*std::ranges::data(s)` on a `std::string_view` or a `std::span` were
+  rejected (the call counted as a change of `s`, or the function was not
+  trusted), while `*s.begin()` and `*s.data()` were Stone. On a std class
+  whose member of that name is only const, these calls now read the
+  object as the member does, and std::data, std::ranges::data and cdata
+  are trusted there. On std::vector, std::string and a class of the
+  program's own nothing changes.
+
 ## 0.18.0
 
 Changes since 0.17.0.

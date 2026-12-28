@@ -809,6 +809,7 @@ class Checker {
   static bool isTrustedForwarding(const FunctionDecl& callee, unsigned i);
   Mode paramMode(const FunctionDecl& callee, unsigned i) const;
   bool libraryReadsThrough(const FunctionDecl& callee, unsigned i) const;
+  bool constAccessOfStdClass(const FunctionDecl& callee) const;
   std::expected<CallParts, std::string> callParts(const Expr* e) const;
   std::expected<CallParts, std::string> callPartsOf(const Expr* e) const;
   static bool emplacesString(const CallParts& c);

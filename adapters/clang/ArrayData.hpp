@@ -73,10 +73,39 @@ inline bool arrayBound(const clang::FunctionDecl& f) {
   return f.getASTContext().getAsConstantArrayType(f.getParamDecl(0)->getType().getNonReferenceType()) != nullptr;
 }
 
+// A std class whose data() members are all const (std::string_view,
+// std::span): std::data(v) and std::ranges::data(v) run v.data(), std's own
+// code that changes nothing in v ([iterator.range], [range.prim.data]).
+// Not std::vector or std::string, whose non-const data() is chosen for a
+// non-const object.
+inline bool constDataClass(clang::QualType t) {
+  using namespace clang;
+  const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || !inStdNamespace(*rd)) return false;
+  bool any = false;
+  for (const NamedDecl* d : rd->lookup(&rd->getASTContext().Idents.get("data"))) {
+    const auto* m = dyn_cast<CXXMethodDecl>(d);
+    if (m == nullptr || m->isStatic() || m->getNumParams() != 0) continue;
+    if (!m->isConst()) return false;
+    any = true;
+  }
+  return any;
+}
+
+// std::data(v) on such a class: the free template, one lvalue reference.
+inline bool viewData(const clang::FunctionDecl& f) {
+  using namespace clang;
+  if (!f.getIdentifier() || f.getName() != "data" || isa<CXXMethodDecl>(&f) || !systemDeclaration(f) ||
+      !inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
+      !f.getParamDecl(0)->getType()->isLValueReferenceType())
+    return false;
+  return constDataClass(f.getParamDecl(0)->getType());
+}
+
 // The key std.trust names the free form by (its template is std::data for
-// every container; only these two are trusted). Empty: the call's own name.
+// every container; only these forms are trusted). Empty: the call's own name.
 inline std::string dataTrustKey(const clang::FunctionDecl& f) {
-  return arrayData(f) ? "array:std::data" : std::string();
+  return arrayData(f) ? "array:std::data" : viewData(f) ? "view:std::data" : std::string();
 }
 
 // `c.name()` with no arguments: the call, its method, the object c and the

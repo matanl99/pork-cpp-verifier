@@ -1132,7 +1132,14 @@ also when c is not const, so `std::sort(a.data(), a.data() + 4)` is no
 second call with a side effect (STN-21). So do std::data(a), std::begin(a)
 and std::end(a) of a built-in array `T (&)[N]` ([iterator.range]): a
 write through what they give belongs to the expression around them
-(`*std::begin(a) = 5`, as `a[0] = 5`). std::as_const(x) is x as a const
+(`*std::begin(a) = 5`, as `a[0] = 5`). Of an object of a std class
+whose member of that name is only const (std::string_view, std::span),
+std::begin, std::end, std::cbegin, std::cend, std::data and the
+std::ranges objects begin, end, cbegin, cend, data and cdata read it as
+the member does: no second call with a side effect, and a test of its
+emptiness stays (`if (s.empty()) return 0; return *std::ranges::begin(s);`).
+std::data, std::ranges::data and cdata are trusted on a built-in array,
+a std::array and such a class only. std::as_const(x) is x as a const
 lvalue ([utility.as.const]): it changes nothing in x (STN-21), and of a
 built-in array it names the same array, as a position and as an array
 operand (`std::begin(std::as_const(a))`, `std::as_const(a)[1]`). Of a std::vector,

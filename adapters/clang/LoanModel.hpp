@@ -659,6 +659,32 @@ inline LoanRule libraryRuleImpl(const LoanSummaries& lib, const FunctionDecl* fd
                        : element(p->getType())                         ? Param::other
                        : iteratorType(p->getType())                    ? Param::iterator
                                                                        : Param::other);
+  // STN-89: std::data(c), and the std::ranges access objects begin, end,
+  // cbegin, cend, data and cdata, on an object of a std class run its
+  // member of that name ([iterator.range], [range.access]): they change no
+  // more than the member does. Only for a std class, whose member is std's
+  // own code; on a class of the program's own they run its member, which
+  // the default covers.
+  if (std::string name = !algorithm.empty() ? algorithm : fd->getNameAsString();
+      (name == "data" || (!algorithm.empty() && (name == "begin" || name == "end" || name == "cbegin" ||
+                                                  name == "cend" || name == "cdata"))) &&
+      fd->getNumParams() == 1) {
+    QualType arg = fd->getParamDecl(0)->getType().getNonReferenceType();
+    const CXXRecordDecl* rd = arg->getAsCXXRecordDecl();
+    if (rd != nullptr && (rd = rd->getDefinition()) != nullptr && inStd(*rd)) {
+      std::string member = name == "cbegin" || name == "cend" || name == "cdata" ? name.substr(1) : name;
+      std::optional<LoanRule> found;
+      for (const NamedDecl* d : lookupName(*rd, member)) {
+        const auto* m = dyn_cast<CXXMethodDecl>(d);
+        if (m == nullptr || m->isStatic() || m->getNumParams() != 0 || (arg.isConstQualified() && !m->isConst()))
+          continue;
+        LoanRule r = libraryRuleImpl(lib, m);
+        if (r.origin.empty() || (r.effect != LoanEffect::reads && r.effect != LoanEffect::access)) return {};
+        if (!found) found = LoanRule{.effect = r.effect, .origin = r.origin};
+      }
+      if (found) return *found;
+    }
+  }
   if (!algorithm.empty()) {
     q.name = algorithm;
   } else if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) {

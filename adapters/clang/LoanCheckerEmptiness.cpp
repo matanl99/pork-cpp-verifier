@@ -1470,8 +1470,15 @@ LoanChecker::Null LoanChecker::pointerNull(const Expr* e, const State& s, std::v
     // cbegin, cend) are std::begin and std::end of an array, and begin()
     // and end() of a std::array (emptyArrayPosition) or of another std
     // range; of a class of the program's own, maybe null.
-    if (std::string object = niebloid(*callee);
-        object == "data" || object == "cdata" || object == "begin" || object == "cbegin" || object == "end" ||
+    // std::begin(c) and its siblings ([iterator.range]) answer as the
+    // std::ranges object of the same name.
+    std::string object = niebloid(*callee);
+    if (object.empty() && !isa<CXXMethodDecl>(callee) && callee->getIdentifier() != nullptr &&
+        library::inStdNamespace(*callee) &&
+        (callee->getName() == "begin" || callee->getName() == "cbegin" || callee->getName() == "end" ||
+         callee->getName() == "cend"))
+      object = callee->getName().str();
+    if (object == "data" || object == "cdata" || object == "begin" || object == "cbegin" || object == "end" ||
         object == "cend") {
       const unsigned first = isa<CXXOperatorCallExpr>(call) ? 1 : 0;  // the object's operator()
       if (call->getNumArgs() != first + 1) return Null::maybe;

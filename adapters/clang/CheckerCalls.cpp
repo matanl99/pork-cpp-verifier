@@ -1908,7 +1908,8 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
   // Getting the array address only reads the argument (std::data(a), and
   // std::begin(a) and std::end(a) of a built-in array). Writes through the
   // result belong to the enclosing expression.
-  if ((library::arrayData(callee) || library::arrayBound(callee)) && types_.libraryReads(callee))
+  if ((library::arrayData(callee) || library::arrayBound(callee) || library::viewData(callee)) &&
+      types_.libraryReads(callee))
     return Mode::constRef;
   // STN-72, [forward]: std::forward<T&>(x) is x as an lvalue
   // (static_cast<T&>(x)); the call itself changes nothing, and what is done
@@ -1951,6 +1952,27 @@ Checker::Mode Checker::paramMode(const FunctionDecl& callee, unsigned i) const {
 // X(i, j), [string.cons]). Code of the program that the call reaches (a
 // predicate, a T(T&) constructor) may still write what the pointer points to:
 // then it is a write.
+bool Checker::constAccessOfStdClass(const FunctionDecl& callee) const {
+  std::string name = niebloid(callee);
+  if (name.empty() && !isa<CXXMethodDecl>(callee) && callee.getIdentifier() != nullptr &&
+      library::inStdNamespace(callee))
+    name = callee.getName().str();
+  if (name != "begin" && name != "end" && name != "cbegin" && name != "cend" && name != "data" && name != "cdata")
+    return false;
+  if (callee.getNumParams() != 1 || !inSystemHeader(callee)) return false;
+  const CXXRecordDecl* rd = callee.getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || !library::inStdNamespace(*rd)) return false;
+  std::string member = name.starts_with("c") ? name.substr(1) : name;
+  bool any = false;
+  for (const NamedDecl* d : lookupName(*rd, member)) {
+    const auto* m = dyn_cast<CXXMethodDecl>(d);
+    if (m == nullptr || m->isStatic() || m->getNumParams() != 0) continue;
+    if (!m->isConst() || !types_.libraryReads(*m)) return false;
+    any = true;
+  }
+  return any;
+}
+
 bool Checker::libraryReadsThrough(const FunctionDecl& callee, unsigned i) const {
   if (i >= callee.getNumParams() || !inSystemHeader(callee) ||
       callee.getTemplateSpecializationKind() != TSK_ImplicitInstantiation)
@@ -2220,6 +2242,10 @@ std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
     Mode m = i == 0 && freeForm && c.call != nullptr && readCalls_.contains(c.call)
                  ? Mode::constRef
                  : paramMode(*c.callee, i);
+    // STN-78: std::begin(s) and std::ranges::begin(s) (end, cbegin, cend,
+    // data, cdata) of a std class whose member of that name is only const
+    // (std::string_view, std::span) read s, as `s.begin()` does.
+    if (m == Mode::mutRef && i == 0 && freeForm && constAccessOfStdClass(*c.callee)) m = Mode::constRef;
     // STN-170: std::format and the print functions take their arguments as
     // Args&&, but format a value that std's own formatter handles (a scalar,
     // a string) by reading it: `std::cout << std::format("{}", x) << '\n'`.

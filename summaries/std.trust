@@ -636,6 +636,12 @@ std::move_backward
 std::fill_n
 # std::data: only the array overload and ordinary std::array instantiations.
 array:std::data
+# std::data, std::ranges::data and cdata on a std class whose data() is
+# only const (std::string_view, std::span): v.data(), null for an empty
+# view unless it is known not to be empty.
+view:std::data
+view:std::ranges::data
+view:std::ranges::cdata
 # [iterator.range]: std::begin(c) is c.begin(), and so on.
 std::begin
 std::end

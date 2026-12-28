@@ -518,6 +518,11 @@ std::string withoutTemplateArgs(const std::string& qn) {
 
 std::string trustAlias(const FunctionDecl& fd) {
   if (std::string key = library::dataTrustKey(fd); !key.empty()) return key;
+  // std::ranges::data and cdata run r.data(): trusted only on a std class
+  // whose data() is const (constDataClass), as std::data.
+  if (std::string n = niebloidName(fd); (n == "std::ranges::data" || n == "std::ranges::cdata") &&
+                                        fd.getNumParams() == 1 && library::constDataClass(fd.getParamDecl(0)->getType()))
+    return "view:" + n;
   if (!niebloidName(fd).empty()) return fd.getQualifiedNameAsString();
   return reexportedByStd(fd) ? fd.getQualifiedNameAsString() : std::string();
 }
