@@ -4003,3 +4003,21 @@ strings, pairs and tuples of them; -0.0 equals 0.0, NaN equals nothing),
 each side evaluated once. `c == std::vector<int>{1, 2, 3, 4}` is then a
 claim Silver proves or refutes. The associative containers are not
 translated yet.
+
+SLV-208  partial_sort, nth_element and is_sorted
+std::partial_sort(first, middle, last), std::nth_element(first, nth, last)
+and std::is_sorted(first, last) over scalar elements, over the ranges
+std::sort takes with middle or nth in the same one, with operator<,
+std::less or std::greater (SLV-167), shall be translated as the heap
+operations are (SLV-206): the range becomes an arbitrary permutation of
+its elements, which is assumed to meet the postcondition, so what the
+standard leaves open stays open. partial_sort: [first, middle) is sorted
+and no element of [middle, last) is less than the one before middle
+([partial.sort]). nth_element: unless nth == last, no element before nth
+is greater than *nth and none after it is less ([alg.nth.element]). The
+middle is checked first (`precondition of 'std::nth_element': [first,
+nth) and [nth, last) are valid ranges`), and no NaN as for std::sort.
+std::is_sorted tells whether no element is less than the one before it.
+A comparator of the program, partial_sort_copy, is_sorted_until, the
+forms with an execution policy and the std::ranges forms are not
+translated yet.

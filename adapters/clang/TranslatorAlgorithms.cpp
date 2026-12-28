@@ -1890,18 +1890,21 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     first = c.getArg(a0);
     last = c.getArg(a0 + 1);
   } else if (n == "std::make_heap" || n == "std::push_heap" || n == "std::pop_heap" || n == "std::sort_heap" ||
-             n == "std::is_heap") {
+             n == "std::is_heap" || n == "std::is_sorted" || n == "std::partial_sort" || n == "std::nth_element") {
     // SLV-206: the heap operations over scalars, with operator<, std::less
-    // or std::greater (SLV-167).
+    // or std::greater (SLV-167); SLV-208: is_sorted, partial_sort and
+    // nth_element the same way (the last two with a middle).
     if (policyFirst(c)) return std::nullopt;
-    if (c.getNumArgs() == 3) {
-      greater = orderObject(c.getArg(2));
+    const unsigned base = n == "std::partial_sort" || n == "std::nth_element" ? 3 : 2;
+    if (c.getNumArgs() == base + 1) {
+      greater = orderObject(c.getArg(base));
       if (!greater) return Text(fail(n + " with a comparator of the program (not translated yet)"));
-    } else if (c.getNumArgs() != 2) {
+    } else if (c.getNumArgs() != base) {
       return Text(fail(n + " with these arguments (not translated yet)"));
     }
     first = c.getArg(0);
-    last = c.getArg(1);
+    if (base == 3) middle = c.getArg(1);
+    last = c.getArg(base - 1);
   } else if (n == "std::inplace_merge") {
     // SLV-205: inplace_merge(first, middle, last[, comp]) is the stable
     // sort of [first, last) once both halves are sorted: the merge keeps
@@ -1970,11 +1973,21 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   std::string head = rangeHead(r, n);
   if (n == "std::make_heap" || n == "std::push_heap" || n == "std::pop_heap" || n == "std::sort_heap" ||
-      n == "std::is_heap") {
+      n == "std::is_heap" || n == "std::is_sorted" || n == "std::partial_sort" || n == "std::nth_element") {
     QualType et = elementOf(r).getCanonicalType();
     if (!et->isIntegralOrEnumerationType() && !et->isRealFloatingType())
       return Text(fail(n + " with a non-scalar element type (not translated yet)"));
-    return heapAlgorithm(r, n, greater.value_or(false), head);
+    std::string m;  // SLV-208: the middle (nth), checked in [first, last]
+    if (middle != nullptr) {
+      auto mi = middleIndex(r, n, first, middle);
+      if (!mi) return Text(std::unexpected(mi.error()));
+      m = "pork_am" + k;
+      const char* parts = n == "std::nth_element" ? "[first, nth) and [nth, last) are valid ranges"
+                                                  : "[first, middle) and [middle, last) are valid ranges";
+      head += "unsigned long " + m + " = " + *mi + "; __CPROVER_assert(" + r.f + " <= " + m + " && " + m +
+              " <= " + r.l + ", " + quoted("precondition of '" + n + "': " + parts) + "); ";
+    }
+    return heapAlgorithm(r, n, greater.value_or(false), head, m);
   }
   // SLV-71: fill konverterar värdet till elementtypen vid varje
   // tilldelning (`*first = value`), accumulate summan till startvärdets typ
@@ -2204,7 +2217,8 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
 // strict weak ordering), a heap before pop_heap and sort_heap, a heap
 // before the last element for push_heap, and a nonempty range for
 // push_heap and pop_heap. std::is_heap tells whether the range is a heap.
-Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head) {
+Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head,
+                               const std::string& middle) {
   std::string k = std::to_string(loops_);
   std::string q = "pork_hq" + k, s = "pork_hs" + k, t = "pork_ht" + k;
   auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
@@ -2230,6 +2244,25 @@ Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool gr
   std::string h = "pork_hh" + k, last = r.l + " - 1";
   std::string out = "({ " + head + nan;
   if (n == "std::is_heap") return Text(out + heap(h, r.l) + h + "; })");
+  // SLV-208: whether [f, e) is sorted, as `_Bool name`
+  auto sorted = [&](const std::string& name, const std::string& e) {
+    return "_Bool " + name + " = 1; for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) + " && " + q +
+           " < " + e + "; ++" + q + ") if (" + lt(el(q), el(q + " - 1")) + ") " + name + " = 0; ";
+  };
+  if (n == "std::is_sorted") return Text(out + sorted(h, r.l) + h + "; })");
+  // partial_sort: [first, middle) sorted and holding the smallest elements,
+  // [middle, last) in any order ([partial.sort]).
+  if (n == "std::partial_sort")
+    return Text(out + shuffle(r.l) + sorted(h, middle) + "if (" + r.f + " < " + middle + ") for (unsigned long " +
+                q + " = " + middle + "; " + inRange(r, q) + "; ++" + q + ") if (" + lt(el(q), el(middle + " - 1")) +
+                ") " + h + " = 0; __CPROVER_assume(" + h + "); })");
+  // nth_element: unless nth == last, *nth is the element a sort would put
+  // there; none before it is greater, none after it less ([alg.nth.element]).
+  if (n == "std::nth_element")
+    return Text(out + shuffle(r.l) + "_Bool " + h + " = 1; if (" + middle + " < " + r.l + ") for (unsigned long " +
+                q + " = " + r.f + "; " + inRange(r, q) + "; ++" + q + ") if ((" + q + " < " + middle + " && " +
+                lt(el(middle), el(q)) + ") || (" + q + " > " + middle + " && " + lt(el(q), el(middle)) + ")) " + h +
+                " = 0; __CPROVER_assume(" + h + "); })");
   if (n == "std::make_heap")
     return Text(out + shuffle(r.l) + heap(h, r.l) + "__CPROVER_assume(" + h + "); })");
   if (n == "std::push_heap")

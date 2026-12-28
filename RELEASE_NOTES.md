@@ -120,6 +120,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   inplace_vector, deque or list of one type now compare by size and
   elements in order.
 
+- **Silver: partial_sort, nth_element and is_sorted** (SLV-208). Over
+  scalars with operator<, std::less or std::greater they are translated by
+  their postconditions, as the heap operations: the sorted head of
+  partial_sort and the element at nth are proved, the order the standard
+  leaves open is not.
+
 ### Stone and Silver
 - **Stone and Silver: std::visit over more than one variant** (STN-40,
   SLV-25). `std::visit(f, v, w)` was "std::visit with more than one

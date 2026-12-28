@@ -758,7 +758,8 @@ class Translator {
   static const Expr* operationArgument(const Expr* opArg);
   Text comparatorSort(const AlgoRange& r, const std::string& n, const Expr* comp, const FieldDecl* key, bool stable,
                       const std::string& head, const std::string& middle = "");
-  Text heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head);
+  Text heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head,
+                     const std::string& middle = "");
   std::expected<std::string, std::string> middleIndex(const AlgoRange& r, const std::string& n, const Expr* first,
                                                       const Expr* middle);
   std::optional<Text> forEachCall(const CallExpr& c);
