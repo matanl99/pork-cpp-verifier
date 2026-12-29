@@ -137,15 +137,13 @@ class UserCodeScan {
     const auto* md = dyn_cast<CXXMethodDecl>(&f);
     // Lambdans operator() granskas där den skrivs (STN-40); closure-typens
     // destruktor och kopiering följs (fångsterna).
-    if (md != nullptr && md->getParent()->isLambda() && !isa<CXXDestructorDecl, CXXConstructorDecl>(md)) {
+    bool system = pork::library::systemDeclaration(f);
+    if (!system && md != nullptr && md->getParent()->isLambda() && !isa<CXXDestructorDecl, CXXConstructorDecl>(md)) {
       // Lock regions need the lock state at invocation, including calls
       // made inside library templates, rather than at closure creation.
-      if (lambdas_ == Lambdas::ReportCalls && md->getOverloadedOperator() == OO_Call &&
-          pork::library::projectDeclaration(f))
-        out_.push_back(md);
+      if (lambdas_ == Lambdas::ReportCalls && md->getOverloadedOperator() == OO_Call) out_.push_back(md);
       return;
     }
-    bool system = pork::library::systemDeclaration(f);
     if (!system && (md == nullptr || md->isUserProvided())) {
       out_.push_back(&f);
       return;
@@ -201,6 +199,15 @@ class UserCodeScan {
       if (pork::library::projectDeclaration(*d->getField())) exprs_.push_back(d->getExpr());
       walk(d->getExpr());
     } else if (const auto* l = dyn_cast<LambdaExpr>(s)) {
+      // STN-67: a library visitor can dispatch through a function table.
+      // Its generic body still has dependent calls. Follow each concrete
+      // operator() here, even if the table hides the call site.
+      const auto* op = l->getCallOperator();
+      if (const auto* ft = op->getDescribedFunctionTemplate(); ft && pork::library::systemDeclaration(*op)) {
+        for (const Expr* init : l->capture_inits()) walk(init);
+        for (const FunctionDecl* instance : ft->specializations()) function(*instance);
+        return;
+      }
       walk(l->getBody());
     } else if (const auto* ds = dyn_cast<DeclStmt>(s)) {
       for (const Decl* d : ds->decls())

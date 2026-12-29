@@ -1947,7 +1947,11 @@ transitively through other system-header functions and implicit special
 members: constructors (`emplace_back`, `make_unique`), operators
 (`std::less` calling `operator<`), destructors (explicit calls, `delete`,
 temporaries and locals). Trusting a std function trusts the library, not the
-user code it runs. Lambdas are checked where they are written (STN-40).
+user code it runs. Lambdas of the program are checked where they are
+written (STN-40). For a generic visitor in the library, the check shall
+include the instantiated call operators, even when dispatch is indirect.
+This includes the hash and equality of a variant alternative when the
+variant is a key or part of a key in an unordered container.
 A declaration in namespace std or __gnu_cxx is the standard library's only
 in the implementation's own headers: those under the include directories
 the compiler driver adds itself for the toolchain (`-internal-isystem`,
@@ -6135,7 +6139,8 @@ std::basic_string with std's char_traits and allocator: its call operator
 hashes the index and, unless the variant is valueless, the active
 alternative with std::hash of that alternative's type, also when Ts repeats
 a type. The call is checked on the type of the hasher, whatever helper the
-library inherits the operator from. A variant with any other alternative (a
+library inherits the operator from. A specialization of an enum's hash by
+the program remains a callee under STN-67. A variant with any other alternative (a
 class with the program's own std::hash, another variant) is rejected
 (`calls '…' (std::hash of a std::variant is trusted for alternatives that
 are scalars, std::monostate or strings only)`). std::any may hold, and any_cast may take out, only a

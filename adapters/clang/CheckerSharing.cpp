@@ -1044,7 +1044,8 @@ Reason Checker::variantHash(const CallParts& c, bool& matched) {
   Callee called{"std::hash", "std::hash::operator()", true, ""};
   called.group = "std::hash";
   callees_.emplace("variant-hash:" + usrOf(*md), called);
-  return std::nullopt;
+  // An enum is scalar, but the program can specialize its hash.
+  return recordUserCode(*md);
 }
 
 Reason Checker::callWith(const CallParts& c, bool effectHere) {
