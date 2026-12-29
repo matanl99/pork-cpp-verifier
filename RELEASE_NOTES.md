@@ -60,6 +60,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   rejects a resize, an assignment or a swap of the valarray while the loop
   borrows it, as for a std::vector. A valarray of pointers stays rejected.
 
+- **Stone: a range-for over a std::flat_map by copies of its value_type**
+  (STN-35). `for (std::pair<K, V> kv : m)` over a std::flat_map or
+  std::flat_multimap with the standard library's containers was rejected
+  as an unsupported range. Its elements are pairs of references made on
+  the fly, so only this copying form is allowed; references, structured
+  bindings and `auto` copies of the element are rejected with a hint, and
+  a resize or other change of the map during the loop stays rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

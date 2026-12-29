@@ -1261,7 +1261,8 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // them through const iterators. (Not flat_map: its elements are pairs of
   // references, made on the fly.)
   bool associative = mapLike || tmpl == "std::set" || tmpl == "std::multiset" || tmpl == "std::unordered_set" ||
-                     tmpl == "std::unordered_multiset" || tmpl == "std::flat_set" || tmpl == "std::flat_multiset";
+                     tmpl == "std::unordered_multiset" || tmpl == "std::flat_set" || tmpl == "std::flat_multiset" ||
+                     tmpl == "std::flat_map" || tmpl == "std::flat_multimap";
   // STN-75: en ägd array som namnges direkt; loopen går över dess element
   // (inga anrop: början och slut är adresser i arrayen).
   bool array = isOwnedArrayName(range);
@@ -1325,6 +1326,34 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   const VarDecl* var = rf.getLoopVariable();
   QualType vt = var->getType();
   const auto* ref = vt->getAs<LValueReferenceType>();
+  // [flat.map.overview]: a flat_map's reference is a pair of references
+  // into its key and value containers, made on each iteration; even a copy
+  // of it (`auto [k, v]`) writes through. Only its value_type,
+  // std::pair<K, V>, by value: a copy of both, holding no reference.
+  if (tmpl == "std::flat_map" || tmpl == "std::flat_multimap") {
+    const auto& ctx = types_.context();
+    const auto& args = spec->getTemplateArgs();
+    const auto* pair = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vt->getAsCXXRecordDecl());
+    // The key and value containers (template arguments 3 and 4) are the
+    // standard library's: a container of the program would run its own
+    // iterator code inside the loop's hidden begin, end and ++.
+    bool storage = args.size() >= 5;
+    for (unsigned i = 3; storage && i < 5; ++i) {
+      const CXXRecordDecl* c = args[i].getAsType()->getAsCXXRecordDecl();
+      storage = c != nullptr && pork::library::systemDeclaration(*c);
+    }
+    if (!storage)
+      return "range-for over " + types_.typeName(range->getType()) +
+             " with key or value containers that are not the standard library's";
+    bool copy = ref == nullptr && !isa<DecompositionDecl>(var) && pair != nullptr &&
+                pair->getSpecializedTemplate()->getQualifiedNameAsString() == "std::pair" &&
+                ctx.hasSameType(pair->getTemplateArgs()[0].getAsType(), args[0].getAsType()) &&
+                ctx.hasSameType(pair->getTemplateArgs()[1].getAsType(), args[1].getAsType());
+    if (!copy)
+      return "range-for over " + types_.typeName(range->getType()) +
+             " requires a copy of its value_type, std::pair<K, V> (its elements are pairs of references into the "
+             "container, [flat.map.overview])";
+  }
   if (vt->isRValueReferenceType()) return "range-for variable '" + var->getNameAsString() + "' is T&&";
   // STN-123: över en const vy med skrivbara element bara läsande: const T&
   // eller en kopia som inte själv är en skrivbar vy.
@@ -1370,6 +1399,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
               ctx.hasSameType(pair->getTemplateArgs()[0].getAsType(), args[0].getAsType().withConst()) &&
               ctx.hasSameType(pair->getTemplateArgs()[1].getAsType(), args[1].getAsType());
     }
+    if (tmpl == "std::flat_map" || tmpl == "std::flat_multimap") exact = true;  // checked above
     if (!exact) return "range-for over std::map or std::set requires the container's element type";
   }
 
