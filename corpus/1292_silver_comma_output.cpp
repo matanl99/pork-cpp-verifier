@@ -42,6 +42,7 @@ int left(int divisor) {
 // rules: STN-170, SLV-138, SLV-108
 // expect: stone: not silver: division by zero
 int right(int divisor) {
+  // expect-warning: the initialisation of 'n' has no effect
   int n = 0;
   (std::cout << 1), n = 32 / divisor;
   return n;

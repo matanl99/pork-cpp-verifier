@@ -3173,8 +3173,31 @@ class Builder {
     // The two arms have already been handled in their respective blocks.
     if (const auto* c = dyn_cast<ConditionalOperator>(ex); c && isExpressionStatement(c) && conditionalOutput(*c))
       return;
+    if (const auto* b = dyn_cast<BinaryOperator>(ex); b && b->getOpcode() == BO_Comma && isExpressionStatement(b)) {
+      commaOperand(b);
+      return;
+    }
     if (outputStatement(ex)) return;  // STN-170
     eval(ex);  // anrop som sats
+  }
+
+  // The built-in comma sequences two discarded expressions here. Emit
+  // each output before evaluating the next operand. Overloaded commas
+  // and program-defined inserters still go through the ordinary call path.
+  void commaOperand(const Expr* e) {
+    e = e->IgnoreParens();
+    if (const auto* b = dyn_cast<BinaryOperator>(e); b && b->getOpcode() == BO_Comma) {
+      commaOperand(b->getLHS());
+      commaOperand(b->getRHS());
+      return;
+    }
+    for (const Expr* step = e; const auto* op = insertionStep(step->IgnoreParenImpCasts()); step = op->getArg(0)) {
+      if (!library::systemDeclaration(*op->getDirectCallee())) {
+        eval(e);
+        return;
+      }
+    }
+    if (!outputStatement(e)) eval(e);
   }
 
   // STN-170 (Bronze): `s << a << b;` skriver till en ström utanför
