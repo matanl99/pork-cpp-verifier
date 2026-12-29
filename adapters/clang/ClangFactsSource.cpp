@@ -166,6 +166,7 @@ struct CompilerCode {
     unsigned begin = 0, end = 0;
     std::string where;  // fil:rad för #if
     std::string macro;  // makrot som villkoret nämner
+    bool sameReturns = false;
   };
   std::vector<Group> groups;
   // STN-228: <pork/annotations.hpp> is on the unit's search path, as it is
@@ -200,8 +201,8 @@ struct CompilerCode {
 
 class CompilerMacros : public PPCallbacks {
  public:
-  CompilerMacros(const SourceManager& sm, const HeaderSearch& headers, CompilerCode& out)
-      : sm_(sm), headers_(headers), out_(out) {}
+  CompilerMacros(const SourceManager& sm, Preprocessor& pp, CompilerCode& out)
+      : sm_(sm), pp_(pp), out_(out) {}
   void If(SourceLocation loc, SourceRange, ConditionValueKind) override { open(loc, inText(loc)); }
   void Ifdef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
   void Ifndef(SourceLocation loc, const Token& name, const MacroDefinition&) override { open(loc, named(name)); }
@@ -241,7 +242,8 @@ class CompilerMacros : public PPCallbacks {
       configLog_.resize(o.configMark);
       return;
     }
-    out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e), where, o.macro});
+    out_.groups.push_back({sm_.getFileID(b), sm_.getFileOffset(b), sm_.getFileOffset(e), where, o.macro,
+                           open_.empty() && sameFeatureReturns(o, b, e)});
   }
   // STN-131: an `#include` written directly in the innermost open group
   // (IncludeGroup.hpp).
@@ -277,6 +279,7 @@ class CompilerMacros : public PPCallbacks {
   }
   void MacroExpands(const Token& name, const MacroDefinition& md, SourceRange range, const MacroArgs*) override {
     SourceLocation at = sm_.getExpansionLoc(range.getBegin());
+    if (!open_.empty()) open_.back().expanded = true;
     // CF8 (granskning 2026-12-04): ett kompilatormakro direkt i koden
     // (`x + __GNUC__`).
     if (const IdentifierInfo* id = name.getIdentifierInfo(); id != nullptr && compilerMacro(id->getName()) && project(at)) {
@@ -384,7 +387,44 @@ class CompilerMacros : public PPCallbacks {
     std::string macro;
     std::size_t configMark = 0;  // configLog_'s size when it opened
     std::vector<std::pair<std::string, FileEntryRef>> includes;  // as spelled, in the branch taken
+    bool expanded = false;
   };
+  // Match a closed five-line group, including the branch Clang skipped.
+  // Compare the actual spellings, never a tokenization that could merge
+  // two operators. No directives or macro substitutions in either arm.
+  bool sameFeatureReturns(const Open& o, SourceLocation b, SourceLocation e) const {
+    if (!o.macro.starts_with("__cpp_") || o.expanded || config_.contains(o.macro)) return false;
+    bool bad = false;
+    llvm::StringRef buf = sm_.getBufferData(sm_.getFileID(b), &bad);
+    unsigned lo = sm_.getFileOffset(b), hi = sm_.getFileOffset(e);
+    if (bad || lo >= hi || hi >= buf.size()) return false;
+    while (lo && buf[lo - 1] != '\n') --lo;
+    llvm::SmallVector<llvm::StringRef, 5> lines;
+    buf.slice(lo, buf.find('\n', hi)).split(lines, '\n', 5);
+    if (lines.size() != 5) return false;
+    for (auto& line : lines) line = line.trim(" \t\r");
+    if (lines[2] != "#else" || lines[4] != "#endif" || lines[1] != lines[3]) return false;
+    if (lines[0] == "#if " + o.macro) {
+      // Only a bare feature flag, undefined or a single numeric token.
+      const MacroInfo* mi = pp_.getMacroInfo(pp_.getIdentifierInfo(o.macro));
+      if (mi && (mi->isFunctionLike() || mi->getNumTokens() != 1 || !mi->getReplacementToken(0).is(tok::numeric_constant)))
+        return false;
+    } else if (lines[0] != "#ifdef " + o.macro && lines[0] != "#ifndef " + o.macro) {
+      return false;
+    }
+    llvm::StringRef arm = lines[1];
+    if (!arm.starts_with("return ") || !arm.ends_with(";") || arm.contains("__") || arm.contains("//") ||
+        arm.contains("/*") || arm.drop_back().find_first_not_of(
+            " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_()+-*/%~&|^!<>=") != llvm::StringRef::npos)
+      return false;
+    // A definition in an inactive compiler group might expand on a
+    // different compiler, even if this build saw no macro expansion.
+    auto words = macro_forms::tokens(arm.str());
+    if (!words) return false;
+    for (const auto& word : *words)
+      if (dependent(word)) return false;
+    return true;
+  }
   void addConfig(std::string name) {
     if (config_.insert(name).second) configLog_.push_back(std::move(name));
   }
@@ -416,7 +456,7 @@ class CompilerMacros : public PPCallbacks {
     for (const std::vector<std::string>& names : *branches)
       for (const std::string& name : names) {
         auto it = std::ranges::find(o.includes, name, &std::pair<std::string, FileEntryRef>::first);
-        if (it == o.includes.end() || !headers_.isFileMultipleIncludeGuarded(it->second)) return false;
+        if (it == o.includes.end() || !pp_.getHeaderSearchInfo().isFileMultipleIncludeGuarded(it->second)) return false;
       }
     return true;
   }
@@ -480,7 +520,7 @@ class CompilerMacros : public PPCallbacks {
     if (!open_.empty() && open_.back().macro.empty()) open_.back().macro = std::move(macro);
   }
   const SourceManager& sm_;
-  const HeaderSearch& headers_;
+  Preprocessor& pp_;
   CompilerCode& out_;
   std::vector<Open> open_;
   std::map<const MacroInfo*, Def> defined_;
@@ -535,9 +575,12 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
       if (db.isInvalid() || pork::library::systemCodeAt(*d, db) || sm_.getFileID(db) != sm_.getFileID(de)) continue;
       FileID f = sm_.getFileID(db);
       unsigned lo = sm_.getFileOffset(db), hi = sm_.getFileOffset(de), from = leadOf(*d, f, lo);
+      llvm::SmallVector<const CompilerCode::Group*, 2> equivalent;
       for (const CompilerCode::Group& g : code_.groups)
-        if (g.file == f && g.begin <= hi && lo <= g.end)
-          if (auto r = keep(said(g, "is written in"))) return r;
+        if (g.file == f && g.begin <= hi && lo <= g.end) {
+          if (plainReturn(g, *d)) equivalent.push_back(&g);
+          else if (auto r = keep(said(g, "is written in"))) return r;
+        }
       // Before the declaration: a group with code that belongs to the
       // declaration (an attribute, `inline`, in a branch taken or not). Whole
       // declarations (ending in `;` or `}`) and directives do not.
@@ -546,7 +589,11 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
           if (auto r = keep(said(g, "is written before it in"))) return r;
       for (const CompilerCode::Use& u : code_.uses)
         if (sm_.getFileID(u.at) == f && from <= sm_.getFileOffset(u.at) && sm_.getFileOffset(u.at) <= hi &&
-            !(u.directive && sm_.getFileOffset(u.at) < lo) && !sameInEveryBranch(u, fd))
+            !(u.directive && sm_.getFileOffset(u.at) < lo) && !sameInEveryBranch(u, fd) &&
+            !std::ranges::any_of(equivalent, [&](const CompilerCode::Group* g) {
+              unsigned off = sm_.getFileOffset(u.at);
+              return u.directive && u.name == g->macro && g->begin < off && off < g->end;
+            }))
           if (auto r = keep(u.name == u.macro
                                 ? "uses the compiler macro '" + u.name + "' (" + u.where +
                                       "): another compiler may see another value than the analysis"
@@ -776,6 +823,42 @@ class CompilerDependence : public DynamicRecursiveASTVisitor {
     }
     return std::nullopt;
   }
+  // STN-131: exact spelling alone does not rule out location-dependent
+  // default arguments, implicit calls or overloaded operators. Require
+  // a direct return of built-in integer operations on ordinary values.
+  bool plainReturn(const CompilerCode::Group& g, const FunctionDecl& fd) const {
+    if (!g.sameReturns || !fd.getReturnType()->isIntegerType()) return false;
+    const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+    if (!body) return false;
+    for (const Stmt* s : body->body()) {
+      const auto* ret = dyn_cast<ReturnStmt>(s);
+      if (!ret || !ret->getRetValue()) continue;
+      SourceLocation loc = ret->getReturnLoc();
+      if (!loc.isFileID() || sm_.getFileID(loc) != g.file) continue;
+      unsigned off = sm_.getFileOffset(loc);
+      if (off <= g.begin || off >= g.end) continue;
+      llvm::SmallVector<const Expr*, 8> stack{ret->getRetValue()};
+      while (!stack.empty()) {
+        const Expr* x = stack.pop_back_val()->IgnoreParenImpCasts();
+        if (!x->getType()->isIntegerType() || x->getType().isVolatileQualified()) return false;
+        if (isa<IntegerLiteral, CXXBoolLiteralExpr>(x)) continue;
+        if (const auto* d = dyn_cast<DeclRefExpr>(x)) {
+          const auto* v = dyn_cast<VarDecl>(d->getDecl());
+          if (!v || !v->hasLocalStorage() || !v->getType()->isIntegerType()) return false;
+        } else if (const auto* op = dyn_cast<BinaryOperator>(x); op && !op->isAssignmentOp()) {
+          stack.push_back(op->getLHS());
+          stack.push_back(op->getRHS());
+        } else if (const auto* u = dyn_cast<UnaryOperator>(x); u && !u->isIncrementDecrementOp()) {
+          stack.push_back(u->getSubExpr());
+        } else {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
   // STN-182: a macro whose every definition is attributes only (`inline`,
   // `constexpr`, attributes that change no meaning), or a hint about a
   // condition used as a whole condition.
@@ -2629,7 +2712,7 @@ class Action : public ASTFrontendAction {
         std::make_unique<PragmaWatch>(ci.getSourceManager(), ci.getPreprocessor(), ci.getLangOpts().OpenMP != 0,
                                       names_.pragmas));
     watchIgnoredAttributes(ci, names_.pragmas);
-    ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor().getHeaderSearchInfo(), compiler_));
+    ci.getPreprocessor().addPPCallbacks(std::make_unique<CompilerMacros>(ci.getSourceManager(), ci.getPreprocessor(), compiler_));
     for (const DirectoryLookup& d : ci.getPreprocessor().getHeaderSearchInfo().search_dir_range())
       if (auto dir = d.getDirRef()) {
         llvm::SmallString<256> header(dir->getName());

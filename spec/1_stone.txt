@@ -4222,6 +4222,16 @@ platform or the build's own macros are decided by the compile command and
 are the same in the analysis and the build; STN-194 reads
 `defined(_MSC_VER) || defined(_WIN32)` as one on the platform. STN-182 lets
 through macros whose every definition gives the same program.
+A top-level conditional group inside a function may test one __cpp_ feature
+with #ifdef, #ifndef or a bare #if (undefined or a single numeric token).
+Both arms shall be present and each shall contain the same single-line
+return statement, ignoring indentation and trailing whitespace. Only a
+direct return in the function body of an integer expression using integer
+literals, nonvolatile local integer values and built-in integer operators
+without assignments or increments qualifies. No nested directives, macros,
+calls, attributes or declarations are permitted in either arm. Both choices
+then give the same tokens without assuming the feature value. All ordinary
+checks still apply to the statement and the surrounding function.
 A group that only provides the fixed-width integer types is no such code:
 every line of it is a conditional directive, `#include` of <stdint.h>,
 <inttypes.h>, <cstdint> or <cinttypes>, `typedef [signed|unsigned] __intN
