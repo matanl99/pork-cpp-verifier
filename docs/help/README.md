@@ -43,6 +43,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-FILE-1](HLP-FILE-1.md) | a `FILE*` from `std::fopen` or `std::tmpfile` | `std::ifstream` and `std::ofstream` |
 | [HLP-STRSTREAM-1](HLP-STRSTREAM-1.md) | `std::strstream`, `std::istrstream` or `std::ostrstream` | `std::ostringstream`, `std::istringstream` |
 | [HLP-LOCALE-1](HLP-LOCALE-1.md) | `std::setlocale` | the locale set once in `main`, outside the Stone code |
+| [HLP-MBSTATE-1](HLP-MBSTATE-1.md) | `std::mbstate_t` with `std::mbrtowc` and the other restartable conversions | UTF-8 decoded over a `std::string_view` |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).

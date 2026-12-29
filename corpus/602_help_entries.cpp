@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 #include <functional>
 #include <ios>
@@ -175,7 +176,7 @@ class Log {
 
 // help: HLP-PORT-1
 // rules: STN-54, STN-52
-// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 180, used at line 181) [HLP-PORT-1]
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 181, used at line 182) [HLP-PORT-1]
 bool starts_ok(std::string_view text, Log& log) {
   log.write("checking");
   return text.starts_with("ok");
@@ -196,7 +197,7 @@ class Checker {
   explicit Checker(Log& log) : log_(log) {}
   // help: HLP-PORT-1
   // rules: STN-54, STN-52
-  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 201, used at line 202) [HLP-PORT-1]
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 202, used at line 203) [HLP-PORT-1]
   bool starts_ok(std::string_view text) {
     log_.write("checking");
     return text.starts_with("ok");
@@ -527,4 +528,28 @@ int price_shown(int cents) {
   std::ostringstream text;
   text << cents / 100 << '.' << cents % 100;
   return static_cast<int>(text.str().size());
+}
+
+// help: HLP-MBSTATE-1
+// rules: STN-2
+// expect: not-stone: local variable 'state' has type std::mbstate_t (__mbstate_t, which holds a union (not supported in Stone; inside it: field '__value' of __mbstate_t)) [HLP-MBSTATE-1]
+bool starts_fresh() {
+  std::mbstate_t state{};
+  return std::mbsinit(&state) != 0;
+}
+
+// help: HLP-MBSTATE-1
+// rules: STN-2
+// expect: not-stone: parameter 'state' has type std::mbstate_t & (
+bool still_fresh(std::mbstate_t& state) { return std::mbsinit(&state) != 0; }
+
+// The entry's "after": UTF-8 read byte by byte, without a conversion state.
+// help: none
+// rules: STN-2
+// expect: stone: assuming type std::basic_string_view
+int code_points(std::string_view text) {
+  int n = 0;
+  for (char c : text)
+    if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
+  return n;
 }
