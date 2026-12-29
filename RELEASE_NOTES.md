@@ -119,6 +119,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   checked without the positions STN-191 collects. It now gets them, for its
   own arrays; captured arrays stay rejected.
 
+- **Stone: nested temporary copies of std::locale::classic()**
+  (STN-170). `L::classic() == L(L(L::classic()))` and
+  `L(L(L::classic())).name()`, also with braces, were not-stone, while
+  one level of copy was Stone. They are now Stone. A default-constructed
+  or named locale inside the copies stays rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

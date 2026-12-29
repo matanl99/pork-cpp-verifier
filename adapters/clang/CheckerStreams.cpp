@@ -208,8 +208,13 @@ bool Checker::classicLocale(const Expr* e) const {
   if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) return classicLocale(b->getSubExpr());
   if (const auto* c = dyn_cast<ImplicitCastExpr>(e))
     return c->getCastKind() == CK_NoOp && classicLocale(c->getSubExpr());
+  // `L(x)` of a prvalue x is x itself ([dcl.init.general]/16.6.1: no copy).
   if (const auto* c = dyn_cast<CXXFunctionalCastExpr>(e))
-    return c->getCastKind() == CK_ConstructorConversion && classicLocale(c->getSubExpr());
+    return (c->getCastKind() == CK_ConstructorConversion || c->getCastKind() == CK_NoOp) &&
+           classicLocale(c->getSubExpr());
+  // `L{x}` of a prvalue x of the same class ([dcl.init.list]/3.2).
+  if (const auto* l = dyn_cast<InitListExpr>(e))
+    return l->getNumInits() == 1 && classicLocale(l->getInit(0));
   if (const auto* d = dyn_cast<DeclRefExpr>(e)) return classicLocales_.contains(dyn_cast<VarDecl>(d->getDecl()));
   if (const auto* c = dyn_cast<CXXConstructExpr>(e))
     return c->getNumArgs() == 1 && c->getConstructor()->isCopyConstructor() &&

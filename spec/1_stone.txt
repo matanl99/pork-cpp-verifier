@@ -5766,7 +5766,10 @@ facet of the program's own (imbue, std::locale::global with a user
 std::num_put, std::numpunct or std::ctype, [locale.categories]): the
 inserters format through the facets of the stream's locale, and a user
 facet would run user code there. Stone permits direct observations of
-`std::locale::classic()` and its local or temporary copies. Its standard
+`std::locale::classic()` and its local or temporary copies, also nested
+ones written as `L(L(L::classic()))` or `L{L{L::classic()}}` (a prvalue of
+the same class initialises the object itself, [dcl.init.general],
+[dcl.init.list]). Its standard
 facets have a live owner for the duration of each observation. Only
 equality between these locales and `name()`, which returns an owning
 string, are covered. This reads no global locale. Default construction,
