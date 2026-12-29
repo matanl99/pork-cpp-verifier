@@ -158,15 +158,19 @@ inline bool returnsStreamArgument(const clang::Expr* e) {
 }
 
 // STN-171 del 3: `std::iostream&`, en icke-const lvalue-referens till
-// std::basic_iostream<char>.
+// std::basic_iostream<char>. Also `std::fstream&` (std::basic_fstream<char>):
+// it is followed as its base std::iostream, with the same members and the
+// same unknown direction at entry; its own members (open, close, is_open,
+// swap, rdbuf) are not among them.
 inline bool isIOStreamRef(clang::QualType t) {
   using namespace clang;
   if (!t->isLValueReferenceType()) return false;
   QualType p = t->getPointeeType();
   if (p.isConstQualified() || p.isVolatileQualified()) return false;
   const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(p->getAsCXXRecordDecl());
-  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_iostream" ||
-      spec->getTemplateArgs().size() == 0)
+  if (spec == nullptr || !pork::library::systemDeclaration(*spec)) return false;
+  std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if ((name != "std::basic_iostream" && name != "std::basic_fstream") || spec->getTemplateArgs().size() == 0)
     return false;
   const TemplateArgument& ch = spec->getTemplateArgs()[0];
   return ch.getKind() == TemplateArgument::Type && isPlainChar(ch.getAsType());

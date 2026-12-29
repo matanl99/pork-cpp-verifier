@@ -109,6 +109,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   trusted, with the roles of the std:: forms. Silver does not translate
   generate yet: write a counted for loop for a Silver proof.
 
+- **Stone: a std::fstream& parameter** (STN-171). A non-const
+  `std::fstream&` parameter was "not supported here". It is now followed as
+  a std::iostream& parameter: reads and writes with the direction rule (a
+  seek or flush first, as the caller's last direction is unknown), and
+  none of std::fstream's own members (open, close, is_open, swap, rdbuf).
+
 ## 0.20.0
 
 ### Changes that may change a verdict or stop a run

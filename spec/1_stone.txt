@@ -6026,6 +6026,13 @@ std::fstream` and `output std::fstream` (or `input std::iostream&`,
 `output std::iostream&`). Bronze gives no flow for a std::fstream (its
 content comes from outside); a std::iostream& is followed as a parameter.
 `tellg` and `tellp` are not allowed: std::fpos is not a value type.
+A parameter of type `std::fstream&` (std::basic_fstream<char>, not const)
+is followed as its base std::iostream&: the same members, the same unknown
+direction at entry, and the verdict carries `input std::iostream&` and
+`output std::iostream&`. The members of std::fstream itself (open, close,
+is_open, swap, rdbuf) are not allowed on it, and it is neither returned nor
+passed on. A caller's local std::fstream is not yet passed to such a
+parameter.
 
 std::cout, std::cerr and std::clog may be passed to a std::ostream&
 parameter of the program's own function, and std::cin or a local input
