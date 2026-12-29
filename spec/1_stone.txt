@@ -2352,7 +2352,9 @@ caller, and a write through a `std::span<T>` parameter is visible in the
 signature (STN-123). Other spans are loan values too: a local span, a span
 created at a call and range-for over a span are followed by the loan model
 (STN-62), which also rejects a span argument that overlaps a changed
-operand.
+operand. The read-only view returned by `std::as_bytes(s)`
+([span.objectrep]) borrows what the fixed or dynamic extent span s
+borrows, with the same lifetime and invalidation constraints.
 == Contracts ==
 
 STN-42  Preconditions
