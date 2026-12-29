@@ -1059,6 +1059,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (auto r = reversedRange(c)) return r;
   if (auto r = pointerReach(c)) return r;
   if (auto r = formatArguments(c)) return r;
+  if (classicObservation(c)) return std::nullopt;
   std::size_t before = handedOver_.size();
   if (auto r = ownershipTransfer(c)) return r;
   if (auto r = sharedAccess(c)) return r;

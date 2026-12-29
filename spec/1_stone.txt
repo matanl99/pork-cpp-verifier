@@ -5676,9 +5676,15 @@ sync_with_stdio, and no code has given the stream or the global locale a
 facet of the program's own (imbue, std::locale::global with a user
 std::num_put, std::numpunct or std::ctype, [locale.categories]): the
 inserters format through the facets of the stream's locale, and a user
-facet would run user code there. Stone rejects std::locale, but code
-outside the analysed functions may install one, so this is part of the
-assumption, as is the buffer. Under it writing runs no user code. The same
+facet would run user code there. Stone permits direct observations of
+`std::locale::classic()` and its local or temporary copies. Its standard
+facets have a live owner for the duration of each observation. Only
+equality between these locales and `name()`, which returns an owning
+string, are covered. This reads no global locale. Default construction,
+potentially throwing construction by name, user facets, facet references,
+imbue and global replacement are outside this exception. Code outside
+the analysed functions may install facets, so the assumption remains
+necessary, as for the buffer. Under it writing runs no user code. The same
 holds for std::format, std::print and std::println with the `L` option,
 which formats with the global locale ([format.string.std]). The state
 queries `good()`, `fail()`, `bad()`, `eof()`, `!s` and the conversion to

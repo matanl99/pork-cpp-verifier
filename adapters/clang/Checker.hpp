@@ -487,6 +487,9 @@ class Checker {
   static bool literalDecay(const CastExpr& c);
   static bool literalChoiceDecay(const CastExpr& c);
   static bool charPointer(QualType t);
+  bool classicLocale(const Expr* e) const;
+  bool classicObservation(const CallParts& c) const;
+  std::set<const VarDecl*> classicLocales_;
   static bool systemStdClass(const CXXRecordDecl* rd, const char* name);
   static bool constCharPointer(QualType t);
   const ParmVarDecl* cStringParam(const DeclRefExpr* dr) const;

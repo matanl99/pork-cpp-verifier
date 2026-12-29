@@ -183,6 +183,40 @@ bool Checker::charPointer(QualType t) {
   return t->isPointerType() && isPlainChar(t->getPointeeType());
 }
 
+// [locale.statics] classic() has static lifetime and standard facets.
+// Follow only copies of that locale. A default constructor would instead
+// read the global locale, and a named locale can throw at construction.
+bool Checker::classicLocale(const Expr* e) const {
+  if (!e || !systemStdClass(e->getType()->getAsCXXRecordDecl(), "std::locale")) return false;
+  e = e->IgnoreParens();
+  if (const auto* c = dyn_cast<ExprWithCleanups>(e)) return classicLocale(c->getSubExpr());
+  if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) return classicLocale(m->getSubExpr());
+  if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) return classicLocale(b->getSubExpr());
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e))
+    return c->getCastKind() == CK_NoOp && classicLocale(c->getSubExpr());
+  if (const auto* c = dyn_cast<CXXFunctionalCastExpr>(e))
+    return c->getCastKind() == CK_ConstructorConversion && classicLocale(c->getSubExpr());
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) return classicLocales_.contains(dyn_cast<VarDecl>(d->getDecl()));
+  if (const auto* c = dyn_cast<CXXConstructExpr>(e))
+    return c->getNumArgs() == 1 && c->getConstructor()->isCopyConstructor() &&
+           library::systemDeclaration(*c->getConstructor()) && classicLocale(c->getArg(0));
+  const auto* call = dyn_cast<CallExpr>(e);
+  if (!call || call->getNumArgs() != 0 || !isa<DeclRefExpr>(call->getCallee()->IgnoreParenImpCasts())) return false;
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+  return md && md->isStatic() && md->getIdentifier() && md->getName() == "classic" &&
+         systemStdClass(md->getParent(), "std::locale") && library::systemDeclaration(*md);
+}
+
+// No facet reference crosses the call. name() returns an owning string.
+bool Checker::classicObservation(const CallParts& c) const {
+  const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+  if (!md || c.arrow || !md->isConst() || !systemStdClass(md->getParent(), "std::locale") ||
+      !library::systemDeclaration(*md) || !classicLocale(c.object))
+    return false;
+  if (md->getIdentifier() && md->getName() == "name") return c.args.empty();
+  return md->getOverloadedOperator() == OO_EqualEqual && c.args.size() == 1 && classicLocale(c.args[0]);
+}
+
 bool Checker::systemStdClass(const CXXRecordDecl* rd, const char* name) {
   if (rd == nullptr || pork::library::projectDeclaration(*rd)) return false;
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd))

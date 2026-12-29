@@ -1611,6 +1611,11 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       if (auto r = streamLocal(*vd, kind)) return r;
       continue;
     }
+    if (systemStdClass(vd->getType()->getAsCXXRecordDecl(), "std::locale") && !vd->getType().isVolatileQualified() &&
+        vd->hasLocalStorage() && classicLocale(vd->getInit())) {
+      classicLocales_.insert(vd);
+      continue;
+    }
     // STN-203: a local pointer given only names of functions, and called.
     if (localFunctionPointer(*vd)) {
       if (auto r = functionPointerLocal(*vd)) return r;
