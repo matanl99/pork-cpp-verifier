@@ -373,13 +373,29 @@ Reason Checker::expr(const Expr* e) {
     markRead(ti->getExprOperand());
     return expr(ti->getExprOperand());
   }
-  // STN-215: std::source_location::current(p = __builtin_source_location()):
-  // a pointer to a constant record with static storage that the compiler
-  // makes ([support.srcloc.cons]).
-  if (const auto* d = dyn_cast<CXXDefaultArgExpr>(e))
-    if (const auto* sl = dyn_cast<SourceLocExpr>(d->getExpr()->IgnoreParenImpCasts());
-        sl != nullptr && sl->getIdentKind() == SourceLocIdentKind::SourceLocStruct)
-      return std::nullopt;
+  // The Library Fundamentals TS implementation exposes the file and
+  // function pointers as defaulted parameters. Explicit arguments could
+  // point at arbitrary storage, including a non-terminated character.
+  auto experimentalCurrent = [](const Decl* decl) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(decl);
+    return md && md->isStatic() && md->getIdentifier() && md->getName() == "current" &&
+           systemStdClass(md->getParent(), "std::experimental::source_location");
+  };
+  if (const auto* c = dyn_cast<CallExpr>(e); c && experimentalCurrent(c->getDirectCallee()))
+    for (const Expr* arg : c->arguments())
+      if (!isa<CXXDefaultArgExpr>(arg))
+        return "explicit implementation arguments to experimental source_location::current";
+  // STN-215: compiler-provided source information in the library defaults.
+  if (const auto* d = dyn_cast<CXXDefaultArgExpr>(e)) {
+    if (const auto* sl = dyn_cast<SourceLocExpr>(d->getExpr()->IgnoreParenImpCasts())) {
+      const auto kind = sl->getIdentKind();
+      if (kind == SourceLocIdentKind::SourceLocStruct) return std::nullopt;
+      if (experimentalCurrent(Decl::castFromDeclContext(d->getParam()->getDeclContext())) &&
+          (kind == SourceLocIdentKind::File || kind == SourceLocIdentKind::Function ||
+           kind == SourceLocIdentKind::Line || kind == SourceLocIdentKind::Column))
+        return std::nullopt;
+    }
+  }
   // [template.valarray]: the result of an operator on whole valarrays
   // (std::_Expr in libstdc++) holds references to its operands. As an
   // operand inside the full expression it is read by std; a variable, a

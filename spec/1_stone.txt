@@ -5394,6 +5394,14 @@ default argument of current(), is such a pointer). The text that
 file_name() and function_name() give is followed as a loan of the object,
 the cautious default: returning it stays rejected.
 
+Where provided, the Library Fundamentals TS std::experimental::source_location
+is also allowed by value or const reference, including current() as a
+default argument. In libstdc++ the defaults supply the compiler's file and
+function names. Only current() with no explicit implementation arguments
+is allowed. The line and column are numbers, and the two name observers
+provide terminated text for reading (STN-170). The text still borrows
+the object for the purpose of escape checks.
+
 STN-216  A final polymorphic class as a value  [allows]
 A polymorphic class declared final shall be a value type (a parameter, a
 local, a field, a return value, an element) when its fields, also in its

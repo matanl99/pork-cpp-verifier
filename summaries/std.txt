@@ -342,6 +342,9 @@ free get : access forwards
 # std::move of the held value; it changes nothing else (bad_any_cast on the
 # wrong type). The pointer form is refused in LocalCheck.
 free std::any_cast : access forwards
+# STN-215: the default file and function pointers are independent strings,
+# never a pair of iterators. Explicit implementation arguments are rejected.
+free std::experimental::source_location::current : reads
 # std::data: restricted to built-in arrays, std::array, std::vector and
 # std::basic_string in libraryRuleImpl.
 free data : access

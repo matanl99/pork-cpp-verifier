@@ -416,7 +416,9 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
     if (n == "name" && systemStdClass(rd, "std::type_info")) return true;
     // [support.srcloc.obs]: file_name() and function_name() are terminated
     // text with static storage (STN-215).
-    if ((n == "file_name" || n == "function_name") && systemStdClass(rd, "std::source_location")) return true;
+    if ((n == "file_name" || n == "function_name") &&
+        (systemStdClass(rd, "std::source_location") || systemStdClass(rd, "std::experimental::source_location")))
+      return true;
     if (n == "what" && rd != nullptr && pork::library::systemDeclaration(*md) &&
         rd->getQualifiedNameAsString().rfind("std::", 0) == 0)
       return true;
