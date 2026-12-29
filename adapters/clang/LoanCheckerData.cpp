@@ -854,9 +854,13 @@ void LoanChecker::refineWith(State& e, const Expr* c, bool truth) {
   }
   if (auto t = emptinessTest(c)) {
     bool nonEmpty = truth == t->positive;
-    for (const Place& p : trackedPlaces(t->e, e)) {
-      if (nonEmpty && trackViews_) e.nonEmpty.insert(p);
-      else e.nonEmpty.erase(p);
+    // Testing a choice of views cannot prove both nonempty.
+    auto places = trackedPlaces(t->e, e);
+    if (nonEmpty) {
+      // An ambiguous test adds no fact but preserves earlier proofs.
+      if (trackViews_ && places.size() == 1 && strong(places.front())) e.nonEmpty.insert(places.front());
+    } else {
+      for (const Place& p : places) e.nonEmpty.erase(p);
     }
     return;
   }
