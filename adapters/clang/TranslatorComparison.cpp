@@ -59,7 +59,8 @@ std::pair<const FunctionDecl*, const Expr*> fold(const Stmt* s, const VarDecl& a
 bool sizeCall(const Expr* e, const ParmVarDecl& v) {
   const auto* call = dyn_cast_or_null<CXXMemberCallExpr>(bare(e));
   return call != nullptr && call->getNumArgs() == 0 && call->getMethodDecl() != nullptr &&
-         call->getMethodDecl()->getName() == "size" && variable(call->getImplicitObjectArgument()) == &v;
+         call->getMethodDecl()->getIdentifier() != nullptr && call->getMethodDecl()->getName() == "size" &&
+         variable(call->getImplicitObjectArgument()) == &v;
 }
 
 // `++k`, `k++`, `k += 1` or `k = k + 1`.

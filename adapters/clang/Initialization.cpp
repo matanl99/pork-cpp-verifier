@@ -646,7 +646,7 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
   // the std::array a.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
     const CXXMethodDecl* md = mc->getMethodDecl();
-    if (md != nullptr && md->getName() == "fill" && mc->getNumArgs() == 1 &&
+    if (md != nullptr && md->getIdentifier() != nullptr && md->getName() == "fill" && mc->getNumArgs() == 1 &&
         stdArrayOfScalars(md->getThisType()->getPointeeType()) != nullptr)
       if (const DeclRefExpr* d = array(mc->getImplicitObjectArgument()))
         return std::pair{cast<VarDecl>(d->getDecl()), std::vector<const DeclRefExpr*>{d}};
@@ -664,6 +664,7 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
       const DeclRefExpr* d = array(mc->getImplicitObjectArgument());
       return d != nullptr && mc->getNumArgs() == 0 && stdArrayOfScalars(d->getType()) != nullptr &&
+                     f->getIdentifier() != nullptr &&
                      f->getName() == llvm::StringRef(name).drop_front(llvm::StringRef("std::").size())
                  ? d
                  : nullptr;
@@ -718,6 +719,7 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
     if (const auto* sc = dyn_cast<CallExpr>(count); sc != nullptr && sc->getDirectCallee() != nullptr) {
       const DeclRefExpr* of = nullptr;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(sc); mc != nullptr && mc->getNumArgs() == 0 &&
+                                                            sc->getDirectCallee()->getIdentifier() != nullptr &&
                                                             sc->getDirectCallee()->getName() == "size")
         of = array(mc->getImplicitObjectArgument());
       else if (sc->getNumArgs() == 1 && sc->getDirectCallee()->getQualifiedNameAsString() == "std::size")
