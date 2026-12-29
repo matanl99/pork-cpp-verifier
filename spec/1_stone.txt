@@ -6036,10 +6036,33 @@ directly from an ordinary string literal with the default syntax. Stone
 checks a subset of ECMAScript patterns consisting of ASCII letters and
 digits and balanced, non-nested capture groups. Only the standard char
 traits for regex and direct calls to `mark_count()` on the local are
-covered. The local may be const. No copy, escape or match is covered.
+covered. The local may be const. It cannot be copied or escape.
 Construction reads the global locale (`input std::locale`), under the
 standard facet assumption of STN-170. Compiling a pattern also carries
 `throws std::regex_error`. Stone gives no resource or termination bound.
+
+In a straight-line function body, std::regex_search or std::regex_match
+can fill a local std::smatch ([re.results], [re.alg]). Use a checked
+literal pattern as above and the default match flags. Each search is a
+statement. Its source is a const local std::string constructed from a
+literal before the result objects. No mutation, alias or destruction
+of a source is possible while the results or their copies are live.
+The same locale and exception assumptions apply.
+
+A default result is not ready. Only ready() can observe it. On normal
+return from either algorithm the result is ready, with or without a
+match. Treat each possible matched range as a shared loan of the source,
+including prefix(), suffix() and subscript by an integer literal.
+A further search replaces the result's loan. Result copies retain the
+previous readiness and source, and submatch copies retain their source.
+No reference into a result is kept across a search. No match is assumed
+to exist. An absent submatch yields empty text through str().
+
+The body contains only these local declarations, searches and an optional
+return of ready(), empty(), size() or an owning string from str() on
+the result or a submatch. An explicit group number is an integer literal.
+The result, submatches and their iterators may not escape.
+
 The engines and distributions of [rand] are
 value types in the built-in std trust: `d(g)` changes d and g.
 `now()` of std::chrono::steady_clock and std::chrono::system_clock

@@ -1,5 +1,6 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
 #include "LibraryOrigin.hpp"
+#include "LocalMatches.hpp"
 #include "OwnerAssignment.hpp"
 #include "Move.hpp"
 #include "StdFunction.hpp"
@@ -1240,7 +1241,15 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       std::vector<Operand> stored = ops;
       if (std::set<const Expr*> copied = copiedIntoElement(ops, md); !copied.empty())
         std::erase_if(stored, [&](const Operand& o) { return !o.object && copied.contains(o.e); });
-      storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule, md));
+      // [re.alg] A completed search replaces the subranges, and
+      // retains no reference to the pattern or the flags.
+      if (const auto* source = localcheck::matchSource(fd_, call); source && !call->isGLValue()) {
+        const Expr* target = cast<CallExpr>(call)->getArg(1)->IgnoreParenImpCasts();
+        const auto* result = cast<VarDecl>(cast<DeclRefExpr>(target)->getDecl());
+        growLocal(result, {{{rootOf(source, Root::object), {}}, false}}, call, s, true);
+      } else {
+        storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule, md));
+      }
     }
   }
   if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {

@@ -8,6 +8,7 @@
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
 #include "VlaPointer.hpp"
+#include "LocalMatches.hpp"
 #include "Lookup.hpp"
 #include "Crtp.hpp"
 
@@ -273,6 +274,8 @@ Root LoanChecker::holderRoot(const Place& p) const {
 
 // The loans the objects at the places hold (the objects' type: `t`).
 std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e, const State& s) {
+  if (isa_and_nonnull<CallExpr>(e) && e->isGLValue())
+    if (const auto* text = localcheck::matchSource(fd_, e)) return {{{rootOf(text, Root::object), {}}, false}};
   std::vector<PlaceRef> out;
   for (const PlaceRef& p : objects) {
     const VarDecl* vd = p.place.path.empty() ? rootVar(p.place) : localHolder(p.place);

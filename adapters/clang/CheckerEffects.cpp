@@ -5,6 +5,7 @@
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
+#include "LocalMatches.hpp"
 #include "Lookup.hpp"
 
 #include <limits>
@@ -1475,6 +1476,164 @@ static bool simplePattern(const Expr* e) {
   return !group;
 }
 
+namespace {
+// STN-171. Prove a closed sequence of local matches in statement order.
+// A null source means not ready. After a search, even a failed one, keep
+// the source for every possible matched subrange. No operation here needs
+// success. The only text result allowed to leave the block is an owning copy.
+struct MatchBlock {
+  std::set<const VarDecl*> texts, patterns;
+  std::map<const VarDecl*, const VarDecl*> results, parts;
+  std::map<const Expr*, const VarDecl*> loans;
+  std::set<const Expr*> checked;
+
+  static bool named(const VarDecl& v, llvm::StringRef name) {
+    const auto* td = v.getType()->getAs<TypedefType>();
+    return td && td->getDecl()->getName() == name && library::inStdNamespace(*td->getDecl()) &&
+           library::systemDeclaration(*td->getDecl());
+  }
+
+  static const VarDecl* local(const Expr* e) {
+    const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    return dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  }
+
+  static bool index(const Expr* e) {
+    return isa<CXXDefaultArgExpr>(e) || isa<IntegerLiteral>(e->IgnoreParenImpCasts());
+  }
+
+  const VarDecl* part(const Expr* e) {
+    if (auto it = parts.find(local(e)); it != parts.end()) return it->second;
+    const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const auto* fd = call ? call->getDirectCallee() : nullptr;
+    if (!fd || !library::systemDeclaration(*fd)) return nullptr;
+    const Expr* base = nullptr;
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(call)) {
+      if (op->getOperator() != OO_Subscript || op->getNumArgs() != 2 || !index(op->getArg(1))) return nullptr;
+      base = op->getArg(0);
+    } else {
+      const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
+      if (!mc || call->getNumArgs() || !fd->getIdentifier() ||
+          (fd->getName() != "prefix" && fd->getName() != "suffix"))
+        return nullptr;
+      base = mc->getImplicitObjectArgument();
+    }
+    const auto it = results.find(local(base));
+    if (it == results.end() || !it->second) return nullptr;
+    loans[call] = it->second;
+    return it->second;
+  }
+
+  bool declaration(const VarDecl& v) {
+    if (!v.hasLocalStorage() || v.getType().isVolatileQualified() || v.getType()->isReferenceType() || !v.hasInit())
+      return false;
+    const auto* ctor = dyn_cast<CXXConstructExpr>(v.getInit()->IgnoreImplicit());
+    if (!ctor || !library::systemDeclaration(*ctor->getConstructor())) return false;
+    if (named(v, "string")) {
+      if (!results.empty() || !v.getType().isConstQualified() || ctor->getNumArgs() != 2 ||
+          !isa<StringLiteral>(ctor->getArg(0)->IgnoreParenImpCasts()) || !isa<CXXDefaultArgExpr>(ctor->getArg(1)))
+        return false;
+      texts.insert(&v);
+      return true;
+    }
+    if (named(v, "regex")) {
+      if (ctor->getNumArgs() != 2 || !isa<CXXDefaultArgExpr>(ctor->getArg(1)) ||
+          !simplePattern(ctor->getArg(0)))
+        return false;
+      patterns.insert(&v);  // localRegex separately checks traits and records assumptions.
+      return true;
+    }
+    if (named(v, "smatch") && ctor->getNumArgs() == 0) {
+      results[&v] = nullptr;
+    } else {
+      if (!ctor->getConstructor()->isCopyConstructor() || ctor->getNumArgs() != 1) return false;
+      const Expr* from = ctor->getArg(0);
+      if (auto it = results.find(local(from)); it != results.end()) {
+        results[&v] = it->second;
+      } else if (const VarDecl* source = part(from)) {
+        parts[&v] = source;
+      } else {
+        return false;
+      }
+    }
+    checked.insert(v.getInit());
+    return true;
+  }
+
+  bool search(const CallExpr& call) {
+    const auto* fd = call.getDirectCallee();
+    if (!fd || !library::systemDeclaration(*fd) || !library::inStdNamespace(*fd) || !fd->getIdentifier() ||
+        (fd->getName() != "regex_search" && fd->getName() != "regex_match") ||
+        !isa<DeclRefExpr>(call.getCallee()->IgnoreParenImpCasts()) ||
+        call.getNumArgs() != 4 || !isa<CXXDefaultArgExpr>(call.getArg(3)))
+      return false;
+    const VarDecl* source = local(call.getArg(0));
+    auto it = results.find(local(call.getArg(1)));
+    if (!texts.contains(source) || it == results.end() || !patterns.contains(local(call.getArg(2)))) return false;
+    it->second = source;  // copies of the old result keep their own source
+    loans[&call] = source;
+    checked.insert(&call);
+    return true;
+  }
+
+  bool observer(const Expr* e) {
+    const auto* call = e ? dyn_cast<CXXMemberCallExpr>(e->IgnoreImplicit()) : nullptr;
+    const auto* md = call ? call->getMethodDecl() : nullptr;
+    if (!md || !md->isConst() || !md->getIdentifier() || !library::systemDeclaration(*md)) return false;
+    const Expr* base = call->getImplicitObjectArgument();
+    const auto name = md->getName();
+    if (auto it = results.find(local(base)); it != results.end()) {
+      if (name != "ready" && !it->second) return false;
+      if (name == "str") {
+        if (call->getNumArgs() != 1 || !index(call->getArg(0))) return false;
+      } else if (call->getNumArgs() || (name != "ready" && name != "size" && name != "empty")) {
+        return false;
+      }
+    } else if (name != "str" || call->getNumArgs() || !part(base)) {
+      return false;
+    }
+    checked.insert(call);
+    return true;
+  }
+
+  bool check(const FunctionDecl& fd) {
+    const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
+    if (!body || fd.getReturnType()->isReferenceType()) return false;
+    for (const Stmt* s : body->body()) {
+      if (const auto* ds = dyn_cast<DeclStmt>(s)) {
+        const auto* v = ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+        if (!v || !declaration(*v)) return false;
+      } else if (const auto* call = dyn_cast<CallExpr>(s)) {
+        if (!search(*call)) return false;
+      } else if (const auto* ret = dyn_cast<ReturnStmt>(s)) {
+        if (!observer(ret->getRetValue())) return false;
+      } else {
+        return false;
+      }
+    }
+    return !results.empty();
+  }
+};
+}  // namespace
+
+// Reconstruct the loan at the observation, before any later search can
+// change the result. The function checker separately validates the pattern.
+const VarDecl* matchSource(const FunctionDecl& fd, const Expr* e) {
+  const auto* call = dyn_cast<CallExpr>(e);
+  const auto* callee = call ? call->getDirectCallee() : nullptr;
+  if (!callee) return nullptr;
+  if (e->isGLValue()) {
+    const auto* rd = e->getType()->getAsCXXRecordDecl();
+    if (!rd || !rd->getIdentifier() || rd->getName() != "sub_match") return nullptr;
+  } else if (!callee->getIdentifier() || (callee->getName() != "regex_search" && callee->getName() != "regex_match")) {
+    return nullptr;
+  }
+  MatchBlock block;
+  if (!block.check(fd)) return nullptr;
+  auto it = block.loans.find(e);
+  return it == block.loans.end() ? nullptr : it->second;
+}
+
 // Record the exact calls so no other receiver gains permission. Reject
 // aliases, captures and mutations even when the object itself is const.
 bool Checker::localRegex(const VarDecl& v) {
@@ -1501,6 +1660,7 @@ bool Checker::localRegex(const VarDecl& v) {
   if (!fd || !fd->getBody()) return false;
   std::function<bool(const Stmt*)> check = [&](const Stmt* s) {
     if (!s) return true;
+    if (const auto* call = dyn_cast<CallExpr>(s); call && regexObservers_.contains(call)) return true;
     if (const auto* l = dyn_cast<LambdaExpr>(s))
       for (const LambdaCapture& c : l->captures())
         if (c.capturesVariable() && c.getCapturedVar() == &v) return false;
@@ -1627,6 +1787,13 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       functionLocals_.insert(vd);
       callbackConversions_.insert(conversion);
     }
+    if (regexObservers_.empty() && (MatchBlock::named(*vd, "smatch") || MatchBlock::named(*vd, "regex"))) {
+      const auto* parent = dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
+      MatchBlock block;
+      if (parent && block.check(*parent)) regexObservers_.insert(block.checked.begin(), block.checked.end());
+    }
+    if (vd->hasInit() && regexObservers_.contains(vd->getInit()) && isa<CXXConstructExpr>(vd->getInit()->IgnoreImplicit()))
+      continue;
     if (localRegex(*vd)) continue;
     if (randomDevice(vd->getType())) {
       if (auto r = randomDeviceLocal(*vd)) return r;
