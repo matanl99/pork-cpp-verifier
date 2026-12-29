@@ -4143,7 +4143,11 @@ checked on every element (`precondition of 'std::lower_bound': [first,
 last) is partitioned with respect to e < value`; {4, 1, 2, 2} is valid for
 0 but not for 2). The result is the first position where e < value fails
 (lower_bound) or value < e holds (upper_bound), last if there is none, so
-lower_bound finds -0.0 for 0.0. A comparator, std::equal_range, the
+lower_bound finds -0.0 for 0.0. For lower_bound, upper_bound and
+binary_search (SLV-167), Silver additionally checks that neither a
+floating-point element nor a floating-point key is NaN when compared.
+This is a restriction of the model, separate from the partition requirement.
+A comparator, std::equal_range, the
 std::ranges forms and other ranges (std::array, spans) are not translated
 yet.
 
@@ -4157,7 +4161,9 @@ an empty range. A comparator of the program is called as for std::sort
 be a strict weak ordering on the elements (`precondition of
 'std::min_element': the comparator is a strict weak ordering`).
 std::less and std::greater over scalars are the built-in comparison
-(SLV-167). minmax_element, std::array, span and C-array ranges and the
+(SLV-167). For these and the default order, every floating-point
+element in [first, last) shall be checked for NaN, including the initial
+candidate. minmax_element, std::array, span and C-array ranges and the
 std::ranges forms are not translated yet.
 
 SLV-211  find and count over class elements

@@ -2179,6 +2179,27 @@ Text Translator::compareRanges(const CallExpr& c, const std::string& n) {
 
 namespace {
 
+// A Silver model restriction in addition to the partition checks for
+// binary search. Check only operands in the interval, after evaluation.
+// Defer the limit until after checking the entire partition. PORK_LIMIT
+// assumes its condition, so an early limit could hide an actual error.
+struct SearchOrder {
+  std::string setup, update, limit;
+};
+
+SearchOrder searchOrder(const std::string& n, QualType et, const std::string& e, QualType vt, const std::string& v) {
+  std::string ok;
+  if (et->isRealFloatingType()) ok = e + " == " + e;
+  if (vt->isRealFloatingType()) {
+    if (!ok.empty()) ok += " && ";
+    ok += v + " == " + v;
+  }
+  if (ok.empty()) return {};
+  const std::string valid = v + "_ordered";
+  return {"_Bool " + valid + " = 1; ", valid + " &= (" + ok + "); ",
+          "PORK_LIMIT(" + valid + ", " + quoted(n + " with NaN in search operands") + "); "};
+}
+
 // SLV-202: elements a sort can order: scalars, or with a projection the
 // class that has the key field (of arithmetic or enum type, STN-261).
 bool projectable(QualType et, const FieldDecl* key) {
@@ -2599,15 +2620,16 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     TRY(vct, cType(vt));
     TRY(v, expr(value));
     std::string e = r.o + r.data + "[" + i + "]";
+    auto order = searchOrder(n, et, e, vt, t);
     std::string below = "pork_ab" + k, above = "pork_aa" + k, found = "pork_ar" + k;
     return Text("({ " + head + vct + " " + t + " = " + v + "; _Bool " + below + " = 1, " + above + " = 0, " + found +
-                " = 0; for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
-                ") { __CPROVER_assert(!(" + e + " < " + t + ") || " + below + ", " +
+                " = 0; " + order.setup + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) + "; ++" + i +
+                ") { " + order.update + "__CPROVER_assert(!(" + e + " < " + t + ") || " + below + ", " +
                 quoted("precondition of '" + n + "': [first, last) is partitioned with respect to value") +
                 "); __CPROVER_assert((" + t + " < " + e + ") || !" + above + ", " +
                 quoted("precondition of '" + n + "': [first, last) is partitioned with respect to value") +
                 "); if (!(" + e + " < " + t + ")) " + below + " = 0; if (" + t + " < " + e + ") " + above +
-                " = 1; if (!(" + e + " < " + t + ") && !(" + t + " < " + e + ")) " + found + " = 1; } " + found +
+                " = 1; if (!(" + e + " < " + t + ") && !(" + t + " < " + e + ")) " + found + " = 1; } " + order.limit + found +
                 "; })");
   }
   if (base == "std::reverse")
@@ -3128,10 +3150,19 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::extremeL
   std::string f = "pork_mf" + k, l = "pork_ml" + k, b = "pork_mb" + k, i = "pork_mi" + k;
   std::string better = (n == "std::max_element") != greater ? o + ".data[" + b + "] < " + o + ".data[" + i + "]"
                                                              : o + ".data[" + i + "] < " + o + ".data[" + b + "]";
+  // The initial candidate is compared only implicitly. Check it too,
+  // even when it is the only element. Never inspect a neighbouring range.
+  std::string nan;
+  if (et->isRealFloatingType()) {
+    std::string e = o + ".data[" + i + "]";
+    nan = "for (unsigned long " + i + " = " + f + "; " + i + " < " + l + " && " + i + " < " + o +
+          ".size; ++" + i + ") __CPROVER_assert(" + e + " == " + e + ", " +
+          quoted("precondition of '" + n + "': operator< is a strict weak ordering (no NaN)") + "); ";
+  }
   return Iter{p->first.container,
               "({ unsigned long " + f + " = " + p->first.index + "; unsigned long " + l + " = " + p->second.index +
                   "; __CPROVER_assert(" + f + " <= " + l + ", " +
-                  quoted("precondition of '" + n + "': [first, last) is a valid range") + "); unsigned long " + b +
+                  quoted("precondition of '" + n + "': [first, last) is a valid range") + "); " + nan + "unsigned long " + b +
                   " = " + f + " < " + l + " ? " + f + " : " + l + "; for (unsigned long " + i + " = " + f +
                   " + 1; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") if (" + better + ") " +
                   b + " = " + i + "; " + b + "; })"};
@@ -3166,16 +3197,17 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::boundLoo
   const bool lower = n == "std::lower_bound";
   std::string e = o + ".data[" + i + "]";
   std::string hit = lower ? "!(" + e + " < " + t + ")" : "(" + t + " < " + e + ")";
+  auto order = searchOrder(n, et, e, vt, t);
   std::string what = lower ? "e < value" : "!(value < e)";
   return Iter{p->first.container,
               "({ unsigned long " + f + " = " + p->first.index + "; unsigned long " + l + " = " + p->second.index +
                   "; __CPROVER_assert(" + f + " <= " + l + " && " + l + " <= " + o + ".size, " +
                   quoted("precondition of '" + n + "': [first, last) is a valid range") + "); " + vct + " " + t +
-                  " = " + v + "; unsigned long " + r + " = " + l + "; _Bool " + seen + " = 0; for (unsigned long " +
-                  i + " = " + f + "; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") { _Bool " +
-                  h + " = " + hit + "; __CPROVER_assert(" + h + " || !" + seen + ", " +
+                  " = " + v + "; unsigned long " + r + " = " + l + "; _Bool " + seen + " = 0; " + order.setup + "for (unsigned long " +
+                  i + " = " + f + "; " + i + " < " + l + " && " + i + " < " + o + ".size; ++" + i + ") { " +
+                  order.update + "_Bool " + h + " = " + hit + "; __CPROVER_assert(" + h + " || !" + seen + ", " +
                   quoted("precondition of '" + n + "': [first, last) is partitioned with respect to " + what) +
-                  "); if (" + h + " && !" + seen + ") " + r + " = " + i + "; if (" + h + ") " + seen + " = 1; } " + r +
+                  "); if (" + h + " && !" + seen + ") " + r + " = " + i + "; if (" + h + ") " + seen + " = 1; } " + order.limit + r +
                   "; })"};
 }
 

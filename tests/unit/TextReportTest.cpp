@@ -320,6 +320,10 @@ TEST(TextReport, NotSilverKindFromTheReason) {
   EXPECT_EQ(notSilverKind("preconditions cannot hold within the model's bounds (--vector-bound 16): they need larger "
                           "inputs (raise --vector-bound), or contradict each other"),
             "model limit");
+  EXPECT_EQ(notSilverKind("std::binary_search with NaN in search operands"), "model limit");
+  EXPECT_EQ(notSilverKind("std::lower_bound with NaN in search operands at a.cpp:2"), "model limit");
+  EXPECT_EQ(notSilverKind("std::upper_bound with NaN in search operands"), "model limit");
+  EXPECT_EQ(notSilverKind("precondition of 'std::lower_bound': range is partitioned"), "error");
   EXPECT_EQ(notSilverKind("std::vector may grow beyond 24 elements (raise --vector-growth) at a.cpp:21"), "model limit");
   EXPECT_EQ(notSilverKind("loop proof reached the unrolling limit of 64 steps (raise --unwind) at a.cpp:5"), "model limit");
   EXPECT_EQ(notSilverKind("line 7 is never reached in the proof: it needs more than the model's bounds (--vector-bound, "

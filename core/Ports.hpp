@@ -47,7 +47,12 @@ inline std::string loopBoundFailure(unsigned unwind) {
 // found in the same proof is reported before it (SLV-145), and the search
 // pass does not take it for the answer (SLV-104).
 inline bool modelFinding(std::string_view d) {
-  return d.starts_with(kLoopBoundFailure) || d.find("raise --") != std::string_view::npos ||
+  // SLV-209: classic binary search requires partitioning. NaN alone
+  // restricts our model, even when the partition is valid.
+  return d.starts_with("std::binary_search with NaN in search operands") ||
+         d.starts_with("std::lower_bound with NaN in search operands") ||
+         d.starts_with("std::upper_bound with NaN in search operands") ||
+         d.starts_with(kLoopBoundFailure) || d.find("raise --") != std::string_view::npos ||
          d.find("--vector-bound + --vector-growth") != std::string_view::npos ||
          d.find("an operation of model A in model B") != std::string_view::npos;
 }
