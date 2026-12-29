@@ -572,6 +572,19 @@ class Builder {
       }
       return localName(vd);
     }
+    // BRZ-2: *a and a[0] designate the same place for direct decay of
+    // a nonempty local array. A pointer variable may have other targets.
+    if (const auto* u = dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+      const auto* decay = dyn_cast<ImplicitCastExpr>(u->getSubExpr()->IgnoreParens());
+      if (decay && decay->getCastKind() == CK_ArrayToPointerDecay) {
+        const auto* ref = dyn_cast<DeclRefExpr>(decay->getSubExpr()->IgnoreParens());
+        const auto* a = ref ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (a && a->hasLocalStorage() && a->getParentFunctionOrMethod() == &fd_ && !isa<ParmVarDecl>(a))
+          if (const auto* array = fd_.getASTContext().getAsConstantArrayType(a->getType());
+              array && !array->getSize().isZero())
+            return localName(a) + "[0]";
+      }
+    }
     if (isa<CXXThisExpr>(e)) return std::nullopt;  // pekaren själv
     if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref &&
                                                      isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()))

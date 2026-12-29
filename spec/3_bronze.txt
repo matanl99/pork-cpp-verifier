@@ -116,7 +116,9 @@ its fields is (recursively, the fields of its base classes included), so
 `out.x = a; out.y = a;` on every normal return leaves no dependency on the
 entry value of `out`; this does not hold for a union, a struct with a
 reference field or an unnamed member, or a virtual base, and an array field
-is one part. A read through a local `const T*` whose targets are known
+is one part. A direct dereference of a nonempty, fixed-size local C array
+(`*a`) names the same place as `a[0]` for both reads and writes.
+A read through a local `const T*` whose targets are known
 (`*q`, `q->f`) depends on which object the pointer holds (what chose it: an
 index, a condition) and on the targets' values when the read happens, not
 on a target's value when its address was taken; where the pointer's value is
