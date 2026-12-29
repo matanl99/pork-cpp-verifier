@@ -5243,7 +5243,15 @@ std::sort and the other algorithms with a policy other than
 std::execution::seq stay rejected (`calls std::inplace_merge with an
 execution policy other than std::execution::seq, which may run its calls in
 several threads at once or interleave them`); under seq they follow STN-79
-and STN-77 as without the policy.
+and STN-77 as without the policy. The scans (std::inclusive_scan,
+std::exclusive_scan and their transform_ forms) keep "result may be equal to
+first" with a policy ([inclusive.scan], [exclusive.scan]), but
+std::adjacent_difference with a policy requires [first, last) and the
+result range not to overlap ([adjacent.difference]); their policy lines in
+summaries/std.txt say so, so an in-place std::adjacent_difference under seq
+is rejected while the form without a policy is allowed. Each scan under
+seq writes one result per input, so its result reaches as far as
+[first, last) (reach, STN-191), the transform_ forms too.
 
 STN-205  std::async with disjoint parts of an array  [allows]
 An argument of a std::async call (STN-190 (b)) may be a std::span<T>, T not

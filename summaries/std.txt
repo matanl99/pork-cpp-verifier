@@ -718,6 +718,16 @@ free std::merge(policy,iterator,iterator,iterator,iterator,any,...) : default in
 free std::inplace_merge(policy,iterator,iterator,iterator,...) : default interval(1,2) interval(2,3) interval(1,3)
 free std::is_heap(policy,iterator,iterator,...) : reads interval(1,2)
 free std::is_heap_until(policy,iterator,iterator,...) : access interval(1,2) resultIn(1)
+# [inclusive.scan], [exclusive.scan], [transform.inclusive.scan],
+# [transform.exclusive.scan]: "result may be equal to first" is a remark on
+# every overload, the ones with a policy too; the roles one position later.
+free std::inclusive_scan(policy,iterator,iterator,iterator,...) std::exclusive_scan(policy,iterator,iterator,iterator,...) : default interval(1,2) sameAs(1,3) resultIn(3) reach(3,1)
+free std::transform_inclusive_scan(policy,iterator,iterator,iterator,...) std::transform_exclusive_scan(policy,iterator,iterator,iterator,...) : default interval(1,2) sameAs(1,3) resultIn(3) reach(3,1)
+# [adjacent.difference] (the overloads with an ExecutionPolicy): "The
+# ranges [first, last) and [result, result + (last - first)) shall not
+# overlap", unlike the forms without one: no sameAs, so the result is in
+# another object.
+free std::adjacent_difference(policy,iterator,iterator,iterator,...) : default interval(1,2) resultIn(3) reach(3,1)
 # [alg.rotate], [alg.nth.element], [partial.sort], [alg.merge]: (first, middle, last).
 free nth_element partial_sort inplace_merge : default interval(0,1) interval(1,2) interval(0,2)
 # [alg.rotate]: "Returns: first + (last - middle)", a position in [first, last].

@@ -75,6 +75,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   operand of such an operator on the way up no longer counts; one in an
   unsequenced place (`(++n, 1) + n`, `++n + n`) still does.
 
+- **Stone: the scans and std::adjacent_difference under
+  std::execution::seq** (STN-204, STN-77). They were rejected as having no
+  roles in summaries/std.txt. The scans may write in place with a policy as
+  without one; std::adjacent_difference with a policy needs a result range
+  that does not overlap its input, so its in-place form is rejected there.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
