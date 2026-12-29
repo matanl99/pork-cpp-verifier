@@ -46,6 +46,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-MBSTATE-1](HLP-MBSTATE-1.md) | `std::mbstate_t` with `std::mbrtowc` and the other restartable conversions | UTF-8 decoded over a `std::string_view` |
 | [HLP-STREAMBUF-1](HLP-STREAMBUF-1.md) | a class derived from `std::streambuf`, `std::stringbuf` or `std::filebuf` | a `std::ostream&` parameter, with a `std::ostringstream` from the caller |
 | [HLP-VOID-1](HLP-VOID-1.md) | `void*`: `std::qsort`, `std::bsearch`, `std::malloc`/`std::realloc`/`std::free` | `std::ranges::sort`, `std::ranges::binary_search`, `std::vector` |
+| [HLP-VOLATILE-1](HLP-VOLATILE-1.md) | a `volatile` object, often a benchmark sink or a flag between threads | the result returned; `std::atomic` for a flag |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).

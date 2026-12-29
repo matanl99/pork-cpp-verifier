@@ -96,6 +96,9 @@ const HelpRule kHelp[] = {
                         "^member of non-object type [^ ]+ \\([^ ]+ has base std::strstreambuf"},
     {"HLP-VOID-1", "^(parameter|local variable) '[^']*' has type (const )?void \\*$|"
                    "^expression of type (const )?void \\*( \\(|$)|^return type (const )?void \\*$"},
+    {"HLP-VOLATILE-1", "^(local variable|parameter) '[^']*' has type (const )?volatile |"
+                       "^expression of type (const )?volatile |"
+                       "^volatile member function$"},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };

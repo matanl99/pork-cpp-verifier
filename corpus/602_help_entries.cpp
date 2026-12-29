@@ -587,3 +587,30 @@ int by_value(const void* a, const void* b) {
 // rules: STN-112
 // expect: stone: assuming
 void sort_values(std::span<int> values) { std::ranges::sort(values); }
+
+// help: HLP-VOLATILE-1
+// rules: STN-3
+// expect: not-stone: local variable 'sink' has type volatile int [HLP-VOLATILE-1]
+int last_index_kept(int n) {
+  volatile int sink = 0;
+  for (int i = 0; i < n; ++i) sink = i;
+  return n;
+}
+
+// help: HLP-VOLATILE-1
+// rules: STN-3
+// expect: not-stone: local variable 'status' has type const volatile int [HLP-VOLATILE-1]
+int read_status() {
+  const volatile int status = 0;
+  return status;
+}
+
+// The entry's "after": the result leaves the function as its value.
+// help: none
+// rules: STN-1
+// expect: stone
+int last_index(int n) {
+  int last = 0;
+  for (int i = 0; i < n; ++i) last = i;
+  return last;
+}
