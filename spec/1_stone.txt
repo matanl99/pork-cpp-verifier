@@ -6691,6 +6691,16 @@ member functions lock. In a member function of a self-locking class C:
     lock until block exit, including return and unwinding. The guard
     is an assumption (`assuming std::scoped_lock`). No explicit use of
     the guard or other access to the mutex is permitted.
+    This excludes direct lock(), try_lock() and unlock(), even a
+    straight-line pair on the same field. A lexical guard establishes
+    which receiver is protected and when its loans must end. A direct
+    call has no such scope. Successful lock acquires ownership, while a
+    throwing acquisition does not. A false try_lock result gives no
+    ownership, even if the mutex was free. Unlock requires the same
+    mutex owned by the calling thread. A count of calls would miss a
+    wrong receiver, recursive acquisition, a conditional return or an
+    exception that skips release. A direct lock on a global mutex does
+    not exempt other globals from the rules on shared mutable state.
     A local guard anywhere else (of a mutex with static storage, of a
     parameter) is rejected as such: `local variable 'lock' of type
     std::lock_guard locks a mutex that is not the mutex field of a
