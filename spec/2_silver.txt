@@ -611,6 +611,12 @@ same. Therefore `&x` of a const& parameter, of *this in a const method or of
 a local const reference, which are values in C, may point at the C copy: the
 loan model keeps x unchanged while the pointer lives (STN-62), so every read
 gives the same value.
+A plain local pointer declared without an initializer (STN-17: Stone has
+shown that it is assigned before every read) shall be translated the same
+way, declared as a null pointer: no read sees that value, and a read that
+did would fail the proof rather than find a target. Its assignments are
+translated as for any local pointer; an assignment of a returned pointer
+is not translated yet, as with an initializer.
 In the proof of a function, each pointer parameter shall point to a new
 object of its own with arbitrary valid contents (SLV-22, its type invariant
 assumed, SLV-19), or be null where the function has no non-null requirement

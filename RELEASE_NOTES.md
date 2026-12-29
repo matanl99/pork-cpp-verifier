@@ -193,6 +193,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   change to the object a `const Base&` local refers to, so
   `std::cout << b.area() << b.perimeter()` is translated.
 
+- **Silver: local pointers assigned before every read** (SLV-50): a plain
+  local pointer declared without an initializer, which Stone accepts when
+  it is assigned before every read, is now translated too.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

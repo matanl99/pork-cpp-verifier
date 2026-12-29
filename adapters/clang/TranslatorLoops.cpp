@@ -1220,6 +1220,14 @@ Text Translator::local(const VarDecl& vd) {
       TRY(ct, cType(t));
       return ct + " " + name + " = " + nondet(ct) + ";\n";
     }
+    // SLV-50: a plain local pointer that Stone has shown is assigned before
+    // every read (STN-17) starts as a null pointer: no read sees it, and a
+    // read that did would fail the proof rather than see a target.
+    if (t->isPointerType() && !t->isFunctionPointerType() && !t->getPointeeType()->isPointerType()) {
+      TRY(pt, pointerCType(t));
+      observing_.insert(&vd);
+      return pt + name + " = 0;\n";
+    }
     if (t->isReferenceType() || t->isPointerType() || !(t->isIntegralOrEnumerationType() || t->isRealFloatingType()))
       return fail("uninitialized local '" + name + "'");
     TRY(ct, cType(t));
