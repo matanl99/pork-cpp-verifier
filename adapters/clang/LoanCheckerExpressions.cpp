@@ -1783,6 +1783,17 @@ std::vector<PlaceRef> LoanChecker::constructResult(const CXXConstructExpr* c, co
   // STN-170: std::ostream_iterator<T>(std::cout, "sep") holds the stream
   // and the literal: neither is a place in the program's data.
   if (ostreamIteratorCtor(*ctor)) return out;
+  // STN-171, [rand.device]: the device consumes the token at construction.
+  // Limit this to the implicit string built from a literal and the default
+  // allocator. An explicit length or allocator still needs its own checks.
+  const CXXRecordDecl* rd = ctor->getParent();
+  if (c->getNumArgs() == 1 && rd->getIdentifier() && rd->getName() == "random_device" &&
+      rd->getQualifiedNameAsString() == "std::random_device" && library::systemDeclaration(*ctor)) {
+    const auto* token = dyn_cast<CXXConstructExpr>(c->getArg(0)->IgnoreImplicit());
+    if (token && token->getNumArgs() == 2 && library::systemDeclaration(*token->getConstructor()) &&
+        isa<StringLiteral>(token->getArg(0)->IgnoreParenImpCasts()) && isa<CXXDefaultArgExpr>(token->getArg(1)))
+      return out;
+  }
   // STN-93: a constructor of the project with a summary: the object holds
   // the loans the constructor stores in *this, and nothing else (not every
   // field of an argument).
