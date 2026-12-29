@@ -108,6 +108,18 @@ A member function shall be Stone only if it is static, a member of a value
 type or an object type (STN-50), or a method that reads (STN-179) or,
 assumed, writes (STN-180) around its class's bad fields; virtual functions
 per STN-52. In a const method `*this` is a `const T&`, otherwise a `T&`.
+For a user-defined locale facet, the reference count and caches of a
+standard facet base are private to the library ([locale.facet]). Stone
+checks the user's fields and each override. A verdict on an override
+does not cover construction or installation of the facet.
+In particular, std::moneypunct_byname construction requires a live,
+terminated name and may fail. With a zero reference argument a locale
+can take responsibility for deleting the facet. With a nonzero argument
+the caller must keep it alive. A reference from use_facet can outlive
+its owner when the last locale using that facet is replaced or destroyed.
+Stone has no general rule for that transfer or loan. Formatting through
+a user-installed facet can invoke its virtual hooks and falls outside
+the standard facet assumption of STN-170.
 A member function with an explicit object parameter (C++23 deducing this,
 `int run(this const auto& self)`, `this Box& self`, `this Point p`) has no
 `*this`: it shall be checked as a free function whose first parameter is
