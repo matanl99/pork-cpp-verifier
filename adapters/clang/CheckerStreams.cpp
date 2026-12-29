@@ -877,6 +877,9 @@ bool Checker::insertable(const Expr* arg, bool wide) {
         "std::experimental::filesystem::path", "std::experimental::filesystem::v1::path",
         "std::experimental::filesystem::v1::__cxx11::path"};
     if (tsPath.contains(n)) return true;
+    // [fs.dir.entry.io] (LWG 3171): `os << d` is `os << d.path()`, the path
+    // the entry holds; nothing asks the file system.
+    if (n == "std::filesystem::directory_entry" || n == "std::filesystem::__cxx11::directory_entry") return true;
     // [time.cal.day.nonmembers] ... [time.cal.ymwdlast.nonmembers]:
     // a calendar value is written through std::format with a fixed
     // specification ("{:%F}" and the like), and an invalid value adds

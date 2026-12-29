@@ -183,6 +183,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   begin, end or a range-for". The annotation is not run, so it is no
   longer counted as a use. The same holds for PORK_DEPENDS.
 
+- **Stone: output of a std::filesystem::directory_entry** (STN-170).
+  `std::cout << entry` was "inserts a value of type const directory_entry".
+  [fs.dir.entry.io] writes the entry as its path(), without a file system
+  query, so the entry is now insertable like a path.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

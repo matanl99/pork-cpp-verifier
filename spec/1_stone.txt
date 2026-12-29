@@ -5767,7 +5767,9 @@ ordinary string or character literal, a literal choice, a std::string or
 std::string_view of char, a std::filesystem::path (STN-174; written as
 std::quoted(p.string()), [fs.path.io]) or a std::experimental::filesystem::path
 of the Filesystem TS (written the same way, ISO/IEC TS 18822 8.6.2; only its
-output: the TS's operations on the file system stay untrusted), a std::bitset (its bits as '0' and
+output: the TS's operations on the file system stay untrusted), a
+std::filesystem::directory_entry (written as its path(), [fs.dir.entry.io];
+the entry's cached or queried file status is not used), a std::bitset (its bits as '0' and
 '1', [bitset.operators]), a std::complex of float, double or long double
 (`(re,im)`, [complex.ops]), a calendar value of std::chrono (day, month,
 year, weekday and their combinations: written through std::format
