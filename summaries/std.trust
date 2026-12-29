@@ -961,6 +961,9 @@ std::filesystem::path::is_relative
 std::filesystem::path::lexically_normal
 std::filesystem::path::lexically_relative
 std::filesystem::path::lexically_proximate
+# [fs.enum.perms]: bitwise intersection reads two enum values. It cannot
+# access the file system, borrow storage or invoke user code.
+std::filesystem::operator&(perms,perms)
 std::filesystem::operator/
 std::filesystem::operator==
 std::filesystem::operator<=>

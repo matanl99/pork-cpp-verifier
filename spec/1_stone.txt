@@ -6074,6 +6074,10 @@ A line whose S is not one of the two, or that does not have the form `view U
 S`, is an error in the trust file.
 
 STN-174  The file system  [allows]
+The built-in trust entry `std::filesystem::operator&(perms,perms)`
+covers the standard bitwise intersection of two std::filesystem::perms
+values only ([fs.enum.perms]). It reads no file system state. Other
+overloads of operator& are not covered by this entry.
 std::filesystem::path is in the built-in trust list as a value type (STN-4)
 that owns its text, like std::string; c_str() and native() borrow the path,
 and the loan model (STN-62) follows the loan. A string literal passed to a

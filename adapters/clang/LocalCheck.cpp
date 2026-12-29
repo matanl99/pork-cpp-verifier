@@ -516,7 +516,23 @@ std::string withoutTemplateArgs(const std::string& qn) {
 }
 }  // namespace localcheck
 
+// STN-174: several filesystem bitmask types share operator&. Select the
+// library's by-value perms overload before looking up its trust entry.
+static bool permissionIntersection(const FunctionDecl& fd) {
+  if (fd.getOverloadedOperator() != OO_Amp || fd.getNumParams() != 2 ||
+      fd.getQualifiedNameAsString() != "std::filesystem::operator&" || !library::systemDeclaration(fd))
+    return false;
+  QualType result = fd.getReturnType().getCanonicalType();
+  const auto* type = result->getAs<EnumType>();
+  return type && type->getDecl()->getQualifiedNameAsString() == "std::filesystem::perms" &&
+         library::systemDeclaration(*type->getDecl()) &&
+         fd.getParamDecl(0)->getType().getCanonicalType() == result &&
+         fd.getParamDecl(1)->getType().getCanonicalType() == result;
+}
+
 std::string trustAlias(const FunctionDecl& fd) {
+  // Keep explicit trust files naming the overload set working.
+  if (permissionIntersection(fd)) return fd.getQualifiedNameAsString();
   if (std::string key = library::dataTrustKey(fd); !key.empty()) return key;
   // std::ranges::data and cdata run r.data(): trusted only on a std class
   // whose data() is const (constDataClass), as std::data.
@@ -560,6 +576,7 @@ std::string nestedStdClassName(const CXXRecordDecl& rd) {
 }
 
 std::string trustName(const FunctionDecl& fd) {
+  if (permissionIntersection(fd)) return "std::filesystem::operator&(perms,perms)";
   if (std::string n = niebloidName(fd); !n.empty()) return n;
   if (reexportedByStd(fd)) return "std::" + fd.getNameAsString();
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd)) {
