@@ -3451,6 +3451,16 @@ may destroy or change one of them ends every loan of them. A call of a user
 function in the translation unit keeps the references in the same way when
 every change it makes to the container is such an insertion (its summary
 says so per changed place, as for STN-91).
+A member swap of two distinct named local std::vector objects with
+arithmetic elements other than bool and the standard allocator preserves
+loans of elements ([container.reqmts], [vector.capacity]). A direct
+reference from front or back, or a saved begin or cbegin iterator used only
+by dereferencing, follows its element to the other vector. An iterator
+may also be advanced at initialisation by std::next with a constant
+nonnegative offset. Its offset must be below the known size (STN-227).
+The new owner's changes and end of lifetime apply to that loan. The
+past-the-end position has no such guarantee. Other loans keep the usual
+invalidation check. See BRZ-3 and SLV-177 for the value models.
 
 STN-79  Lambdas as arguments to std
 The name of a function (not a member function), decayed to a pointer or with
@@ -6588,8 +6598,9 @@ Silver does not translate either form.
 
 STN-227  push_back within a known capacity  [allows]
 A local std::vector (not static, not a reference, not a parameter) declared
-empty (`std::vector<int> a;`) has a known size and a lower bound for its
-capacity, as long as only `a.reserve(n)` with a constant n (capacity at
+empty (`std::vector<int> a;`) or constructed from an explicit list of elements
+has a known size and a lower bound for its capacity (initially the size),
+as long as only `a.reserve(n)` with a constant n (capacity at
 least n, [vector.capacity]) and `a.push_back(x)` or `a.emplace_back(...)`
 (size one more) change it. A push_back or emplace_back while the size is
 below that bound does not reallocate ([vector.modifiers]/1): as in STN-95, a

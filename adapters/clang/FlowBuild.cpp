@@ -2,6 +2,7 @@
 #include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
 #include "LibraryOrigin.hpp"
+#include "VectorSwap.hpp"
 #include "FlowTypeQueries.hpp"
 #include "LocalTime.hpp"
 #include "ScalarOwner.hpp"
@@ -2311,6 +2312,10 @@ class Builder {
     if (callee == nullptr) {
       if (const VarDecl* p = pointerCalleeOf(*c)) return pointerCall(*c, *p);
       fail("call through a pointer or a lambda");
+      return {};
+    }
+    if (library::vectorSwapWithLoan(*c)) {
+      fail("vector swap with a saved element");
       return {};
     }
     // Tilldelning av en klass med standardoperator=: en vanlig tilldelning,

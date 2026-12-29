@@ -1,5 +1,6 @@
 // The translation to C: std::string_view, vector elements, priority_queue, variant, lambdas.
 #include "LibraryOrigin.hpp"
+#include "VectorSwap.hpp"
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -720,8 +721,8 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     return vectorElement(seq, member, o, path, "(" + i + ")", h);
   }
   if (!path) return fail(seq + "::" + member + " on a temporary");
-  // SLV-177: swap exchanges the two values (Stone rejects a loan of either
-  // used after it).
+  // SLV-177 exchanges values, not the storage behind a saved iterator.
+  if (member == "swap" && library::vectorSwapWithLoan(c)) return fail("vector swap with a saved element");
   if (member == "swap" && nargs == 1) return swapPaths(object, c.getArg(first), seq + "::swap");
   // SLV-159: push_back(std::async(...)) or emplace_back(f, args...) on a
   // vector of tasks: the task runs here, and the element is its result.

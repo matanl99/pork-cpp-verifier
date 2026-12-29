@@ -2,7 +2,7 @@
 // std-trust: builtin
 //
 // a.swap(b) on two local containers of the same type exchanges their
-// values; a loan of either used after the swap is Stone's.
+// values; a saved element needs storage identity too.
 
 #include <cassert>
 #include <deque>
@@ -90,7 +90,7 @@ int adaptors() {
 }
 
 // rules: SLV-177
-// expect: not-stone: loans: changes 'v' while 'it' borrows 'v[*]'
+// expect: stone: not silver (not supported): cannot translate to C: vector swap with a saved element
 int iterator_after_swap() {
   std::vector<int> v{1};
   std::vector<int> o{2};

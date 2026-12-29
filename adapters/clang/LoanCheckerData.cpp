@@ -1,5 +1,6 @@
 // The loan model's checker: data() on a vector, span or view.
 #include "LibraryOrigin.hpp"
+#include "VectorSwap.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "OwnerConsumption.hpp"
 #include "TaskThread.hpp"
@@ -287,17 +288,19 @@ bool LoanChecker::fixedNonEmpty(QualType t) {
 // `std::vector<int> v{a}`: the constructor from a std::initializer_list
 // with elements makes as many ([sequence.reqmts]), so data() is not null.
 // Only a list written in place, whose size the program states.
-bool LoanChecker::nonEmptyList(const Expr* e) {
+static unsigned listSize(const Expr* e) {
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr()->IgnoreParenImpCasts();
   const auto* l = dyn_cast<CXXStdInitializerListExpr>(e);
-  if (l == nullptr) return false;
+  if (l == nullptr) return 0;
   const auto* il = dyn_cast<InitListExpr>(l->getSubExpr()->IgnoreParenImpCasts());
   if (il == nullptr) {
     if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(l->getSubExpr()))
       il = dyn_cast<InitListExpr>(m->getSubExpr()->IgnoreParenImpCasts());
   }
-  return il != nullptr && il->getNumInits() > 0;
+  return il ? il->getNumInits() : 0;
 }
+
+bool LoanChecker::nonEmptyList(const Expr* e) { return listSize(e) != 0; }
 
 bool LoanChecker::knownNonEmpty(const Expr* obj, const State& s) {
   if (fixedNonEmpty(obj->getType())) return true;
@@ -456,6 +459,80 @@ const VarDecl* LoanChecker::localVectorOf(const Expr* object) const {
   const CXXRecordDecl* rd = v->getType()->getAsCXXRecordDecl();
   if (rd == nullptr || !inStd(*rd) || rd->getName() != "vector") return nullptr;
   return v;
+}
+
+// A saved iterator can still denote its initial position if the program
+// only dereferences it. A copy, a capture or a possible change needs a
+// separate proof. References cannot be rebound.
+static bool onlyDereferenced(const Stmt* st, const VarDecl* holder) {
+  if (!st) return true;
+  if (const auto* d = dyn_cast<DeclRefExpr>(st)) return d->getDecl() != holder;
+  if (const auto* l = dyn_cast<LambdaExpr>(st))
+    for (const auto& c : l->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == holder) return false;
+  if (const auto* op = dyn_cast<CXXOperatorCallExpr>(st);
+      op && op->getOperator() == OO_Star && op->getNumArgs() == 1 && op->getDirectCallee() &&
+      library::usesLibraryLoanRules(*op->getDirectCallee())) {
+    const auto* d = dyn_cast<DeclRefExpr>(op->getArg(0)->IgnoreParenImpCasts());
+    if (d && d->getDecl() == holder) return true;
+  }
+  for (const Stmt* child : st->children())
+    if (!onlyDereferenced(child, holder)) return false;
+  return true;
+}
+
+// [container.reqmts], [vector.capacity]: the element survives the swap,
+// but the past-the-end position need not. Only transfer direct loans of
+// definite elements of two distinct local vectors with equal allocators.
+std::map<const VarDecl*, int, SrcLess> LoanChecker::vectorSwapLoans(
+    const FunctionDecl* fd, const std::vector<Operand>& ops, const State& s) {
+  if (!fd || !fd->getIdentifier() || fd->getName() != "swap" || ops.size() != 2 || !ops[0].object ||
+      !library::systemDeclaration(*fd) || !trackViews_) return {};
+  const auto* a = localVectorOf(ops[0].e);
+  const auto* b = localVectorOf(ops[1].e);
+  if (!a || !b || a == b || a->getParentFunctionOrMethod() != &fd_ || b->getParentFunctionOrMethod() != &fd_)
+    return {};
+  const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(a->getType()->getAsCXXRecordDecl());
+  if (!sp || !library::systemDeclaration(*sp) || sp->getTemplateArgs().size() != 2) return {};
+  QualType t = sp->getTemplateArgs()[0].getAsType();
+  const auto* alloc = sp->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
+  if (!t->isArithmeticType() || t->isBooleanType() || !alloc || !inStd(*alloc) ||
+      !hasName(alloc, "allocator") || !library::systemDeclaration(*alloc)) return {};
+  std::map<const VarDecl*, int, SrcLess> moved;
+  for (const auto& [v, ids] : s) {
+    if (ids.size() != 1 || !v->hasInit() || v->getParentFunctionOrMethod() != &fd_) continue;
+    Loan loan = loans_[*ids.begin()];
+    const auto* from = loan.place.root.decl == a ? a : b;
+    Place source{rootOf(from, Root::object), {}};
+    Place element = opened(source);
+    if (v->getType()->isReferenceType()) {
+      element.via = v;
+      element.viaDepth = 1;
+    }
+    if (loan.place != element || !loan.slot.empty()) continue;
+    const auto* mc = library::savedElement(*v);
+    if (!mc || localVectorOf(mc->getImplicitObjectArgument()) != from) continue;
+    const bool reference = v->getType()->isReferenceType();
+    const Expr* e = v->getInit()->IgnoreParenImpCasts();
+    unsigned long long offset = 0;
+    if (!reference) {
+      if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParenImpCasts();
+      if (auto step = library::iteratorStep(e)) {
+        if (!step->next) continue;
+        offset = 1;
+        if (step->count) {
+          auto k = step->count->getIntegerConstantExpr(fd_.getASTContext());
+          if (!k || k->isNegative() || k->getActiveBits() > 64) continue;
+          offset = k->getZExtValue();
+        }
+      }
+      auto it = s.sizeCap.find(source);
+      if (it == s.sizeCap.end() || offset >= it->second.first || !onlyDereferenced(fd_.getBody(), v)) continue;
+    }
+    loan.place.root = rootOf(from == a ? b : a, Root::object);
+    moved.emplace(v, issue(loan.place, loan.exclusive));
+  }
+  return moved;
 }
 
 // STN-227: what a statement makes of a vector's known size and capacity.
@@ -704,8 +781,13 @@ void LoanChecker::afterStmt(const Stmt* st, State& s) {
                                      [](const Expr* a) { return isa<CXXDefaultArgExpr>(a); });
       if (ce->getNumArgs() == 1 && (fixedNonEmpty(src->getType()) || (src->isGLValue() && knownNonEmpty(src, s))))
         s.nonEmpty.insert(p);
-      else if (restDefault && nonEmptyList(src))
+      else if (restDefault && nonEmptyList(src)) {
         s.nonEmpty.insert(p);
+        if (const auto* rd = v->getType()->getAsCXXRecordDecl(); rd && inStd(*rd) && hasName(rd, "vector")) {
+          unsigned n = listSize(src);
+          s.sizeCap[p] = {n, n};
+        }
+      }
     }
 }
 
@@ -1592,7 +1674,12 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (own) ownRequirements(c, fd, ops, *own, s);
       else unknownRequirements(c, fd, lrule, ops, s);
     }
+    // Exempt only the proven holders from this call's invalidations.
+    // Other loans and writes still pass through the usual call checks.
+    auto moved = vectorSwapLoans(fd, ops, s);
+    for (const auto& entry : moved) s.erase(entry.first);
     callEffects(c, fd, ops, s);
+    for (const auto& [holder, id] : moved) s[holder] = {id};
     if (own && !transfer && !transitions) ownExit(c, fd, ops, *own, s);
     for (const auto& [receiver, peer, after] : updates) {
       auto update = [&](const std::vector<Place>& places, OwnerSlot result) {

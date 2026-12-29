@@ -3602,10 +3602,12 @@ std::basic_string, an ordered or unordered associative container,
 std::stack, std::queue or std::priority_queue, and on a std::optional or
 std::variant ([optional.swap], [variant.swap]), with a and b variables or
 fields of the same type, shall exchange the two values ([container.reqmts]:
-the elements, sizes and order of each). Iterators, references and pointers
-into a or b stay valid in C++ and then refer into the other container; Stone
-rejects any of them that is used after the swap (`changes 'a' while 'it'
-borrows 'a[*]'`), so the model needs no more. a.swap(a) is rejected by
+the elements, sizes and order of each).
+The model exchanges values in place. It cannot redirect a saved iterator
+or reference to the other vector. A member swap of local vectors with
+a saved element of the forms in STN-95 is therefore not translated, even
+if the loan is dead at the swap (vector swap with a saved element).
+a.swap(a) is rejected by
 Stone (HLP-ALIAS-1). Either operand a temporary is not translated yet.
 
 SLV-178  emplace at a position

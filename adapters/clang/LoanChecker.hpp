@@ -419,6 +419,8 @@ class LoanChecker {
   bool onlyStdCalls(const Stmt* s) const;
   bool isOwnerMethod(const CXXMethodDecl& md) const;
   static bool ownIterator(const CXXRecordDecl& owner, QualType param);
+  std::map<const VarDecl*, int, SrcLess> vectorSwapLoans(const FunctionDecl* fd,
+                                                       const std::vector<Operand>& ops, const State& s);
   void callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s);
   std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule,
                                                      const CXXMethodDecl* md) const;
