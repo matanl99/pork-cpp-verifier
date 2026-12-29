@@ -2905,7 +2905,8 @@ class Builder {
     if (s == nullptr) return false;
     if (const auto* fr = dyn_cast<CXXForRangeStmt>(s))
       for (const DeclStmt* ds : {fr->getBeginStmt(), fr->getEndStmt()})
-        if (ds != nullptr && ds->isSingleDecl() && ds->getSingleDecl() == vd) return knownRange(fr);
+        if (ds != nullptr && ds->isSingleDecl() && ds->getSingleDecl() == vd)
+          return knownRange(fr) || literalListRange(*fr).has_value();
     for (const Stmt* c : s->children())
       if (rangeIteratorIn(c, vd)) return true;
     return false;
@@ -2928,9 +2929,11 @@ class Builder {
     return false;
   }
 
-  bool constSpanRange(const VarDecl* vd) {
+  bool immutableRange(const VarDecl* vd) {
     const CXXForRangeStmt* fr = rangeFor(fd_.getBody(), vd);
     if (fr == nullptr) return false;
+    // STN-35: the element pointer and the literal it denotes never change.
+    if (literalListRange(*fr)) return true;
     const auto* d = dyn_cast<DeclRefExpr>(fr->getRangeInit()->IgnoreParenImpCasts());
     if (d == nullptr || !isa<ParmVarDecl>(d->getDecl())) return false;
     QualType t = d->getType().getNonReferenceType();
@@ -3327,7 +3330,7 @@ class Builder {
         }
         // Över en std::span<const T>-parameter (STN, constSpanSpec): elementen
         // kan inte ändras under funktionen, så värdet vid bindningen räcker.
-        if (!constSpanRange(vd)) {
+        if (!immutableRange(vd)) {
           fail("range-for over something that is not a known container");
           return;
         }

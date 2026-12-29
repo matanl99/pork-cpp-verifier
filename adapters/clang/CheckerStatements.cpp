@@ -1243,6 +1243,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // levande genom loopen.
   // En betrodd std::string_view är både värdetyp (trust-filen) och vy
   // ([[gsl::Pointer]]): loopen går över det den lånar.
+  auto literals = literalListRange(rf);
   bool span = forwarded == nullptr && types_.isLoanValue(range->getType()) &&
               (!types_.isValueType(range->getType()) || (rd != nullptr && TypeRules::isGslPointerRecord(*rd)));
   std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
@@ -1267,7 +1268,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // STN-75: en ägd array som namnges direkt; loopen går över dess element
   // (inga anrop: början och slut är adresser i arrayen).
   bool array = isOwnedArrayName(range);
-  if (!span && !sequence && !associative && !array)
+  if (!literals && !span && !sequence && !associative && !array)
     return "range-for over " + types_.typeName(range->getType()) +
            " (expected std::vector, std::inplace_vector, std::array, std::list, std::forward_list, std::deque, std::string, "
            "std::valarray of scalars, std::map, std::set, a view or an array)";
@@ -1299,7 +1300,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   if (const auto* u = dyn_cast<UnaryOperator>(range->IgnoreParens()); u != nullptr && u->getOpcode() == UO_Deref)
     if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
       deref = isa<VarDecl>(dr->getDecl()) && dr->getType()->isPointerType();
-  if (!container && !table && !returned && !temporary && !deref) {
+  if (!literals && !container && !table && !returned && !temporary && !deref) {
     const Expr* base = range->IgnoreParenImpCasts();
     while (const auto* member = dyn_cast<MemberExpr>(base)) {
       if (member->isArrow()) break;
@@ -1313,10 +1314,18 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // own, `auto&& __range = range;` ([stmt.ranged]/1), evaluated whole
   // before begin(), end() and the body: a place for one call with a side
   // effect, as in `auto& e = v[0];`.
-  if (auto r = effectAllowed(range)) return r;
-  if (!span && !array)
+  if (literals) {
+    if (literals->empty()) {
+      const auto* empty = dyn_cast<CXXTemporaryObjectExpr>(range->IgnoreImplicit());
+      if (!empty) return "unsupported empty initializer_list in range-for";
+      if (auto r = recordCallee(*empty->getConstructor())) return r;
+    }
+    for (const Expr* item : *literals)
+      if (auto r = expr(item)) return r;
+  } else if (auto r = effectAllowed(range)) return r;
+  if (!literals && !span && !array)
     if (auto w = types_.whyNotValue(range->getType())) return "range-for over a non-value type" + *w;
-  if (span)  // begin()/end() på spanen är betrodda anrop
+  if (span || literals)  // begin() and end() are trusted calls
     for (const DeclStmt* ds : {rf.getBeginStmt(), rf.getEndStmt()}) {
       const auto* it = ds ? dyn_cast_or_null<VarDecl>(ds->getSingleDecl()) : nullptr;
       const Expr* init = it ? it->getInit() : nullptr;
@@ -1364,6 +1373,27 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
     if (!reads)
       return "range-for variable '" + var->getNameAsString() + "' gives write access through a const " +
              types_.typeName(*t) + " (its const is shallow; only reads are allowed)";
+  }
+  if (literals) {
+    // No implicit conversion to a user type, even for an empty range.
+    QualType element = vt.getNonReferenceType();
+    if (element.isVolatileQualified()) return "volatile loop variable over a list of literals";
+    if (isConstCharPointer(element)) {
+      if ((ref && !element.isConstQualified()) || !onlyStringReads(var, false, rf.getBody()))
+        return "a pointer from a list of literals must only be read (STN-35)";
+      literalLoopVariables_.insert(var);
+    } else {
+      const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vt->getAsCXXRecordDecl());
+      const auto* init = dyn_cast<CXXConstructExpr>(var->getInit()->IgnoreImplicit());
+      if (ref || !stdString(vt) || !str || str->getTemplateArgs().size() != 3 ||
+          !systemStdClass(str->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl(), "std::char_traits") ||
+          !systemStdClass(str->getTemplateArgs()[2].getAsType()->getAsCXXRecordDecl(), "std::allocator") ||
+          !init || !library::systemDeclaration(*init->getConstructor()) || init->getNumArgs() != 2 ||
+          !isConstCharPointer(init->getConstructor()->getParamDecl(0)->getType()) ||
+          !isa<CXXDefaultArgExpr>(init->getArg(1)))
+        return "range-for over a list of literals requires a const char pointer or std::string (STN-35)";
+      if (auto r = recordCallee(*init->getConstructor())) return r;
+    }
   }
   // STN-72: en loopvariabel som kopia kopieras varje varv.
   if (auto r = copiedBy(var->getInit())) return r;

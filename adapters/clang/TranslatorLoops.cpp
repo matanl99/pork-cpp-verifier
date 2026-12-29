@@ -599,6 +599,33 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
     return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(arr->getSize().getZExtValue()) + at +
            "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
   }
+  // SLV-187: a pointer reference is only read, so its value suffices.
+  // Construct strings on their own iteration. A break must not reach
+  // a capacity check for a later literal.
+  if (auto literals = literalListRange(rf)) {
+    const VarDecl& var = *rf.getLoopVariable();
+    std::string x = varName(var), i = x + "__i";
+    const auto* str = stringSpec(var.getType());
+    if (!str && !isConstCharPointer(var.getType().getNonReferenceType()))
+      return fail("conversion in range-for over a list of literals");
+    std::string type = "const char *";
+    if (str) {
+      TRY(ct, cType(var.getType()));
+      type = ct;
+    }
+    std::string decl = type + " " + x + ";\nswitch (" + i + ") {\n";
+    unsigned index = 0;
+    for (const Expr* item : *literals) {
+      TRY(value, str ? stringLiteral(*str, *cast<StringLiteral>(item->IgnoreParenImpCasts())) : expr(item));
+      decl += "case " + std::to_string(index++) + ": " + x + " = " + value + "; break;\n";
+    }
+    decl += "}\n";
+    TRY(b, branch(rf.getBody()));
+    LoopCounter c = loopCounter(at, false, literals->size(), rf.getBeginLoc());
+    return "{\n" + at + "unsigned long " + i + ";\n" + c.decl + unrollHint(literals->size()) + at +
+           "for (" + i + " = 0; " + i + " < " + std::to_string(literals->size()) + "ul; " + i + "++)\n{\n" +
+           c.check + decl + b + "}\n}\n";
+  }
   // SLV-187: over a local std::initializer_list, its elements in order.
   if (initListSpec(range->getType()) != nullptr && isa<DeclRefExpr>(range->IgnoreParenImpCasts())) {
     TRY(v, expr(range));

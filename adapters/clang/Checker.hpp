@@ -502,6 +502,9 @@ class Checker {
   bool cStringSource(const Expr* e, TextOrigin origin = TextOrigin::CString, int depth = 0) const;
   bool stringCharRead(const ArraySubscriptExpr& a) const;
   bool cStringDecay(const CastExpr& c) const;
+  std::set<const VarDecl*> literalLoopVariables_;
+  bool onlyStringReads(const VarDecl* p, bool arrayRef, const Stmt* body) const;
+  bool textArgument(const CastExpr& c, bool loopElement) const;
   bool overwriteBufferAt(const ArraySubscriptExpr& a) const;
   Reason overwriteOperation(const CallParts& c);
   static bool outputTimePoint(const clang::ClassTemplateSpecializationDecl& spec, bool& precondition);

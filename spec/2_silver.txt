@@ -3760,6 +3760,10 @@ result of insert on a flat multiset) is not. A range-for over a flat set
 or a flat multiset gives its keys in order, as over a std::set.
 
 SLV-187  std::initializer_list locals and parameters  [allows]
+For a range-for over narrow literals under STN-35, the loop visits
+the literals in order. It reads a pointer to static text or copies the
+corresponding std::string value up to the first null character. An
+empty list runs no iterations.
 A local std::initializer_list<T> of an arithmetic T made from a braced
 list shall be translated as its length and a pointer to its backing array
 ([dcl.init.list]/5-6), a C array of exactly its elements that lives as

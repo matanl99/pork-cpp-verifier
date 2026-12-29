@@ -219,11 +219,39 @@ std::vector<PlaceRef> LoanChecker::held(const std::set<int>& ids, bool exclusive
   return out;
 }
 
+// STN-35: the element slot lives only through the loop. Its value,
+// read from *__begin or through the loop reference, points to static
+// text. Never give the slot or the iterator that longer lifetime.
+static const CXXForRangeStmt* literalElementLoop(const Expr* e) {
+  if (!isConstCharPointer(e->getType())) return nullptr;
+  const auto* u = dyn_cast<UnaryOperator>(e);
+  if (u && u->getOpcode() != UO_Deref) return nullptr;
+  const auto* d = dyn_cast<DeclRefExpr>(u ? u->getSubExpr()->IgnoreParenImpCasts() : e);
+  const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (!v || !(u ? v->isImplicit() : v->isCXXForRangeDecl() && v->getType()->isLValueReferenceType()))
+    return nullptr;
+  ASTContext& ctx = v->getASTContext();
+  auto ds = ctx.getParents(*v);
+  const auto* decl = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
+  if (!decl) return nullptr;
+  auto loop = ctx.getParents(*decl);
+  const auto* rf = loop.size() == 1 ? loop[0].get<CXXForRangeStmt>() : nullptr;
+  return rf && (u ? rf->getBeginStmt() : rf->getLoopVarStmt()) == decl ? rf : nullptr;
+}
+
 // The loans the object in a glvalue of loan-carrying type holds.
 std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
   e = strip(e);
   if (!e->isGLValue()) return values(e, s);
   if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) return values(t->getSubExpr(), s);
+  if (const auto* loop = literalElementLoop(e)) {
+    if (auto items = literalListRange(*loop)) {
+      std::vector<PlaceRef> out;
+      for (const Expr* item : *items)
+        out.push_back({{rootOf(item->IgnoreParenImpCasts(), Root::staticStorage), {}}, false});
+      return out;
+    }
+  }
   return heldIn(places(e, s), e->getType(), e, s);
 }
 

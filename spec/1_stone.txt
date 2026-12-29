@@ -2125,6 +2125,14 @@ That a loan lives until the last use of the reference or an alias of it is
 part of the loan model (STN-62).
 
 STN-35  Range-for borrows
+A temporary std::initializer_list<const char*> may be the range when
+each element is an ordinary string literal decayed directly to a pointer,
+or the list is default constructed and empty. The hidden range variable
+shall extend the list and any backing array through the loop. The loop
+variable may copy the pointer or bind it by const reference, with reads
+only as a direct text argument to a supported standard library call
+or stream insertion. Its source then satisfies STN-170. A std::string
+by value may instead copy the text with the standard traits and allocator.
 A range-for shall be over a std::vector, std::array, std::list,
 std::forward_list, std::deque,
 std::string, a std::valarray of scalars other than pointers (std::begin and

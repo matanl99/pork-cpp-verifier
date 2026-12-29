@@ -262,13 +262,19 @@ const ParmVarDecl* Checker::cStringParam(const DeclRefExpr* dr) const {
   bool arrayRef = constCharArrayRef(p->getType());
   if (const auto* md = dyn_cast<CXXMethodDecl>(moveFunction_); md != nullptr && (md->isVirtual() || md->getParent()->isLambda()))
     return nullptr;
+  return onlyStringReads(p, arrayRef, moveFunction_->getBody()) ? p : nullptr;
+}
+
+bool Checker::onlyStringReads(const VarDecl* p, bool arrayRef, const Stmt* body) const {
   ParentMapContext& pm = p->getASTContext().getParentMapContext();
   bool ok = true;
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || !ok) return;
     if (const auto* lam = dyn_cast<LambdaExpr>(s))
       for (const LambdaCapture& cap : lam->captures())
-        if (cap.capturesVariable() && cap.getCapturedVar() == p && cap.getCaptureKind() == LCK_ByRef) ok = false;
+        if (cap.capturesVariable() && cap.getCapturedVar() == p &&
+            (!isa<ParmVarDecl>(p) || cap.getCaptureKind() == LCK_ByRef))
+          ok = false;
     if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == p) {
       DynTypedNodeList ps = pm.getParents(*ref);
       const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
@@ -289,13 +295,15 @@ const ParmVarDecl* Checker::cStringParam(const DeclRefExpr* dr) const {
             if (call->getArg(k)->IgnoreParens() == ref && constCharArrayRef(callee->getParamDecl(k)->getType()))
               forward = true;
       if (!forward && (ic == nullptr || ic->getCastKind() != read)) ok = false;  // p = ..., &p, ++p, T& r = p
+      if (!isa<ParmVarDecl>(p) && (!ic || !textArgument(*ic, true))) ok = false;
     }
     for (const Stmt* k : s->children()) scan(k);
   };
-  scan(moveFunction_->getBody());
-  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(moveFunction_))
-    for (const CXXCtorInitializer* init : ctor->inits()) scan(init->getInit());
-  return ok ? p : nullptr;
+  scan(body);
+  if (isa<ParmVarDecl>(p))
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(moveFunction_))
+      for (const CXXCtorInitializer* init : ctor->inits()) scan(init->getInit());
+  return ok;
 }
 
 // `const char (&)[N]`, as a template parameter `const T&` with T =
@@ -466,7 +474,12 @@ bool Checker::cStringDecay(const CastExpr& c) const {
   if (c.getCastKind() != CK_ArrayToPointerDecay || !charPointer(c.getType()) ||
       !isa<DeclRefExpr>(c.getSubExpr()->IgnoreParens()))
     return false;
-  // the parent map is built on first use; asking for it changes no fact
+  return textArgument(c, false) && cStringSource(&c);
+}
+
+// A list element is read directly as text. It cannot be stored, compared
+// by address or passed to code that can observe literal pooling.
+bool Checker::textArgument(const CastExpr& c, bool loopElement) const {
   ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
   const Expr* at = &c;
   const Expr* up = nullptr;
@@ -506,7 +519,7 @@ bool Checker::cStringDecay(const CastExpr& c) const {
     if (callee->getParamDecl(i)->getType()->isIntegerType()) ++integersAfter;
   bool reads = false;
   if (pork::library::projectDeclaration(*callee)) {
-    reads = !callee->isVariadic();  // the program's own: cStringArgument
+    reads = !loopElement && !callee->isVariadic();  // the program's own: cStringArgument
   } else if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
              md != nullptr && (systemStdClass(md->getParent(), "std::basic_string") ||
                                systemStdClass(md->getParent(), "std::basic_string_view"))) {
@@ -524,7 +537,8 @@ bool Checker::cStringDecay(const CastExpr& c) const {
     reads = o == OO_EqualEqual || o == OO_ExclaimEqual || o == OO_Less || o == OO_Greater || o == OO_LessEqual ||
             o == OO_GreaterEqual || o == OO_Spaceship || o == OO_Plus;
   }
-  return reads && cStringSource(&c);
+  return reads || (loopElement && callee->isOverloadedOperator() && callee->getOverloadedOperator() == OO_LessLess &&
+                   library::inStdNamespace(*callee) && library::systemDeclaration(*callee));
 }
 
 // STN-170. The initializer_list overload returns an element by value.
@@ -663,6 +677,8 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
       return true;
     }
     const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+    if (v && literalLoopVariables_.contains(v) && !dr->refersToEnclosingVariableOrCapture())
+      return origin == TextOrigin::CString;
     if (v != nullptr && !isa<ParmVarDecl>(v) && v->getType()->isArrayType() && !dr->refersToEnclosingVariableOrCapture())
       return literalArray(*v);
     if (v == nullptr || !v->hasLocalStorage() || isa<ParmVarDecl>(v) || v->getType()->isReferenceType() ||

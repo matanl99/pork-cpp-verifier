@@ -14,9 +14,12 @@
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/AST/StmtCXX.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/AST/Type.h>
 
+#include <optional>
+#include <vector>
 #include <string>
 #include "LibraryOrigin.hpp"
 
@@ -47,6 +50,44 @@ inline const clang::StringLiteral* stringLiteralArg(const clang::Expr* arg, clan
   const auto* lit = dyn_cast<StringLiteral>(decay->getSubExpr()->IgnoreParens());
   if (lit == nullptr || !lit->isOrdinary()) return nullptr;
   return lit;
+}
+
+// STN-35: the hidden range variable extends both the list and its
+// backing array. Each pointer is a direct decay of immutable static text.
+inline std::optional<std::vector<const clang::Expr*>> literalListRange(const clang::CXXForRangeStmt& rf) {
+  using namespace clang;
+  const Expr* range = rf.getRangeInit()->IgnoreParens();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(range->getType()->getAsCXXRecordDecl());
+  if (!spec || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::initializer_list" ||
+      !library::systemDeclaration(*spec) || spec->getTemplateArgs().size() != 1)
+    return std::nullopt;
+  const auto& arg = spec->getTemplateArgs()[0];
+  if (arg.getKind() != TemplateArgument::Type || arg.getAsType().hasQualifiers() ||
+      !isConstCharPointer(arg.getAsType()))
+    return std::nullopt;
+  if (const auto* cleanup = dyn_cast<ExprWithCleanups>(range)) range = cleanup->getSubExpr()->IgnoreParens();
+  const auto* temp = dyn_cast<MaterializeTemporaryExpr>(range);
+  const auto* owner = rf.getRangeStmt()->getSingleDecl();
+  if (!temp || temp->getExtendingDecl() != owner) return std::nullopt;
+  const Expr* value = temp->getSubExpr()->IgnoreParens();
+  std::vector<const Expr*> items;
+  if (const auto* empty = dyn_cast<CXXTemporaryObjectExpr>(value);
+      empty && empty->getNumArgs() == 0 && empty->getConstructor()->isDefaultConstructor() &&
+      library::systemDeclaration(*empty->getConstructor()))
+    return items;
+  if (const auto* cast = dyn_cast<CXXFunctionalCastExpr>(value); cast && cast->getCastKind() == CK_NoOp)
+    value = cast->getSubExpr()->IgnoreParens();
+  const auto* list = dyn_cast<CXXStdInitializerListExpr>(value);
+  if (!list) return std::nullopt;
+  const auto* backing = dyn_cast<MaterializeTemporaryExpr>(list->getSubExpr());
+  if (!backing || backing->getExtendingDecl() != owner) return std::nullopt;
+  const auto* array = dyn_cast<InitListExpr>(backing->getSubExpr());
+  if (!array || array->hasArrayFiller()) return std::nullopt;
+  for (const Expr* item : array->inits()) {
+    if (!stringLiteralArg(item, arg.getAsType())) return std::nullopt;
+    items.push_back(item);
+  }
+  return items;
 }
 
 // STN-229: a wide, UTF-8, UTF-16 or UTF-32 literal (L"", u8"", u"", U"")
