@@ -885,7 +885,8 @@ no alias), until anything may change it
 `std::ranges::data(c)` and `std::ranges::cdata(c)` are `c.data()`
 ([iterator.range], [range.prim.data]), so a test of c's emptiness makes
 them non-null as it makes `c.data()`. A test establishes non-emptiness
-only for a single determinate object. A test of emptiness is
+only for a single determinate object. A test of emptiness is a size used
+directly as a condition (member, std or ranges, true when nonzero),
 `c.empty()`, `c.size()` against a constant k >= 0 (with ==, !=, <, <=,
 >, >=, either side: the branch on which the size is at least 1 makes c
 not empty, as `c.size() < 2` does on its false branch), `std::empty(c)`, `std::size(c)` and

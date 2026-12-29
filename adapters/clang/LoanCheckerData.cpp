@@ -369,6 +369,12 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
             return EmptinessTest{a, ne};
     }
   }
+  auto size = [&](const Expr* x) -> const Expr* {
+    const Expr* o = member(x, "size");
+    return o != nullptr ? o : free(x, "size");
+  };
+  // In a condition the unmodified size is true exactly when nonzero.
+  if (const Expr* o = size(c)) return EmptinessTest{o, true};
   // `n op k` with n = c.size() (or std::size(c), std::ranges::size(c)) and
   // k a constant that is not negative, either side: the branch on which n
   // is at least 1 is not empty. The other branch forgets what was known
@@ -377,10 +383,6 @@ std::optional<LoanChecker::EmptinessTest> LoanChecker::emptinessTest(const Expr*
   if (b == nullptr || !b->isComparisonOp()) return std::nullopt;
   auto constant = [&](const Expr* x) -> std::optional<llvm::APSInt> {
     return x->IgnoreParenImpCasts()->getIntegerConstantExpr(fd_.getASTContext());
-  };
-  auto size = [&](const Expr* x) -> const Expr* {
-    const Expr* o = member(x, "size");
-    return o != nullptr ? o : free(x, "size");
   };
   BinaryOperatorKind op = b->getOpcode();
   const Expr* l = b->getLHS();
