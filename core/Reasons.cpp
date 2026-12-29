@@ -99,6 +99,8 @@ const HelpRule kHelp[] = {
     {"HLP-VOLATILE-1", "^(local variable|parameter) '[^']*' has type (const )?volatile |"
                        "^expression of type (const )?volatile |"
                        "^volatile member function$"},
+    {"HLP-FENV-1", "^calls '(std::)?fe(clearexcept|testexcept|raiseexcept|getexceptflag|setexceptflag|getround|"
+                   "setround|getenv|setenv|holdexcept|updateenv)' with no definition in the analysed sources"},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };

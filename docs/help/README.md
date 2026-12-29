@@ -47,6 +47,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-STREAMBUF-1](HLP-STREAMBUF-1.md) | a class derived from `std::streambuf`, `std::stringbuf` or `std::filebuf` | a `std::ostream&` parameter, with a `std::ostringstream` from the caller |
 | [HLP-VOID-1](HLP-VOID-1.md) | `void*`: `std::qsort`, `std::bsearch`, `std::malloc`/`std::realloc`/`std::free` | `std::ranges::sort`, `std::ranges::binary_search`, `std::vector` |
 | [HLP-VOLATILE-1](HLP-VOLATILE-1.md) | a `volatile` object, often a benchmark sink or a flag between threads | the result returned; `std::atomic` for a flag |
+| [HLP-FENV-1](HLP-FENV-1.md) | the floating-point environment: `std::feclearexcept`, `std::fetestexcept`, `std::fesetround` | a check of the operands or of the result (`std::isfinite`) |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).

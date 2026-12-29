@@ -8,7 +8,9 @@
 
 // std-trust: builtin
 #include <algorithm>
+#include <cfenv>
 #include <clocale>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -177,7 +179,7 @@ class Log {
 
 // help: HLP-PORT-1
 // rules: STN-54, STN-52
-// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 182, used at line 183) [HLP-PORT-1]
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 184, used at line 185) [HLP-PORT-1]
 bool starts_ok(std::string_view text, Log& log) {
   log.write("checking");
   return text.starts_with("ok");
@@ -198,7 +200,7 @@ class Checker {
   explicit Checker(Log& log) : log_(log) {}
   // help: HLP-PORT-1
   // rules: STN-54, STN-52
-  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 203, used at line 204) [HLP-PORT-1]
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 205, used at line 206) [HLP-PORT-1]
   bool starts_ok(std::string_view text) {
     log_.write("checking");
     return text.starts_with("ok");
@@ -614,3 +616,18 @@ int last_index(int n) {
   for (int i = 0; i < n; ++i) last = i;
   return last;
 }
+
+// help: HLP-FENV-1
+// rules: STN-23
+// expect: not-stone: calls 'feclearexcept' with no definition in the analysed sources (trust it with 'std::feclearexcept' in a trust file) [HLP-FENV-1]
+bool ratio_overflowed(double a, double b) {
+  std::feclearexcept(FE_ALL_EXCEPT);
+  const double r = a / b;
+  return std::fetestexcept(FE_OVERFLOW | FE_DIVBYZERO) != 0 || r != r;
+}
+
+// The entry's "after": the operands and the result say it.
+// help: none
+// rules: STN-23
+// expect: stone: assuming std::isfinite
+bool ratio_failed(double a, double b) { return b == 0.0 || !std::isfinite(a / b); }
