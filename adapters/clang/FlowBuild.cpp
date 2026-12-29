@@ -3,6 +3,7 @@
 #include "FlowBuild.hpp"
 #include "LibraryOrigin.hpp"
 #include "FlowTypeQueries.hpp"
+#include "LocalTime.hpp"
 #include "ScalarOwner.hpp"
 #include "Assert.hpp"
 #include "Memset.hpp"
@@ -582,6 +583,14 @@ class Builder {
         if (isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts())) base = "this";
       } else {
         base = place(m->getBase(), weak);
+        // An implementation may give tm a zone pointer. Only STN-14's
+        // checked integer members are places, never the pointer or owner.
+        if (!base) {
+          const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParens());
+          const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+          if (v && !timeFields_.contains(m)) localcheck::checkedTimeFields(*v, timeFields_);
+          if (v && timeFields_.contains(m)) base = localName(v);
+        }
       }
       if (!base) return std::nullopt;
       return *base + "." + fieldId(*field);
@@ -3538,6 +3547,7 @@ class Builder {
   FlowBlock* block_ = nullptr;
   std::map<const VarDecl*, std::string> locals_;
   std::map<const VarDecl*, std::string> aliases_;
+  std::set<const MemberExpr*> timeFields_;
   // BRZ-14: local std::span variables bound once to a whole local container.
   std::map<const VarDecl*, std::string> spanAliases_;
   std::map<const VarDecl*, FlowValues> aliasIndex_;

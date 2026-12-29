@@ -6,6 +6,7 @@
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
 #include "LocalMatches.hpp"
+#include "LocalTime.hpp"
 #include "Lookup.hpp"
 
 #include <limits>
@@ -1335,7 +1336,7 @@ bool Checker::minmaxPairExpr(const Expr* e) const {
 
 // [ctime.syn] Some libraries add a zone pointer. Keep the aggregate
 // private and expose only direct reads and assignments of standard ints.
-bool Checker::localTimeFields(const VarDecl& v) {
+bool checkedTimeFields(const VarDecl& v, std::set<const MemberExpr*>& checked) {
   const auto* rd = v.getType()->getAsCXXRecordDecl();
   if (!rd || !rd->getIdentifier() || rd->getName() != "tm" || !v.hasLocalStorage() ||
       v.getType().isVolatileQualified() || !v.hasInit())
@@ -1383,7 +1384,7 @@ bool Checker::localTimeFields(const VarDecl& v) {
     return true;
   };
   if (!check(fd->getBody())) return false;
-  timeFields_.insert(fields.begin(), fields.end());
+  checked.insert(fields.begin(), fields.end());
   return true;
 }
 
@@ -1766,7 +1767,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     if (vd->hasAttr<CleanupAttr>())  // STN-14: en funktion körs vid blockets slut
       return "local variable '" + localName(*vd) + "' has a cleanup function";
-    if (localTimeFields(*vd)) continue;
+    if (checkedTimeFields(*vd, timeFields_)) continue;
     // STN-170 del 1, STN-171: en lokal std::ofstream, std::ostringstream,
     // std::ifstream eller std::istringstream.
     // Bara när typen inte redan är en värdetyp genom en trust-fil (`type
