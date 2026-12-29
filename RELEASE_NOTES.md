@@ -3,13 +3,99 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.21.0
+
+Changes since 0.20.0.
 
 ### Changes that may change a verdict or stop a run
 
-- **Stone: std::hash of a std::variant** (STN-171). `std::hash<std::variant<long,
-  std::string>>{}(v)` was "calls 'std::__variant_hash<…>::operator()' with no
-  definition". It is now trusted as std::hash when every alternative is a
+This release closes five holes. Silver now checks floating-point extrema
+and binary searches for NaN. Stone no longer takes a test of a view
+chosen by `?:` as a test of one of its operands. Stone follows the
+program's std::hash and operator== when the library reaches them through
+a std::variant key. Stone checks the output length of the transformed
+scans. Bronze counts output to a stream parameter as a change of that
+parameter. A function that relied on one of these may lose its level.
+Silver via PORK_EQUIVALENT is also on by default now (see below).
+
+- **Silver: NaN in floating-point extrema and binary searches** (SLV-210,
+  SLV-209, SLV-167). `*std::max_element(v.begin(), v.end())` over a
+  `std::vector<double>` holding a quiet NaN was `silver`, and so were
+  std::min_element and std::max_element with std::greater or std::less<>,
+  although a NaN breaks the strict weak ordering they require. Every
+  floating-point element of [first, last) is now checked, the first one
+  included: `precondition of 'std::max_element': operator< is a strict weak
+  ordering (no NaN)`. std::lower_bound, std::upper_bound and
+  std::binary_search with a NaN element or key were `silver` too; they are
+  now `not silver (model limit): std::lower_bound with NaN in search
+  operands`. An empty range, and a NaN outside the range searched, stay
+  Silver.
+
+- **Stone: a test of a view chosen by `?:`** (STN-89, STN-112).
+  `if ((pick ? a : b).size() > 0) return *a.begin();` with two
+  std::initializer_list parameters, and `(pick ? a : b).empty() ? 0 :
+  *a.data()` with two vectors, were Stone, although the test may have been
+  of b. A test now shows that a single determinate object is not empty;
+  these are "dereferences a pointer, which may be null". A test of a itself
+  still counts, also around the choice.
+
+- **Stone: the program's hash and equality behind a std::variant key**
+  (STN-67). `keys.contains(k)` on a `std::unordered_set<std::variant<int,
+  Key>>`, and a std::optional of such a variant as the key of an unordered
+  container, were Stone even when the program's `std::hash<Key>` or
+  `Key::operator==` was not (it changed a global, say). The check now
+  follows the library's visitor to the calls it instantiates: "calls
+  non-stone 'std::hash<Key>::operator()'". The program's std::hash of an
+  enum stays a callee as well.
+
+- **Stone: the transformed scans' output length** (STN-191).
+  std::transform_inclusive_scan and std::transform_exclusive_scan writing
+  into a std::array (or a built-in array through std::begin) shorter than
+  their input were not rejected, unlike the plain scans: their summary had
+  no reach. A destination too short for the input is now "past the
+  array".
+
+- **Bronze: output to a stream parameter changes the parameter** (STN-170,
+  BRZ-1). `out << x`, `out << std::setfill(c)` and `std::println(out, ...)`
+  with a std::ostream& or std::iostream& parameter were external effects
+  only, so `PORK_DEPENDS(out, out)` held although the caller can read x or c
+  back (a std::ostringstream, `fill()`). The parameter now depends on itself
+  and on every inserted value, as a local stream does.
+
+- **Silver via PORK_EQUIVALENT is on by default** (DIA-8).
+  `--silver-via-equivalent` now defaults to on. A loop replacement whose own
+  Silver proof holds only up to a size bound, and whose rounds equal its
+  reference's by induction, is now `silver (via PORK_EQUIVALENT(ref))` for
+  every length.
+  - Previously it was `silver (up to N elements)`.
+  - Its receipt gets a `via` line.
+  - The summary counts the replacement among "N of them via
+    PORK_EQUIVALENT".
+  - When no function calls the replacement and no Gold is asked for, its
+    own proof runs only if the named form fails. A replacement that is
+    already Silver for every length on its own is then also reported as
+    `silver (via PORK_EQUIVALENT(ref))`, with the `via` receipt line,
+    instead of plain `silver`.
+  - When the replacement's own proof gives bounded Gold (`--gold`,
+    `--diamond`), the verdict and the receipt keep Gold and its bound. If
+    the named Silver proof holds as well, the report adds `note: Silver for
+    every length via PORK_EQUIVALENT(R) (DIA-8)` under the relation, the
+    summary counts it, and `--verdicts-out` names R in `silver_via` next to
+    the Gold level and `size_bound`. For this proof only, the two-loop form
+    may begin with one PORK_POST that compares the result with an integer
+    literal; it is proved at the start and kept by every kind of round.
+  - `--receipt-out` warns when a `via` line names a reference with no line
+    in the same receipt: "'I' is Silver via PORK_EQUIVALENT('R'), which the
+    receipt does not export: clients read 'I' as Stone". The receipt itself
+    is unchanged.
+  - `--silver-via-equivalent=false` restores the earlier verdicts.
+  - Naming the option without Silver is still an error. Leaving it out is
+    not.
+
+- **Stone: std::hash of a std::variant** (STN-171).
+  `std::hash<std::variant<long, std::string>>{}(v)` was "calls
+  'std::__variant_hash<…>::operator()' with no definition". It is now
+  trusted as std::hash when every alternative is a
   scalar, std::monostate or a std string, checked on the hasher's type
   rather than the library's helper. A variant with an alternative that has
   the program's own std::hash, or with a nested variant, is rejected with
@@ -22,13 +108,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the file system (canonical, current_path, ...) stay untrusted.
 
 - **Stone: the names of std's error categories** (STN-170).
-  `std::cout << std::generic_category().name()` was rejected as a call that
-  reaches a port. `name()` called directly on `std::generic_category()`,
-  `std::system_category()`, `std::iostream_category()` or
-  `std::future_category()` is now a known C string: std's object, std's
-  override, text that lives until the program ends. The four functions are
-  trusted. `e.category().name()`, a category reference and the program's own
-  category stay rejected.
+  `std::cout << std::generic_category().name()` was "inserts a value of
+  type const char *". `name()` called directly on
+  `std::generic_category()`, `std::system_category()`,
+  `std::iostream_category()` or `std::future_category()` is now a known C
+  string: std's object, std's override, text that lives until the program
+  ends. The four functions are trusted. `e.category().name()`, a category
+  reference and the program's own category stay rejected.
 
 - **Stone: std::quoted of a known C string** (STN-170).
   `std::cout << std::quoted(s.c_str())` was "inserts a value of type
@@ -81,20 +167,6 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   without one; std::adjacent_difference with a policy needs a result range
   that does not overlap its input, so its in-place form is rejected there.
 
-- **Bronze: output to a stream parameter changes the parameter** (STN-170,
-  BRZ-1). `out << x`, `out << std::setfill(c)` and `std::println(out, ...)`
-  with a std::ostream& or std::iostream& parameter were external effects
-  only, so `PORK_DEPENDS(out, out)` held although the caller can read x or c
-  back (a std::ostringstream, `fill()`). The parameter now depends on itself
-  and on every inserted value, as a local stream does.
-
-- **Stone: the transformed scans' output length** (STN-191).
-  std::transform_inclusive_scan and std::transform_exclusive_scan writing
-  into a std::array (or a built-in array through std::begin) shorter than
-  their input were not rejected, unlike the plain scans: their summary had
-  no reach. A destination too short for the input is now "past the
-  array".
-
 - **Stone: an overwritten iterator is not a stale one** (STN-62). `it =
   v.begin();` after a change of v kept the old iterator's loan alive up to
   the assignment, so `v.push_back(x); it = v.begin(); v.insert(it, y);` was
@@ -119,11 +191,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   checked without the positions STN-191 collects. It now gets them, for its
   own arrays; captured arrays stay rejected.
 
-- **Stone: nested temporary copies of std::locale::classic()**
-  (STN-170). `L::classic() == L(L(L::classic()))` and
-  `L(L(L::classic())).name()`, also with braces, were not-stone, while
-  one level of copy was Stone. They are now Stone. A default-constructed
-  or named locale inside the copies stays rejected.
+- **Stone and Bronze: std::locale::classic() and its copies** (STN-170,
+  BRZ-2). `auto first = std::locale::classic(); const std::locale
+  second(first); return second == first;` was "local variable 'first' has
+  type locale", and `std::locale::classic().name()` was "expression of type
+  const std::locale". Equality between the classic locale and its local or
+  temporary copies, nested to any depth (`L::classic() ==
+  L(L(L::classic()))`, also with braces), and name(), which returns an
+  owning string, are now Stone; this reads no global locale. Bronze reads
+  the operands and writes nothing through the locale. A default-constructed
+  or named locale, facets, imbue and a change of the global locale stay
+  rejected.
 
 - **Stone: std::getline from a temporary std::istringstream** (STN-171).
   `std::getline(std::istringstream(text), line)` was "reads from a stream
@@ -133,41 +211,24 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   kept result, another open mode and the same string as source and target
   stay rejected.
 
-- **Silver via PORK_EQUIVALENT is on by default** (DIA-8).
-  `--silver-via-equivalent` now defaults to on. A loop replacement whose own
-  Silver proof holds only up to a size bound, and whose rounds equal its
-  reference's by induction, is now `silver (via PORK_EQUIVALENT(ref))` for
-  every length.
-  - Previously it was `silver (up to N elements)`.
-  - Its receipt gets a `via` line.
-  - The summary counts the replacement among "N of them via
-    PORK_EQUIVALENT".
-  - When no function calls the replacement and no Gold is asked for, its
-    own proof runs only if the named form fails. A replacement that is
-    already Silver for every length on its own is then also reported as
-    `silver (via PORK_EQUIVALENT(ref))`, with the `via` receipt line,
-    instead of plain `silver`.
-  - `--silver-via-equivalent=false` restores the earlier verdicts.
-  - Naming the option without Silver is still an error. Leaving it out is
-    not.
-
-- **Stone: std::filesystem::path from a string literal in a range-for**
-  (STN-35). Two loops over string literals are now Stone:
-  `for (const char* p : {"a/b.txt", "c"}) n += std::filesystem::path(p)...`
-  and `for (const std::filesystem::path p : {...})`.
-  - The first was "a pointer from a list of literals must only be read".
-    The second was "requires a const char pointer or std::string".
-  - Both need std's constructor with the default format. It copies the
-    characters into the path.
-  - Another format, a user conversion, and a kept reference to the
-    temporary path's storage stay rejected.
-
-- **Stone: shortening a by-value std::string_view changes nothing of the
-  caller's** (STN-62). `remove_prefix` and `remove_suffix` had no line in
-  summaries/std.txt, so they counted as writes through the view. A
-  function that shortens its own view parameter, called in a range-for
-  over string literals, was therefore rejected as changing 'a literal'.
-  Both are now `self`, as the standard says ([string.view.modifiers]).
+- **Stone and Silver: a range-for over string literals** (STN-35, STN-62,
+  SLV-187). `for (const char* word : {"low", "", "high"}) std::cout <<
+  word;` was "range-for over std::initializer_list<const char *> (expected
+  std::vector, ...)". A braced list of ordinary string literals, or an
+  empty list, is now a range. The loop variable may copy the pointer or bind
+  it by const reference, and is read only as the text of a supported std
+  call or stream insertion; a std::string loop variable copies the text.
+  Silver visits the literals in order.
+  - A std::filesystem::path made from the pointer
+    (`std::filesystem::path(p)`), or a `const std::filesystem::path` loop
+    variable, is Stone with std's constructor and the default format, which
+    copies the characters into the path.
+  - std::string_view's remove_prefix and remove_suffix are now `self` in
+    summaries/std.txt ([string.view.modifiers]), so a function that
+    shortens its own by-value view may be called with the loop variable.
+  - Writing through or keeping the pointer ("a pointer from a list of
+    literals must only be read"), another path format, a user conversion
+    and a kept reference to the temporary path's storage stay rejected.
 
 - **Stone: the same lvalue twice as emplace arguments** (STN-168).
   `m.emplace_hint(m.end(), k, k)`, `m.emplace(k, k)`, `m.try_emplace(k, k)`
@@ -179,9 +240,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 - **Silver: a std::initializer_list named in PORK_DEPENDS_RESULT**
   (SLV-187). `PORK_DEPENDS_RESULT(xs)` on an initializer_list parameter
-  made Silver refuse the function as "used other than through size,
-  begin, end or a range-for". The annotation is not run, so it is no
-  longer counted as a use. The same holds for PORK_DEPENDS.
+  made Silver refuse the function as "std::initializer_list used other
+  than through size, begin, end or a range-for". The annotation is not
+  run, so it is no longer counted as a use. The same holds for
+  PORK_DEPENDS.
 
 - **Stone: output of a std::filesystem::directory_entry** (STN-170).
   `std::cout << entry` was "inserts a value of type const directory_entry".
@@ -191,32 +253,65 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 - **Silver: printing through a const base reference** (SLV-42): writing to
   std::cout (or another standard stream) no longer counts as a possible
   change to the object a `const Base&` local refers to, so
-  `std::cout << b.area() << b.perimeter()` is translated.
+  `std::cout << b.area() << b.perimeter()` is translated. It was "const
+  reference 'b' to a base would be a copy in C, and 'operator<<' may change
+  what it refers to while it is used later".
 
-- **Silver: local pointers assigned before every read** (SLV-50): a plain
-  local pointer declared without an initializer, which Stone accepts when
-  it is assigned before every read, is now translated too.
+- **Stone and Silver: a local pointer assigned before every read**
+  (STN-17, SLV-50). `int* p; if (left) p = &a; else p = &b; return *p;` was
+  "local variable 'p' is not initialized", in C and in C++. A plain local
+  pointer to an object of a supported type (not an array, not a pointer)
+  now follows the rule for scalars: it must be assigned on every path
+  before it is read. Writing `*p` reads p, and its loans and null values
+  merge as usual. Silver translates such a pointer. Taking `&p` before the
+  assignment, a capture by a lambda, arrays of pointers and pointer fields
+  stay rejected.
 
 ### Stone and Silver
-- **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
-  `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
-  initialized". A local std::array of scalars (also of std::arrays of
-  scalars) without initialiser now counts as written by a call that fills
-  all of it: `a.fill(v)`, `std::fill(a.begin(), a.end(), v)` or
-  `std::ranges::fill(a, v)`. A read or an element write before it, a
-  partial fill and a fill that reads a stay rejected. Silver starts it from
-  an arbitrary value.
 
-- **Stone: generate and the counted fills before use** (STN-17).
-  `std::generate(a.begin(), a.end(), g)`, `std::ranges::generate(a, g)`,
-  and `std::generate_n` / `std::fill_n` / `std::ranges::generate_n` from
-  the start of a with exactly its length (`a.size()`, `std::size(a)` or the
-  constant N) now write a whole local array or std::array without
-  initialiser. A shorter or longer count, another start, a generator that
-  reads the array, or a call in a try block whose handler reads it, stay
-  rejected. std::ranges::generate and std::ranges::generate_n are now
-  trusted, with the roles of the std:: forms. Silver does not translate
-  generate yet: write a counted for loop for a Silver proof.
+- **Stone and Silver: a local array filled or generated before use**
+  (STN-17, SLV-97, SLV-217). `std::array<int, 4> a; a.fill(7);` was "local
+  variable 'a' is not initialized".
+  - A local std::array of scalars (also of std::arrays of scalars) without
+    initialiser now counts as written by a call that fills all of it:
+    `a.fill(v)`, `std::fill(a.begin(), a.end(), v)` or
+    `std::ranges::fill(a, v)`.
+  - `std::generate(a.begin(), a.end(), g)`, `std::ranges::generate(a, g)`,
+    and `std::generate_n` / `std::fill_n` / `std::ranges::generate_n` from
+    the start of a with exactly its length (`a.size()`, `std::size(a)` or
+    the constant N) write a whole local array or std::array without
+    initialiser.
+  - A read or an element write before the call, a partial fill, a shorter
+    or longer count, another start, a fill or generator that reads the
+    array, and a call in a try block whose handler reads it stay rejected.
+  - std::ranges::generate and std::ranges::generate_n are now trusted,
+    with the roles of the std:: forms. They were "calls
+    'std::ranges::__generate_fn::operator()<...>' with no definition".
+  - Silver starts such an array from an arbitrary value. It translates a
+    discarded std::generate or std::generate_n, also the std::ranges
+    forms, over scalar elements of arrays and sequences: it checks the
+    destination (for the counted form, the room left) and calls the
+    generator once per position, in order. The generator is a nullary
+    function, a known function pointer or a lambda. The algorithm may copy
+    a mutable lambda that STN-40 admits, so each call may start from any
+    earlier state. A used result, an execution policy and a non-scalar
+    result are not translated.
+
+- **Stone: generate and fill on a bounded part of an array** (STN-191).
+  `std::fill_n(row + 5, 4, 17)` on an `int (&)[9]` parameter was "pointer
+  arithmetic or ordering: +", `std::generate_n(v, 4, g)` on a local `int
+  v[4]` was "unsupported cast: ArrayToPointerDecay", and
+  `std::fill(packet.data(), packet.data() + 4, -1)` was "pointer arithmetic
+  or ordering: +". std::fill_n and std::generate_n may now start at a
+  position in an array of known bound when the nonnegative constant count
+  fits what is left; the result must be discarded or kept only as a
+  position for std::distance from the start. std::fill and std::generate
+  may take `[c.data(), c.data() + k)` of a vector or span for a constant k
+  when the size is known to be at least k: from the declaration just
+  before (a vector with a constant size or a braced list, a span of a
+  built-in array), or from a test of the same c (`if (c.size() < k)
+  return;`, or the first statement under `c.size() >= k`), with no change
+  of the size in between.
 
 - **Stone: a std::fstream& parameter** (STN-171). A non-const
   `std::fstream&` parameter was "not supported here". It is now followed as
@@ -224,11 +319,308 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   seek or flush first, as the caller's last direction is unknown), and
   none of std::fstream's own members (open, close, is_open, swap, rdbuf).
 
-- **Receipt: a warning for a via verdict whose reference is not
-  exported** (DIA-8). `--receipt-out` warns when a function's `via` line
-  names a reference with no line in the same receipt: "'I' is Silver via
-  PORK_EQUIVALENT('R'), which the receipt does not export: clients read
-  'I' as Stone". The receipt itself is unchanged.
+- **Stone and Bronze: std::initializer_list locals and const& parameters**
+  (STN-71, BRZ-2, SLV-187).
+  - `auto xs = {x, 7};` and `std::initializer_list<int> xs{x, 7};` were
+    "local variable 'xs' has type std::initializer_list<int>
+    (std::initializer_list is only allowed as a parameter), or as a const
+    local initialised by a braced list". A directly braced local list need
+    no longer be const if it is used only for size, begin, end, a range-for
+    and copying. A direct local copy reads the same array under the same
+    rules, and a pointer from begin() or end() keeps its bounds. Any other
+    local list is now "std::initializer_list requires a read-only local".
+    Silver translates these locals.
+  - `int add_items(const std::initializer_list<int>& xs)` was "parameter
+    'xs' has type const Numbers & (field '_M_array' of
+    std::initializer_list<int> has type iterator)". A const lvalue
+    reference to a list of non-volatile arithmetic elements now borrows the
+    caller's list and its array. The array made for a braced argument lives
+    to the end of the full-expression, so a pointer kept from it "borrows a
+    temporary", and `*xs.begin()` on a list not known to be nonempty "may
+    be null".
+  - In Bronze, an element of a list parameter read in a range-for, by value
+    or const reference, and `*xs.begin()` depend on the list. They were
+    "flow not computed: read through a pointer".
+
+- **Stone and Silver: a static constexpr list in a function** (STN-71,
+  STN-22, STN-64, SLV-187). `static constexpr auto points = {6, -2, 8};
+  for (int point : points) total += point;` was "local variable 'points'
+  has static storage". Such a list of const arithmetic values, whose own
+  braced initializer gives its array static storage, may now be read by
+  size() and by a range-for by value. Bronze counts no input for it, and
+  Silver uses an array of its values. On a nonempty list, `constexpr auto
+  pair = std::ranges::minmax(data);` (also std::ranges::minmax_element)
+  may feed static_assert and nothing else; Silver leaves it out. A copy of
+  the list, its address or an element's, and thread_local stay rejected.
+
+- **Stone: an immediately called lambda that borrows a parameter**
+  (STN-147). `return [&input] { return input.volts(); }();` with a `const
+  Sensor&` parameter of a polymorphic class was "lambda captures 'input' of
+  type const Sensor & (Sensor is polymorphic)", and `[&] { return code[5];
+  }()` with a `const int (&)[6]` parameter was "lambda captures 'code' of
+  type const int (&)[6]". For an immediate call only, a capture by
+  reference may now name a port reference parameter (STN-54), a reference
+  to a built-in array of known bound (STN-75) or a by-value
+  std::initializer_list parameter (STN-71). A stored lambda, a lambda
+  passed to another function and a capture by copy get no such permission.
+
+- **Stone: a size used as a condition** (STN-89, STN-112).
+  `data.size() ? *data.begin() : 0` and `if (!data.size()) return -1;` on
+  an initializer_list, and `std::size(v) ? *v.data() : 0` (also
+  std::ranges::size), were "dereferences a pointer, which may be null". A
+  size used directly as a condition now tests non-emptiness, as
+  `size() > 0` does.
+
+- **Stone: std::as_bytes** (STN-41). `auto bytes = std::as_bytes(data);`
+  of a std::span was "calls 'std::as_bytes<...>' with no definition". It
+  is now trusted: the read-only byte view borrows what the span borrows,
+  with the same lifetime and invalidation. std::as_writable_bytes stays
+  untrusted.
+
+- **Stone: std::experimental::source_location** (STN-215).
+  `unsigned line(Location at = Location::current())` with the Library
+  Fundamentals TS type was "parameter 'at' has type Location (field
+  '_M_file' of std::experimental::source_location has type const char *)".
+  Where the library provides it, it is now allowed as std::source_location
+  is: by value or const reference, current() as a default argument, line()
+  and column() as numbers, file_name() and function_name() as terminated
+  text that borrows the object. current() with explicit arguments is
+  rejected.
+
+- **Stone: the intersection of two std::filesystem::perms** (STN-174).
+  `(mask & perms::owner_read) != perms::none` was "calls
+  'std::filesystem::operator&' with no definition". The built-in trust has
+  `std::filesystem::operator&(perms,perms)`, which reads two enum values
+  and no file system state. Another operator& of the same name is not
+  covered.
+
+- **Stone: a bounded std::counted_iterator** (STN-35).
+  `std::counted_iterator it(values.begin(), 3); while (it !=
+  std::default_sentinel) { sum += *it; ++it; }` was "calls
+  'std::counted_iterator<...>::counted_iterator' with no definition". A
+  local counted_iterator may now follow a local std::vector or std::list
+  with a known number of elements from braces. It starts at begin() or
+  cbegin(), optionally moved by a constant, with a count that fits. A
+  dereference needs an element left. A loop against std::default_sentinel
+  may advance once per iteration. Other uses of the iterator, or of its
+  container in that block, are "bounded std::counted_iterator ...".
+
+- **Stone and Silver: `__func__` as text** (STN-170, SLV-45). `std::cout <<
+  __func__` was "inserts a value of type const char * into std::cout", and
+  `const char* label = (__func__);` was "unsupported cast:
+  ArrayToPointerDecay". `__func__` is now a terminated C string with static
+  storage. Silver gives each function its own array, the name followed by
+  a NUL.
+
+- **Stone and Silver: the name of a std::type_index** (STN-212, SLV-45).
+  `std::cout << std::type_index(typeid(double)).name();` was "inserts a
+  value of type const char *", and `const char* text =
+  std::type_index{typeid(x)}.name();` was "expression of type const
+  std::type_index". A temporary std::type_index made directly from a typeid
+  expression may now give its name(), text that outlives the index. Its
+  constructor and name() are trusted. Silver evaluates a potentially
+  evaluated typeid operand once and reports the text as
+  `std::type_index name of size <= N`. A stored index stays rejected.
+
+- **Stone and Silver: a conditional choice of output** (STN-170, SLV-138).
+  `ready ? std::cout << "count " << count : std::cout << "pending";` and
+  `ok ? (std::cout << 'y') : (std::cerr << 'n');` were "expression of type
+  basic_ostream<char, std::char_traits<char>> (ConditionalOperator)". Each
+  branch is now checked as an insertion chain of its own, on a standard
+  stream or a std::ostream& parameter, and only the chosen one runs. Silver
+  evaluates the condition once and runs the chosen chain. Keeping or
+  passing on the stream the expression gives stays rejected.
+
+- **Bronze and Silver: output in comma statements and for steps** (BRZ-2,
+  SLV-138, SLV-108). `std::cout << a, std::cout << (n = x);` and an
+  insertion as the step of a for loop were Stone, but Bronze gave "flow not
+  computed: call of 'std::basic_ostream<char>::operator<<' changes an
+  object that is not a known place". Bronze now gives each insertion chain
+  its effect on the stream before the next operand. Silver translates an
+  insertion chain or a conditional insertion in a discarded comma
+  statement, in order, and as a for step, which runs on fallthrough and
+  continue and not on break; it was "cannot translate to C: call to
+  trusted member function 'std::basic_ostream<char>::operator<<'". An
+  overloaded comma is still a call.
+
+- **Stone and Silver: a flag update in a literal separator** (STN-20,
+  STN-170, SLV-108). `std::cout << (first ? (first = false, ":") : "|")`
+  was "inserts a value of type const char *". A standard narrow stream or a
+  std::ostream& parameter may now receive such a separator: the condition
+  reads a bool, one arm assigns false, true, 0 or 1 to a local bool or bool
+  value parameter with a built-in comma before its literal, and both arms
+  end in string literals. Not in a try block, and not for a captured or
+  borrowed flag ("side effect in a literal separator").
+
+- **Stone: a local char array as a separator** (STN-170). `char
+  tag[]{0, ':', 0}; std::cout << tag;` was "inserts a value of type const
+  char *". A local plain char array with a braced list of character and
+  integer literals, whose last byte is zero, may now be inserted directly.
+  It may also be read at a constant index and assigned at a constant index
+  before the last byte; `*tag` is `tag[0]`. Captures and escaping aliases
+  stay rejected.
+
+- **Stone: a literal suffix chosen by a bool** (STN-170, STN-39).
+  `std::cout << ("+42" + hide)`, `std::puts("." + skip)` and the same as a
+  `%s` argument, with a bool hide or skip, were "inserts a value of type
+  const char *", "'puts' of a C string whose text is not known to end" and
+  "argument 2 of 'printf' has type const char *". A nonempty ordinary
+  literal plus a bool points into the same literal, at most to its
+  terminating zero, and is now allowed at the output. An integer offset, a
+  user conversion, a further step and keeping the pointer stay rejected.
+
+- **Stone: std::min of string literals by their first character**
+  (STN-170). `std::cout << std::min({"peach", "fig", "plum"}, [](const
+  char* a, const char* b) { return *a < *b; });` was "inserts a value of
+  type const char *". The initializer_list overload with exactly this
+  comparator over a nonempty list of ordinary literals now gives a pointer
+  to static text; the verdict names `strict weak order 'lambda at line N'`.
+  The reference-returning overload stays rejected.
+
+- **Stone and Bronze: output on a temporary std::ofstream** (STN-170,
+  BRZ-2). `std::ofstream{"sample.log"}.put(value);` was "expression of type
+  __ostream_type (CXXMemberCallExpr)", and `std::ofstream("sample.log");`
+  was "expression of type std::ofstream (CXXFunctionalCastExpr)". A
+  temporary std::ofstream, default-constructed or opened on an ordinary
+  literal path in the default mode, may now be discarded in the same
+  statement, alone, after one put(c), or after insertions of arithmetic
+  values and string literals. The verdict carries `output std::ofstream`.
+  Opening and writing may fail; no successful write is assumed. Bronze
+  records the output as an external effect that reads its arguments.
+
+- **Stone, Bronze and Silver: std::random_device** (STN-171, STN-21,
+  BRZ-2, SLV-152). `return std::random_device{}();` was "expression of type
+  std::random_device (MaterializeTemporaryExpr)", `rd.entropy()` on a local
+  device was "expression of type const std::random_device", and
+  `std::random_device source("default");` was "'source' borrows a temporary
+  ... '"default"'".
+  - A default-constructed temporary device drawn at once is one input
+    effect, and its result may seed an engine (STN-145).
+  - entropy() of a local device is allowed, and a local device may take a
+    string literal as its token.
+  - Both carry `input std::random_device`. In Bronze the result of a draw
+    depends on no parameter and keeps the input assumption.
+  - Silver gives each draw an arbitrary unsigned int; two draws may differ.
+    entropy() is a double from 0 to the number of bits of unsigned int.
+  - A token that is not a literal, and a draw in an expression with
+    another side effect, stay rejected.
+
+- **Stone and Silver: an empty std::array without initialiser** (STN-15,
+  SLV-79). `std::array<unsigned, 0> codes;` was "local variable 'codes' is
+  not initialized". A std::array of zero elements has nothing to
+  initialise ([array.zero]). Reading an element is still rejected, or is a
+  failed precondition in Silver (`std::array::front`: !empty()).
+
+- **Stone: a local std::regex and std::smatch** (STN-171).
+  `std::regex pattern("a(b)(cd)"); return pattern.mark_count();` was "local
+  variable 'pattern' has type std::regex (template argument
+  std::regex_traits<char> of std::basic_regex<char> is not a value type
+  ...)".
+  - A local std::regex may be default-constructed or built from an ordinary
+    literal with the default syntax, when the pattern is ASCII letters and
+    digits with balanced, unnested groups. mark_count() is allowed. The
+    verdict carries `input std::locale` and `throws std::regex_error`.
+  - In a straight-line function, std::regex_search or std::regex_match may
+    fill a local std::smatch from a const local std::string made from a
+    literal. ready(), empty(), size(), prefix(), suffix(), a submatch at a
+    literal index and str() as an owning string may be read; each match
+    borrows the source string. No match is assumed.
+  - Copies of the regex, other patterns or flags, and results that escape
+    stay rejected.
+
+- **Stone and Bronze: the fields of a local std::tm** (STN-14, BRZ-2,
+  BRZ-7). `const std::tm stamp{}; return stamp.tm_hour;` was "local
+  variable 'stamp' has type const std::tm (field 'tm_zone' of tm has type
+  const char *)". A local std::tm initialised with empty braces may now be
+  used for direct reads and plain assignments of its standard int fields
+  (tm_sec to tm_isdst). Bronze follows each field on its own, the empty
+  braces read no input, and they are not reported as having no effect when
+  a standard field is used. Copies, aliases, the pointer fields and the
+  time conversion functions stay rejected.
+
+- **Stone and Bronze: a local std::stacktrace** (STN-171, BRZ-2).
+  `const auto trace = std::stacktrace::current(); return trace.size();` was
+  "local variable 'trace' has type const basic_stacktrace<...> (... is not
+  a trusted type ...)". Where available, a local std::stacktrace may be
+  default-constructed or made by current() (`input
+  std::stacktrace::current`). size(), empty(), and an entry from `at(k)`
+  with a literal k (`throws std::out_of_range`) or the const reference of
+  a range-for, read as bool or by source_line(), are allowed. Bronze
+  follows such entries in a range-for. A change of the trace and escaping
+  entries or iterators stay rejected.
+
+- **Stone: identical branches of a feature test** (STN-131).
+  `#if __cpp_lib_x` / `return x ^ 3;` / `#else` / `return x ^ 3;` /
+  `#endif` in a function body was "is written in code under a condition on
+  __cpp_lib_x". A test of one `__cpp_` macro whose two arms hold the same
+  single-line return of an integer expression (literals, local integers,
+  built-in operators, no assignment) now gives the same tokens either way
+  and is checked as usual. Other directives, macros, calls and other
+  macro names stay rejected.
+
+- **Stone: element loans across a swap of local vectors** (STN-95,
+  SLV-177, BRZ-3). `auto i = std::next(left.begin()); int& a =
+  left.front(); left.swap(right); return *i ^ a;` was "changes 'left'
+  while 'i' borrows 'left[*]'". After a member swap of two distinct local
+  vectors of arithmetic elements (not bool), a reference from front() or
+  back(), or a saved begin() iterator (also moved by a constant std::next)
+  that is only dereferenced, now follows its element to the other vector,
+  with that vector's changes and lifetime. The end position and other loans
+  are checked as before. Silver does not translate such a swap ("vector
+  swap with a saved element"), and Bronze gives "flow not computed".
+
+- **Bronze: `*a` of a local array is `a[0]`** (BRZ-2). `char a[]{0, 0}; *a
+  = x; return a[0];` was "flow not computed: assignment to something that
+  is not a known place". A direct dereference of a nonempty local array of
+  fixed size now names its first element, for reads and writes.
+
+- **Silver: an unreachable diagnostic output** (SLV-70). Under
+  `PORK_PRE(level <= 40)`, `if (level <= 40) return level;
+  std::puts("level too high"); return 0;` was "not silver (model limit):
+  line N is never reached in the proof". A discarded output call of
+  STN-170 with constant
+  arguments (literal text, a checked literal format, a standard stream,
+  scalar literals or constexpr values that fit) now counts as a constant
+  return does: the warning `this statement is never reached (dead code)`.
+  Output of a variable, or a call of the program's code, still makes the
+  function not Silver.
+
+### Changes to the output
+
+- **std::system** (STN-23). Its rejection was "calls 'system' with no
+  definition in the analysed sources (trust it with 'std::system' in a
+  trust file)". It now gives the effects instead of suggesting a trust
+  entry: "(a null argument queries command processor availability, other
+  arguments may execute external commands)".
+
+- **Bronze: fewer "has no effect" warnings for outputs** (BRZ-7, BRZ-8).
+  `out = 0; out = next_value(4);` with an `int&` parameter gave "warning:
+  the assignment to 'out' has no effect", although a caller that catches an
+  exception from the call can see the first store. A store to an output, a
+  field or `*this` is no longer reported when a call that may throw (a
+  function of the program without noexcept, std::make_unique) comes before
+  the next overwrite. The verdict and the flow are unchanged.
+
+### Documentation
+
+- **New help entries**, named by the rejections they explain:
+  HLP-FILE-1 (`FILE*` from std::fopen; use file streams), HLP-STRSTREAM-1
+  (std::strstream; use the string streams), HLP-LOCALE-1 (std::setlocale;
+  set the locale once in main), HLP-MBSTATE-1 (std::mbstate_t; decode UTF-8
+  over a std::string_view), HLP-STREAMBUF-1 (a class derived from
+  std::streambuf; take a std::ostream& parameter), HLP-VOID-1 (`void*`, as
+  for std::qsort and std::malloc; use the typed counterparts),
+  HLP-VOLATILE-1 (a volatile object; return the result, or std::atomic
+  outside Stone code) and HLP-FENV-1 (the `<cfenv>` functions; check the
+  operands or std::isfinite of the result).
+
+- **docs/reasons.md**: a section on a missing definition and the trust
+  name pork suggests: what to check before adding a trust line.
+
+- **Why some forms stay rejected**: spec/1_stone.txt now explains, with
+  corpus cases, a std::vector of std::thread joined at the end (STN-169),
+  direct lock(), try_lock() and unlock() calls (STN-238), the program's
+  monetary facets (STN-7) and a std::ostringstream field (STN-230).
 
 ## 0.20.0
 
