@@ -869,16 +869,6 @@ Reason Checker::formatArguments(const CallParts& c) {
   return std::nullopt;
 }
 
-// printf, fprintf, puts and putchar of the C library.
-std::string Checker::cOutputName(const FunctionDecl& fd) {
-  if (!inSystemHeader(fd) || fd.getIdentifier() == nullptr) return "";
-  const DeclContext* dc = fd.getDeclContext()->getRedeclContext();
-  if (!dc->isTranslationUnit() && !(dc->isNamespace() && cast<NamespaceDecl>(dc)->getName() == "std")) return "";
-  StringRef n = fd.getName();
-  if (n == "printf" || n == "fprintf" || n == "puts" || n == "putchar") return n.str();
-  return "";
-}
-
 // STN-170: printf and fprintf(stdout|stderr) with an ordinary string
 // literal as the format, which clang's format analysis reads: every
 // conversion takes one argument whose type matches it exactly (or after

@@ -1252,9 +1252,13 @@ SLV-70  Dead code that cannot fail
 When no part of the proved program bounds the model (no size assumed at most
 --vector-bound; loops are covered by the unwinding assertions), the proof
 covers every input the preconditions allow, so a statement it never reaches
-is dead. When every such statement is `return;` or a return of a constant
-without side effects whose value fits the return type, pork shall report a
-warning `this statement is never reached (dead code)` for each instead of
+is dead. A dead statement may be an empty return, a return of a constant
+without side effects whose value fits the return type, or a discarded
+STN-170 output call such as std::puts("unexpected") with constant arguments.
+For output, only literal text, checked literal formats, standard streams
+and fitting scalar literals or constexpr values qualify. Calls of user
+code do not qualify. When every dead statement has one of these forms,
+pork shall report a warning `this statement is never reached (dead code)` for each instead of
 the SLV-52 verdict, and the function stays silver. Otherwise SLV-52 applies
 unchanged: dead code that could fail, and code reached only beyond the
 model's bounds, is not silver.

@@ -21,6 +21,17 @@
 
 namespace pork {
 
+// printf, fprintf, puts and putchar of the C library.
+inline std::string cOutputName(const clang::FunctionDecl& fd) {
+  using namespace clang;
+  if (!library::systemDeclaration(fd) || fd.getIdentifier() == nullptr) return "";
+  const DeclContext* dc = fd.getDeclContext()->getRedeclContext();
+  if (!dc->isTranslationUnit() && !(dc->isNamespace() && cast<NamespaceDecl>(dc)->getName() == "std")) return "";
+  StringRef n = fd.getName();
+  if (n == "printf" || n == "fprintf" || n == "puts" || n == "putchar") return n.str();
+  return "";
+}
+
 // En ström eller strömbuffert ur <ios>, <istream>, <ostream>, <fstream>,
 // <sstream>, <spanstream> eller <syncstream> (mallens namn).
 inline bool streamTemplate(const std::string& name) {

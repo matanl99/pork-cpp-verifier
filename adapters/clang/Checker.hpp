@@ -918,7 +918,6 @@ class Checker {
   static bool printsOutput(const FunctionDecl& fd);
   static bool formattable(const Expr* arg);
   Reason formatArguments(const CallParts& c);
-  static std::string cOutputName(const FunctionDecl& fd);
   Reason cOutput(const CallParts& c, const std::string& name, bool effectHere);
   Reason ostreamIterator(const CallParts& c, const CXXConstructorDecl& ctor);
   Reason callWith(const CallParts& c, bool effectHere);

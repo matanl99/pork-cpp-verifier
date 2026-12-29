@@ -120,20 +120,57 @@ std::string Translator::reached(const Stmt* s) {
          quoted(std::string(kReachMarker) + " " + out_.name + " " + std::to_string(id)) + ");\n#endif\n";
 }
 
-// SLV-70: en sats som inte kan ge ett körtidsfel: `return;` eller `return`
-// av en konstant utan sidoeffekter, vars värde ryms i returtypen.
-bool Translator::harmless(const Stmt* s) const {
-  const auto* r = dyn_cast<ReturnStmt>(s);
-  if (r == nullptr) return false;
-  const Expr* v = r->getRetValue();
-  if (v == nullptr) return true;
-  if (v->HasSideEffects(ctx_)) return false;
+namespace {
+bool formattedOutput(const FunctionDecl& fd) {
+  if (pork::library::projectDeclaration(fd)) return false;
+  const std::string n = fd.getQualifiedNameAsString();
+  return n == "std::print" || n == "std::println" || n == "fmt::print" || n == "fmt::println";
+}
+
+// Keep the conversion check also for arguments such as putchar(large).
+bool fittingConstant(const Expr* v, ASTContext& ctx) {
+  if (v->HasSideEffects(ctx)) return false;
   Expr::EvalResult outer;
-  if (!v->EvaluateAsRValue(outer, ctx_) || outer.HasSideEffects || outer.HasUndefinedBehavior) return false;
+  if (!v->EvaluateAsRValue(outer, ctx) || outer.HasSideEffects || outer.HasUndefinedBehavior) return false;
   if (!outer.Val.isInt()) return outer.Val.isFloat();
   Expr::EvalResult inner;
-  if (!v->IgnoreParenImpCasts()->EvaluateAsRValue(inner, ctx_) || !inner.Val.isInt()) return false;
+  if (!v->IgnoreParenImpCasts()->EvaluateAsRValue(inner, ctx) || !inner.Val.isInt()) return false;
   return llvm::APSInt::isSameValue(inner.Val.getInt(), outer.Val.getInt());
+}
+
+// SLV-70: a discarded STN-170 output call has no check of its own.
+// Do not infer this from a name alone, or fold a call of user code just
+// because it happens to be evaluable at compile time.
+bool constantOutput(const CallExpr& call, ASTContext& ctx) {
+  const FunctionDecl* fd = call.getDirectCallee();
+  if (!fd || (cOutputName(*fd).empty() && !formattedOutput(*fd))) return false;
+  for (const Expr* arg : call.arguments()) {
+    const Expr* value = withoutConversions(arg);
+    if (isa<StringLiteral>(value) || formatStringFromLiteral(value) || standardFile(arg) ||
+        !standardStream(arg).empty())
+      continue;
+    if (const auto* ref = dyn_cast<DeclRefExpr>(value)) {
+      const auto* var = dyn_cast<VarDecl>(ref->getDecl());
+      if (!var || !var->isConstexpr()) return false;
+    } else if (!isa<IntegerLiteral, CharacterLiteral, CXXBoolLiteralExpr, FloatingLiteral>(value)) {
+      return false;
+    }
+    if (!fittingConstant(arg, ctx)) return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool Translator::harmless(const Stmt* s) const {
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) {
+    const Expr* v = r->getRetValue();
+    return !v || fittingConstant(v, ctx_);
+  }
+  const auto* e = dyn_cast<Expr>(s);
+  if (!e) return false;
+  if (const auto* full = dyn_cast<FullExpr>(e)) e = full->getSubExpr();
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreParens());
+  return call && constantOutput(*call, ctx_);
 }
 
 // En gren eller loopkropp: en ensam sats får block, så att markören hör till grenen.
@@ -475,9 +512,7 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   }
   if (const auto* call = dyn_cast<CallExpr>(e)) {
     const FunctionDecl* fd = call->getDirectCallee();
-    if (fd == nullptr || pork::library::projectDeclaration(*fd)) return std::nullopt;
-    std::string n = fd->getQualifiedNameAsString();
-    if (n != "std::print" && n != "std::println" && n != "fmt::print" && n != "fmt::println") return std::nullopt;
+    if (fd == nullptr || !formattedOutput(*fd)) return std::nullopt;
     if (call->getNumArgs() > 0 && streamParameter(call->getArg(0)) == "std::iostream&")
       return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
     for (const Expr* a : call->arguments()) {
