@@ -109,6 +109,9 @@ struct Query {
   // DIA-8: the loop-free obligations O2 and O3, and how the rounds compare
   // ("4 against 1"); empty when the pair does not have the forms.
   std::vector<std::string> rounds{};
+  // With an explicit POST these are supplementary checks only. Their
+  // answers cannot replace the bounded comparison or award Diamond.
+  std::vector<std::string> goldRounds{};
   std::string roundsWords{};
   // DIA-8 (--silver-via-equivalent): the loop-free safety queries S1, S2,
   // L1 and L2 of the implementation, and whether its start is a constant
@@ -268,11 +271,11 @@ void roundsUnsafe(const FactsMap& facts, const Query& q, Verdict& v, const std::
 // induction over rounds (byRounds), its reference is Silver for every
 // length, its start is a constant expression (S0), and S1, S2, L1 and L2
 // hold with an answer. A Gold verdict its own bounded proof gave keeps the
-// bound, as does anything that failed: the own proof decides. When S1 or S2
-// fails, the verdict gets a note.
-void silverVia(const FactsMap& facts, const Evidence& verdicts, const Query& q, Verdict& v, IProver& prover) {
+// bound. Only the Silver proof is named in that case. An unsuccessful
+// attempt to supply this extra information leaves the report unchanged.
+void silverVia(const FactsMap& facts, const Evidence& verdicts, const Query& q, Verdict& v, IProver& prover,
+               bool keepGold) {
   if (v.kind != Verdict::Kind::silver || v.sizeBound == 0 || !v.provedFor.empty() || q.safety.empty()) return;
-  if (v.gold.status == GoldResult::Status::proved && !q.alternative) return;
   const auto& ref = v.diamond->binding.reference;
   auto r = facts.find(ref);
   if (r == facts.end()) return;
@@ -286,7 +289,13 @@ void silverVia(const FactsMap& facts, const Evidence& verdicts, const Query& q, 
   for (std::size_t k = 0; k < q.safety.size(); ++k) {
     auto o = prover.prove(q.safety[k]);
     if (o && o->empty()) continue;
-    if (o && k < rounds) roundsUnsafe(facts, q, v, o->front().description);
+    if (!keepGold && o && k < rounds) roundsUnsafe(facts, q, v, o->front().description);
+    return;
+  }
+  if (keepGold) {
+    // A separate Silver result for the report. Keep Gold's assumptions
+    // and bound, and do not make its receipt depend on the reference.
+    v.silverVia = r->second.name;
     return;
   }
   // The own proof's bound on the span (`std::span size <= 16`) no longer
@@ -347,6 +356,7 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   Query q{f.usr, setup, covered, compare, pair->bounded || spanBound.has_value(), a.alternative,
           spanBound.value_or(0), scope, i.proofDomain};
   q.rounds = roundObligations(facts, verdicts, i, r, *program, q.roundsWords, q.safety);
+  if (!i.goldEntry.empty()) q.goldRounds.swap(q.rounds);
   q.startConstant = i.comparison.rounds && i.comparison.rounds->startConstant;
   return q;
 }
@@ -495,6 +505,15 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         d.detail = "the implementation has a line its proof never reaches";
       } else {
         d.status = "equal";
+        // For a bounded explicit POST the extra queries only support
+        // a Silver note. They cannot change the comparison or Gold.
+        const bool ownGold = v.gold.status == GoldResult::Status::proved;
+        if (viaEquivalent && v.sizeBound && ownGold && !q.goldRounds.empty() &&
+            std::ranges::all_of(q.goldRounds, [&](const std::string& program) {
+              auto answer = prover.prove(program);
+              return answer && answer->empty();
+            }))
+          silverVia(facts, verdicts, q, v, prover, true);
         // A nonempty domain and two legal scalar outputs give a
         // restricting postcondition. Choose another scalar value.
         if (q.alternative) v.gold = {GoldResult::Status::proved};
@@ -504,7 +523,7 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
         if (byRounds) d.detail = "by induction over rounds (" + q.roundsWords + ")";
         else if (!roundsNote.empty() && q.bounded) d.detail = "size bound limits coverage; " + roundsNote;
         if (q.spanBound && (!v.sizeBound || q.spanBound < v.sizeBound)) v.sizeBound = q.spanBound;
-        if (byRounds && viaEquivalent) silverVia(facts, verdicts, q, v, prover);
+        if (byRounds && viaEquivalent) silverVia(facts, verdicts, q, v, prover, ownGold && !q.alternative);
         // DIA-8: the forms hold and the rounds were not refuted, but O2 or
         // O3 gave no answer. A round with a run-time error for some
         // accumulator (S1, S2) is one cause: then the function's own

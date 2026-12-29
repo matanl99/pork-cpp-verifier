@@ -105,7 +105,7 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
       }
       if (silver && !v.provedFor.empty()) os += " (proved for " + v.provedFor + ")";
       // DIA-8: Silver for every length through the reference's proof.
-      if (silver && !v.silverVia.empty()) os += " (via PORK_EQUIVALENT(" + v.silverVia + "))";
+      if (silver && !v.sizeBound && !v.silverVia.empty()) os += " (via PORK_EQUIVALENT(" + v.silverVia + "))";
       bool said = false;
       std::string trace;  // the reason's lines after its first, at the end
       if (notBronze) {
@@ -362,7 +362,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       [[fallthrough]];
     case Mark::silver:
       ++counts_[0];
-      if (v.sizeBound != 0) ++boundedSilver_;
+      if (v.sizeBound != 0 && v.silverVia.empty()) ++boundedSilver_;
       if (contracted) ++contractedSilver_;
       if (!v.silverVia.empty()) ++viaSilver_;
       if (!v.provedFor.empty())
@@ -456,6 +456,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
            << displayLocation(d.binding.location) << ", domain " << d.domain << ", " << d.status << '\n';
       for (const auto& h : d.shared) out_ << "  shared helper " << h << '\n';
       if (!d.detail.empty() && !v.reason.contains(d.detail)) out_ << "  " << d.detail << '\n';
+      if (gold && v.sizeBound && !v.silverVia.empty())
+        out_ << "  note: Silver for every length via PORK_EQUIVALENT(" << v.silverVia << ") (DIA-8)\n";
     }
     if (!v.modelInputs.empty()) out_ << "  counterexample (scalar inputs in Silver's model):\n" << v.modelInputs;
   }

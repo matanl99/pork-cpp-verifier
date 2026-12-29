@@ -251,6 +251,22 @@ PORK_EQUIVALENT(spec{k}) int test{k}(unsigned char x) {{
             assert "induction over rounds" not in text, text
             assert rows["hash_fast_wrong"]["diamond"]["status"] == "different", text
 
+    # The Gold probe remains bounded even when the rounds also prove
+    # Silver. The second POST holds on reachable values but is not inductive.
+    pairs = (root / "corpus/1363_gold_via.cpp").read_text()
+    for mode, flags in (("--gold", ()), ("--diamond", ()), ("--gold", ("--silver-via-equivalent=false",))):
+        rows, text = check(folder, {"pairs.cpp": pairs}, "--silver-hunt=0", "--silver-fuzz-reach=false",
+                           *flags, mode=mode)
+        for name in ("mask_pairs", "weak_pairs"):
+            row = rows[name]
+            assert row["level"] == "gold" and row["size_bound"] == 16, text
+            assert row["verdict"].startswith("gold (up to 16 elements):") and "via" not in row["verdict"], text
+            assert row["silver_via"] == ("mask" if name == "mask_pairs" and not flags else ""), text
+        note = "  note: Silver for every length via PORK_EQUIVALENT(mask) (DIA-8)"
+        assert text.count(note) == (0 if flags else 1), text
+        if not flags:
+            assert text.index(": mask_pairs:") < text.index(note) < text.index(": weak_pairs:"), text
+
     readonly = root / "tests/data/diamond/readonly.cpp"
     rows, text = check(folder, {"readonly.cpp": readonly.read_text()}, "--vector-bound=4")
     for name in ("array_loop", "fixed_loop", "ranged"):

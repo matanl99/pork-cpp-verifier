@@ -239,6 +239,31 @@ TEST(TextReport, SilverViaEquivalent) {
             "pork: 2 functions: 2 stone, 1 bronze, 1 silver (1 of them via PORK_EQUIVALENT), 0 not-stone\n");
 }
 
+TEST(TextReport, BoundedGoldKeepsItsOwnLineAndNamesUnboundedSilverSeparately) {
+  std::ostringstream out, err, json;
+  pork::TextReport r(out, err);
+  r.setGold(true);
+  r.setVerdictsOut(&json);
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.gold.status = pork::GoldResult::Status::proved;
+  v.sizeBound = 16;
+  v.diamond.emplace().binding.name = "mask";
+  v.silverVia = "mask";
+  r.function(fact(), v);
+  EXPECT_EQ(firstLine(out.str()), "a.cpp:3:5: ns::f: gold (up to 16 elements)\n");
+  EXPECT_TRUE(out.str().contains("\n  note: Silver for every length via PORK_EQUIVALENT(mask) (DIA-8)\n"));
+  EXPECT_TRUE(json.str().contains(R"("level": "gold")"));
+  EXPECT_TRUE(json.str().contains(R"("size_bound": 16)"));
+  EXPECT_TRUE(json.str().contains(R"("silver_via": "mask")"));
+  out.str("");
+  json.str("");
+  v.silverVia.clear();
+  r.function(fact(), v);
+  EXPECT_FALSE(out.str().contains("Silver for every length"));
+  EXPECT_TRUE(json.str().contains(R"("silver_via": "")"));
+}
+
 // SLV-89: a function the prover gave no answer for is counted with its level;
 // the silver line counts the proved functions only (the 🚨 line on stderr
 // counts and names the rest).

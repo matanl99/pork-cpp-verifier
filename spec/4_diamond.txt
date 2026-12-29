@@ -246,8 +246,24 @@ its own proof decides, as without the option:
   v.subspan(k).first<C>() has its preconditions, k + C does not wrap, and
   k + C <= n; with k < n, v[k] is in bounds and k + 1 <= n; n - k decreases
   in both. For a plain I (C = 1), S2 and L2 alone.
-Each of S1, S2, L1 and L2 is its own query and needs an answer. A Gold
-verdict that I's own bounded proof gave keeps the bound. The verdict
+Each of S1, S2, L1 and L2 is its own query and needs an answer.
+
+When I's own proof gave bounded Gold, the verdict and receipt keep
+Gold and its bound. If the named Silver proof also succeeds, the report
+adds `note: Silver for every length via PORK_EQUIVALENT(R) (DIA-8)`
+under the relation. The summary counts this Silver proof for every
+length. In --verdicts-out, "silver_via" names R alongside the unchanged
+Gold level and "size_bound". The receipt adds no reference dependency.
+
+For this additional proof only, the two-loop form of I may begin with
+one PORK_POST comparing the result on the left with an integer literal
+on the right. Prove the condition at the initial accumulator and prove
+that each kind of round preserves it whenever it holds on entry. These
+are extra assertions. The safety and equality checks still run for all
+accumulators. No missing or failed answer can give the note or change
+the original verdict.
+
+For bounded Silver without an independent Gold proof, the verdict
 says `silver (via PORK_EQUIVALENT(R))`, without the own proof's bound
 (`std::span size <= N` is no longer among the assumptions); the summary
 counts such functions (`N of them via PORK_EQUIVALENT`), --verdicts-out
@@ -271,7 +287,7 @@ included, so the note above still comes from it). Such an I is then
 `silver (via PORK_EQUIVALENT(R))` also when its own proof would have been
 Silver for every length. When I is called, or
 Gold is asked for, its own proof runs first and the named form replaces
-only a bounded verdict, as above.
+only a bounded Silver verdict. Bounded Gold keeps its own line as above.
 Why this is sound: I runs only its start declarations (S0, and k = 0), the
 loop tests and steps (L1, L2), the rounds (S1, S2, and the steps, Silver on
 their own without a precondition) and `return acc`. With k <= n kept by

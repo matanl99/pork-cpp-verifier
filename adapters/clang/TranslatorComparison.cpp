@@ -290,8 +290,21 @@ void Translator::buildRounds() {
   const QualType elem = spec->getTemplateArgs()[0].getAsType().getUnqualifiedType();
   if (!unsignedInteger(elem)) return;
   const auto* body = dyn_cast<CompoundStmt>(fd_.getBody());
-  if (body == nullptr || (body->size() != 3 && body->size() != 5)) return;
-  const std::vector<const Stmt*> s(body->body_begin(), body->body_end());
+  if (body == nullptr) return;
+  std::vector<const Stmt*> s(body->body_begin(), body->body_end());
+  // An explicit Gold probe can accompany the two-loop form. Its POST
+  // must be checked at every length too, including the empty span.
+  std::optional<Postcondition> post;
+  if (s.size() == 6 && !out_.goldEntry.empty()) {
+    post = postCondition(s.front());
+    if (!post || !post->result || !post->condition) return;
+    const auto* op = dyn_cast<BinaryOperator>(bare(post->condition));
+    if (!op || !op->isComparisonOp() || variable(op->getLHS()) != post->result ||
+        !isa<IntegerLiteral>(bare(op->getRHS())))
+      return;
+    s.erase(s.begin());
+  }
+  if (s.size() != 3 && s.size() != 5) return;
   const VarDecl* a = nullptr;
   auto start = declared(s[0], acc, a, ctx_);
   const auto* ret = dyn_cast<ReturnStmt>(s.back());
@@ -543,6 +556,21 @@ void Translator::buildRounds() {
   rounds.roundStep = round->step;
   rounds.rest = tail->block;
   rounds.restStep = tail->step;
+  if (post) {
+    // Use the ordinary POST translation, including the comparison's
+    // promotions. Prove preservation without restricting the inputs of
+    // the safety or equality queries to accumulators satisfying POST.
+    auto initial = intLiteral(*start, acc);
+    if (!initial) return;
+    auto base = postText({*post}, "(" + *initial + ")", PostUse::check);
+    auto before = postText({*post}, "pork_in_acc", PostUse::check);
+    auto after = postText({*post}, "pork_out", PostUse::check);
+    if (!base || !before || !after) return;
+    const std::string check = "__CPROVER_assert(" + *base + " && (!" + *before + " || " + *after +
+                              "), \"pork: postcondition preserved by the round\");\n";
+    rounds.round += check;
+    rounds.rest += check;
+  }
   out_.comparison.rounds = std::move(rounds);
 }
 

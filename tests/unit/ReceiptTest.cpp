@@ -287,6 +287,23 @@ TEST(Receipt, StoneOverrideAddsItsAssumptions) {
   EXPECT_EQ(v.assumptions, (pork::Assumptions{"dispatch x::Sink::put", "receipt libx.a", "std::abs"}));
 }
 
+TEST(Receipt, BoundedGoldWithSupplementarySilverKeepsItsOwnEvidence) {
+  FunctionFacts f = caller("fast", "std::abs");
+  f.exported = true;
+  f.signature = "unsigned (std::span<const unsigned>)";
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  v.gold.status = pork::GoldResult::Status::proved;
+  v.sizeBound = 16;
+  v.assumptions = {"std::span size <= 16"};
+  v.silverVia = "mask";
+  auto text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                                 [](const FunctionFacts&) { return true; }, {}, pork::LevelName::gold);
+  EXPECT_TRUE(text.contains("  level gold\n"));
+  EXPECT_TRUE(text.contains("  assuming std::span size <= 16\n"));
+  EXPECT_FALSE(text.contains("  via "));
+}
+
 TEST(Receipt, WritesTheExportedFunctions) {
   FactsMap facts;
   FunctionFacts ok = caller("ok", "std::abs");
