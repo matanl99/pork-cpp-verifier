@@ -100,3 +100,24 @@ become Stone (the greatest fixpoint, as pork computes Stone). A script can try
   reason, and the checks between functions do not run for a function with own
   reasons (`not-analysed`). Accepting a kind can uncover a reason the file does
   not list, so the count is an upper bound for the functions it names.
+
+## A missing definition and a suggested trust name
+
+The suggestion identifies a lookup key. Several overloads, template
+specialisations or generated calls can share it. Before adding a line,
+locate the selected declaration and any definition in the translation
+units. For project code, include the definition. For a standard operation,
+check its public signature and the implementation selected for these
+arguments. An internal helper name can change between library versions.
+
+Check which arguments the call may modify or retain, what the result
+borrows, and what must hold before the call. Include callbacks, conversions,
+exceptional exits, external effects and shared state. For example, a
+by-value integer conversion may be independent of storage while creating
+its argument calls an operator supplied by the program. Trusting the
+conversion does not discharge that operator.
+
+Compare the verdict with and without a narrowly scoped test trust file.
+Use `--assumptions=full` to see the individual names and `--flow` to
+check the dependencies. Check Silver separately. An assumption used to
+admit a call in Stone supplies no proof of the returned value.

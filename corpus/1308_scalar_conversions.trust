@@ -1,0 +1,4 @@
+std::to_integer
+std::byteswap
+std::in_range
+std::to_underlying
