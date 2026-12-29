@@ -752,6 +752,12 @@ bool Checker::insertable(const Expr* arg, bool wide) {
       rd != nullptr && pork::library::systemDeclaration(*rd)) {
     std::string n = rd->getQualifiedNameAsString();
     if (n == "std::filesystem::path" || n == "std::filesystem::__cxx11::path") return true;
+    // The Filesystem TS (ISO/IEC TS 18822, 8.6.2 path inserter): the same
+    // quoted output of p.string() for std::experimental::filesystem::path.
+    static const std::set<std::string, std::less<>> tsPath = {
+        "std::experimental::filesystem::path", "std::experimental::filesystem::v1::path",
+        "std::experimental::filesystem::v1::__cxx11::path"};
+    if (tsPath.contains(n)) return true;
     // [time.cal.day.nonmembers] ... [time.cal.ymwdlast.nonmembers]:
     // a calendar value is written through std::format with a fixed
     // specification ("{:%F}" and the like), and an invalid value adds

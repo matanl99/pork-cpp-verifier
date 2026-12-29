@@ -15,6 +15,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   the program's own std::hash, or with a nested variant, is rejected with
   a reason that says so.
 
+- **Stone: output of a Filesystem TS path** (STN-170).
+  `std::cout << p` with p a `std::experimental::filesystem::path` was
+  "inserts a value of type const path". It is now written like a
+  std::filesystem::path, as std::quoted(p.string()). The TS's operations on
+  the file system (canonical, current_path, ...) stay untrusted.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
