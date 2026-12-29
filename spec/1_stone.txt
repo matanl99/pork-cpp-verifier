@@ -5551,6 +5551,13 @@ that every output can be found by "output"; the trust list still names the
 function (`std::println`). std::format and fmt::format print nothing and are
 reported by their own names.
 
+A discarded conditional expression may select between two insertion
+chains on standard output streams or output stream parameters. The
+condition is checked as an if condition. Each branch shall meet the
+rules for a standalone insertion chain on its own stream. Only the
+selected chain runs. This rule does not allow the stream reference
+result to be kept or passed on.
+
 A chain of insertions `s << a << b ...;` into std::cout, std::cerr or
 std::clog is allowed as a whole expression statement (STN-20, STN-21; the
 names are excepted from STN-22 here), when each operator<< is std's and

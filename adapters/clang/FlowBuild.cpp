@@ -7,6 +7,7 @@
 #include "Assert.hpp"
 #include "Memset.hpp"
 #include "StdOutput.hpp"
+#include "ConditionalOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "TemplateArgs.hpp"
 
@@ -2968,6 +2969,11 @@ class Builder {
       }
       break;
     }
+    // STN-170: each insertion is a statement in its own CFG block.
+    // The terminator already evaluates the condition.
+    if (const auto* c = dyn_cast_or_null<ConditionalOperator>(parent);
+        c && (s == c->getTrueExpr() || s == c->getFalseExpr()) && isExpressionStatement(c) && conditionalOutput(*c))
+      return true;
     if (parens && isa_and_nonnull<ReturnStmt, DeclStmt, CoreturnStmt>(parent)) return false;
     return parent == nullptr || !isa<Expr>(parent);
   }
@@ -3112,6 +3118,9 @@ class Builder {
         }
       }
     }
+    // The two arms have already been handled in their respective blocks.
+    if (const auto* c = dyn_cast<ConditionalOperator>(ex); c && isExpressionStatement(c) && conditionalOutput(*c))
+      return;
     if (outputStatement(ex)) return;  // STN-170
     eval(ex);  // anrop som sats
   }

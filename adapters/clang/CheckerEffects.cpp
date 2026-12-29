@@ -1,5 +1,6 @@
 // Checker's rules for effects and their order, declarations, bindings.
 #include "ArrayData.hpp"
+#include "ConditionalOutput.hpp"
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
@@ -18,6 +19,12 @@ Reason Checker::exprStmt(const Expr* e) {
   e = e->IgnoreParens();
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
   if (auto chain = outputChain(e)) return outputStatement(*chain);
+  // STN-170: check the condition once and each possible output separately.
+  if (const auto* c = dyn_cast<ConditionalOperator>(e); c && conditionalOutput(*c)) {
+    if (auto r = condition(c->getCond())) return r;
+    if (auto r = exprStmt(c->getTrueExpr())) return r;
+    return exprStmt(c->getFalseExpr());
+  }
   if (auto r = formatStateCall(e)) return *r;
   if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
