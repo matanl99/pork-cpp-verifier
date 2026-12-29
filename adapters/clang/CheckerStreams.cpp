@@ -271,6 +271,32 @@ const ParmVarDecl* Checker::cStringParam(const DeclRefExpr* dr) const {
   return onlyStringReads(p, arrayRef, moveFunction_->getBody()) ? p : nullptr;
 }
 
+// STN-35: std::filesystem::path's constructor `path(const Source&, format
+// = auto_format)` with Source = const char*, called by std's own code with
+// the default format ([fs.path.construct]): it reads the null-terminated
+// characters the pointer points to into its own native string and keeps
+// no reference to them. The construction, or nullptr.
+const CXXConstructExpr* Checker::pathFromText(const Expr* at) const {
+  if (at == nullptr) return nullptr;
+  ParentMapContext& pm = const_cast<ASTContext&>(types_.context()).getParentMapContext();
+  DynTypedNodeList ps = pm.getParents(*at);
+  const auto* ce = ps.empty() ? nullptr : ps[0].get<CXXConstructExpr>();
+  if (ce == nullptr || ce->getNumArgs() == 0 || ce->getArg(0) != at) return nullptr;
+  const CXXConstructorDecl* ctor = ce->getConstructor();
+  const CXXRecordDecl* rd = ctor->getParent();
+  std::string qn = rd->getQualifiedNameAsString();
+  if ((qn != "std::filesystem::path" && qn != "std::filesystem::__cxx11::path") ||
+      !pork::library::systemDeclaration(*ctor) || ctor->getNumParams() == 0)
+    return nullptr;
+  QualType param = ctor->getParamDecl(0)->getType();
+  if (!param->isLValueReferenceType() || !param->getPointeeType().isConstQualified() ||
+      !constCharPointer(param->getPointeeType().getUnqualifiedType()))
+    return nullptr;
+  for (unsigned i = 1; i < ce->getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(ce->getArg(i))) return nullptr;
+  return ce;
+}
+
 bool Checker::onlyStringReads(const VarDecl* p, bool arrayRef, const Stmt* body) const {
   ParentMapContext& pm = p->getASTContext().getParentMapContext();
   bool ok = true;
@@ -300,8 +326,14 @@ bool Checker::onlyStringReads(const VarDecl* p, bool arrayRef, const Stmt* body)
           for (unsigned k = 0; k < call->getNumArgs() && k < callee->getNumParams(); ++k)
             if (call->getArg(k)->IgnoreParens() == ref && constCharArrayRef(callee->getParamDecl(k)->getType()))
               forward = true;
+      // A loop element given to std::filesystem::path's constructor, bound
+      // to its `const Source&` (pathFromText).
+      if (!arrayRef && !isa<ParmVarDecl>(p) && ic != nullptr && ic->getCastKind() == CK_NoOp &&
+          pathFromText(ic) != nullptr)
+        forward = true;
+      else if (!isa<ParmVarDecl>(p) && (!ic || !textArgument(*ic, true)))
+        ok = false;
       if (!forward && (ic == nullptr || ic->getCastKind() != read)) ok = false;  // p = ..., &p, ++p, T& r = p
-      if (!isa<ParmVarDecl>(p) && (!ic || !textArgument(*ic, true))) ok = false;
     }
     for (const Stmt* k : s->children()) scan(k);
   };

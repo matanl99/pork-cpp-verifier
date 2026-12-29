@@ -500,6 +500,7 @@ class Checker {
   static bool systemStdClass(const CXXRecordDecl* rd, const char* name);
   static bool stdCategoryObject(const Expr* e);
   static bool constCharPointer(QualType t);
+  const CXXConstructExpr* pathFromText(const Expr* at) const;
   const ParmVarDecl* cStringParam(const DeclRefExpr* dr) const;
   static bool constCharArrayRef(QualType t);
   bool literalArray(const VarDecl& v) const;

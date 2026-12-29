@@ -1382,6 +1382,14 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
       if ((ref && !element.isConstQualified()) || !onlyStringReads(var, false, rf.getBody()))
         return "a pointer from a list of literals must only be read (STN-35)";
       literalLoopVariables_.insert(var);
+    } else if (const CXXConstructExpr* path =
+                   ref == nullptr && var->getInit() != nullptr
+                       ? dyn_cast<CXXConstructExpr>(var->getInit()->IgnoreImplicit())
+                       : nullptr;
+               path != nullptr && path->getNumArgs() > 0 && pathFromText(path->getArg(0)) == path) {
+      // A std::filesystem::path made from each literal by std's
+      // constructor (pathFromText): a copy of the characters.
+      if (auto r = recordCallee(*path->getConstructor())) return r;
     } else {
       const auto* str = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vt->getAsCXXRecordDecl());
       const auto* init = dyn_cast<CXXConstructExpr>(var->getInit()->IgnoreImplicit());
@@ -1391,7 +1399,8 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
           !init || !library::systemDeclaration(*init->getConstructor()) || init->getNumArgs() != 2 ||
           !isConstCharPointer(init->getConstructor()->getParamDecl(0)->getType()) ||
           !isa<CXXDefaultArgExpr>(init->getArg(1)))
-        return "range-for over a list of literals requires a const char pointer or std::string (STN-35)";
+        return "range-for over a list of literals requires a const char pointer, std::string or std::filesystem::path "
+               "(STN-35)";
       if (auto r = recordCallee(*init->getConstructor())) return r;
     }
   }

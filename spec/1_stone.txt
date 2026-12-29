@@ -2137,6 +2137,16 @@ variable may copy the pointer or bind it by const reference, with reads
 only as a direct text argument to a supported standard library call
 or stream insertion. Its source then satisfies STN-170. A std::string
 by value may instead copy the text with the standard traits and allocator.
+A copied pointer may also be the source of std::filesystem::path's
+constructor `path(const Source&, format)` with the default format, called
+from std's own declaration ([fs.path.construct]: it reads the
+null-terminated characters into the path's own native string and keeps no
+reference to them), and a std::filesystem::path by value may be the loop
+variable, made from each literal by that constructor. The path's type
+assumption stays in the verdict. Another format, a conversion of the
+program's own, a copy of the pointer or a reference to the path's storage
+past the full expression are not covered. A filesystem query on the path
+keeps its own assumptions and gives no flow (STN-174).
 A range-for shall be over a std::vector, std::array, std::list,
 std::forward_list, std::deque,
 std::string, a std::valarray of scalars other than pointers (std::begin and

@@ -151,6 +151,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   - Naming the option without Silver is still an error. Leaving it out is
     not.
 
+- **Stone: std::filesystem::path from a string literal in a range-for**
+  (STN-35). Two loops over string literals are now Stone:
+  `for (const char* p : {"a/b.txt", "c"}) n += std::filesystem::path(p)...`
+  and `for (const std::filesystem::path p : {...})`.
+  - The first was "a pointer from a list of literals must only be read".
+    The second was "requires a const char pointer or std::string".
+  - Both need std's constructor with the default format. It copies the
+    characters into the path.
+  - Another format, a user conversion, and a kept reference to the
+    temporary path's storage stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
