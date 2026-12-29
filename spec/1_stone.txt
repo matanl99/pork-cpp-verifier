@@ -2105,8 +2105,19 @@ argument of a std call whose result is an integer or a bool
 temporary that lives for the call, nothing the call returns points into
 it, and it is checked as in a range-for; every other code-running argument
 of the call only reads (STN-156), as the loop variable. A view in a
-variable, the pipe syntax elsewhere, iota without a bound and
-std::counted_iterator are rejected.
+variable, the pipe syntax elsewhere and iota without a bound are rejected.
+
+A local std::counted_iterator may immediately follow a local std::vector
+or std::list with a known number of elements from braces. Its start is
+begin() or cbegin(), optionally advanced by a constant vector offset.
+The offset and count shall be nonnegative and representable and the
+count shall fit the remaining range. Straight-line prefix increments
+consume one position. Dereference, including through base(), requires
+a remaining element. A loop testing against std::default_sentinel may
+advance once in its for increment or at the end of its while body.
+After such a loop no positive count is assumed. The count and equality
+with the sentinel may be observed at zero. Other uses of the iterator
+and further uses of its owner in that block are rejected.
 
 STN-98  Range-for over a returned reference
 A range-for may also be over a call that returns `const T&` to one of those

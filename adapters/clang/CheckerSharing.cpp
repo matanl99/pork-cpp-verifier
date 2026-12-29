@@ -1028,8 +1028,14 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (const CallExpr* algorithm = eraseRemove(c, eraseMismatch)) effectGranted_.insert(algorithm);
   positionReads(c, effectHere);
   const FunctionDecl& callee = *c.callee;
-  if (c.pointer == nullptr)
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+      md && systemStdClass(md->getParent(), "std::counted_iterator")) {
+    if (!countedCalls_.contains(c.call) || !library::systemDeclaration(callee))
+      return "std::counted_iterator outside a bounded traversal (STN-35)";
+    callees_.emplace(usrOf(callee), Callee{displayName(callee), trustName(callee), true, ""});
+  } else if (c.pointer == nullptr) {
     if (auto r = recordCallee(callee, c.dispatch)) return r;
+  }
   if (auto r = moveOrder(c)) return r;
   std::vector<Use> captured;
   if (auto r = lambdaArguments(c, captured)) return r;

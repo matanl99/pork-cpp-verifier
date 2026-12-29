@@ -13,6 +13,151 @@ using namespace clang;
 
 namespace pork::localcheck {
 
+// STN-35: prove a counted traversal before admitting any of its member
+// calls. The underlying iterator is still tracked by the loan checker.
+bool Checker::countedTraversal(const DeclStmt& ds, const VarDecl& it) {
+  if (!ds.isSingleDecl() || !it.hasLocalStorage() || it.getType()->isReferenceType() || !it.hasInit()) return false;
+  ASTContext& ctx = it.getASTContext();
+  auto parents = ctx.getParents(ds);
+  const auto* block = parents.size() == 1 ? parents[0].get<CompoundStmt>() : nullptr;
+  if (!block) return false;
+  auto pos = std::find(block->body_begin(), block->body_end(), &ds);
+  if (pos == block->body_begin() || pos == block->body_end()) return false;
+
+  // The preceding declaration creates the owner. Its size has not changed
+  // and no other statement has had a chance to take a reference to it.
+  const auto* decl = dyn_cast<DeclStmt>(pos[-1]);
+  const auto* owner = decl && decl->isSingleDecl() ? dyn_cast<VarDecl>(decl->getSingleDecl()) : nullptr;
+  if (!owner || !owner->hasLocalStorage() || owner->getType()->isReferenceType() || !owner->hasInit()) return false;
+  const auto* rd = owner->getType()->getAsCXXRecordDecl();
+  if (!systemStdClass(rd, "std::list") && !systemStdClass(rd, "std::vector")) return false;
+  const auto* init = dyn_cast<CXXConstructExpr>(owner->getInit()->IgnoreImplicit());
+  if (!init) return false;
+  uint64_t size = 0;
+  if (!init->getConstructor()->isDefaultConstructor()) {
+    if (!init->getNumArgs()) return false;
+    const auto* list = dyn_cast<CXXStdInitializerListExpr>(init->getArg(0)->IgnoreImplicit());
+    const auto* array = list ? dyn_cast<InitListExpr>(list->getSubExpr()->IgnoreImplicit()) : nullptr;
+    if (!array) return false;
+    size = array->getNumInits();
+  }
+
+  auto names = [](const Expr* e, const VarDecl* var) {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    return d && d->getDecl() == var;
+  };
+  auto amount = [&](const Expr* e) -> std::optional<uint64_t> {
+    if (!e->getType()->isSignedIntegerType()) return std::nullopt;
+    auto v = e->IgnoreParenImpCasts()->getIntegerConstantExpr(ctx);
+    if (!v || v->isNegative() || v->getActiveBits() >= ctx.getIntWidth(e->getType())) return std::nullopt;
+    return v->getLimitedValue();
+  };
+  const Expr* x = it.getInit()->IgnoreImplicit();
+  if (const auto* cast = dyn_cast<CXXFunctionalCastExpr>(x)) x = cast->getSubExpr()->IgnoreImplicit();
+  const auto* ctor = dyn_cast<CXXConstructExpr>(x);
+  if (!ctor || ctor->getNumArgs() != 2 || !ctor->getArg(1)->getType()->isSignedIntegerType()) return false;
+  const Expr* start = ctor->getArg(0)->IgnoreImplicit();
+  if (const auto* plus = dyn_cast<CXXOperatorCallExpr>(start)) {
+    if (plus->getOperator() != OO_Plus || plus->getNumArgs() != 2 || !plus->getDirectCallee() ||
+        !library::systemDeclaration(*plus->getDirectCallee())) return false;
+    auto offset = amount(plus->getArg(1));
+    if (!offset || *offset > size) return false;
+    size -= *offset;
+    start = plus->getArg(0)->IgnoreImplicit();
+  }
+  const auto* begin = dyn_cast<CXXMemberCallExpr>(start);
+  if (!begin || !begin->getMethodDecl() || begin->getNumArgs() || !names(begin->getImplicitObjectArgument(), owner) ||
+      !library::systemDeclaration(*begin->getMethodDecl())) return false;
+  const auto method = begin->getMethodDecl()->getNameAsString();
+  if (method != "begin" && method != "cbegin") return false;
+  auto count = amount(ctor->getArg(1));
+  if (!count || *count > size) return false;
+  uint64_t left = *count;
+  countedCalls_.insert(ctor);
+
+  auto sentinel = [&](const CXXOperatorCallExpr* op) {
+    if (!op || op->getOperator() != OO_EqualEqual || op->getNumArgs() != 2 || !op->getDirectCallee() ||
+        !library::systemDeclaration(*op->getDirectCallee()) || !names(op->getArg(0), &it)) return false;
+    // Do not skip side effects hidden in an expression of sentinel type.
+    const Expr* arg = op->getArg(1)->IgnoreParenImpCasts();
+    if (const auto* c = dyn_cast<CXXConstructExpr>(arg); c && c->getConstructor()->isCopyConstructor())
+      arg = c->getArg(0)->IgnoreParenImpCasts();
+    const auto* d = dyn_cast<DeclRefExpr>(arg);
+    return d && d->getDecl()->getQualifiedNameAsString() == "std::default_sentinel" &&
+           library::systemDeclaration(*d->getDecl());
+  };
+  auto advance = [&](const Stmt* s) {
+    const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(s);
+    if (!op || op->getOperator() != OO_PlusPlus || op->getNumArgs() != 1 || !names(op->getArg(0), &it)) return false;
+    if (!isa_and_nonnull<CXXMethodDecl>(op->getDirectCallee()) ||
+        !library::systemDeclaration(*op->getDirectCallee())) return false;
+    countedCalls_.insert(op);
+    return true;
+  };
+
+  // Only prefix increments as whole statements consume a position. No
+  // aliases, copies or calls on the owner can change the proven range.
+  std::function<bool(const Stmt*)> reads = [&](const Stmt* s) {
+    if (!s) return true;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) return d->getDecl() != &it && d->getDecl() != owner;
+    if (isa<GotoStmt, IndirectGotoStmt, LabelStmt, LambdaExpr>(s)) return false;
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(s)) {
+      if (sentinel(op)) return true;
+      if (op->getOperator() == OO_Star && op->getNumArgs() == 1 && left && op->getDirectCallee() &&
+          library::systemDeclaration(*op->getDirectCallee())) {
+        const Expr* arg = op->getArg(0)->IgnoreParenImpCasts();
+        if (names(arg, &it)) {
+          countedCalls_.insert(op);
+          return true;
+        }
+        // base() may be read in place. Do not let a raw position escape.
+        if (const auto* m = dyn_cast<CXXMemberCallExpr>(arg); m && m->getMethodDecl() &&
+            m->getMethodDecl()->getNameAsString() == "base" && names(m->getImplicitObjectArgument(), &it)) {
+          countedCalls_.insert(m);
+          return true;
+        }
+      }
+    }
+    if (const auto* m = dyn_cast<CXXMemberCallExpr>(s); m && m->getMethodDecl() &&
+        m->getMethodDecl()->getNameAsString() == "count" && names(m->getImplicitObjectArgument(), &it)) {
+      countedCalls_.insert(m);
+      return true;
+    }
+    for (const Stmt* child : s->children())
+      if (!reads(child)) return false;
+    return true;
+  };
+  for (++pos; pos != block->body_end(); ++pos) {
+    if (advance(*pos)) {
+      if (!left) return false;
+      --left;
+      continue;
+    }
+    // A rewritten != calls the standard equality operator. Recheck the
+    // sentinel before each iteration and consume exactly one element.
+    const auto* w = dyn_cast<WhileStmt>(*pos);
+    const auto* f = dyn_cast<ForStmt>(*pos);
+    const Expr* test = w ? w->getCond() : f ? f->getCond() : nullptr;
+    const auto* cond = test ? dyn_cast<CXXRewrittenBinaryOperator>(test->IgnoreParenImpCasts()) : nullptr;
+    const auto* neg = cond && cond->getOperator() == BO_NE ? dyn_cast<UnaryOperator>(cond->getSemanticForm()) : nullptr;
+    if (neg && neg->getOpcode() == UO_LNot && sentinel(dyn_cast<CXXOperatorCallExpr>(neg->getSubExpr()))) {
+      left = 1;
+      if (f) {
+        if (f->getInit() || !advance(f->getInc()) || !reads(f->getBody())) return false;
+      } else {
+        const auto* body = dyn_cast<CompoundStmt>(w->getBody());
+        if (!body || body->body_empty() || !advance(body->body_back())) return false;
+        for (auto line = body->body_begin(); line != body->body_end() - 1; ++line)
+          if (!reads(*line)) return false;
+      }
+      left = 0;
+    } else if (!reads(*pos)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // STN-74: `v.insert(v.end(), x)`. Ett v.begin()/v.end() (ev. + n) som går
 // direkt till en const_iterator-parameter som är en position eller ett
 // intervall läser bara v: den icke-const överlagringen väljs för att v inte

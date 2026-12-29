@@ -1476,6 +1476,9 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       continue;
     }
     if (auto r = destroyed(vd->getType())) return r;  // STN-68: vid blockets slut
+    if (systemStdClass(vd->getType()->getAsCXXRecordDecl(), "std::counted_iterator") &&
+        !countedTraversal(*ds, *vd))
+      return "cannot establish a bounded std::counted_iterator traversal (STN-35)";
     // STN-187: `std::vector<std::string> args(argv, argv + argc);` copies the
     // command line ([basic.start.main]/2: argv[0..argc) are NTMBS); the
     // form was checked with the parameters (argvCopyOf).

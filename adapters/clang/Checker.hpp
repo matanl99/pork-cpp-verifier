@@ -565,6 +565,8 @@ class Checker {
   Reason boundUnassigned(const Path& p, const Expr* use) const;
   static bool isInitialized(const VarDecl& vd);
   static std::string localName(const VarDecl& vd);
+  std::set<const Expr*> countedCalls_;
+  bool countedTraversal(const DeclStmt& ds, const VarDecl& it);
   Reason declStmt(const DeclStmt* ds);
   Reason decomposition(const DecompositionDecl& dd);
   Reason bindReference(const VarDecl& vd);
