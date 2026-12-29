@@ -843,6 +843,22 @@ std::optional<Scan> stringScan(const WhileStmt& w, const ASTContext& ctx) {
   }
   return Scan{i, size};
 }
+
+// Follow only built-in comma operators. A call or an overloaded comma
+// may consume a stream reference and must keep its usual checks.
+const BinaryOperator* outputComma(const Expr* e) {
+  e = e->IgnoreParens();
+  if (const auto* full = dyn_cast<FullExpr>(e)) e = full->getSubExpr()->IgnoreParens();
+  const auto* comma = dyn_cast<BinaryOperator>(e);
+  if (!comma || comma->getOpcode() != BO_Comma) return nullptr;
+  auto output = [](const Expr* operand) {
+    operand = operand->IgnoreParens();
+    if (const auto* choice = dyn_cast<ConditionalOperator>(operand)) return conditionalOutput(*choice);
+    if (insertionStep(operand)) return !insertionStream(operand).empty();
+    return outputComma(operand) != nullptr;
+  };
+  return output(comma->getLHS()) || output(comma->getRHS()) ? comma : nullptr;
+}
 }  // namespace
 
 Text Translator::stmt(const Stmt* s) {
@@ -908,6 +924,13 @@ Text Translator::stmt(const Stmt* s) {
     // undefined; the proof shows it is not reached, as for a throw.
     if (unreachableCall(inner))
       return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
+    // SLV-138: both operands are discarded at statement level. Keep
+    // them in one block with the reachability marker of the whole chain.
+    if (const auto* comma = outputComma(inner)) {
+      TRY(left, stmt(comma->getLHS()));
+      TRY(right, stmt(comma->getRHS()));
+      return "{\n" + left + right + "}\n";
+    }
     // STN-170, SLV-138: only a discarded choice of insertion chains.
     // Keep each evaluation and its checks under the corresponding guard.
     if (const auto* choice = dyn_cast<ConditionalOperator>(inner->IgnoreParens()); choice && conditionalOutput(*choice)) {
@@ -1181,8 +1204,13 @@ Text Translator::stmt(const Stmt* s) {
       c = x;
     }
     if (f->getInc()) {
-      TRY(x, expr(f->getInc()));
-      inc = x;
+      if (outputComma(f->getInc())) {
+        TRY(x, stmt(f->getInc()));
+        inc = "(" + x + ")";
+      } else {
+        TRY(x, expr(f->getInc()));
+        inc = x;
+      }
     }
     TRY(b, branch(f->getBody()));
     bool atMost = false;
