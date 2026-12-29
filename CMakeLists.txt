@@ -475,6 +475,12 @@ add_test(NAME receipt_silver
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_receipt_silver.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/receipt_silver ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set_tests_properties(receipt_silver PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
+# DIA-8: a changed reference re-proves a replacement that was Silver via
+# PORK_EQUIVALENT (the Silver cache and the receipt).
+add_test(NAME silver_via_cache
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_via_cache.py
+          $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set_tests_properties(silver_via_cache PROPERTIES LABELS silver SKIP_RETURN_CODE 77)
 # SLV-2: units with plain char signed and unsigned are not joined in a proof.
 add_test(NAME char_mix
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_char_mix.py
