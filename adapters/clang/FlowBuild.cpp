@@ -2911,7 +2911,14 @@ class Builder {
     return false;
   }
   // Behållare vars element platsmodellen kallar c[*].
+  static bool staticListName(const Expr* e) {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    return v && staticListArray(*v);
+  }
+
   static bool knownRange(const CXXForRangeStmt* fr) {
+    if (fr->getLoopVariable()->getType()->isArithmeticType() && staticListName(fr->getRangeInit())) return true;
     QualType t = fr->getRangeInit()->getType().getNonReferenceType();
     if (t->isConstantArrayType()) return true;
     if (const auto* rd = t->getAsCXXRecordDecl()) {
@@ -3349,6 +3356,12 @@ class Builder {
       if (init != nullptr) {
         const Expr* e = init->IgnoreParenImpCasts();
         if (const auto* fe = dyn_cast<FullExpr>(e)) e = fe->getSubExpr()->IgnoreParenImpCasts();
+        // STN-71: the hidden range reference reads immutable constants.
+        // Its value has no input dependencies, like a static table.
+        if (vd->isImplicit() && staticListName(e)) {
+          block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), {}, {}, {}});
+          return;
+        }
         if (!isa<MaterializeTemporaryExpr>(e) && e->isGLValue()) {
           fail("reference bound to a reference returned by a call");
           return;

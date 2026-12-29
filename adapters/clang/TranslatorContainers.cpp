@@ -797,7 +797,7 @@ std::optional<std::string> Translator::flatUse() {
 }
 
 // SLV-187: std::initializer_list is translated only as a local variable
-// (not static, not a reference) made from a braced list, read through
+// (including a static scalar list, never a reference) made from braces, read through
 // size, begin and end or as the range of a range-for. A copy would share
 // the backing array in C++ but not in the translation, so it is not
 // translated; nor is a list as a parameter or a field, or one of another
@@ -878,7 +878,7 @@ std::optional<std::string> Translator::initListUse() {
           const Expr* init = v->getInit();
           if (initListSpec(v->getType()) == nullptr)
             why = "std::initializer_list of this element type (not translated yet)";
-          else if (!v->hasLocalStorage() || v->getType()->isReferenceType() || init == nullptr ||
+          else if ((!v->hasLocalStorage() && !staticListArray(*v)) || v->getType()->isReferenceType() || !init ||
                    !isa<CXXStdInitializerListExpr>(init->IgnoreImplicit()))
             why = "std::initializer_list other than a local made from a braced list (not translated yet)";
         }

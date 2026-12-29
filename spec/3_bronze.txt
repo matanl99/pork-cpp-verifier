@@ -39,6 +39,8 @@ Stone: a requirement is not run, so its placement does not change the Stone
 verdict, nor that of a caller (BRZ-4).
 
 BRZ-2  When a requirement holds
+Reading a static constexpr list under STN-71 adds no input dependency.
+The range-for body and its control flow are checked as usual.
 A requirement shall hold when every dependency in the derived flow of the
 output and of every part of it lies within an allowed place. A place covers
 its parts (`world.pitch` covers `world.pitch.length`). An output that may

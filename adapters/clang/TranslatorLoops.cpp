@@ -1055,7 +1055,8 @@ Text Translator::local(const VarDecl& vd) {
       }
   if (auto it = tasks_.find(&vd); it != tasks_.end()) return taskLocal(vd, it->second);  // SLV-159
   // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
-  if (vd.isStaticLocal()) {
+  const auto* staticList = staticListArray(vd);
+  if (vd.isStaticLocal() && !staticList) {
     if (vd.getType().isConstant(ctx_) && vd.evaluateValue() != nullptr) return std::string();
     return fail("static local '" + name + "'");
   }
@@ -1075,8 +1076,17 @@ Text Translator::local(const VarDecl& vd) {
     TRY(et, cType(spec->getTemplateArgs()[0].getAsType()));
     const unsigned n = il->getNumInits();
     std::string arr = name + "__il", elems;
+    // STN-71 allows no observation of a static list's addresses. Use
+    // the constant values, never runtime calls to rebuild the elements.
+    auto element = [&](const Expr* init) -> Text {
+      if (!staticList) return expr(init);
+      Expr::EvalResult value;
+      if (!init->EvaluateAsRValue(value, ctx_, /*InConstantContext=*/true) || value.HasSideEffects)
+        return fail("nonconstant element of a static initializer_list");
+      return constant(value.Val, init->getType());
+    };
     for (unsigned k = 0; k < n; ++k) {
-      TRY(e, expr(il->getInit(k)));
+      TRY(e, element(il->getInit(k)));
       elems += (k == 0 ? "" : ", ") + e;
     }
     if (n == 0) return std::string(vd.getType().isConstQualified() ? "const " : "") + ct + " " + name + " = {0ul, 0};\n";

@@ -9,6 +9,7 @@
 // eller en Stone-funktion med en observerande pekarparameter (STN-112).
 
 #include <clang/AST/APValue.h>
+#include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Expr.h>
@@ -138,6 +139,29 @@ inline bool readOnlyAddresses(clang::QualType t) {
   for (const FieldDecl* f : rd->fields())
     if (f->isMutable() || !readOnlyAddresses(f->getType())) return false;
   return true;
+}
+
+// STN-71, STN-99: an immutable view whose own list-initialization
+// extends a const arithmetic array to static storage ([dcl.init.list]).
+// The checker also restricts its uses, so array identity is unobservable.
+inline const clang::InitListExpr* staticListArray(const clang::VarDecl& v) {
+  using namespace clang;
+  if (!v.isStaticLocal() || !v.isConstexpr() || v.getTLSKind() != VarDecl::TLS_None ||
+      !v.hasInit() || !v.hasConstantInitialization() || v.getType().isVolatileQualified() ||
+      v.getType().isDestructedType() != QualType::DK_none)
+    return nullptr;
+  const auto* list = dyn_cast<CXXStdInitializerListExpr>(v.getInit()->IgnoreImplicit());
+  if (!list || !v.getASTContext().hasSameUnqualifiedType(v.getType(), list->getType())) return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(list->getType()->getAsCXXRecordDecl());
+  if (!spec || !library::systemDeclaration(*spec) ||
+      spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::initializer_list")
+    return nullptr;
+  const auto* backing = dyn_cast<MaterializeTemporaryExpr>(list->getSubExpr()->IgnoreParens());
+  if (!backing || backing->getExtendingDecl() != &v || backing->getStorageDuration() != SD_Static) return nullptr;
+  const auto* array = dyn_cast<InitListExpr>(backing->getSubExpr()->IgnoreParens());
+  if (!array || !array->getType()->isConstantArrayType()) return nullptr;
+  QualType element = v.getASTContext().getAsConstantArrayType(array->getType())->getElementType();
+  return element.isConstQualified() && !element.isVolatileQualified() && element->isArithmeticType() ? array : nullptr;
 }
 
 // STN-22: a const variable with static storage and constant initialization

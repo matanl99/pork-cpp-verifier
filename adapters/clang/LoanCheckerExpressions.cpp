@@ -197,6 +197,10 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
     return out;
   }
   if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) {
+    // STN-71: use the same static root as a later read of this list.
+    if (const auto* v = dyn_cast_or_null<VarDecl>(t->getExtendingDecl());
+        v && t->getStorageDuration() == SD_Static && staticListArray(*v) == t->getSubExpr()->IgnoreParens())
+      return {{{rootOf(v, Root::staticStorage), {}}, false}};
     Root::Kind k = t->getExtendingDecl() != nullptr ? Root::extended : Root::temporary;
     return {{{rootOf(t, k), {}}, exclusive}};
   }
@@ -362,8 +366,10 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
     // STN-22: a constant whose addresses all point into string literals
     // (`constexpr std::string_view name = "pork";`, also an element or a
     // field of one) holds a loan of static storage that never changes.
+    // The backing array of a static scalar list (STN-71) has the same lifetime.
     if (const auto* vd = dyn_cast_or_null<VarDecl>(p.place.root.decl);
-        p.place.root.kind == Root::staticStorage && vd != nullptr && literalViewConstant(*vd)) {
+        p.place.root.kind == Root::staticStorage && vd != nullptr &&
+        (literalViewConstant(*vd) || (p.place.path.empty() && staticListArray(*vd)))) {
       out.push_back({{rootOf(vd, Root::staticStorage), {nullptr}}, false, -1});
       continue;
     }

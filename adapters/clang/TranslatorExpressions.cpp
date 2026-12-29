@@ -1368,7 +1368,7 @@ Text Translator::declRef(const DeclRefExpr& d) {
   if (iters_.contains(vd)) return fail("iterator '" + vd->getNameAsString() + "' used as a value (not translated yet)");
   if (arrayIters_.contains(vd))  // SLV-134: only the uses that arrayPosition reads
     return fail("std::array iterator '" + vd->getNameAsString() + "' used as a pointer (not translated yet)");
-  if (vd->hasLocalStorage()) {
+  if (vd->hasLocalStorage() || staticListArray(*vd)) {
     std::string n = varName(*vd);
     return pointers_.contains(vd) ? "(*" + n + ")" : n;
   }

@@ -1396,8 +1396,18 @@ bool listOnlyRead(const VarDecl& v) {
       for (;;) {
         auto parents = ctx.getParents(*s);
         if (parents.size() != 1) return false;
-        if (const auto* b = parents[0].get<VarDecl>())
-          return b->isImplicit() && b->getType()->isReferenceType() && b->getName().starts_with("__range");
+        if (const auto* b = parents[0].get<VarDecl>()) {
+          if (!b->isImplicit() || !b->getType()->isReferenceType() || !b->getName().starts_with("__range"))
+            return false;
+          if (!v.isStaticLocal()) return true;
+          // Only a copy of the element can leave a static list.
+          auto ds = ctx.getParents(*b);
+          const auto* decl = ds.size() == 1 ? ds[0].get<DeclStmt>() : nullptr;
+          if (!decl) return false;
+          auto loop = ctx.getParents(*decl);
+          const auto* rf = loop.size() == 1 ? loop[0].get<CXXForRangeStmt>() : nullptr;
+          return rf && rf->getRangeStmt() == decl && rf->getLoopVariable()->getType()->isArithmeticType();
+        }
         const auto* e = parents[0].get<Expr>();
         if (!e) return false;
         if (isa<ParenExpr>(e) || (isa<ImplicitCastExpr>(e) && cast<ImplicitCastExpr>(e)->getCastKind() == CK_NoOp)) {
@@ -1405,12 +1415,13 @@ bool listOnlyRead(const VarDecl& v) {
           continue;
         }
         if (const auto* c = dyn_cast<CXXConstructExpr>(e))
-          return c->getConstructor()->isCopyConstructor() &&
+          return !v.isStaticLocal() && c->getConstructor()->isCopyConstructor() &&
                  ctx.hasSameUnqualifiedType(c->getType(), v.getType());
         const auto* m = dyn_cast<MemberExpr>(e);
         const auto* md = m ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
         return md && md->isConst() && md->getIdentifier() &&
-               (md->getName() == "size" || md->getName() == "begin" || md->getName() == "end");
+               (md->getName() == "size" ||
+                (!v.isStaticLocal() && (md->getName() == "begin" || md->getName() == "end")));
       }
     }
     for (const Stmt* child : s->children())
@@ -1550,6 +1561,13 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     // Bara med trivial destruktor (inget körs vid programmets slut).
     if (!vd->hasLocalStorage()) {
       if (lockedStatic(*vd)) continue;  // STN-238 (experiment)
+      if (staticListArray(*vd)) {
+        if (!listOnlyRead(*vd)) return "static constexpr initializer_list may only be read by size or a by-value range-for";
+        if (auto w = types_.whyNotListElement(vd->getType())) return *w;
+        if (auto r = expr(vd->getInit()->IgnoreImplicit())) return r;
+        constantStatics_.insert(vd);
+        continue;
+      }
       QualType t = vd->getType();
       bool constant = !t->isReferenceType() && !staticVariable(*vd) &&
                       (types_.isValueType(t) || types_.isOwnedArray(t)) &&

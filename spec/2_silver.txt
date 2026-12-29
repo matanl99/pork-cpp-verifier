@@ -3770,7 +3770,9 @@ same with any list of at most the vector bound elements, its array an
 object of exactly them; an argument made from a braced list or `{}` is
 such a list built at the call, and a list passed on by value to a function
 of the program shares its array, as in C++. A local pointer initialized by begin() or end()
-observes the same array and retains its bounds. A local copy of the list
+observes the same array and retains its bounds. For a static constexpr list
+under STN-71, an invocation-local array of the compile-time values suffices:
+only its length and elements by value can be observed. A local copy of the list
 (which shares the array), a list as a result or a field, and any other use
 are not translated.
 

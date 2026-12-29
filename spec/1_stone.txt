@@ -1883,7 +1883,9 @@ constant initialization (`static const std::vector<int> none;`): no code runs
 at the first call and the value never changes. Its destructor runs at program
 exit and is accounted for as at the end of a block (STN-68). A const T&
 returned by the function may refer to it (it lives until the end of the
-program). Any other variable with static storage is rejected.
+program). STN-71 also admits a static constexpr list whose backing
+array is itself immutable and static. Other variables with static storage
+are rejected.
 Since its initialization is constant and it is const, a std owner in it
 (std::unique_ptr, std::vector, std::string) never holds storage: the loan
 model takes it as empty, so `*e` with `static const std::unique_ptr<int> e;`
@@ -3615,6 +3617,12 @@ normal expression checks. A directly braced automatic local, including
 range-for and copying. Its array lives as long as xs ([dcl.init.list]/6).
 A direct local copy may read the same storage under the same restrictions.
 The loan model keeps derived iterators within the backing array's lifetime.
+A local static constexpr list may be read through size() or a range-for
+by arithmetic value. Its own braced initializer shall extend the lifetime
+of a const, non-volatile arithmetic backing array to static storage.
+It shall have constant initialization and trivial destruction. This
+exception to STN-22 permits no thread-local storage, copying the list,
+or observing addresses of the list or its elements.
 Any other local, a field, a return value or a lambda capture other than
 the immediate borrow in STN-147 shall not be
 a std::initializer_list (its array may die before it, `l = {3, 4};`). A pointer from begin/end is a loan value of the caller's
