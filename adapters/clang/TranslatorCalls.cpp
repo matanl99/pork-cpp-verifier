@@ -1619,6 +1619,9 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (const ConstantArrayType* at = ownedArray(c.getType());
       at != nullptr && stdArraySpec(c.getType()) != nullptr && c.getNumArgs() == 0 && ctor->isDefaultConstructor() &&
       !ctor->isUserProvided()) {
+    // SLV-79: there are no elements to initialise, just the C placeholder.
+    if (at->getSize() == 0 && ctor->isTrivial() && pork::library::systemDeclaration(*ctor))
+      return zero(c.getType());
     const CXXRecordDecl* el = at->getElementType()->getAsCXXRecordDecl();
     if (el != nullptr && el->hasDefinition() && pork::library::projectDeclaration(*el)) {
       for (const CXXConstructorDecl* ec : el->getDefinition()->ctors())

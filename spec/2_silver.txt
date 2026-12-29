@@ -1431,7 +1431,8 @@ std::array<T, 0> shall be translated like other std::array<T, N>: size() is
 0, empty() is true, == holds and the ordering is equivalent, and front(),
 back() and every index are findings ([array.zero]: front and back are
 undefined). Its C struct has a one-element array that is never used, since
-C has no arrays of zero elements; `{}` initializes nothing.
+C has no arrays of zero elements. Neither default initialization nor `{}`
+initializes any elements.
 
 SLV-80  std::string::replace with an iterator range
 s.replace(i1, i2, str), s.replace(i1, i2, "literal") and

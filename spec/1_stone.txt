@@ -1371,7 +1371,11 @@ initialises itself only if it has a user-provided default constructor
 (`std::vector`, `std::string`, `std::pair`); an aggregate from a system
 header (`std::array`, `std::div_t`, `std::timespec`) is checked part by
 part like a user struct, also as a field and as the element type of a
-`std::array` (`field 'a' of T1 is not initialized`). Exception: a struct
+`std::array` (`field 'a' of T1 is not initialized`). A local
+`std::array<T, 0>` from the standard library has no elements to
+initialise ([array.zero]), even if its representation contains a field.
+This does not allow access to an element (STN-89, SLV-79).
+A struct
 whose fields are all scalars, declared `P p;`, is allowed under STN-17
 (each field written before it is read).
 

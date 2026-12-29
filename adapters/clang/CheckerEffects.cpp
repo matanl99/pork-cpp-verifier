@@ -1208,9 +1208,14 @@ bool Checker::unreachedBy(const VarDecl& v, const std::set<const VarDecl*>& name
 // oinitierade (`Vec2 v;`). Värdeinitiering (`Vec2 v{}`, `Vec2()`) nollar.
 bool Checker::isUninitializedConstruct(const Expr* e) {
   const auto* ce = dyn_cast<CXXConstructExpr>(e);
-  // LocalCheck 8 (granskning 2026-12-04): en tom klass har inget att initiera.
-  return ce != nullptr && ce->getConstructor()->isDefaultConstructor() &&
-         ce->getConstructor()->isTrivial() && !ce->requiresZeroInitialization() && hasFields(ce->getType());
+  if (ce == nullptr || !ce->getConstructor()->isDefaultConstructor() ||
+      !ce->getConstructor()->isTrivial() || ce->requiresZeroInitialization())
+    return false;
+  // [array.zero]: the library may use a placeholder field, but there
+  // are no elements to initialise. A project specialisation can have data.
+  const auto* rd = ce->getConstructor()->getParent();
+  if (systemStdClass(rd, "std::array") && array_positions::stdArrayLength(rd) == 0) return false;
+  return hasFields(ce->getType());
 }
 
 // En skalär utan initierare i den analyserade funktionen (inte i en lambda:
