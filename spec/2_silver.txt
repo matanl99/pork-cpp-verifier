@@ -2992,9 +2992,10 @@ itself, std::println to a `std::ostream&` parameter, and a call that passes
 std::cout or a `std::ostream&` parameter on, are proved as their inserted
 values are. Local streams are SLV-155. A `std::iostream&` parameter is not
 translated yet (a reason that names STN-171).
-A discarded statement-level comma chain (STN-18), including a for step,
-may contain an insertion chain or a conditional choice of insertions
-allowed by STN-170. Silver shall evaluate the operands in order, preserving
+An insertion chain or conditional insertion allowed by STN-170 may form
+a for step on its own or occur in a discarded statement-level comma chain
+(STN-18). The step runs on fallthrough and continue and is skipped on break.
+Silver shall evaluate comma operands in order, preserving
 the checks and effects of each as a standalone statement (SLV-108).
 For a conditional insertion, alone or in such a chain, Silver shall
 evaluate the condition once and execute only the selected arm. SLV-52

@@ -846,18 +846,14 @@ std::optional<Scan> stringScan(const WhileStmt& w, const ASTContext& ctx) {
 
 // Follow only built-in comma operators. A call or an overloaded comma
 // may consume a stream reference and must keep its usual checks.
-const BinaryOperator* outputComma(const Expr* e) {
+bool discardedOutput(const Expr* e) {
   e = e->IgnoreParens();
   if (const auto* full = dyn_cast<FullExpr>(e)) e = full->getSubExpr()->IgnoreParens();
+  if (const auto* choice = dyn_cast<ConditionalOperator>(e)) return conditionalOutput(*choice);
+  if (insertionStep(e)) return !insertionStream(e).empty();
   const auto* comma = dyn_cast<BinaryOperator>(e);
-  if (!comma || comma->getOpcode() != BO_Comma) return nullptr;
-  auto output = [](const Expr* operand) {
-    operand = operand->IgnoreParens();
-    if (const auto* choice = dyn_cast<ConditionalOperator>(operand)) return conditionalOutput(*choice);
-    if (insertionStep(operand)) return !insertionStream(operand).empty();
-    return outputComma(operand) != nullptr;
-  };
-  return output(comma->getLHS()) || output(comma->getRHS()) ? comma : nullptr;
+  return comma && comma->getOpcode() == BO_Comma &&
+         (discardedOutput(comma->getLHS()) || discardedOutput(comma->getRHS()));
 }
 }  // namespace
 
@@ -926,7 +922,8 @@ Text Translator::stmt(const Stmt* s) {
       return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
     // SLV-138: both operands are discarded at statement level. Keep
     // them in one block with the reachability marker of the whole chain.
-    if (const auto* comma = outputComma(inner)) {
+    if (const auto* comma = dyn_cast<BinaryOperator>(inner->IgnoreParens());
+        comma && comma->getOpcode() == BO_Comma && discardedOutput(comma)) {
       TRY(left, stmt(comma->getLHS()));
       TRY(right, stmt(comma->getRHS()));
       return "{\n" + left + right + "}\n";
@@ -1204,9 +1201,11 @@ Text Translator::stmt(const Stmt* s) {
       c = x;
     }
     if (f->getInc()) {
-      if (outputComma(f->getInc())) {
+      // SLV-138: leave the output in the step so continue runs it and
+      // break skips it. A single insertion also needs the enclosing block.
+      if (discardedOutput(f->getInc())) {
         TRY(x, stmt(f->getInc()));
-        inc = "(" + x + ")";
+        inc = "({\n" + x + "})";
       } else {
         TRY(x, expr(f->getInc()));
         inc = x;
