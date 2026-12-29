@@ -753,7 +753,7 @@ class Checker {
   bool rangesProjection(const Expr* e) const;
   const FunctionDecl* notFnFunction(const Expr* e) const;
   const CallExpr* notFnPredicate(const Expr* e) const;
-  bool randomDeviceObject(const Expr* e);
+  bool randomDeviceObject(const CallParts& c) const;
   Reason randomDeviceLocal(const VarDecl& vd);
   // STN-190: a local std::vector<std::future<R>> filled by std::async and
   // emptied by one range-for.

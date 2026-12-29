@@ -1206,8 +1206,15 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
       }
       if (others) effectGranted_.insert(inner);
     }
-  if (c.object != nullptr)
-    if (auto r = object(c.object, c.arrow)) return r;
+  if (c.object != nullptr) {
+    if (randomDeviceObject(c)) {
+      // STN-21: even a draw on a fresh temporary reads external input.
+      // checkUses normally ignores changes to temporary receivers.
+      if (!effectHere && isa<MaterializeTemporaryExpr>(c.object->IgnoreParens()))
+        return "side effect inside expression: call to '" + displayName(callee) +
+               "' reads input std::random_device" + oneCallSuffix();
+    } else if (auto r = object(c.object, c.arrow)) return r;
+  }
   for (unsigned i = 0; i < c.args.size(); ++i)
     if (!literalArg(c, i))
       if (auto r = callArgument(c, i)) {

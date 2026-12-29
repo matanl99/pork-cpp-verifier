@@ -832,6 +832,11 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
     else if (c != nullptr && ((mayHaveEffect(c->getDirectCallee()) && !readsThroughPointersOnly(c->getDirectCallee())) ||
                               (c != top && argumentReachesPort(*c))))
       calls.push_back(c);
+    // STN-171: the only permitted device temporary is the receiver
+    // of an immediate draw. Count its input once, at operator().
+    if (const auto* init = dyn_cast<CXXTemporaryObjectExpr>(s);
+        init && init->getNumArgs() == 0 && randomDevice(init->getType()))
+      return;
     if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()) &&
                                                        !readsThroughPointersOnly(c->getConstructor()) &&
                                                        !iteratorConversion(*c) && !plainCopy(c->getConstructor()))

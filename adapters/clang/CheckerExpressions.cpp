@@ -351,10 +351,6 @@ Reason Checker::expr(const Expr* e) {
   // Ett glvalue av objekttyp (en port, *this, en parameter T&) får användas
   // som objekt eller referensargument; en kopia av det är en konstruktor och
   // underkänns där.
-  // [rand.device]: a local std::random_device as the object of g(),
-  // entropy(), min() or max(); nowhere else (std code it is passed to would
-  // read the operating system unseen).
-  if (randomDeviceObject(e)) return std::nullopt;
   // STN-190: a local vector of futures, its uses checked where it is declared.
   if (futureVectorObject(e)) return std::nullopt;
   if (jthreadVectorObject(e)) return std::nullopt;
@@ -1598,8 +1594,6 @@ void Checker::randomDeviceInput() {
                    Callee{"std::random_device", "input std::random_device", true, ""});
 }
 
-// A local std::random_device: built by std's default constructor (or with
-// a token that is a literal), not const or volatile, never a copy.
 // STN-261: `&P::k`, a pointer to a data member k of arithmetic or enum
 // type, as the projection argument of a std::ranges algorithm
 // (`std::ranges::sort(v, {}, &P::k)`): std::invoke reads `x.*proj`, the
@@ -1725,37 +1719,35 @@ bool Checker::valarrayExpression(QualType t) const {
          pork::library::systemDeclaration(*spec);
 }
 
-bool Checker::randomDeviceObject(const Expr* e) {
-  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParens());
-  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (vd == nullptr || !vd->isLocalVarDecl() || !randomDevice(vd->getType())) return false;
-  ASTContext& ctx = const_cast<ASTContext&>(types_.context());
-  const Expr* child = e;
-  for (int up = 0; up < 4; ++up) {
-    auto parents = ctx.getParents(*child);
-    if (parents.size() != 1) return false;
-    const auto* p = parents[0].get<Expr>();
-    if (p == nullptr) return false;
-    const CXXMethodDecl* m = nullptr;
-    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p); oc != nullptr && oc->getOperator() == OO_Call &&
-                                                           oc->getNumArgs() == 1 && oc->getArg(0) == child)
-      m = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
-    if (const auto* me = dyn_cast<MemberExpr>(p); me != nullptr && me->getBase() == child) {
-      auto pp = ctx.getParents(*me);
-      const auto* mc = pp.size() == 1 ? pp[0].get<CXXMemberCallExpr>() : nullptr;
-      if (mc != nullptr) m = mc->getMethodDecl();
-      else return false;
-    }
-    if (m != nullptr) {
-      std::string n = m->getNameAsString();
-      return randomDevice(m->getParent()) && (n == "operator()" || n == "entropy" || n == "min" || n == "max");
-    }
-    if (!isa<ImplicitCastExpr, ParenExpr>(p)) return false;
-    child = p;
+// [rand.device]: accept the receiver only at a recognised device call.
+// A device passed as an argument still goes through ordinary expression checks.
+bool Checker::randomDeviceObject(const CallParts& c) const {
+  const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+  if (c.arrow || !md || !randomDevice(md->getParent()) || !c.args.empty()) return false;
+  const Expr* base = c.object->IgnoreParens();
+  const bool draw = md->getOverloadedOperator() == OO_Call;
+  if (const auto* temp = dyn_cast<MaterializeTemporaryExpr>(base)) {
+    if (!draw || temp->getExtendingDecl()) return false;
+    const Expr* init = temp->getSubExpr()->IgnoreParens();
+    if (const auto* bound = dyn_cast<CXXBindTemporaryExpr>(init)) init = bound->getSubExpr()->IgnoreParens();
+    const auto* ctor = dyn_cast<CXXTemporaryObjectExpr>(init);
+    return ctor && ctor->getNumArgs() == 0 && ctor->getConstructor()->isDefaultConstructor() &&
+           randomDevice(ctor->getType()) && inSystemHeader(*ctor->getConstructor());
   }
-  return false;
+  // entropy() binds a non-const local to its implicit const receiver.
+  if (const auto* cast = dyn_cast<ImplicitCastExpr>(base)) {
+    if (cast->getCastKind() != CK_NoOp || !md->isConst() || md->getNameAsString() != "entropy") return false;
+    base = cast->getSubExpr()->IgnoreParens();
+  }
+  const auto* dr = dyn_cast<DeclRefExpr>(base);
+  const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (!vd || !vd->isLocalVarDecl() || !randomDevice(vd->getType())) return false;
+  const std::string name = md->getNameAsString();
+  return draw || name == "entropy" || name == "min" || name == "max";
 }
 
+// A local std::random_device: built by std's default constructor (or with
+// a token that is a literal), not const or volatile, never a copy.
 Reason Checker::randomDeviceLocal(const VarDecl& vd) {
   std::string head = "local variable '" + localName(vd) + "' of type std::random_device";
   if (vd.getType().isConstQualified() || vd.getType().isVolatileQualified())

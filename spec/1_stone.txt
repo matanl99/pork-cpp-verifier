@@ -5865,8 +5865,13 @@ reads the operating system. It is built by std's default constructor or
 with a token that is a literal, is not const or volatile, and is used only
 as the object of `g()`, `entropy()`, `min()` and `max()`; anything else
 (an argument, a std algorithm or distribution it is passed to, which would
-read it unseen, a reference, a parameter) is rejected. The verdict carries
-`input std::random_device`. The engines and distributions of [rand] are
+read it unseen, a reference, a parameter) is rejected. The implicit const
+receiver of `entropy()` may refer to this local.
+A default-constructed temporary device may be called immediately as
+`std::random_device{}()`. Construction and the draw count as one input
+effect under STN-21. The scalar result may seed an engine (STN-145).
+Both forms carry `input std::random_device` in the verdict.
+The engines and distributions of [rand] are
 value types in the built-in std trust: `d(g)` changes d and g.
 `now()` of std::chrono::steady_clock and std::chrono::system_clock
 ([time.clock]) reads the system's clock and is input in the same way: the
