@@ -1,6 +1,7 @@
 // Checker's rules for output, C strings, streams, input, memset and memcpy.
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
+#include "LiteralSuffix.hpp"
 #include "PlainChar.hpp"
 #include "Lookup.hpp"
 
@@ -1169,6 +1170,11 @@ Reason Checker::outputStatement(const OutputChain& c) {
         if (auto r = assignment(store->getLHS(), store->getRHS())) return r;
         continue;
       }
+    }
+    if (const Expr* offset = literalSuffixOffset(a)) {
+      markRead(offset);
+      if (auto r = expr(offset)) return r;
+      continue;
     }
     if (!insertable(a, wide) && cStringSource(a)) {
       // a `const char*` whose text is known to be terminated and

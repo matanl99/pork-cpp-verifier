@@ -2230,7 +2230,10 @@ A local variable, an expression and a discarded call result may be a loan
 value; what it borrows is followed by the loan model (STN-62), including
 reseating, comparison and dereference. `&x` shall take a loan of a glvalue;
 pointers may only be compared with == and !=; the analysis shall reject
-pointer arithmetic and ordering. Exception: a pointer whose type is a std
+pointer arithmetic and ordering. A direct C string output may select
+a literal suffix by a boolean offset as specified in STN-170. This
+exception does not permit storing or returning the computed pointer.
+A pointer whose type is a std
 container's own `iterator` or `const_iterator` (std::array<T, N>::iterator
 is `T*`) may be stepped as an iterator class is: `++it`, `--it`, `it += n`,
 `it -= n`, `it + n`, `n + it`, `it - n` with an integer n, and the same steps
@@ -5797,6 +5800,15 @@ whether std throws, as with std::bad_alloc. A `std::ostream&` parameter
 and a user inserter are translated by SLV-138, a local std::ofstream or
 std::ostringstream by SLV-155; std::format as a value is not translated
 yet.
+At a direct standard insertion, puts or %s argument, an ordinary narrow
+literal with at least one character before its final terminator may be
+followed by `+ b` where b is a bool promoted to int. The offset is
+zero or one, so even for a one-character literal the result points
+within the same static array, at the latest to its terminating zero.
+Earlier embedded zeros do not change that bound. The boolean operand
+is checked as an ordinary expression. This does not allow an integer
+or a user-defined conversion as the offset, or a further step.
+
 A `const char*` inserted with `<<` (or given to printf %s or puts) shall be a
 C string whose source Stone knows: an ordinary string literal or a literal
 choice; the predefined `__func__` array ([dcl.fct.def.general]), which

@@ -1,6 +1,7 @@
 // The loan model's checker: expressions, operands, the results of calls.
 #include "PorkHeader.hpp"
 #include "LibraryOrigin.hpp"
+#include "LiteralSuffix.hpp"
 #include "TaskThread.hpp"
 #include "TemporaryFileOutput.hpp"
 #include "StdFunction.hpp"
@@ -557,6 +558,8 @@ std::vector<PlaceRef> LoanChecker::values(const Expr* e, const State& s) {
     // STN-39: `it + n` on a std container's iterator that is a pointer
     // (std::array): the same loan as it, as operator+ on an iterator class.
     if (isStdIteratorPointer(pointer->getType()) && offset->getType()->isIntegerType()) return values(pointer, s);
+    // STN-170: both possible starts borrow the same static array.
+    if (localcheck::literalSuffixOffset(b)) return values(pointer, s);
     // STN-39: the end pointer x.data() + x.size() borrows x as x.data().
     // LocalCheck tests the form (the same x, only as a range or in ==, !=,
     // -).

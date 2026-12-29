@@ -2,6 +2,7 @@
 #include "MutableLambda.hpp"
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
+#include "LiteralSuffix.hpp"
 #include "PlainChar.hpp"
 #include "Lookup.hpp"
 
@@ -896,9 +897,10 @@ Reason Checker::cOutput(const CallParts& c, const std::string& name, bool effect
     if (c.args.size() != 1) return "'putchar' with " + std::to_string(c.args.size()) + " arguments";
     if (auto r = readArg(c.args[0])) return r;
   } else if (name == "puts") {
-    if (c.args.size() != 1 || !cStringSource(c.args[0]))
+    const Expr* offset = c.args.size() == 1 ? literalSuffixOffset(c.args[0]) : nullptr;
+    if (c.args.size() != 1 || (!offset && !cStringSource(c.args[0])))
       return std::string("'puts' of a C string whose text is not known to end (STN-170: a literal or c_str())");
-    if (auto r = readArg(c.args[0])) return r;
+    if (auto r = readArg(offset ? offset : c.args[0])) return r;
   } else {
     unsigned i = 0;
     if (name == "fprintf") {
@@ -955,12 +957,13 @@ Reason Checker::cOutput(const CallParts& c, const std::string& name, bool effect
       if (!h.specs[k].type.isValid()) return "'" + name + "' with a conversion of unknown type (STN-170)";
       auto m = h.specs[k].type.matchesType(ctx, a->getType());
       bool ok = m == analyze_format_string::ArgType::Match || m == analyze_format_string::ArgType::MatchPromotion;
-      if (h.specs[k].string) ok = ok && cStringSource(a);
+      const Expr* offset = h.specs[k].string ? literalSuffixOffset(a) : nullptr;
+      if (h.specs[k].string) ok = ok && (offset || cStringSource(a));
       else ok = ok && !a->getType()->isPointerType() && a->getType()->isScalarType();
       if (!ok)
         return "argument " + std::to_string(i + 1) + " of '" + name + "' has type " + a->getType().getAsString() +
                ", which its conversion does not take (STN-170: matching scalars, %s with a literal or c_str())";
-      if (auto r = readArg(a)) return r;
+      if (auto r = readArg(offset ? offset : a)) return r;
     }
   }
   callees_.emplace("output:" + name, Callee{name, "output " + name, true, ""});
