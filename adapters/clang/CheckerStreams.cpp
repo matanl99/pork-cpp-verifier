@@ -262,6 +262,36 @@ bool Checker::constCharArrayRef(QualType t) {
          isPlainChar(el);
 }
 
+// A braced separator has a fixed last byte. Check the semantic list:
+// a shorter list zero-initialises the remaining elements ([dcl.init.aggr]).
+static bool terminatedSeparator(const InitListExpr& list, uint64_t size) {
+  if (!size || !list.isSemanticForm() || list.getNumInits() > size) return false;
+  for (const Expr* value : list.inits())
+    if (!value || !isa<CharacterLiteral, IntegerLiteral>(value->IgnoreParenImpCasts())) return false;
+  if (list.getNumInits() < size) return isa_and_nonnull<ImplicitValueInitExpr>(list.getArrayFiller());
+  const Expr* last = list.getInit(list.getNumInits() - 1)->IgnoreParenImpCasts();
+  if (const auto* ch = dyn_cast<CharacterLiteral>(last)) return ch->getValue() == 0;
+  return cast<IntegerLiteral>(last)->getValue().isZero();
+}
+
+// A reference to the assignment result would also expose an element.
+// Follow a statement-level comma chain to its discarded result.
+static bool separatorStore(const BinaryOperator& store, ParentMapContext& pm) {
+  const Stmt* at = &store;
+  for (;;) {
+    auto parents = pm.getParents(*at);
+    if (parents.size() != 1) return false;
+    const auto* up = parents[0].get<Stmt>();
+    if (!up) return false;
+    if (isa<CompoundStmt>(up)) return true;
+    if (const auto* branch = dyn_cast<IfStmt>(up)) return branch->getThen() == at || branch->getElse() == at;
+    if (const auto* loop = dyn_cast<CXXForRangeStmt>(up)) return loop->getBody() == at;
+    const auto* comma = dyn_cast<BinaryOperator>(up);
+    if (!isa<ParenExpr, ExprWithCleanups>(up) && !(comma && comma->getOpcode() == BO_Comma)) return false;
+    at = up;
+  }
+}
+
 // a char array initialised from an ordinary string literal whose
 // terminator stays: a const array, or a local one whose elements are only
 // written at constant indices before the literal's NUL, read by index, or
@@ -273,10 +303,18 @@ bool Checker::literalArray(const VarDecl& v) const {
   const Expr* init = v.getInit();
   if (init == nullptr) return false;
   const auto* lit = dyn_cast<StringLiteral>(init->IgnoreParenImpCasts());
-  if (lit == nullptr || !lit->isOrdinary()) return false;
-  if (arr->getElementType().isConstQualified()) return true;
-  if (!v.hasLocalStorage() || moveFunction_ == nullptr || !moveFunction_->hasBody()) return false;
-  uint64_t terminator = lit->getLength();
+  const auto* list = dyn_cast<InitListExpr>(init->IgnoreParens());
+  const FunctionDecl* owner = list && lambdaOperator_ ? lambdaOperator_ : moveFunction_;
+  if (list) {
+    if (v.getDeclContext() != owner || arr->getElementType().isVolatileQualified() ||
+        !terminatedSeparator(*list, arr->getSize().getLimitedValue()))
+      return false;
+  } else {
+    if (!lit || !lit->isOrdinary()) return false;
+    if (arr->getElementType().isConstQualified()) return true;
+  }
+  if (!v.hasLocalStorage() || !owner || !owner->hasBody()) return false;
+  uint64_t terminator = list ? arr->getSize().getLimitedValue() - 1 : lit->getLength();
   ParentMapContext& pm = v.getASTContext().getParentMapContext();
   auto parentOf = [&](const Expr* e) {
     for (;;) {
@@ -286,16 +324,44 @@ bool Checker::literalArray(const VarDecl& v) const {
       return up;
     }
   };
+  // For a braced array check every use, even after the insertion. Nothing
+  // may keep an alias or hand the pointer to a different consumer.
+  auto separatorUse = [&](const ImplicitCastExpr* decay) {
+    const Expr* use = parentOf(decay);
+    uint64_t index = 0;
+    if (const auto* sub = dyn_cast_or_null<ArraySubscriptExpr>(use)) {
+      if (sub->getBase()->IgnoreParens() != decay) return false;
+      auto k = sub->getIdx()->getIntegerConstantExpr(v.getASTContext());
+      if (!k || k->isNegative()) return false;
+      index = k->getLimitedValue();
+    } else if (const auto* op = dyn_cast_or_null<UnaryOperator>(use); !op || op->getOpcode() != UO_Deref) {
+      const auto* cast = dyn_cast_or_null<ImplicitCastExpr>(use);
+      const Expr* arg = cast && cast->getCastKind() == CK_NoOp ? cast : decay;
+      const Expr* parent = parentOf(arg);
+      const auto* step = parent ? insertionStep(parent) : nullptr;
+      return step && step->getArg(1)->IgnoreParens() == arg && constCharPointer(arg->getType()) &&
+             library::systemDeclaration(*step->getDirectCallee()) && !insertionStream(step).empty();
+    }
+    const Expr* access = parentOf(use);
+    if (const auto* read = dyn_cast_or_null<ImplicitCastExpr>(access))
+      return read->getCastKind() == CK_LValueToRValue && index <= terminator;
+    const auto* store = dyn_cast_or_null<BinaryOperator>(access);
+    return index < terminator && store && store->getOpcode() == BO_Assign &&
+           store->getLHS()->IgnoreParens() == use && separatorStore(*store, pm);
+  };
   bool ok = true;
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || !ok) return;
     if (const auto* lam = dyn_cast<LambdaExpr>(s))
       for (const LambdaCapture& cap : lam->captures())
-        if (cap.capturesVariable() && cap.getCapturedVar() == &v && cap.getCaptureKind() == LCK_ByRef) ok = false;
+        if (cap.capturesVariable() && cap.getCapturedVar() == &v && (list || cap.getCaptureKind() == LCK_ByRef))
+          ok = false;
     if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == &v) {
       const auto* decay = dyn_cast_or_null<ImplicitCastExpr>(parentOf(ref));
       if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) {
         ok = false;  // &s, a reference to s, sizeof is unevaluated but harmless: kept strict
+      } else if (list) {
+        if (!separatorUse(decay)) ok = false;
       } else if (const auto* sub = dyn_cast_or_null<ArraySubscriptExpr>(parentOf(decay)); sub != nullptr && sub->getBase()->IgnoreParenImpCasts() == ref) {
         Expr::EvalResult idx;
         bool constant = sub->getIdx()->EvaluateAsInt(idx, v.getASTContext());
@@ -311,7 +377,7 @@ bool Checker::literalArray(const VarDecl& v) const {
     }
     for (const Stmt* k : s->children()) scan(k);
   };
-  scan(moveFunction_->getBody());
+  scan(owner->getBody());
   return ok;
 }
 

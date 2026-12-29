@@ -5794,8 +5794,15 @@ that every caller gives such a source (the verdict shows `requires C
 string 'p'`); or a char array initialised from an ordinary string literal
 that is const, or local and only written at constant indices before
 the literal's terminator, read by index, or read through a decay to `const
-char*` (no `char*` to it, no reference, no capture by reference). Anything
-else, a char array of other characters among it, is rejected; so is
+char*` (no `char*` to it, no reference, no capture by reference).
+For direct stream insertion only, a non-volatile local array of plain
+char may instead have a braced list of character and integer literals.
+Its last byte must be explicitly zero or zero-initialised by a shorter
+list. Every use shall be a direct standard insertion, an in-bounds read
+at a constant index, or a simple assignment at a constant index before
+the last byte, with its result discarded at statement level. Dereferencing
+the array itself denotes index zero. Captures and escaping aliases are
+excluded. Other arrays are rejected; so is
 std::min or std::max of C strings, which orders their addresses (STN-39:
 unspecified for unrelated objects), not their text.
 Such a char array (initialised from an ordinary string literal, or a
