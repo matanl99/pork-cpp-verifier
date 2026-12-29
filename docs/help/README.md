@@ -42,6 +42,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-BINARY-1](HLP-BINARY-1.md) | `read`, `write`, `tellg` or a stream iterator on a file | `>>` and `<<` a byte at a time, after `std::noskipws` |
 | [HLP-FILE-1](HLP-FILE-1.md) | a `FILE*` from `std::fopen` or `std::tmpfile` | `std::ifstream` and `std::ofstream` |
 | [HLP-STRSTREAM-1](HLP-STRSTREAM-1.md) | `std::strstream`, `std::istrstream` or `std::ostrstream` | `std::ostringstream`, `std::istringstream` |
+| [HLP-LOCALE-1](HLP-LOCALE-1.md) | `std::setlocale` | the locale set once in `main`, outside the Stone code |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).

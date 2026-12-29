@@ -89,6 +89,7 @@ const HelpRule kHelp[] = {
     {"HLP-STRSTREAM-1", "^(local variable|parameter) '[^']*' has type (const )?std::(i|o)?strstream( &)? "
                         "\\(std::(i|o)?strstream (is polymorphic|has virtual base classes)\\)$|"
                         "^expression of type (const )?std::(i|o)?strstream \\("},
+    {"HLP-LOCALE-1", "^calls '(std::)?setlocale' with no definition in the analysed sources"},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };

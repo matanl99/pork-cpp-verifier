@@ -8,6 +8,7 @@
 
 // std-trust: builtin
 #include <algorithm>
+#include <clocale>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -174,7 +175,7 @@ class Log {
 
 // help: HLP-PORT-1
 // rules: STN-54, STN-52
-// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 179, used at line 180) [HLP-PORT-1]
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 180, used at line 181) [HLP-PORT-1]
 bool starts_ok(std::string_view text, Log& log) {
   log.write("checking");
   return text.starts_with("ok");
@@ -195,7 +196,7 @@ class Checker {
   explicit Checker(Log& log) : log_(log) {}
   // help: HLP-PORT-1
   // rules: STN-54, STN-52
-  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 200, used at line 201) [HLP-PORT-1]
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 201, used at line 202) [HLP-PORT-1]
   bool starts_ok(std::string_view text) {
     log_.write("checking");
     return text.starts_with("ok");
@@ -507,4 +508,23 @@ int line_length(int code) {
   std::ostringstream line;
   line << "code " << code;
   return static_cast<int>(line.str().size());
+}
+
+// help: HLP-LOCALE-1
+// rules: STN-23
+// expect: not-stone: calls 'setlocale' with no definition in the analysed sources (trust it with 'std::setlocale' in a trust file) [HLP-LOCALE-1]
+int price_in_local_style(int cents) {
+  std::setlocale(LC_ALL, "en_US.utf8");
+  return cents;
+}
+
+// The entry's "after": the Stone code does not touch the locale; the
+// program's edge sets it before calling in.
+// help: none
+// rules: STN-170
+// expect: stone: assuming
+int price_shown(int cents) {
+  std::ostringstream text;
+  text << cents / 100 << '.' << cents % 100;
+  return static_cast<int>(text.str().size());
 }
