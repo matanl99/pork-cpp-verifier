@@ -1256,6 +1256,19 @@ Text Translator::call(const CallExpr& c) {
     return owned.empty() ? call : "(" + owned + call + ")";
   }
 
+  // STN-212, SLV-45: only the name outlives the temporary index.
+  // Evaluate the polymorphic glvalue once before producing the text.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
+    if (const auto* ctor = localcheck::typeIndexName(*mc)) {
+      const auto* ti = llvm::cast<CXXTypeidExpr>(ctor->getArg(0)->IgnoreParens());
+      TRY(text, libraryText("std::type_index name"));
+      if (ti->isTypeOperand() || !ti->isPotentiallyEvaluated()) return text;
+      const Expr* operand = ti->getExprOperand();
+      if (!standardStream(operand).empty()) return text;
+      TRY(value, expr(operand));
+      return "(" + discarded(operand, value) + ", " + text + ")";
+    }
+  }
   // SLV-198: std::source_location::current() and its members.
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isSourceLocation(*md->getParent())) {
     const std::string m = memberName(*md);
@@ -1267,7 +1280,7 @@ Text Translator::call(const CallExpr& c) {
     }
     if ((m == "file_name" || m == "function_name") && nargs == 0 && object != nullptr) {
       TRY(o, expr(object));
-      TRY(text, sourceLocationText());
+      TRY(text, libraryText("std::source_location text"));
       return "((void)(" + o + "), " + text + ")";
     }
     return fail("std::source_location::" + m + " (not translated yet)");

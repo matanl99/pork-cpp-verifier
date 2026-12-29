@@ -373,10 +373,10 @@ Text Translator::sourceLocationValue() {
   return "((" + t + "){" + nondet("unsigned int") + ", " + nondet("unsigned int") + "})";
 }
 
-Text Translator::sourceLocationText() {
+Text Translator::libraryText(const std::string& kind) {
   std::string wrap = "struct pork_arr_char_" + bound();
   out_.decls.emplace_back(wrap, wrap + " {\n  char v[" + arrayCap() + "];\n};\n");
-  out_.assumptions.insert("std::source_location text of size <= " +
+  out_.assumptions.insert(kind + " of size <= " +
                           std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
   out_.bounded = true;
   otherBound_ = true;

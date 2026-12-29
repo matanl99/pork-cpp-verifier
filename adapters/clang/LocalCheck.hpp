@@ -176,4 +176,9 @@ std::vector<std::vector<std::size_t>> visitCombinations(const std::vector<std::s
 // The lambdas, or nullopt for anything else.
 std::optional<std::vector<const clang::LambdaExpr*>> overloadSetOfLambdas(const clang::Expr* e);
 
+namespace localcheck {
+// STN-212: the constructor behind a direct type_index name query.
+const clang::CXXConstructExpr* typeIndexName(const clang::CXXMemberCallExpr& call);
+}  // namespace localcheck
+
 }  // namespace pork

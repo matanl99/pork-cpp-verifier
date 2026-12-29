@@ -1877,10 +1877,10 @@ Text Translator::getIf(const VarDecl& vd) {
     return pt + varName(vd) + " = " + x + ";\n";
   }
   // SLV-187: begin/end already yield pointers into the backing array,
-  // not a nullable copy of a single element. SLV-198: a pointer to text.
+  // not a nullable copy of a single element. SLV-45, SLV-198: a pointer to text.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
       mc != nullptr && mc->getMethodDecl() != nullptr &&
-      (isSourceLocation(*mc->getMethodDecl()->getParent()) ||
+      (localcheck::typeIndexName(*mc) || isSourceLocation(*mc->getMethodDecl()->getParent()) ||
        initListSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr)) {
     TRY(pt, pointerCType(vd.getType()));
     TRY(x, expr(mc));

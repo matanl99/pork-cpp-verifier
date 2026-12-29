@@ -490,7 +490,6 @@ class Checker {
   static bool literalChoice(const Expr* arg);
   Reason choiceConditions(const Expr* arg);
   bool typeInfoQuery(const CXXTypeidExpr& ti) const;
-  static const CXXConstructExpr* typeIndexName(const CXXMemberCallExpr& call);
   static bool functionNameText(const Expr* e);
   static bool literalDecay(const CastExpr& c);
   static bool literalChoiceDecay(const CastExpr& c);

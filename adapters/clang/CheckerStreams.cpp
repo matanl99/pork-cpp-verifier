@@ -142,10 +142,11 @@ bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
 // [type.index.members]: a temporary type_index constructed from typeid
 // forwards name() to the same static type_info. Do not accept arbitrary
 // wrappers, conversions to type_info or a stored index here.
-const CXXConstructExpr* Checker::typeIndexName(const CXXMemberCallExpr& call) {
+const CXXConstructExpr* typeIndexName(const CXXMemberCallExpr& call) {
   const auto* md = call.getMethodDecl();
   if (!md || !md->isConst() || !hasName(md, "name") || call.getNumArgs() != 0 ||
-      !systemStdClass(md->getParent(), "std::type_index") || !library::systemDeclaration(*md))
+      md->getParent()->getQualifiedNameAsString() != "std::type_index" ||
+      !library::systemDeclaration(*md->getParent()) || !library::systemDeclaration(*md))
     return nullptr;
   const Expr* object = call.getImplicitObjectArgument();
   if (!object) return nullptr;
@@ -159,7 +160,7 @@ const CXXConstructExpr* Checker::typeIndexName(const CXXMemberCallExpr& call) {
     init = cast->getSubExpr()->IgnoreParens();
   const auto* ctor = dyn_cast<CXXConstructExpr>(init);
   if (!ctor || ctor->getNumArgs() != 1 || !library::systemDeclaration(*ctor->getConstructor()) ||
-      !systemStdClass(ctor->getConstructor()->getParent(), "std::type_index") ||
+      ctor->getConstructor()->getParent()->getCanonicalDecl() != md->getParent()->getCanonicalDecl() ||
       !isa<CXXTypeidExpr>(ctor->getArg(0)->IgnoreParens()))
     return nullptr;
   return ctor;
