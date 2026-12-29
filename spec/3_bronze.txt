@@ -45,6 +45,8 @@ A direct value read of `*xs.begin()` also depends on xs. This rule
 provides no evidence that the list is nonempty and gives no target
 to a stored pointer.
 Reading a static constexpr list under STN-71 adds no input dependency.
+A checked constant extrema result used only by static_assert has no
+run-time flow.
 The range-for body and its control flow are checked as usual.
 The standard integer fields of a private local tm checked under STN-14
 are distinct places. Empty initialization reads no input. A write to one

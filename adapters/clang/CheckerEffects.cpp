@@ -7,7 +7,10 @@
 #include "FunctionPointer.hpp"
 #include "LocalMatches.hpp"
 #include "LocalTime.hpp"
+#include "StaticExtrema.hpp"
 #include "Lookup.hpp"
+
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
 
 #include <limits>
 
@@ -1388,6 +1391,101 @@ bool checkedTimeFields(const VarDecl& v, std::set<const MemberExpr*>& checked) {
   return true;
 }
 
+// STN-71, [alg.min.max]. The list owns a static array. The automatic
+// result has no run-time use, including through another constant.
+bool staticExtrema(const VarDecl& result) {
+  if (!result.isConstexpr() || !result.hasLocalStorage() || !result.hasInit() ||
+      result.getType()->isReferenceType() || result.getType().isVolatileQualified() ||
+      result.getType().isDestructedType() != QualType::DK_none || result.hasAttr<CleanupAttr>()) return false;
+  const auto* call = dyn_cast<CXXOperatorCallExpr>(result.getInit()->IgnoreParenImpCasts());
+  if (!call || call->getOperator() != OO_Call || call->getNumArgs() != 4 ||
+      !isa<CXXDefaultArgExpr>(call->getArg(2)) || !isa<CXXDefaultArgExpr>(call->getArg(3))) return false;
+  const auto* op = call->getDirectCallee();
+  const auto* object = dyn_cast<DeclRefExpr>(call->getArg(0)->IgnoreParenImpCasts());
+  if (!op || !library::systemDeclaration(*op) || !object || !library::systemDeclaration(*object->getDecl()))
+    return false;
+  const auto name = trustName(*op);
+  const bool pointers = name == "std::ranges::minmax_element";
+  if (!pointers && name != "std::ranges::minmax") return false;
+  const Expr* arg = call->getArg(1)->IgnoreParenImpCasts();
+  if (const auto* copy = dyn_cast<CXXConstructExpr>(arg)) {
+    if (pointers || !copy->getConstructor()->isCopyConstructor() || !copy->getConstructor()->isTrivial() ||
+        copy->getNumArgs() != 1) return false;
+    arg = copy->getArg(0)->IgnoreParenImpCasts();
+  }
+  const auto* ref = dyn_cast<DeclRefExpr>(arg);
+  const auto* list = ref ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  const auto* array = list ? staticListArray(*list) : nullptr;
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(result.getParentFunctionOrMethod());
+  if (!array || !array->getNumInits() || !fd || !fd->getBody() || list->getParentFunctionOrMethod() != fd)
+    return false;
+  auto& ctx = result.getASTContext();
+  // Built-in floating-point comparison need not order a list containing NaN.
+  for (const Expr* item : array->inits()) {
+    if (!item->getType()->isRealFloatingType()) continue;
+    Expr::EvalResult r;
+    if (!item->EvaluateAsRValue(r, ctx, /*InConstantContext=*/true) || !r.Val.isFloat() || r.Val.getFloat().isNaN())
+      return false;
+  }
+  if (!ctx.hasSameUnqualifiedType(call->getType(), result.getType()) || !result.hasConstantInitialization())
+    return false;
+  const auto* value = result.evaluateValue();
+  if (!value || !value->isStruct() || value->getStructNumFields() != 2) return false;
+  const auto* backing = cast<CXXStdInitializerListExpr>(list->getInit()->IgnoreImplicit());
+  for (unsigned i = 0; i < 2; ++i) {
+    const auto& field = value->getStructField(i);
+    if (!pointers) {
+      if (!field.isInt() && !field.isFloat()) return false;
+    } else if (!field.isLValue() || field.getLValueBase().dyn_cast<const Expr*>() != backing->getSubExpr()->IgnoreParens() ||
+               !field.hasLValuePath() || field.isLValueOnePastTheEnd() || field.getLValuePath().size() != 1 ||
+               field.getLValuePath()[0].getAsArrayIndex() >= array->getNumInits()) {
+      return false;
+    }
+  }
+
+  // StaticAssertDecl is a declaration. Walking statement children alone
+  // would miss a test of pointer identity in the assertion itself.
+  struct Reads : DynamicRecursiveASTVisitor {
+    const VarDecl* var = nullptr;
+    bool indirect = false, assertion = false, read = false;
+    bool VisitLambdaExpr(LambdaExpr* le) override {
+      for (const auto& cap : le->captures())
+        if (cap.capturesVariable() && cap.getCapturedVar() == var) return false;
+      return true;
+    }
+    bool TraverseStaticAssertDecl(StaticAssertDecl* d) override {
+      bool old = assertion;
+      assertion = true;
+      bool ok = DynamicRecursiveASTVisitor::TraverseStaticAssertDecl(d);
+      assertion = old;
+      return ok;
+    }
+    const Expr* parent(const Expr* e) {
+      auto ps = var->getASTContext().getParents(*e);
+      return ps.size() == 1 ? ps[0].get<Expr>() : nullptr;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* e) override {
+      if (e->getDecl() != var) return true;
+      if (!assertion) return false;
+      const auto* m = dyn_cast_or_null<MemberExpr>(parent(e));
+      if (!m || m->isArrow() || !isa<FieldDecl>(m->getMemberDecl())) return false;
+      const auto* load = dyn_cast_or_null<ImplicitCastExpr>(parent(m));
+      if (!load || load->getCastKind() != CK_LValueToRValue) return false;
+      if (indirect) {
+        const auto* deref = dyn_cast_or_null<UnaryOperator>(parent(load));
+        if (!deref || deref->getOpcode() != UO_Deref) return false;
+        load = dyn_cast_or_null<ImplicitCastExpr>(parent(deref));
+        if (!load || load->getCastKind() != CK_LValueToRValue) return false;
+      }
+      read = true;
+      return load->getType()->isArithmeticType();
+    }
+  } uses;
+  uses.var = &result;
+  uses.indirect = pointers;
+  return uses.TraverseStmt(fd->getBody()) && uses.read;
+}
+
 namespace {
 
 // STN-71: an empty braced list calls the default constructor. An
@@ -1406,6 +1504,8 @@ bool listOnlyRead(const VarDecl& v) {
   ASTContext& ctx = v.getASTContext();
   std::function<bool(const Stmt*)> check = [&](const Stmt* s) {
     if (!s) return true;
+    if (const auto* ds = dyn_cast<DeclStmt>(s); v.isStaticLocal() && ds && ds->isSingleDecl())
+      if (const auto* result = dyn_cast<VarDecl>(ds->getSingleDecl()); result && staticExtrema(*result)) return true;
     if (const auto* l = dyn_cast<LambdaExpr>(s))
       for (const LambdaCapture& c : l->captures())
         if (c.capturesVariable() && c.getCapturedVar() == &v) return false;
@@ -1720,6 +1820,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr)
       return std::string("unsupported local declaration: ") + d->getDeclKindName();
+    if (staticExtrema(*vd)) continue;
     if (selfLocks_.contains(vd)) continue;  // STN-238
     // STN-14: a variable length array (`int a[n];`, a GNU extension in
     // C++; [dcl.array]/1 asks for a constant bound). Its size is decided
@@ -1741,7 +1842,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     if (!vd->hasLocalStorage()) {
       if (lockedStatic(*vd)) continue;  // STN-238 (experiment)
       if (staticListArray(*vd)) {
-        if (!listOnlyRead(*vd)) return "static constexpr initializer_list may only be read by size or a by-value range-for";
+        if (!listOnlyRead(*vd)) return "static constexpr initializer_list requires size, by-value iteration or constant extrema for static_assert";
         if (auto w = types_.whyNotListElement(vd->getType())) return *w;
         if (auto r = expr(vd->getInit()->IgnoreImplicit())) return r;
         constantStatics_.insert(vd);

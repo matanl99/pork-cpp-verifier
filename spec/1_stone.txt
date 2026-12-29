@@ -3666,9 +3666,16 @@ The loan model keeps derived iterators within the backing array's lifetime.
 A local static constexpr list may be read through size() or a range-for
 by arithmetic value. Its own braced initializer shall extend the lifetime
 of a const, non-volatile arithmetic backing array to static storage.
-It shall have constant initialization and trivial destruction. This
-exception to STN-22 permits no thread-local storage, copying the list,
-or observing addresses of the list or its elements.
+It shall have constant initialization and trivial destruction. On a
+nonempty list, std::ranges::minmax or std::ranges::minmax_element
+with default comparison and projection may initialise an automatic
+constexpr result. Require built-in ordering (exclude NaN). The argument
+may be the implicit list copy for minmax. The only uses of the result
+shall be direct reads of the two extrema in static_assert (STN-64).
+For minmax_element both constant pointers must point into the list's
+own array and may only be dereferenced to read the values.
+This exception to STN-22 permits no thread-local storage, other list
+copies, or observation of addresses of the list or its elements.
 Any other local, a field, a return value or a lambda capture other than
 the immediate borrow in STN-147 shall not be
 a std::initializer_list (its array may die before it, `l = {3, 4};`). A pointer from begin/end is a loan value of the caller's

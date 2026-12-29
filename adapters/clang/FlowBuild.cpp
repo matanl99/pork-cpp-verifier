@@ -2,6 +2,7 @@
 #include "OwnerAssignment.hpp"
 #include "FlowBuild.hpp"
 #include "LibraryOrigin.hpp"
+#include "StaticExtrema.hpp"
 #include "VectorSwap.hpp"
 #include "FlowTypeQueries.hpp"
 #include "LocalTime.hpp"
@@ -3384,6 +3385,7 @@ class Builder {
   void declare(const Decl* d) {
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr) return;
+    if (localcheck::staticExtrema(*vd)) return;
     if (holdsReference(vd->getType())) {
       fail("object with a reference field");
       return;

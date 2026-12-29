@@ -1,5 +1,6 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "LibraryOrigin.hpp"
+#include "StaticExtrema.hpp"
 #include "Translator.hpp"
 #include "PlainChar.hpp"
 #include "FunctionPointer.hpp"
@@ -1098,6 +1099,7 @@ Text Translator::local(const VarDecl& vd) {
       }
   if (auto it = tasks_.find(&vd); it != tasks_.end()) return taskLocal(vd, it->second);  // SLV-159
   // En statisk lokal konstant (STN-75) läses genom sitt värde (constantVar).
+  if (localcheck::staticExtrema(vd)) return std::string();
   const auto* staticList = staticListArray(vd);
   if (vd.isStaticLocal() && !staticList) {
     if (vd.getType().isConstant(ctx_) && vd.evaluateValue() != nullptr) return std::string();

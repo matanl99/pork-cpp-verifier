@@ -2,6 +2,7 @@
 #include "Translator.hpp"
 #include "LibraryOrigin.hpp"
 #include "PorkHeader.hpp"
+#include "StaticExtrema.hpp"
 
 using namespace clang;
 
@@ -878,6 +879,8 @@ std::optional<std::string> Translator::initListUse() {
   };
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr || why) return;
+    if (const auto* ds = dyn_cast<DeclStmt>(s); ds && ds->isSingleDecl())
+      if (const auto* v = dyn_cast<VarDecl>(ds->getSingleDecl()); v && localcheck::staticExtrema(*v)) return;
     if (const auto* ds = dyn_cast<DeclStmt>(s))
       for (const Decl* d : ds->decls())
         if (const auto* v = dyn_cast<VarDecl>(d); v != nullptr && isList(v->getType()) && !v->isImplicit()) {
