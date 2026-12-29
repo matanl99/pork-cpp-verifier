@@ -527,6 +527,40 @@ bool Checker::cStringDecay(const CastExpr& c) const {
   return reads && cStringSource(&c);
 }
 
+// STN-170. The initializer_list overload returns an element by value.
+// Every element is a literal pointer and the relation compares just the
+// first character, which exists even when the literal is empty.
+static bool literalMinimum(const CallExpr& call) {
+  const auto* fd = call.getDirectCallee();
+  if (!fd || !library::systemDeclaration(*fd) || fd->getQualifiedNameAsString() != "std::min" ||
+      !isa<DeclRefExpr>(call.getCallee()->IgnoreParenImpCasts()) || call.getNumArgs() != 2 ||
+      !fd->getReturnType()->isPointerType() || fd->getParamDecl(0)->getType()->isReferenceType())
+    return false;
+  const auto* list = dyn_cast<CXXStdInitializerListExpr>(call.getArg(0)->IgnoreParens());
+  const auto* elements = list ? dyn_cast<InitListExpr>(list->getSubExpr()->IgnoreImplicit()) : nullptr;
+  if (!elements || !elements->getNumInits()) return false;
+  for (const Expr* item : elements->inits()) {
+    const auto* lit = dyn_cast<StringLiteral>(item->IgnoreParenImpCasts());
+    if (!lit || !lit->isOrdinary()) return false;
+  }
+  const auto* lambda = dyn_cast<LambdaExpr>(call.getArg(1)->IgnoreParens());
+  if (!lambda || lambda->capture_size() || lambda->isGenericLambda()) return false;
+  const auto* op = lambda->getCallOperator();
+  const auto* body = dyn_cast<CompoundStmt>(lambda->getBody());
+  if (!body || body->size() != 1 || op->getNumParams() != 2 || !op->getReturnType()->isBooleanType()) return false;
+  const auto* ret = dyn_cast<ReturnStmt>(*body->body_begin());
+  const auto* lt = ret && ret->getRetValue() ? dyn_cast<BinaryOperator>(ret->getRetValue()->IgnoreParens()) : nullptr;
+  auto first = [&](const Expr* operand, unsigned i) {
+    const auto* deref = dyn_cast<UnaryOperator>(operand->IgnoreParenImpCasts());
+    if (!deref || deref->getOpcode() != UO_Deref) return false;
+    const auto* dr = dyn_cast<DeclRefExpr>(deref->getSubExpr()->IgnoreParenImpCasts());
+    const auto* param = op->getParamDecl(i);
+    return dr && dr->getDecl() == param &&
+           fd->getASTContext().hasSameType(param->getType().getUnqualifiedType(), fd->getReturnType());
+  };
+  return lt && lt->getOpcode() == BO_LT && first(lt->getLHS(), 0) && first(lt->getRHS(), 1);
+}
+
 // a C string whose text is terminated and alive where it is used:
 // - an ordinary string literal, or a `?:` of such sources;
 // - `s.c_str()` or `s.data()` of a std::string (the loan model follows s);
@@ -596,6 +630,7 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
   if (const auto* call = dyn_cast<CallExpr>(a)) {
     const FunctionDecl* fd = call->getDirectCallee();
     const FunctionDecl* def = nullptr;
+    if (origin == TextOrigin::CString && literalMinimum(*call)) return true;
     if (fd == nullptr || (isa<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isVirtual()) || !fd->hasBody(def) ||
         pork::library::systemDeclaration(*def))
       return false;

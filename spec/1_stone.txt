@@ -5873,6 +5873,16 @@ which reads n characters, not up to the terminator) is not this form, nor
 is a decay kept in a variable, returned, stepped or given to anything else
 (STN-191).
 
+An exception to the rejection of std::min on C strings applies to
+the initializer_list overload with an explicit character comparison
+when it selects by value from a nonempty braced list of ordinary narrow
+literals. The comparator must be a captureless, non-generic lambda with
+two const char* value parameters a and b and the single statement
+`return *a < *b;`. Both first characters exist even for empty literals.
+Character comparison induces a strict weak ordering. The pointer copied
+out still points at static text after the temporary list is destroyed.
+The normal checks on the call, the comparator and subsequent assignments
+still apply. This does not cover the reference-returning overload.
 
 STN-171  Formatted input  [allows]
 A chain of extractions `in >> a >> b ...` with std's operator>>, and a call
