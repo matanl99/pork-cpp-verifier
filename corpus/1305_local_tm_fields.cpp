@@ -11,7 +11,6 @@ int midnight() {
 // rules: STN-14
 // expect: stone
 int minutes(int n) {
-  // expect-warning: the initialisation of 'stamp' has no effect
   std::tm stamp{};
   stamp.tm_min = n;
   return stamp.tm_min;
@@ -20,7 +19,6 @@ int minutes(int n) {
 // rules: STN-14
 // expect: stone
 int calendar() {
-  // expect-warning: the initialisation of 'stamp' has no effect
   std::tm stamp = {};
   stamp.tm_sec = 2;
   stamp.tm_mday = 5;

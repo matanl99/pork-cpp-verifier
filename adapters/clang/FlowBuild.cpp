@@ -3463,14 +3463,19 @@ class Builder {
       }
     }
     if (fieldwiseCopy(*vd, init)) return;
-    if (fieldwiseList(localName(vd), init, initNote(*vd), true)) return;
+    const FlowNote note = initNote(*vd);
+    if (fieldwiseList(localName(vd), init, note, true)) return;
     FlowValues v = eval(init);
-    block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, initNote(*vd), partwise(vd->getType())});
+    block_->stmts.push_back({FlowStmt::Kind::assign, localName(vd), std::move(v), {}, note, partwise(vd->getType())});
   }
 
   // En loopvariabel i range-for behöver inte användas (`for (auto x : v) ++n;`).
-  FlowNote initNote(const VarDecl& vd) const {
+  FlowNote initNote(const VarDecl& vd) {
     if (vd.isCXXForRangeDecl() || vd.isImplicit() || isa<DecompositionDecl>(vd)) return {};
+    // STN-14 requires empty braces for a local tm with a pointer extension.
+    // Keep the write in the flow. Only its BRZ-7 note is optional, and
+    // an entirely unused local still gets one.
+    if (vd.isUsed() && localcheck::checkedTimeFields(vd, timeFields_) && refLike(vd.getType())) return {};
     // BRZ-15: a std::jthread's initialisation starts its task, whose own
     // statement carries the note; its destruction joins (STN-210).
     if (joinsThreads(vd.getType())) return {};

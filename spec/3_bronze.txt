@@ -291,6 +291,10 @@ warnings off. The search is SPARK's ineffective statements; a requirement only
 bounds what an output may depend on, so without this rule a function that
 depends on too little (a condition that guards nothing, a discarded check)
 would meet every requirement.
+When STN-14 requires empty braces for a local std::tm with a pointer
+extension, the initialisation is exempt if the function uses a standard
+field of that local. An unused local and assignments to its fields are
+still checked.
 The rule is about the derived flow, not about values: a statement whose
 value cannot change an output (`x = x * 1;`, `if (b) x = 1; else x = 1;`)
 reaches it in the flow and is not reported. An overestimate in the flow
