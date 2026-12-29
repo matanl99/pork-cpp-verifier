@@ -787,7 +787,8 @@ std::optional<Text> Translator::limitsCall(const CallExpr& c, const FunctionDecl
     bool nan = (builtin == Builtin::BI__builtin_nan || builtin == Builtin::BI__builtin_nanf) && c.getNumArgs() == 1 &&
                isa<StringLiteral>(c.getArg(0)->IgnoreParenImpCasts());
     if (const auto* md = dyn_cast<CXXMethodDecl>(&callee);
-        md != nullptr && md->isStatic() && c.getNumArgs() == 0 && md->getName() == "quiet_NaN" &&
+        md != nullptr && md->isStatic() && c.getNumArgs() == 0 && md->getIdentifier() != nullptr &&
+        md->getName() == "quiet_NaN" &&
         md->getParent()->getQualifiedNameAsString() == "std::numeric_limits")
       nan = true;
     if (nan) {

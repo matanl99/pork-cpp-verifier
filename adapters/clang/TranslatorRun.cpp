@@ -25,7 +25,7 @@ std::optional<std::uint64_t> preSizeBound(const FunctionDecl& fd, const ParmVarD
   auto sizeOfP = [&](const Expr* e) {
     const auto* call = dyn_cast<CXXMemberCallExpr>(e->IgnoreParenImpCasts());
     if (call == nullptr || call->getNumArgs() != 0 || call->getMethodDecl() == nullptr ||
-        call->getMethodDecl()->getName() != "size")
+        call->getMethodDecl()->getIdentifier() == nullptr || call->getMethodDecl()->getName() != "size")
       return false;
     const auto* ref = dyn_cast<DeclRefExpr>(call->getImplicitObjectArgument()->IgnoreParenImpCasts());
     return ref != nullptr && ref->getDecl() == &p;

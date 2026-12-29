@@ -522,8 +522,10 @@ void Translator::buildRounds() {
   if (q != nullptr) {
     const auto* first = dyn_cast_or_null<CXXMemberCallExpr>(bare(part));
     const auto* sub = first != nullptr ? dyn_cast<CXXMemberCallExpr>(bare(first->getImplicitObjectArgument())) : nullptr;
-    if (first == nullptr || first->getNumArgs() != 0 || first->getMethodDecl()->getName() != "first" ||
-        sub == nullptr || sub->getMethodDecl()->getName() != "subspan" || sub->getNumArgs() < 1 ||
+    if (first == nullptr || first->getNumArgs() != 0 || first->getMethodDecl()->getIdentifier() == nullptr ||
+        first->getMethodDecl()->getName() != "first" || sub == nullptr ||
+        sub->getMethodDecl()->getIdentifier() == nullptr || sub->getMethodDecl()->getName() != "subspan" ||
+        sub->getNumArgs() < 1 ||
         variable(sub->getArg(0)) != k || variable(sub->getImplicitObjectArgument()) != &v)
       return;
     for (unsigned n = 1; n < sub->getNumArgs(); ++n)

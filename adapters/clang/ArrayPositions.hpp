@@ -261,7 +261,7 @@ inline const Expr* addressOperand(const Expr* e) {
   if (const auto* call = dyn_cast<CallExpr>(e); call != nullptr && call->getNumArgs() == 1) {
     if (call->getBuiltinCallee() == Builtin::BI__builtin_addressof) return call->getArg(0)->IgnoreParens();
     if (const FunctionDecl* f = call->getDirectCallee();
-        f != nullptr && library::inStdNamespace(*f) && f->getName() == "addressof")
+        f != nullptr && library::inStdNamespace(*f) && f->getIdentifier() != nullptr && f->getName() == "addressof")
       return call->getArg(0)->IgnoreParens();
   }
   return nullptr;

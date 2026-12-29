@@ -3049,7 +3049,7 @@ bool Checker::futureValidCall(const Expr* e) const {
   auto up = ctx.getParents(*me);
   const auto* mc = up.size() == 1 ? up[0].get<CXXMemberCallExpr>() : nullptr;
   const CXXMethodDecl* md = mc ? mc->getMethodDecl() : nullptr;
-  return md != nullptr && md->getName() == "valid" && md->getNumParams() == 0;
+  return md != nullptr && md->getIdentifier() != nullptr && md->getName() == "valid" && md->getNumParams() == 0;
 }
 
 // STN-96: is e a std::optional, the object of has_value() or of its
