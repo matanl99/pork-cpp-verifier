@@ -2991,6 +2991,11 @@ itself, std::println to a `std::ostream&` parameter, and a call that passes
 std::cout or a `std::ostream&` parameter on, are proved as their inserted
 values are. Local streams are SLV-155. A `std::iostream&` parameter is not
 translated yet (a reason that names STN-171).
+When a conditional choice of insertion chains allowed by STN-170 forms
+the entire expression statement, Silver shall evaluate the condition
+once and execute only the selected chain. Each arm keeps the evaluations
+and checks of a standalone insertion. SLV-52 applies to the statement
+as a whole, so either operand may be unreachable.
 
 SLV-139  std::hash calls, and class keys of the unordered containers
 A call of std::hash<T>::operator() of std's (T a scalar or a string, the

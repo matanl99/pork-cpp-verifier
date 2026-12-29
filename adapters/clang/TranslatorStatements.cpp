@@ -1,4 +1,5 @@
 // The translation to C: statements, try, loop trips (induction: TranslatorInduction.cpp).
+#include "ConditionalOutput.hpp"
 #include "LibraryOrigin.hpp"
 #include "Translator.hpp"
 #include "LoopCandidates.hpp"
@@ -907,6 +908,16 @@ Text Translator::stmt(const Stmt* s) {
     // undefined; the proof shows it is not reached, as for a throw.
     if (unreachableCall(inner))
       return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
+    // STN-170, SLV-138: only a discarded choice of insertion chains.
+    // Keep each evaluation and its checks under the corresponding guard.
+    if (const auto* choice = dyn_cast<ConditionalOperator>(inner->IgnoreParens()); choice && conditionalOutput(*choice)) {
+      TRY(c, expr(choice->getCond()));
+      // SLV-52 marks the original statement. Its operands need no
+      // separate reachability markers, even when the choice is fixed.
+      TRY(t, stmt(choice->getTrueExpr()));
+      TRY(f, stmt(choice->getFalseExpr()));
+      return at + "if (" + c + ") {\n" + t + "} else {\n" + f + "}\n";
+    }
     if (auto out = outputStatement(inner)) {
       if (!*out) return *out;
       return at + **out;
