@@ -2,6 +2,7 @@
 #include "PorkHeader.hpp"
 #include "LibraryOrigin.hpp"
 #include "TaskThread.hpp"
+#include "TemporaryFileOutput.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
 #include "LoanChecker.hpp"
@@ -874,6 +875,7 @@ bool LoanChecker::localStreamCall(const Expr* e) {
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
   bool step = oc != nullptr && (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater);
   if (!step && fd->getQualifiedNameAsString() != "std::getline") return false;
+  if (step && temporaryFileOutput(oc)) return true;
   return !localAnyStream(streamChainRoot(c->getArg(0))).empty();
 }
 
@@ -884,6 +886,9 @@ const Expr* LoanChecker::streamOperand(const CallExpr* c) {
   const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
   if (oc == nullptr || oc->getNumArgs() != 2) return c->getArg(0);
   const Expr* root = streamChainRoot(oc->getArg(0));
+  // [ostream.rvalue] The forwarding inserter returns the same
+  // temporary. Keep its actual lifetime and no loan of the payload.
+  if (temporaryFileOutput(oc)) return root;
   return localAnyStream(root).empty() ? c->getArg(0) : root;
 }
 

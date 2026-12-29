@@ -7,6 +7,7 @@
 #include "Assert.hpp"
 #include "Memset.hpp"
 #include "StdOutput.hpp"
+#include "TemporaryFileOutput.hpp"
 #include "ConditionalOutput.hpp"
 #include "StringLiteralArg.hpp"
 #include "TemplateArgs.hpp"
@@ -3132,6 +3133,21 @@ class Builder {
   // (Stone) skriver bara strömmen och läser sitt argument, som std:s.
   bool outputStatement(const Expr* ex) {
     ex = ex->IgnoreParenImpCasts();
+    // STN-170: the temporary has no caller-visible place. Opening
+    // and writing still have an external effect, as for named files.
+    std::vector<const Expr*> payload;
+    if (temporaryFileOutput(ex, &payload)) {
+      FlowCall output;
+      output.id = nextCall_++;
+      output.name = "output std::ofstream";
+      for (auto it = payload.rbegin(); it != payload.rend(); ++it) {
+        output.args.push_back(eval(*it));
+        output.refs.push_back("");
+      }
+      block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(output),
+                               noteAt("the output to std::ofstream", ex)});
+      return true;
+    }
     if (insertionStep(ex) == nullptr) return false;
     std::string stream = insertionStream(ex);
     if (stream.empty()) return false;

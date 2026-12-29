@@ -1,6 +1,7 @@
 // Checker's rules for effects and their order, declarations, bindings.
 #include "ArrayData.hpp"
 #include "ConditionalOutput.hpp"
+#include "TemporaryFileOutput.hpp"
 #include "LibraryOrigin.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
@@ -19,6 +20,12 @@ Reason Checker::exprStmt(const Expr* e) {
   e = e->IgnoreParens();
   if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr()->IgnoreParens();
   if (auto chain = outputChain(e)) return outputStatement(*chain);
+  std::vector<const Expr*> args;
+  if (const auto* file = temporaryFileOutput(e, &args)) {
+    OutputChain chain{"std::ofstream", {}, file};
+    for (auto it = args.rbegin(); it != args.rend(); ++it) chain.steps.push_back({*it, nullptr});
+    return outputStatement(chain);
+  }
   // STN-170: check the condition once and each possible output separately.
   if (const auto* c = dyn_cast<ConditionalOperator>(e); c && conditionalOutput(*c)) {
     if (auto r = condition(c->getCond())) return r;

@@ -5767,6 +5767,16 @@ opening a std::ofstream has an effect outside the program, output into
 either stream reads and changes the stream, and after a call that takes it
 as `std::ostream&` the stream may depend on every argument of that call.
 
+A directly constructed temporary std::ofstream with standard char traits
+may be discarded in the same full expression, alone or after one put(c)
+or a chain of standard insertions of arithmetic values and ordinary
+string literals. Only default construction or an ordinary literal path
+with the default mode is covered. The same output assumption applies.
+Opening or writing can fail. The stream retains its default exception
+mask and no successful write is inferred. Each forwarding insertion
+returns the same temporary. No reference survives the statement.
+Bronze records the output as an external effect that reads its arguments.
+
 When a trust file makes the stream type a value type (`type
 std::basic_ostringstream`), this paragraph does not apply: the local is an
 ordinary value of a trusted type, and the loan rules follow what it lends
