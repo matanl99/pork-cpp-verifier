@@ -44,6 +44,11 @@ The range-for body and its control flow are checked as usual.
 The standard integer fields of a private local tm checked under STN-14
 are distinct places. Empty initialization reads no input. A write to one
 field does not affect the dependencies of the others.
+An immediate draw from a default-constructed temporary std::random_device
+(STN-171) consumes external input and may throw. Its receiver needs no
+persistent place. The draw alone reads no parameter, so a result with
+no parameter dependencies still carries the input assumption. Control
+and data dependencies of the surrounding expression count as usual.
 A requirement shall hold when every dependency in the derived flow of the
 output and of every part of it lies within an allowed place. A place covers
 its parts (`world.pitch` covers `world.pitch.length`). An output that may

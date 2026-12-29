@@ -2306,6 +2306,20 @@ class Builder {
     return {FlowValue::result(id)};
   }
 
+  // STN-171 combines construction and the draw into one input effect.
+  // The write to the unaliased temporary ends with the expression.
+  static bool temporaryDraw(const CXXMethodDecl& md, const Expr* object) {
+    if (md.getOverloadedOperator() != OO_Call || !library::systemDeclaration(md) ||
+        md.getParent()->getQualifiedNameAsString() != "std::random_device") return false;
+    const auto* tmp = dyn_cast<MaterializeTemporaryExpr>(object->IgnoreParens());
+    if (!tmp || tmp->getExtendingDecl()) return false;
+    const Expr* init = tmp->getSubExpr()->IgnoreParens();
+    if (const auto* bound = dyn_cast<CXXBindTemporaryExpr>(init)) init = bound->getSubExpr()->IgnoreParens();
+    const auto* ctor = dyn_cast<CXXTemporaryObjectExpr>(init);
+    return ctor && !ctor->getNumArgs() && ctor->getConstructor()->isDefaultConstructor() &&
+           library::systemDeclaration(*ctor->getConstructor()) && ctor->getConstructor()->getParent() == md.getParent();
+  }
+
   FlowValues call(const CallExpr* c) {
     if (auto v = stdFunctionUse(*c)) return *v;  // BRZ-10
     const FunctionDecl* callee = c->getDirectCallee();
@@ -2420,6 +2434,13 @@ class Builder {
         fc.port = true;
       }
       bool writes = writesThis(*md);
+      if (!arrow && args.empty() && temporaryDraw(*md, object)) {
+        writes = false;
+        // The draw consumes external input and may throw. Keep the
+        // call, including control flow and the state at exceptional exit.
+        fc.library = false;
+        fc.throws = true;
+      }
       // BRZ-11: a const member of a followed string view only reads (its
       // characters are const); remove_prefix, remove_suffix and operator=
       // change the view itself.
