@@ -1085,9 +1085,9 @@ For partial_sum, adjacent_difference, inclusive_scan and exclusive_scan
 with discarded result, a third pointer may be the output position. Its
 array shall have room for the entire input range. Require the same start
 for in-place output, otherwise distinct arrays known not to alias.
-A pointer into an array whose length N is in its type (a local, a parameter
-`T (&a)[N]`, a field reached through `.` or `this`, a row `m[k]` with a
-constant k) shall be allowed, as an exception to STN-39, in the forms where
+A pointer into an array whose length N is in its type (a local, also one
+declared in a lambda's body, a parameter `T (&a)[N]`, a field reached
+through `.` or `this`, a row `m[k]` with a constant k) shall be allowed, as an exception to STN-39, in the forms where
 the position can be seen to stay inside the array ([expr.add]/4); `a` as a
 pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
 `std::ranges::cbegin(a)` are position 0, `std::end(a)`, `std::cend(a)`,

@@ -112,6 +112,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (static_cast, functional or C-style) is now looked through as the
   implicit one is; a user-defined conversion is not.
 
+- **Stone: array positions in a lambda's body** (STN-191). `*a = 32`,
+  `*(a + 1)` and `for (int* p = a; p != a + 2; ++p)` on an array declared
+  in a lambda's body were rejected ("unsupported cast: ArrayToPointerDecay"),
+  although the same forms are allowed in a function: the lambda's body was
+  checked without the positions STN-191 collects. It now gets them, for its
+  own arrays; captured arrays stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

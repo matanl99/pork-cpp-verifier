@@ -1221,6 +1221,10 @@ const Checker::LambdaBody& Checker::checkLambdaBody(const CXXMethodDecl& op) {
     inner.lambdaBodies_ = lambdaBodies_;  // lambdas returning lambdas, checked once
     if (refReturn) inner.allowRefReturn();
     inner.setLambdaOperator(op);
+    // STN-191: the positions in the body's own arrays, as for a function.
+    inner.allowArrayPositions(arrayPositions(
+        op.getBody(), op.getASTContext(),
+        [this](const FunctionDecl& f, unsigned i, unsigned j) { return types_.libraryInterval(f, i, j); }));
     out.reason = inner.body(op.getBody());
   }
   return lambdaBodies_->emplace(&op, std::move(out)).first->second;
