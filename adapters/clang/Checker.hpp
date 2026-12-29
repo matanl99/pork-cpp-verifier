@@ -578,7 +578,7 @@ class Checker {
   static const Expr* valueCall(const Expr* e);
   bool inertArgument(const Expr* e, const std::set<const VarDecl*>& named) const;
   static bool isUninitializedConstruct(const Expr* e);
-  bool mayBeUnassigned(const VarDecl& vd) const;
+  Reason checkUnassigned(const VarDecl& vd);
   Reason boundUnassigned(const Path& p, const Expr* use) const;
   static bool isInitialized(const VarDecl& vd);
   static std::string localName(const VarDecl& vd);

@@ -1413,6 +1413,14 @@ stops following x at the binding. Its address
 (`&x`, also as an argument) shall be taken only where it is assigned on
 every path there: clang's analysis counts `&x` as a possible initialisation
 and stops following x, so a pointer to it could read an indeterminate value.
+The direct assignment rule also covers a plain local pointer to an
+object of a supported non-array, non-pointer type in C and C++. For
+example, after `int *p; if (c) p = &a; else p = &b;` both paths have
+assigned p. Writing `*p` reads p. Taking `&p` before assignment is
+rejected. The pointer holds no loans before assignment. Its possible
+loans and null values then merge as usual (STN-39). This extension does
+not apply to arrays of pointers, pointer fields or the indirect forms
+of initialisation below.
 A local without initialiser may also get its value as a `T&` argument
 (T the local's type, not const) to a non-virtual function in the project
 whose body is analysed and which writes the whole parameter on every normal

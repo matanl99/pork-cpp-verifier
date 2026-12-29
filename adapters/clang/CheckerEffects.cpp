@@ -1245,13 +1245,20 @@ bool Checker::isUninitializedConstruct(const Expr* e) {
   return hasFields(ce->getType());
 }
 
-// En skalär utan initierare i den analyserade funktionen (inte i en lambda:
-// analysen gäller bara funktionens egna variabler).
-bool Checker::mayBeUnassigned(const VarDecl& vd) const {
-  if (analysed_ == nullptr || vd.getInit() != nullptr || vd.getDeclContext() != analysed_) return false;
+// STN-17: the analysis covers only the function's own locals. A plain
+// pointer has already passed the loan type check. Its first assignment
+// supplies the loans, with the usual joins and null checks thereafter.
+Reason Checker::checkUnassigned(const VarDecl& vd) {
+  if (analysed_ == nullptr || vd.getInit() != nullptr || vd.getDeclContext() != analysed_)
+    return notInitialized(vd);
   QualType t = vd.getType();
-  return !t->isReferenceType() && !t->isPointerType() &&
-         (t->isIntegralOrEnumerationType() || t->isRealFloatingType());
+  bool pointer = t->isPointerType() && !t->getPointeeType()->isArrayType() &&
+                 !t->getPointeeType()->isPointerType() && !t->isFunctionPointerType();
+  if (!pointer && !t->isIntegralOrEnumerationType() && !t->isRealFloatingType()) return notInitialized(vd);
+  if (maybeUnassigned_.contains(&vd))
+    return "local variable '" + localName(vd) + "' may be read before it is assigned";
+  unassigned_.insert(&vd);
+  return std::nullopt;
 }
 
 // En variabel utan initierare som binds till en referens: clangs analys
@@ -1999,7 +2006,10 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     // std::ranges::minmax(a, b), a pair of const references to a and b.
     if (!vd->getType()->isReferenceType() && !types_.isValueType(vd->getType()) &&
         (types_.isLoanValue(vd->getType()) || minmaxReferencePair(*vd))) {
-      if (!isInitialized(*vd)) return "local variable '" + localName(*vd) + "' is not initialized";
+      if (!isInitialized(*vd)) {
+        if (auto r = checkUnassigned(*vd)) return r;
+        continue;
+      }
       initializing_ = vd;
       Reason r = effectAllowed(vd->getInit());
       initializing_ = nullptr;
@@ -2068,10 +2078,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     if (!isInitialized(*vd)) {
       if (outInitStructs_.contains(vd)) continue;  // skrivs före varje läsning (localInitialization)
-      if (!mayBeUnassigned(*vd)) return notInitialized(*vd);
-      if (maybeUnassigned_.contains(vd))
-        return "local variable '" + localName(*vd) + "' may be read before it is assigned";
-      unassigned_.insert(vd);
+      if (auto r = checkUnassigned(*vd)) return r;
       continue;
     }
     // `int& v = vec[1].age_;`: accessorn i roten är en skrivning till

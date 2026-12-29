@@ -424,6 +424,13 @@ Reason Checker::expr(const Expr* e) {
         return "std::not_fn of '" + displayName(*f) + "', which takes a C string (STN-262)";
     return recordCallee(*f);
   }
+  // STN-17: diagnose an early address before the type check, even for
+  // a pointer local whose address would also have unsupported type T**.
+  if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && addressBeforeAssigned_.contains(u))
+    if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens()))
+      if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
+        return "takes the address of local variable '" + vd->getNameAsString() +
+               "' without initializer before it is assigned";
   if (!e->getType()->isVoidType() && !types_.isValueType(e->getType()) && bitElement(e) == nullptr &&
       !(isVectorBoolEmplaceBack(e) && discardedCall(e)) &&
       // STN-170: `print(std::cout, p);`, a call of a function that returns
@@ -729,12 +736,6 @@ Reason Checker::expr(const Expr* e) {
         if (types_.isLoanValue(u->getSubExpr()->getType())) return expr(u->getSubExpr());
         return "unsupported unary operator: *";
       case UO_AddrOf:
-        // STN-17: adressen till en lokal utan initierare innan den säkert är tilldelad.
-        if (addressBeforeAssigned_.contains(u))
-          if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParens()))
-            if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && unassigned_.contains(vd))
-              return "takes the address of local variable '" + vd->getNameAsString() +
-                     "' without initializer before it is assigned";
         if (isa<CompoundLiteralExpr>(u->getSubExpr()->IgnoreParens()))
           return std::string("takes the address of a compound literal (STN-260: a compound literal is a value)");
         // &x: ett lån av x (lånemodellen). Inte av en temporär eller funktion.
