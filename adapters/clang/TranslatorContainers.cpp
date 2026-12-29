@@ -1,6 +1,7 @@
 // Associative containers, bucket state and container-specific checks.
 #include "Translator.hpp"
 #include "LibraryOrigin.hpp"
+#include "PorkHeader.hpp"
 
 using namespace clang;
 
@@ -853,6 +854,11 @@ std::optional<std::string> Translator::initListUse() {
       }
       if (const auto* call = dyn_cast<CallExpr>(p); call != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
         const FunctionDecl* callee = call->getDirectCallee();
+        // PORK_DEPENDS and PORK_DEPENDS_RESULT only name what an output
+        // may depend on; the translation drops them (no run-time use).
+        if (callee != nullptr && (hasAnnotation(*callee, Annotation::depends) ||
+                                  hasAnnotation(*callee, Annotation::dependsResult)))
+          return true;
         if (callee == nullptr || isTrustedCallee(*callee)) return false;
         for (unsigned i = 0; i < call->getNumArgs() && i < callee->getNumParams(); ++i)
           if (call->getArg(i) == at) {

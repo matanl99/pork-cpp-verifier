@@ -177,6 +177,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and these calls are now accepted. An element of a class of the program,
   or the same object once moved, stays rejected.
 
+- **Silver: a std::initializer_list named in PORK_DEPENDS_RESULT**
+  (SLV-187). `PORK_DEPENDS_RESULT(xs)` on an initializer_list parameter
+  made Silver refuse the function as "used other than through size,
+  begin, end or a range-for". The annotation is not run, so it is no
+  longer counted as a use. The same holds for PORK_DEPENDS.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
