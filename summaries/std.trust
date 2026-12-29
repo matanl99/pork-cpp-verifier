@@ -549,6 +549,8 @@ std::ranges::all_of
 std::ranges::any_of
 std::ranges::none_of
 std::ranges::count
+std::ranges::generate
+std::ranges::generate_n
 std::ranges::count_if
 std::ranges::find
 std::ranges::find_if_not

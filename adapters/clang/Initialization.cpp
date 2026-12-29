@@ -672,9 +672,65 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
     return array(call->getArg(0));
   };
   if (c.getNumArgs() < off + 1) return std::nullopt;
-  // Intervallformen (range,...): första argumentet är arrayen själv.
-  if (const DeclRefExpr* d = array(c.getArg(off)))
+  // Intervallformen (range,...): första argumentet är arrayen själv, not a
+  // C array decayed to a pointer (`std::fill_n(a, 2, v)`: a position).
+  const auto* decay = dyn_cast<ImplicitCastExpr>(c.getArg(off)->IgnoreParens());
+  bool decayed = decay != nullptr && decay->getCastKind() == CK_ArrayToPointerDecay;
+  if (const DeclRefExpr* d = decayed ? nullptr : array(c.getArg(off)))
     return std::pair{cast<VarDecl>(d->getDecl()), std::vector<const DeclRefExpr*>{d}};
+  // The counted form, reachCount(0,1) (fill_n, generate_n): first is the
+  // start of a (std::begin(a), a.begin(), or a C array a itself) and the
+  // count is exactly the length N of a: a constant, `a.size()` or
+  // `std::size(a)`. A shorter count leaves elements unwritten, a longer one
+  // is no fill of a.
+  if (c.getNumArgs() >= off + 2 &&
+      std::ranges::find(rule.reachCount, std::pair<unsigned, unsigned>{0, 1}) != rule.reachCount.end()) {
+    const DeclRefExpr* b = ends(c.getArg(off), "std::begin");
+    if (b == nullptr) {
+      const auto* d = dyn_cast<DeclRefExpr>(c.getArg(off)->IgnoreParenImpCasts());
+      if (d != nullptr && d->getType()->isConstantArrayType()) b = array(d);
+    }
+    if (b == nullptr) return std::nullopt;
+    const auto* v = cast<VarDecl>(b->getDecl());
+    QualType t = v->getType().getNonReferenceType().getCanonicalType();
+    std::optional<llvm::APInt> n;
+    if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) n = at->getSize();
+    else if (const auto* sd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+             sd != nullptr && sd->getTemplateArgs().size() == 2 &&
+             sd->getTemplateArgs()[1].getKind() == TemplateArgument::Integral)
+      n = sd->getTemplateArgs()[1].getAsIntegral();
+    if (!n) return std::nullopt;
+    // The count the algorithm gets is the argument converted to its count
+    // parameter (`std::fill_n<int*, bool>(a, 3, v)` gets true, 1): that
+    // type shall be an integer type that holds N (bool holds 0 and 1).
+    const ASTContext& ctx = v->getASTContext();
+    const Expr* converted = c.getArg(off + 1);
+    QualType ct = converted->getType().getCanonicalType();
+    if (!ct->isIntegerType() || ct->isEnumeralType()) return std::nullopt;
+    unsigned width = ctx.getIntWidth(ct);
+    if (ct->isSignedIntegerType()) --width;
+    if (n->getActiveBits() > width) return std::nullopt;
+    const Expr* count = converted->IgnoreParenImpCasts();
+    std::vector<const DeclRefExpr*> refs{b};
+    bool exact = false;
+    // `a.size()` or `std::size(a)` first: they may also be constants, and
+    // then the a in them is no read.
+    if (const auto* sc = dyn_cast<CallExpr>(count); sc != nullptr && sc->getDirectCallee() != nullptr) {
+      const DeclRefExpr* of = nullptr;
+      if (const auto* mc = dyn_cast<CXXMemberCallExpr>(sc); mc != nullptr && mc->getNumArgs() == 0 &&
+                                                            sc->getDirectCallee()->getName() == "size")
+        of = array(mc->getImplicitObjectArgument());
+      else if (sc->getNumArgs() == 1 && sc->getDirectCallee()->getQualifiedNameAsString() == "std::size")
+        of = array(sc->getArg(0));
+      exact = of != nullptr && of->getDecl() == v;
+      if (exact) refs.push_back(of);
+    }
+    if (!exact && !isa<CallExpr>(count))
+      if (auto k = converted->getIntegerConstantExpr(ctx))  // all bits, any width
+        exact = !k->isNegative() && llvm::APSInt::isSameValue(*k, llvm::APSInt(*n, true));
+    if (!exact) return std::nullopt;
+    return std::pair{v, refs};
+  }
   // Iteratorformen: interval(0,1) är [std::begin(a), std::end(a)).
   if (c.getNumArgs() < off + 2 || std::ranges::find(rule.intervals, std::pair<unsigned, unsigned>{0, 1}) == rule.intervals.end())
     return std::nullopt;
@@ -705,7 +761,7 @@ InitResult initialization(const FunctionDecl& fd, const std::map<const VarDecl*,
   std::function<void(const Stmt*)> loops = [&](const Stmt* st) {
     if (st == nullptr || isa<LambdaExpr>(st)) return;
     if (const auto* c = dyn_cast<CallExpr>(st)) {
-      if (auto w = fillsWhole(*c, targets, lib)) {
+      if (auto w = fillsWhole(*c, targets, lib); w) {
         fillCalls[c] = w->first;
         fillRefs.insert(w->second.begin(), w->second.end());
       } else if (auto m = wholeWrite(*c); m && targets.contains(m->first)) {  // STN-17: memset, memcpy

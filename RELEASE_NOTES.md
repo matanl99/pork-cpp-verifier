@@ -17,6 +17,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   partial fill and a fill that reads a stay rejected. Silver starts it from
   an arbitrary value.
 
+- **Stone: generate and the counted fills before use** (STN-17).
+  `std::generate(a.begin(), a.end(), g)`, `std::ranges::generate(a, g)`,
+  and `std::generate_n` / `std::fill_n` / `std::ranges::generate_n` from
+  the start of a with exactly its length (`a.size()`, `std::size(a)` or the
+  constant N) now write a whole local array or std::array without
+  initialiser. A shorter or longer count, another start, a generator that
+  reads the array, or a call in a try block whose handler reads it, stay
+  rejected. std::ranges::generate and std::ranges::generate_n are now
+  trusted, with the roles of the std:: forms. Silver does not translate
+  generate yet: write a counted for loop for a Silver proof.
+
 ## 0.20.0
 
 ### Changes that may change a verdict or stop a run

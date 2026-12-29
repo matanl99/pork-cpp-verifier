@@ -1473,7 +1473,20 @@ A call that summaries/std.txt marks `fills` (it assigns every element of its
 range without reading one, [alg.fill]) writes the whole array a when its
 range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval
 interval(0,1)) or `std::ranges::fill(a, v)` (a range form). The other
-arguments shall not read a.
+arguments shall not read a. std::generate and std::ranges::generate are
+such calls too ([alg.generate]: `*i = gen()` for every i of the range),
+with the generator called by the rules for callables; a generator that
+reads a reads it before it is written. The counted forms, std::fill_n and
+std::generate_n (reachCount(0,1), also std::ranges::generate_n), write all
+of a when first is the start of a (`std::begin(a)`, `a.begin()`, or a C
+array a itself) and the count is exactly its length N: a constant N,
+`a.size()` or `std::size(a)`, as the algorithm gets it, converted to its
+count parameter, whose type shall be an integer type that holds N (bool
+holds 0 and 1: `std::fill_n<int*, bool>(a, 3, v)` writes one element). A shorter count, a longer one, another start
+or another array's size is no such write. A C array that decays to a
+pointer (`std::fill_n(a, 2, v)`) is a position, never the range form. A
+fill in a try block whose handler may read a is no write on that path
+(STN-175).
 A local std::array without initialiser (`std::array<T, N> a;`), whose
 elements T are scalars, or std::arrays or arrays of scalars (recursively,
 none const), is one part as an array of scalars is. Only such a call over

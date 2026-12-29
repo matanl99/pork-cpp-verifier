@@ -732,11 +732,16 @@ free iter_swap : default reachOne(0) reachOne(1)
 # [alg.fill]: fill_n(first, n, value) returns first + n, a position in what
 # first points into; it borrows nothing from value (std:: and the std::ranges
 # iterator form).
-free fill_n(iterator,any,any) : default resultIn(0) reachCount(0,1)
-# [alg.generate]: write one result per position. The counted overload
-# returns the end of the output, borrowing only from its first argument.
-free std::generate(iterator,iterator,any) : default interval(0,1)
-free std::generate_n(iterator,any,any) : default resultIn(0) reachCount(0,1)
+free fill_n(iterator,any,any) : default resultIn(0) reachCount(0,1) fills
+# [alg.generate]: write one result per position, `*i = gen()` for every i
+# in the range, reading none (`fills`). The counted overload returns the end
+# of the output, borrowing only from its first argument; the std::ranges
+# forms return last (the range's end), a position in the range.
+free std::generate(iterator,iterator,any) : default interval(0,1) fills
+free std::generate_n(iterator,any,any) : default resultIn(0) reachCount(0,1) fills
+free generate(range,...) : default fills resultIn(0)
+free generate(iterator,iterator,any) : default interval(0,1) fills resultIn(0)
+free generate_n(iterator,any,any) : default resultIn(0) reachCount(0,1) fills
 # [alg.foreach] for_each_n(first, n, f) applies f to n positions from first
 # and returns first + n (std::); the std::ranges form returns {in, fun}.
 free std::for_each_n(iterator,any,any) : default resultIn(0) reachCount(0,1)
