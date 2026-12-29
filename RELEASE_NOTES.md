@@ -68,6 +68,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   bindings and `auto` copies of the element are rejected with a hint, and
   a resize or other change of the map during the loop stays rejected.
 
+- **Stone: a local changed in one sequenced operand and named in another**
+  (STN-20). `(std::cout << ++n), ++n` and `++n > 0 && n < 5` were rejected
+  as "'n' also occurs elsewhere in the expression", although the comma,
+  `&&`, `||` and `?:` sequence their operands. An occurrence in another
+  operand of such an operator on the way up no longer counts; one in an
+  unsequenced place (`(++n, 1) + n`, `++n + n`) still does.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

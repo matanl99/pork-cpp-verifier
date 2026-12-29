@@ -1679,7 +1679,11 @@ A `++`, `--`, assignment or compound assignment may also stand inside a full
 expression when the object it modifies is a local variable or a value
 parameter of arithmetic or enumeration type (not bool) that nothing in the
 function borrows and no lambda captures by reference (as in STN-21), that
-name occurs nowhere else in the full expression, and the full expression
+name occurs nowhere else in the full expression (an occurrence in another
+operand of a comma, `&&`, `||` or `?:` that contains the side effect does
+not count: those operands are sequenced before or after it, or not
+evaluated; `(std::cout << ++n), ++n` and `++n > 0 && n < 5` are allowed,
+`(++n, 1) + n` is not), and the full expression
 has no call with a side effect (STN-21; an accessor such as `v[i]` is not
 such a call). The result of a prefix `++`/`--` or an assignment, an lvalue,
 may only be read: bound to a reference (`int& r = ++i`, a `const int&`

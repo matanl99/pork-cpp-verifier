@@ -1081,7 +1081,12 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
   }
   // Det fullständiga uttrycket: den översta Expr ovanför op. Inte i ett
   // kontrakt (PORK_PRE, PORK_POST ...): det är en utsaga, inte kod.
+  // STN-20, STN-21: on the way up, the other operands of a comma, &&, ||
+  // or ?: are sequenced before or after the operand that holds op (or not
+  // evaluated): an occurrence of v there is no unsequenced one
+  // ([expr.comma], [expr.log.and], [expr.log.or], [expr.cond]).
   const Expr* full = op;
+  std::set<const Stmt*> sequenced;
   for (;;) {
     DynTypedNodeList ps = pm.getParents(*full);
     const Expr* up = ps.empty() ? nullptr : ps[0].get<Expr>();
@@ -1089,13 +1094,20 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
     if (const auto* c = dyn_cast<CallExpr>(up);
         c != nullptr && c->getDirectCallee() != nullptr && isContractHelper(*c->getDirectCallee()))
       return base + " (in a contract)";
+    if (const auto* b = dyn_cast<BinaryOperator>(up); b != nullptr && (b->isLogicalOp() || b->getOpcode() == BO_Comma))
+      sequenced.insert(b->getLHS() == full ? b->getRHS() : b->getLHS());
+    if (const auto* c = dyn_cast<ConditionalOperator>(up))
+      for (const Expr* k : {c->getCond(), c->getTrueExpr(), c->getFalseExpr()})
+        if (k != full) sequenced.insert(k);
     full = up;
   }
   unsigned occurs = 0;
+  bool inSequenced = false;
   std::string call;
   std::function<void(const Stmt*)> scan = [&](const Stmt* s) {
     if (s == nullptr) return;
-    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v) ++occurs;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d != nullptr && d->getDecl() == v && !inSequenced)
+      ++occurs;
     if (call.empty())
       if (const auto* c = dyn_cast<CallExpr>(s);
           c != nullptr && mayHaveEffect(c->getDirectCallee()) && accessorObject(c) == nullptr)
@@ -1103,7 +1115,10 @@ Reason Checker::innerSideEffect(const Expr* op, const Expr* target, const Expr* 
     if (call.empty())
       if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()))
         call = callName(c);
+    bool outer = inSequenced;
+    if (sequenced.contains(s)) inSequenced = true;
     for (const Stmt* k : s->children()) scan(k);
+    inSequenced = outer;
   };
   scan(full);
   if (occurs > 1) return base + " ('" + v->getNameAsString() + "' also occurs elsewhere in the expression)";
