@@ -1846,6 +1846,11 @@ trusted (greatest fixpoint over the call graph, also across translation
 units). A call to a function without definition that is not trusted shall
 be rejected, and so shall a call whose callee is not known from the call
 itself (through a pointer to member function, `(o.*pm)()`).
+The built-in trust list does not cover the library function `system`.
+A null argument queries the availability of a command processor. A
+non-null argument can run an external command, even when the command
+is a literal. The diagnostic explains these effects without suggesting
+a trust entry.
 
 STN-94  One definition per function  [rejects]
 A function defined in more than one translation unit (an inline function,

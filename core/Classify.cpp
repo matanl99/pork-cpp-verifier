@@ -302,6 +302,13 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
              ""}};
   if (it == v.end() && !covered && threadName(callee.qualifiedName))
     return {{threadsNotSupported, ""}};
+  // STN-23: the same callee may have both null and non-null arguments.
+  // Describe both effects without recommending trust for command execution.
+  if (it == v.end() && !covered && !callee.inProject &&
+      (callee.qualifiedName == "std::system" || callee.qualifiedName == "system"))
+    return {{"calls '" + callee.name + "' with no definition in the analysed sources"
+             " (a null argument queries command processor availability, other arguments may execute external commands)",
+             ""}};
   if (it == v.end() && !covered)
     return {{"calls '" + callee.name + "' with no definition in the analysed sources" +
                  (callee.qualifiedName.empty() ? std::string()
