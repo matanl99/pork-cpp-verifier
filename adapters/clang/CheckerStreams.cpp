@@ -125,6 +125,32 @@ bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
   }
 }
 
+// [type.index.members]: a temporary type_index constructed from typeid
+// forwards name() to the same static type_info. Do not accept arbitrary
+// wrappers, conversions to type_info or a stored index here.
+const CXXConstructExpr* Checker::typeIndexName(const CXXMemberCallExpr& call) {
+  const auto* md = call.getMethodDecl();
+  if (!md || !md->isConst() || !hasName(md, "name") || call.getNumArgs() != 0 ||
+      !systemStdClass(md->getParent(), "std::type_index") || !library::systemDeclaration(*md))
+    return nullptr;
+  const Expr* object = call.getImplicitObjectArgument();
+  if (!object) return nullptr;
+  object = object->IgnoreParens();
+  if (const auto* cast = dyn_cast<ImplicitCastExpr>(object); cast && cast->getCastKind() == CK_NoOp)
+    object = cast->getSubExpr()->IgnoreParens();
+  const auto* tmp = dyn_cast<MaterializeTemporaryExpr>(object);
+  if (!tmp) return nullptr;
+  const Expr* init = tmp->getSubExpr()->IgnoreParens();
+  if (const auto* cast = dyn_cast<CXXFunctionalCastExpr>(init); cast && cast->getCastKind() == CK_ConstructorConversion)
+    init = cast->getSubExpr()->IgnoreParens();
+  const auto* ctor = dyn_cast<CXXConstructExpr>(init);
+  if (!ctor || ctor->getNumArgs() != 1 || !library::systemDeclaration(*ctor->getConstructor()) ||
+      !systemStdClass(ctor->getConstructor()->getParent(), "std::type_index") ||
+      !isa<CXXTypeidExpr>(ctor->getArg(0)->IgnoreParens()))
+    return nullptr;
+  return ctor;
+}
+
 // [dcl.fct.def.general]: __func__ denotes a function-local static
 // const char array initialised from a string literal.
 bool Checker::functionNameText(const Expr* e) {
@@ -412,6 +438,11 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
   }
   if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
   if (functionNameText(a)) return true;
+  if (origin == TextOrigin::CString) {
+    const auto* cleanup = dyn_cast<ExprWithCleanups>(a);
+    const Expr* query = cleanup ? cleanup->getSubExpr()->IgnoreParenImpCasts() : a;
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(query); call && typeIndexName(*call)) return true;
+  }
   if (const auto* c = dyn_cast<ConditionalOperator>(a))
     return cStringSource(c->getTrueExpr(), origin, depth + 1) && cStringSource(c->getFalseExpr(), origin, depth + 1);
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a)) {

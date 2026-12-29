@@ -365,10 +365,21 @@ Reason Checker::expr(const Expr* e) {
   // hash_code(), before(), == and !=; STN-212): an object with static
   // storage owned by the program's runtime. An operand
   // of polymorphic class type is evaluated and checked as an expression.
-  if (const auto* ti = dyn_cast<CXXTypeidExpr>(e); ti != nullptr && typeInfoQuery(*ti)) {
+  auto checkTypeid = [&](const CXXTypeidExpr* ti) -> Reason {
     if (ti->isTypeOperand() || !ti->isPotentiallyEvaluated()) return std::nullopt;
     markRead(ti->getExprOperand());
     return expr(ti->getExprOperand());
+  };
+  if (const auto* ti = dyn_cast<CXXTypeidExpr>(e); ti && typeInfoQuery(*ti)) return checkTypeid(ti);
+  if (const auto* call = dyn_cast<CXXMemberCallExpr>(e)) {
+    if (const auto* ctor = typeIndexName(*call)) {
+      if (auto r = recordCallee(*ctor->getConstructor())) return r;
+      if (auto r = recordCallee(*call->getMethodDecl())) return r;
+      const auto* ti = cast<CXXTypeidExpr>(ctor->getArg(0)->IgnoreParens());
+      // A direct typeid of a standard output stream observes only its type.
+      if (!ti->isTypeOperand() && !standardStream(ti->getExprOperand()).empty()) return std::nullopt;
+      return checkTypeid(ti);
+    }
   }
   // The Library Fundamentals TS implementation exposes the file and
   // function pointers as defaulted parameters. Explicit arguments could

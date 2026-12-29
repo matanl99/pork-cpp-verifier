@@ -1603,6 +1603,12 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
     }
     return out;
   }
+  // [type.index.members]: name() points into the runtime's static
+  // type information. Destroying the temporary index leaves it live.
+  if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
+      md && md->isConst() && md->getIdentifier() && md->getName() == "name" &&
+      library::systemDeclaration(*md) && md->getParent()->getQualifiedNameAsString() == "std::type_index")
+    return {{{rootOf(c, Root::staticStorage), {}}, false}};
   if (effect == Effect::identity) return ops.empty() ? std::vector<PlaceRef>{} : places(ops.front().e, s);
   // STN-170, STN-171: a standard `<<` or `>>` on a stream returns the
   // stream, its left operand, and holds nothing of what it writes or reads

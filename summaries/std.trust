@@ -889,6 +889,10 @@ std::type_info::hash_code
 std::type_info::before
 std::type_info::operator==
 std::type_info::operator!=
+# [type.index.members]: a temporary index holds the static type_info
+# and name() returns that object's terminated text (STN-212).
+std::type_index::type_index
+std::type_index::name
 
 # --- Formatted output (STN-170) -------------------------------------------
 # Trusted, but only for arguments that std formats without the user's code

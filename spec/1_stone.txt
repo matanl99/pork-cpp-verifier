@@ -5375,9 +5375,14 @@ before(t), and as an operand of == or != with another std::type_info
 static storage and lives as long as the program ([expr.typeid]/1); it holds
 nothing of the program, so == and != compare the types, not two positions,
 and need no common object. An operand of polymorphic class type is
-evaluated and checked as an expression (`typeid(*p)` reads *p). A
-std::type_info elsewhere (a reference to it returned, kept or passed, a
-std::type_index) stays rejected (`expression of type const std::type_info`).
+evaluated and checked as an expression (`typeid(*p)` reads *p).
+A temporary std::type_index constructed directly from such a typeid
+expression may be asked for its name ([type.index.members]). The
+constructor and name() are trusted separately. A standard output stream
+(STN-170) named directly as the operand here is only queried for its type.
+The returned text belongs to the static std::type_info and outlives the
+index. No stored index or other use of std::type_info is admitted by
+this rule.
 
 STN-213  requires-expressions and noexcept(e)  [allows]
 A requires-expression and noexcept(e) in a function body shall be allowed as
@@ -5714,7 +5719,8 @@ C string whose source Stone knows: an ordinary string literal or a literal
 choice; the predefined `__func__` array ([dcl.fct.def.general]), which
 has static storage and may decay to `const char*` as in STN-29;
 `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std
-exception; `typeid(x).name()`; `file_name()` or `function_name()` of a
+exception; `typeid(x).name()` or `std::type_index(typeid(x)).name()` (STN-212);
+`file_name()` or `function_name()` of a
 std::source_location (static storage, STN-215); a local `const char*` that only such sources
 are assigned to; a call of the program's own whose every return is such a
 source; a `const char*` parameter, or a
