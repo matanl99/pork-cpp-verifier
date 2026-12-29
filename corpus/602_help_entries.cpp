@@ -19,7 +19,9 @@
 #include <optional>
 #include <span>
 #include <pork/annotations.hpp>
+#include <sstream>
 #include <string>
+#include <strstream>
 #include <string_view>
 #include <vector>
 
@@ -172,7 +174,7 @@ class Log {
 
 // help: HLP-PORT-1
 // rules: STN-54, STN-52
-// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 177, used at line 178) [HLP-PORT-1]
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 179, used at line 180) [HLP-PORT-1]
 bool starts_ok(std::string_view text, Log& log) {
   log.write("checking");
   return text.starts_with("ok");
@@ -193,7 +195,7 @@ class Checker {
   explicit Checker(Log& log) : log_(log) {}
   // help: HLP-PORT-1
   // rules: STN-54, STN-52
-  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 198, used at line 199) [HLP-PORT-1]
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 200, used at line 201) [HLP-PORT-1]
   bool starts_ok(std::string_view text) {
     log_.write("checking");
     return text.starts_with("ok");
@@ -481,4 +483,28 @@ int first_number_of_log() {
   int n = 0;
   if (!(log >> n)) return -1;
   return n;
+}
+
+// help: HLP-STRSTREAM-1
+// rules: STN-170
+// expect: not-stone: local variable 'line' has type std::ostrstream (std::ostrstream is polymorphic) [HLP-STRSTREAM-1]
+int legacy_line_length(int code) {
+  std::ostrstream line;
+  line << "code " << code << std::ends;
+  return static_cast<int>(line.pcount());
+}
+
+// help: HLP-STRSTREAM-1
+// rules: STN-170
+// expect: not-stone: parameter 'line' has type std::ostrstream & (std::ostrstream has virtual base classes) [HLP-STRSTREAM-1]
+void add_code(std::ostrstream& line, int code) { line << "code " << code; }
+
+// The entry's "after": a string stream (STN-170).
+// help: none
+// rules: STN-170
+// expect: stone: assuming
+int line_length(int code) {
+  std::ostringstream line;
+  line << "code " << code;
+  return static_cast<int>(line.str().size());
 }

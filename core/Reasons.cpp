@@ -86,6 +86,9 @@ const HelpRule kHelp[] = {
     {"HLP-RECURSIVE-1", "^cannot translate to C: recursive type [^ ]+ \\(not translated yet\\)"},
     {"HLP-FILE-1", "^(local variable|parameter) '[^']*' has type (std::)?FILE \\*( \\(|$)|"
                    "^expression of type (std::)?FILE \\*( \\(|$)|field '[^']*' of [^ ]+ has type (std::)?FILE \\* \\("},
+    {"HLP-STRSTREAM-1", "^(local variable|parameter) '[^']*' has type (const )?std::(i|o)?strstream( &)? "
+                        "\\(std::(i|o)?strstream (is polymorphic|has virtual base classes)\\)$|"
+                        "^expression of type (const )?std::(i|o)?strstream \\("},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };
