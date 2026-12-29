@@ -1310,6 +1310,60 @@ bool Checker::minmaxPairExpr(const Expr* e) const {
   return dr != nullptr && minmaxLocals_.contains(dyn_cast<VarDecl>(dr->getDecl()));
 }
 
+// [ctime.syn] Some libraries add a zone pointer. Keep the aggregate
+// private and expose only direct reads and assignments of standard ints.
+bool Checker::localTimeFields(const VarDecl& v) {
+  const auto* rd = v.getType()->getAsCXXRecordDecl();
+  if (!rd || !rd->getIdentifier() || rd->getName() != "tm" || !v.hasLocalStorage() ||
+      v.getType().isVolatileQualified() || !v.hasInit())
+    return false;
+  rd = rd->getDefinition();
+  if (!rd || !library::systemDeclaration(*rd) || !rd->isTrivial() || !rd->isAggregate() || rd->isUnion() ||
+      (rd->getQualifiedNameAsString() != "tm" && rd->getQualifiedNameAsString() != "std::tm"))
+    return false;
+  const auto* init = dyn_cast<InitListExpr>(v.getInit());
+  if (!init) return false;
+  if (init->getSyntacticForm()) init = init->getSyntacticForm();
+  if (init->getNumInits() != 0) return false;
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
+  if (!fd || !fd->getBody()) return false;
+  auto& ctx = v.getASTContext();
+  std::set<const MemberExpr*> fields;
+  std::function<bool(const Stmt*)> check = [&](const Stmt* s) {
+    if (!s) return true;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &v) return false;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) return d->getDecl() != &v;
+    if (const auto* m = dyn_cast<MemberExpr>(s); m && !m->isArrow()) {
+      const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParens());
+      if (d && d->getDecl() == &v) {
+        const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+        if (!f || f->getParent() != rd || f->getType().getCanonicalType() != ctx.IntTy) return false;
+        auto name = f->getName();
+        if (name != "tm_sec" && name != "tm_min" && name != "tm_hour" && name != "tm_mday" &&
+            name != "tm_mon" && name != "tm_year" && name != "tm_wday" && name != "tm_yday" && name != "tm_isdst")
+          return false;
+        auto parents = ctx.getParents(*m);
+        if (parents.size() != 1) return false;
+        const auto* read = parents[0].get<ImplicitCastExpr>();
+        const auto* write = parents[0].get<BinaryOperator>();
+        if (!(read && read->getCastKind() == CK_LValueToRValue) &&
+            !(write && write->getOpcode() == BO_Assign && write->getLHS() == m))
+          return false;
+        fields.insert(m);
+        return true;
+      }
+    }
+    for (const Stmt* child : s->children())
+      if (!check(child)) return false;
+    return true;
+  };
+  if (!check(fd->getBody())) return false;
+  timeFields_.insert(fields.begin(), fields.end());
+  return true;
+}
+
 namespace {
 
 // STN-71: an empty braced list calls the default constructor. An
@@ -1512,6 +1566,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     }
     if (vd->hasAttr<CleanupAttr>())  // STN-14: en funktion körs vid blockets slut
       return "local variable '" + localName(*vd) + "' has a cleanup function";
+    if (localTimeFields(*vd)) continue;
     // STN-170 del 1, STN-171: en lokal std::ofstream, std::ostringstream,
     // std::ifstream eller std::istringstream.
     // Bara när typen inte redan är en värdetyp genom en trust-fil (`type

@@ -1355,6 +1355,14 @@ A local variable shall be of a value type (or a reference, STN-31..36, a
 loan value, STN-39, a lambda, STN-40, or an owned array, STN-75) and
 not static or thread_local (except a constant, STN-75),
 and shall not have a cleanup function (`__attribute__((cleanup(f)))`).
+A local std::tm ([ctime.syn]) initialised with empty braces may be
+used even when the implementation adds a pointer such as tm_zone.
+Only direct reads and simple assignments of the standard int fields
+tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday and
+tm_isdst are covered. This gives no value type status to the record.
+Copies, aliases, pointer extensions and time conversion calls are outside
+this exception. In particular it says nothing about the lifetime of the
+shared storage returned by localtime and gmtime.
 A local variable of a variably modified type (`int a[n];`, a variable length
 array, a GNU extension in C++, optional in C since C11) shall be rejected
 with that reason: its size is decided when execution reaches it and may be

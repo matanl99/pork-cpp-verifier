@@ -1505,6 +1505,7 @@ Reason Checker::object(const Expr* base, bool arrow) {
 }
 
 Reason Checker::member(const MemberExpr* m) {
+  if (timeFields_.contains(m)) return std::nullopt;
   const ValueDecl* d = m->getMemberDecl();
   if (const auto* vd = dyn_cast<VarDecl>(d))  // statisk datamedlem
     return all(object(m->getBase(), m->isArrow()), staticVariable(*vd));

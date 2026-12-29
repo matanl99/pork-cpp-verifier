@@ -746,6 +746,8 @@ class Checker {
   bool minmaxReferencePair(const VarDecl& vd);
   Reason object(const Expr* base, bool arrow);
   Reason member(const MemberExpr* m);
+  bool localTimeFields(const VarDecl& v);
+  std::set<const MemberExpr*> timeFields_;
   bool inProject(const FunctionDecl& f) const;
   static bool touchesFilesystem(const FunctionDecl& f);
   static std::vector<const CXXMethodDecl*> errorCategoryCalls(const FunctionDecl& f);
