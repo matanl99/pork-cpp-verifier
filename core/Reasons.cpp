@@ -92,6 +92,8 @@ const HelpRule kHelp[] = {
     {"HLP-LOCALE-1", "^calls '(std::)?setlocale' with no definition in the analysed sources"},
     {"HLP-MBSTATE-1", "has type (const )?(std::)?mbstate_t( \\*| &)? \\(|"
                       "^expression of type (const )?(std::)?mbstate_t \\*"},
+    {"HLP-STREAMBUF-1", "has base std::basic_(streambuf|stringbuf|filebuf|syncbuf|spanbuf)<|"
+                        "^member of non-object type [^ ]+ \\([^ ]+ has base std::strstreambuf"},
     {"HLP-BINARY-1", "^calls '(read|readsome|get|seekg|tellg)' on input stream |^calls '(write|put)' on output stream "
                      "|^expression of type std::(istreambuf_iterator|istream_iterator)<|has type [^ ]+ \\(.*std::fpos<"},
 };

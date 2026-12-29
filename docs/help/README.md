@@ -44,6 +44,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-STRSTREAM-1](HLP-STRSTREAM-1.md) | `std::strstream`, `std::istrstream` or `std::ostrstream` | `std::ostringstream`, `std::istringstream` |
 | [HLP-LOCALE-1](HLP-LOCALE-1.md) | `std::setlocale` | the locale set once in `main`, outside the Stone code |
 | [HLP-MBSTATE-1](HLP-MBSTATE-1.md) | `std::mbstate_t` with `std::mbrtowc` and the other restartable conversions | UTF-8 decoded over a `std::string_view` |
+| [HLP-STREAMBUF-1](HLP-STREAMBUF-1.md) | a class derived from `std::streambuf`, `std::stringbuf` or `std::filebuf` | a `std::ostream&` parameter, with a `std::ostringstream` from the caller |
 
 For the order of work when writing new code, see the [quick start](../quick_start.md). For
 Silver in depth, see [Writing code that Silver can prove](../provable_code.md).

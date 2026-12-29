@@ -22,6 +22,7 @@
 #include <span>
 #include <pork/annotations.hpp>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <strstream>
 #include <string_view>
@@ -176,7 +177,7 @@ class Log {
 
 // help: HLP-PORT-1
 // rules: STN-54, STN-52
-// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 181, used at line 182) [HLP-PORT-1]
+// expect: not-stone: loans: calls 'Log::write', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 182, used at line 183) [HLP-PORT-1]
 bool starts_ok(std::string_view text, Log& log) {
   log.write("checking");
   return text.starts_with("ok");
@@ -197,7 +198,7 @@ class Checker {
   explicit Checker(Log& log) : log_(log) {}
   // help: HLP-PORT-1
   // rules: STN-54, STN-52
-  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 202, used at line 203) [HLP-PORT-1]
+  // expect: not-stone: loans: calls 'Log::write' on 'log_', which reaches a polymorphic object and may change 'text[*]' while 'text' borrows it and is used later (changed at line 203, used at line 204) [HLP-PORT-1]
   bool starts_ok(std::string_view text) {
     log_.write("checking");
     return text.starts_with("ok");
@@ -553,3 +554,21 @@ int code_points(std::string_view text) {
     if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
   return n;
 }
+
+struct CountingSink : std::streambuf {
+  int written = 0;
+  // help: HLP-STREAMBUF-1
+  // rules: STN-170
+  // expect: not-stone: member of non-object type CountingSink (CountingSink has base std::basic_streambuf<char>
+  int_type overflow(int_type c) override {
+    ++written;
+    return c;
+  }
+};
+
+// The entry's "after": the text goes to a std::ostream& and the caller
+// counts what a std::ostringstream holds.
+// help: none
+// rules: STN-170
+// expect: stone: assuming
+void write_report(std::ostream& out, int total) { out << "total " << total; }
