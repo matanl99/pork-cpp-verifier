@@ -87,9 +87,10 @@ void global_precision(double x) {
   std::cout << x << '\n';
 }
 
-// The pointer may lack its terminator.
+// The pointer may lack its terminator: every caller has to give a C string,
+// as for `std::cout << s`.
 // rules: STN-170
-// expect: not-stone: inserts a value of type const __detail::_Quoted_string<const char *, char> into std::cout
+// expect: stone: assuming output std::cout; requires C string 's'
 void quote_pointer(const char* s) { std::cout << std::quoted(s) << '\n'; }
 
 // Reading through std::quoted is input, not output (STN-171 does not allow it).

@@ -5665,7 +5665,12 @@ std::setw, std::setfill, std::setprecision, std::setbase, std::setiosflags
 or std::resetiosflags, or a call std::quoted(s), std::quoted(s, delim) or
 std::quoted(s, delim, escape) where s is one of the strings above
 ([quoted.manip]: the result refers to s and is used up by the insertion,
-so s is read).
+so s is read), or a `const char*` whose source Stone knows (the C strings
+below: `s.c_str()`, a const char array from a literal, a local pointer
+only assigned such sources, a parameter every caller gives one), whose
+text the insertion reads up to its terminator. The call is written in the
+insertion itself: a stored result is rejected as an inserted value of an
+unsupported type.
 The format-state members `precision`, `width`, `fill`, `setf`, `unsetf` and
 `flags` of std::ios_base and std::basic_ios, called as a statement on such
 a stream (not std::cin), shall be allowed with the same assumption: they set

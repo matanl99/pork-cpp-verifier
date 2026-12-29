@@ -72,6 +72,19 @@ const CallExpr* Checker::quotedCall(const Expr* e) {
   return call;
 }
 
+// [quoted.manip]: std::quoted(p), with or without delimiter and escape, of
+// a `const char*` p whose terminated text cStringSource knows. The result
+// holds p and is used up by the insertion, which reads the text p points to.
+const CallExpr* Checker::quotedCString(const Expr* e) const {
+  const auto* call = dyn_cast<CallExpr>(e->IgnoreImplicit());
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || !inSystemHeader(*fd) || call->getNumArgs() < 1 || call->getNumArgs() > 3 ||
+      fd->getQualifiedNameAsString() != "std::quoted")
+    return nullptr;
+  const Expr* text = call->getArg(0);
+  return charPointer(text->getType()) && cStringSource(text) ? call : nullptr;
+}
+
 // Ett insatt värde som strömmen skriver med sin egen kod (STN-170).
 // STN-170: an ordinary string literal, or a `?:` whose branches are each
 // one (recursively, through parentheses): `b ? " (home)" : " (away)"`.
@@ -1155,6 +1168,19 @@ Reason Checker::outputStatement(const OutputChain& c) {
         }
         markRead(arg);
         if (auto r = expr(arg)) return r;
+      }
+      continue;
+    }
+    if (const CallExpr* q = quotedCString(a)) {
+      for (unsigned i = 0; i < q->getNumArgs(); ++i) {
+        const Expr* arg = q->getArg(i);
+        markRead(arg);
+        // the text: a char array read through its decay is the array itself.
+        const Expr* used = arg;
+        if (const auto* ic = dyn_cast<ImplicitCastExpr>(arg->IgnoreParens());
+            i == 0 && ic != nullptr && ic->getCastKind() == CK_ArrayToPointerDecay)
+          used = ic->getSubExpr();
+        if (auto r = expr(used)) return r;
       }
       continue;
     }

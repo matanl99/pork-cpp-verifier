@@ -30,6 +30,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   trusted. `e.category().name()`, a category reference and the program's own
   category stay rejected.
 
+- **Stone: std::quoted of a known C string** (STN-170).
+  `std::cout << std::quoted(s.c_str())` was "inserts a value of type
+  _Quoted_string<const char *, char>". std::quoted of a `const char*`
+  whose source Stone knows as a C string (c_str(), a const char array from
+  a literal, a local or parameter given only such sources), with or
+  without delimiter and escape, is now inserted as that C string. A
+  pointer from std::span::data(), an unterminated array and a stored
+  result stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

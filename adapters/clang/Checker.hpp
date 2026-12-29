@@ -479,6 +479,7 @@ class Checker {
   static bool manipulator(const Expr* e);
   static const CallExpr* manipulatorCall(const Expr* e);
   static const CallExpr* quotedCall(const Expr* e);
+  const CallExpr* quotedCString(const Expr* e) const;
   static bool literalChoice(const Expr* arg);
   Reason choiceConditions(const Expr* arg);
   bool typeInfoQuery(const CXXTypeidExpr& ti) const;
