@@ -188,6 +188,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   [fs.dir.entry.io] writes the entry as its path(), without a file system
   query, so the entry is now insertable like a path.
 
+- **Silver: printing through a const base reference** (SLV-42): writing to
+  std::cout (or another standard stream) no longer counts as a possible
+  change to the object a `const Base&` local refers to, so
+  `std::cout << b.area() << b.perimeter()` is translated.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

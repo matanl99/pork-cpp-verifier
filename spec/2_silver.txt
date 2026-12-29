@@ -790,6 +790,11 @@ incremented, passed to a non-const reference or pointer parameter, the
 object of a non-const method or captured by a lambda; a lambda is called;
 or, when a root is outside the function (a parameter, `*this`, a reference),
 any user code is called (a port or context reference may reach it).
+A standard stream object (std::cout, std::cerr, std::clog, std::cin and
+the wide ones), also as the result of a << or >> of the standard library on
+it (not a project operator, even a trusted one), is a root of
+its own: it refers to no variable of the program ([iostream.objects]), so
+`std::cout << b.x` changes no root of b.
 `not silver: cannot translate to C: const reference 'p' to the result of
 'f' would be a copy in C, and ...`. Found when STN-33 (which made
 the copy safe) moved to the loan model.

@@ -918,6 +918,19 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
   auto rootOf = [](const Expr* e) -> std::optional<Root> {
     for (;;) {
       e = e->IgnoreParenImpCasts();
+      // A << or >> of the standard library on a stream gives back that
+      // stream: `(std::cout << a) << b`. Not a project operator, even a
+      // trusted one.
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
+          oc != nullptr && oc->getNumArgs() > 0 &&
+          (oc->getOperator() == OO_LessLess || oc->getOperator() == OO_GreaterGreater) &&
+          oc->getDirectCallee() != nullptr &&
+          oc->getDirectCallee()->getQualifiedNameAsString().starts_with("std::") &&
+          oc->getArg(0)->getType()->getAsCXXRecordDecl() != nullptr &&
+          oc->getArg(0)->getType()->getAsCXXRecordDecl()->getQualifiedNameAsString().starts_with("std::")) {
+        e = oc->getArg(0);
+        continue;
+      }
       if (const auto* m = dyn_cast<MemberExpr>(e)) {
         e = m->getBase();
         continue;
@@ -933,9 +946,17 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
         continue;
       }
       if (isa<CXXThisExpr>(e)) return Root{nullptr, true};
-      if (const auto* dr = dyn_cast<DeclRefExpr>(e))
+      if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
         if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && v->hasLocalStorage())
           return Root{v, v->getType()->isReferenceType() || v->getType()->isPointerType()};
+        // A standard stream object is its own root: it refers to no
+        // variable of the program ([iostream.objects]).
+        static const std::set<std::string> streams{"std::cout", "std::cerr",  "std::clog",  "std::cin",
+                                                    "std::wcout", "std::wcerr", "std::wclog", "std::wcin"};
+        if (const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+            v != nullptr && !v->hasLocalStorage() && streams.contains(v->getQualifiedNameAsString()))
+          return Root{v, false};
+      }
       return std::nullopt;
     }
   };
