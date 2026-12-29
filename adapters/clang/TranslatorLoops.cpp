@@ -1380,11 +1380,11 @@ std::string Translator::nondet(const std::string& ct) {
 // the same inputs and takes any difference in the outputs for a
 // dependence, so there the choice is fixed: one implementation (the
 // stable insertion sort, a valid std::sort), deterministic as a real one.
-std::string Translator::freeOrder() {
+std::string Translator::freeOrder(const std::string& type) {
   out_.decls.emplace_back("macro:pork_free_order",
                           "#ifdef PORK_FLOW_ORACLE\n#define pork_free_order(x) 0\n#else\n#define pork_free_order(x) (x)\n"
                           "#endif\n");
-  return "pork_free_order(" + nondet("_Bool") + ")";
+  return "pork_free_order(" + nondet(type) + ")";
 }
 
 // An input of the harness: a variable of C type ct with an arbitrary value.

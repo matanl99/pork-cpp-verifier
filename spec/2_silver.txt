@@ -4290,6 +4290,20 @@ writes nothing. value is converted to the element type as by an
 assignment, only where it is written; value itself is evaluated once, at
 the call. copy_n within one array is not translated (Stone refuses it).
 
+A discarded std::generate or std::generate_n, also in std::ranges,
+shall check the destination range before assigning one generator result
+per position in order ([alg.generate]). The counted form checks the
+remaining space before adding a positive count. A nonpositive count
+calls no generator. This covers scalar elements of the supported arrays
+and sequences, including a whole array given to std::ranges::generate.
+Use a nullary function, a known function pointer or a lambda. Evaluate
+the initial values of arithmetic captures by copy at the call. A mutable
+generator admitted by STN-40 can be copied by the algorithm. Any earlier
+state, including the initial state, can supply the next call. All captures
+in one copy come from the same state. The flow oracle fixes that choice
+for the two runs. A used result, an execution policy and a non-scalar
+generator result are outside this translation.
+
 SLV-218  copy from an array of fixed size into another
 std::copy(first, last, d_first), as a statement, where [first, last) are
 positions in a std::array or a built-in array (STN-191, SLV-134) and

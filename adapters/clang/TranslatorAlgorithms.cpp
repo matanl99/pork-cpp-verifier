@@ -1499,6 +1499,117 @@ bool Translator::resultUnused(const Expr& e) {
   }
 }
 
+// SLV-217, [alg.generate]. Keep the generator invocation inside the
+// checked loop, including any checks in the generator and its conversion.
+std::optional<Text> Translator::generateCall(const CallExpr& c) {
+  const auto* fd = c.getDirectCallee();
+  if (!fd || !library::systemDeclaration(*fd)) return std::nullopt;
+  std::string n = trustName(*fd);
+  const bool ranges = n == "std::ranges::generate" || n == "std::ranges::generate_n";
+  if (!ranges && n != "std::generate" && n != "std::generate_n") return std::nullopt;
+  const bool counted = n.ends_with("_n");
+  const unsigned base = ranges ? 1 : 0;
+  const bool whole = ranges && !counted && c.getNumArgs() == 3;
+  if (c.getNumArgs() != base + (whole ? 2 : 3) || ranges != isa<CXXOperatorCallExpr>(c) || !resultUnused(c))
+    return Text(fail(n + " with these arguments or a used result"));
+  const Expr* first = c.getArg(base);
+  const Expr* last = whole ? nullptr : c.getArg(base + 1);
+  // A counted call needs only the initial position. Build the empty
+  // interval at first and replace its upper bound after checking n.
+  auto range = inputRange(n, first, counted ? first : last);
+  if (!range) return Text(std::unexpected(range.error()));
+  const auto& r = *range;
+  QualType et = elementOf(r).getCanonicalType().getUnqualifiedType();
+  if (!rangeElement(et, true, false)) return Text(fail(n + " with non-scalar elements"));
+  const std::string k = std::to_string(++loops_);
+  const std::string i = "pork_gi" + k;
+  std::string head;
+  if (counted) {
+    QualType t = last->getType();
+    if (!t->isIntegerType() || ctx_.getTypeSize(t) > 64) return Text(fail(n + " with this count type"));
+    const std::string count = "pork_gn" + k, m = "pork_gm" + k;
+    TRY(once, valueOnce(last, count));
+    head = once + "unsigned long " + r.f + " = " + r.first.index + "; unsigned long long " + m + " = " +
+           (t->isSignedIntegerType() ? count + " <= 0 ? 0ull : " : "") + "(unsigned long long)" + count + "; " +
+           "__CPROVER_assert(" + r.f + " <= " + sizeOf(r) + " && " + m + " <= " + sizeOf(r) + " - " + r.f +
+           ", " + quoted("precondition of '" + n + "': [first, first + n) is a valid range") + "); " +
+           "unsigned long " + r.l + " = " + r.f + " + " + m + "; ";
+  } else {
+    head = rangeHead(r, n);
+  }
+
+  const Expr* gen = c.getArg(c.getNumArgs() - 1);
+  std::string step, invoke;
+  QualType result;
+  if (auto fc = functionCallable(gen)) {
+    const auto& target = *fc->targets.front();
+    if (target.getNumParams() || target.isVariadic()) return Text(fail(n + " with this generator signature"));
+    result = target.getReturnType();
+    TRY(call, targetsCall(fc->targets, fc->sel, "", c.getBeginLoc()));
+    invoke = call;
+  } else {
+    const Expr* p = callableArg(gen);
+    const auto* le = dyn_cast_or_null<LambdaExpr>(p);
+    const VarDecl* var = nullptr;
+    if (!le) {
+      const auto* dr = dyn_cast_or_null<DeclRefExpr>(p);
+      var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      if (!var || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda or function"));
+      le = lambdaVars_.at(var);
+    }
+    const auto* op = le->getCallOperator();
+    if (!op || op->getNumParams() || op->isVariadic()) return Text(fail(n + " with this lambda signature"));
+    result = op->getReturnType();
+    if (var) {
+      if (mutableLambda(*le)) return Text(fail(n + " with a stored mutable generator"));
+      TRY(call, lambdaCall(*op, *le, var, {}));
+      invoke = call;
+    } else {
+      const bool state = mutableLambda(*le);
+      if (state && ranges) return Text(fail(n + " with a mutable generator"));
+      std::string args;
+      const std::string next = "pork_gs" + k, previous = "pork_gp" + k;
+      if (state) {
+        // [algorithms.requirements]: the implementation can copy the
+        // generator. Start each invocation from any state seen so far.
+        // Select a single snapshot for all captures, then update a copy.
+        step = "unsigned long " + next + " = " + i + " - " + r.f + " + 1ul; unsigned long " +
+               previous + " = " + freeOrder("unsigned long") + " % " + next + "; ";
+      }
+      auto init = le->capture_init_begin();
+      unsigned j = 0;
+      for (const auto& cap : le->captures()) {
+        const auto* v = cap.capturesVariable() ? dyn_cast<VarDecl>(cap.getCapturedVar()) : nullptr;
+        const Expr* e = *init++;
+        if (!v || !e || cap.getCaptureKind() != LCK_ByCopy || !v->getType().getNonReferenceType()->isArithmeticType())
+          return Text(fail(n + " needs arithmetic captures by value"));
+        const std::string slot = "pork_gc" + k + "_" + std::to_string(j++);
+        TRY(ct, cType(v->getType().getNonReferenceType().getUnqualifiedType()));
+        TRY(value, expr(e));
+        if (!args.empty()) args += ", ";
+        if (state) {
+          const std::string capacity = r.size.empty() ? arrayCap() : r.size;
+          head += ct + " " + slot + "[" + capacity + " + 1ul]; " + slot + "[0] = " + value + "; ";
+          step += slot + "[" + next + "] = " + slot + "[" + previous + "]; ";
+          args += "&" + slot + "[" + next + "]";
+        } else {
+          head += ct + " " + slot + " = " + value + "; ";
+          args += slot;
+        }
+      }
+      TRY(name, lambdaFunction(*op, le, state));
+      invoke = name + "(" + args + ")";
+    }
+  }
+  if (!result->isArithmeticType() && !result->isEnumeralType()) return Text(fail(n + " with this generator result"));
+  TRY(rt, cType(result.getUnqualifiedType()));
+  const std::string value = "pork_gv" + k;
+  TRY(converted, convertedValue(result, et, value));
+  return Text("({ " + head + "for (unsigned long " + i + " = " + r.f + "; " + inRange(r, i) +
+              "; ++" + i + ") { " + step + rt + " " + value + " = " + invoke + "; " + r.o + r.data +
+              "[" + i + "] = " + converted + "; } (void)0; })");
+}
+
 // SLV-157: std::for_each(first, last, f) and std::for_each_n(first, n, f)
 // ([alg.foreach]): f(*i) for every i of [first, last) or [first, first +
 // n), in order, with n >= 0 and first + n in the container. f is a lambda
@@ -4269,6 +4380,7 @@ std::optional<Text> Translator::scanCall(const CallExpr& c) {
 // std::distance, och de som ger en iterator (iterStep). Allt annat med en
 // iterator översätts inte än.
 std::optional<Text> Translator::iteratorCall(const CallExpr& c) {
+  if (auto r = generateCall(c)) return *r;
   if (isa<CXXOperatorCallExpr>(c)) {
     if (auto r = foldCall(c)) return *r;
     if (auto r = forEachCall(c)) return *r;

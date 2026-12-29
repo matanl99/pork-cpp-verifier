@@ -654,7 +654,7 @@ class Translator {
     return false;
   }
   static constexpr const char* starThisReason = "captures *this (not translated yet)";
-  Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le);
+  Text lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, bool generatorState = false);
   std::string captureArgs(const LambdaExpr& le, const VarDecl* lambdaVar);
   Text lambdaCall(const CXXMethodDecl& op, const LambdaExpr& le, const VarDecl* lambdaVar,
                   const std::vector<std::string>& args);
@@ -787,6 +787,7 @@ class Translator {
   std::expected<AlgoRange, std::string> inputRange(const std::string& n, const Expr* x, const Expr* y);
   std::optional<Text> foldCall(const CallExpr& c, const VarDecl* local = nullptr);
   std::map<const VarDecl*, const Expr*> foldResults_;
+  std::optional<Text> generateCall(const CallExpr& c);
   std::optional<Text> forEachCall(const CallExpr& c);
   std::optional<Text> transformReduceCall(const CallExpr& c);  // SLV-171
   std::optional<bool> orderObject(const Expr* e) const;
@@ -1423,7 +1424,7 @@ class Translator {
   Text knownStreamWrite(const VarDecl& vd, const Expr* chain);
   std::optional<Text> knownStreamMember(const Expr* e);
   std::string nondet(const std::string& ct);
-  std::string freeOrder();
+  std::string freeOrder(const std::string& type = "_Bool");
   static std::string mangled(const std::string& ct);
   bool hasRefFields(const CXXRecordDecl* rd, int depth = 0);
   Text havocSpan(const ClassTemplateSpecializationDecl& spec, const std::string& target);

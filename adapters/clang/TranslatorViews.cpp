@@ -1294,7 +1294,7 @@ std::optional<Text> Translator::vocabularyOrder(OverloadedOperatorKind op, const
 // --- Lambdor ---------------------------------------------------------------
 // En instans av operator() blir en C-funktion: fångster med referens som
 // pekare, kopior som värden, sedan parametrarna.
-Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le) {
+Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, bool generatorState) {
   const CXXRecordDecl& closure = *op.getParent();
   // STN-218: the closure as an explicit object parameter has no C form yet.
   if (op.isExplicitObjectMemberFunction()) return fail("lambda with an explicit object parameter");
@@ -1341,7 +1341,8 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le) {
     for (const LambdaCapture& cap : closure.captures()) {
       const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
       TRY(ct, cType(vd->getType().getNonReferenceType()));
-      bool byRef = cap.getCaptureKind() == LCK_ByRef;
+      // Each generator call updates a private copy of its capture state.
+      bool byRef = generatorState || cap.getCaptureKind() == LCK_ByRef;
       if (byRef) pointers_.insert(vd);
       add(ct + (byRef ? " *" : " ") + varName(*vd));
     }
