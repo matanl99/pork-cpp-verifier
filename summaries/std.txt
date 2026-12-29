@@ -556,7 +556,8 @@ free partial_sum adjacent_difference : default interval(0,1) sameAs(0,2) reach(2
 free std::inclusive_scan(iterator,iterator,iterator,...) std::exclusive_scan(iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,2) resultIn(2) reach(2,0)
 # [transform.inclusive.scan], [transform.exclusive.scan]: the same, with
 # unary_op applied to each element first; "result may be equal to first".
-free std::transform_inclusive_scan(iterator,iterator,iterator,...) std::transform_exclusive_scan(iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,2) resultIn(2)
+# One result per input, so the result reaches as far as [first, last).
+free std::transform_inclusive_scan(iterator,iterator,iterator,...) std::transform_exclusive_scan(iterator,iterator,iterator,...) : default interval(0,1) sameAs(0,2) resultIn(2) reach(2,0)
 # [alg.remove], [alg.unique]: "Returns: The end of the resulting range", a
 # position in [first, last]. The size of the container does not change
 # (STN-85, erase-remove).

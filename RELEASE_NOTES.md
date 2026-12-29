@@ -88,6 +88,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   back (a std::ostringstream, `fill()`). The parameter now depends on itself
   and on every inserted value, as a local stream does.
 
+- **Stone: the transformed scans' output length** (STN-191).
+  std::transform_inclusive_scan and std::transform_exclusive_scan writing
+  into a std::array (or a built-in array through std::begin) shorter than
+  their input were not rejected, unlike the plain scans: their summary had
+  no reach. A destination too short for the input is now "past the
+  array".
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
