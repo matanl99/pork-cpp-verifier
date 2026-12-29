@@ -105,6 +105,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   before, a hint reused without the result, and an iterator into another
   container stay rejected.
 
+- **Stone: a seed converted with a cast** (STN-145). `std::mt19937_64
+  gen(static_cast<Seed>(rd()));` was rejected as two calls with side
+  effects in one expression, although `gen(rd())` with the same conversion
+  implicit was allowed. An explicit conversion between numbers
+  (static_cast, functional or C-style) is now looked through as the
+  implicit one is; a user-defined conversion is not.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

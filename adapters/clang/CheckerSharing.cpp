@@ -1298,6 +1298,15 @@ const Expr* Checker::valueCall(const Expr* e) {
         ic != nullptr && (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_LValueToRValue ||
                           ic->getCastKind() == CK_IntegralCast || ic->getCastKind() == CK_IntegralToFloating ||
                           ic->getCastKind() == CK_FloatingCast)) e = ic->getSubExpr();
+    // STN-145: the same numeric conversions written explicitly
+    // (`static_cast<Seed>(source())`, `Seed(source())`, `(Seed)source()`);
+    // never a user-defined conversion, which would be a call of its own.
+    else if (const auto* ec = dyn_cast<ExplicitCastExpr>(e);
+             ec != nullptr && ec->getType()->isArithmeticType() &&
+             ec->getSubExpr()->getType()->isArithmeticType() &&
+             (ec->getCastKind() == CK_NoOp || ec->getCastKind() == CK_IntegralCast ||
+              ec->getCastKind() == CK_IntegralToFloating || ec->getCastKind() == CK_FloatingCast))
+      e = ec->getSubExpr();
     else if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
     else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
     else if (const auto* k = dyn_cast<CXXConstructExpr>(e); k != nullptr && k->getNumArgs() == 1 &&
