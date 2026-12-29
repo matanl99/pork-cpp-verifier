@@ -1424,6 +1424,15 @@ Reason Checker::staticVariable(const VarDecl& vd) const {
     return "uses variable '" + vd.getQualifiedNameAsString() + "' with static storage";
   }
   if (vd.isConstexpr()) return std::nullopt;  // kompileringstidskonstant
+  // STN-22: a const object of a captureless lambda's closure type with
+  // constant initialization (`const auto twice = [](int x) { ... };`): it
+  // holds no state ([expr.prim.lambda.closure]), runs no code at start, and
+  // const keeps it from being replaced; its operator() is checked where it
+  // is called, as for a constexpr one.
+  if (const CXXRecordDecl* rd = vd.getType()->getAsCXXRecordDecl();
+      rd != nullptr && rd->isLambda() && rd->capture_size() == 0 && vd.getType().isConstQualified() &&
+      !vd.getType().isVolatileQualified() && vd.hasConstantInitialization())
+    return std::nullopt;
   // `static const size_type npos = -1;` (std::string::npos): const och
   // konstant initierad, alltså en kompileringstidskonstant.
   // En out-of-line-definition kan sakna initierare även när den

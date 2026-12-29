@@ -46,6 +46,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   condition is evaluated whole before the next iteration in all three, so
   the same rule now applies; the loan and range checks are unchanged.
 
+- **Stone: a const captureless lambda at namespace scope** (STN-22).
+  `const auto twice = [](int x) { return 2 * x; };` and a call `twice(v)`
+  was "uses variable 'twice' with static storage"; constexpr was already
+  allowed. A const closure object without captures and with constant
+  initialization is now a constant as well. Its body is checked at the call;
+  a non-const closure object, and a reference or pointer to one, stay
+  rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
