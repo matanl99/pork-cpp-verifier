@@ -62,6 +62,8 @@ struct FlowNote {
   std::string what;  // "the call of 'f'", "the condition"
   unsigned line = 0;
   unsigned column = 0;
+  // BRZ-8: suppress only the warning, preserving the BRZ-7 requirement check.
+  bool visibleOnThrow = false;
   bool operator==(const FlowNote&) const = default;
 };
 
@@ -90,6 +92,9 @@ struct FlowBlock {
   // BRZ-7: a switch without a case label: the condition is evaluated and
   // chooses nothing, so it has no effect even with a single successor.
   bool condChoosesNothing = false;
+  // BRZ-8: calls that can expose outputs to a handler, by the number of
+  // statements already evaluated. Some constructors have no call statement.
+  std::set<std::size_t> unwindAfter = {};
   bool operator==(const FlowBlock&) const = default;
 };
 

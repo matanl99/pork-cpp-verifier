@@ -70,7 +70,7 @@ int normal() {
 // rules: STN-175
 // expect: stone: assuming std::make_unique, std::optional::optional, std::optional::reset, std::unique_ptr::operator*, type std::default_delete, type std::optional, type std::unique_ptr
 void refill(std::optional<int>& a) {
-  // expect-warning: the assignment to 'a' has no effect
+  // A caller can see the empty optional if allocation fails.
   a.reset();
   auto n = std::make_unique<int>(2);
   a = *n;

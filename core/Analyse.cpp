@@ -307,9 +307,11 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     for (const FunctionFacts* f : order) {
       auto s = flows.find(f->usr);
       if (s == flows.end() || !s->second.known || !verdict.at(f->usr).isStone()) continue;
-      for (const FlowNote& n : s->second.noEffect)
+      for (const FlowNote& n : s->second.noEffect) {
+        if (n.visibleOnThrow) continue;
         found.insert({notesFile.contains(f->usr) ? notesFile.at(f->usr) : f->file, n.line, n.column,
                       n.what + " has no effect"});
+      }
     }
     // SLV-70: död kod som inte kan ge ett körtidsfel (en Silver-funktion).
     for (const FunctionFacts* f : order)

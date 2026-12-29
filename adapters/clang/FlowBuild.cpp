@@ -1515,6 +1515,7 @@ class Builder {
         each.push_back(eval(c->getArg(i)));
         append(v, each.back());
       }
+      noteUnwind(*c->getConstructor());
       // BRZ-2: a constructor of std that may throw for its arguments
       // (std::string(s, pos), std::bitset<N>(s)) or through code of the
       // program is a call that may throw, as a member call is.
@@ -1835,6 +1836,7 @@ class Builder {
       if (async && written) fc.usr.clear();
     }
     if (!g_.unsupported.empty()) return FlowValues{};
+    block_->unwindAfter.insert(block_->stmts.size());
     unsigned id = fc.id;
     FlowNote note = isExpressionStatement(&whole) ? noteAt("the call of '" + name + "'", &whole)
                     : async                       ? FlowNote{}
@@ -2021,6 +2023,7 @@ class Builder {
       FlowValues a = eval(arg);
       v.insert(v.end(), a.begin(), a.end());
     }
+    noteUnwind(callee);
     assign(object, std::move(v), false);
     if (md->getReturnType()->isVoidType()) return FlowValues{};
     return eval(object);
@@ -2260,6 +2263,7 @@ class Builder {
       fc.args.push_back({FlowValue::read(places[k])});
       fc.refs.push_back(writable[k] ? places[k] : "");
     }
+    block_->unwindAfter.insert(block_->stmts.size());
     unsigned id = fc.id;
     FlowNote note = isExpressionStatement(&c) ? noteAt("the call of '" + fc.name + "'", &c) : FlowNote{};
     block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
@@ -2335,6 +2339,7 @@ class Builder {
       fc.args.push_back(eval(a));
       fc.refs.push_back("");
     }
+    if (!ft->isNothrow()) block_->unwindAfter.insert(block_->stmts.size());
     unsigned id = fc.id;
     FlowNote note = isExpressionStatement(&c) ? noteAt("the call of '" + fc.name + "'", &c) : FlowNote{};
     block_->stmts.push_back({FlowStmt::Kind::call, {}, {}, std::move(fc), std::move(note)});
@@ -2665,6 +2670,7 @@ class Builder {
       for (const Expr* a : c->arguments()) all.push_back(a);
       fc.throws = stdThrows(*callee, all);
     }
+    if (fc.throws || !fc.library || mayNeedStorage(*callee)) noteUnwind(*callee);
     unsigned id = fc.id;
     FlowValues all;
     for (const FlowValues& a : fc.args) all.insert(all.end(), a.begin(), a.end());
@@ -2726,6 +2732,29 @@ class Builder {
     return std::ranges::any_of(ctor->parameters(), [&](const ParmVarDecl* p) {
       return stdClassNamed(p->getType().getNonReferenceType()->getAsCXXRecordDecl(), "weak_ptr");
     });
+  }
+
+  // BRZ-2 excludes resource failures. Retain its classification for
+  // simple free functions (min, abs, ...), but allow for allocation by
+  // owner factories, string operations, algorithms with scratch storage
+  // and potentially throwing member calls on containers.
+  static bool mayNeedStorage(const FunctionDecl& f) {
+    if (isa<CXXMethodDecl>(f) || f.isOverloadedOperator()) return true;
+    if (!f.getIdentifier()) return false;
+    llvm::StringRef n = f.getName();
+    return n == "make_unique" || n == "make_shared" || n == "to_string" || n == "to_wstring" || n == "getline" ||
+           n == "stable_sort" || n == "stable_partition" || n == "inplace_merge" || n == "format";
+  }
+
+  // BRZ-8: a handler can observe a store even on a resource failure
+  // (make_unique), or when a program function has no known throwing path
+  // but does not promise noexcept. Keep these exits out of BRZ-2.
+  void noteUnwind(const FunctionDecl& f) {
+    const auto* type = f.getType()->getAs<FunctionProtoType>();
+    if (type && type->getExceptionSpecType() != EST_Unevaluated &&
+        type->getExceptionSpecType() != EST_Uninstantiated && type->isNothrow())
+      return;
+    block_->unwindAfter.insert(block_->stmts.size());
   }
 
   // The call's name as the standard gives it (`std::weak_ptr::expired`),

@@ -89,6 +89,9 @@ class Analysis {
       markerCount_ += b.stmts.size();
     }
     condBase_ = markerCount_;
+    if (markers && !g.noThrow)
+      for (std::size_t i = 0; i < g.params.size() && i < g.outputs.size(); ++i)
+        if (g.outputs[i]) outputRoots_.insert(g.params[i]);
   }
 
   // BRZ-7: markörerna ("§b.i" för sats i i block b, "§cb" för villkoret i b)
@@ -315,12 +318,20 @@ class Analysis {
       const FlowBlock& blk = g_.blocks[b];
       for (std::size_t i = 0; i < blk.stmts.size(); ++i) {
         if (blk.stmts[i].part) continue;  // räknas med satsen den hör till
-        bool marked = effective.marked(stmtMarker(b, i));
-        for (std::size_t j = i + 1; j < blk.stmts.size() && blk.stmts[j].part; ++j)
-          marked = marked || effective.marked(stmtMarker(b, j));
-        if (!blk.stmts[i].note.what.empty() && blk.stmts[i].kind != FlowStmt::Kind::ret && !marked &&
-            !fromEffectfulCall(blk.stmts[i]))
-          noEffect_.push_back(blk.stmts[i].note);
+        const FlowStmt& st = blk.stmts[i];
+        if (st.note.what.empty() || st.kind == FlowStmt::Kind::ret || fromEffectfulCall(st)) continue;
+        auto reaches = [&](const Deps& deps) {
+          if (deps.marked(stmtMarker(b, i))) return true;
+          for (std::size_t j = i + 1; j < blk.stmts.size() && blk.stmts[j].part; ++j)
+            if (deps.marked(stmtMarker(b, j))) return true;
+          return false;
+        };
+        if (!reaches(effective)) {
+          FlowNote note = st.note;
+          // A local may contribute to an output without itself outliving the function.
+          note.visibleOnThrow = outputRoots_.contains(rootOf(st.target)) && reaches(visibleOnThrow_);
+          noEffect_.push_back(std::move(note));
+        }
       }
       if (!blk.condNote.what.empty() && (blk.succs.size() > 1 || blk.condChoosesNothing) &&
           !effective.marked(condMarker(b)))
@@ -349,7 +360,12 @@ class Analysis {
       d.insert(ctl);
       return d;
     };
+    auto observe = [&] {
+      if (outputRoots_.empty() || !b.unwindAfter.contains(index)) return;
+      for (const auto& root : outputRoots_) visibleOnThrow_.insert(read(s, root));
+    };
     for (const FlowStmt& st : b.stmts) {
+      observe();
       ctl = ctl0;
       ctl.insert(s.passed);
       if (markers_) ctl.mark(stmtMarker(bi, index));
@@ -405,6 +421,7 @@ class Analysis {
           break;
       }
     }
+    observe();
   }
 
   // A call of a function of the program that may throw (its summary), or a
@@ -720,6 +737,8 @@ class Analysis {
   bool outside_ = false;       // BRZ-7, F4: ett anrop med verkan utanför programmets objekt
   bool port_ = false;          // BRZ-2: ett anrop som når en port finns
   std::vector<FlowNote> noEffect_;
+  std::set<std::string> outputRoots_;
+  Deps visibleOnThrow_;
   std::vector<State> throwStates_;
   std::vector<Deps> throwDecides_;  // what decided each call in throwStates_ to throw  // the state after each call that may throw
 };

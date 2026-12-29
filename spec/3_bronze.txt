@@ -342,6 +342,12 @@ changes itself (`out = std::move(x)` keeps the cautious rule) and no type
 involved can run user code on copy, move, assignment or destruction (a
 std::vector reuses its old elements through their operator=, which may keep
 part of the old value).
+For the warning only, a store to an output (including a field or *this)
+is observable if a call can throw before the next overwrite. This includes
+resource failures such as std::bad_alloc in std::make_unique and calls
+of program functions without a noexcept guarantee. In a noexcept function
+the exception cannot reach a caller. The derived flow and requirement verdict keep the BRZ-2
+exception model.
 The byte functions in the forms Stone allows (STN-17, STN-39) are whole
 assignments too: `memset(&x, c, sizeof x)` is `x = c`, a memcpy or memmove
 between whole objects x and y is `x = y` (also when it reinterprets the
