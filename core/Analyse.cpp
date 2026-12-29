@@ -277,6 +277,13 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     receipt->text = writeReceipt(*facts, verdict, flows, trust.receipts != nullptr ? *trust.receipts : none,
                                  receipt->porkVersion, receipt->library, receipt->sha256, receipt->headers,
                                  inLibrary, receipt->headerBodies, receipt->top);
+    receipt->viaNotExported.clear();
+    auto nameOf = [&](const std::string& usr) {
+      auto it = facts->find(usr);
+      return it != facts->end() ? it->second.name : usr;
+    };
+    for (const auto& [usr, via] : receiptViaNotExported(receipt->text))
+      receipt->viaNotExported.emplace_back(nameOf(usr), nameOf(via));
   }
 
   std::vector<const FunctionFacts*> order;

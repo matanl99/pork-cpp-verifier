@@ -546,6 +546,12 @@ int writeReceiptFile(int rc, const pork::ReceiptOut* receipt, llvm::StringRef co
   for (const std::string& name : receipt->leftOut)
     llvm::errs() << "pork: note: '" << name << "' is not defined in --receipt-library=" << receiptLibrary
                  << ": left out of the receipt (STN-228)\n";
+  // DIA-8: a client keeps `silver (via R)` only when R's line is in the
+  // same receipt (Receipt.cpp); without it the function is Stone there.
+  for (const auto& [name, via] : receipt->viaNotExported)
+    llvm::errs() << "pork: warning: '" << name << "' is Silver via PORK_EQUIVALENT('" << via
+                 << "'), which the receipt does not export: clients read '" << name
+                 << "' as Stone; export '" << via << "' or run with --silver-via-equivalent=false (DIA-8)\n";
   std::error_code ec;
   llvm::raw_fd_ostream file(receiptOut, ec);
   if (!ec) {

@@ -113,6 +113,15 @@ std::string shieldDisagreement(const Receipt& r) {
 
 }  // namespace
 
+std::vector<std::pair<std::string, std::string>> receiptViaNotExported(std::string_view text) {
+  std::vector<std::pair<std::string, std::string>> missing;
+  auto r = parseReceipt(text);
+  if (!r) return missing;
+  for (const auto& [usr, e] : r->entries)
+    if (!e.via.empty() && !r->entries.contains(e.via)) missing.emplace_back(usr, e.via);
+  return missing;
+}
+
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,

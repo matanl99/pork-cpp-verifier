@@ -284,7 +284,16 @@ struct ReceiptOut {
   // leftOut. Unset: no comparison (the unit tests).
   std::optional<std::set<std::string>> symbols{};
   std::vector<std::string> leftOut{};
+  // DIA-8: functions whose `via` reference is not in the receipt, as
+  // (name, the reference's name): a client reads them as Stone.
+  std::vector<std::pair<std::string, std::string>> viaNotExported{};
 };
+
+// DIA-8: the functions of a receipt text whose `via` line names a
+// reference that has no function line of its own in it, as (usr of the
+// function, usr of the reference), in the receipt's order. A receipt that
+// does not parse gives none.
+std::vector<std::pair<std::string, std::string>> receiptViaNotExported(std::string_view text);
 
 // STN-228: `text` with the path of each `#line N "path"` line that follows
 // `prefix` (`"  c "` in a receipt, `""` in a contract) replaced by

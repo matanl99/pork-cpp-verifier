@@ -124,6 +124,12 @@ TEST(Receipt, SilverViaNeedsItsReferenceSilverInTheReceipt) {
   ASSERT_TRUE(missing.has_value()) << missing.error();
   EXPECT_EQ(missing->entries.at("i").level, pork::LevelName::stone);
   EXPECT_FALSE(pork::parseReceipt(head + impl + "  via r\n").has_value());  // two via lines
+  // The writer warns about the last case (pork's --receipt-out).
+  using Pairs = std::vector<std::pair<std::string, std::string>>;
+  EXPECT_EQ(pork::receiptViaNotExported(head + impl), (Pairs{{"i", "r"}}));
+  EXPECT_TRUE(pork::receiptViaNotExported(head + impl + "function r\n  name ref\n  level silver\n").empty());
+  EXPECT_TRUE(pork::receiptViaNotExported(head + "function r\n  name ref\n  level silver\n").empty());
+  EXPECT_TRUE(pork::receiptViaNotExported("not a receipt").empty());
 }
 
 // SHD-11: the Shield line of a product's receipt, checked against the

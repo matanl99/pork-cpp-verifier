@@ -725,6 +725,10 @@ int clamp_byte_fast(int x) { /* without branches */ }
 - `--silver-via-equivalent=false` keeps the replacement's own verdict. Its
   receipt then has no `via` line, and the replacement no longer depends on
   the reference in a receipt.
+- A library's receipt keeps a via verdict only when the reference is
+  exported in the same receipt. Otherwise clients read the replacement as
+  Stone, and `--receipt-out` warns: "'I' is Silver via PORK_EQUIVALENT('R'),
+  which the receipt does not export".
 
 ### `PORK_UNCHANGED` and `PORK_OLD`
 

@@ -215,6 +215,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   seek or flush first, as the caller's last direction is unknown), and
   none of std::fstream's own members (open, close, is_open, swap, rdbuf).
 
+- **Receipt: a warning for a via verdict whose reference is not
+  exported** (DIA-8). `--receipt-out` warns when a function's `via` line
+  names a reference with no line in the same receipt: "'I' is Silver via
+  PORK_EQUIVALENT('R'), which the receipt does not export: clients read
+  'I' as Stone". The receipt itself is unchanged.
+
 ## 0.20.0
 
 ### Changes that may change a verdict or stop a run

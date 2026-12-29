@@ -254,7 +254,10 @@ counts such functions (`N of them via PORK_EQUIVALENT`), --verdicts-out
 gives "silver_via" with R's name, and a receipt gives the line `via` with
 R's USR: a program that reads the receipt keeps I Silver only when R is a
 function of the same receipt that is Silver, else I is Stone there,
-without a contract. The queries hold R's and the steps' programs, so the
+without a contract. When the receipt it writes has a `via` line whose
+reference has no function line of its own (R is not exported, or not in
+--receipt-library), pork warns on stderr, naming I and R: clients will
+read I as Stone. The receipt is written as before. The queries hold R's and the steps' programs, so the
 Silver cache proves I again when R or a step changes. When the forms hold
 and the rounds are not refuted, but O2 or O3 gives no answer and S1 or S2
 fails, I keeps its own bounded verdict with the note `PORK_EQUIVALENT(R):
