@@ -572,3 +572,18 @@ struct CountingSink : std::streambuf {
 // rules: STN-170
 // expect: stone: assuming
 void write_report(std::ostream& out, int total) { out << "total " << total; }
+
+// help: HLP-VOID-1
+// rules: STN-112
+// expect: not-stone: parameter 'a' has type const void * [HLP-VOID-1]
+int by_value(const void* a, const void* b) {
+  const int x = *static_cast<const int*>(a);
+  const int y = *static_cast<const int*>(b);
+  return (x > y) - (x < y);
+}
+
+// The entry's "after": a typed range and a typed comparison.
+// help: none
+// rules: STN-112
+// expect: stone: assuming
+void sort_values(std::span<int> values) { std::ranges::sort(values); }
