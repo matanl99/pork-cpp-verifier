@@ -450,3 +450,35 @@ class StartedMachine : public ICtorMachine {
   ICtorState& s_;
   bool running_{true};
 };
+
+// help: HLP-FILE-1
+// rules: STN-112
+// expect: not-stone: local variable 'log' has type std::FILE * [HLP-FILE-1]
+int first_byte_of_log() {
+  std::FILE* log = std::fopen("events.log", "r");
+  if (log == nullptr) return -1;
+  int c = std::fgetc(log);
+  std::fclose(log);
+  return c;
+}
+
+// help: HLP-FILE-1
+// rules: STN-112
+// expect: not-stone: parameter 'log' has type std::FILE *
+int next_byte(std::FILE* log) { return std::fgetc(log); }
+
+// help: HLP-FILE-1
+// rules: STN-112
+// expect: not-stone: expression of type FILE * (CallExpr) [HLP-FILE-1]
+int first_byte_now() { return std::fgetc(std::fopen("events.log", "r")); }
+
+// The entry's "after": a file stream (STN-170, STN-171).
+// help: none
+// rules: STN-171
+// expect: stone: assuming input std::ifstream
+int first_number_of_log() {
+  std::ifstream log("events.log");
+  int n = 0;
+  if (!(log >> n)) return -1;
+  return n;
+}
