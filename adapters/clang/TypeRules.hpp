@@ -967,6 +967,18 @@ class TypeRules {
     return spec->getTemplateArgs()[0].getAsType();
   }
 
+  // STN-71. A const reference borrows both the list and its caller's
+  // backing array. Do not admit pointers, nested loans or a writable view.
+  static bool readOnlyListReference(QualType t) {
+    if (!t->isLValueReferenceType()) return false;
+    const QualType list = t.getNonReferenceType();
+    if (!list.isConstQualified() || list.isVolatileQualified()) return false;
+    auto element = initializerListElement(list);
+    if (!element || !(*element)->isArithmeticType() || element->isVolatileQualified()) return false;
+    const auto* rd = list->getAsCXXRecordDecl();
+    return rd && pork::library::systemDeclaration(*rd);
+  }
+
   // STN-222: a member function `begin()`, `end()`, `cbegin()` or `cend()`
   // whose whole body is `return F.NAME();` for a field F of its class of a
   // std container type that range-for allows: the field, or nothing. Its
@@ -1959,6 +1971,7 @@ class TypeRules {
     }
     // STN-71: std::initializer_list<T> som värde: en läsvy av anroparens
     // temporära array, som lever hela anropet.
+    if (readOnlyListReference(t)) return std::nullopt;
     if (auto element = initializerListElement(t); element && !t->isReferenceType()) {
       if (auto w = whyNotListElement(*element)) return head + *w;
       return std::nullopt;

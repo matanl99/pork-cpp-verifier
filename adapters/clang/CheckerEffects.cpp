@@ -1456,6 +1456,9 @@ bool localList(const VarDecl& v, const Expr* init) {
   if (!c || !c->getConstructor()->isCopyConstructor()) return false;
   const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
   const auto* source = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (isa_and_nonnull<ParmVarDecl>(source) && source->getParentFunctionOrMethod() == v.getParentFunctionOrMethod() &&
+      TypeRules::readOnlyListReference(source->getType()))
+    return true;
   return source && source->hasLocalStorage() && !isa<ParmVarDecl>(source) && !source->getType()->isReferenceType() &&
          source->hasInit() && bracedList(source->getInit()->IgnoreImplicit());
 }

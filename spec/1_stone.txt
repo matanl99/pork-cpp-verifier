@@ -3638,7 +3638,17 @@ be a `std::initializer_list<T>` (by value) of value type T (STN-12); it may be
 iterated (range-for), read with size/begin/end (trusted members, STN-24) and
 passed on to another std::initializer_list parameter. A braced list may be
 the argument of such a parameter; each element initializer shall pass the
-normal expression checks. A directly braced automatic local, including
+normal expression checks.
+
+For non-volatile arithmetic elements a parameter may also be a const
+lvalue reference to a non-volatile std::initializer_list. It borrows
+the caller's list and the underlying read-only array. A direct local
+copy shares the same array and does not extend its lifetime. A pointer
+derived from either view remains a loan of that storage. An array made
+for a braced argument lives only to the end of the full-expression.
+An empty list does not permit dereferencing begin().
+
+A directly braced automatic local, including
 `auto xs = {1, 2, 3};`, may be const or used only for size, begin, end,
 range-for and copying. Its array lives as long as xs ([dcl.init.list]/6).
 A direct local copy may read the same storage under the same restrictions.
