@@ -2437,7 +2437,7 @@ class Builder {
     for (unsigned i = 0; i < args.size(); ++i) {
       // STN-170: `std::println(stderr, ...)`: strömmen är ingen plats, inte
       // heller std::cout eller en std::ostream&-parameter, som för `<<`.
-      if (i == 0 && (standardFile(args[i]) || !standardStream(args[i]).empty() || !streamParameter(args[i]).empty()))
+      if (i == 0 && (standardFile(args[i]) || !standardStream(args[i]).empty()))
         continue;
       // Formatsträngen är en konstant som bara lånar en literal.
       if (formatStringFromLiteral(withoutConversions(args[i]))) continue;
@@ -2448,7 +2448,7 @@ class Builder {
       // STN-170 del 1: en lokal ström till en std::ostream&-parameter. Den
       // anropades utdata dit syns inte i dess flöde (strömmen är ingen plats
       // där): strömmen kan efteråt bero på alla argument (se nedan).
-      if (!localStream(args[i]).empty()) {
+      if (!localStream(args[i]).empty() || (i == 0 && !streamParameter(args[i]).empty())) {
         auto p = place(args[i]);
         if (!p) {
           fail("call of '" + fc.name + "' with a stream that is not a known place");
@@ -3181,8 +3181,12 @@ class Builder {
     // (strömmens läge; för en std::ostringstream innehållet).
     const Expr* root = ex;
     while (const CXXOperatorCallExpr* oc = insertionStep(root->IgnoreParenImpCasts())) root = oc->getArg(0);
-    std::optional<std::string> local = localStream(root).empty() ? std::nullopt : place(root);
-    if (!localStream(root).empty() && !local) {
+    // A std::ostream& or std::iostream& parameter is a place too: the
+    // caller's stream may be one it reads back (a std::ostringstream, the
+    // fill character), so the output changes it with the inserted values.
+    bool known = !localStream(root).empty() || !streamParameter(root).empty();
+    std::optional<std::string> local = known ? place(root) : std::nullopt;
+    if (known && !local) {
       fail("output to a stream that is not a known place");
       return true;
     }

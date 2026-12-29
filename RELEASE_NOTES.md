@@ -81,6 +81,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   without one; std::adjacent_difference with a policy needs a result range
   that does not overlap its input, so its in-place form is rejected there.
 
+- **Bronze: output to a stream parameter changes the parameter** (STN-170,
+  BRZ-1). `out << x`, `out << std::setfill(c)` and `std::println(out, ...)`
+  with a std::ostream& or std::iostream& parameter were external effects
+  only, so `PORK_DEPENDS(out, out)` held although the caller can read x or c
+  back (a std::ostringstream, `fill()`). The parameter now depends on itself
+  and on every inserted value, as a local stream does.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

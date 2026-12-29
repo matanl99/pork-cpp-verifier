@@ -5832,7 +5832,13 @@ An output statement (a chain as above, or a call of std::print, std::println,
 fmt::print or fmt::println as a statement) reads its arguments and writes
 none of the function's places. Bronze counts it as a call with an effect
 outside the program's objects (BRZ-7: it is not a statement without
-effect), and a PORK_DEPENDS requirement is not affected by what is printed.
+effect), and a PORK_DEPENDS requirement is not affected by what is printed
+to std::cout, std::cerr, std::clog or a C stream. Output to a std::ostream&
+or std::iostream& parameter (a chain or std::print(out, ...)) also reads
+and changes the parameter: the caller's stream may be one it reads back (a
+std::ostringstream's text, the fill character after `out <<
+std::setfill(c)`), so the parameter depends on itself and on every inserted
+value, as a local stream does.
 Silver translates it as the evaluation of its arguments, which are proved as
 any expression: an overflow or a division by zero in an argument is a
 run-time error. That writing succeeds and throws nothing is part of the
