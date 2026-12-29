@@ -13,6 +13,9 @@
 pointer operator* operator-> operator[] : access
 pointer operator++ operator-- operator+= operator-= operator= : self
 pointer operator== operator!= operator< operator> operator<= operator>= operator<=> : reads
+# [string.view.modifiers]: remove_prefix(n) and remove_suffix(n) move the
+# view's own bounds (data_ += n, size_ -= n); they write no character.
+pointer std::basic_string_view::remove_prefix std::basic_string_view::remove_suffix : self
 # [string.view.ops], [string.copy]: copy(s, n, pos) is const but writes up
 # to n characters through s, by traits::copy, which requires that s does
 # not point into the characters it copies ([char.traits.require]): the

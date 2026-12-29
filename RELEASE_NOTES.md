@@ -162,6 +162,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   - Another format, a user conversion, and a kept reference to the
     temporary path's storage stay rejected.
 
+- **Stone: shortening a by-value std::string_view changes nothing of the
+  caller's** (STN-62). `remove_prefix` and `remove_suffix` had no line in
+  summaries/std.txt, so they counted as writes through the view. A
+  function that shortens its own view parameter, called in a range-for
+  over string literals, was therefore rejected as changing 'a literal'.
+  Both are now `self`, as the standard says ([string.view.modifiers]).
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

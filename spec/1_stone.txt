@@ -3816,6 +3816,13 @@ a pointer field) or the model rejects the callee, the call has no summary.
 A call without a summary changes its non-const object and non-const
 reference arguments, may write through the exclusive loans of its
 loan-bearing operands, and returns loans of owned storage in all of them.
+std::basic_string_view's remove_prefix(n) and remove_suffix(n) have a line
+(`self`, [string.view.modifiers]): they move the view's own bounds and
+write no character. A function that shortens its by-value view parameter
+therefore changes nothing of its caller's (`for (auto p : {"ab", "c"})
+n += trim(p);` with `trim(std::string_view s) { s.remove_prefix(1); ...
+}` is accepted; before the line it was rejected as changing 'a literal'
+while the range-for iterator borrows it).
 The target of a reference member or pointer field may be any object outside
 the function whose type reaches it, and what other loan-bearing contents of
 an outside object point to may be any object outside the function; parameters and *this are distinct from each other.
