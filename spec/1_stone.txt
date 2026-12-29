@@ -1304,6 +1304,21 @@ does, so `v.push_back(x)` in the loop is rejected (STN-62). An empty
 container's data() may be null (STN-112); in the loop, `p != e` holds only
 when the elements are not empty, so p is no null pointer in the body.
 
+Two bounded writes have a further permission at the call only.
+For std::fill_n and std::generate_n, the first argument may be a
+position in an array of known bound if the nonnegative constant count
+fits the remaining elements. The result must be discarded, initialise
+an unused local pointer or initialise a const local pointer used only as
+the second argument of std::distance from the original output position.
+This does not allow reading an end pointer.
+For std::fill and std::generate the range may be [c.data(), c.data() + k)
+of a vector or span for a nonnegative constant k. Require a lower bound
+of at least k from the immediately preceding declaration (a vector with a
+constant size or initializer list, or a span from a built-in array) or a test
+of the same c: the first statement under c.size() >= n or the statement
+following if (c.size() < n) return. No intervening statement may change
+the size. The generator and its captures still obey STN-40.
+
 STN-13  Statements
 The allowed statements shall be: block, return, if (with init statement and
 condition variable), for, range-for, while, do, switch/case/default, break,

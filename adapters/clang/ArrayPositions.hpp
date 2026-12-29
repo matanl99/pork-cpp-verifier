@@ -647,6 +647,9 @@ class Finder : public DynamicRecursiveASTVisitor {
       if (call->getArg(i)->getType()->isPointerType() &&
           !(unused && call->getArg(i)->getType()->isFunctionPointerType()))
         pointers.push_back(i);
+    if (!niebloid && call->getNumArgs() == 3 && !pointers.empty() && pointers.front() == 0 &&
+        boundedWrite(*call, *f, unused))
+      return true;
     // A niebloid's call (`std::ranges::sort(a, a + 4)`): argument 0 is
     // the object; isRange_ counts the arguments without it.
     const unsigned object = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(f) &&
@@ -890,6 +893,7 @@ class Finder : public DynamicRecursiveASTVisitor {
     const VarDecl* v_;
     ASTContext& ctx_;
   };
+  bool boundedWrite(const CallExpr& call, const FunctionDecl& f, bool unused);
   void readThrough(const Expr* e) {
     auto p = position(e, ctx_);
     if (p && p->readable()) commit(*p);

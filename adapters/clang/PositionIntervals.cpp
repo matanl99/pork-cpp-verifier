@@ -345,4 +345,148 @@ std::optional<Loop> intervalLoop(const ForStmt& f, ASTContext& ctx) {
   return Loop{p, std::move(*start), std::move(*end)};
 }
 
+// STN-191: prove just the extent at this call. Do not turn data() + k
+// into a general position, or carry a size across an intervening statement.
+static bool hasPrefix(const CallExpr& call, const VarDecl& v, std::uint64_t count, ASTContext& ctx) {
+  const auto* rd = v.getType().getNonReferenceType()->getAsCXXRecordDecl();
+  if (!rd || !library::inStdNamespace(*rd) || (rd->getName() != "vector" && rd->getName() != "span"))
+    return false;
+  auto guard = [&](const IfStmt& test, bool positive) {
+    if (test.getInit() || test.getConditionVariable()) return false;
+    const auto* b = dyn_cast<BinaryOperator>(test.getCond()->IgnoreParens());
+    if (!b || b->getOpcode() != (positive ? BO_GE : BO_LT)) return false;
+    const auto* obj = dataObject(b->getLHS(), "size");
+    auto n = number(b->getRHS(), ctx);
+    return obj && localRef(obj) == &v && n && static_cast<std::uint64_t>(*n) >= count;
+  };
+  const Stmt* at = &call;
+  for (;;) {
+    auto parents = ctx.getParents(*at);
+    if (parents.size() != 1) return false;
+    if (const auto* test = parents[0].get<IfStmt>())
+      return test->getThen() == at && guard(*test, true);
+    if (const auto* block = parents[0].get<CompoundStmt>()) {
+      if (block->body_front() == at) {
+        at = block;
+        continue;
+      }
+      const Stmt* prev = nullptr;
+      for (const Stmt* s : block->body()) {
+        if (s == at) break;
+        prev = s;
+      }
+      if (const auto* test = dyn_cast_or_null<IfStmt>(prev)) {
+        const Stmt* exit = test->getThen();
+        if (const auto* body = dyn_cast<CompoundStmt>(exit); body && body->size() == 1) exit = body->body_front();
+        return !test->getElse() && isa<ReturnStmt>(exit) && guard(*test, false);
+      }
+      const auto* decl = dyn_cast_or_null<DeclStmt>(prev);
+      if (!decl || !decl->isSingleDecl() || decl->getSingleDecl() != &v || !v.hasInit() ||
+          !v.hasLocalStorage() || v.getType()->isReferenceType())
+        return false;
+      const Expr* init = v.getInit();
+      if (const auto* clean = dyn_cast<ExprWithCleanups>(init)) init = clean->getSubExpr();
+      const auto* ctor = dyn_cast<CXXConstructExpr>(init->IgnoreParenImpCasts());
+      if (!ctor || !ctor->getNumArgs()) return false;
+      const Expr* arg = ctor->getArg(0)->IgnoreParenImpCasts();
+      if (rd->getName() == "span") {
+        const auto* array = ctx.getAsConstantArrayType(arg->getType());
+        return ctor->getNumArgs() == 1 && array && array->getSize().getZExtValue() >= count;
+      }
+      if (ctor->getArg(0)->getType()->isIntegerType()) {
+        auto n = number(ctor->getArg(0), ctx);
+        return n && static_cast<std::uint64_t>(*n) >= count;
+      }
+      const auto* list = dyn_cast<CXXStdInitializerListExpr>(arg);
+      if (!list) return false;
+      const auto* array = ctx.getAsConstantArrayType(list->getSubExpr()->getType());
+      return array && array->getSize().getZExtValue() >= count;
+    }
+    const auto* parent = parents[0].get<Expr>();
+    if (!parent || !isa<ExprWithCleanups, ParenExpr>(parent)) return false;
+    at = parent;
+  }
+}
+
+// A pointer returned by a counted write can denote the end. Admit
+// only distance from the very position passed as the output argument.
+class DistanceUses : public DynamicRecursiveASTVisitor {
+ public:
+  DistanceUses(const VarDecl& result, const Position& first, ASTContext& ctx)
+      : result_(result), first_(first), ctx_(ctx) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitLambdaBody = true;
+  }
+  std::vector<Position> starts;
+  bool VisitDeclRefExpr(DeclRefExpr* d) override {
+    if (d->getDecl() != &result_) return true;
+    const Expr* at = d;
+    for (;;) {
+      auto parents = ctx_.getParents(*at);
+      if (parents.size() != 1) return false;
+      const auto* up = parents[0].get<Expr>();
+      if (!up) return false;
+      if (isa<ParenExpr, ImplicitCastExpr>(up)) {
+        at = up;
+        continue;
+      }
+      const auto* call = dyn_cast<CallExpr>(up);
+      if (!call || call->getNumArgs() != 2 || call->getArg(1) != at) return false;
+      const auto* f = call->getDirectCallee();
+      if (!f || !library::systemDeclaration(*f) || f->getQualifiedNameAsString() != "std::distance")
+        return false;
+      auto start = position(call->getArg(0), ctx_);
+      if (!start || start->key != first_.key || start->at != first_.at) return false;
+      starts.push_back(*start);
+      return true;
+    }
+  }
+
+ private:
+  const VarDecl& result_;
+  const Position& first_;
+  ASTContext& ctx_;
+};
+
+bool Finder::boundedWrite(const CallExpr& call, const FunctionDecl& f, bool unused) {
+  const auto name = f.getQualifiedNameAsString();
+  if (name == "std::fill_n" || name == "std::generate_n") {
+    auto first = position(call.getArg(0), ctx_);
+    auto n = number(call.getArg(1), ctx_);
+    if (!first || !first->length || !n || static_cast<std::uint64_t>(*n) > *first->length - first->at)
+      return false;
+    if (!unused) {
+      auto parents = ctx_.getParents(call);
+      // fill_n can materialise a temporary bound to its value parameter.
+      if (parents.size() == 1)
+        if (const auto* clean = parents[0].get<ExprWithCleanups>()) parents = ctx_.getParents(*clean);
+      const auto* var = parents.size() == 1 ? parents[0].get<VarDecl>() : nullptr;
+      if (!var || !var->hasLocalStorage() || !var->getType()->isPointerType()) return false;
+      if (var->isReferenced()) {
+        if (!var->getType().isConstQualified()) return false;
+        auto ds = ctx_.getParents(*var);
+        if (ds.size() != 1 || !ds[0].get<DeclStmt>()) return false;
+        auto block = ctx_.getParents(*ds[0].get<DeclStmt>());
+        auto* body = block.size() == 1 ? block[0].get<CompoundStmt>() : nullptr;
+        if (!body) return false;
+        DistanceUses uses(*var, *first, ctx_);
+        if (!uses.TraverseStmt(const_cast<CompoundStmt*>(body)) || uses.starts.empty()) return false;
+        for (const auto& start : uses.starts) commit(start);
+      }
+    }
+    commit(*first);
+    return true;
+  }
+  if ((name != "std::fill" && name != "std::generate") || !isRange_(f, 0, 1)) return false;
+  const auto* end = dyn_cast<BinaryOperator>(call.getArg(1)->IgnoreParens());
+  if (!end || end->getOpcode() != BO_Add) return false;
+  const auto* obj = dataObject(call.getArg(0), "data");
+  const auto* base = dataObject(end->getLHS(), "data");
+  const auto* v = obj ? localRef(obj) : nullptr;
+  auto n = number(end->getRHS(), ctx_);
+  if (!v || !base || localRef(base) != v || !n || !hasPrefix(call, *v, *n, ctx_)) return false;
+  out.steps.insert(end);
+  return true;
+}
+
 }  // namespace pork::array_positions

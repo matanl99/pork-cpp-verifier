@@ -182,7 +182,9 @@ const Expr* Checker::iteratorSource(const Expr* e) const {
         e = b->getLHS();
       else if (b->getOpcode() == BO_Add && iteratorStep(b->getRHS(), b->getLHS()))
         e = b->getRHS();
-      else if (endPointer(*b) || arrayDataStep(*b))
+      else if (endPointer(*b) || arrayDataStep(*b) ||
+               (positions_.steps.contains(b) && b->getOpcode() == BO_Add &&
+                array_positions::dataObject(b->getLHS(), "data")))
         e = b->getLHS();
       else
         break;
