@@ -8,6 +8,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 ### Changes that may change a verdict or stop a run
 
 ### Stone and Silver
+- **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
+  `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
+  initialized". A local std::array of scalars (also of std::arrays of
+  scalars) without initialiser now counts as written by a call that fills
+  all of it: `a.fill(v)`, `std::fill(a.begin(), a.end(), v)` or
+  `std::ranges::fill(a, v)`. A read or an element write before it, a
+  partial fill and a fill that reads a stay rejected. Silver starts it from
+  an arbitrary value.
 
 ## 0.20.0
 

@@ -327,6 +327,27 @@ const RecordDecl* cStructDefinition(QualType t) {
   return cLikeAggregate(*cxx) ? rd : nullptr;
 }
 
+// STN-17: the element type of a std::array whose elements are scalars, a
+// std::array of such, or an array of such: the whole is one part, written
+// only by a call that fills all of it. nullptr for any other type.
+const Type* stdArrayOfScalars(QualType t) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  const auto* sd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (sd == nullptr || sd->getName() != "array" || !library::stdContext(*sd->getDeclContext()) ||
+      sd->getTemplateArgs().size() != 2 || sd->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  QualType e = sd->getTemplateArgs()[0].getAsType().getCanonicalType();
+  if (e.isConstQualified() || e.isVolatileQualified()) return nullptr;
+  std::function<bool(QualType)> scalars = [&](QualType x) {
+    x = x.getCanonicalType();
+    if (x.isConstQualified() || x.isVolatileQualified()) return false;
+    if (x->isIntegralOrEnumerationType() || x->isRealFloatingType()) return true;
+    if (const auto* at = dyn_cast<ConstantArrayType>(x.getTypePtr())) return scalars(at->getElementType());
+    return stdArrayOfScalars(x) != nullptr;
+  };
+  return scalars(e) ? e.getTypePtr() : nullptr;
+}
+
 // STN-17: skrivs varje del av en variabel innan den läses?
 // Delarna: "" för en skalär, fälten för en struct med bara skalära fält och
 // arrayer av skalärer (inga baser, ingen union). Andra typer följs inte
@@ -350,6 +371,7 @@ std::optional<std::set<std::string>> initParts(QualType t) {
     if (out.empty()) return std::nullopt;
     return out;
   }
+  if (stdArrayOfScalars(t) != nullptr) return std::set<std::string>{""};
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return std::nullopt;
   rd = rd->getDefinition();
@@ -613,19 +635,40 @@ std::optional<std::pair<const VarDecl*, std::vector<const DeclRefExpr*>>> fillsW
   const FunctionDecl* fd = c.getDirectCallee();
   if (lib == nullptr || fd == nullptr || pork::library::projectDeclaration(*fd))
     return std::nullopt;
+  auto array = [&](const Expr* e) -> const DeclRefExpr* {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+    if (v == nullptr || !targets.contains(v)) return nullptr;
+    QualType t = v->getType().getNonReferenceType();
+    return t->isConstantArrayType() || stdArrayOfScalars(t) != nullptr ? d : nullptr;
+  };
+  // [array.members]: `a.fill(u)` is fill_n(begin(), N, u), every element of
+  // the std::array a.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) {
+    const CXXMethodDecl* md = mc->getMethodDecl();
+    if (md != nullptr && md->getName() == "fill" && mc->getNumArgs() == 1 &&
+        stdArrayOfScalars(md->getThisType()->getPointeeType()) != nullptr)
+      if (const DeclRefExpr* d = array(mc->getImplicitObjectArgument()))
+        return std::pair{cast<VarDecl>(d->getDecl()), std::vector<const DeclRefExpr*>{d}};
+    return std::nullopt;
+  }
   LoanRule rule = libraryRule(*lib, fd);
   if (rule.origin.empty() || !rule.fills) return std::nullopt;
   unsigned off = 0;  // niebloid: operator() på objektet std::ranges::fill
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) && isa<CXXOperatorCallExpr>(c)) off = 1;
-  auto array = [&](const Expr* e) -> const DeclRefExpr* {
-    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
-    const auto* v = d != nullptr ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
-    return v != nullptr && targets.contains(v) && v->getType().getNonReferenceType()->isConstantArrayType() ? d : nullptr;
-  };
+  // std::begin(a) and std::end(a), or a.begin() and a.end() of a std::array.
   auto ends = [&](const Expr* e, const char* name) -> const DeclRefExpr* {
     const auto* call = dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
     const FunctionDecl* f = call != nullptr ? call->getDirectCallee() : nullptr;
-    if (f == nullptr || call->getNumArgs() != 1 || f->getQualifiedNameAsString() != name) return nullptr;
+    if (f == nullptr) return nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call)) {
+      const DeclRefExpr* d = array(mc->getImplicitObjectArgument());
+      return d != nullptr && mc->getNumArgs() == 0 && stdArrayOfScalars(d->getType()) != nullptr &&
+                     f->getName() == llvm::StringRef(name).drop_front(llvm::StringRef("std::").size())
+                 ? d
+                 : nullptr;
+    }
+    if (call->getNumArgs() != 1 || f->getQualifiedNameAsString() != name) return nullptr;
     return array(call->getArg(0));
   };
   if (c.getNumArgs() < off + 1) return std::nullopt;

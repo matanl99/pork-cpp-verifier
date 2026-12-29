@@ -1873,8 +1873,13 @@ Text Translator::construct(const CXXConstructExpr& c) {
   // STN-17: `P p;` med trivial standardkonstruktor är obestämd; Stone
   // har krävt att varje fält skrivs innan det läses. Godtyckligt värde, aldrig
   // ett oinitierat objekt i C (cbmc: falska motexempel vid unionkopior).
+  // The same for a std::array (STN-17: Stone has required a call that fills
+  // it, `a.fill(v)`, before any read).
+  const auto* arraySpec = dyn_cast<ClassTemplateSpecializationDecl>(ctor->getParent());
+  bool stdArray = arraySpec != nullptr && arraySpec->getName() == "array" &&
+                  library::stdContext(*arraySpec->getDeclContext());
   if (ctor->isDefaultConstructor() && ctor->isTrivial() && !ctor->getParent()->field_empty() &&
-      pork::library::projectDeclaration(*ctor)) {
+      (pork::library::projectDeclaration(*ctor) || stdArray)) {
     TRY(ct, cType(ctx_.getCanonicalTagType(ctor->getParent())));
     return nondet(ct);
   }

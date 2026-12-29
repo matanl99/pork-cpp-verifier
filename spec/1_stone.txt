@@ -1474,6 +1474,14 @@ range without reading one, [alg.fill]) writes the whole array a when its
 range is all of a: `std::fill(std::begin(a), std::end(a), v)` (the interval
 interval(0,1)) or `std::ranges::fill(a, v)` (a range form). The other
 arguments shall not read a.
+A local std::array without initialiser (`std::array<T, N> a;`), whose
+elements T are scalars, or std::arrays or arrays of scalars (recursively,
+none const), is one part as an array of scalars is. Only such a call over
+all of it writes it, also `a.fill(v)` ([array.members]: fill_n(begin(), N,
+v)) and the iterator form with `a.begin()` and `a.end()`. An element write
+(`a[0] = e`), a reference to it, its address or a capture is a read
+before the write. A std::array of other elements, and a std::array field
+of a struct, are not followed (`local variable 'a' is not initialized`).
 `std::memset(d, c, n)` (also unqualified `memset`, the C library function
 from a system header) is allowed only as a whole expression statement (also
 cast to void, or an operand of the comma operator there) that
