@@ -18,6 +18,14 @@
 
 namespace pork {
 
+// STN-171, SLV-152: Stone and Silver must agree on which device
+// receivers may be consumed without evaluating user code.
+namespace localcheck {
+bool randomDevice(const clang::CXXRecordDecl* rd);
+bool randomDevice(clang::QualType t);
+bool randomDeviceReceiver(const clang::CXXMethodDecl& method, const clang::Expr& object);
+}  // namespace localcheck
+
 // Kontrollerar en funktion mot Stone-delmängden, utan att titta på
 // anropade funktioner (de samlas bara in i `callees`).
 //

@@ -1014,6 +1014,26 @@ std::optional<Text> Translator::sizeAccessCall(const CallExpr& c, const Function
 }
 
 Text Translator::call(const CallExpr& c) {
+  // SLV-152: each evaluation reads new input, including a repeated
+  // execution of the same expression. No state ties two reads together.
+  if (const auto* m = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee());
+      m && localcheck::randomDevice(m->getParent()) && library::systemDeclaration(*m)) {
+    const Expr* receiver = nullptr;
+    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(&c); op && op->getNumArgs() == 1)
+      receiver = op->getArg(0);
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c); mc && mc->getNumArgs() == 0)
+      receiver = mc->getImplicitObjectArgument();
+    if (receiver && localcheck::randomDeviceReceiver(*m, *receiver)) {
+      if (m->getOverloadedOperator() == OO_Call && ctx_.hasSameType(c.getType(), ctx_.UnsignedIntTy))
+        return nondet("unsigned int");
+      if (m->getNameAsString() == "entropy" && ctx_.hasSameType(c.getType(), ctx_.DoubleTy)) {
+        std::string bits = "pork_entropy" + std::to_string(++loops_);
+        std::string width = std::to_string(ctx_.getIntWidth(ctx_.UnsignedIntTy));
+        return "({ double " + bits + " = " + nondet("double") + "; __CPROVER_assume(" + bits +
+               " >= 0.0 && " + bits + " <= " + width + ".0); " + bits + "; })";
+      }
+    }
+  }
   // SLV-75: the value of a release() call is translated only where it is
   // taken over at once (delete, std::unique_ptr).
   if (const FunctionDecl* callee = c.getDirectCallee();

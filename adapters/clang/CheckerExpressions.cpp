@@ -1601,11 +1601,11 @@ std::vector<const CXXMethodDecl*> Checker::errorCategoryCalls(const FunctionDecl
 }
 
 // [rand.device]: std::random_device as std declares it.
-bool Checker::randomDevice(QualType t) const {
+bool randomDevice(QualType t) {
   return !t.isNull() && randomDevice(t->getAsCXXRecordDecl());
 }
 
-bool Checker::randomDevice(const CXXRecordDecl* rd) const {
+bool randomDevice(const CXXRecordDecl* rd) {
   return rd != nullptr && rd->getQualifiedNameAsString() == "std::random_device" &&
          pork::library::systemDeclaration(*rd);
 }
@@ -1744,26 +1744,30 @@ bool Checker::valarrayExpression(QualType t) const {
 // A device passed as an argument still goes through ordinary expression checks.
 bool Checker::randomDeviceObject(const CallParts& c) const {
   const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
-  if (c.arrow || !md || !randomDevice(md->getParent()) || !c.args.empty()) return false;
-  const Expr* base = c.object->IgnoreParens();
-  const bool draw = md->getOverloadedOperator() == OO_Call;
+  return !c.arrow && md && c.args.empty() && randomDeviceReceiver(*md, *c.object);
+}
+
+bool randomDeviceReceiver(const CXXMethodDecl& method, const Expr& object) {
+  if (!randomDevice(method.getParent())) return false;
+  const Expr* base = object.IgnoreParens();
+  const bool draw = method.getOverloadedOperator() == OO_Call;
   if (const auto* temp = dyn_cast<MaterializeTemporaryExpr>(base)) {
     if (!draw || temp->getExtendingDecl()) return false;
     const Expr* init = temp->getSubExpr()->IgnoreParens();
     if (const auto* bound = dyn_cast<CXXBindTemporaryExpr>(init)) init = bound->getSubExpr()->IgnoreParens();
     const auto* ctor = dyn_cast<CXXTemporaryObjectExpr>(init);
     return ctor && ctor->getNumArgs() == 0 && ctor->getConstructor()->isDefaultConstructor() &&
-           randomDevice(ctor->getType()) && inSystemHeader(*ctor->getConstructor());
+           randomDevice(ctor->getType()) && library::systemDeclaration(*ctor->getConstructor());
   }
   // entropy() binds a non-const local to its implicit const receiver.
   if (const auto* cast = dyn_cast<ImplicitCastExpr>(base)) {
-    if (cast->getCastKind() != CK_NoOp || !md->isConst() || md->getNameAsString() != "entropy") return false;
+    if (cast->getCastKind() != CK_NoOp || !method.isConst() || method.getNameAsString() != "entropy") return false;
     base = cast->getSubExpr()->IgnoreParens();
   }
   const auto* dr = dyn_cast<DeclRefExpr>(base);
   const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (!vd || !vd->isLocalVarDecl() || !randomDevice(vd->getType())) return false;
-  const std::string name = md->getNameAsString();
+  const std::string name = method.getNameAsString();
   return draw || name == "entropy" || name == "min" || name == "max";
 }
 

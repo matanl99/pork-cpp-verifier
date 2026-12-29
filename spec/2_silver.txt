@@ -3043,7 +3043,19 @@ argv[0..argc) are C strings, so the copy may be any vector of strings
 without '\0' in them; the model also allows a '\0', more than main can
 get, which can only add findings. Nothing calls main ([basic.start.main]/3).
 
-SLV-152  Formatted input from std::cin and std::istream& parameters
+SLV-152  External input
+
+For std::random_device (STN-171), each draw from a local device or an
+immediately called default-constructed temporary gives an arbitrary
+unsigned int. Two draws may agree or differ. Storing the result fixes
+that value until it is overwritten. A local device's entropy() gives
+a double from zero through the number of value bits in unsigned int
+([rand.device]). Neither query implies a probability distribution or
+a guarantee of randomness. Construction and use retain the assumption
+`input std::random_device`. A local device may be default constructed
+or take a plain string literal as a token with the default allocator.
+
+Formatted input from std::cin and std::istream& parameters
 A read that STN-171 allows from std::cin or a `std::istream&` parameter, a
 chain `in >> a >> b ...` or std::getline(in, s) or std::getline(in, s, c),
 as a statement or in a condition, shall be translated without modelling

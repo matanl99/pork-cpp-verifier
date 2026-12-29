@@ -1053,6 +1053,22 @@ std::optional<std::string> Translator::copyChangesMeaning(const VarDecl& ref, co
 Text Translator::local(const VarDecl& vd) {
   std::string name = varName(vd);
   const Expr* init = vd.getInit();
+  // SLV-152: a device holds no program data. No user expression
+  // may disappear with its construction, even in a token argument.
+  if (localcheck::randomDevice(vd.getType())) {
+    const auto* ctor = init ? dyn_cast<CXXConstructExpr>(init->IgnoreImplicit()) : nullptr;
+    if (ctor && library::systemDeclaration(*ctor->getConstructor())) {
+      if (ctor->getNumArgs() == 0 && ctor->getConstructor()->isDefaultConstructor()) return ";\n";
+      if (ctor->getNumArgs() == 1) {
+        const auto* token = dyn_cast<CXXConstructExpr>(ctor->getArg(0)->IgnoreImplicit());
+        if (token && library::systemDeclaration(*token->getConstructor()) && token->getNumArgs() == 2 &&
+            isa<CXXDefaultArgExpr>(token->getArg(1)) &&
+            stringLiteralArg(token->getArg(0), token->getConstructor()->getParamDecl(0)->getType()))
+          return ";\n";
+      }
+    }
+    return fail("unsupported std::random_device construction (SLV-152)");
+  }
   // An STN-106 replacement first owns a fresh allocation locally.
   // Evaluate the allocation here, before any deletion or length write.
   if (const auto* n = init ? dyn_cast<CXXNewExpr>(init->IgnoreParenImpCasts()) : nullptr;

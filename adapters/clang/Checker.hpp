@@ -765,8 +765,6 @@ class Checker {
   bool inProject(const FunctionDecl& f) const;
   static bool touchesFilesystem(const FunctionDecl& f);
   static std::vector<const CXXMethodDecl*> errorCategoryCalls(const FunctionDecl& f);
-  bool randomDevice(QualType t) const;
-  bool randomDevice(const CXXRecordDecl* rd) const;
   void randomDeviceInput();
   bool valarrayExpression(QualType t) const;
   bool rangesProjection(const Expr* e) const;
