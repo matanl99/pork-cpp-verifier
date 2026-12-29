@@ -6604,6 +6604,17 @@ outlives the stream (`returns a loan of 's[*]'`); a change after the view's
 last use is allowed. The other overloads and members stay rejected.
 Silver does not translate str(s) or view() yet.
 
+This permission is confined to local streams. A private ostringstream
+field can survive a call, together with its flags, buffer and callbacks.
+One member may expose a view or the buffer, replace the stream buffer
+through an ostream reference, or install a callback run at destruction.
+Checking a later insertion in isolation cannot establish the local
+stream assumptions of STN-170. A const member may even write through a
+mutable field. A str() copy owns its characters, but does not establish
+these properties of its receiver. Until the state and outstanding loans
+are checked across all member calls, such a field is rejected, including
+in a single-threaded class.
+
 STN-231  clear() on a local stream  [allows]
 On a local stream of STN-170 or STN-171 (std::ofstream, std::ifstream,
 std::ostringstream, std::istringstream, and as before std::fstream and
