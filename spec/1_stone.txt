@@ -5972,7 +5972,16 @@ and `format` of the calendar types; `operator<<` into an output stream is
 an output statement (STN-170).
 std::hash of a scalar or a string, std::any and the flat containers
 (flat_set, flat_multiset, flat_map, flat_multimap) are trusted where their
-contract is wide. std::any may hold, and any_cast may take out, only a
+contract is wide. std::hash<std::variant<Ts...>> ([variant.hash]) is
+trusted as std::hash when every Ts is a scalar, std::monostate or a
+std::basic_string with std's char_traits and allocator: its call operator
+hashes the index and, unless the variant is valueless, the active
+alternative with std::hash of that alternative's type, also when Ts repeats
+a type. The call is checked on the type of the hasher, whatever helper the
+library inherits the operator from. A variant with any other alternative (a
+class with the program's own std::hash, another variant) is rejected
+(`calls '…' (std::hash of a std::variant is trusted for alternatives that
+are scalars, std::monostate or strings only)`). std::any may hold, and any_cast may take out, only a
 value without loans (not a view, a pointer, or a class that holds a
 reference or a pointer, whatever the entry: construction, assignment,
 emplace, in_place_type, make_any); the program's copy, move and destructor of that value

@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes that may change a verdict or stop a run
 
+- **Stone: std::hash of a std::variant** (STN-171). `std::hash<std::variant<long,
+  std::string>>{}(v)` was "calls 'std::__variant_hash<…>::operator()' with no
+  definition". It is now trusted as std::hash when every alternative is a
+  scalar, std::monostate or a std string, checked on the hasher's type
+  rather than the library's helper. A variant with an alternative that has
+  the program's own std::hash, or with a nested variant, is rejected with
+  a reason that says so.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

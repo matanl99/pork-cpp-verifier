@@ -908,6 +908,7 @@ class Checker {
   Reason cOutput(const CallParts& c, const std::string& name, bool effectHere);
   Reason ostreamIterator(const CallParts& c, const CXXConstructorDecl& ctor);
   Reason callWith(const CallParts& c, bool effectHere);
+  Reason variantHash(const CallParts& c, bool& matched);
   void recordDispatch(const CallParts& c, const std::vector<Use>& given);
 
  public:

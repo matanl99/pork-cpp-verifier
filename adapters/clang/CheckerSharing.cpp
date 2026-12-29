@@ -997,6 +997,53 @@ Reason Checker::ostreamIterator(const CallParts& c, const CXXConstructorDecl& ct
   return std::nullopt;
 }
 
+// [variant.hash]: the call operator of std::hash<std::variant<Ts...>>,
+// which the library may inherit from a helper of its own. It hashes the
+// index and, unless the variant is valueless, the active alternative with
+// std::hash of that alternative's type. Trusted as std::hash when every Ts
+// is a scalar, std::monostate or a std::basic_string with std's traits
+// and allocator, whose hash STN-171 trusts; the program's own std::hash of an alternative
+// is code the trust does not cover. matched says whether the call is that
+// operator at all.
+Reason Checker::variantHash(const CallParts& c, bool& matched) {
+  matched = false;
+  const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+  if (md == nullptr || md->getOverloadedOperator() != OO_Call || c.object == nullptr ||
+      !library::systemDeclaration(*md))
+    return std::nullopt;
+  const CXXRecordDecl* hash = bareType(c.object->IgnoreImpCasts()->getType())->getAsCXXRecordDecl();
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(hash);
+  if (spec == nullptr || !systemStdClass(spec, "std::hash") || spec->getTemplateArgs().size() != 1 ||
+      spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return std::nullopt;
+  const auto* variant = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      bareType(spec->getTemplateArgs()[0].getAsType())->getAsCXXRecordDecl());
+  if (variant == nullptr || !systemStdClass(variant, "std::variant") || variant->getTemplateArgs().size() != 1 ||
+      variant->getTemplateArgs()[0].getKind() != TemplateArgument::Pack)
+    return std::nullopt;
+  const CXXRecordDecl* owner = md->getParent();
+  if (owner != hash && !hash->isDerivedFrom(owner)) return std::nullopt;
+  matched = true;
+  auto stdString = [](QualType t) {
+    const auto* s = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (s == nullptr || !systemStdClass(s, "std::basic_string") || s->getTemplateArgs().size() != 3) return false;
+    const auto* traits = s->getTemplateArgs()[1].getAsType()->getAsCXXRecordDecl();
+    const auto* alloc = s->getTemplateArgs()[2].getAsType()->getAsCXXRecordDecl();
+    return systemStdClass(traits, "std::char_traits") && systemStdClass(alloc, "std::allocator");
+  };
+  for (const TemplateArgument& a : variant->getTemplateArgs()[0].pack_elements()) {
+    QualType t = a.getKind() == TemplateArgument::Type ? bareType(a.getAsType()) : QualType();
+    if (t.isNull() ||
+        (!t->isScalarType() && !stdString(t) && !systemStdClass(t->getAsCXXRecordDecl(), "std::monostate")))
+      return "calls '" + displayName(*md) + "' (std::hash of a std::variant is trusted for alternatives that are "
+             "scalars, std::monostate or strings only)";
+  }
+  Callee called{"std::hash", "std::hash::operator()", true, ""};
+  called.group = "std::hash";
+  callees_.emplace("variant-hash:" + usrOf(*md), called);
+  return std::nullopt;
+}
+
 Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (regexObservers_.contains(c.call)) return std::nullopt;
   // STN-222: the iterator a forwarding begin()/end() returns borrows *this;
@@ -1029,12 +1076,15 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (const CallExpr* algorithm = eraseRemove(c, eraseMismatch)) effectGranted_.insert(algorithm);
   positionReads(c, effectHere);
   const FunctionDecl& callee = *c.callee;
+  // variantHash records the operator itself, under std's public name.
+  bool hashOfVariant = false;
+  if (auto r = variantHash(c, hashOfVariant)) return r;
   if (const auto* md = dyn_cast<CXXMethodDecl>(&callee);
-      md && systemStdClass(md->getParent(), "std::counted_iterator")) {
+      !hashOfVariant && md && systemStdClass(md->getParent(), "std::counted_iterator")) {
     if (!countedCalls_.contains(c.call) || !library::systemDeclaration(callee))
       return "std::counted_iterator outside a bounded traversal (STN-35)";
     callees_.emplace(usrOf(callee), Callee{displayName(callee), trustName(callee), true, ""});
-  } else if (c.pointer == nullptr) {
+  } else if (!hashOfVariant && c.pointer == nullptr) {
     if (auto r = recordCallee(callee, c.dispatch)) return r;
   }
   if (auto r = moveOrder(c)) return r;
