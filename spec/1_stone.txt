@@ -6098,6 +6098,17 @@ value types in the built-in std trust: `d(g)` changes d and g.
 `now()` of std::chrono::steady_clock and std::chrono::system_clock
 ([time.clock]) reads the system's clock and is input in the same way: the
 verdict carries `input std::chrono::steady_clock::now` (or system_clock).
+Where available, a local std::stacktrace ([stacktrace.basic]) with its
+standard allocator may be default constructed or initialised directly by
+`std::stacktrace::current()`. Capture reads context-dependent input
+(`input std::stacktrace::current`). It can yield an empty trace. Neither
+the number of frames nor their contents are assumed. The trace owns its
+entries and copies its allocator.
+Stone accepts `size()`, `empty()` and direct observation of an entry by
+conversion to bool or `source_line()`. The entry comes from `at()` with
+an integer literal (`throws std::out_of_range`) or is the const reference
+of a range-for (STN-35). The owner cannot be changed and neither the
+entries nor iterators may escape. No other access is covered.
 Durations, time points and std::ratio are value types in the built-in std
 trust, with their arithmetic, comparisons and casts (overflow is Silver's);
 std::this_thread::sleep_for and sleep_until only wait.

@@ -1057,6 +1057,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(c.callee); ctor != nullptr && ostreamIteratorCtor(*ctor) &&
                                                                   !ctor->isCopyOrMoveConstructor())
     return ostreamIterator(c, *ctor);
+  if (stackReads_.contains(c.call)) return std::nullopt;
   if (auto r = forOverwrite(*c.callee)) return r;
   if (auto r = rawStorageAlgorithm(*c.callee)) return r;
   if (auto r = reversedRange(c)) return r;

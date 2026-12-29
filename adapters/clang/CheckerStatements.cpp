@@ -1145,6 +1145,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // once before the loop, as a statement of its own in a block around it.
   if (const Stmt* init = rf.getInit())
     if (auto r = stmt(init)) return r;
+  if (stackReads_.contains(&rf)) return stmt(rf.getBody());
   if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
   const Expr* range = rf.getRangeInit();
   if (ViewChain vc; viewChain(range, vc)) {

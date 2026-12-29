@@ -1809,6 +1809,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       if (auto r = jthreadVectorLocal(*vd)) return r;
       continue;
     }
+    if (localStacktrace(*vd)) continue;
     // STN-190: a vector of futures from std::async, emptied by one range-for.
     if (!futureVectorElement(vd->getType()).isNull()) {
       if (auto r = futureVectorLocal(*vd)) return r;

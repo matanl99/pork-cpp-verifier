@@ -4,6 +4,7 @@
 #include "ArrayPositions.hpp"
 #include "LibraryOrigin.hpp"
 #include "StdFunction.hpp"
+#include "Stacktrace.hpp"
 #include "Checker.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -12,6 +13,92 @@
 using namespace clang;
 
 namespace pork::localcheck {
+
+// [stacktrace.basic] Validate the entire lifetime of one immutable trace.
+// Only scalar observations leave it. The implicit iterators in range-for
+// remain live because there is no other way to use the owner.
+bool Checker::localStacktrace(const VarDecl& v) {
+  const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(v.getType()->getAsCXXRecordDecl());
+  if (!rd || !systemStdClass(rd, "std::basic_stacktrace") || v.getType().isVolatileQualified() ||
+      !v.hasLocalStorage() || !v.hasInit())
+    return false;
+  const auto* entry = library::stacktraceEntry(rd);
+  if (!entry) return false;
+  const Expr* init = v.getInit()->IgnoreImplicit();
+  const auto* capture = dyn_cast<CallExpr>(init);
+  if (capture) {
+    if (!library::stacktraceCapture(*capture)) return false;
+  } else {
+    const auto* ctor = dyn_cast<CXXConstructExpr>(init);
+    if (!ctor || ctor->getNumArgs() != 0 || !ctor->getConstructor()->isDefaultConstructor() ||
+        !library::systemDeclaration(*ctor->getConstructor()))
+      return false;
+  }
+  auto direct = [](const Expr* e, const VarDecl* var) {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    return d && d->getDecl() == var;
+  };
+  auto receiver = [](const CXXMemberCallExpr* call, const CXXRecordDecl* type) -> const Expr* {
+    const auto* m = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens());
+    const auto* md = m ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+    if (!md || m->isArrow() || md->getParent() != type || !md->isConst() || !library::systemDeclaration(*md))
+      return nullptr;
+    return m->getBase();
+  };
+  std::set<const Stmt*> reads;
+  bool checked = false;
+  auto observer = [&](const CXXMemberCallExpr* call, const VarDecl* item) {
+    if (call->getNumArgs() != 0) return false;
+    const auto* md = call->getMethodDecl();
+    if (const Expr* base = receiver(call, rd))
+      return direct(base, &v) && md->getIdentifier() && (md->getName() == "size" || md->getName() == "empty");
+    const Expr* base = receiver(call, entry);
+    if (!base) return false;
+    bool valid = isa<CXXConversionDecl>(md) && call->getType()->isBooleanType();
+    if (!valid && !(md->getIdentifier() && md->getName() == "source_line")) return false;
+    if (item && direct(base, item)) return true;
+    const auto* at = dyn_cast<CXXMemberCallExpr>(base->IgnoreParens());
+    if (!at || at->getNumArgs() != 1 || !isa<IntegerLiteral>(at->getArg(0)->IgnoreParenImpCasts())) return false;
+    const Expr* owner = receiver(at, rd);
+    if (!owner || !direct(owner, &v) || !at->getMethodDecl()->getIdentifier() || at->getMethodDecl()->getName() != "at")
+      return false;
+    checked = true;
+    return true;
+  };
+  std::function<bool(const Stmt*, const VarDecl*)> check = [&](const Stmt* s, const VarDecl* item) {
+    if (!s) return true;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) return d->getDecl() != &v && d->getDecl() != item;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && (c.getCapturedVar() == &v || c.getCapturedVar() == item)) return false;
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s); call && observer(call, item)) {
+      reads.insert(call);
+      return true;
+    }
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(s); rf && direct(rf->getRangeInit(), &v)) {
+      const auto* var = rf->getLoopVariable();
+      if (item || !var || var->hasAttr<CleanupAttr>() || isa<DecompositionDecl>(var) ||
+          !var->getType()->isLValueReferenceType())
+        return false;
+      QualType t = var->getType().getNonReferenceType();
+      if (!t.isConstQualified() || t.isVolatileQualified() || t->getAsCXXRecordDecl() != entry) return false;
+      reads.insert(rf);
+      return check(rf->getInit(), nullptr) && check(rf->getBody(), var);
+    }
+    for (const Stmt* child : s->children())
+      if (!check(child, item)) return false;
+    return true;
+  };
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
+  if (!fd || !fd->getBody() || !check(fd->getBody(), nullptr)) return false;
+  stackReads_.insert(reads.begin(), reads.end());
+  if (capture)
+    callees_.emplace("input:std::stacktrace::current",
+                     Callee{"std::stacktrace::current", "input std::stacktrace::current", true, ""});
+  if (checked)
+    callees_.emplace("throws:std::out_of_range", Callee{"std::out_of_range", "throws std::out_of_range", true, ""});
+  return true;
+}
 
 // STN-35: prove a counted traversal before admitting any of its member
 // calls. The underlying iterator is still tracked by the loan checker.

@@ -3,6 +3,7 @@
 #include "LibraryOrigin.hpp"
 #include "LiteralSuffix.hpp"
 #include "TaskThread.hpp"
+#include "Stacktrace.hpp"
 #include "TemporaryFileOutput.hpp"
 #include "StdFunction.hpp"
 #include "LocalOwner.hpp"
@@ -1620,6 +1621,9 @@ std::vector<PlaceRef> LoanChecker::callResultUncached(const CallExpr* c, const S
     }
     return out;
   }
+  // [stacktrace.basic] current() copies its default allocator. The
+  // trace owns the entries after the temporary allocator is destroyed.
+  if (library::stacktraceCapture(*c)) return {};
   // [type.index.members]: name() points into the runtime's static
   // type information. Destroying the temporary index leaves it live.
   if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);

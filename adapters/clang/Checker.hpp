@@ -775,6 +775,8 @@ class Checker {
   Reason futureVectorLocal(const VarDecl& vd);
   bool futureVectorObject(const Expr* e);
   Reason futureLoop(const CXXForRangeStmt& rf);
+  bool localStacktrace(const VarDecl& v);
+  std::set<const Stmt*> stackReads_;
   static bool specialMath(const FunctionDecl& f);
   static std::string templateOfParent(const CXXMethodDecl& m);
 
