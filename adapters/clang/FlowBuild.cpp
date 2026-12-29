@@ -2413,6 +2413,13 @@ class Builder {
       // `s.rbegin()->x`) changes nothing itself; a write through the
       // reference it gives is an expression of its own, which needs a place.
       if (writes && md->isConst() && flowtypes::stdIterator(md->getParent())) writes = false;
+      // STN-170: the classic locale's implementation pointer does not
+      // make name() or equality a write. Still evaluate both operands.
+      if (writes && !arrow && md->isConst() && library::systemDeclaration(*md) &&
+          md->getParent()->getQualifiedNameAsString() == "std::locale" &&
+          ((md->getIdentifier() && md->getName() == "name" && args.empty()) ||
+           (md->getOverloadedOperator() == OO_EqualEqual && args.size() == 1)))
+        writes = false;
       if (writes && !p) {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
         return {};
