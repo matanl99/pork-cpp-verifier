@@ -647,6 +647,16 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       bool constRef = refParam && o.param->getPointeeType().isConstQualified();
       written = refParam && !constRef;
       if (o.param.isNull() && o.e->isGLValue()) written = true;  // variadic/unknown: cautious
+      // [container.reqmts] emplace, [map.modifiers] try_emplace: an lvalue
+      // given to a forwarding reference (`Args&&` collapsed to T&) is an
+      // argument of the element's constructor. When the element is built
+      // only from builtin types and std templates (stdOnly), that
+      // constructor copies from it and writes nothing.
+      if (written && rule.insertsArguments && md != nullptr && inStd(*md) && !ops.empty() &&
+          ownerOperand(ops.front()))
+        if (const auto* lr = o.param->getAs<LValueReferenceType>(); lr != nullptr && !lr->isSpelledAsLValue() &&
+                                                                     stdOnly(valueType(operandType(ops.front()))))
+          written = false;
     }
     // A move into the call consumes the place, whatever the summary says about
     // the rest (P-d): a non-const T&& parameter, or the object in an &&-qualified

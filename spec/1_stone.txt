@@ -5020,6 +5020,17 @@ loans). A non-const lvalue or an rvalue argument may be changed or moved
 from while the node is built (`m.emplace(k, std::move(m.at(x)))`) and stays
 checked as an operand that may be the same object. insert_or_assign is not
 covered: it may assign over an existing value.
+A non-const lvalue argument given to a forwarding reference (`Args&&`
+deduced as T&) of a std container's member that builds an element from its
+arguments (`insertsArguments` in summaries/std.txt: emplace, emplace_hint,
+try_emplace, a sequence's emplace) is only read when the element type is
+built only from builtin types, enums, pointers and std templates of such
+(not std::reference_wrapper): std's constructors copy from such an lvalue.
+The same lvalue twice (`m.emplace_hint(m.end(), k, k)`) is then no alias
+with a write. An element of a class of the program stays checked, since its
+constructor may take T& and change it (`v.emplace(v.end(), k, k)` with
+`E(int&, int&)`). So do an argument moved from in the same call and an
+argument that points into the container.
 
 STN-169  Threads outside the analysis
 Stone assumes that while a Stone function runs, no thread other than those

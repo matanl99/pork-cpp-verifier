@@ -169,6 +169,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   over string literals, was therefore rejected as changing 'a literal'.
   Both are now `self`, as the standard says ([string.view.modifiers]).
 
+- **Stone: the same lvalue twice as emplace arguments** (STN-168).
+  `m.emplace_hint(m.end(), k, k)`, `m.emplace(k, k)`, `m.try_emplace(k, k)`
+  and `v.emplace(v.end(), k, k)` were rejected as "may be the same object
+  and one is changed" (HLP-ALIAS-1). The element is built only from builtin
+  types and std templates, so the forwarded lvalues are only copied from,
+  and these calls are now accepted. An element of a class of the program,
+  or the same object once moved, stays rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
