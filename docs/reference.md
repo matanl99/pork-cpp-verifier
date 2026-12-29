@@ -706,10 +706,25 @@ int clamp_byte_fast(int x) { /* without branches */ }
   parameters and receiver. A difference, an input the reference allows but
   the function excludes, or no answer, keeps the function from Silver,
   also without `--diamond`.
-- Both functions and the project functions they call must reach Silver on
-  their own. Neither may call the other.
+- Both functions and the project functions they call must reach Silver.
+  The reference must do so on its own. A loop replacement may instead
+  reach it through the reference (below). Neither may call the other.
 - With `--diamond`, a relation that holds gives `diamond`; see
   [Diamond](#diamond).
+- A loop replacement whose own proof holds only up to a size bound can be
+  Silver for every length through its reference:
+  `silver (via PORK_EQUIVALENT(ref))`. This needs a reference that is
+  Silver for every length, rounds that are equal by induction, and rounds
+  and loop control that are free of run-time errors on their own (DIA-8).
+  It is on by default.
+- When no other function calls the replacement and no Gold is asked for,
+  the named form is tried before the replacement's own proof. The own
+  proof runs only when the named form fails. A replacement that would also
+  be Silver for every length on its own is then reported as
+  `silver (via PORK_EQUIVALENT(ref))`, not as plain `silver`.
+- `--silver-via-equivalent=false` keeps the replacement's own verdict. Its
+  receipt then has no `via` line, and the replacement no longer depends on
+  the reference in a receipt.
 
 ### `PORK_UNCHANGED` and `PORK_OLD`
 

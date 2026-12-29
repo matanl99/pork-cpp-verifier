@@ -133,6 +133,24 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   kept result, another open mode and the same string as source and target
   stay rejected.
 
+- **Silver via PORK_EQUIVALENT is on by default** (DIA-8).
+  `--silver-via-equivalent` now defaults to on. A loop replacement whose own
+  Silver proof holds only up to a size bound, and whose rounds equal its
+  reference's by induction, is now `silver (via PORK_EQUIVALENT(ref))` for
+  every length.
+  - Previously it was `silver (up to N elements)`.
+  - Its receipt gets a `via` line.
+  - The summary counts the replacement among "N of them via
+    PORK_EQUIVALENT".
+  - When no function calls the replacement and no Gold is asked for, its
+    own proof runs only if the named form fails. A replacement that is
+    already Silver for every length on its own is then also reported as
+    `silver (via PORK_EQUIVALENT(ref))`, with the `via` receipt line,
+    instead of plain `silver`.
+  - `--silver-via-equivalent=false` restores the earlier verdicts.
+  - Naming the option without Silver is still an error. Leaving it out is
+    not.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

@@ -1,7 +1,8 @@
-// DIA-8 with --silver-via-equivalent: pairs whose results are equal (where
-// defined) but whose replacement has a run-time error. The named form must
-// not be given; the replacement's own proof decides and finds the error.
-// pork-args: --silver --silver-via-equivalent
+// DIA-8 with --silver-via-equivalent (on by default, so not named here):
+// pairs whose results are equal (where defined) but whose replacement has
+// a run-time error. The named form must not be given; the replacement's own
+// proof decides and finds the error.
+// pork-args: --silver
 // std-trust: builtin
 #include <cstddef>
 #include <cstdint>

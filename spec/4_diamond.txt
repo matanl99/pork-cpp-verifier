@@ -227,9 +227,11 @@ values), the steps are functions of their arguments (Stone; their only
 output is the result), every round is defined on every value (the steps
 are Silver without a precondition), and k + C cannot wrap (k + C <= n
 <= PTRDIFF_MAX).
-With --silver-via-equivalent, a replacement I under this rule whose own
-Silver proof holds only up to a size bound is Silver for every length when
-all of these hold; otherwise its own proof decides, as without the option:
+With --silver-via-equivalent (on by default; --silver-via-equivalent=false
+turns it off, and then every replacement keeps its own proof's verdict), a
+replacement I under this rule whose own Silver proof holds only up to a
+size bound is Silver for every length when all of these hold; otherwise
+its own proof decides, as without the option:
 - the relation is equal by induction over rounds (O1, O2, O3 above), never
   only up to the size bound;
 - the reference R is Silver for every length, with no PORK_PROVED_FOR;
@@ -262,7 +264,9 @@ I's own proof waits when no other function calls I or names it as a
 reference and the run asks for no Gold of I: the proofs of everything else
 run first, then the queries above with I not yet proved, and I's own proof
 runs only when they do not give the named form (a failed S1 or S2
-included, so the note above still comes from it). When I is called, or
+included, so the note above still comes from it). Such an I is then
+`silver (via PORK_EQUIVALENT(R))` also when its own proof would have been
+Silver for every length. When I is called, or
 Gold is asked for, its own proof runs first and the named form replaces
 only a bounded verdict, as above.
 Why this is sound: I runs only its start declarations (S0, and k = 0), the

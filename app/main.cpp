@@ -216,8 +216,9 @@ llvm::cl::opt<bool> silverViaEquivalentOpt(
     "silver-via-equivalent",
     llvm::cl::desc("A PORK_EQUIVALENT replacement whose own Silver proof is bounded is Silver for every length when its "
                    "loops are equal to the reference's by induction over rounds and their rounds and loop control are "
-                   "proved free of run-time errors on their own (DIA-8): `silver (via PORK_EQUIVALENT(ref))`"),
-    llvm::cl::cat(category));
+                   "proved free of run-time errors on their own (DIA-8): `silver (via PORK_EQUIVALENT(ref))`; on by "
+                   "default, --silver-via-equivalent=false keeps the own proof's verdict"),
+    llvm::cl::init(true), llvm::cl::cat(category));
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
     llvm::cl::cat(category));
@@ -1060,7 +1061,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << fatal << "--silver-budget requires Silver\n";
     return pork::analysisFailed;
   }
-  if (silverViaEquivalentOpt && !silverOpt) {
+  if (silverViaEquivalentOpt.getNumOccurrences() > 0 && silverViaEquivalentOpt && !silverOpt) {
     llvm::errs() << fatal << "--silver-via-equivalent requires Silver\n";
     return pork::analysisFailed;
   }
