@@ -755,6 +755,11 @@ Text Translator::unmarkedExpr(const Expr* e) {
         }
     return call(*ce);
   }
+  // [dcl.fct.def.general]: __func__ is a static array in the enclosing
+  // function. Clang supplies its initializer, including in instantiations.
+  if (const auto* name = dyn_cast<PredefinedExpr>(e); name && name->getIdentKind() == PredefinedIdentKind::Func)
+    if (const auto* lit = name->getFunctionName(); lit && lit->isOrdinary())
+      return literalArray(*lit, returnOf_);
   // STN-29: an ordinary string literal is an array of its characters and the
   // terminator ([lex.string]): the array's struct, in a compound literal.
   if (const auto* lit = dyn_cast<StringLiteral>(e); lit != nullptr && lit->isOrdinary()) return literalArray(*lit);
@@ -782,7 +787,9 @@ Text Translator::unmarkedExpr(const Expr* e) {
 // characters and the terminator, also a NUL inside the literal. It has
 // static storage ([lex.string]/9), so a pointer into it stays valid after
 // the block: one constant object per literal text.
-Text Translator::literalArray(const StringLiteral& lit) {
+// For __func__, each function owns a separate array even when overloads
+// or template specializations have the same spelling.
+Text Translator::literalArray(const StringLiteral& lit, const FunctionDecl* owner) {
   TRY(t, cType(lit.getType()));
   std::string data;
   uint64_t hash = 14695981039346656037ull;  // FNV-1a over the bytes
@@ -790,7 +797,8 @@ Text Translator::literalArray(const StringLiteral& lit) {
     data += std::to_string(static_cast<int>(static_cast<signed char>(ch))) + ", ";
     hash = (hash ^ static_cast<unsigned char>(ch)) * 1099511628211ull;
   }
-  std::string name = "pork_lit_" + std::to_string(lit.getLength()) + "_" + llvm::utohexstr(hash);
+  std::string name = owner ? "pork_func_" + cFunctionName(*owner)
+                           : "pork_lit_" + std::to_string(lit.getLength()) + "_" + llvm::utohexstr(hash);
   out_.decls.emplace_back("lit:" + name, "static const " + t + " " + name + " = {{" + data + "0}};\n");
   return name;
 }

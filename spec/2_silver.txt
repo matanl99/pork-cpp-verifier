@@ -566,7 +566,12 @@ An ordinary string literal as an object of its own (`second("abc")` with a
 through a pack) shall be one constant array of its characters and a '\0'
 for each text, with static storage, so that a view or a pointer into it
 stays valid after the block it is written in ([lex.string]); a '\0' inside
-the literal is one of its characters. A char array that decays to a `const
+the literal is one of its characters.
+The predefined `__func__` array ([dcl.fct.def.general], STN-170) shall
+have static storage and contain the ordinary narrow name supplied by the
+compiler followed by a NUL. Each function has its own array, shared by
+all uses in that function, even when another function has the same name.
+A char array that decays to a `const
 char*` read as above (STN-170) is a pointer to its first element; one
 that a ?: of char arrays gives (`c ? "cd" : "ab"`), a pointer to the first
 element of the array of the branch taken. In the

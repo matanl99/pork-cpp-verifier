@@ -589,7 +589,7 @@ class Translator {
   static std::string viewMessage(const std::string& op, const std::string& cond);
   Text viewLiteral(QualType viewType, const StringLiteral& lit);
   Text countedLiteral(QualType type, const StringLiteral& lit, const Expr* count, bool view);
-  Text literalArray(const StringLiteral& lit);
+  Text literalArray(const StringLiteral& lit, const FunctionDecl* owner = nullptr);
   std::optional<std::string> viewSourceProblem(const Expr* e) const;
   bool cStringPointer(QualType t) const;
   Text viewFromCString(QualType viewType, const Expr* arg);
