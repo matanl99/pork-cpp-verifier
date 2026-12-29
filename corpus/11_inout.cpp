@@ -130,7 +130,8 @@ int effect_in_condition_else(int x) { if (step_one(x)) return x; else return 0; 
 // && sequences its operands: step_one(x) is complete before x > 5 reads x.
 // Inside a larger expression only as the one call with a side effect, when the
 // rest does not reach what it changes: `!step_one(x)` is accepted. The whole
-// condition of a while is accepted as in if.
+// condition of a while, a do-while and a for is accepted as in if: it is
+// evaluated whole before the next iteration starts.
 // rules: STN-21
 // expect: stone
 int effect_in_and(int x) { if (step_one(x) && x > 5) return 1; return x; }
@@ -145,10 +146,10 @@ int effect_in_not(int x) { if (!step_one(x)) return 1; return x; }
 // expect: stone
 int effect_in_while(int x) { while (step_one(x)) {} return x; }
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+// expect: stone
 int effect_in_do_while(int x) { do {} while (step_one(x)); return x; }
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'step_one' modifies its arguments
+// expect: stone
 int effect_in_for(int x) { for (; step_one(x);) {} return x; }
 
 // --- Fortfarande underkända ---

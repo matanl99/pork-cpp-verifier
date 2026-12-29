@@ -509,16 +509,22 @@ Reason Checker::stmtImpl(const Stmt* s) {
   if (const auto* ws = dyn_cast<WhileStmt>(s))
     return inOrder([&] { return decls(ws->getConditionVariableDeclStmt()); },
                    [&] { return condition(ws->getCond()); }, [&] { return stmt(ws->getBody()); });
+  // The condition of do-while and for is evaluated whole before the next
+  // iteration starts, as a while condition is: one call with a side effect
+  // may stand there (STN-21). Input in a do-while condition is not among
+  // STN-171's forms: it stays an expression as before.
   if (const auto* d = dyn_cast<DoStmt>(s))
-    return inOrder([&] { return stmt(d->getBody()); }, [&] { return expr(d->getCond()); });
+    return inOrder([&] { return stmt(d->getBody()); },
+                   [&] {
+                     const Expr* c = d->getCond();
+                     if (inputExpr(c) || hasInputOperand(c)) return expr(c);
+                     return effectAllowed(c, false);
+                   });
   if (const auto* fs = dyn_cast<ForStmt>(s))
     return inOrder([&] { return decls(fs->getInit()); },
                    [&] { return decls(fs->getConditionVariableDeclStmt()); },
-                   [&] {
-                     if (auto in = inputExpr(fs->getCond())) return inputStatement(*in);  // STN-171
-                     if (hasInputOperand(fs->getCond())) return inputOperands(fs->getCond());
-                     return expr(fs->getCond());
-                   }, [&] { return exprStmt(fs->getInc()); },
+                   [&] { return fs->getCond() != nullptr ? condition(fs->getCond()) : Reason{}; },
+                   [&] { return exprStmt(fs->getInc()); },
                    [&] { return stmt(fs->getBody()); });
   if (const auto* ss = dyn_cast<SwitchStmt>(s))
     return inOrder([&] { return decls(ss->getInit()); },

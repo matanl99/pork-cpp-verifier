@@ -39,6 +39,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   pointer from std::span::data(), an unterminated array and a stored
   result stay rejected.
 
+- **Stone: a call with a side effect as the whole do-while or for
+  condition** (STN-21). `do { ... } while (std::next_permutation(v.begin(),
+  v.end()));` and `for (; step(x);)` were rejected as a side effect inside an
+  expression, while the same condition of a while was accepted. The
+  condition is evaluated whole before the next iteration in all three, so
+  the same rule now applies; the loan and range checks are unchanged.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

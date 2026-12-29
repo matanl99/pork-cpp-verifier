@@ -1752,8 +1752,9 @@ operands of other operators are not sequenced and stay one place:
 `s.pop() + (s.empty() ? 0 : 1)` is rejected.
 A call with a `T&` argument or a non-const object shall only appear as an
 expression statement, the whole right-hand side of an assignment, the whole
-initialiser, the whole return value, or the whole condition of an if or a
-while (evaluated in full before each iteration). In
+initialiser, the whole return value, or the whole condition of an if, a
+while, a do-while or a for (evaluated in full before each iteration; in a
+do-while after the body, before the next one). In
 the whole initialiser and the whole return value, a copy of the call's
 result (`return r.error();`, `std::string s = b.get();`: a copy constructor
 taking `const T&`) is still the whole: the call runs to completion before
