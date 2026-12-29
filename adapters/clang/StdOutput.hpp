@@ -295,6 +295,7 @@ struct InputExpr {
   std::vector<const clang::Expr*> targets;
   const clang::Expr* delimiter = nullptr;  // getline(in, s, c)
   const clang::Expr* call = nullptr;       // det yttersta anropet (kedjan eller getline)
+  const clang::Expr* source = nullptr;     // the text of a temporary std::istringstream
   bool getline = false;
 };
 
@@ -308,6 +309,42 @@ inline const clang::CXXOperatorCallExpr* extractionStep(const clang::Expr* e) {
   const FunctionDecl* fd = oc != nullptr ? oc->getDirectCallee() : nullptr;
   if (fd == nullptr || oc->getOperator() != OO_GreaterGreater || oc->getNumArgs() != 2 || !inSystem(*fd)) return nullptr;
   return oc;
+}
+
+// STN-171: `std::istringstream(text)` given to std::getline: a temporary
+// std::basic_istringstream<char> with the standard traits and allocator,
+// constructed by std's constructor from a std::string (copied into the
+// stream, [istringstream.cons]) with the default open mode. The text, or
+// nullptr.
+inline const clang::Expr* temporaryInStreamSource(const clang::Expr* e) {
+  using namespace clang;
+  e = e->IgnoreImplicit();
+  if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(e)) e = fc->getSubExpr()->IgnoreImplicit();
+  const auto* ce = dyn_cast<CXXConstructExpr>(e);
+  if (ce == nullptr || ce->getNumArgs() == 0 || !pork::library::systemDeclaration(*ce->getConstructor()))
+    return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(ce->getType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_istringstream")
+    return nullptr;
+  const TemplateArgumentList& ta = spec->getTemplateArgs();
+  auto stdClass = [](const TemplateArgument& a, llvm::StringRef name) {
+    if (a.getKind() != TemplateArgument::Type) return false;
+    const auto* r = dyn_cast_or_null<ClassTemplateSpecializationDecl>(a.getAsType()->getAsCXXRecordDecl());
+    return r != nullptr && r->getSpecializedTemplate()->getQualifiedNameAsString() == name &&
+           r->getTemplateArgs().size() > 0 && r->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+           isPlainChar(r->getTemplateArgs()[0].getAsType());
+  };
+  if (ta.size() != 3 || ta[0].getKind() != TemplateArgument::Type || !isPlainChar(ta[0].getAsType()) ||
+      !stdClass(ta[1], "std::char_traits") || !stdClass(ta[2], "std::allocator"))
+    return nullptr;
+  const CXXConstructorDecl* ctor = ce->getConstructor();
+  const auto* str = ctor->getNumParams() > 0 ? dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+                                                   ctor->getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl())
+                                             : nullptr;
+  if (str == nullptr || str->getSpecializedTemplate()->getQualifiedNameAsString() != "std::basic_string") return nullptr;
+  for (unsigned i = 1; i < ce->getNumArgs(); ++i)
+    if (!isa<CXXDefaultArgExpr>(ce->getArg(i))) return nullptr;
+  return ce->getArg(0);
 }
 
 inline std::optional<InputExpr> inputExpr(const clang::Expr* e) {
@@ -347,6 +384,9 @@ inline std::optional<InputExpr> inputExpr(const clang::Expr* e) {
     in.streamExpr = e;
   }
   in.stream = inputStream(in.streamExpr);
+  // std::getline's overload for an rvalue stream ([string.io]).
+  if (in.stream.empty() && in.getline && (in.source = temporaryInStreamSource(in.streamExpr)) != nullptr)
+    in.stream = "a temporary std::istringstream";
   if (in.stream.empty()) return std::nullopt;
   return in;
 }

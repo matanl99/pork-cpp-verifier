@@ -6024,6 +6024,18 @@ assumption `input std::cin`, `input std::istream&` or `input
 std::ifstream` (std's buffer and locale facets, as for output in STN-170;
 reading runs no user code); a std::istringstream reads only the program's
 own text and carries `type std::basic_istringstream`.
+std::getline may also read from a temporary std::istringstream
+(`std::getline(std::istringstream(text), line)`, [string.io]'s overload
+for an rvalue stream), as a statement or the whole condition: a
+std::basic_istringstream<char> with the standard traits and allocator,
+made by std's constructor from a std::string (a copy, [istringstream.cons])
+in the default open mode. The text is read when the stream is made; the
+stream and the reference std::getline returns end with the full
+expression, so the result shall not be kept (`auto& r = std::getline(...)`
+and returning it stay rejected). The target may not be what the text is
+made from (`std::getline(std::istringstream(line), line)` is rejected as
+two operands that may be the same object). Bronze makes the target depend
+on the text; Silver does not translate it yet.
 Bronze: a read from a std::istream& parameter or a std::istringstream makes
 the targets depend on the stream (the parameter, or what the string stream
 was made from). A read from std::cin or a local std::ifstream gives no

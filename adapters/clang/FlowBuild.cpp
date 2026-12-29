@@ -2459,6 +2459,14 @@ class Builder {
           ((md->getIdentifier() && md->getName() == "name" && args.empty()) ||
            (md->getOverloadedOperator() == OO_EqualEqual && args.size() == 1)))
         writes = false;
+      // STN-171: `if (std::getline(std::istringstream(t), s))`: the stream
+      // the read returns is a temporary that ends with the full
+      // expression; its state is no place of the function.
+      if (writes && !p && !arrow) {
+        const Expr* root = object;
+        while (const Expr* st = returnedStream(root)) root = st;
+        if (temporaryInStreamSource(root) != nullptr) writes = false;
+      }
       if (writes && !p) {
         fail("call of '" + fc.name + "' changes an object that is not a known place");
         return {};

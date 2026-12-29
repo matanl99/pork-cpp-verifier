@@ -1111,6 +1111,15 @@ Reason Checker::inputStatement(const InputExpr& in) {
     markRead(in.delimiter);
     if (auto r = expr(in.delimiter)) return r;
   }
+  // The temporary stream's text is read when the stream is constructed,
+  // before the read ([expr.call]/8); the stream ends with the statement.
+  if (in.source != nullptr) {
+    markRead(in.source);
+    if (auto r = expr(in.source)) return r;
+    // As a local std::istringstream (localStreamDecl): a std type only.
+    callees_.emplace("type:std::istringstream",
+                     Callee{"std::istringstream", "type std::basic_istringstream", true, ""});
+  }
   if (in.stream == "std::cin" || in.stream == "std::istream&" || in.stream == "std::iostream&")
     callees_.emplace("input:" + in.stream, Callee{in.stream, "input " + in.stream, true, ""});
   return std::nullopt;

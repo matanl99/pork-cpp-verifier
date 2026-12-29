@@ -125,6 +125,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   one level of copy was Stone. They are now Stone. A default-constructed
   or named locale inside the copies stays rejected.
 
+- **Stone: std::getline from a temporary std::istringstream** (STN-171).
+  `std::getline(std::istringstream(text), line)` was "reads from a stream
+  other than std::cin ...". The temporary from a std::string in the default
+  mode is now allowed as a statement or the whole condition; the target
+  depends on the text in Bronze, and Silver does not translate it yet. A
+  kept result, another open mode and the same string as source and target
+  stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
