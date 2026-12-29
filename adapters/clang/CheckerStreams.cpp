@@ -125,12 +125,19 @@ bool Checker::typeInfoQuery(const CXXTypeidExpr& ti) const {
   }
 }
 
-// `"text"` as a `const char*` (the decay of an ordinary string
-// literal of char, through parentheses).
+// [dcl.fct.def.general]: __func__ denotes a function-local static
+// const char array initialised from a string literal.
+bool Checker::functionNameText(const Expr* e) {
+  const auto* name = dyn_cast<PredefinedExpr>(e);
+  return name != nullptr && name->getIdentKind() == PredefinedIdentKind::Func;
+}
+
+// The decay of an ordinary string literal or __func__ to const char*.
 bool Checker::literalDecay(const CastExpr& c) {
   if (c.getCastKind() != CK_ArrayToPointerDecay) return false;
-  const auto* lit = dyn_cast<StringLiteral>(c.getSubExpr()->IgnoreParens());
-  if (lit == nullptr || !lit->isOrdinary()) return false;
+  const Expr* sub = c.getSubExpr()->IgnoreParens();
+  const auto* lit = dyn_cast<StringLiteral>(sub);
+  if (!functionNameText(sub) && (lit == nullptr || !lit->isOrdinary())) return false;
   QualType to = c.getType();
   return to->isPointerType() && to->getPointeeType().isConstQualified();
 }
@@ -404,6 +411,7 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
     }
   }
   if (const auto* lit = dyn_cast<StringLiteral>(a)) return lit->isOrdinary();
+  if (functionNameText(a)) return true;
   if (const auto* c = dyn_cast<ConditionalOperator>(a))
     return cStringSource(c->getTrueExpr(), origin, depth + 1) && cStringSource(c->getFalseExpr(), origin, depth + 1);
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a)) {
