@@ -1823,9 +1823,12 @@ Text Translator::getIf(const VarDecl& vd) {
     observing_.insert(&vd);
     return pt + varName(vd) + " = " + x + ";\n";
   }
-  // SLV-198: `const char* f = loc.file_name();` points at the text.
+  // SLV-187: begin/end already yield pointers into the backing array,
+  // not a nullable copy of a single element. SLV-198: a pointer to text.
   if (const auto* mc = dyn_cast<CXXMemberCallExpr>(vd.getInit()->IgnoreParenImpCasts());
-      mc != nullptr && mc->getMethodDecl() != nullptr && isSourceLocation(*mc->getMethodDecl()->getParent())) {
+      mc != nullptr && mc->getMethodDecl() != nullptr &&
+      (isSourceLocation(*mc->getMethodDecl()->getParent()) ||
+       initListSpec(ctx_.getCanonicalTagType(mc->getMethodDecl()->getParent())) != nullptr)) {
     TRY(pt, pointerCType(vd.getType()));
     TRY(x, expr(mc));
     observing_.insert(&vd);

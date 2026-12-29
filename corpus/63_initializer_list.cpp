@@ -133,23 +133,23 @@ std::initializer_list<int> make_list() { return {1, 2, 3}; }
 
 // Arrayen i `{3, 4}` dör efter satsen, l pekar kvar på den.
 // rules: STN-71, STN-14
-// expect: not-stone: local variable 'l' has type std::initializer_list<int> (std::initializer_list is only allowed as a parameter)
+// expect: not-stone: std::initializer_list requires a read-only local
 int reassigned_local() {
   std::initializer_list<int> l = {1, 2};
   l = {3, 4};
   return *l.begin();
 }
 
-// Säkert i C++ (arrayens livstid förlängs), men en lokal lista godtas inte.
+// The array lives as long as the unchanged list.
 // rules: STN-71, STN-14
-// expect: not-stone: local variable 'l' has type std::initializer_list<int> (std::initializer_list is only allowed as a parameter)
+// expect: stone: assuming
 int local_list() {
   std::initializer_list<int> l = {1, 2};
   return static_cast<int>(l.size());
 }
 
 // rules: STN-71, STN-14
-// expect: not-stone: local variable 'l' has type std::initializer_list<int> (std::initializer_list is only allowed as a parameter)
+// expect: not-stone: keeps alive only until it goes out of scope
 int pointer_out_of_block() {
   const int* p = nullptr;
   {

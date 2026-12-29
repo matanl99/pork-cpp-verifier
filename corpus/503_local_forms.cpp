@@ -38,7 +38,7 @@ int first_gap(int extra) {
 }
 
 // rules: STN-71
-// expect: not-stone: (std::initializer_list is only allowed as a parameter), or as a const local
+// expect: not-stone: std::initializer_list requires a read-only local
 int reassigned(int extra) {
   auto steps = {1, 2};
   steps = {extra};

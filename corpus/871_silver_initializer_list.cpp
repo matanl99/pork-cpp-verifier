@@ -38,3 +38,20 @@ int moved(int k) {
 int size_of_a_parameter(std::initializer_list<int> l) {
   return static_cast<int>(l.size());
 }
+
+// rules: SLV-187
+// expect: silver: assuming
+int saved_begin(int x) {
+  std::initializer_list<int> values{x, 7};
+  auto p = values.begin();
+  assert(*p == x);
+  return *p;
+}
+
+// rules: SLV-187
+// expect: not-stone: may be null or one past the end
+int saved_end() {
+  auto values = {8, 3};
+  auto p = values.end();
+  return *p;
+}

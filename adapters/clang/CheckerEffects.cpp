@@ -1293,6 +1293,69 @@ bool Checker::minmaxPairExpr(const Expr* e) const {
   return dr != nullptr && minmaxLocals_.contains(dyn_cast<VarDecl>(dr->getDecl()));
 }
 
+namespace {
+
+// STN-71: an empty braced list calls the default constructor. An
+// ordinary list extends the lifetime of its backing array to the local.
+bool bracedList(const Expr* init) {
+  if (isa_and_nonnull<CXXStdInitializerListExpr>(init)) return true;
+  const auto* c = dyn_cast_or_null<CXXConstructExpr>(init);
+  return c && c->isListInitialization() && c->getConstructor()->isDefaultConstructor();
+}
+
+// Only direct reads, a copy (including a by-value argument), and the
+// implicit range-for binding. In particular never expose a writable alias.
+bool listOnlyRead(const VarDecl& v) {
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
+  if (!fd || !fd->getBody()) return false;
+  ASTContext& ctx = v.getASTContext();
+  std::function<bool(const Stmt*)> check = [&](const Stmt* s) {
+    if (!s) return true;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &v) return false;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s); d && d->getDecl() == &v) {
+      for (;;) {
+        auto parents = ctx.getParents(*s);
+        if (parents.size() != 1) return false;
+        if (const auto* b = parents[0].get<VarDecl>())
+          return b->isImplicit() && b->getType()->isReferenceType() && b->getName().starts_with("__range");
+        const auto* e = parents[0].get<Expr>();
+        if (!e) return false;
+        if (isa<ParenExpr>(e) || (isa<ImplicitCastExpr>(e) && cast<ImplicitCastExpr>(e)->getCastKind() == CK_NoOp)) {
+          s = e;
+          continue;
+        }
+        if (const auto* c = dyn_cast<CXXConstructExpr>(e))
+          return c->getConstructor()->isCopyConstructor() &&
+                 ctx.hasSameUnqualifiedType(c->getType(), v.getType());
+        const auto* m = dyn_cast<MemberExpr>(e);
+        const auto* md = m ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+        return md && md->isConst() && md->getIdentifier() &&
+               (md->getName() == "size" || md->getName() == "begin" || md->getName() == "end");
+      }
+    }
+    for (const Stmt* child : s->children())
+      if (!check(child)) return false;
+    return true;
+  };
+  return check(fd->getBody());
+}
+
+bool localList(const VarDecl& v, const Expr* init) {
+  if (!init || v.isStaticLocal() || v.getType()->isReferenceType() || v.getType().isVolatileQualified()) return false;
+  if (!v.getType().isConstQualified() && !listOnlyRead(v)) return false;
+  if (bracedList(init)) return true;
+  const auto* c = dyn_cast<CXXConstructExpr>(init);
+  if (!c || !c->getConstructor()->isCopyConstructor()) return false;
+  const auto* d = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
+  const auto* source = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  return source && source->hasLocalStorage() && !isa<ParmVarDecl>(source) && !source->getType()->isReferenceType() &&
+         source->hasInit() && bracedList(source->getInit()->IgnoreImplicit());
+}
+
+}  // namespace
+
 Reason Checker::declStmt(const DeclStmt* ds) {
   for (const Decl* d : ds->decls()) {
     // typedef/using-alias: bara ett namn, utom när typen har en VLA-gräns.
@@ -1457,18 +1520,12 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       if (auto r = lambdaVariable(*vd)) return r;
       continue;
     }
-    // STN-71: en initializer_list bara som parameter. Som lokal variabel
-    // kan dess temporära array dö före den (`l = {3, 4};`).
-    // a const local initialised by a braced list
-    // (`const auto xs = {1, 2, 3};`): the array lives as long as xs
-    // ([dcl.init.list]/6), and const forbids the assignment that would
-    // make it dangle. The loan model keeps xs inside the function.
+    // STN-71: only an unchanged binding preserves the array lifetime.
     if (TypeRules::initializerListElement(vd->getType())) {
       const Expr* init = vd->getInit() != nullptr ? vd->getInit()->IgnoreImplicit() : nullptr;
-      if (!vd->getType().isConstQualified() || vd->isStaticLocal() || !isa_and_nonnull<CXXStdInitializerListExpr>(init))
+      if (!localList(*vd, init))
         return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) +
-               " (std::initializer_list is only allowed as a parameter), or as a const local initialised by a "
-               "braced list";
+               " (std::initializer_list requires a read-only local from braces or a direct copy of one)";
       if (auto w = types_.whyNotListElement(vd->getType()))
         return "local variable '" + localName(*vd) + "' has type " + types_.typeName(vd->getType()) + *w;
       if (auto r = expr(init)) return r;

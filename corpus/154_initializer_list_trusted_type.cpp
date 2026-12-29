@@ -8,7 +8,7 @@
 std::initializer_list<int> make_list() { return {1, 2, 3}; }
 
 // rules: STN-71, STN-14
-// expect: not-stone: local variable 'l' has type std::initializer_list<int> (std::initializer_list is only allowed as a parameter)
+// expect: not-stone: std::initializer_list requires a read-only local
 int reassigned_local() {
   std::initializer_list<int> l = {1, 2};
   l = {3, 4};
