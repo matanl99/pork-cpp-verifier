@@ -1211,6 +1211,26 @@ class Builder {
     return false;
   }
 
+  // STN-71, BRZ-2: a scalar initializer_list parameter represents its
+  // immutable backing array. Only a direct parameter names that input.
+  static bool scalarListParameter(const Expr* e) {
+    const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+    const auto* p = d ? dyn_cast<ParmVarDecl>(d->getDecl()) : nullptr;
+    if (!p) return false;
+    QualType t = p->getType();
+    QualType list = t.getNonReferenceType();
+    if (list.isVolatileQualified() ||
+        (t->isReferenceType() && (!t->isLValueReferenceType() || !list.isConstQualified())))
+      return false;
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(list->getAsCXXRecordDecl());
+    if (!spec || !library::systemDeclaration(*spec) ||
+        spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::initializer_list" ||
+        spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      return false;
+    QualType item = spec->getTemplateArgs()[0].getAsType();
+    return item->isArithmeticType() && !item.isVolatileQualified();
+  }
+
   // `*p` eller `p->f` med kända mål: pekarens värde (vilket objekt, null) och
   // målens värden när läsningen sker.
   std::optional<FlowValues> pointerRead(const Expr* e) {
@@ -1223,6 +1243,20 @@ class Builder {
       index = a->getIdx();
     }
     if (base == nullptr) return std::nullopt;
+    // The value of *xs.begin() reads the same input as begin() itself.
+    // No new pointer target is inferred for a stored or computed iterator.
+    if (isa<UnaryOperator>(e)) {
+      const auto* mc = dyn_cast<CXXMemberCallExpr>(base->IgnoreParens());
+      const auto* md = mc ? mc->getMethodDecl() : nullptr;
+      if (hasName(md, "begin") && library::systemDeclaration(*md) && mc->getNumArgs() == 0 &&
+          scalarListParameter(mc->getImplicitObjectArgument())) {
+        // A conditional with two lvalues can be converted as a whole.
+        const Stmt* use = pm_->getParent(e);
+        while (isa_and_nonnull<ParenExpr, ConditionalOperator>(use)) use = pm_->getParent(use);
+        if (const auto* c = dyn_cast_or_null<ImplicitCastExpr>(use); c && c->getCastKind() == CK_LValueToRValue)
+          return eval(base);
+      }
+    }
     // Bara en läsning av värdet (`*p`, `p->f`, `p->f.g`): en referens bunden
     // till `*p` skulle annars ta värdet nu, inte när den läses.
     const Stmt* up = pm_->getParent(e);
@@ -2984,6 +3018,9 @@ class Builder {
 
   static bool knownRange(const CXXForRangeStmt* fr) {
     if (fr->getLoopVariable()->getType()->isArithmeticType() && staticListName(fr->getRangeInit())) return true;
+    if (scalarListParameter(fr->getRangeInit()) &&
+        fr->getLoopVariable()->getType().getNonReferenceType()->isArithmeticType())
+      return true;
     QualType t = fr->getRangeInit()->getType().getNonReferenceType();
     if (t->isConstantArrayType()) return true;
     if (const auto* rd = t->getAsCXXRecordDecl()) {

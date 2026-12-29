@@ -39,6 +39,11 @@ Stone: a requirement is not run, so its placement does not change the Stone
 verdict, nor that of a caller (BRZ-4).
 
 BRZ-2  When a requirement holds
+For an STN-71 parameter xs of non-volatile arithmetic elements, reading
+an element by value or const reference in a range-for depends on xs.
+A direct value read of `*xs.begin()` also depends on xs. This rule
+provides no evidence that the list is nonempty and gives no target
+to a stored pointer.
 Reading a static constexpr list under STN-71 adds no input dependency.
 The range-for body and its control flow are checked as usual.
 The standard integer fields of a private local tm checked under STN-14
