@@ -2014,7 +2014,10 @@ checked like any other expression, by every prover that answers, Eva
 included: its translation shall keep the expression in a form that a
 front end cannot drop as free of side effects, the initialiser of a local
 (`({ __typeof__(e) d = (e); (void)d; })`). Assignments, increments and
-expressions of type void are kept as they are.
+expressions of type void are kept as they are. For an inserted conditional
+of type `const char*`, the local can use that type directly, so a flag
+update in a literal separator (STN-170) appears only once, in the
+initialiser and under its original condition.
 
 SLV-109  Order of an assignment's operands
 The right operand of an assignment, simple or compound, is sequenced before

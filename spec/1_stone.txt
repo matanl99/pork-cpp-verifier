@@ -1631,7 +1631,8 @@ part of the call (`Version{++counter}.format()`). The comma operator itself
 shall only appear as such a chain, or as the outermost operator of a number
 or bool where STN-21 lets a call with a side effect stand (`return
 v.empty() ? -1 : (v.pop_back(), int(v.size()));`, each operand a place of its
-own): inside another expression the analysis shall reject it.
+own). Inside another expression it shall be rejected except for the
+sequenced flag update in a literal separator (STN-170).
 
 A simple assignment (`=`, not a compound assignment) to a number, bool or
 enumerator whose value is used may stand where STN-21 lets a call with a side effect stand
@@ -5567,6 +5568,16 @@ assumption `output std::println` (and so on), like `output std::cout`, so
 that every output can be found by "output"; the trust list still names the
 function (`std::println`). std::format and fmt::format print nothing and are
 reported by their own names.
+
+A narrow standard output stream or an output stream parameter may also
+receive a literal separator such as `out << (first ? (first = false, ":") : "|")`.
+The condition reads a bool variable. Exactly one arm may prefix its ordinary
+literal with a built-in comma whose left operand assigns a boolean literal,
+0 or 1 to an unborrowed, non-volatile local bool or bool value parameter. Both arms
+must end in ordinary string literals. The condition is sequenced before the
+chosen arm ([expr.cond]) and the assignment before its literal ([expr.comma]).
+The assignment result is discarded. This exception does not apply inside
+a try block or to a captured target.
 
 A discarded conditional expression may select between two insertion
 chains on standard output streams or output stream parameters. The

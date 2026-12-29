@@ -416,6 +416,13 @@ Text Translator::insertedValue(const Expr* v) {
       if (mn == "std::setw" || mn == "std::setfill" || mn == "std::setprecision") x = m->getArg(0);
     }
   TRY(t, expr(x));
+  // SLV-108: keep the initialiser, but avoid repeating the flag store
+  // (and its single-evaluation marker) in an unevaluated __typeof__.
+  if (isa<ConditionalOperator>(x) && cStringPointer(x->getType()) &&
+      !x->getType()->getPointeeType().isVolatileQualified()) {
+    std::string d = "pork_dv" + std::to_string(++loops_);
+    return "({ const char *" + d + " = (" + t + "); (void)" + d + "; }); ";
+  }
   return discarded(x, t) + "; ";  // SLV-108
 }
 

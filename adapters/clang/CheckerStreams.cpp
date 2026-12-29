@@ -965,6 +965,32 @@ void Checker::markReadAccesses(const Expr* e) {
   find(e);
 }
 
+// STN-170: the result of the built-in comma is the second operand.
+// Recognise just one update, in either arm, between two static texts.
+static const BinaryOperator* separatorComma(const ConditionalOperator& choice) {
+  auto comma = [](const Expr* e) -> const BinaryOperator* {
+    const auto* b = dyn_cast<BinaryOperator>(e->IgnoreParenImpCasts());
+    return b && b->getOpcode() == BO_Comma ? b : nullptr;
+  };
+  auto literal = [](const Expr* e) {
+    const auto* s = dyn_cast<StringLiteral>(e->IgnoreParenImpCasts());
+    return s && s->isOrdinary();
+  };
+  const auto* b = comma(choice.getTrueExpr());
+  const Expr* other = choice.getFalseExpr();
+  if (!b) {
+    b = comma(choice.getFalseExpr());
+    other = choice.getTrueExpr();
+  }
+  return b && literal(b->getRHS()) && literal(other) ? b : nullptr;
+}
+
+static bool flagLiteral(const Expr* value) {
+  value = value->IgnoreParenImpCasts();
+  if (const auto* n = dyn_cast<IntegerLiteral>(value)) return n->getValue().isZero() || n->getValue().isOne();
+  return isa<CXXBoolLiteralExpr>(value);
+}
+
 Reason Checker::outputStatement(const OutputChain& c) {
   const bool wide = c.stream == "std::wcout" || c.stream == "std::wcerr" || c.stream == "std::wclog";
   for (const OutputStep& step : c.steps) {
@@ -1016,6 +1042,28 @@ Reason Checker::outputStatement(const OutputChain& c) {
     // STN-187: argv[k] where the flow shows k < argc (argvReadsOf): a
     // terminated string that lives while main runs, only printed.
     if (argvRead(a)) continue;
+    // [expr.cond] sequences the test before the selected arm. The
+    // assignment result is discarded and cannot lend out the flag.
+    if (const auto* choice = dyn_cast<ConditionalOperator>(a->IgnoreParenImpCasts());
+        choice && !wide && localStream(c.root).empty()) {
+      if (const auto* comma = separatorComma(*choice)) {
+        const auto* store = dyn_cast<BinaryOperator>(comma->getLHS()->IgnoreParens());
+        const auto* lhs = store ? dyn_cast<DeclRefExpr>(store->getLHS()->IgnoreParens()) : nullptr;
+        const auto* flag = lhs ? dyn_cast<VarDecl>(lhs->getDecl()) : nullptr;
+        const Expr* test = choice->getCond();
+        const Expr* variable = test->IgnoreParenImpCasts();
+        if (!flag || !flag->getType()->isBooleanType() || flag->getType().isVolatileQualified() ||
+            lhs->refersToEnclosingVariableOrCapture() || store->getOpcode() != BO_Assign ||
+            !flagLiteral(store->getRHS()) || !isa<DeclRefExpr>(variable) || !variable->getType()->isBooleanType() ||
+            !unreachedBy(*flag, {}) || insideTry(*store, flag->getASTContext().getParentMapContext()))
+          return "side effect in a literal separator (STN-20: assign true, false, 0 or 1 to an unborrowed local bool "
+                 "under a bool test outside a try block)";
+        markRead(test);
+        if (auto r = expr(test)) return r;
+        if (auto r = assignment(store->getLHS(), store->getRHS())) return r;
+        continue;
+      }
+    }
     if (!insertable(a, wide) && cStringSource(a)) {
       // a `const char*` whose text is known to be terminated and
       // alive (cStringSource); the loan model follows c_str().
