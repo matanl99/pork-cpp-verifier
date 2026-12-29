@@ -1373,6 +1373,74 @@ bool localList(const VarDecl& v, const Expr* init) {
 
 }  // namespace
 
+// [re.regex] Only default ECMAScript syntax, with literal ASCII atoms
+// and flat capture groups. Do not run a host regex engine on user text.
+static bool simplePattern(const Expr* e) {
+  const auto* lit = dyn_cast<StringLiteral>(e->IgnoreParenImpCasts());
+  if (!lit || !lit->isOrdinary()) return false;
+  bool group = false;
+  for (char c : lit->getString()) {
+    if (c == '(' && !group) group = true;
+    else if (c == ')' && group) group = false;
+    else if (!(('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')))
+      return false;
+  }
+  return !group;
+}
+
+// Record the exact calls so no other receiver gains permission. Reject
+// aliases, captures and mutations even when the object itself is const.
+bool Checker::localRegex(const VarDecl& v) {
+  const auto* rd = dyn_cast_or_null<ClassTemplateSpecializationDecl>(v.getType()->getAsCXXRecordDecl());
+  if (!rd || !systemStdClass(rd, "std::basic_regex") || v.getType().isVolatileQualified()) return false;
+  const auto args = rd->getTemplateArgs().asArray();
+  if (args.size() != 2 || args[0].getKind() != TemplateArgument::Type || args[1].getKind() != TemplateArgument::Type ||
+      args[0].getAsType().getCanonicalType() != v.getASTContext().CharTy)
+    return false;
+  const auto* traits = dyn_cast_or_null<ClassTemplateSpecializationDecl>(args[1].getAsType()->getAsCXXRecordDecl());
+  if (!traits || !systemStdClass(traits, "std::regex_traits") || traits->getTemplateArgs().size() != 1 ||
+      traits->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+      traits->getTemplateArgs()[0].getAsType().getCanonicalType() != v.getASTContext().CharTy)
+    return false;
+  const auto* init = v.hasInit() ? dyn_cast<CXXConstructExpr>(v.getInit()->IgnoreImplicit()) : nullptr;
+  if (!init || !library::systemDeclaration(*init->getConstructor()) || init->getConstructor()->getParent() != rd ||
+      !rd->getDestructor() || !library::systemDeclaration(*rd->getDestructor()))
+    return false;
+  if (init->getNumArgs() != 0 &&
+      (init->getNumArgs() != 2 || !isa<CXXDefaultArgExpr>(init->getArg(1)) ||
+       !constCharPointer(init->getConstructor()->getParamDecl(0)->getType()) || !simplePattern(init->getArg(0))))
+    return false;
+  const auto* fd = dyn_cast_or_null<FunctionDecl>(v.getParentFunctionOrMethod());
+  if (!fd || !fd->getBody()) return false;
+  std::function<bool(const Stmt*)> check = [&](const Stmt* s) {
+    if (!s) return true;
+    if (const auto* l = dyn_cast<LambdaExpr>(s))
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCapturedVar() == &v) return false;
+    if (const auto* d = dyn_cast<DeclRefExpr>(s)) return d->getDecl() != &v;
+    if (const auto* call = dyn_cast<CXXMemberCallExpr>(s); call && call->getNumArgs() == 0) {
+      const auto* m = dyn_cast<MemberExpr>(call->getCallee()->IgnoreParens());
+      const auto* md = m ? dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+      if (md && !m->isArrow() && md->getParent() == rd && md->isConst() && md->getIdentifier() &&
+          md->getName() == "mark_count" && library::systemDeclaration(*md)) {
+        const auto* d = dyn_cast<DeclRefExpr>(m->getBase()->IgnoreParenImpCasts());
+        if (d && d->getDecl() == &v) {
+          regexObservers_.insert(call);
+          return true;
+        }
+      }
+    }
+    for (const Stmt* child : s->children())
+      if (!check(child)) return false;
+    return true;
+  };
+  if (!check(fd->getBody())) return false;
+  callees_.emplace("input:std::locale", Callee{"std::locale", "input std::locale", true, ""});
+  if (init->getNumArgs() != 0)
+    callees_.emplace("throws:std::regex_error", Callee{"std::regex_error", "throws std::regex_error", true, ""});
+  return true;
+}
+
 Reason Checker::declStmt(const DeclStmt* ds) {
   for (const Decl* d : ds->decls()) {
     // typedef/using-alias: bara ett namn, utom när typen har en VLA-gräns.
@@ -1464,6 +1532,7 @@ Reason Checker::declStmt(const DeclStmt* ds) {
       functionLocals_.insert(vd);
       callbackConversions_.insert(conversion);
     }
+    if (localRegex(*vd)) continue;
     if (randomDevice(vd->getType())) {
       if (auto r = randomDeviceLocal(*vd)) return r;
       continue;

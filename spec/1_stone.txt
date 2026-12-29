@@ -5938,6 +5938,15 @@ A default-constructed temporary device may be called immediately as
 `std::random_device{}()`. Construction and the draw count as one input
 effect under STN-21. The scalar result may seed an engine (STN-145).
 Both forms carry `input std::random_device` in the verdict.
+A local std::regex ([re.regex]) may be default constructed or built
+directly from an ordinary string literal with the default syntax. Stone
+checks a subset of ECMAScript patterns consisting of ASCII letters and
+digits and balanced, non-nested capture groups. Only the standard char
+traits for regex and direct calls to `mark_count()` on the local are
+covered. The local may be const. No copy, escape or match is covered.
+Construction reads the global locale (`input std::locale`), under the
+standard facet assumption of STN-170. Compiling a pattern also carries
+`throws std::regex_error`. Stone gives no resource or termination bound.
 The engines and distributions of [rand] are
 value types in the built-in std trust: `d(g)` changes d and g.
 `now()` of std::chrono::steady_clock and std::chrono::system_clock

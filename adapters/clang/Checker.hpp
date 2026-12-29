@@ -568,6 +568,8 @@ class Checker {
   static bool isInitialized(const VarDecl& vd);
   static std::string localName(const VarDecl& vd);
   std::set<const Expr*> countedCalls_;
+  bool localRegex(const VarDecl& v);
+  std::set<const Expr*> regexObservers_;
   bool countedTraversal(const DeclStmt& ds, const VarDecl& it);
   Reason declStmt(const DeclStmt* ds);
   Reason decomposition(const DecompositionDecl& dd);

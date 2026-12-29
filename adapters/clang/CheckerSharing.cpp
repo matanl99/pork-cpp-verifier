@@ -998,6 +998,7 @@ Reason Checker::ostreamIterator(const CallParts& c, const CXXConstructorDecl& ct
 }
 
 Reason Checker::callWith(const CallParts& c, bool effectHere) {
+  if (regexObservers_.contains(c.call)) return std::nullopt;
   // STN-222: the iterator a forwarding begin()/end() returns borrows *this;
   // only a range-for uses it (rangeFor checks those calls itself).
   if (TypeRules::forwardingIterator(*c.callee) != nullptr)
