@@ -862,7 +862,7 @@ Reason Checker::expr(const Expr* e) {
     if (const LambdaExpr* le = immediateLambda(oc->getArg(0))) {
       const auto* op = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       if (op == nullptr) return "indirect lambda call";
-      if (auto r = captures(*le)) return r;
+      if (auto r = captures(*le, CaptureUse::immediate)) return r;
       std::vector<const Expr*> rest = argList(oc->arguments());
       rest.erase(rest.begin());
       return lambdaCall(*op, *le, rest, effectHere, "the immediately invoked lambda");

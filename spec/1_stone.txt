@@ -2272,7 +2272,8 @@ may copy the generator ([algorithms.requirements]). Acceptance does not
 promise a particular sequence of counter values. This exception does not
 apply to execution policies, ranges algorithms or stored closures.
 
-A lambda shall be allowed if it is not mutable, captures only local
+Except for the immediate call below (STN-147), a lambda shall be
+allowed if it is not mutable, captures only local
 variables and parameters of value type (not this, unassigned scalars; init
 captures per STN-219; of references only a reference parameter, STN-155, and a local
 reference captured by copy, STN-146), returns void or a value type, and is
@@ -3513,7 +3514,8 @@ normal expression checks. A const local variable initialised by a braced
 list (`const auto xs = {1, 2, 3};`) is allowed: its array lives as
 long as xs ([dcl.init.list]/6), and the loan model keeps what borrows it
 within xs's scope. Any other local variable (not const, initialised
-otherwise, static), a field, a return value or a lambda capture shall not be
+otherwise, static), a field, a return value or a lambda capture other than
+the immediate borrow in STN-147 shall not be
 a std::initializer_list (its array may die before it, `l = {3, 4};`). A pointer from begin/end is a loan value of the caller's
 temporary array (STN-62). T may itself be a std::initializer_list of such
 a T (nested lists, `{{1, 2}, {3}}`): the inner lists are elements of the
@@ -4535,7 +4537,13 @@ A call of a lambda expression where it is created (`[&v] { ... }()`) shall
 be checked like a call of a local lambda: its captures as for a local
 lambda variable, its body, and the call with the captures as arguments
 (read or written by the body). The loan model sees the lambda through the
-temporary that holds it. A mutable lambda is rejected as before. This
+temporary that holds it. For this immediate call only, a capture by
+reference may also name a parameter accepted as a port reference
+(STN-54), a reference to a built-in array of known bound (STN-75),
+or a by-value std::initializer_list (STN-71). The body and call keep
+their usual checks. A stored lambda, a lambda passed to another
+function and a capture by copy receive no such permission.
+A mutable lambda is rejected as before. This
 holds wherever the lambda runs: in a function body, in a constructor's
 initializer list, and in a default member initializer or a default argument,
 which are checked where they are used (where the object is built, also

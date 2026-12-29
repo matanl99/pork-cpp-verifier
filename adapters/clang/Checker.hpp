@@ -949,7 +949,8 @@ class Checker {
   static bool mentions(const Stmt* s, const ValueDecl* d);
   bool iteratorStep(const Expr* pointer, const Expr* offset) const;
   static bool inSystemHeader(const FunctionDecl& fd);
-  Reason captures(const LambdaExpr& le, bool generator = false);
+  enum class CaptureUse { ordinary, generator, immediate };
+  Reason captures(const LambdaExpr& le, CaptureUse use = CaptureUse::ordinary);
   Reason copiedBy(const Expr* init);
   static bool initCapture(const LambdaCapture& c);  // STN-219: [x = expr]
   Reason lambdaVariable(const VarDecl& vd);

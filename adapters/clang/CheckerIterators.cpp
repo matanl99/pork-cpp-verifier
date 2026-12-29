@@ -705,7 +705,7 @@ bool Checker::inSystemHeader(const FunctionDecl& fd) {
 // --- Lambdor ---------------------------------------------------------------
 // Fångster: lokala variabler av värdetyp, med referens eller som kopia.
 // Inte this, init-fångster, lokala referenser/lån eller andra lambdor.
-Reason Checker::captures(const LambdaExpr& le, bool generator) {
+Reason Checker::captures(const LambdaExpr& le, CaptureUse use) {
   // STN-40: an explicit object parameter (`[](this auto self, int n)`) makes
   // the call operator a non-const member function without being mutable:
   // say which it is.
@@ -727,7 +727,7 @@ Reason Checker::captures(const LambdaExpr& le, bool generator) {
   if (mutableLambda(le) && !explicitObject) {
     // STN-40: a sequential generator may keep state in its own copies.
     // Even a copy of a view would let it write outside the closure.
-    if (!generator || le.capture_size() == 0) return std::string("mutable lambda (state between calls)");
+    if (use != CaptureUse::generator || le.capture_size() == 0) return std::string("mutable lambda (state between calls)");
     for (const LambdaCapture& c : le.captures())
       if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy ||
           types_.borrows(c.getCapturedVar()->getType().getNonReferenceType()))
@@ -785,7 +785,18 @@ Reason Checker::captures(const LambdaExpr& le, bool generator) {
     // STN-153: lambdakroppen granskas för sig och vet inte att vyn bara får läsas.
     if (readViews_.contains(vd) && c.getCaptureKind() != LCK_ByCopy)
       return "lambda captures '" + name + "', a view read through a const object, by reference";
+    // STN-147: the temporary cannot outlive this call. Only borrow
+    // parameters already admitted at the enclosing function boundary.
     QualType t = vd->getType().getNonReferenceType();
+    if (use == CaptureUse::immediate && c.getCaptureKind() == LCK_ByRef) {
+      const auto* param = dyn_cast<ParmVarDecl>(vd);
+      QualType declared = vd->getType();
+      if (param && (types_.isPortReference(declared) ||
+                    (declared->isLValueReferenceType() && t->isConstantArrayType()) ||
+                    (!declared->isReferenceType() && types_.initializerListElement(t))) &&
+          !types_.paramReason(*param))
+        continue;
+    }
     if (auto w = types_.whyNotValue(t))
       return "lambda captures '" + name + "' of type " + types_.typeName(vd->getType()) + *w;
   }
@@ -1516,7 +1527,7 @@ Reason Checker::lambdaArguments(const CallParts& c, std::vector<Use>& captured) 
         const auto name = trustName(*c.callee);
         generator = name == "std::generate" || name == "std::generate_n";
       }
-      if (auto r = captures(*le, generator)) return r;
+      if (auto r = captures(*le, generator ? CaptureUse::generator : CaptureUse::ordinary)) return r;
     }
     std::vector<const CXXMethodDecl*> ops;
     const CXXRecordDecl* cls = le->getLambdaClass();
