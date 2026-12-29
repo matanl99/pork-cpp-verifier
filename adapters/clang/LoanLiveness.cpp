@@ -2,6 +2,7 @@
 // each statement, a write through a reference counted as a use.
 #include "TaskThread.hpp"
 #include "LoanLiveness.hpp"
+#include "LibraryOrigin.hpp"
 #include "LoanModel.hpp"
 #include "TryPaths.hpp"
 
@@ -81,6 +82,111 @@ void referencesWrittenThrough(AnalysisDeclContext& ac, std::map<const Stmt*, std
   }
 }
 
+// `it = v.begin()` with `it` a std iterator: clang counts the left operand
+// of a call of operator= as a use, so the old value (and the loans it
+// carries) stays live up to the assignment, although the defaulted
+// assignment replaces it whole (STN-62). For a local of a standard class
+// assigned so (wholeValueAssignment), whose address is not taken, that no
+// reference is bound to and that no lambda captures by reference, its
+// liveness is computed here: such an assignment kills it, its left operand
+// is no use, and every other occurrence in an element is a use.
+void wholeValuesKilledAtAssign(AnalysisDeclContext& ac, std::map<const Stmt*, std::set<const VarDecl*>>& out) {
+  CFG* cfg = ac.getCFG();
+  const Decl* body = ac.getDecl();
+  if (cfg == nullptr || body == nullptr || body->getBody() == nullptr) return;
+  struct Find : DynamicRecursiveASTVisitor {
+    Find() { ShouldVisitImplicitCode = true; }
+    std::set<const VarDecl*, SrcLess> assigned;
+    std::set<const VarDecl*, SrcLess> aliased;
+    std::set<const DeclRefExpr*> lhs;
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* oc) override {
+      if (const VarDecl* vd = wholeValueAssignment(oc)) {
+        assigned.insert(vd);
+        lhs.insert(cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts()));
+      }
+      return true;
+    }
+    bool VisitUnaryOperator(UnaryOperator* u) override {
+      if (u->getOpcode() == UO_AddrOf)
+        if (const auto* dr = dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts()))
+          if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl())) aliased.insert(vd);
+      return true;
+    }
+    bool VisitVarDecl(VarDecl* v) override {
+      if (v->getType()->isReferenceType() && v->getInit() != nullptr)
+        if (const auto* dr = dyn_cast<DeclRefExpr>(v->getInit()->IgnoreParenImpCasts()))
+          if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl())) aliased.insert(vd);
+      return true;
+    }
+    bool VisitLambdaExpr(LambdaExpr* l) override {
+      for (const LambdaCapture& c : l->captures())
+        if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef)
+          if (const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar())) aliased.insert(vd);
+      return true;
+    }
+  } find;
+  find.TraverseStmt(body->getBody());
+  std::set<const VarDecl*, SrcLess> vars;
+  for (const VarDecl* vd : find.assigned)
+    if (!find.aliased.contains(vd)) vars.insert(vd);
+  if (vars.empty()) return;
+  // The variables of vars that st names other than as the left operand of
+  // such an assignment.
+  auto uses = [&](const Stmt* st) {
+    struct Uses : DynamicRecursiveASTVisitor {
+      Uses() { ShouldVisitImplicitCode = true; }
+      const std::set<const VarDecl*, SrcLess>* vars = nullptr;
+      const std::set<const DeclRefExpr*>* lhs = nullptr;
+      std::set<const VarDecl*, SrcLess> found;
+      bool VisitDeclRefExpr(DeclRefExpr* d) override {
+        if (const auto* vd = dyn_cast<VarDecl>(d->getDecl()); vd && vars->contains(vd) && !lhs->contains(d))
+          found.insert(vd);
+        return true;
+      }
+    } u;
+    u.vars = &vars;
+    u.lhs = &find.lhs;
+    u.TraverseStmt(const_cast<Stmt*>(st));
+    return u.found;
+  };
+  std::map<const CFGBlock*, std::set<const VarDecl*, SrcLess>, SrcLess> liveIn;
+  std::map<const Stmt*, std::set<const VarDecl*, SrcLess>> after;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const CFGBlock* b : *cfg) {
+      std::set<const VarDecl*, SrcLess> live;
+      for (const CFGBlock::AdjacentBlock& succ : b->succs())
+        if (const CFGBlock* sb = succ.getReachableBlock())
+          if (auto it = liveIn.find(sb); it != liveIn.end()) live.insert(it->second.begin(), it->second.end());
+      for (auto e = b->rbegin(); e != b->rend(); ++e) {
+        std::optional<CFGStmt> cs = e->getAs<CFGStmt>();
+        if (!cs) continue;
+        const Stmt* st = cs->getStmt();
+        after[st] = live;
+        if (const auto* ds = dyn_cast<DeclStmt>(st))
+          for (const Decl* d : ds->decls())
+            if (const auto* vd = dyn_cast<VarDecl>(d)) live.erase(vd);
+        if (const VarDecl* vd = wholeValueAssignment(st); vd != nullptr && vars.contains(vd)) live.erase(vd);
+        for (const VarDecl* vd : uses(st)) live.insert(vd);
+      }
+      std::set<const VarDecl*, SrcLess>& in = liveIn[b];
+      if (in != live) {
+        in = std::move(live);
+        changed = true;
+      }
+    }
+  }
+  for (const auto& [st, live] : after) {
+    std::set<const VarDecl*>& o = out[st];
+    for (const VarDecl* vd : vars) {
+      if (live.contains(vd))
+        o.insert(vd);
+      else
+        o.erase(vd);
+    }
+  }
+}
+
 // STN-192: a local std::future's destructor waits for its task
 // ([futures.async]/5), so the loans it holds for the task live to the end
 // of its lifetime, used or not: it is live from its declaration to every
@@ -140,12 +246,28 @@ void futuresLiveToTheirEnd(AnalysisDeclContext& ac, std::map<const Stmt*, std::s
 
 }  // namespace
 
+const VarDecl* wholeValueAssignment(const Stmt* s) {
+  const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(s);
+  if (oc == nullptr || oc->getOperator() != OO_Equal || oc->getNumArgs() != 2) return nullptr;
+  const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+  if (md == nullptr || !(md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()) ||
+      !(md->isImplicit() || md->isDefaulted()) || !pork::library::systemDeclaration(*md->getParent()))
+    return nullptr;
+  const auto* dr = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
+  const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  if (vd == nullptr || !vd->hasLocalStorage() || isa<ParmVarDecl>(vd) || vd->getType()->isReferenceType())
+    return nullptr;
+  const CXXRecordDecl* rd = vd->getType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getCanonicalDecl() == md->getParent()->getCanonicalDecl() ? vd : nullptr;
+}
+
 // Live variables after each expression (the value after the statement). An
 // assignment `p = ...` kills p (killAtAssign): the old value's loans are not
 // used after it (`v.push_back(1); p = &cv[0]; return *p;`). Clang does not
 // kill references (the assignment writes through them), and in a compound
 // assignment the left-hand side is read. Loan-carrying classes are assigned
-// with operator=, a call: nothing is killed there.
+// with operator=, a call: clang kills nothing there, but the defaulted
+// assignment of a standard class does (wholeValuesKilledAtAssign).
 std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& ac) {
   std::map<const Stmt*, std::set<const VarDecl*>> out;
   std::unique_ptr<LiveVariables> lv = LiveVariables::computeLiveness(ac, true);
@@ -165,6 +287,7 @@ std::map<const Stmt*, std::set<const VarDecl*>> liveAfter(AnalysisDeclContext& a
     }
   } collect(out);
   lv->runOnAllBlocks(collect);
+  wholeValuesKilledAtAssign(ac, out);
   referencesWrittenThrough(ac, out);
   futuresLiveToTheirEnd(ac, out);
   if (ac.getCFG() != nullptr) addHandlerLiveness(*ac.getCFG(), out, true);  // STN-175

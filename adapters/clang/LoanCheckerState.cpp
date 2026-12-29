@@ -1,6 +1,7 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
 #include "LibraryOrigin.hpp"
 #include "LoanChecker.hpp"
+#include "LoanLiveness.hpp"
 #include "LockRegions.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
@@ -308,6 +309,11 @@ std::vector<SourceLocation> LoanChecker::readsOf(const VarDecl* v) const {
     bool VisitBinaryOperator(BinaryOperator* b) override {
       if (b->getOpcode() == BO_Assign)
         if (const auto* d = dyn_cast<DeclRefExpr>(b->getLHS()->IgnoreParens())) written.insert(d);
+      return true;
+    }
+    // The defaulted assignment of a standard class replaces v whole.
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* oc) override {
+      if (wholeValueAssignment(oc) != nullptr) written.insert(cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts()));
       return true;
     }
     bool VisitDeclRefExpr(DeclRefExpr* d) override {

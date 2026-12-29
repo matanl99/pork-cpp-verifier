@@ -85,8 +85,8 @@ owner std::flat_map::operator[] std::_Flat_map_impl::operator[] : writeAccess
 # other loan into the container ends (as std::vector::insert). The result
 # is a position in the container. libstdc++ declares the members in
 # std::_Flat_set_impl and std::_Flat_map_impl.
-owner std::_Flat_set_impl::emplace_hint(iterator,...) std::_Flat_set_impl::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
-owner std::_Flat_map_impl::emplace_hint(iterator,...) std::_Flat_map_impl::insert(iterator,...) std::_Flat_map_impl::try_emplace(iterator,...) std::_Flat_map_impl::insert_or_assign(iterator,...) std::flat_map::try_emplace(iterator,...) std::flat_map::insert_or_assign(iterator,...) : default position copies insertsArguments keepsValues pairArguments resultIn(0)
+owner std::_Flat_set_impl::emplace_hint(iterator,...) std::_Flat_set_impl::insert(iterator,...) : default position consumes copies insertsArguments keepsValues resultIn(0)
+owner std::_Flat_map_impl::emplace_hint(iterator,...) std::_Flat_map_impl::insert(iterator,...) std::_Flat_map_impl::try_emplace(iterator,...) std::_Flat_map_impl::insert_or_assign(iterator,...) std::flat_map::try_emplace(iterator,...) std::flat_map::insert_or_assign(iterator,...) : default position consumes copies insertsArguments keepsValues pairArguments resultIn(0)
 owner size empty capacity max_size count contains has_value index length : reads
 owner compare c_str starts_with ends_with get_allocator key_comp value_comp : reads
 # [optional.observe]: value_or reads *this. The line says nothing about v: U&&
@@ -114,22 +114,24 @@ owner operator== operator!= operator< operator> operator<= operator>= operator<=
 # first argument: in a.insert(p, i, j), i and j may not point into a. The
 # result is an iterator to the (first) inserted element of a, so it points
 # where p points (resultIn(0)), and does not borrow the arguments (STN-138).
+# `p = a.insert(p, t)` replaces p with the result, as `it = c.erase(it)`
+# does (consumes): the position the call may invalidate is not used again.
 # Qualified per sequence container: unqualified, the line also matched
 # optional/variant/any::emplace(first, last), which take no position.
-owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) std::inplace_vector::insert(iterator,...) std::inplace_vector::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
-owner std::deque::insert(iterator,...) std::deque::emplace(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
-owner std::basic_string::insert(iterator,...) : default position copies insertsArguments keepsValues resultIn(0)
+owner std::vector::insert(iterator,...) std::vector::emplace(iterator,...) std::inplace_vector::insert(iterator,...) std::inplace_vector::emplace(iterator,...) : default position consumes copies insertsArguments keepsValues resultIn(0)
+owner std::deque::insert(iterator,...) std::deque::emplace(iterator,...) : default position consumes copies insertsArguments keepsValues resultIn(0)
+owner std::basic_string::insert(iterator,...) : default position consumes copies insertsArguments keepsValues resultIn(0)
 # STN-137, [sequence.reqmts] a.insert(p, i, j): [i, j) is a range (and may
 # not point into a, which the cautious rule for the other arguments already
 # requires).
-owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
+owner std::vector::insert(iterator,iterator,iterator) std::inplace_vector::insert(iterator,iterator,iterator) std::deque::insert(iterator,iterator,iterator) std::basic_string::insert(iterator,iterator,iterator) : default position consumes copies insertsArguments keepsValues interval(1,2) resultIn(0)
 # [sequence.reqmts] a.insert_range(p, rg): p points into a; rg shall not
 # overlap a (a precondition), so the range is read as any other argument and
 # may not refer into a (not `copies`). The result points where p points.
-owner std::vector::insert_range(iterator,...) std::inplace_vector::insert_range(iterator,...) std::deque::insert_range(iterator,...) : default position insertsArguments keepsValues resultIn(0)
+owner std::vector::insert_range(iterator,...) std::inplace_vector::insert_range(iterator,...) std::deque::insert_range(iterator,...) : default position consumes insertsArguments keepsValues resultIn(0)
 # STN-142, [forward.list.modifiers]: insert_after(p, i, j) as insert;
 # before_begin() is a position in the list (changes nothing).
-owner insert_after(iterator,iterator,iterator) : default position copies insertsArguments keepsValues interval(1,2) resultIn(0)
+owner insert_after(iterator,iterator,iterator) : default position consumes copies insertsArguments keepsValues interval(1,2) resultIn(0)
 owner before_begin cbefore_begin : access
 # [string.insert], [string.replace]: insert_range(p, rg) is insert(p -
 # begin(), basic_string(from_range, rg)) and replace_with_range(i1, i2, rg)

@@ -14,4 +14,10 @@ namespace pork::loancheck {
 // through a reference is a use).
 std::map<const clang::Stmt*, std::set<const clang::VarDecl*>> liveAfter(clang::AnalysisDeclContext& ac);
 
+// `v = e` through the implicit or defaulted copy or move assignment of a
+// standard library class, v a local of that class that is not a
+// reference: the whole value of v is replaced (an iterator, a view). The
+// variable assigned, or null.
+const clang::VarDecl* wholeValueAssignment(const clang::Stmt* s);
+
 }  // namespace pork::loancheck

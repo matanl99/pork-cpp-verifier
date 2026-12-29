@@ -95,6 +95,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   no reach. A destination too short for the input is now "past the
   array".
 
+- **Stone: an overwritten iterator is not a stale one** (STN-62). `it =
+  v.begin();` after a change of v kept the old iterator's loan alive up to
+  the assignment, so `v.push_back(x); it = v.begin(); v.insert(it, y);` was
+  rejected. The defaulted assignment of a standard class now replaces the
+  local's value as a built-in assignment does, and `it = v.insert(it, x)`
+  (also emplace, insert_range and the range insert) replaces the position
+  with the result, as `it = c.erase(it)` already did. A copy kept from
+  before, a hint reused without the result, and an iterator into another
+  container stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
