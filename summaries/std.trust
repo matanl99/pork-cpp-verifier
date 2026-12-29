@@ -155,6 +155,8 @@ type std::unexpected
 std::unexpected::*
 type std::span
 std::span::*
+# [span.objectrep]: the const byte view borrows the span's elements.
+std::as_bytes
 # STN-243, [views.multidim]: std::mdspan over extents with layout_right,
 # layout_left or layout_stride and the default accessor is a view, as
 # std::span; the extents and the layout mappings are values.
