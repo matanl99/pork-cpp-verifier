@@ -4928,6 +4928,19 @@ destroy a joinable thread, which is std::terminate, [thread.thread.destr]);
 this reason comes before STN-79 for the same call. An OpenMP directive is
 rejected (STN-13; with `-fopenmp` it is a statement of its own, without it
 the pragma is ignored and the code is sequential).
+An unconditional final join loop does not establish cleanup for a
+`std::vector<std::thread>`. Even after a successful reserve, a later
+thread constructor can throw. Unwinding then destroys earlier joinable
+elements before reaching the loop. Growth can also fail while workers
+are running. A successful move transfers the join obligation, and
+completion of a worker alone does not discharge it. Neither clear nor
+destruction joins these workers.
+Stone therefore excludes even a local vector with one explicit join.
+STN-249 tracks a single named thread through all exits. STN-210 relies
+on the automatic join of std::jthread during unwinding. An extension
+would have to track ownership and outstanding loans per worker through
+moves and exceptional exits and check for conflicting accesses at each
+start. Joining at the end cannot prevent overlapping writes.
 Code that talks to other threads only through queue ports (STN-207) keeps
 this assumption: nothing it reaches is shared with them.
 
