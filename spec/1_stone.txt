@@ -5816,7 +5816,12 @@ has static storage and may decay to `const char*` as in STN-29;
 `s.c_str()` or `s.data()` of a std::string; `e.what()` of a std
 exception; `typeid(x).name()` or `std::type_index(typeid(x)).name()` (STN-212);
 `file_name()` or `function_name()` of a
-std::source_location (static storage, STN-215); a local `const char*` that only such sources
+std::source_location (static storage, STN-215); `name()` called directly on
+`std::generic_category()`, `std::system_category()`,
+`std::iostream_category()` or `std::future_category()`, whose object is std's
+own and lives until the program ends ([syserr.errcat.objects]), so the call
+runs std's override and not the program's (not `e.category().name()`, not
+through a reference or a category of the program); a local `const char*` that only such sources
 are assigned to; a call of the program's own whose every return is such a
 source; a `const char*` parameter, or a
 `const char (&)[N]` parameter (a template `const T&` with T = char[N]),

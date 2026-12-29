@@ -525,6 +525,16 @@ bool Checker::cStringDecay(const CastExpr& c) const {
 //   every return value is such a source (checked as a callee as usual).
 // Not a parameter, not a char array of the program's own (its terminator
 // is not known), not std::string_view::data().
+bool Checker::stdCategoryObject(const Expr* e) {
+  const auto* call = e != nullptr ? dyn_cast<CallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+  const FunctionDecl* fd = call != nullptr ? call->getDirectCallee() : nullptr;
+  if (fd == nullptr || isa<CXXMethodDecl>(fd) || call->getNumArgs() != 0 || !pork::library::systemDeclaration(*fd) ||
+      !pork::library::inStdNamespace(*fd))
+    return false;
+  std::string n = fd->getNameAsString();
+  return n == "generic_category" || n == "system_category" || n == "iostream_category" || n == "future_category";
+}
+
 bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
   if (e == nullptr || depth > 8 || !charPointer(e->getType())) return false;
   const Expr* a = e->IgnoreParenImpCasts();
@@ -554,6 +564,12 @@ bool Checker::cStringSource(const Expr* e, TextOrigin origin, int depth) const {
     if ((n == "c_str" || n == "data") && systemStdClass(rd, "std::basic_string")) return true;
     if (origin == TextOrigin::StringStorage) return false;
     if (n == "name" && systemStdClass(rd, "std::type_info")) return true;
+    // [syserr.errcat.objects]: name() of the object that generic_category(),
+    // system_category(), iostream_category() or future_category() returns,
+    // called on that call itself. The dynamic type is std's, its name is
+    // terminated text, and the object lives until the program ends.
+    if (n == "name" && systemStdClass(rd, "std::error_category") && stdCategoryObject(mc->getImplicitObjectArgument()))
+      return true;
     // [support.srcloc.obs]: file_name() and function_name() are terminated
     // text with static storage (STN-215).
     if ((n == "file_name" || n == "function_name") &&

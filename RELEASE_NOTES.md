@@ -21,6 +21,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   std::filesystem::path, as std::quoted(p.string()). The TS's operations on
   the file system (canonical, current_path, ...) stay untrusted.
 
+- **Stone: the names of std's error categories** (STN-170).
+  `std::cout << std::generic_category().name()` was rejected as a call that
+  reaches a port. `name()` called directly on `std::generic_category()`,
+  `std::system_category()`, `std::iostream_category()` or
+  `std::future_category()` is now a known C string: std's object, std's
+  override, text that lives until the program ends. The four functions are
+  trusted. `e.category().name()`, a category reference and the program's own
+  category stay rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not

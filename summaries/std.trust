@@ -1052,6 +1052,15 @@ type std::error_condition
 std::error_condition::*
 std::make_error_code
 std::make_error_condition
+# [syserr.errcat.objects]: the category functions return a reference to an
+# object of std that lives until the program ends. name() of it, called on
+# that call itself, is std's own override (STN-170); any other call of name()
+# is a virtual call.
+std::generic_category
+std::system_category
+std::iostream_category
+std::future_category
+std::error_category::name
 
 # --- the rest of the std tail ------------------------------------------
 # [c.math]: INFINITY, NAN and HUGE_VAL are the compiler's constant builtins

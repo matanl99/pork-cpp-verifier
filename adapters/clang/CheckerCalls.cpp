@@ -2283,6 +2283,11 @@ std::expected<Checker::CallParts, std::string> Checker::callPartsOf(const Expr* 
     CallParts parts{md, sharedOwnerObject(callee->getBase()), callee->isArrow(), objectMode(*md, e),
                     argList(mc->arguments())};
     parts.dispatch = isDispatch(*mc, *md, callee->getBase());
+    // [syserr.errcat.objects]: name() on the object a std category function
+    // returns runs std's own override (cStringSource), not the program's.
+    if (parts.dispatch && md->getNameAsString() == "name" && systemStdClass(md->getParent(), "std::error_category") &&
+        stdCategoryObject(callee->getBase()))
+      parts.dispatch = false;
     return parts;
   }
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e)) {

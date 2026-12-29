@@ -491,6 +491,7 @@ class Checker {
   bool classicObservation(const CallParts& c) const;
   std::set<const VarDecl*> classicLocales_;
   static bool systemStdClass(const CXXRecordDecl* rd, const char* name);
+  static bool stdCategoryObject(const Expr* e);
   static bool constCharPointer(QualType t);
   const ParmVarDecl* cStringParam(const DeclRefExpr* dr) const;
   static bool constCharArrayRef(QualType t);
