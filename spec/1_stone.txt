@@ -2121,7 +2121,10 @@ part of the loan model (STN-62).
 STN-35  Range-for borrows
 A range-for shall be over a std::vector, std::array, std::list,
 std::forward_list, std::deque,
-std::string, std::map, std::set, their multi and unordered variants
+std::string, a std::valarray of scalars other than pointers (std::begin and
+std::end give pointers into its own array, [valarray.range]; an expression
+of valarray operators is no valarray and is rejected by the compiler as a
+range, a shift or a copy is a temporary valarray), std::map, std::set, their multi and unordered variants
 (std::multimap, std::multiset, std::unordered_map, std::unordered_set,
 std::unordered_multimap, std::unordered_multiset; "map" and "set" below
 include them), a view (a loan value such as std::span or std::initializer_list,

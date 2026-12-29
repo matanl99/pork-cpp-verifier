@@ -1247,7 +1247,12 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
   bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
                   tmpl == "std::forward_list" || tmpl == "std::inplace_vector" ||
-                  (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType());
+                  (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType()) ||
+                  // [valarray.range]: std::begin and std::end of a valarray
+                  // are pointers into its own array of scalars (no
+                  // expression template: a valarray object only).
+                  (tmpl == "std::valarray" && spec->getTemplateArgs()[0].getAsType()->isScalarType() &&
+                   !spec->getTemplateArgs()[0].getAsType()->isPointerType());
   // the multi and unordered variants as map and set (elements are
   // pair<const K, V> or K; no element moves while the loop runs).
   bool mapLike = tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::unordered_map" ||
@@ -1262,8 +1267,8 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   bool array = isOwnedArrayName(range);
   if (!span && !sequence && !associative && !array)
     return "range-for over " + types_.typeName(range->getType()) +
-           " (expected std::vector, std::inplace_vector, std::array, std::list, std::forward_list, std::deque, std::string, std::map, "
-           "std::set, a view or an array)";
+           " (expected std::vector, std::inplace_vector, std::array, std::list, std::forward_list, std::deque, std::string, "
+           "std::valarray of scalars, std::map, std::set, a view or an array)";
   std::optional<Path> container = pathOf(range);
   if (container && forwarded != nullptr) {
     container->fields.push_back(forwarded);

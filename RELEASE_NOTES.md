@@ -54,6 +54,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   a non-const closure object, and a reference or pointer to one, stay
   rejected.
 
+- **Stone: a range-for over a std::valarray of scalars** (STN-35). It was
+  "range-for over std::valarray<int> (expected ...)". The loop goes over
+  the valarray's own array through std::begin and std::end; the loan model
+  rejects a resize, an assignment or a swap of the valarray while the loop
+  borrows it, as for a std::vector. A valarray of pointers stays rejected.
+
 ### Stone and Silver
 - **Stone and Silver: a std::array filled before use** (STN-17, SLV-97).
   `std::array<int, 4> a; a.fill(7);` was "local variable 'a' is not
