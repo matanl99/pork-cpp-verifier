@@ -16,6 +16,7 @@
 #include "Dispatch.hpp"
 #include "EnumSwitch.hpp"
 #include "FlowAggregates.hpp"
+#include "Stacktrace.hpp"
 #include "FieldId.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunctionLocals.hpp"
@@ -2932,6 +2933,17 @@ class Builder {
     QualType t = fr->getRangeInit()->getType().getNonReferenceType();
     if (t->isConstantArrayType()) return true;
     if (const auto* rd = t->getAsCXXRecordDecl()) {
+      // STN-171 keeps the local owner immutable for the traversal.
+      // Bind the const entry to the trace's elements, as for a vector.
+      if (const auto* entry = library::stacktraceEntry(rd)) {
+        const auto* d = dyn_cast<DeclRefExpr>(fr->getRangeInit()->IgnoreParenImpCasts());
+        const auto* v = d ? dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+        QualType item = fr->getLoopVariable()->getType();
+        return v && v->hasLocalStorage() && !isa<ParmVarDecl>(v) && !v->getType()->isReferenceType() &&
+               item->isLValueReferenceType() && item.getNonReferenceType().isConstQualified() &&
+               !item.getNonReferenceType().isVolatileQualified() &&
+               item.getNonReferenceType()->getAsCXXRecordDecl() == entry;
+      }
       std::string name = rd->getQualifiedNameAsString();
       return name == "std::vector" || name == "std::array" || name == "std::deque";
     }

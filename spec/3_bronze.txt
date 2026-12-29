@@ -182,6 +182,11 @@ of `?:` is a reason (`flow not computed: owner moved into a parameter by
 value inside &&, || or ?:`). A destructor whose only
 statement deletes that field has no surviving output.
 
+In a range-for over the local stacktrace of STN-171, a const entry
+reference reads an element of the trace. The input assumption of current()
+remains. Parameters used in the loop body and its conditions contribute
+dependencies as usual.
+
 These are not reasons, since pork knows enough to compute the flow:
 `o->f` on a std::optional (like `(*o).f`); `push_back(std::move(v))` with a
 local or a by-value parameter v (the call may write v); `while
