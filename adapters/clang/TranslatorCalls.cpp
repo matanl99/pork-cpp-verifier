@@ -1184,18 +1184,8 @@ std::optional<Text> Translator::assignmentCall(const CallExpr& c) {
 }
 
 
-Text Translator::call(const CallExpr& c) {
-  if (auto r = callForm(c)) return *r;
-  if (auto r = gcdLcmCall(c)) return *r;
-  if (auto r = assignmentCall(c)) return *r;
-  const FunctionDecl* callee = c.getDirectCallee();
-  if (auto r = callee == nullptr ? functionPointerCall(c) : std::nullopt) return *r;  // SLV-160
-  if (callee == nullptr) return fail("indirect call");
-  if (auto r = limitsCall(c, *callee)) return *r;
-  if (auto r = fromCharsCall(c, *callee)) return *r;
-  if (auto r = toCharsCall(c, *callee)) return *r;
-  if (auto r = formatCall(c, *callee)) return *r;
-  if (auto r = sizeAccessCall(c, *callee)) return *r;
+// call: a call of a closure (operator() of a lambda).
+std::optional<Text> Translator::closureCall(const CallExpr& c, const FunctionDecl* callee) {
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && oc->getOperator() == OO_Call) {
     // STN-218: the closure as an explicit object parameter has no C form yet.
     if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
@@ -1242,6 +1232,11 @@ Text Translator::call(const CallExpr& c) {
       return name + "(" + llvm::join(args, ", ") + ")";
     }
   }
+  return std::nullopt;
+}
+
+// call: the std library's functions that have a form of their own.
+std::optional<Text> Translator::stdLibraryCall(const CallExpr& c, const FunctionDecl* callee) {
   if (pork::library::systemDeclaration(*callee))
     if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74
   if (pork::library::systemDeclaration(*callee)) {
@@ -1274,6 +1269,24 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = indirectFunction(c, *callee)) return *r;
     if (auto r = exchangeFunction(c, *callee)) return *r;
   }
+  return std::nullopt;
+}
+
+
+Text Translator::call(const CallExpr& c) {
+  if (auto r = callForm(c)) return *r;
+  if (auto r = gcdLcmCall(c)) return *r;
+  if (auto r = assignmentCall(c)) return *r;
+  const FunctionDecl* callee = c.getDirectCallee();
+  if (auto r = callee == nullptr ? functionPointerCall(c) : std::nullopt) return *r;  // SLV-160
+  if (callee == nullptr) return fail("indirect call");
+  if (auto r = limitsCall(c, *callee)) return *r;
+  if (auto r = fromCharsCall(c, *callee)) return *r;
+  if (auto r = toCharsCall(c, *callee)) return *r;
+  if (auto r = formatCall(c, *callee)) return *r;
+  if (auto r = sizeAccessCall(c, *callee)) return *r;
+  if (auto r = closureCall(c, callee)) return *r;
+  if (auto r = stdLibraryCall(c, callee)) return *r;
 
   const Expr* object = nullptr;
   unsigned first = 0;

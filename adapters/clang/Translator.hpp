@@ -1171,6 +1171,8 @@ class Translator {
   std::optional<Text> callForm(const CallExpr& c);
   std::optional<Text> gcdLcmCall(const CallExpr& c);
   std::optional<Text> assignmentCall(const CallExpr& c);
+  std::optional<Text> closureCall(const CallExpr& c, const FunctionDecl* callee);
+  std::optional<Text> stdLibraryCall(const CallExpr& c, const FunctionDecl* callee);
   std::optional<Text> stdMemberCall(const CallExpr& c, const CXXMethodDecl& member, const Expr* object, unsigned first);
   std::optional<Text> sizeAccessCall(const CallExpr& c, const FunctionDecl& callee);
   Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor);
