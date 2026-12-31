@@ -1,4 +1,4 @@
-"""Timeout diagnostics for simple factors and inlined products."""
+"""Timeout diagnostics for integer products and floating-point arithmetic."""
 from pathlib import Path
 import os
 import shutil
@@ -13,8 +13,10 @@ if not cbmc:
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     (d / "factor.hpp").write_text("inline unsigned expensive(unsigned a, unsigned b) { return a * b; }\n")
+    (d / "float_division.hpp").write_text("inline float ratio(float x, float y) { return x / y; }\n")
     src = d / "check.cpp"
     src.write_text("""#include "factor.hpp"
+#include "float_division.hpp"
 unsigned digit(unsigned a, unsigned b) {
     const unsigned d = static_cast<unsigned>(a % 10);
     return d * (b % 2 == 0 ? 2 : 1);
@@ -30,6 +32,10 @@ unsigned character(char a, unsigned b) { return (a - '0') * b; }
 unsigned large(unsigned a, unsigned b) { return (a % 65536) * b; }
 unsigned modified(unsigned a, unsigned b) { unsigned d = a % 10; d += a; return d * b; }
 unsigned caller(unsigned a, unsigned b) { return expensive(a, b); }
+float scale(float x, float y, float z) { return x * (y / z); }
+float constant(float x) { return x * 2.0f / 3.0f; }
+float compound(float x, float y, float z) { x *= y; x /= z; return x; }
+float scaled_ratio(float x, float y) { return ratio(x, y); }
 """)
     shim = d / "cbmc"
     shim.write_text(r"""#!/bin/sh
@@ -57,3 +63,12 @@ exec "$REAL_CBMC" "$@"
     for name in ("large", "modified", "expensive"):
         assert "the product at line " in verdict(name), name
     assert "the product at factor.hpp:1 (in expensive)" in verdict("caller")
+
+    for name in ("scale", "compound"):
+        line = verdict(name)
+        assert "the floating-point division at line " in line, name
+        assert "the floating-point multiplication at line " in line, name
+        assert "can make the caller's proof smaller" in line, name
+        assert line.endswith("[HLP-TIMEOUT-4]"), name
+    assert "the floating-point division at float_division.hpp:1 (in ratio)" in verdict("scaled_ratio")
+    assert verdict("constant").endswith("[HLP-TIMEOUT-1]")

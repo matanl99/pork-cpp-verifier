@@ -758,6 +758,32 @@ TEST(Silver, TimeoutWithALoopAsTheInputsSayDoesNotNameProducts) {
             "precondition that bounds them makes the proof smaller (SLV-16)");
 }
 
+TEST(Silver, FloatArithmeticHintRequiresATimeout) {
+  auto f = fn("f");
+  f.c->value().openFloatOperations = {"the floating-point division at line 3"};
+  Fixture timeout;
+  timeout.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s", true});
+  run(timeout, {f});
+  EXPECT_TRUE(timeout.verdicts.at(f.usr).reason.contains("possible proof cost from the floating-point division"));
+
+  Fixture conflictLimit;
+  conflictLimit.prover.answer = std::unexpected(pork::ProverError{"conflicts", false, 100});
+  run(conflictLimit, {f});
+  EXPECT_FALSE(conflictLimit.verdicts.at(f.usr).reason.contains("floating-point division"));
+}
+
+TEST(Silver, TimeoutNamesFloatingPointAndKeepsTheLoopHint) {
+  Fixture r;
+  r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s", true});
+  auto f = fn("f");
+  f.c->value().openRounds = {"the loop at line 2"};
+  f.c->value().openFloatOperations = {"the floating-point division at line 3"};
+  run(r, {f});
+  const auto& reason = r.verdicts.at(f.usr).reason;
+  EXPECT_TRUE(reason.contains("the loop at line 2 runs as often as the inputs say"));
+  EXPECT_TRUE(reason.contains("possible proof cost from the floating-point division"));
+}
+
 TEST(Silver, TimeoutWithoutSuchALoopKeepsItsAdvice) {
   Fixture r;
   r.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s (raise --silver-timeout)", true});

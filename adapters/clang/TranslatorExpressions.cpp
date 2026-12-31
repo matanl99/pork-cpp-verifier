@@ -657,6 +657,15 @@ Text Translator::unmarkedExpr(const Expr* e) {
         } else {
           out_.comparison.variableArithmetic = true;
         }
+      } else if (type->isRealFloatingType() && (product || op == BO_Div || op == BO_DivAssign) &&
+                 !b->getLHS()->isEvaluatable(ctx_) && !b->getRHS()->isEvaluatable(ctx_)) {
+        // SLV-192: name the operation without attributing the timeout to it.
+        if (unsigned line = ctx_.getSourceManager().getPresumedLineNumber(
+                ctx_.getSourceManager().getExpansionLoc(b->getOperatorLoc()));
+            line != 0)
+          out_.openFloatOperations.insert(std::string("the floating-point ") +
+                                          (product ? "multiplication" : "division") +
+                                          " at line " + std::to_string(line));
       }
     }
     // [expr.ass]/1: the right operand of every assignment is sequenced

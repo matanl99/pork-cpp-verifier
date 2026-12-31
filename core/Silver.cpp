@@ -353,14 +353,13 @@ unsigned long roundLine(const std::string& round) {
   return digits.empty() || digits.size() > 9 ? 0 : std::stoul(digits);
 }
 
-// SLV-16, SLV-89: what runs as often as the inputs say in a proof that got
-// no answer. A part that is there only as a contract does not run, so its
-// loops are not named. The function proved comes first, then the inlined
+// SLV-16, SLV-89, SLV-192: locate possible sources of cost in the parts
+// whose bodies run. The function proved comes first, then the inlined
 // ones, each in the order of their lines.
-std::vector<std::string> openRoundsOf(const std::vector<const CFunction*>& parts,
-                                      const std::set<const CFunction*>& asContract,
-                                      const std::map<const CFunction*, const FunctionFacts*>& facts,
-                                      std::set<std::string> CFunction::* which = &CFunction::openRounds) {
+std::vector<std::string> locatedHintsOf(const std::vector<const CFunction*>& parts,
+                                        const std::set<const CFunction*>& asContract,
+                                        const std::map<const CFunction*, const FunctionFacts*>& facts,
+                                        std::set<std::string> CFunction::* which = &CFunction::openRounds) {
   std::vector<std::string> out;
   std::vector<std::pair<unsigned long, std::string>> rest;
   const auto& root = *facts.at(parts.front());
@@ -1220,7 +1219,7 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       // inputs say is unrolled to --unwind; a precondition that bounds the
       // inputs makes the proof smaller, more time seldom does.
       if (v.limitHit && !failures.error().notRun) {
-        std::vector<std::string> open = openRoundsOf(work[i].parts, work[i].asContract, factsOf);
+        std::vector<std::string> open = locatedHintsOf(work[i].parts, work[i].asContract, factsOf);
         auto listed = [](const std::vector<std::string>& all) {
           std::string named;
           std::size_t k = 0;
@@ -1236,11 +1235,19 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
         // the product need not be the reason.
         if (open.empty() && failures.error().timedOut) {
           std::vector<std::string> products =
-              openRoundsOf(work[i].parts, work[i].asContract, factsOf, &CFunction::openProducts);
+              locatedHintsOf(work[i].parts, work[i].asContract, factsOf, &CFunction::openProducts);
           if (!products.empty())
             v.reason += "; " + listed(products) + (products.size() == 1 ? " multiplies" : " multiply") +
                         " two values that the inputs choose: a precondition that bounds one of them makes the "
                         "proof smaller (SLV-192)";
+        }
+        if (failures.error().timedOut) {
+          auto arithmetic = locatedHintsOf(work[i].parts, work[i].asContract, factsOf,
+                                           &CFunction::openFloatOperations);
+          if (!arithmetic.empty())
+            v.reason += "; possible proof cost from " + listed(arithmetic) +
+                        ". Moving the arithmetic to a helper with a contract can make the caller's proof "
+                        "smaller (SLV-192)";
         }
         if (!open.empty()) {
           std::string named = listed(open);

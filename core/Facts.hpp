@@ -335,6 +335,9 @@ struct CFunction {
   // product at line 5". A prover handles such a product bit by bit; a
   // timeout names them.
   std::set<std::string> openProducts;
+  // SLV-192: floating-point multiplications and divisions with two
+  // nonconstant operands. These are possible sources of cost on a timeout.
+  std::set<std::string> openFloatOperations;
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;

@@ -4010,7 +4010,7 @@ The run shall name how many answers it saved (`pork: silver: saved N of M
 answers (<dir>)`). --silver-cache with an empty directory leaves the saved
 results untouched.
 
-SLV-192  A timeout names products of two values  [test: Silver.InlinedHintsKeepTheirFunctionAndFile, Silver.TimeoutNamesTheProductOfTwoValues, Silver.TimeoutWithALoopAsTheInputsSayDoesNotNameProducts, TextReport.HelpForATimeoutOnAProduct, Diamond.TimeoutNamesProductsOnlyInTheEqualityQuestion]
+SLV-192  A timeout names potentially expensive arithmetic  [test: product_hints, Silver.InlinedHintsKeepTheirFunctionAndFile, Silver.TimeoutNamesTheProductOfTwoValues, Silver.TimeoutWithALoopAsTheInputsSayDoesNotNameProducts, TextReport.HelpForATimeoutOnAProduct, Diamond.TimeoutNamesProductsOnlyInTheEqualityQuestion]
 A prover handles an integer product bit by bit, and showing that a product
 computed in parts equals the whole product is beyond the provers already
 for two 16-bit values. When a proof times out, has no loop or recursion
@@ -4033,6 +4033,13 @@ question that times out is the one that runs the two bodies (`domain
 covered, timeout`). A timeout in the questions about the domain before it,
 which hold only the preconditions, names no product. The verdict and the
 level do not change.
+
+On a Silver timeout, the reason shall also name floating-point division and
+multiplication with two nonconstant operands, including compound assignments
+and operations in a body inlined into the proof. Name their locations as
+above. Present the operations as a possible proof cost and suggest moving
+them into a helper with a contract. Keep the loop hint when it applies and
+keep the arithmetic checks unchanged.
 
 SLV-193  The inputs of a finding: --silver-counterexample  [test: CbmcProver.CounterexampleShowsASizeAsANumberAndKeepsTheOmittedLine, silver_counterexample]
 With --silver-counterexample (cbmc), the lines under a verdict that is
