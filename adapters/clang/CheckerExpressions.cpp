@@ -1279,7 +1279,7 @@ bool Checker::removesConst(const CastExpr& c) {
   QualType from = c.getSubExpr()->getType(), to = c.getType();
   if (c.getSubExpr()->isGLValue() && c.isGLValue())  // (int&)x: objektets egen typ
     return from.isConstQualified() && !to.isConstQualified();
-  for (int depth = 0; depth < 4; ++depth) {
+  for (;;) {  // every pointer level: the type ends
     const auto* fp = from->getAs<PointerType>();
     const auto* tp = to->getAs<PointerType>();
     if (fp == nullptr || tp == nullptr) return false;
@@ -1301,7 +1301,8 @@ Reason Checker::dynamicCast(const CXXDynamicCastExpr& dc) {
   const ASTContext& ctx = types_.context();
   const FunctionDecl* fn = nullptr;
   DynTypedNodeList parents = const_cast<ASTContext&>(ctx).getParents(dc);
-  for (int guard = 0; !parents.empty() && guard < 256 && fn == nullptr; ++guard) {
+  // The whole way up: the parents end at the translation unit.
+  while (!parents.empty() && fn == nullptr) {
     if (const auto* f = parents[0].get<FunctionDecl>()) fn = f;
     else if (const auto* l = parents[0].get<LambdaExpr>()) fn = l->getCallOperator();
     else parents = const_cast<ASTContext&>(ctx).getParents(parents[0]);
