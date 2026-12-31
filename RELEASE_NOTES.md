@@ -412,6 +412,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes to the output
 
+- **Silver: a caught throw in a callee is not an error** (SLV-43). Silver
+  does not follow a throw out of a called function, so a caller whose
+  handler catches it got `not silver (error): throw std::out_of_range is
+  reachable`, as if the caller had a run-time error. When every call that
+  can reach the throw, directly or through further calls, is in a try
+  block with a handler that catches its class, the reason is now `not
+  silver (not supported yet): Silver does not handle a throw in 'f' that a
+  handler in this function catches yet`. A throw that some call reaches
+  without such a handler, or that would leave a `noexcept` function on
+  the way (std::terminate), is still an error. Neither is Silver.
+
 - **--verdicts-out: proof events as the proofs finish.** With `--silver`,
   the file now gets a line as soon as each function's first safety proof
   finishes (`{"event": "proof", "name": ..., "loc": ..., "result": "no
