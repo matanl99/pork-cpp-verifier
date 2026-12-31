@@ -421,14 +421,16 @@ std::expected<Checker::ArrayPart, std::string> Checker::arrayPart(const Expr* a)
 // not given at all.
 Reason Checker::recordArrayPart(ArrayPart p) {
   // A local reference is the array it is bound to (`auto& b = a;`, also in
-  // several steps); bound to anything else it may be any array.
+  // any number of steps); bound to anything else, or to itself, it may be
+  // any array.
   p.root = p.array;
-  for (int steps = 0; steps < 64; ++steps) {
+  std::set<const ValueDecl*> seen;
+  for (;;) {
     const auto* vd = dyn_cast<VarDecl>(p.root);
     if (vd == nullptr || isa<ParmVarDecl>(vd) || !vd->getType()->isReferenceType()) break;
     const Expr* init = vd->getInit() != nullptr ? vd->getInit()->IgnoreParenImpCasts() : nullptr;
     const auto* d = dyn_cast_or_null<DeclRefExpr>(init);
-    if (d == nullptr || !isa<VarDecl>(d->getDecl())) {
+    if (d == nullptr || !isa<VarDecl>(d->getDecl()) || !seen.insert(vd).second) {
       p.unknown = true;
       break;
     }
