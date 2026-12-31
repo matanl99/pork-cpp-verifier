@@ -90,3 +90,36 @@ With --gold, the summary line shall count the Gold functions (`4 silver,
 --verdicts-out shall give each function a `gold` field:
 `proved`, `nonrestricting`, `unknown`, `no-post`, `not-silver` or
 `not-run`. Without --gold there is no Gold question and no `gold` field.
+
+GLD-8  Functions with a declared exit  [test: pork_gold]
+For a Silver function with a proved declared exit (PORK_THROWS_IF,
+SLV-244 to SLV-249), Pork shall ask the Gold question of GLD-2 on the
+normal exit only: an allowed input and a normal outcome (a result and
+the other outputs, varied as in GLD-2) that make the explicit
+postconditions false. The guard does not take part, because a true
+guard still permits a normal return, which must meet the
+postconditions (SLV-245). A witness gives `gold (throws E if g)`; the
+clause stays in the verdict as Silver gives it. The question uses the
+exceptional contract's entry, not a normal-only one, and never calls the
+implementation.
+The exceptional clause is a permission, not a promise: the contract does
+not say that the function throws when the guard holds. So Gold shall not
+claim that the exit kind is determined by the input. With --gold, Pork
+shall also report under the verdict whether the guard excludes an
+allowed input (`exit guard: excludes some input` or `holds for every
+input`, `exit_guard_restricts` in --verdicts-out: `yes`, `no`,
+`unknown`), which changes no level.
+GLD-5 asks its question over the pair (exit kind, result): two outcomes
+for one allowed input are the exceptional exit, admitted where the guard
+holds, and each normal result that meets the postconditions. The answer
+is `multiple` when some allowed input admits two of them, and the
+example names the input and both outcomes.
+For example, `count(int n)` with `PORK_THROWS_IF(std::runtime_error, n
+< 0)` and `PORK_POST(int r, r == n && r >= 0)` is `gold (throws
+std::runtime_error if n < 0)`, `exit guard: excludes some input`, and
+`at-most-one`: at n = -1 only the exit is admitted (no normal result
+meets r >= 0), at n = 0 only the normal result 0. With
+`PORK_POST(int r, r == n)` instead it is still gold but `multiple`
+(n = -1 admits the exit and the normal result -1). With `PORK_POST(int
+r, r == r)` it stays `silver (throws ...): not gold: POST excludes no
+output in the model`.

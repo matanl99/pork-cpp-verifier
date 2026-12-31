@@ -5043,10 +5043,11 @@ guard or proof shall invalidate dependent cached answers and require
 rechecking any dependent exported contract before reuse. A consumer
 that cannot preserve both alternatives shall decline the affected
 operation. In particular do not export or import a normal-only receipt
-or interface summary for a declared exit. The first version shall
-decline Gold, Diamond and equivalence proofs for functions with declared
-escaping exits. A product assessment shall keep the exceptional clause
-visible or decline the assessment.
+or interface summary for a declared exit. Gold asks its question of
+the normal exit (GLD-8). The first version shall decline Diamond and
+equivalence proofs for functions with declared escaping exits. A
+product assessment shall keep the exceptional clause visible or decline
+the assessment.
 
 == Examples for SLV-244 to SLV-249 (planned) ==
 
