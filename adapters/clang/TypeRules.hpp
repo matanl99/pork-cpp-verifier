@@ -30,6 +30,7 @@
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -512,14 +513,19 @@ class TypeRules {
     return std::nullopt;
   }
   // A search through a type at any depth: `open` holds the classes being
-  // looked at further up (one met again adds nothing there), `done` the
-  // answers already known, so a class met many times is looked at once.
-  // `cut` says that an answer relied on an open class: such a "no" holds
-  // only inside the search that cut it and is not kept.
+  // looked at further up, with their depth (one met again adds nothing
+  // there), `done` the answers already known, so a class met many times is
+  // looked at once. `low` is the smallest depth of an open class an answer
+  // relied on, as a lowlink in Tarjan's search for strongly connected
+  // components: a "no" that relied on a class further up holds only inside
+  // the search of that class and is not kept. One that relied only on the
+  // class itself (a CRTP base `struct S : Tag<S>`) is final once the class
+  // is closed, and is kept.
   struct TypeSearch {
-    std::set<const CXXRecordDecl*> open;
+    static constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::map<const CXXRecordDecl*, std::size_t> open;
     std::map<const CXXRecordDecl*, bool> done;
-    bool cut = false;
+    std::size_t low = none;
   };
   bool borrows(QualType t, TypeSearch& search) {
     t = t.getCanonicalType();
@@ -557,11 +563,12 @@ class TypeRules {
   template <class Part>
   bool searchClass(const CXXRecordDecl& rd, TypeSearch& search, Part part) {
     if (auto it = search.done.find(&rd); it != search.done.end()) return it->second;
-    if (!search.open.insert(&rd).second) {
-      search.cut = true;
+    const std::size_t depth = search.open.size();
+    if (auto [it, fresh] = search.open.emplace(&rd, depth); !fresh) {
+      search.low = std::min(search.low, it->second);
       return false;
     }
-    const bool outerCut = std::exchange(search.cut, false);
+    const std::size_t outerLow = std::exchange(search.low, TypeSearch::none);
     bool out = false;
     if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(&rd))
       for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
@@ -575,8 +582,11 @@ class TypeRules {
       for (const CXXBaseSpecifier& b : rd.bases()) out = out || part(b.getType());
     }
     search.open.erase(&rd);
-    if (out || !search.cut) search.done.emplace(&rd, out);
-    search.cut = search.cut || outerCut;
+    // Relied on nothing further up: final. Otherwise the class further up
+    // gives the answer, and this one is worked out again from outside.
+    const bool final = search.low >= depth;
+    if (out || final) search.done.emplace(&rd, out);
+    search.low = std::min(final ? TypeSearch::none : search.low, outerLow);
     return out;
   }
   // A std view or iterator whose element access (operator*, or operator[]

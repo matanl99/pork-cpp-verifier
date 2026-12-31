@@ -85,7 +85,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   initialisation sets every field, and whether it carries loans was
   worked out again for each copy of a class in it, which grows
   exponentially with the depth: a type of 16 levels of two fields each
-  took 3 s for a copy and an assignment. Each class is now judged once.
+  took 3 s for a copy and an assignment. Each class is now judged once,
+  also one that names itself through a CRTP base (`struct S : Tag<S>`),
+  and so is whether a value may write elsewhere in the flow.
 
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
