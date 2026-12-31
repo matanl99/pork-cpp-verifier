@@ -7918,3 +7918,32 @@ when a trust file names the function: `calls std::destroy, a raw-storage
 algorithm ([specialized.algorithms]) that begins or ends the lifetime of
 objects, which Stone does not follow: make and destroy the objects through
 a container (std::vector, std::optional) (STN-263)`.
+
+STN-264  std::function parameters with the unit's targets
+A std::function parameter, by value or by const reference, of a free
+function (not a member, not a template) with internal linkage (static, or
+in an anonymous namespace) has its targets known in the unit, as a
+function pointer parameter of STN-223 does. Every call of the function in
+the unit gives it a lambda, the name of a function, nullptr or the default
+(an empty one), a local std::function whose values are all seen in the
+caller (SLV-174), or such a parameter of the caller passed on
+(`return apply(g, a);`), and the function is only called, never named
+otherwise. The calls are found in every body, initializer and default
+argument of the unit, local classes included. In the body the parameter
+is only called, tested (operator bool) or passed on to such a parameter
+of the program; a copy into a local, a capture or any other use leaves
+its targets unknown. The targets are the lambdas and functions those
+calls give, and those of the locals and parameters passed on. Each lambda
+target is a lambda of STN-199 or STN-200 that is not generic, not mutable
+and captures no this, and each target takes the signature's parameters by
+value and returns its type.
+The Stone verdict does not change: a call through the parameter is a
+dispatching call of STN-199, which reaches every conversion to a
+std::function of its signature in the program, a superset of these
+targets. Silver translates it with the known targets (SLV-241). With
+external linkage, or with a call that gives the parameter anything else
+(a std::function parameter of a function with external linkage, a
+std::function member, a copy made elsewhere), the targets are not known
+and the reason says why (`'f' is a parameter of 'apply', which another
+file may call with other callables: make it static or put it in an
+anonymous namespace`).

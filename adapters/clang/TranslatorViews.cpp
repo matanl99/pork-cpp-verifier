@@ -1539,6 +1539,7 @@ Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* ar
                                                          def->getParamDecl(i)->getType()->isFunctionPointerType() &&
                                                          localFunctionPointer(*def->getParamDecl(i)))
     return functionPointerArgument(*def->getParamDecl(i), arg);
+  if (const ParmVarDecl* sp = stdFunctionParameterAt(callee, i)) return stdFunctionParamArgument(*sp, arg);  // SLV-241
   if (i < callee.getNumParams() && viaPointer(callee.getParamDecl(i)->getType(), &callee))
     return pointerArgument(callee.getParamDecl(i)->getType(), arg);
   if (i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isPointerType())

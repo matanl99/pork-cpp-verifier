@@ -1482,6 +1482,9 @@ Text Translator::call(const CallExpr& c) {
     if (pt->isFunctionPointerType() && def != nullptr && localFunctionPointer(*def->getParamDecl(pi))) {
       TRY(a, functionPointerArgument(*def->getParamDecl(pi), c.getArg(i)));  // SLV-173
       add(a);
+    } else if (const ParmVarDecl* sp = stdFunctionParameterAt(*callee, pi)) {
+      TRY(a, stdFunctionParamArgument(*sp, c.getArg(i)));  // SLV-241
+      add(a);
     } else if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
       add(cStringLiteral(*lit));
     } else if (viaPointer(pt, callee)) {

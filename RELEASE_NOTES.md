@@ -13,6 +13,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   a branch. Silver now reports the format limit, including for
   std::complex<long double>.
 
+- **Silver: std::function parameters with the unit's targets** (STN-264,
+  SLV-241). A call through a std::function parameter was a dispatching
+  call, so `static int apply(const std::function<int(int)>& f, int a)
+  { return f(a); }` and every function that called it were not Silver.
+  When the function has internal linkage, and every call in its file
+  gives it a lambda, a function name, a local std::function or such a
+  parameter passed on, its targets are known. The parameter is then
+  translated like a local std::function: the function is proved for each
+  target, with any value of the lambdas' captures, and a caller's proof
+  passes its real captures. With external linkage, or with any other
+  argument, the reason says why the targets are not known.
+
 - **Stone: an element's operator< is checked however deeply it is nested**
   (STN-177). The search for the class whose own operator< sorts or keys
   stopped after four levels of std::pair, std::tuple, std::optional and

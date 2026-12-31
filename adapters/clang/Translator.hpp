@@ -1581,6 +1581,11 @@ class Translator {
   std::map<const VarDecl*, std::shared_ptr<FunctionGroup>> stdFunctions_;
   bool stdFunctionsScanned_ = false;
   void scanStdFunctions();
+  void captureReason(FunctionGroup& g);
+  Text stdFunctionParameterInput(const ParmVarDecl& p, const std::string& slot, std::string& setup,
+                                 std::vector<std::string>& suffixes);  // SLV-241
+  Text stdFunctionParamArgument(const ParmVarDecl& param, const Expr* arg);  // SLV-241
+  Text capturedHavoc(const ParmVarDecl& p);  // SLV-241
   std::expected<FunctionSource, std::string> functionSource(const VarDecl& v, const Expr* e, bool converting);
   const VarDecl* stdFunctionVar(const Expr* e);
   std::string captureSlot(const VarDecl& v, std::size_t j, const VarDecl& captured);

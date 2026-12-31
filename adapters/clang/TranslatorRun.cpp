@@ -401,6 +401,7 @@ std::expected<CFunction, std::string> Translator::run() {
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
       if (pointers_.contains(p) || p->getName().empty()) continue;
+      if (stdFunctions_.contains(p)) continue;  // SLV-241: never changed, no value to copy
       std::string copy = "pork_old_" + varName(*p, i);
       if (p->getType()->isPointerType()) {  // SLV-50: pekarvärdet vid ingången
         TRY(pt, pointerCType(p->getType()));
@@ -558,6 +559,13 @@ std::expected<CFunction, std::string> Translator::run() {
     }
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
+      // SLV-241: a call of the target may write what its captures by
+      // reference name.
+      if (stdFunctions_.contains(p)) {
+        TRY(h, capturedHavoc(*p));
+        c += h;
+        continue;
+      }
       // the elements of a std::span<T> parameter get new values, as
       // the object behind a T&: the function may have written them.
       if (const auto* ss = silverSpanSpec(p->getType().getNonReferenceType()); ss != nullptr && writableSpan(*ss)) {

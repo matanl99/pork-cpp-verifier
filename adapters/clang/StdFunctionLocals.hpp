@@ -5,7 +5,8 @@
 // such local, called, tested (operator bool) or given to std::transform or
 // std::for_each, and given only function names, lambdas, nullptr, the
 // default or such a local. The locals a copy joins share one list of
-// targets (a group).
+// targets (a group). With passOn (SLV-241) a local may also be handed to a
+// std::function parameter of a function of the program.
 
 #include "FunctionPointer.hpp"
 #include "MutableLambda.hpp"
@@ -43,6 +44,7 @@ struct StdFunctionGroup {
   std::vector<StdFunctionTarget> targets;
   std::string reason;   // why the group is not followed; empty: it is
   bool inAlgorithm = false;  // a local of it is given to std::transform or std::for_each
+  bool mayBeEmpty = false;   // a local of it is made or set empty
 };
 
 inline const clang::Expr* peelTemporary(const clang::Expr* e) {
@@ -75,9 +77,10 @@ inline bool stdFunctionLocalVar(const clang::VarDecl& vd) {
          stdFunctionClass(vd.getType()->getAsCXXRecordDecl()) != nullptr;
 }
 
-// The operator() of std::function<Sig> for the type of v.
+// The operator() of std::function<Sig> for the type of v (a reference for
+// a parameter of SLV-241).
 inline const clang::CXXMethodDecl* stdFunctionSignature(const clang::VarDecl& v) {
-  const auto* rd = stdFunctionClass(v.getType()->getAsCXXRecordDecl());
+  const auto* rd = stdFunctionClass(v.getType().getNonReferenceType()->getAsCXXRecordDecl());
   return rd != nullptr ? stdFunctionCallOperator(*rd) : nullptr;
 }
 
@@ -143,7 +146,48 @@ inline std::expected<StdFunctionSource, std::string> stdFunctionInit(const clang
   return std::unexpected("std::function '" + v.getNameAsString() + "' initialised in a way that is not followed yet");
 }
 
-inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFunctionLocals(const clang::FunctionDecl& fd) {
+// A std::function parameter (callableParameter) of a free function that is
+// not a template.
+inline const clang::ParmVarDecl* stdFunctionParameter(const clang::VarDecl& v) {
+  using namespace clang;
+  const auto* p = dyn_cast<ParmVarDecl>(&v);
+  if (p == nullptr || !callableParameter(*p)) return nullptr;
+  const auto* fn = dyn_cast_or_null<FunctionDecl>(p->getParentFunctionOrMethod());
+  if (fn == nullptr || isa<CXXMethodDecl>(fn) || fn->getTemplatedKind() != FunctionDecl::TK_NonTemplate) return nullptr;
+  return p;
+}
+
+// Parameter k of the definition of callee, when it is such a parameter of
+// a function of the program.
+inline const clang::ParmVarDecl* stdFunctionParameterAt(const clang::FunctionDecl& callee, unsigned k) {
+  const clang::FunctionDecl* def = callee.getDefinition();
+  if (def == nullptr || k >= def->getNumParams() || pork::library::systemDeclaration(*def)) return nullptr;
+  return stdFunctionParameter(*def->getParamDecl(k));
+}
+
+// The DeclRefExpr of a std::function local or parameter handed to a
+// parameter of this kind (stdFunctionParameterAt) in the call c, or nullptr.
+inline const clang::DeclRefExpr* stdFunctionPassedOn(const clang::CallExpr& c, unsigned k) {
+  using namespace clang;
+  const FunctionDecl* f = c.getDirectCallee();
+  if (f == nullptr || isa<CXXOperatorCallExpr>(c) || k >= c.getNumArgs()) return nullptr;
+  const ParmVarDecl* to = stdFunctionParameterAt(*f, k);
+  if (to == nullptr) return nullptr;
+  const Expr* e = peelTemporary(c.getArg(k));
+  if (const auto* ce = dyn_cast<CXXConstructExpr>(e);
+      ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+    e = peelTemporary(ce->getArg(0));
+  const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  if (dr == nullptr || dr->refersToEnclosingVariableOrCapture()) return nullptr;
+  const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+  if (v == nullptr || !f->getASTContext().hasSameType(v->getType().getNonReferenceType().getUnqualifiedType(),
+                                                      to->getType().getNonReferenceType().getUnqualifiedType()))
+    return nullptr;
+  return dr;
+}
+
+inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFunctionLocals(const clang::FunctionDecl& fd,
+                                                                                          bool passOn = false) {
   using namespace clang;
   std::map<const VarDecl*, std::shared_ptr<StdFunctionGroup>> out;
   const Stmt* body = fd.getBody();
@@ -201,6 +245,12 @@ inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFun
           f != nullptr && pork::library::systemDeclaration(*f) &&
           (f->getQualifiedNameAsString() == "std::transform" || f->getQualifiedNameAsString() == "std::for_each"))
         if (const VarDecl* v = localOf(callableArgument(ce->getArg(ce->getNumArgs() - 1)))) inAlgorithm.insert(v);
+    // SLV-241: with passOn, handed to a std::function parameter of a
+    // function of the program (whose targets include the local's).
+    if (const auto* ce = dyn_cast<CallExpr>(s); ce != nullptr && passOn)
+      for (unsigned k = 0; k < ce->getNumArgs(); ++k)
+        if (const DeclRefExpr* dr = stdFunctionPassedOn(*ce, k))
+          if (const auto* v = dyn_cast<VarDecl>(dr->getDecl()); v != nullptr && stdFunctionLocalVar(*v)) used.insert(dr);
     if (const auto* dr = dyn_cast<DeclRefExpr>(s)) refs.push_back(dr);
     for (const Stmt* c : s->children()) walk(c);
   };
@@ -232,7 +282,10 @@ inline std::map<const clang::VarDecl*, std::shared_ptr<StdFunctionGroup>> stdFun
     const CXXMethodDecl* sig = stdFunctionSignature(*v);
     if (sig == nullptr && g.reason.empty()) g.reason = "std::function '" + v->getNameAsString() + "' without a call operator";
     for (const StdFunctionSource& s : sources[v]) {
-      if (s.fn == nullptr && s.lambda == nullptr) continue;
+      if (s.fn == nullptr && s.lambda == nullptr) {
+        if (s.copy == nullptr) g.mayBeEmpty = true;
+        continue;
+      }
       if (std::ranges::any_of(g.targets, [&](const StdFunctionTarget& t) { return t.fn == s.fn && t.lambda == s.lambda; }))
         continue;
       g.targets.push_back(StdFunctionTarget{s.fn, s.lambda});

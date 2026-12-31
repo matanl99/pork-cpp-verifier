@@ -5,6 +5,7 @@
 #include "DiamondBuffer.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunction.hpp"
+#include "StdFunctionParameters.hpp"
 #include "MainArgs.hpp"
 #include "OwnerAssignment.hpp"
 
@@ -169,14 +170,29 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
                  std::to_string(targets->size()) + ");\n";
       continue;
     }
-    // SLV-34, SLV-174: a call through a std::function parameter dispatches
-    // to the targets of every conversion in the program, and Silver binds
-    // none of them to the call. Say so, with the forms that are proved.
+    // SLV-241: a std::function parameter whose targets the unit's calls
+    // give (STN-264): the index of its target and the slots of the captures.
+    if (const ParmVarDecl* sp = stdFunctionParameter(*p)) {
+      std::vector<std::string> suffixes;
+      TRY(cparams, stdFunctionParameterInput(*sp, h, harness, suffixes));
+      add(cparams);
+      for (const std::string& s : suffixes) {
+        binding.a.argument += ", " + binding.a.variable + s;
+        binding.b.argument += ", " + binding.b.variable + s;
+      }
+      continue;
+    }
+    // SLV-34, SLV-174: a call through any other std::function parameter
+    // dispatches to the targets of every conversion in the program, and
+    // Silver binds none of them to the call. Say so, with the forms that
+    // are proved.
     if (stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr)
       return fail("std::function parameter '" + name +
-                  "' whose targets are not known: a call through it dispatches (SLV-34). A local std::function "
-                  "given its lambdas in the function (SLV-174), or a function pointer parameter of a function "
-                  "with internal linkage (SLV-173), is proved");
+                  "' whose targets are not known: a call through it dispatches (SLV-34). A std::function parameter "
+                  "of a free function with internal linkage that the unit's calls give lambdas, functions or local "
+                  "std::function objects (SLV-241), a local std::function given its lambdas in the function "
+                  "(SLV-174), or a function pointer parameter of a function with internal linkage (SLV-173), is "
+                  "proved");
     // STN-254: `const T (*a)[n]` is {size, data}: data points to the first of
     // size elements of an object of its own (any valid values), or is null
     // if the function does not require otherwise. Its precondition (below)

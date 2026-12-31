@@ -1,7 +1,9 @@
 // SLV-174: a local std::function whose values are all seen in the function.
+// SLV-241: a std::function parameter whose targets the unit's calls give.
 #include "Translator.hpp"
 #include "FunctionPointer.hpp"
 #include "StdFunctionLocals.hpp"
+#include "StdFunctionParameters.hpp"
 
 using namespace clang;
 
@@ -29,19 +31,175 @@ std::expected<Translator::FunctionSource, std::string> Translator::functionSourc
 void Translator::scanStdFunctions() {
   if (stdFunctionsScanned_) return;
   stdFunctionsScanned_ = true;
-  stdFunctions_ = stdFunctionLocals(fd_);
-  for (auto& [v, g] : stdFunctions_)
-    for (const FunctionTarget& t : g->targets)
-      if (t.lambda != nullptr && g->reason.empty())
-        for (const LambdaCapture& cap : t.lambda->captures()) {
-          if (cap.capturesThis()) {
-            g->reason = std::string("a lambda in a std::function that ") + starThisReason;
-          } else if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
-                     cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType())) {
-            g->reason = "a lambda in a std::function that copies " + cv->getType().getAsString() +
-                        ", which runs a user-provided copy constructor (not translated yet)";
-          }
+  for (auto& [v, g] : stdFunctionLocals(fd_, true)) {
+    stdFunctions_[v] = g;
+    captureReason(*g);
+  }
+}
+
+// A capture of this, or a copy that runs a user-provided copy constructor,
+// leaves the group untranslated.
+void Translator::captureReason(FunctionGroup& g) {
+  for (const FunctionTarget& t : g.targets)
+    if (t.lambda != nullptr && g.reason.empty())
+      for (const LambdaCapture& cap : t.lambda->captures()) {
+        if (cap.capturesThis()) {
+          g.reason = std::string("a lambda in a std::function that ") + starThisReason;
+        } else if (const auto* cv = dyn_cast<VarDecl>(cap.getCapturedVar());
+                   cap.getCaptureKind() == LCK_ByCopy && cv != nullptr && userMove(cv->getType())) {
+          g.reason = "a lambda in a std::function that copies " + cv->getType().getAsString() +
+                     ", which runs a user-provided copy constructor (not translated yet)";
         }
+      }
+}
+
+// SLV-241: a std::function parameter whose targets are known (STN-264) is
+// the index of its target among them (-1: empty, only when a call may give
+// an empty one) and a slot for each capture of each lambda target, as a
+// local of SLV-174. The C parameters, and for the harness any target and
+// for each slot any valid value: a copy, or the address of an object of
+// its own.
+Text Translator::stdFunctionParameterInput(const ParmVarDecl& p, const std::string& slot, std::string& setup,
+                                           std::vector<std::string>& suffixes) {
+  auto known = stdFunctionParamTargets(p);
+  if (!known)
+    return fail("std::function parameter '" + varName(p) + "' whose targets are not known: a call through it "
+                "dispatches (SLV-34), and " + known.error() + ". A std::function parameter of a function with "
+                "internal linkage that the unit's calls give lambdas, functions or local std::function objects "
+                "(SLV-241), a local std::function given its lambdas in the function (SLV-174), or a function "
+                "pointer parameter of a function with internal linkage (SLV-173), is proved");
+  scanStdFunctions();
+  auto g = std::make_shared<FunctionGroup>();
+  g->targets = known->targets;
+  g->mayBeEmpty = known->mayBeEmpty;
+  captureReason(*g);
+  if (!g->reason.empty()) return fail(g->reason);
+  stdFunctions_[&p] = g;
+  std::string name = varName(p);
+  std::string params = "int " + name;
+  setup += "  int " + slot + " = " + nondet("int") + ";\n  __CPROVER_assume(" + slot +
+           (known->mayBeEmpty ? " >= -1" : " >= 0") + " && " + slot + " < " + std::to_string(g->targets.size()) +
+           ");\n";
+  for (std::size_t j = 0; j < g->targets.size(); ++j)
+    if (g->targets[j].lambda != nullptr)
+      for (const LambdaCapture& cap : g->targets[j].lambda->captures()) {
+        const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
+        QualType vt = cv->getType().getNonReferenceType().getUnqualifiedType();
+        TRY(ct, cType(vt));
+        std::string suffix = captureSlot(p, j, *cv).substr(name.size());
+        std::string h = slot + suffix;
+        suffixes.push_back(suffix);
+        if (cap.getCaptureKind() == LCK_ByRef) {
+          params += ", " + ct + " *" + name + suffix;
+          setup += input(vt, ct, h + "__obj") + assumeValid(vt, h + "__obj") + "  " + ct + " *" + h + " = &" + h +
+                   "__obj;\n";
+        } else {
+          params += ", " + ct + " " + name + suffix;
+          setup += input(vt, ct, h) + assumeValid(vt, h);
+        }
+      }
+  return params;
+}
+
+// SLV-241: in the contract version, new values for the objects the
+// captures by reference of p's targets name (a slot that is 0 names none).
+Text Translator::capturedHavoc(const ParmVarDecl& p) {
+  const FunctionGroup& g = *stdFunctions_.at(&p);
+  std::string out;
+  for (std::size_t j = 0; j < g.targets.size(); ++j)
+    if (g.targets[j].lambda != nullptr)
+      for (const LambdaCapture& cap : g.targets[j].lambda->captures()) {
+        if (cap.getCaptureKind() != LCK_ByRef) continue;
+        const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
+        std::string slot = captureSlot(p, j, *cv);
+        TRY(h, havocInto(cv->getType().getNonReferenceType(), "(*" + slot + ")", true, true));
+        if (!h.empty()) out += "  if (" + slot + " != 0) {\n" + h + "  }\n";
+      }
+  return out;
+}
+
+// SLV-241: the C arguments for a std::function parameter of STN-264: the
+// index of the target among the parameter's, and its slots. A lambda gives
+// its captures (copies now, or addresses); a local std::function or a
+// parameter passed on gives the slots of the target it holds, its index
+// mapped; the other slots get any value.
+Text Translator::stdFunctionParamArgument(const ParmVarDecl& param, const Expr* arg) {
+  auto known = stdFunctionParamTargets(param);
+  if (!known) {
+    const auto* owner = dyn_cast_or_null<FunctionDecl>(param.getParentFunctionOrMethod());
+    return fail("std::function parameter '" + param.getNameAsString() + "' of '" +
+                (owner != nullptr ? displayName(*owner) : std::string("?")) + "' whose targets are not known: a call through it dispatches (SLV-34), and " + known.error());
+  }
+  auto given = stdFunctionArgumentOf(param, arg);
+  if (!given) return fail(given.error());
+  scanStdFunctions();
+  const std::vector<FunctionTarget>& targets = known->targets;
+  auto indexOf = [&](const FunctionTarget& t) -> std::optional<std::size_t> {
+    auto it = std::ranges::find_if(targets, [&](const FunctionTarget& u) { return u.fn == t.fn && u.lambda == t.lambda; });
+    if (it == targets.end()) return std::nullopt;
+    return static_cast<std::size_t>(it - targets.begin());
+  };
+  // The holder's targets and its C name, for a local or a parameter passed on.
+  const VarDecl* holder = given->source.copy != nullptr ? given->source.copy : given->param;
+  const std::vector<FunctionTarget>* held = nullptr;
+  if (holder != nullptr) {
+    auto it = stdFunctions_.find(holder);
+    if (it == stdFunctions_.end()) return fail("std::function '" + varName(*holder) + "' not seen in the function");
+    if (!it->second->reason.empty()) return fail(it->second->reason);
+    held = &it->second->targets;
+  }
+  std::string index;
+  std::size_t chosen = targets.size();
+  if (held != nullptr) {
+    std::string sel = varName(*holder);
+    index = "-1";
+    for (std::size_t j = held->size(); j-- > 0;) {
+      auto k = indexOf((*held)[j]);
+      if (!k) return fail("a target of '" + varName(*holder) + "' outside the known targets of '" + param.getNameAsString() + "'");
+      index = "(" + sel + " == " + std::to_string(j) + " ? " + std::to_string(*k) + " : " + index + ")";
+    }
+  } else if (given->source.fn == nullptr && given->source.lambda == nullptr) {
+    index = "-1";
+  } else {
+    auto k = indexOf(FunctionTarget{given->source.fn, given->source.lambda});
+    if (!k) return fail("a callable outside the known targets of '" + param.getNameAsString() + "'");
+    chosen = *k;
+    index = std::to_string(*k);
+  }
+  std::string out = index;
+  for (std::size_t j = 0; j < targets.size(); ++j) {
+    const LambdaExpr* le = targets[j].lambda;
+    if (le == nullptr) continue;
+    std::optional<std::size_t> inHolder;
+    if (held != nullptr)
+      for (std::size_t m = 0; m < held->size(); ++m)
+        if ((*held)[m].lambda == le) inHolder = m;
+    for (const LambdaCapture& cap : le->captures()) {
+      const auto* cv = llvm::cast<VarDecl>(cap.getCapturedVar());
+      std::string value;
+      if (inHolder) {
+        value = captureSlot(*holder, *inHolder, *cv);
+      } else if (j == chosen) {
+        std::string n = varName(*cv);
+        if (cap.getCaptureKind() == LCK_ByRef) {
+          value = pointers_.contains(cv) ? n : "&" + n;
+        } else if (cv->isInitCapture()) {  // STN-219: [x = expr], evaluated now
+          if (cv->getInit() == nullptr) return fail("lambda init capture without an initializer");
+          TRY(x, expr(cv->getInit()));
+          value = x;
+        } else {
+          value = pointers_.contains(cv) ? "(*" + n + ")" : n;
+        }
+      } else if (cap.getCaptureKind() == LCK_ByRef) {
+        value = "0";
+      } else {
+        TRY(ct, cType(cv->getType().getNonReferenceType().getUnqualifiedType()));
+        value = nondet(ct);
+      }
+      out += ", " + value;
+    }
+  }
+  return out;
 }
 
 // The argument of a std algorithm without its copy into the parameter.
@@ -183,7 +341,11 @@ Text Translator::stdFunctionInvoke(const VarDecl& vv, const std::vector<std::str
     const FunctionTarget& t = g.targets[j];
     std::string one;
     if (t.fn != nullptr) {
-      TRY(x, targetsCall({t.fn->getDefinition() != nullptr ? t.fn->getDefinition() : t.fn}, "0", joined(""), at));
+      const FunctionDecl* def = t.fn->getDefinition() != nullptr ? t.fn->getDefinition() : t.fn;
+      TRY(x, targetsCall({def}, "0", joined(""), at));
+      // SLV-241: Stone sees a dispatching call through a parameter; the
+      // proof takes the function in as a callee.
+      if (isa<ParmVarDecl>(v)) out_.devirtualized.insert(usrOf(*def));
       one = x;
     } else {
       TRY(name, lambdaFunction(*t.lambda->getCallOperator(), t.lambda));
