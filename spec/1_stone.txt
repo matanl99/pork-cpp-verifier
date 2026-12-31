@@ -638,7 +638,9 @@ Where a const member function of a std type returns a non-const `T&` or
 protect what it refers to. Called on a const object, its result shall only
 be used for reading: converted to a value, compared, tested as bool, bound
 to a `const T&` or `const T*`, copied, passed to a by-value or `const T&`
-parameter, used to call a const member function, or returned. Any other use
+parameter, used to call a const member function, or returned. Copying an
+arithmetic value into a new object of the same type with `std::make_unique`
+counts as reading when STN-25 treats the argument as a read. Any other use
 shall be rejected. For views whose const is shallow (`std::span<T>`,
 iterators), copies and iterators are covered by STN-123. An object of an
 empty class (the function object `std::ranges::sort`, whose result on a

@@ -741,7 +741,16 @@ bool Checker::readOnlyUse(const Expr* e) const {
         if (call->getArg(i) != cur) continue;
         if (i - first >= f->getNumParams()) return false;
         QualType p = f->getParamDecl(i - first)->getType();
-        return !p->isReferenceType() || p->getPointeeType().isConstQualified();
+        if (!p->isReferenceType() || p->getPointeeType().isConstQualified()) return true;
+        // STN-70, STN-25: make_unique<T>(x) binds a forwarding reference
+        // even for a scalar copy. A read-only parameter alone is not enough:
+        // other calls can return or store a reference to x.
+        QualType source = p->getPointeeType();
+        if (!source->isArithmeticType() || f->getNumParams() != 1 ||
+            f->getQualifiedNameAsString() != "std::make_unique" || !isUniquePtrType(f->getReturnType()))
+          return false;
+        QualType element = sharedElement(f->getReturnType());
+        return !element.isNull() && ctx.hasSameUnqualifiedType(source, element) && paramMode(*f, 0) == Mode::constRef;
       }
       return false;
     }
