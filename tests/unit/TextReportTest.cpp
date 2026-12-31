@@ -1252,3 +1252,14 @@ TEST(TextReport, HelpForATimeoutOnAProduct) {
                           "makes the proof smaller (SLV-192)"),
             "HLP-TIMEOUT-3");
 }
+
+// SLV-249: the proved declared exit before the assumptions.
+TEST(TextReport, ProvedExitIsShownBeforeTheAssumptions) {
+  pork::Verdict v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.provedExitType = "std::runtime_error";
+  v.provedExitGuard = "n < 0";
+  v.assumptions = {"throws std::runtime_error"};
+  EXPECT_EQ(functionLine(v).out,
+            "a.cpp:3:5: ns::f: silver (throws std::runtime_error if n < 0): assuming throws std::runtime_error\n");
+}

@@ -145,7 +145,14 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     const Verdict& v = verdicts.at(usr);
     // A client cannot import the body to check a wider domain. Publish
     // the bound but never export its partial contract as ordinary Silver.
-    std::string level = v.provedFor.empty() ? levelOf(v, top) : std::string(levelWord(LevelName::stone));
+    // SLV-249: nor a declared exit, whose normal contract alone would lose
+    // the exceptional path: at most Stone, with its `throws E` assumption.
+    // Both only lower the level: a rejected function stays not-stone, with
+    // its reason.
+    const bool declaredExit = f.declaresExit || !v.provedExitType.empty();
+    std::string level = levelOf(v, top);
+    if ((!v.provedFor.empty() || declaredExit) && atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::stone))
+      level = std::string(levelWord(LevelName::stone));
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";

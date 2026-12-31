@@ -1146,6 +1146,9 @@ std::expected<CFunction, std::string> Translator::run() {
     out_.contract = std::move(summary);
     if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
     buildSatisfiable(state, frame);
+    // SLV-249: no Gold question for a declared exit yet. The marker tells
+    // Silver that Gold was asked, so gold() can say why; it is never run.
+    if (options_.gold) out_.goldEntry = "/* SLV-249: no Gold query for a declared exit */\n";
     return out_;
   }
   buildDefinition(state, frame);

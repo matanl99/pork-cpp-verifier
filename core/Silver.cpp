@@ -2079,9 +2079,18 @@ void SilverRun::checkProofDependencies(const std::map<std::string, std::size_t>&
   // SLV-43: beviset visar att inget kast nås (också i anropade funktioner,
   // som antingen ingår i programmet eller själva är Silver): antagandet att
   // funktionen kan kasta gäller inte längre.
+  // SLV-249: a declared exit is proved to escape only under its guard. It
+  // is a proved clause, and the STN-83 assumption `throws E` of its type
+  // stays, distinct from it.
   for (const Job& job : work)
-    if (job.verdict->kind == Verdict::Kind::silver)
-      std::erase_if(job.verdict->assumptions, [](const Assumption& a) { return a.text.starts_with("throws "); });
+    if (job.verdict->kind == Verdict::Kind::silver) {
+      const CFunction& c = *job.parts.front();
+      const std::string kept = c.exitType.empty() ? std::string() : "throws " + c.exitType;
+      std::erase_if(job.verdict->assumptions,
+                    [&](const Assumption& a) { return a.text.starts_with("throws ") && a.text != kept; });
+      job.verdict->provedExitType = c.exitType;
+      job.verdict->provedExitGuard = c.exitGuard;
+    }
 
   // SLV-81: a loop's constant count from the code is checked by its counter
   // in the proof, so it is no assumption; it moves to `derived`.
@@ -2254,6 +2263,13 @@ std::vector<ContractProbe> SilverRun::collectContractProbes(const std::set<std::
   std::vector<ContractProbe> probes;
   for (std::size_t i = 0; i < work.size(); ++i) {
     auto& job = work[i];
+    // SLV-249: a proved declared exit gets no probe program (its goldEntry
+    // only marks that Gold was asked); gold() says why.
+    if (job.verdict->kind == Verdict::Kind::silver && !job.parts.front()->exitType.empty() &&
+        !job.parts.front()->goldEntry.empty()) {
+      probes.push_back({job.root->usr, std::nullopt, run.empty() || run[job.proof]});
+      continue;
+    }
     if (job.verdict->kind != Verdict::Kind::silver || job.parts.front()->goldEntry.empty()) continue;
     if (job.probe && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.probe->insert(0, "#define PORK_VECTOR_B\n");

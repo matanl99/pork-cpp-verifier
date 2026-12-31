@@ -104,6 +104,9 @@ VerdictParts verdictParts(const Verdict& v, const std::vector<std::string>& requ
         os += " (" + bound + (!bound.empty() && !v.proverNote.empty() ? "; " : "") + v.proverNote + ")";
       }
       if (silver && !v.provedFor.empty()) os += " (proved for " + v.provedFor + ")";
+      // SLV-249: the proved declared exit, before the assumptions.
+      if (silver && !v.provedExitType.empty())
+        os += " (throws " + v.provedExitType + " if " + v.provedExitGuard + ")";
       // DIA-8: Silver for every length through the reference's proof.
       if (silver && !v.sizeBound && !v.silverVia.empty()) os += " (via PORK_EQUIVALENT(" + v.silverVia + "))";
       bool said = false;
@@ -480,6 +483,8 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
            << "\", \"verdict\": " << jsonString(plain.word + plain.rest) << ", \"size_bound\": " << v.sizeBound
            << ", \"proved_for\": " << jsonString(v.provedFor) << ", \"silver_via\": " << jsonString(v.silverVia)
            << ", \"declared_proved_for\": " << jsonString(f.c && *f.c ? (*f.c)->proofDomain : "")
+           << ", \"exit_type\": " << jsonString(v.provedExitType)
+           << ", \"exit_guard\": " << jsonString(v.provedExitGuard)
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
     // Each text once, as the full form shows it; the kind from the text,

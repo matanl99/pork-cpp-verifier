@@ -1983,6 +1983,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Kontraktsinledningen som översättaren läser den: PORK_PRE, PORK_POST
     // och PORK_DEPENDS i valfri ordning (STN-56 ser hela inledningen).
     const bool collectPost = translate_ && translate_->gold;
+    // SLV-249: a declared exit, wherever it stands (a misplaced one is
+    // rejected by Stone): no consumer may treat the function as normal-only.
+    if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody()))
+      f.declaresExit = std::ranges::any_of(body->body(), [](const Stmt* st) { return exceptionalExit(st).has_value(); });
     if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
         body != nullptr && (isa<CXXMethodDecl>(fd) || collectPost))
       for (const Stmt* st : body->body()) {

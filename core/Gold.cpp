@@ -24,6 +24,12 @@ void gold(std::vector<ContractProbe> probes, std::map<std::string, Verdict>& ver
   for (auto& probe : probes) {
     auto& v = verdicts.at(probe.usr);
     if (v.kind != Verdict::Kind::silver) continue;
+    // SLV-249: the first version does not carry a declared exit into Gold.
+    if (!v.provedExitType.empty()) {
+      v.gold = {GoldResult::Status::unknown,
+                std::string(levelTitle(LevelName::gold)) + " does not cover a declared exceptional exit yet (SLV-249)"};
+      continue;
+    }
     if (!probe.program) {
       v.gold = {GoldResult::Status::unknown,
                 std::string(levelTitle(LevelName::gold)) + " needs the body of a contract helper"};

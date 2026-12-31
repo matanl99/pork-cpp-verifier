@@ -34,7 +34,7 @@ bool underAny(const std::string& file, const std::string& path, const std::vecto
 
 bool closedForStandaloneProof(const Verdict& v, const FunctionFacts& f) {
   return v.assumptions.empty() && !f.trusted && !f.isConsteval && !f.replacement && !f.declContract &&
-         f.contractFor.empty() && !f.declaresPost && !f.declaresDepends && !f.misplacedDepends &&
+         f.contractFor.empty() && !f.declaresPost && !f.declaresExit && !f.declaresDepends && !f.misplacedDepends &&
          f.requirements.empty() && f.callees.empty() && f.laterCallees.empty() && f.otherSites.empty() &&
          f.assumedTypes.empty() && f.ownershipContract.empty() && !f.requiresLock;
 }

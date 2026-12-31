@@ -113,3 +113,19 @@ TEST(Gold, ReturnUniquenessNeedsACompletedQueryAndPreservesGold) {
 }
 
 }  // namespace
+
+namespace {
+// SLV-249: Gold does not carry a declared exit yet, and says so.
+TEST(Gold, DeclaredExitIsNotGoldAndSaysWhy) {
+  ProbeProver prover;
+  std::map<std::string, Verdict> verdicts;
+  auto& v = verdicts["f"];
+  v.kind = Verdict::Kind::silver;
+  v.provedExitType = "std::runtime_error";
+  v.provedExitGuard = "n < 0";
+  gold({{"f", std::nullopt, true}}, verdicts, prover, 1);
+  EXPECT_TRUE(prover.seen.empty());
+  EXPECT_EQ(v.gold.status, Status::unknown);
+  EXPECT_TRUE(v.gold.detail.contains("does not cover a declared exceptional exit yet (SLV-249)"));
+}
+}  // namespace

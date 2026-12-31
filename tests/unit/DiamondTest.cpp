@@ -208,3 +208,16 @@ TEST(Diamond, RejectConflictingLayouts) {
   EXPECT_EQ(f.prover.calls, 0u);
 }
 }  // namespace
+
+// SLV-249: equivalence and Diamond do not carry a declared exit yet, on
+// either side of the pair; no comparison runs.
+TEST(Diamond, DeclaredExitOnEitherSideIsNotCompared) {
+  for (const std::string side : {"i", "r"}) {
+    Fixture f;
+    (**f.facts[side].c).exitType = "std::runtime_error";
+    auto& v = f.run();
+    EXPECT_EQ(f.prover.calls, 0u) << side;
+    EXPECT_EQ(v.kind, Verdict::Kind::stone) << side;
+    EXPECT_TRUE(v.diamond->detail.contains("declared exceptional exit (SLV-249)")) << v.diamond->detail;
+  }
+}

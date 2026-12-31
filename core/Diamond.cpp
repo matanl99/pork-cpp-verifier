@@ -53,6 +53,8 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (id != impl.usr && !verdicts.at(id).provedFor.empty())
       return "requires unrestricted Silver evidence for " + f.name;
     const auto& c = **f.c;
+    // SLV-249: equivalence and Diamond do not carry a declared exit yet.
+    if (!c.exitType.empty()) return f.name + ": declared exceptional exit (SLV-249)";
     // DIA-1: the pair's own signatures are compared; a function they only
     // call contributes its body, so its parameters may be of any form Silver
     // translates (a step taking std::span<const T, C>).

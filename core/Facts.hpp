@@ -597,6 +597,7 @@ struct FunctionFacts {
   bool required = false;                 // märkt pork::stone: måste bli Stone
   std::string patternUsr;                // STN-45: the function template of a specialization
   bool declaresPost = false;             // Explicit PORK_POST in the contract prologue.
+  bool declaresExit = false;             // PORK_THROWS_IF in the body (SLV-244, SLV-249)
   bool declaresDepends = false;          // PORK_DEPENDS någonstans i funktionen (BRZ-6)
   bool misplacedDepends = false;         // ett PORK_DEPENDS utanför kontraktsinledningen
   // Förekomsterna (StrayRequirement::occurrence) för kraven utanför
@@ -896,6 +897,10 @@ struct Verdict {
   std::string reason;                 // notStone: varför; stone: varför inte silver ("" = ej prövad)
   Assumptions assumptions;  // stone/silver: betrodda funktioner den vilar på (transitivt)
   std::string provedFor{};  // nonempty only when evidence needed the restricted domain
+  // SLV-249: a proved declared exit (PORK_THROWS_IF): the exception type
+  // and the entry guard under which it may escape. Empty otherwise.
+  std::string provedExitType{};
+  std::string provedExitGuard{};
   // Selected root queries only. A match describes the generated program,
   // not a successful proof of the whole function.
   unsigned loopsSeen = 0, loopsMatched = 0;

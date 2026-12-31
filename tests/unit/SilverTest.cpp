@@ -1853,3 +1853,37 @@ TEST(Silver, ShortTracesOnlyReplaceTimeoutsWithCompleteCoverage) {
   EXPECT_NE(check(), Verdict::Kind::silver);
   EXPECT_EQ(prover.retries, 3u);
 }
+
+// SLV-249: a proved declared exit is a proved clause in the verdict. The
+// STN-83 assumption of its type stays; other throws are proved away.
+TEST(Silver, DeclaredExitIsAProvedClauseAndKeepsItsThrowsAssumption) {
+  Fixture r;
+  FunctionFacts f = fn("a");
+  (*f.c)->exitType = "std::runtime_error";
+  (*f.c)->exitGuard = "n < 0";
+  FactsMap facts;
+  facts.emplace(f.usr, f);
+  Verdict v = Verdict::stone();
+  v.assumptions = {"throws std::runtime_error", "throws std::logic_error"};
+  r.verdicts.emplace(f.usr, v);
+  pork::silver(facts, r.verdicts, r.prover);
+  const Verdict& out = r.verdicts.at(f.usr);
+  ASSERT_EQ(out.kind, Verdict::Kind::silver);
+  EXPECT_EQ(out.provedExitType, "std::runtime_error");
+  EXPECT_EQ(out.provedExitGuard, "n < 0");
+  ASSERT_EQ(out.assumptions.size(), 1u);
+  EXPECT_EQ(out.assumptions.begin()->text, "throws std::runtime_error");
+}
+
+TEST(Silver, WithoutDeclaredExitEveryThrowsAssumptionIsProvedAway) {
+  Fixture r;
+  FunctionFacts f = fn("a");
+  FactsMap facts;
+  facts.emplace(f.usr, f);
+  Verdict v = Verdict::stone();
+  v.assumptions = {"throws std::runtime_error"};
+  r.verdicts.emplace(f.usr, v);
+  pork::silver(facts, r.verdicts, r.prover);
+  EXPECT_TRUE(r.verdicts.at(f.usr).assumptions.empty());
+  EXPECT_TRUE(r.verdicts.at(f.usr).provedExitType.empty());
+}

@@ -562,3 +562,36 @@ TEST(Receipt, MapsTheLinePathsOfAContract) {
   // A path with an escape is kept: it is not a plain file name.
   EXPECT_EQ(pork::mapLinePaths("#line 5 \"a\\\\b.c\"\n", "", rel), "#line 5 \"a\\\\b.c\"\n");
 }
+
+// SLV-249: a declared exit is exported as Stone without a contract, so no
+// client relies on a normal-only receipt.
+TEST(Receipt, DeclaredExitIsExportedAsStone) {
+  FunctionFacts f = caller("count", "std::abs");
+  f.exported = true;
+  f.signature = "int (int)";
+  f.declaresExit = true;
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  v.provedExitType = "std::runtime_error";
+  v.provedExitGuard = "n < 0";
+  v.assumptions = {"throws std::runtime_error"};
+  auto text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                                 [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level stone\n"));
+  EXPECT_TRUE(text.contains("  assuming throws std::runtime_error\n"));
+  EXPECT_FALSE(text.contains("  c "));
+}
+
+// The limit only lowers: a rejected declaration stays not-stone, with its
+// reason.
+TEST(Receipt, RejectedDeclaredExitStaysNotStoneWithItsReason) {
+  FunctionFacts f = caller("late", "std::abs");
+  f.exported = true;
+  f.signature = "int (int)";
+  f.declaresExit = true;
+  auto v = Verdict::notStone("PORK_THROWS_IF after a local declaration");
+  auto text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                                 [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level not-stone\n"));
+  EXPECT_TRUE(text.contains("  reason PORK_THROWS_IF after a local declaration\n"));
+}

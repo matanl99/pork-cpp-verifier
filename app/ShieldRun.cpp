@@ -298,6 +298,15 @@ ShieldResult result(const Run& run, const InventoryFile& data, LevelName top,
         verdict.reason = "a lambda it writes is code of the product, which may run it with other values than the "
                          "function's own calls do: its proof does not cover them (SHD-15)";
       }
+      // SLV-249: the assessment does not carry a declared exit's clause yet,
+      // so it does not rest on the proof.
+      if (!verdict.provedExitType.empty() && levelOf(verdict) && *levelOf(verdict) != Level::stone) {
+        verdict.kind = Verdict::Kind::stone;
+        verdict.bronze.reset();
+        verdict.gold = {};
+        verdict.reason = "it declares an exceptional exit (throws " + verdict.provedExitType + " if " +
+                         verdict.provedExitGuard + "), which the assessment does not carry yet (SLV-249)";
+      }
       evidence.push_back({item.function, verdict, f.result->second, f.references, f.analysedCalls, f.unlisted});
     }
   }
