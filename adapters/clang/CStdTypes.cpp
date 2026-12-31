@@ -164,6 +164,13 @@ const ClassTemplateSpecializationDecl* viewSpec(QualType t) {
   if (!ch->isSpecificBuiltinType(BuiltinType::Char_S) && !ch->isSpecificBuiltinType(BuiltinType::Char_U)) return nullptr;
   return spec;
 }
+// SLV-235: std::any.
+bool anyType(QualType t) {
+  if (t.isNull()) return false;
+  const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getIdentifier() != nullptr && rd->getName() == "any" &&
+         rd->getQualifiedNameAsString() == "std::any";
+}
 // SLV-116: std::filesystem::path (libstdc++: std::filesystem::__cxx11::path).
 const CXXRecordDecl* pathDecl(QualType t) {
   if (t.isNull()) return nullptr;

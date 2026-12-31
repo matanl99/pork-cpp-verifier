@@ -4594,3 +4594,17 @@ std::system_error, std::runtime_error or std::exception, the handlers
 STN-175 allows for it, each taken by const reference. Otherwise it is
 a run-time error whose text names the overload with a std::error_code. That overload, the other
 operations and the path operations are not translated yet.
+
+SLV-235  std::any
+A std::any shall be translated as whether it holds a value and a tag for
+the type of the value. The tag is a hash of the type's canonical name, so
+two types may share a tag, which only adds behaviours. has_value() reads
+the flag, and std::swap exchanges both. std::any_cast<T>(a) of a std::any
+by value, with T an arithmetic or enumeration type, throws
+std::bad_any_cast when a is empty or holds another type
+([any.nonmembers]). The throw goes to a handler of the function that
+catches it (std::bad_any_cast, std::bad_cast or std::exception, SLV-43),
+or else is a run-time error. Otherwise the cast gives any value of T: the
+value held is not in the model. Constructing, assigning, emplacing,
+resetting, type(), any_cast to a reference or a class type, and
+any_cast<T>(&a), which gives a pointer, are not translated yet.

@@ -846,6 +846,50 @@ std::optional<Text> Translator::stoCall(const CallExpr& c, const FunctionDecl& c
   return Text(out);
 }
 
+// SLV-235: std::any as whether it holds a value and a tag for the type of
+// the value (0 when empty). The tag of a type is a hash of its canonical
+// name, the same in every function of the program. What the value is,
+// is not in the model.
+Text Translator::anyStruct() {
+  std::string name = "struct pork_any";
+  if (types_.contains(name)) return name;
+  types_.insert(name);
+  out_.decls.emplace_back(name, name + " {\n  _Bool has;\n  unsigned long type;\n};\n");
+  return name;
+}
+
+// SLV-235: std::any_cast<T>(a) of a std::any by value, with T an
+// arithmetic or enumeration type: if a is empty or holds another type it
+// throws std::bad_any_cast, to a handler or else a run-time error.
+// Otherwise its value is any value of T. any_cast<T>(&a), which gives a
+// pointer, is not translated yet.
+std::optional<Text> Translator::anyCast(const CallExpr& c, const FunctionDecl& callee) {
+  if (callee.getIdentifier() == nullptr || callee.getName() != "any_cast" || !library::inStdNamespace(callee) ||
+      c.getNumArgs() != 1)
+    return std::nullopt;
+  const Expr* a = c.getArg(0);
+  if (!anyType(a->getType())) {
+    if (a->getType()->isPointerType() && anyType(a->getType()->getPointeeType()))
+      return Text(fail("std::any_cast of a pointer to std::any (not translated yet)"));
+    return std::nullopt;
+  }
+  QualType rt = callee.getReturnType();
+  if (rt->isReferenceType()) return Text(fail("std::any_cast to a reference type (not translated yet)"));
+  QualType t = rt.getCanonicalType().getUnqualifiedType();
+  if (!t->isArithmeticType() && !t->isEnumeralType())
+    return Text(fail("std::any_cast to a type that is not arithmetic or an enumeration (not translated yet)"));
+  TRY(av, expr(a));
+  TRY(ct, cType(t));
+  TRY(at, cType(a->getType().getNonReferenceType().getUnqualifiedType()));
+  std::string k = std::to_string(++loops_), x = "pork_any" + k;
+  std::string tag = "(0x" + hash8(t.getAsString()) + "ul + 1ul)";
+  return Text("({ " + at + " " + x + " = " + av + "; " +
+              check(x + ".has && " + x + ".type == " + tag,
+                    "std::any_cast throws std::bad_any_cast: the std::any is empty or holds another type",
+                    "std::bad_any_cast") +
+              "; " + nondet(ct) + "; })");
+}
+
 // SLV-233: the queries of std::filesystem on a path ([fs.op.funcs]):
 // exists, is_regular_file, is_directory, is_symlink and file_size. What
 // the file system holds is not in the model, so the result is any value.

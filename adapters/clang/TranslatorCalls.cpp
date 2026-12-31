@@ -874,6 +874,11 @@ std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethod
       if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
         checkedIndex_.insert(ic);
   }
+  if (anyType(ctx_.getCanonicalTagType(md->getParent()))) {  // SLV-235
+    if (memberName(*md) != "has_value" || c.getNumArgs() != first || isThis(object)) return std::nullopt;
+    TRY(o, objectExpr(object));
+    return Text(o + ".has");
+  }
   if (const auto* spec = optionalSpec(md->getParent()))
     return optionalCall(c, *md, object, first, *spec);
   if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))
@@ -1331,6 +1336,7 @@ Text Translator::call(const CallExpr& c) {
   if (auto s = toStringCall(c, *callee)) return *s;  // SLV-169
   if (auto s = stoCall(c, *callee)) return *s;      // SLV-169
   if (auto s = filesystemQuery(c, *callee)) return *s;  // SLV-233
+  if (auto s = anyCast(c, *callee)) return *s;          // SLV-235
   if (isTrustedCallee(*callee)) {
     TRY(n, contractFor(*callee));
     name = n;

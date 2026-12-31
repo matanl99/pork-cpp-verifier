@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::any** (SLV-235). A function with a `std::any` was "type
+  std::any (trusted type) is not supported yet". `has_value()` and
+  `std::any_cast<T>(a)` by value to an arithmetic or enumeration type are
+  now translated. A cast that may throw `std::bad_any_cast` with no
+  handler is a finding. A cast that succeeds gives any value of `T`.
+  Constructing or changing an any, and the pointer form of any_cast, are
+  not translated yet.
+
 - **Silver: std::filesystem queries** (SLV-233). `exists`,
   `is_regular_file`, `is_directory`, `is_symlink` and `file_size` of a
   path were "no contract for 'std::filesystem::exists'". They now give any

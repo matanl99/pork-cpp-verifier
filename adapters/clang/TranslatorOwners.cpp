@@ -414,6 +414,7 @@ std::vector<std::string> Translator::stdExceptionChain(const std::string& e) {
     return {e, "std::logic_error", "std::exception"};
   if (e == "std::bad_optional_access" || e == "std::bad_variant_access") return {e, "std::exception"};
   if (e == "std::bad_function_call") return {e, "std::exception"};
+  if (e == "std::bad_any_cast") return {e, "std::bad_cast", "std::exception"};  // [any.bad.any.cast]
   // [syserr.syserr], [fs.class.filesystem.error]
   if (e == "std::system_error") return {e, "std::runtime_error", "std::exception"};
   if (e == "std::filesystem::filesystem_error" || e == "std::filesystem::__cxx11::filesystem_error")
@@ -1736,6 +1737,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
   if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
   if (pathDecl(ctx_.getCanonicalTagType(rd)) != nullptr) return pathStruct();
+  if (anyType(ctx_.getCanonicalTagType(rd))) return anyStruct();  // SLV-235
   if (fromCharsResult(ctx_.getCanonicalTagType(rd))) {  // ptr as an index into the text
     std::string name = "struct pork_fcr";
     if (!types_.contains(name)) {

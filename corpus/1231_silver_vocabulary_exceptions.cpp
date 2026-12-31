@@ -50,8 +50,8 @@ int expected_by_base(std::expected<int, int> x) {
   }
 }
 
-// rules: STN-175
-// expect: stone: not silver (not supported): cannot translate to C: type std::any
+// rules: STN-175, SLV-235
+// expect: silver: assuming
 int any_or_minus_one(const std::any& a) {
   try {
     return std::any_cast<int>(a);
@@ -60,8 +60,8 @@ int any_or_minus_one(const std::any& a) {
   }
 }
 
-// rules: STN-175
-// expect: stone: not silver (not supported): cannot translate to C: type std::any
+// rules: STN-175, SLV-235
+// expect: silver: assuming
 int any_by_base(const std::any& a) {
   try {
     return std::any_cast<int>(a);
