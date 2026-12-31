@@ -89,8 +89,8 @@ none.
 - **`exit_type`** and **`exit_guard`** are for a declared exceptional exit
   (`PORK_THROWS_IF`) that Silver proved (SLV-249). Silver does not prove a
   declared exit yet ([reference](reference.md#silver)), so both are empty.
-  A function with a declaration has the STN-83 assumption `throws E` in
-  `assuming`.
+  The declaration adds nothing to `assuming`; a `throw` in the body adds
+  `throws E` there (STN-83), as without a declaration.
 - **`proved_for`** gives the entry condition restricting the proof, or an empty
   string for no value restriction. Check both this field and `size_bound`.
 - **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.

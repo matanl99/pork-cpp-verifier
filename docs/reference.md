@@ -1223,8 +1223,10 @@ the exception class and the condition (SLV-244). A declaration that
 breaks these rules gives not-stone, for example `only one PORK_THROWS_IF
 per function`. Silver does not prove a declared exit yet: such a
 function stays `stone: not silver (not supported yet): Silver does not
-handle declared exceptional exits (PORK_THROWS_IF) yet`, with the
-assumption `throws E`. The forms that use a proved exit (Gold, Diamond,
+handle declared exceptional exits (PORK_THROWS_IF) yet`. The declaration
+adds no assumption: a function whose body has a `throw` has the
+assumption `throws E` from that throw (STN-83), as without a declaration.
+The forms that use a proved exit (Gold, Diamond,
 receipts and Shield, below) apply once Silver proves it.
 
 ### Inputs and bounds
