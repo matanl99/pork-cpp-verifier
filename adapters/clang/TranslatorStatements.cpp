@@ -964,77 +964,8 @@ Text Translator::stmt(const Stmt* s) {
     }
     return out;
   }
-  if (const auto* e = dyn_cast<Expr>(s)) {
-    // SLV-43: ett kast (STN-83) är ett körtidsfel i Silver: beviset ska visa
-    // att satsen inte nås under förvillkoren (som raise i SPARK). Vägen
-    // slutar där.
-    const Expr* inner = e;
-    if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
-    if (const auto* te = dyn_cast<CXXThrowExpr>(inner->IgnoreParens())) {
-      std::string type = "an exception";
-      if (const Expr* op = te->getSubExpr())
-        if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
-      // STN-175: in a try block with a handler for it, a jump to the
-      // handler. The exception object is not translated: its arguments
-      // shall be literals (nothing in them can fail).
-      const CXXRecordDecl* thrownClass = te->getSubExpr() ? te->getSubExpr()->getType()->getAsCXXRecordDecl() : nullptr;
-      if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()) &&
-          quietConstruction(te->getSubExpr()))
-        if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
-          return "{\n" + at + *jump + "\n}\n";
-      // Ett block: som ensam gren i en if gäller antagandet bara där.
-      return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
-    }
-    // [utility.unreachable]: reaching std::unreachable() is
-    // undefined; the proof shows it is not reached, as for a throw.
-    if (unreachableCall(inner))
-      return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
-    // SLV-138: both operands are discarded at statement level. Keep
-    // them in one block with the reachability marker of the whole chain.
-    if (const auto* comma = dyn_cast<BinaryOperator>(inner->IgnoreParens());
-        comma && comma->getOpcode() == BO_Comma && discardedOutput(comma)) {
-      TRY(left, stmt(comma->getLHS()));
-      TRY(right, stmt(comma->getRHS()));
-      return "{\n" + left + right + "}\n";
-    }
-    // STN-170, SLV-138: only a discarded choice of insertion chains.
-    // Keep each evaluation and its checks under the corresponding guard.
-    if (const auto* choice = dyn_cast<ConditionalOperator>(inner->IgnoreParens()); choice && conditionalOutput(*choice)) {
-      TRY(c, expr(choice->getCond()));
-      // SLV-52 marks the original statement. Its operands need no
-      // separate reachability markers, even when the choice is fixed.
-      TRY(t, stmt(choice->getTrueExpr()));
-      TRY(f, stmt(choice->getFalseExpr()));
-      return at + "if (" + c + ") {\n" + t + "} else {\n" + f + "}\n";
-    }
-    if (auto out = outputStatement(inner)) {
-      if (!*out) return *out;
-      return at + **out;
-    }
-    TRY(x, expr(e));
-    return at + (keepsItself(e) ? x : discarded(e, x)) + ";\n";  // SLV-108
-  }
-  if (const auto* cs = dyn_cast<CompoundStmt>(s)) {
-    std::string out = "{\n";
-    scopes_.emplace_back();
-    // A block inside a statement (a lambda's body in a declaration) leaves
-    // that statement the direct child of its own block.
-    struct Leave {
-      std::vector<std::vector<std::string>>& s;
-      const Stmt*& child;
-      const Stmt* outer;
-      ~Leave() {
-        s.pop_back();
-        child = outer;
-      }
-    } leave{scopes_, directChild_, directChild_};
-    for (const Stmt* child : cs->body()) {
-      directChild_ = withoutHints(child);
-      TRY(c, stmt(child));
-      out += reached(child) + c;
-    }
-    return out + destroyFrom(scopes_.size() - 1) + "}\n";  // SLV-74: blockets slut
-  }
+  if (const auto* e = dyn_cast<Expr>(s)) return exprStatement(e, at);
+  if (const auto* cs = dyn_cast<CompoundStmt>(s)) return blockStatement(cs);
   if (isa<NullStmt>(s)) return at + ";\n";
   if (isa<BreakStmt>(s)) {
     std::string d = breakDepth_.empty() ? "" : destroyFrom(breakDepth_.back());
@@ -1044,352 +975,12 @@ Text Translator::stmt(const Stmt* s) {
     std::string d = continueDepth_.empty() ? "" : destroyFrom(continueDepth_.back());
     return d.empty() ? at + "continue;\n" : "{\n" + d + at + "continue;\n}\n";
   }
-  // SLV-76: med NRVO kan kompilatorn hoppa över flyttkonstruktorn eller köra den.
-  if (const auto* r = dyn_cast<ReturnStmt>(s);
-      r != nullptr && r->getNRVOCandidate() != nullptr && userMove(r->getNRVOCandidate()->getType()))
-    return fail("return of a local whose type has a user-provided copy or move constructor (elision is optional)");
-  if (const auto* r = dyn_cast<ReturnStmt>(s); r != nullptr && !destroyFrom(0).empty()) {
-    // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
-    // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
-    // kopierad och förstörd: översätts inte.
-    if (const Expr* v = r->getRetValue()) {
-      const Expr* e = v->IgnoreImplicit();
-      if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1)
-        e = ce->getArg(0)->IgnoreImplicit();  // kopia eller flytt av en lokal
-      const auto* dr = dyn_cast<DeclRefExpr>(e);
-      const VarDecl* nrvo = r->getNRVOCandidate();
-      if ((nrvo != nullptr && destroys(nrvo->getType())) ||
-          (dr != nullptr && isa<VarDecl>(dr->getDecl()) && destroys(dr->getType())))
-        return fail("return of a local whose destruction runs a user-provided destructor (not translated yet)");
-    }
-    std::string d = destroyFrom(0);
-    if (r->getRetValue() == nullptr) return "{\n" + d + linesAt(postCheck_, at) + "\nreturn;\n}\n";
-    TRY(rt, returnCType());
-    TRY(x, returnValue(r->getRetValue()));
-    return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
-  }
-  if (const auto* r = dyn_cast<ReturnStmt>(s)) {
-    if (postCheck_.empty()) {
-      if (r->getRetValue() == nullptr) return at + "return;\n";
-      TRY(x, returnValue(r->getRetValue()));
-      return at + "return " + x + ";\n";
-    }
-    if (r->getRetValue() == nullptr) return "{\n" + linesAt(postCheck_, at) + "\nreturn;\n}\n";
-    TRY(rt, returnCType());
-    TRY(x, returnValue(r->getRetValue()));
-    return "{\n" + at + rt + " pork_result = " + x + ";\n" + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
-  }
-  if (const auto* d = dyn_cast<DeclStmt>(s)) {
-    std::string out;
-    for (const Decl* decl : d->decls()) {
-      if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
-      if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
-      if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
-      // SLV-161: a local enumeration, namespace alias or using-enum is only
-      // names; a local class is an ordinary class, written by cType where
-      // used, its member functions translated as other callees.
-      if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(decl)) continue;
-      if (const auto* rd = dyn_cast<CXXRecordDecl>(decl);
-          rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
-        continue;
-      // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
-      // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
-      if (isa<TypedefNameDecl>(decl)) continue;
-      const auto* vd = dyn_cast<VarDecl>(decl);
-      if (vd != nullptr && vd == argvCopy_) continue;  // STN-187: a parameter in C (run)
-      if (vd == nullptr)
-        return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
-                    (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +
-                    where(decl->getLocation()) + " (move it out of the function)");
-      TRY(v, local(*vd));
-      out += at + v;
-      // SLV-159: a deferred task that writes ran only if it was fetched
-      // before its future's end ([futures.async]/3).
-      if (auto it = tasks_.find(vd); it != tasks_.end() && it->second.mayNotRun() && it->second.deferred &&
-                                     !scopes_.empty() && s == directChild_) {
-        const std::string n = varName(*vd);
-        scopes_.back().push_back("__CPROVER_assume(" + n + "__fetched || !" + n + "__ran);\n");
-      }
-      // SLV-190: the move-free local owns this exact D until the
-      // scope ends. Destroy the same object the calls have modified,
-      // including on a return, a loop exit or a jump to a handler.
-      if (auto known = knownDynamic_.find(vd); known != knownDynamic_.end()) {
-        const auto& [type, object] = known->second;
-        QualType t = ctx_.getCanonicalTagType(type);
-        if (!destroys(t)) continue;
-        if (scopes_.empty() || s != directChild_)
-          return fail("known owner with a user-provided destructor outside a block");
-        if (const auto* d = directDestructor(t, /*exactType=*/true)) {
-          out_.devirtualized.insert(usrOf(*d));
-          scopes_.back().push_back(destructorCall(*d, "&" + object));
-        } else if (auto members = memberDestruction(t, object, 0, /*exactType=*/true)) {
-          scopes_.back().push_back(*members);
-        } else {
-          // A base or a more complex member still needs the general check.
-          out_.destroysPolymorphic = true;
-        }
-        continue;
-      }
-      // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
-      if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
-        std::string n = varName(*vd);
-        const CXXDestructorDecl* dd = directDestructor(vd->getType());
-        const auto* uspec = uniqueSpec(vd->getType());
-        std::optional<std::string> members;
-        // SLV-74: std::optional<T> over an owner T runs T's destructor when
-        // it holds a value.
-        if (const auto* ospec = optionalSpec(vd->getType()); ospec != nullptr && calleeDestroys(optionalValue(*ospec)))
-          members = "if (" + n + ".has) " + destructorCall(*directDestructor(optionalValue(*ospec)), "&" + n + ".v");
-        // SLV-74: a std::vector over an owner destroys each element.
-        if (const auto* vspec = sequenceSpec(vd->getType());
-            vspec != nullptr && vectorOwner(optionalValue(*vspec))) {
-          std::string i = "pork_d" + std::to_string(++loops_);
-          std::string call = destructorCall(*directDestructor(optionalValue(*vspec)), "&" + n + ".data[" + i + "]");
-          members = "for (unsigned long " + i + " = 0; " + i + " < " + n + ".size; ++" + i + ") " + call;
-        }
-        if (dd == nullptr && uspec == nullptr && !members && !(members = memberDestruction(vd->getType(), n)))
-          return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
-        if (vd->isStaticLocal() || scopes_.empty() || s != directChild_)
-          return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
-        if (members) {
-          scopes_.back().push_back(*members);
-        } else if (dd != nullptr) {
-          scopes_.back().push_back(destructorCall(*dd, "&" + n));
-        } else {  // SLV-77: en unique_ptr förstör det den äger
-          TRY(destroy, ownedDestruction(uspec->getTemplateArgs()[0].getAsType(), n));
-          scopes_.back().push_back(destroy + ";\n");
-        }
-      }
-    }
-    return out;
-  }
-  if (const auto* i = dyn_cast<IfStmt>(s)) {
-    // SLV-61: vid körning tas else-grenen i `if consteval` och then-grenen i
-    // `if !consteval` ([stmt.if]); bara den översätts och bevisas.
-    if (i->isConsteval()) {
-      const Stmt* run = i->isNegatedConsteval() ? i->getThen() : i->getElse();
-      if (run == nullptr) return std::string();
-      TRY(b, branch(run));
-      return at + "{\n" + b + "}\n";
-    }
-    // SLV-63: i `if constexpr` finns bara den valda grenen ([stmt.if]); den
-    // bortvalda är ingen kod vid körning och räknas inte som död (SLV-52).
-    // Init-satsen och villkorsvariabeln körs ändå.
-    if (std::optional<const Stmt*> kept = i->getNondiscardedCase(ctx_);
-        kept && i->getConditionVariableDeclStmt() == nullptr) {
-      std::string out;
-      if (i->getInit() != nullptr) {
-        TRY(x, stmt(i->getInit()));
-        out += x;
-      }
-      if (*kept != nullptr) {
-        TRY(b, branch(*kept));
-        out += b;
-      }
-      return at + "{\n" + out + "}\n";
-    }
-    std::string init;
-    if (i->getInit() != nullptr) {
-      TRY(x, stmt(i->getInit()));
-      init = x;
-    }
-    if (i->getConditionVariableDeclStmt() != nullptr) {
-      TRY(x, stmt(i->getConditionVariableDeclStmt()));
-      init += x;
-    }
-    TRY(c, expr(i->getCond()));
-    TRY(t, branch(i->getThen()));
-    TRY(e, branch(i->getElse()));
-    std::string out = at + "if (" + c + ")\n" + t + (i->getElse() ? "else\n" + e : "");
-    return init.empty() ? out : "{\n" + init + out + "}\n";
-  }
-  if (const auto* w = dyn_cast<WhileStmt>(s)) {
-    if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
-    if (!unrolling_) {
-      if (std::optional<Induction> ind = induction(*w)) {  // SLV-125
-        TRY(proof, inductionLoop(*ind, at));
-        return orUnrolled(proof, *w);
-      }
-      if (std::optional<RoundsInduction> r = roundsInduction(*w)) {  // SLV-156
-        TRY(proof, inductionRounds(*r, at));
-        return orUnrolled(proof, *w);
-      }
-    }
-    TRY(c, loopCondition(w->getCond()));
-    TRY(b, branch(w->getBody()));
-    LoopCounter n = loopCounter(at, false, countdownLimit(fd_, *w), w->getBeginLoc(), iteratorCondition(w->getCond()), true);
-    std::string plain = "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
-    if (unrolling_ || !options_.stringInduction) return plain;
-    auto scan = stringScan(*w, ctx_);
-    if (!scan) return plain;
-    TRY(i, expr(scan->index));
-    TRY(end, expr(scan->length));
-    out_.inductionForms[w->getBeginLoc().getRawEncoding()] = true;
-    out_.unrolled = true;
-    out_.accumulatorInduction = true;
-    // At entry i may already exceed the length. In that case the only
-    // possible exit is i == start. The step preserves both the lower
-    // bound and the remaining space. No speculative state witnesses reach.
-    std::string inv = "(" + i + " == pork_scan_start || (" + i + " > pork_scan_start && " +
-                      i + " <= pork_scan_end))";
-    std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
-                        reachMacro(out_.name) + ") && !defined(PORK_VECTOR_B)\n";
-    proof += "{\nunsigned long pork_scan_start = " + i + ", pork_scan_end = " + end + ";\n";
-    proof += at + "__CPROVER_assert(" + inv + ", \"string scan: initial index\");\n";
-    proof += i + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + inv + ");\n";
-    proof += at + "if (" + c + ") {\n__CPROVER_assert(" + i + " < pork_scan_end, \"string scan: space for step\");\n";
-    proof += "++" + i + ";\n__CPROVER_assert(" + inv + ", \"string scan: index after step\");\n";
-    return proof + "__CPROVER_assume(0);\n}\n}\n#else\n" + plain + "#endif\n";
-  }
-  if (const auto* d = dyn_cast<DoStmt>(s)) {
-    if (!unrolling_)
-      if (std::optional<Induction> ind = induction(*d)) {  // SLV-125
-        TRY(proof, inductionLoop(*ind, at));
-        return orUnrolled(proof, *d);
-      }
-    TRY(b, branch(d->getBody()));
-    TRY(c, expr(d->getCond()));
-    std::string condAt = lineOf(d->getCond()->getBeginLoc());  // villkoret står efter kroppen
-    LoopCounter n = loopCounter(condAt, true);
-    return "{\n" + n.decl + at + "do\n" + loopBody(n.check + b) + condAt + "while (" + c + ");\n}\n";
-  }
-  if (const auto* f = dyn_cast<ForStmt>(s)) {
-    if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
-    // SLV-125: a loop down by induction before the unrolled positions
-    if (!unrolling_ && f->getInc() == nullptr)
-      if (std::optional<Induction> ind = induction(*f)) {
-        TRY(proof, inductionLoop(*ind, at));
-        return orUnrolled(proof, *f);
-      }
-    if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
-    if (positionIntervals && array_positions::intervalLoop(*f, ctx_))
-      return fail("interval position loop (not translated yet)");
-    if (!unrolling_) {
-      if (std::optional<Induction> ind = induction(*f); ind && !ind->generic) {  // SLV-125
-        TRY(proof, inductionLoop(*ind, at));
-        return orUnrolled(proof, *f);
-      } else if (ind) {
-        // a round of statements: what cannot be translated so is unrolled
-        CFunction saved = out_;
-        std::set<const VarDecl*> savedPointers = pointers_;
-        if (Text proof = inductionLoop(*ind, at)) return orUnrolled(*proof, *f);
-        out_ = std::move(saved);
-        pointers_ = std::move(savedPointers);
-      }
-      if (std::optional<SearchFor> sf = searchFor(*f)) {  // SLV-127
-        TRY(proof, searchLoop(*f, *sf, at));
-        return orUnrolled(proof, *f, true);
-      }
-      wholeSpanNote(*f);
-      keptSizeNote(*f);
-    }
-    TRY(init, stmt(f->getInit()));
-    std::string c, inc;
-    if (f->getCond()) {
-      TRY(x, loopCondition(f->getCond()));
-      c = x;
-    }
-    if (f->getInc()) {
-      // SLV-138: leave the output in the step so continue runs it and
-      // break skips it. A single insertion also needs the enclosing block.
-      if (discardedOutput(f->getInc())) {
-        TRY(x, stmt(f->getInc()));
-        inc = "({\n" + x + "})";
-      } else {
-        TRY(x, expr(f->getInc()));
-        inc = x;
-      }
-    }
-    TRY(b, branch(f->getBody()));
-    bool atMost = false;
-    std::optional<std::uint64_t> trips = fixedTrips(*f, &atMost);
-    LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(),
-                                f->getCond() != nullptr && iteratorCondition(f->getCond()), atMost);
-    const auto count = constantTrips(*f);
-    std::string hint = count ? unrollHint(*count) : std::string();
-    std::string plain =
-        "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
-    const bool fixed = trips && !atMost && *trips <= options_.maxArrayUnwind && count == trips;
-    if (!unrolling_ && options_.sliceInduction && ((!trips && !count) || (fixed && *trips > 1))) {
-      CFunction saved = out_;
-      if (auto step = sliceStep(*f, trips.value_or(0), init, b, inc, at); step && !step->empty()) {
-        out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
-        out_.sliceB = true;
-        out_.unrolled = true;
-        out_.accumulatorInduction = true;
-        if (!trips) {
-          // A second reachability run may take a concrete prefix only.
-          // Never continue past the loop unless its real guard is false.
-          const auto* decl = cast<DeclStmt>(f->getInit());
-          auto index = varName(*cast<VarDecl>(decl->getSingleDecl()));
-          plain = "#if defined(PORK_SHORT_REACH) && defined(" + rootMacro(out_.name) + ") && defined(" +
-                  reachMacro(out_.name) + ")\n{\n" + init + n.decl + at + "for (; " + index +
-                  " < 4ul && (" + c + "); " + inc + ")\n" + loopBody(n.check + b) +
-                  "__CPROVER_assume(!(" + c + "));\n}\n#else\n" + plain + "#endif\n";
-        }
-        // Never use a jump to witness reachability or to report a finding.
-        return "#if defined(PORK_SLICE_" + out_.name + ") || (!defined(PORK_VECTOR_B) && defined(" +
-               rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" + reachMacro(out_.name) +
-               "))\n" + *step + "#else\n" + plain + "#endif\n";
-      }
-      out_ = std::move(saved);
-    }
-    if (unrolling_ || !fixed) return plain;
-    // The branch at the terminal index is the only one that reaches the
-    // continuation. Keep the original program for reachability and callers.
-    auto induct = [&](const std::string& tag, const std::string& i, const std::string& inv, const std::string& havoc,
-                      bool accumulator) {
-      out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
-      out_.unrolled = true;
-      out_.accumulatorInduction = true;
-      std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
-                          reachMacro(out_.name) + ")\n";
-      proof += "{ /* " + tag + " */\n" + init + at + "__CPROVER_assert(" + inv + ", " +
-               quoted(accumulator ? "accumulator initial bound" : "loop candidate: initial state") + ");\n";
-      proof += i + " = " + nondet("int") + ";\n__CPROVER_assume(0 <= " + i + " && " + i +
-               " <= " + std::to_string(*trips) + ");\n";
-      proof += havoc + "__CPROVER_assume(" + inv + ");\n";
-      // A continue reaches the increment. A return retains the original checks.
-      proof += "if (" + c + ") {\ndo {\n" + b + "} while (0);\n" + inc + ";\n" + at;
-      proof += "__CPROVER_assert(" + inv + ", " +
-               quoted(accumulator ? "loop invariant: accumulator bound" : "loop candidate: step") +
-               ");\n__CPROVER_assume(0);\n}\n}\n";
-      return proof + "#else\n" + plain + "#endif\n";
-    };
-    if (options_.loopGenerator != "off") {
-      if (auto loop = extraLoop(fd_, *f, ctx_)) {
-        auto i = varName(*loop->index), x = varName(*loop->cursor);
-        std::string inv = "1", havoc = x + " = " + nondet("int") + ";\n";
-        if (loop->weight) {
-          out_.loopGeneratorSkipped = false;
-          auto candidate = searchCandidate(options_.loopGenerator, *trips, i, x, varName(*loop->skip));
-          if (!candidate) return plain;
-          inv = *candidate;
-          TRY(type, cType(loop->weight->getType()));
-          havoc += varName(*loop->weight) + " = " + nondet(type) + ";\n";
-        } else {
-          // No value invariant: arbitrary cursor and arbitrary array contents,
-          // including on early return and on exit. Never reset to the input.
-          TRY(dst, expr(loop->output));
-          TRY(reset, havocInto(loop->output->getType(), dst, true));
-          havoc += reset;
-        }
-        return induct(loop->weight ? "checked search " + options_.loopGenerator : "checked store", i, inv, havoc,
-                      false);
-      }
-    }
-    if (options_.accumulatorInduction) {
-      if (auto acc = accumulatorFor(fd_, *f, ctx_)) {
-        const auto i = varName(*acc->index), x = varName(*acc->sum);
-        TRY(type, cType(acc->sum->getType()));
-        std::string inv = acc->sum->getType()->isSignedIntegerType()
-                              ? "0 <= " + x + " && " + x + " <= " + i
-                              : x + " <= (unsigned long long)" + i + " * " + std::to_string(acc->scale) + "ULL";
-        return induct("accumulator induction", i, inv, x + " = " + nondet(type) + ";\n", true);
-      }
-    }
-    return plain;
-  }
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) return returnStatement(r, at);
+  if (const auto* d = dyn_cast<DeclStmt>(s)) return declStatement(d, at);
+  if (const auto* i = dyn_cast<IfStmt>(s)) return ifStatement(i, at);
+  if (const auto* w = dyn_cast<WhileStmt>(s)) return whileStatement(w, at);
+  if (const auto* d = dyn_cast<DoStmt>(s)) return doStatement(d, at);
+  if (const auto* f = dyn_cast<ForStmt>(s)) return forStatement(f, at);
   if (const auto* sw = dyn_cast<SwitchStmt>(s)) {
     if (sw->getConditionVariable() != nullptr) return fail("switch with a condition variable");
     TRY(init, stmt(sw->getInit()));
@@ -1423,6 +1014,443 @@ Text Translator::stmt(const Stmt* s) {
   return fail("statement " + quotedSource(s->getSourceRange()) + " at " + where(s->getBeginLoc()) +
               " is not supported (" + s->getStmtClassName() + ")");
 }
+
+// stmt: an expression statement (a throw, std::unreachable, output, or
+// an expression whose value is discarded).
+Text Translator::exprStatement(const Expr* e, const std::string& at) {
+  // SLV-43: ett kast (STN-83) är ett körtidsfel i Silver: beviset ska visa
+  // att satsen inte nås under förvillkoren (som raise i SPARK). Vägen
+  // slutar där.
+  const Expr* inner = e;
+  if (const auto* fe = dyn_cast<FullExpr>(inner)) inner = fe->getSubExpr();
+  if (const auto* te = dyn_cast<CXXThrowExpr>(inner->IgnoreParens())) {
+    std::string type = "an exception";
+    if (const Expr* op = te->getSubExpr())
+      if (const CXXRecordDecl* rd = op->getType()->getAsCXXRecordDecl()) type = rd->getQualifiedNameAsString();
+    // STN-175: in a try block with a handler for it, a jump to the
+    // handler. The exception object is not translated: its arguments
+    // shall be literals (nothing in them can fail).
+    const CXXRecordDecl* thrownClass = te->getSubExpr() ? te->getSubExpr()->getType()->getAsCXXRecordDecl() : nullptr;
+    if (te->getSubExpr() != nullptr && thrownClass != nullptr && literalArguments(te->getSubExpr()) &&
+        quietConstruction(te->getSubExpr()))
+      if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
+        return "{\n" + at + *jump + "\n}\n";
+    // Ett block: som ensam gren i en if gäller antagandet bara där.
+    return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
+  }
+  // [utility.unreachable]: reaching std::unreachable() is
+  // undefined; the proof shows it is not reached, as for a throw.
+  if (unreachableCall(inner))
+    return "{\n" + at + "__CPROVER_assert(0, " + quoted("std::unreachable may be reached") + ");\n__CPROVER_assume(0);\n}\n";
+  // SLV-138: both operands are discarded at statement level. Keep
+  // them in one block with the reachability marker of the whole chain.
+  if (const auto* comma = dyn_cast<BinaryOperator>(inner->IgnoreParens());
+      comma && comma->getOpcode() == BO_Comma && discardedOutput(comma)) {
+    TRY(left, stmt(comma->getLHS()));
+    TRY(right, stmt(comma->getRHS()));
+    return "{\n" + left + right + "}\n";
+  }
+  // STN-170, SLV-138: only a discarded choice of insertion chains.
+  // Keep each evaluation and its checks under the corresponding guard.
+  if (const auto* choice = dyn_cast<ConditionalOperator>(inner->IgnoreParens()); choice && conditionalOutput(*choice)) {
+    TRY(c, expr(choice->getCond()));
+    // SLV-52 marks the original statement. Its operands need no
+    // separate reachability markers, even when the choice is fixed.
+    TRY(t, stmt(choice->getTrueExpr()));
+    TRY(f, stmt(choice->getFalseExpr()));
+    return at + "if (" + c + ") {\n" + t + "} else {\n" + f + "}\n";
+  }
+  if (auto out = outputStatement(inner)) {
+    if (!*out) return *out;
+    return at + **out;
+  }
+  TRY(x, expr(e));
+  return at + (keepsItself(e) ? x : discarded(e, x)) + ";\n";  // SLV-108
+}
+
+// stmt: a block, with its locals destroyed at its end (SLV-74).
+Text Translator::blockStatement(const CompoundStmt* cs) {
+  std::string out = "{\n";
+  scopes_.emplace_back();
+  // A block inside a statement (a lambda's body in a declaration) leaves
+  // that statement the direct child of its own block.
+  struct Leave {
+    std::vector<std::vector<std::string>>& s;
+    const Stmt*& child;
+    const Stmt* outer;
+    ~Leave() {
+      s.pop_back();
+      child = outer;
+    }
+  } leave{scopes_, directChild_, directChild_};
+  for (const Stmt* child : cs->body()) {
+    directChild_ = withoutHints(child);
+    TRY(c, stmt(child));
+    out += reached(child) + c;
+  }
+  return out + destroyFrom(scopes_.size() - 1) + "}\n";  // SLV-74: blockets slut
+}
+
+// stmt: a return, with the locals destroyed and the postcondition
+// checked before it.
+Text Translator::returnStatement(const ReturnStmt* r, const std::string& at) {
+  // SLV-76: med NRVO kan kompilatorn hoppa över flyttkonstruktorn eller köra den.
+  if (r->getNRVOCandidate() != nullptr && userMove(r->getNRVOCandidate()->getType()))
+    return fail("return of a local whose type has a user-provided copy or move constructor (elision is optional)");
+  if (!destroyFrom(0).empty()) {
+    // SLV-74: värdet räknas ut, sedan förstörs lokalerna, sedan eftervillkoret.
+    // En lokal med egen destruktor som returneras kan vara elided (NRVO) eller
+    // kopierad och förstörd: översätts inte.
+    if (const Expr* v = r->getRetValue()) {
+      const Expr* e = v->IgnoreImplicit();
+      if (const auto* ce = dyn_cast<CXXConstructExpr>(e); ce != nullptr && ce->getNumArgs() == 1)
+        e = ce->getArg(0)->IgnoreImplicit();  // kopia eller flytt av en lokal
+      const auto* dr = dyn_cast<DeclRefExpr>(e);
+      const VarDecl* nrvo = r->getNRVOCandidate();
+      if ((nrvo != nullptr && destroys(nrvo->getType())) ||
+          (dr != nullptr && isa<VarDecl>(dr->getDecl()) && destroys(dr->getType())))
+        return fail("return of a local whose destruction runs a user-provided destructor (not translated yet)");
+    }
+    std::string d = destroyFrom(0);
+    if (r->getRetValue() == nullptr) return "{\n" + d + linesAt(postCheck_, at) + "\nreturn;\n}\n";
+    TRY(rt, returnCType());
+    TRY(x, returnValue(r->getRetValue()));
+    return "{\n" + at + rt + " pork_result = " + x + ";\n" + d + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
+  }
+  if (postCheck_.empty()) {
+    if (r->getRetValue() == nullptr) return at + "return;\n";
+    TRY(x, returnValue(r->getRetValue()));
+    return at + "return " + x + ";\n";
+  }
+  if (r->getRetValue() == nullptr) return "{\n" + linesAt(postCheck_, at) + "\nreturn;\n}\n";
+  TRY(rt, returnCType());
+  TRY(x, returnValue(r->getRetValue()));
+  return "{\n" + at + rt + " pork_result = " + x + ";\n" + linesAt(postCheck_, at) + "\nreturn pork_result;\n}\n";
+}
+
+// stmt: a declaration: the locals, and destructors at the end of the
+// block for those that need them.
+Text Translator::declStatement(const DeclStmt* d, const std::string& at) {
+  std::string out;
+  for (const Decl* decl : d->decls()) {
+    if (isa<StaticAssertDecl>(decl)) continue;  // STN-64
+    if (isa<UsingDecl, UsingDirectiveDecl>(decl)) continue;  // STN-81: bara namnuppslagning
+    if (localDataStruct(*decl)) continue;  // STN-14: typen skrivs av cType som andra structar
+    // SLV-161: a local enumeration, namespace alias or using-enum is only
+    // names; a local class is an ordinary class, written by cType where
+    // used, its member functions translated as other callees.
+    if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(decl)) continue;
+    if (const auto* rd = dyn_cast<CXXRecordDecl>(decl);
+        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+      continue;
+    // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
+    // igenom aliaset där det används. (En variabel längd har Stone avböjt.)
+    if (isa<TypedefNameDecl>(decl)) continue;
+    const auto* vd = dyn_cast<VarDecl>(decl);
+    if (vd != nullptr && vd == argvCopy_) continue;  // STN-187: a parameter in C (run)
+    if (vd == nullptr)
+      return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
+                  (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +
+                  where(decl->getLocation()) + " (move it out of the function)");
+    TRY(v, local(*vd));
+    out += at + v;
+    // SLV-159: a deferred task that writes ran only if it was fetched
+    // before its future's end ([futures.async]/3).
+    if (auto it = tasks_.find(vd); it != tasks_.end() && it->second.mayNotRun() && it->second.deferred &&
+                                   !scopes_.empty() && d == directChild_) {
+      const std::string n = varName(*vd);
+      scopes_.back().push_back("__CPROVER_assume(" + n + "__fetched || !" + n + "__ran);\n");
+    }
+    // SLV-190: the move-free local owns this exact D until the
+    // scope ends. Destroy the same object the calls have modified,
+    // including on a return, a loop exit or a jump to a handler.
+    if (auto known = knownDynamic_.find(vd); known != knownDynamic_.end()) {
+      const auto& [type, object] = known->second;
+      QualType t = ctx_.getCanonicalTagType(type);
+      if (!destroys(t)) continue;
+      if (scopes_.empty() || d != directChild_)
+        return fail("known owner with a user-provided destructor outside a block");
+      if (const auto* d = directDestructor(t, /*exactType=*/true)) {
+        out_.devirtualized.insert(usrOf(*d));
+        scopes_.back().push_back(destructorCall(*d, "&" + object));
+      } else if (auto members = memberDestruction(t, object, 0, /*exactType=*/true)) {
+        scopes_.back().push_back(*members);
+      } else {
+        // A base or a more complex member still needs the general check.
+        out_.destroysPolymorphic = true;
+      }
+      continue;
+    }
+    // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
+    if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
+      std::string n = varName(*vd);
+      const CXXDestructorDecl* dd = directDestructor(vd->getType());
+      const auto* uspec = uniqueSpec(vd->getType());
+      std::optional<std::string> members;
+      // SLV-74: std::optional<T> over an owner T runs T's destructor when
+      // it holds a value.
+      if (const auto* ospec = optionalSpec(vd->getType()); ospec != nullptr && calleeDestroys(optionalValue(*ospec)))
+        members = "if (" + n + ".has) " + destructorCall(*directDestructor(optionalValue(*ospec)), "&" + n + ".v");
+      // SLV-74: a std::vector over an owner destroys each element.
+      if (const auto* vspec = sequenceSpec(vd->getType());
+          vspec != nullptr && vectorOwner(optionalValue(*vspec))) {
+        std::string i = "pork_d" + std::to_string(++loops_);
+        std::string call = destructorCall(*directDestructor(optionalValue(*vspec)), "&" + n + ".data[" + i + "]");
+        members = "for (unsigned long " + i + " = 0; " + i + " < " + n + ".size; ++" + i + ") " + call;
+      }
+      if (dd == nullptr && uspec == nullptr && !members && !(members = memberDestruction(vd->getType(), n)))
+        return fail("local '" + n + "' whose destruction runs a user-provided destructor of a member or base (not translated yet)");
+      if (vd->isStaticLocal() || scopes_.empty() || d != directChild_)
+        return fail("local '" + n + "' with a user-provided destructor outside a block (not translated yet)");
+      if (members) {
+        scopes_.back().push_back(*members);
+      } else if (dd != nullptr) {
+        scopes_.back().push_back(destructorCall(*dd, "&" + n));
+      } else {  // SLV-77: en unique_ptr förstör det den äger
+        TRY(destroy, ownedDestruction(uspec->getTemplateArgs()[0].getAsType(), n));
+        scopes_.back().push_back(destroy + ";\n");
+      }
+    }
+  }
+  return out;
+}
+
+// stmt: an if statement, consteval and constexpr included.
+Text Translator::ifStatement(const IfStmt* i, const std::string& at) {
+  // SLV-61: vid körning tas else-grenen i `if consteval` och then-grenen i
+  // `if !consteval` ([stmt.if]); bara den översätts och bevisas.
+  if (i->isConsteval()) {
+    const Stmt* run = i->isNegatedConsteval() ? i->getThen() : i->getElse();
+    if (run == nullptr) return std::string();
+    TRY(b, branch(run));
+    return at + "{\n" + b + "}\n";
+  }
+  // SLV-63: i `if constexpr` finns bara den valda grenen ([stmt.if]); den
+  // bortvalda är ingen kod vid körning och räknas inte som död (SLV-52).
+  // Init-satsen och villkorsvariabeln körs ändå.
+  if (std::optional<const Stmt*> kept = i->getNondiscardedCase(ctx_);
+      kept && i->getConditionVariableDeclStmt() == nullptr) {
+    std::string out;
+    if (i->getInit() != nullptr) {
+      TRY(x, stmt(i->getInit()));
+      out += x;
+    }
+    if (*kept != nullptr) {
+      TRY(b, branch(*kept));
+      out += b;
+    }
+    return at + "{\n" + out + "}\n";
+  }
+  std::string init;
+  if (i->getInit() != nullptr) {
+    TRY(x, stmt(i->getInit()));
+    init = x;
+  }
+  if (i->getConditionVariableDeclStmt() != nullptr) {
+    TRY(x, stmt(i->getConditionVariableDeclStmt()));
+    init += x;
+  }
+  TRY(c, expr(i->getCond()));
+  TRY(t, branch(i->getThen()));
+  TRY(e, branch(i->getElse()));
+  std::string out = at + "if (" + c + ")\n" + t + (i->getElse() ? "else\n" + e : "");
+  return init.empty() ? out : "{\n" + init + out + "}\n";
+}
+
+// stmt: a while loop, by induction where it can be (SLV-125, SLV-156).
+Text Translator::whileStatement(const WhileStmt* w, const std::string& at) {
+  if (w->getConditionVariable() != nullptr) return fail("while with a condition variable");
+  if (!unrolling_) {
+    if (std::optional<Induction> ind = induction(*w)) {  // SLV-125
+      TRY(proof, inductionLoop(*ind, at));
+      return orUnrolled(proof, *w);
+    }
+    if (std::optional<RoundsInduction> r = roundsInduction(*w)) {  // SLV-156
+      TRY(proof, inductionRounds(*r, at));
+      return orUnrolled(proof, *w);
+    }
+  }
+  TRY(c, loopCondition(w->getCond()));
+  TRY(b, branch(w->getBody()));
+  LoopCounter n = loopCounter(at, false, countdownLimit(fd_, *w), w->getBeginLoc(), iteratorCondition(w->getCond()), true);
+  std::string plain = "{\n" + n.decl + at + "while (" + c + ")\n" + loopBody(n.check + b) + "}\n";
+  if (unrolling_ || !options_.stringInduction) return plain;
+  auto scan = stringScan(*w, ctx_);
+  if (!scan) return plain;
+  TRY(i, expr(scan->index));
+  TRY(end, expr(scan->length));
+  out_.inductionForms[w->getBeginLoc().getRawEncoding()] = true;
+  out_.unrolled = true;
+  out_.accumulatorInduction = true;
+  // At entry i may already exceed the length. In that case the only
+  // possible exit is i == start. The step preserves both the lower
+  // bound and the remaining space. No speculative state witnesses reach.
+  std::string inv = "(" + i + " == pork_scan_start || (" + i + " > pork_scan_start && " +
+                    i + " <= pork_scan_end))";
+  std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
+                      reachMacro(out_.name) + ") && !defined(PORK_VECTOR_B)\n";
+  proof += "{\nunsigned long pork_scan_start = " + i + ", pork_scan_end = " + end + ";\n";
+  proof += at + "__CPROVER_assert(" + inv + ", \"string scan: initial index\");\n";
+  proof += i + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + inv + ");\n";
+  proof += at + "if (" + c + ") {\n__CPROVER_assert(" + i + " < pork_scan_end, \"string scan: space for step\");\n";
+  proof += "++" + i + ";\n__CPROVER_assert(" + inv + ", \"string scan: index after step\");\n";
+  return proof + "__CPROVER_assume(0);\n}\n}\n#else\n" + plain + "#endif\n";
+}
+
+// stmt: a do loop.
+Text Translator::doStatement(const DoStmt* d, const std::string& at) {
+  if (!unrolling_)
+    if (std::optional<Induction> ind = induction(*d)) {  // SLV-125
+      TRY(proof, inductionLoop(*ind, at));
+      return orUnrolled(proof, *d);
+    }
+  TRY(b, branch(d->getBody()));
+  TRY(c, expr(d->getCond()));
+  std::string condAt = lineOf(d->getCond()->getBeginLoc());  // villkoret står efter kroppen
+  LoopCounter n = loopCounter(condAt, true);
+  return "{\n" + n.decl + at + "do\n" + loopBody(n.check + b) + condAt + "while (" + c + ");\n}\n";
+}
+
+// stmt: a for loop: by induction, over array positions (STN-191), in
+// slices, or unrolled.
+Text Translator::forStatement(const ForStmt* f, const std::string& at) {
+  if (f->getConditionVariable() != nullptr) return fail("for with a condition variable");
+  // SLV-125: a loop down by induction before the unrolled positions
+  if (!unrolling_ && f->getInc() == nullptr)
+    if (std::optional<Induction> ind = induction(*f)) {
+      TRY(proof, inductionLoop(*ind, at));
+      return orUnrolled(proof, *f);
+    }
+  if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
+  if (positionIntervals && array_positions::intervalLoop(*f, ctx_))
+    return fail("interval position loop (not translated yet)");
+  if (!unrolling_) {
+    if (std::optional<Induction> ind = induction(*f); ind && !ind->generic) {  // SLV-125
+      TRY(proof, inductionLoop(*ind, at));
+      return orUnrolled(proof, *f);
+    } else if (ind) {
+      // a round of statements: what cannot be translated so is unrolled
+      CFunction saved = out_;
+      std::set<const VarDecl*> savedPointers = pointers_;
+      if (Text proof = inductionLoop(*ind, at)) return orUnrolled(*proof, *f);
+      out_ = std::move(saved);
+      pointers_ = std::move(savedPointers);
+    }
+    if (std::optional<SearchFor> sf = searchFor(*f)) {  // SLV-127
+      TRY(proof, searchLoop(*f, *sf, at));
+      return orUnrolled(proof, *f, true);
+    }
+    wholeSpanNote(*f);
+    keptSizeNote(*f);
+  }
+  TRY(init, stmt(f->getInit()));
+  std::string c, inc;
+  if (f->getCond()) {
+    TRY(x, loopCondition(f->getCond()));
+    c = x;
+  }
+  if (f->getInc()) {
+    // SLV-138: leave the output in the step so continue runs it and
+    // break skips it. A single insertion also needs the enclosing block.
+    if (discardedOutput(f->getInc())) {
+      TRY(x, stmt(f->getInc()));
+      inc = "({\n" + x + "})";
+    } else {
+      TRY(x, expr(f->getInc()));
+      inc = x;
+    }
+  }
+  TRY(b, branch(f->getBody()));
+  bool atMost = false;
+  std::optional<std::uint64_t> trips = fixedTrips(*f, &atMost);
+  LoopCounter n = loopCounter(at, false, trips, f->getBeginLoc(),
+                              f->getCond() != nullptr && iteratorCondition(f->getCond()), atMost);
+  const auto count = constantTrips(*f);
+  std::string hint = count ? unrollHint(*count) : std::string();
+  std::string plain =
+      "{\n" + init + n.decl + hint + at + "for (; " + c + "; " + inc + ")\n" + loopBody(n.check + b) + "}\n";
+  const bool fixed = trips && !atMost && *trips <= options_.maxArrayUnwind && count == trips;
+  if (!unrolling_ && options_.sliceInduction && ((!trips && !count) || (fixed && *trips > 1))) {
+    CFunction saved = out_;
+    if (auto step = sliceStep(*f, trips.value_or(0), init, b, inc, at); step && !step->empty()) {
+      out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
+      out_.sliceB = true;
+      out_.unrolled = true;
+      out_.accumulatorInduction = true;
+      if (!trips) {
+        // A second reachability run may take a concrete prefix only.
+        // Never continue past the loop unless its real guard is false.
+        const auto* decl = cast<DeclStmt>(f->getInit());
+        auto index = varName(*cast<VarDecl>(decl->getSingleDecl()));
+        plain = "#if defined(PORK_SHORT_REACH) && defined(" + rootMacro(out_.name) + ") && defined(" +
+                reachMacro(out_.name) + ")\n{\n" + init + n.decl + at + "for (; " + index +
+                " < 4ul && (" + c + "); " + inc + ")\n" + loopBody(n.check + b) +
+                "__CPROVER_assume(!(" + c + "));\n}\n#else\n" + plain + "#endif\n";
+      }
+      // Never use a jump to witness reachability or to report a finding.
+      return "#if defined(PORK_SLICE_" + out_.name + ") || (!defined(PORK_VECTOR_B) && defined(" +
+             rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" + reachMacro(out_.name) +
+             "))\n" + *step + "#else\n" + plain + "#endif\n";
+    }
+    out_ = std::move(saved);
+  }
+  if (unrolling_ || !fixed) return plain;
+  // The branch at the terminal index is the only one that reaches the
+  // continuation. Keep the original program for reachability and callers.
+  auto induct = [&](const std::string& tag, const std::string& i, const std::string& inv, const std::string& havoc,
+                    bool accumulator) {
+    out_.inductionForms[f->getBeginLoc().getRawEncoding()] = true;
+    out_.unrolled = true;
+    out_.accumulatorInduction = true;
+    std::string proof = "#if defined(" + rootMacro(out_.name) + ") && !defined(PORK_UNROLL) && !defined(" +
+                        reachMacro(out_.name) + ")\n";
+    proof += "{ /* " + tag + " */\n" + init + at + "__CPROVER_assert(" + inv + ", " +
+             quoted(accumulator ? "accumulator initial bound" : "loop candidate: initial state") + ");\n";
+    proof += i + " = " + nondet("int") + ";\n__CPROVER_assume(0 <= " + i + " && " + i +
+             " <= " + std::to_string(*trips) + ");\n";
+    proof += havoc + "__CPROVER_assume(" + inv + ");\n";
+    // A continue reaches the increment. A return retains the original checks.
+    proof += "if (" + c + ") {\ndo {\n" + b + "} while (0);\n" + inc + ";\n" + at;
+    proof += "__CPROVER_assert(" + inv + ", " +
+             quoted(accumulator ? "loop invariant: accumulator bound" : "loop candidate: step") +
+             ");\n__CPROVER_assume(0);\n}\n}\n";
+    return proof + "#else\n" + plain + "#endif\n";
+  };
+  if (options_.loopGenerator != "off") {
+    if (auto loop = extraLoop(fd_, *f, ctx_)) {
+      auto i = varName(*loop->index), x = varName(*loop->cursor);
+      std::string inv = "1", havoc = x + " = " + nondet("int") + ";\n";
+      if (loop->weight) {
+        out_.loopGeneratorSkipped = false;
+        auto candidate = searchCandidate(options_.loopGenerator, *trips, i, x, varName(*loop->skip));
+        if (!candidate) return plain;
+        inv = *candidate;
+        TRY(type, cType(loop->weight->getType()));
+        havoc += varName(*loop->weight) + " = " + nondet(type) + ";\n";
+      } else {
+        // No value invariant: arbitrary cursor and arbitrary array contents,
+        // including on early return and on exit. Never reset to the input.
+        TRY(dst, expr(loop->output));
+        TRY(reset, havocInto(loop->output->getType(), dst, true));
+        havoc += reset;
+      }
+      return induct(loop->weight ? "checked search " + options_.loopGenerator : "checked store", i, inv, havoc,
+                    false);
+    }
+  }
+  if (options_.accumulatorInduction) {
+    if (auto acc = accumulatorFor(fd_, *f, ctx_)) {
+      const auto i = varName(*acc->index), x = varName(*acc->sum);
+      TRY(type, cType(acc->sum->getType()));
+      std::string inv = acc->sum->getType()->isSignedIntegerType()
+                            ? "0 <= " + x + " && " + x + " <= " + i
+                            : x + " <= (unsigned long long)" + i + " * " + std::to_string(acc->scale) + "ULL";
+      return induct("accumulator induction", i, inv, x + " = " + nondet(type) + ";\n", true);
+    }
+  }
+  return plain;
+}
+
 
 // SLV-43, STN-175: the exception object of a handler (`e`), which Stone
 // lets a handler use only as `e.what()`. Its text is the implementation's

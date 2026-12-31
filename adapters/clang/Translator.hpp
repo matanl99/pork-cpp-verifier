@@ -1243,6 +1243,15 @@ class Translator {
   Text streamPointer(const Expr* e);
   Text insertedValue(const Expr* v);
   Text stmt(const Stmt* s);
+  // stmt by kind (TranslatorStatements.cpp).
+  Text exprStatement(const Expr* e, const std::string& at);
+  Text blockStatement(const CompoundStmt* cs);
+  Text returnStatement(const ReturnStmt* r, const std::string& at);
+  Text declStatement(const DeclStmt* d, const std::string& at);
+  Text ifStatement(const IfStmt* i, const std::string& at);
+  Text whileStatement(const WhileStmt* w, const std::string& at);
+  Text doStatement(const DoStmt* d, const std::string& at);
+  Text forStatement(const ForStmt* f, const std::string& at);
   const VarDecl* caughtWhat(const Expr* e) const;
   std::optional<Text> caughtObject(const Expr* e);
   bool ownWhat(const CXXRecordDecl* c) const;
