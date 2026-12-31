@@ -30,7 +30,7 @@ int through_pointer(const int* p, int x) {
   return 10 / (x - 5);
 }
 
-// A long double input runs as a double.
+// SLV-2: Silver must decline an x87 long double input before the search.
 int wide(long double d, int x) { return d < 1 ? 10 / (x - 9) : 0; }
 
 // The way into a handler is a jump forward.

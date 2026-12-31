@@ -194,11 +194,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # of more elements than the search gives cells.
     if sys.platform.startswith("linux"):
         forms = [name + ": stone: not silver (error): " for name in
-                 ("temporary", "literal", "through_pointer", "wide", "caught", "printed", "tired", "cleared", "framed", "big")]
+                 ("temporary", "literal", "through_pointer", "caught", "printed", "tired", "cleared", "framed", "big")]
+        # SLV-2 rejects the x87 input before either search sees a proof program.
+        forms.append("wide: stone: not silver (not supported yet): Silver does not handle "
+                     "long double values in the target's x87 80-bit format")
         forms.append("safe_forms: silver")
         expect(run(work, "forms", False), *forms)
         expect(run(work, "forms", True), *forms,
-               "11 confirmed by CBMC, 11 candidates", "0 unsupported, 0 unavailable")
+               "OpenCL hunt: 10 confirmed by CBMC, 10 candidates,", ", 0 unsupported, 0 unavailable")
         # Every reason says what the program has, not where it was refused.
         report = run(work / "why-forms", "heap", True, why=True) + run(work / "why-controls", "controls", True, why=True)
         if "a limit or form checked at" in report:
