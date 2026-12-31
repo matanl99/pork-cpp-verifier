@@ -4,6 +4,7 @@
 #include "Checker.hpp"
 #include "LiteralSuffix.hpp"
 #include "PlainChar.hpp"
+#include "StdFunctionParameters.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -1038,6 +1039,47 @@ Reason Checker::variantHash(const CallParts& c, bool& matched) {
   return recordUserCode(*md);
 }
 
+// STN-199 checks a lambda target as part of the function that builds it.
+static const FunctionDecl* lambdaTargetOwner(const LambdaExpr& lambda) {
+  ASTContext& ctx = lambda.getLambdaClass()->getASTContext();
+  DynTypedNode node = DynTypedNode::create(lambda);
+  for (;;) {
+    auto parents = ctx.getParents(node);
+    if (parents.size() != 1) return nullptr;
+    node = parents[0];
+    if (const auto* v = node.get<VarDecl>();
+        v != nullptr && (v->hasGlobalStorage() || isa<ParmVarDecl>(v)))
+      return nullptr;
+    if (const auto* f = node.get<FunctionDecl>()) {
+      if (const auto* md = dyn_cast<CXXMethodDecl>(f); md != nullptr && md->getParent()->isLambda())
+        continue;  // the enclosing function owns checks of nested lambdas
+      return f->doesThisDeclarationHaveABody() ? f : nullptr;
+    }
+  }
+}
+
+const Checker::KnownStdFunctionCall* Checker::knownStdFunctionCall(const CallParts& c) {
+  const auto* md = dyn_cast<CXXMethodDecl>(c.callee);
+  if (!c.dispatch || md == nullptr || c.object == nullptr || !stdFunctionCall(*md)) return nullptr;
+  const auto* ref = dyn_cast<DeclRefExpr>(c.object->IgnoreParenImpCasts());
+  const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (var == nullptr || ref->refersToEnclosingVariableOrCapture()) return nullptr;
+  const ParmVarDecl* param = stdFunctionParameter(*var);
+  if (param == nullptr) return nullptr;
+  auto [entry, fresh] = stdFunctionTargets_.try_emplace(param);
+  if (fresh)
+    if (auto targets = stdFunctionParamTargets(*param)) {
+      KnownStdFunctionCall known{{}, targets->mayBeEmpty};
+      for (const StdFunctionTarget& target : targets->targets) {
+        const FunctionDecl* callee = target.fn != nullptr ? target.fn : lambdaTargetOwner(*target.lambda);
+        if (callee == nullptr || usrOf(*callee).empty()) return nullptr;
+        known.callees.push_back(callee);
+      }
+      entry->second = std::move(known);
+    }
+  return entry->second ? &*entry->second : nullptr;
+}
+
 Reason Checker::callWith(const CallParts& c, bool effectHere) {
   if (regexObservers_.contains(c.call)) return std::nullopt;
   // STN-222: the iterator a forwarding begin()/end() returns borrows *this;
@@ -1072,6 +1114,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (const CallExpr* algorithm = eraseRemove(c, eraseMismatch)) effectGranted_.insert(algorithm);
   positionReads(c, effectHere);
   const FunctionDecl& callee = *c.callee;
+  const KnownStdFunctionCall* knownTargets = knownStdFunctionCall(c);
   // variantHash records the operator itself, under std's public name.
   bool hashOfVariant = false;
   if (auto r = variantHash(c, hashOfVariant)) return r;
@@ -1080,6 +1123,12 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
     if (!countedCalls_.contains(c.call) || !library::systemDeclaration(callee))
       return "std::counted_iterator outside a bounded traversal (STN-35)";
     callees_.emplace(usrOf(callee), Callee{displayName(callee), trustName(callee), true, ""});
+  } else if (knownTargets != nullptr) {
+    if (knownTargets->mayBeEmpty)
+      callees_.emplace("throws:std::bad_function_call",
+                       Callee{"std::bad_function_call", "throws std::bad_function_call", true, ""});
+    for (const FunctionDecl* target : knownTargets->callees)
+      if (auto r = recordCallee(*target)) return r;
   } else if (!hashOfVariant && c.pointer == nullptr) {
     if (auto r = recordCallee(callee, c.dispatch)) return r;
   }
@@ -1271,7 +1320,7 @@ Reason Checker::callWith(const CallParts& c, bool effectHere) {
         return r;
       }
   if (auto r = checkUses(uses, effectHere, "'" + displayName(callee) + "'", c.dispatch ? nullptr : &callee)) return r;
-  return portEffect(c, uses, effectHere);
+  return portEffect(c, uses, effectHere, knownTargets != nullptr);
 }
 
 // An argument that reaches nothing a call next to it may change: a
@@ -1449,8 +1498,9 @@ Reason Checker::polymorphicSource(const CXXRecordDecl& klass, const Expr* a) {
          " from one whose dynamic type may differ (STN-50: the copy may slice it)";
 }
 
-Reason Checker::portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere) {
-  if (c.dispatch) recordDispatch(c, uses);
+Reason Checker::portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere,
+                           bool knownTargets) {
+  if (c.dispatch && !knownTargets) recordDispatch(c, uses);
   // STN-54: an argument whose parameter the callee's visible definition
   // never names gives the callee no way to the implementation behind it.
   auto unnamedInBody = [&c](const Expr* e) {

@@ -13,12 +13,12 @@
 namespace known_targets {
 
 // rules: SLV-241, STN-264
-// expect: silver: assuming dispatch std::function::operator(), std::function::function, std::function::operator bool, std::function::operator=, type std::function
+// expect: silver: assuming std::function::function, std::function::operator bool, std::function::operator=, type std::function
 static int apply(const std::function<int(int)>& f, int a) { return f(a); }
 
 // A std::function by value, tested, and passed on to apply.
 // rules: SLV-241, STN-264
-// expect: silver: assuming dispatch std::function::operator(), std::function::function, std::function::operator bool, std::function::operator=, type std::function
+// expect: silver: assuming std::function::function, std::function::operator bool, std::function::operator=, type std::function
 static int apply_if_set(std::function<int(int)> g, int a) { return g ? apply(g, a) : 0; }
 
 // rules: SLV-241, STN-264
@@ -26,7 +26,7 @@ static int apply_if_set(std::function<int(int)> g, int a) { return g ? apply(g, 
 int quarter(int v) { return v / 4; }
 
 // rules: SLV-241, STN-264
-// expect: silver: assuming dispatch std::function::operator(), std::function::function, std::function::operator bool, std::function::operator=, type std::function
+// expect: silver: assuming std::function::function, std::function::operator bool, std::function::operator=, type std::function
 int low_bits(int k) {
     int base = 3;
     int r = apply([base](int x) { return (x & 0xff) + (base & 0xff); }, k);
@@ -48,7 +48,7 @@ namespace one_target_overflows {
 static int apply(const std::function<int(int)>& f, int a) { return f(a); }
 
 // rules: SLV-241, STN-264
-// expect: silver: assuming dispatch std::function::operator(), std::function::function, std::function::operator bool, std::function::operator=, type std::function
+// expect: silver: assuming std::function::function, type std::function
 int small_sums() {
     int base = 5;
     int r = apply([base](int x) { return x + base; }, 10);
@@ -114,7 +114,7 @@ namespace with_contract {
 // The contract version gives what a target's captures by reference name new
 // values: the call may write them.
 // rules: SLV-241, STN-264
-// expect: silver: assuming dispatch std::function::operator(), std::function::function, std::function::operator bool, std::function::operator=, type std::function
+// expect: silver: assuming type std::function
 static int last(const std::function<int(int)>& f, int n) {
     PORK_PRE(n >= 0 && n < 4);
     PORK_POST(int r, r >= 0);

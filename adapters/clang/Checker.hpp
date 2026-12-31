@@ -934,6 +934,12 @@ class Checker {
   Reason formatArguments(const CallParts& c);
   Reason cOutput(const CallParts& c, const std::string& name, bool effectHere);
   Reason ostreamIterator(const CallParts& c, const CXXConstructorDecl& ctor);
+  struct KnownStdFunctionCall {
+    std::vector<const FunctionDecl*> callees;
+    bool mayBeEmpty;
+  };
+  const KnownStdFunctionCall* knownStdFunctionCall(const CallParts& c);
+  std::map<const ParmVarDecl*, std::optional<KnownStdFunctionCall>> stdFunctionTargets_;
   Reason callWith(const CallParts& c, bool effectHere);
   Reason variantHash(const CallParts& c, bool& matched);
   void recordDispatch(const CallParts& c, const std::vector<Use>& given);
@@ -951,7 +957,8 @@ class Checker {
   Reason polymorphicAssignment(const CXXOperatorCallExpr& oc);
   static Reason singularIterator(const CXXConstructExpr& ce);
   Reason polymorphicSource(const CXXRecordDecl& klass, const Expr* a);
-  Reason portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere);
+  Reason portEffect(const CallParts& c, const std::vector<Use>& uses, bool effectHere,
+                    bool knownTargets = false);
 
   // In CheckerIterators.cpp: positions, iterators, arrays, hidden aliasing, lambdas, visit.
   void positionReads(const CallParts& c, bool effectHere);

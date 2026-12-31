@@ -7943,13 +7943,18 @@ calls give, and those of the locals and parameters passed on. Each lambda
 target is a lambda of STN-199 or STN-200 that is not generic, not mutable
 and captures no this, and each target takes the signature's parameters by
 value and returns its type.
-The Stone verdict does not change: a call through the parameter is a
-dispatching call of STN-199, which reaches every conversion to a
-std::function of its signature in the program, a superset of these
-targets. Silver translates it with the known targets (SLV-241). With
+For Stone, the known targets are callees. A named function is a callee
+itself and a lambda contributes the function that builds it, as in
+STN-199. If no such function can be identified for a lambda, Stone uses
+the dispatch of STN-199. For known callees, the verdict assumes throws
+std::bad_function_call only if a caller can give the parameter an empty
+wrapper. Local effect and loan
+checks still apply to the call. Silver translates it with the known
+targets (SLV-241). With
 external linkage, or with a call that gives the parameter anything else
 (a std::function parameter of a function with external linkage, a
 std::function member, a copy made elsewhere), the targets are not known
 and the reason says why (`'f' is a parameter of 'apply', which another
 file may call with other callables: make it static or put it in an
 anonymous namespace`).
+The Stone call remains a dispatching call of STN-199.
