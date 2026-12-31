@@ -66,16 +66,12 @@ level to Bronze. A failed flow requirement leaves Stone. Silver retains
 its existing proof requirements. Gold additionally requires a proved
 witness. A missing, inconclusive or nonrestricting witness leaves Silver.
 
-A function whose declared exceptional exit (`PORK_THROWS_IF`) Silver
-proved keeps its level: the clause is part of its proved contract. Its
-row shows it, `count: silver (throws std::runtime_error if n < 0)`
-(`"exit": {"type": ..., "guard": ...}` in JSON), and a list of its own,
-`declared exits:` (`declared_exits`), names each such function with its
-type and guard. In a library, an interface function there passes the
-exit to the client, whose call must handle or propagate it unless it
-proves the guard false. A declaration Silver did not prove gives no
-clause; the function is judged by its verdict. A Silver `main` has proved
-that no exception escapes it, since `main` cannot declare an exit
+Silver does not prove a declared exceptional exit (`PORK_THROWS_IF`) yet
+([reference](reference.md#silver)), so a function with one is judged by
+its verdict, Stone at most, and no row or list shows an exit clause yet.
+Once Silver proves one (SHD-18), the clause becomes part of the
+function's proved contract and the report names it. A Silver `main` has
+proved that no exception escapes it, since `main` cannot declare an exit
 (SHD-18).
 
 The product receives the lowest supported level. All functions at that

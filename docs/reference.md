@@ -1217,6 +1217,16 @@ conversions that lose the value (`char r = c + 1`, `(short)x`, a negative
 (CWE-190, CWE-197). Intended wraparound, as in hash functions and random
 number generators, is then not Silver.
 
+**Declared exceptional exits are not proved yet.** Stone checks a
+`PORK_THROWS_IF(E, c)` declaration: its place in the contract prologue,
+the exception class and the condition (SLV-244). A declaration that
+breaks these rules gives not-stone, for example `only one PORK_THROWS_IF
+per function`. Silver does not prove a declared exit yet: such a
+function stays `stone: not silver (not supported yet): Silver does not
+handle declared exceptional exits (PORK_THROWS_IF) yet`, with the
+assumption `throws E`. The forms that use a proved exit (Gold, Diamond,
+receipts and Shield, below) apply once Silver proves it.
+
 ### Inputs and bounds
 
 Inputs are arbitrary, but floating-point inputs are assumed finite, and an
@@ -1904,18 +1914,14 @@ the level. The summary counts the Gold functions that are not shown
 `3 gold (2 of them not shown at-most-one)`. See
 [the report fields](verdicts.md) for the limits.
 
-A function with a proved declared exit (`PORK_THROWS_IF`) is asked the
-same question about its normal exit: `gold (throws std::runtime_error if
-n < 0)`. **Gold does not promise which exit is taken.** The exception
-clause permits the throw where the guard holds; it does not require it,
-and a normal return there must still meet the postcondition. Under the
-verdict, `exit guard:` (asked with the Gold question, so for a function
-with a `PORK_POST`) says whether the guard excludes some allowed input,
-holds for every one, or never holds (the exit is dead). The uniqueness
-query counts the exit as one outcome: `multiple` when one input admits
-both the exit and a normal result. A `[[noreturn]]` function has no normal
-exit, so a `PORK_POST` there restricts nothing: `not gold: POST
-constrains no normal exit`.
+A function with a declared exit (`PORK_THROWS_IF`) does not reach Gold
+yet, because Silver does not prove the exit yet ([Silver](#silver)).
+Once it does (GLD-8), Gold asks the same question about the normal exit,
+and **Gold will not promise which exit is taken**: the exception clause
+permits the throw where the guard holds, it does not require it, and a
+normal return there must still meet the postcondition. A `[[noreturn]]`
+function has no normal exit, so a `PORK_POST` there restricts nothing:
+`not gold: POST constrains no normal exit`.
 
 A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
 Silver, as does one whose question got no answer. Gold keeps Silver's
@@ -1958,14 +1964,11 @@ supported. The receiver can also be a standard-layout, trivially copyable
 class with private integer fields and user-defined constructors.
 Pointer results, external functions and recursion are unsupported.
 
-A function with a proved declared exit (`PORK_THROWS_IF`) is compared by
-outcome: for each input both functions leave by an exception of the same
-exact type, or both return equal results. The message and the guards are
-not compared, and outputs other than the result only on normal returns.
-A function without a declaration that returns where the other throws
-differs: `PORK_EQUIVALENT: different observable results: fast returns 0,
-ref throws std::invalid_argument`, with the input after it.
-`--silver-via-equivalent` does not apply to such a pair. In
+A relation needs Silver evidence for both functions, so a function that
+may throw, with or without a declared exit (`PORK_THROWS_IF`), is not
+compared yet: Silver does not prove a declared exit yet
+([Silver](#silver)). Once it does (DIA-9), such a pair is compared by
+outcome, an exception of the same exact type or equal results. In
 `--verdicts-out`, the `diamond` field holds the same
 ([verdicts.md](verdicts.md)). Diamond says that the two functions agree,
 not that the reference is right; a shared helper can carry a mistake into
