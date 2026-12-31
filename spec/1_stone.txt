@@ -7140,7 +7140,10 @@ member functions lock. In a member function of a self-locking class C:
     constructed directly from the mutex of *this in a block holds the
     lock until block exit, including return and unwinding. The guard
     is an assumption (`assuming std::scoped_lock`). No explicit use of
-    the guard or other access to the mutex is permitted.
+    the guard or other access to the mutex is permitted. The one
+    exception is passing a std::unique_lock guard to the wait of STN-266
+    (b): the guard stays in scope, the mutex is released while the wait
+    blocks, and it is held again when the wait returns normally.
     This excludes direct lock(), try_lock() and unlock(), even a
     straight-line pair on the same field. A lexical guard establishes
     which receiver is protected and when its loans must end. A direct
@@ -7171,7 +7174,8 @@ member functions lock. In a member function of a self-locking class C:
     fields and lambdas capturing this are excluded. Private instance
     helpers may be called only on *this with the lock held or during
     construction and destruction of *this. Static methods have no such
-    receiver and must use the public locking interface.
+    receiver and must use the public locking interface. The predicate of
+    a wait (STN-266) is the one lambda that may capture this.
 (d) while the lock is held, no call may reach an unknown target (a
     function pointer, std::function or unresolved virtual call), start
     another thread, or wait for one. This includes implicit destruction,
@@ -8031,3 +8035,55 @@ rejected by STN-169. Two operations are two accesses: `n.load()` after
 `n.fetch_add(1)` may see another thread's change in between; Stone proves
 the absence of data races, not that a sequence of operations is atomic.
 The call is an assumption (`assuming std::atomic::fetch_add`).
+
+STN-266  Waiting on a condition variable in a self-locking class  [allows] [rejects]
+A self-locking class (STN-238) may also have fields of type
+std::condition_variable (not mutable, not std::condition_variable_any).
+Like the mutex, a condition variable is no part of the class's value, and
+every field access rule of STN-238 holds for the other fields.
+(a) Notify: `cv.notify_one()` and `cv.notify_all()` on a condition
+    variable field of *this are allowed in an instance method, with or
+    without the lock held ([thread.condition.condvar]).
+(b) Wait: the one form is a statement `cv.wait(lock, pred);` in an
+    instance method that is not a private helper, where
+    - cv is a condition variable field of *this;
+    - lock is a local std::unique_lock constructed directly from the
+      mutex of *this in that method (STN-238 (a)), in scope, and not
+      used in any other way: no unlock(), lock(), release(), swap(),
+      move, owns_lock() or other member, and no other wait;
+    - pred is a lambda written in place that captures only this (`[this]`)
+      and whose body is one return statement of an expression that
+      reads fields of *this. It writes nothing, calls no private helper
+      and nothing that STN-238 (d) forbids under the lock, and makes no
+      view, reference or iterator that leaves the expression.
+    The wait releases the lock while it blocks and holds it again when it
+    returns, with pred true ([thread.condition.condvar]). While it is
+    released, other threads may change every field of *this, so every
+    loan of a field of *this ends at the wait: a reference, view or
+    iterator into a field taken before the wait shall not be used after
+    it (`uses 'front' after the wait on 'ready_', where other threads may
+    change 'q_' (STN-266)`). A value copied out of a field before the
+    wait (`int n = q_.size();`, `int f = q_.front();`) is a local of its
+    own and stays usable after it, as a snapshot: it says nothing about
+    the field's current value. After the wait only pred is known, which
+    Stone does not use; nothing ties a field's value across it. A lock of another self-locking class held at the wait is
+    rejected as STN-238 (d) rejects it.
+(c) Rejected: a wait without a predicate (spurious wakeups,
+    [thread.condition.condvar]), wait_for and wait_until, a wait in a
+    private helper or a lambda, a wait on a condition variable that is not
+    a field of *this or with a lock that is not of the mutex of *this,
+    std::condition_variable_any, std::notify_all_at_thread_exit, and a
+    condition variable anywhere else (a local, a global, a parameter, a
+    field of a class that is not self-locking): `threads are not supported
+    (STN-169)`. Each rejection inside a self-locking class names the
+    missing part (`waits on 'ready_' without a predicate (STN-266)`,
+    `the predicate of the wait on 'ready_' writes 'q_' (STN-266)`,
+    `local variable 'lock' of type std::unique_lock is used by
+    'unlock' (STN-266): only the wait may use it`).
+Stone proves the absence of data races and of the second lock of
+STN-238, not progress: a wait that no notify ends blocks for ever. A
+notify is not kept for a later waiter; a waiter whose pred is already
+true when it reaches the wait goes on without waiting, so a change made
+and notified before the wait is still seen through pred.
+Silver does not translate a member function that waits yet (`not
+supported yet`).
