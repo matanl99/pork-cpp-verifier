@@ -39,6 +39,16 @@ struct Linked {
   PORK_INVARIANT(phase >= 0);
 };
 void set_link(Linked& l) { l.part.level = 3; }
+struct Range {
+  float level;
+  float unused;
+  PORK_INVARIANT(level >= 0.0f);
+};
+struct Context {
+  Range& range;
+  int& spare;
+  PORK_INVARIANT(true);
+};
 struct Indirect {
   int value;
   bool valid() const {
@@ -80,6 +90,15 @@ for name in ('Linked', 'Other'):
     assert f': {name}::pork_invariant: silver' in r.stdout, name
     assert f"inside '*this' on entry to '{name}::pork_invariant'" in c, name
     assert f'PORK_INSIDE_f_{name}__' not in c, name
+
+# SLV-19, SLV-36, SLV-98: only the generated checks reach range.
+# Bind its target and constrain the float read by its predicate alone.
+assert ': Context::pork_invariant: silver' in r.stdout
+assert re.search(r'__CPROVER_assume\(f_Range__pork_invariant_.*\(self\)\.range', c)
+assert "invariant of 'Range' inside '*this' on exit from 'Context::pork_invariant'" in c
+assert re.search(r'__CPROVER_isnanf\(pork_r\d+\.level\)', c)
+assert re.search(r'self\.range = &pork_r\d+;', c)
+assert not re.search(r'pork_r\d+\.unused|self\.spare =', c)
 
 prefix = r'f_Tray__pork_invariant_[0-9a-f]+'
 assert re.search(r'#define PORK_INSIDE_' + prefix + r' 1', c)

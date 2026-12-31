@@ -1934,7 +1934,10 @@ translate from a body: a std function other than those that only read the
 size, select an element or move an iterator, a function without a body, a
 virtual function or a call through a pointer. Such a value counts as read
 entirely: every field of its type and of everything it holds (template
-arguments, elements, pointees). Removing an assumption only enlarges the set
+arguments, elements, pointees). Generated checks of nested invariants
+(SLV-19) also read the fields on the path to the checked object. This
+includes binding a context reference (SLV-36) even when the enclosing
+predicate never names it. Removing an assumption only enlarges the set
 of inputs, so a proof still holds; a part that nothing reads cannot cause a
 finding. The keys are fields, not paths: a field read anywhere is assumed
 everywhere. The size of a sequence that is reached is always assumed, and

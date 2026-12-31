@@ -87,6 +87,7 @@ const CXXMethodDecl* invariantOf(QualType t);
 bool invariantHelper(const CXXMethodDecl& inv, const FunctionDecl& fd);
 std::string interfaceContractName(const CXXMethodDecl& md);
 std::string cFunctionName(const FunctionDecl& fd);
+std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd);
 const FieldDecl* asField(const ValueDecl* d);
 bool isMemberwiseAssign(const CXXOperatorCallExpr& oc);
 
@@ -124,7 +125,12 @@ class InputReads : public DynamicRecursiveASTVisitor {
       if (def == nullptr || !done_.insert(def->getCanonicalDecl()).second) continue;
       if (const auto* md = dyn_cast<CXXMethodDecl>(def); md != nullptr && objectMember(md))
         invariantsOf(def->getASTContext().getCanonicalTagType(md->getParent()));
-      for (const ParmVarDecl* p : def->parameters()) invariantsOf(p->getType());
+      for (const ParmVarDecl* p : def->parameters()) {
+        QualType t = p->getType();
+        // SLV-50: addTypeInvariants checks the object behind a mutable pointer.
+        if (t->isPointerType() && !t->getPointeeType().isConstQualified()) t = t->getPointeeType();
+        invariantsOf(t);
+      }
       invariantsOf(def->getReturnType());
       TraverseDecl(const_cast<FunctionDecl*>(def));
     }
@@ -244,23 +250,8 @@ class InputReads : public DynamicRecursiveASTVisitor {
     }
   }
 
-  // SLV-19: also the invariants of the objects inside (fields, elements)
-  void invariantsOf(QualType t, unsigned depth = 0) {
-    if (t.isNull() || depth > 8) return;
-    t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
-    if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr())) return invariantsOf(a->getElementType(), depth + 1);
-    if (const CXXMethodDecl* inv = invariantOf(t)) function(inv);
-    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    if (rd == nullptr || !rd->hasDefinition()) return;
-    rd = rd->getDefinition();
-    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && pork::library::systemDeclaration(*rd)) {
-      for (QualType a : typeArguments(*spec)) invariantsOf(a, depth + 1);
-      return;
-    }
-    if (pork::library::systemDeclaration(*rd)) return;
-    for (const FieldDecl* f : rd->fields())
-      if (!f->getType()->isReferenceType()) invariantsOf(f->getType(), depth + 1);
-  }
+  bool invariantsOf(QualType t, unsigned depth = 0);
+  std::map<std::pair<const Type*, unsigned>, bool> invariantReads_;
 
   std::vector<const FunctionDecl*> todo_;
   std::set<const FunctionDecl*> done_;
@@ -570,7 +561,6 @@ class Translator {
   std::optional<Text> tupleRelational(const CXXRewrittenBinaryOperator& rw);
   Text tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   Text record(const CXXRecordDecl& decl);
-  static std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd);
   Text cRecord(const RecordDecl& rd);
   std::optional<std::string> baseConstructorProblem(const CXXRecordDecl& rd);
   Text optionalStruct(const ClassTemplateSpecializationDecl& spec);

@@ -2286,7 +2286,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
 // härledda klassen når basens fält som self->f). Ett namnlöst bitfält är
 // bara utfyllnad och finns inte i C-structen (record()); SLV-87: varje
 // uppräkning av structens fält går härigenom.
-std::vector<const FieldDecl*> Translator::allFields(const CXXRecordDecl& rd) {
+std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd) {
   std::vector<const FieldDecl*> out;
   for (const CXXBaseSpecifier& b : rd.bases())
     if (const CXXRecordDecl* base = b.getType()->getAsCXXRecordDecl(); base != nullptr && base->hasDefinition())

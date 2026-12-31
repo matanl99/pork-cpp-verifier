@@ -140,6 +140,52 @@ std::optional<std::string> Translator::viewInInput(QualType t, const std::string
   return out + "#endif\n";
 }
 
+static bool contextObject(QualType t) {
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  return rd != nullptr && rd->hasDefinition() && !rd->getDefinition()->isPolymorphic();
+}
+
+// SLV-19, SLV-98: nestedInvariants reads the path to each predicate even
+// when no C++ expression names it. In particular, assumeValid must bind a
+// context reference before the generated check dereferences it. Collect
+// the predicate's own reads through the usual function worklist.
+bool InputReads::invariantsOf(QualType t, unsigned depth) {
+  if (t.isNull()) return false;
+  t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  if (const auto* a = dyn_cast<ArrayType>(t.getTypePtr()))
+    return depth <= 8 && invariantsOf(a->getElementType(), depth + 1);
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  auto [it, fresh] = invariantReads_.try_emplace({t.getTypePtr(), depth}, false);
+  bool& read = it->second;
+  if (!fresh) return read;
+  if (const CXXMethodDecl* inv = invariantOf(t)) {
+    function(inv);
+    read = true;
+  }
+  if (depth > 8) return read;  // nestedInvariants still checks the last child itself
+  if (pork::library::systemDeclaration(*rd)) {
+    // Keep discovering predicates in template arguments, but only
+    // propagate a path through elements that nestedInvariants visits.
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+      bool elements = stdArraySpec(t) || optionalSpec(rd) || sequenceSpec(rd);
+      for (QualType a : typeArguments(*spec))
+        if (invariantsOf(a, depth + 1) && elements) read = true;
+    }
+    return read;
+  }
+  for (const FieldDecl* f : allFields(*rd)) {
+    QualType ft = f->getType();
+    if (ft->isReferenceType() && (!ft->isLValueReferenceType() || !contextObject(ft->getPointeeType()))) continue;
+    if (invariantsOf(ft, depth + 1)) {
+      fields_.insert(f);
+      read = true;
+    }
+  }
+  return read;
+}
+
 // SLV-19: the invariants of the objects inside an object of type t (not
 // its own): in its fields, the elements of a std::array or std::vector, the
 // value of an engaged std::optional, at any depth. A C condition ("" when
@@ -198,8 +244,7 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
       // port, which has no fields of its own here).
       if (!viaReferences) continue;
       QualType pt = ref->getPointeeType();
-      const CXXRecordDecl* prd = pt->getAsCXXRecordDecl();
-      if (prd == nullptr || !prd->hasDefinition() || prd->getDefinition()->isPolymorphic()) continue;
+      if (!contextObject(pt)) continue;
       inner = whole(pt, "(*(" + value + ")." + f->getNameAsString() + ")");
     } else {
       inner = whole(f->getType(), "(" + value + ")." + f->getNameAsString());
