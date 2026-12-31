@@ -50,6 +50,24 @@ TEST(CbmcProver, SmtParseErrorWithTheSortClashIsNamed) {
   EXPECT_TRUE(plain.error().message.starts_with("cbmc: SMT2 solver returned error message:")) << plain.error().message;
 }
 
+// SLV-99: at the memory limit cbmc may write an ERROR without text before
+// its "Out of memory". The limit is still found, and an ERROR without text
+// is never reported as an empty message.
+TEST(CbmcProver, OutOfMemoryAfterAnErrorWithoutTextIsTheMemoryLimit) {
+  CbmcProver::Options o;
+  o.memoryLimitMB = 3072;
+  const std::string json = R"js([{"program": "CBMC"}, {"messageText": "converting SSA", "messageType": "STATUS-MESSAGE"}, {"messageType": "ERROR"}, {"messageText": "Out of memory", "messageType": "ERROR"}])js";
+  auto r = CbmcProver::interpret(json, 6, o, false);
+  ASSERT_FALSE(r);
+  EXPECT_EQ(r.error().message, "cbmc ran out of memory at 3072 MB (raise --silver-memory)");
+  EXPECT_EQ(r.error().outOfMemoryAt, 3072u);
+  const std::string silent = R"js([{"program": "CBMC"}, {"messageType": "ERROR"}])js";
+  auto e = CbmcProver::interpret(silent, 6, o, false);
+  ASSERT_FALSE(e);
+  EXPECT_EQ(e.error().message, "cbmc reported an error without a message (exit 6)");
+  EXPECT_EQ(e.error().outOfMemoryAt, 0u);
+}
+
 TEST(CbmcProver, SmtSolverErrorWithoutAReasonNamesTheSolver) {
   EXPECT_EQ(CbmcProver::smtSolverError("bitwuzla", ""), "bitwuzla gave no answer and printed no reason");
   EXPECT_EQ(CbmcProver::smtSolverError("z3", "line 1: unknown"), "z3 failed (stderr: line 1: unknown)");
@@ -319,6 +337,38 @@ exit 1
     EXPECT_EQ(p.retryAnswers(), 0u);
     EXPECT_TRUE(p.noteFor(kProvable).empty());
   }
+}
+
+// SLV-99: the solver stops with std::bad_alloc under the memory limit, and
+// the retry with minisat runs out of memory too, with cbmc's ERROR without
+// text before "Out of memory". The answer is the memory limit, not a tool
+// error, and the crash is in the note.
+TEST(CbmcProverCrash, SolverAndMinisatOutOfMemoryIsTheMemoryLimit) {
+  Script solver("echo \"terminate called after throwing an instance of 'std::bad_alloc'\" >&2\nexit 134\n");
+  Script tool(R"(previous=
+for arg in "$@"; do
+  if [ "$previous" = --external-sat-solver ]; then
+    "$arg"
+    exit 6
+  fi
+  previous=$arg
+done
+echo '[{"program":"CBMC"},{"messageType":"ERROR"},{"messageType":"ERROR","messageText":"Out of memory"}]'
+exit 6
+)");
+  CbmcProver::Options o;
+  o.cbmc = tool.str();
+  o.solver = solver.str();
+  o.memoryLimitMB = 3072;
+  o.counterexample = true;
+  CbmcProver p(o);
+  auto r = p.prove(kProvable);
+  ASSERT_FALSE(r);
+  EXPECT_EQ(r.error().message, "cbmc ran out of memory at 3072 MB (raise --silver-memory)");
+  EXPECT_EQ(r.error().outOfMemoryAt, 3072u);
+  EXPECT_FALSE(r.error().timedOut);
+  EXPECT_NE(p.noteFor(kProvable).find("crashed (SIGABRT), out of memory with minisat"), std::string::npos)
+      << p.noteFor(kProvable);
 }
 
 TEST(CbmcProverCrash, IndependentPipeFailureStillRequiresMinisat) {

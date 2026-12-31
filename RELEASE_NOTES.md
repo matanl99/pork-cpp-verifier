@@ -3,6 +3,20 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Changes to the output
+
+- **Silver: the memory limit is named when cbmc's first error has no
+  text** (SLV-99). At the memory limit cbmc can write an error without text
+  before its "Out of memory", and the verdict was "prover failed: cbmc: "
+  with an empty message, called a tool error. It is now "cbmc ran out of
+  memory at N MB (raise --silver-memory)", a memory limit. A SAT solver
+  that stops with std::bad_alloc under the same limit, and a retry with
+  minisat after a crashed solver that runs out of memory, are reported the
+  same way, and an error without text that is not about memory gives cbmc's exit
+  code.
+
 ## 0.21.0
 
 Changes since 0.20.0.

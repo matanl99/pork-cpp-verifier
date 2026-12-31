@@ -494,6 +494,16 @@ ProofResult CbmcProver::proveWritten(const std::string& program, const std::stri
   if (!solver || smtSolver(options_.solver))
     return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail)});
   Attempt second = attemptAll(program, source.path.str().str(), false);
+  // SLV-99: minisat ran out of memory too (the solver usually crashed at the
+  // same limit). That is the memory limit, with its value, not a tool error;
+  // the crash stays in the note.
+  if (second.crash.empty() && !second.result && second.result.error().outOfMemoryAt != 0) {
+    {
+      std::lock_guard lock(notesMutex_);
+      notes_[program] = (smtError.empty() ? "" : smtError + "; ") + first.crash + ", out of memory with minisat";
+    }
+    return std::move(second.result);
+  }
   if (!second.crash.empty() || !second.result)
     return std::unexpected(ProverError{first.crash + (first.detail.empty() ? "" : ": " + first.detail) +
                                            "; with minisat: " +
@@ -733,6 +743,13 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   ProofResult r = interpret(text, rc, queryOptions, llvm::StringRef(program).starts_with("#define PORK_REACH_"));
   if (!r && !r.error().timedOut && r.error().gaveUpAt == 0) {
     std::string tail = stderrTail(errors.path);
+    // SLV-99: the SAT solver runs under the same memory limit; at the limit
+    // it stops with std::bad_alloc, and cbmc then has no answer.
+    if (options_.memoryLimitMB != 0 && r.error().outOfMemoryAt == 0 && llvm::StringRef(tail).contains("std::bad_alloc"))
+      return {std::unexpected(ProverError{"the SAT solver ran out of memory at " +
+                                              std::to_string(options_.memoryLimitMB) + " MB (raise --silver-memory)",
+                                          false, 0, options_.memoryLimitMB}),
+              ""};
     std::string& m = r.error().message;
     static constexpr std::string_view kGeneric = "; solver error?";
     // SLV-89: an SMT solver that left a property undecided is named, with
@@ -770,6 +787,16 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   }
   const llvm::json::Array* messages = json->getAsArray();
   if (messages == nullptr) return std::unexpected(ProverError{"unexpected cbmc output"});
+  // SLV-99: cbmc's own "Out of memory" (the memory limit, RLIMIT_DATA), in
+  // any of its errors: cbmc may write an error without text before it.
+  if (options.memoryLimitMB != 0)
+    for (const llvm::json::Value& m : *messages)
+      if (const llvm::json::Object* o = m.getAsObject();
+          o != nullptr && str(*o, "messageType") == "ERROR" &&
+          llvm::StringRef(str(*o, "messageText")).contains_insensitive("out of memory"))
+        return std::unexpected(ProverError{"cbmc ran out of memory at " + std::to_string(options.memoryLimitMB) +
+                                               " MB (raise --silver-memory)",
+                                           false, 0, options.memoryLimitMB});
 
   std::vector<ProofFailure> failures;
   bool haveResult = false;
@@ -777,6 +804,7 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
   std::string undecided;  // första egenskap som varken är SUCCESS eller FAILURE
   std::string undecidedMarker;  // samma, för en pork-markör (PR4)
   std::string cproverStatus;    // om cbmc skrev den
+  bool silentError = false;     // an ERROR message without text
   for (const llvm::json::Value& m : *messages) {
     const llvm::json::Object* o = m.getAsObject();
     if (o == nullptr) continue;
@@ -786,11 +814,10 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
         gaveUp = true;
         continue;
       }
-      // SLV-99: cbmc:s eget "Out of memory" (minnesgränsen, RLIMIT_DATA).
-      if (options.memoryLimitMB != 0 && llvm::StringRef(text).contains_insensitive("out of memory"))
-        return std::unexpected(ProverError{"cbmc ran out of memory at " + std::to_string(options.memoryLimitMB) +
-                                               " MB (raise --silver-memory)",
-                                           false, 0, options.memoryLimitMB});
+      if (text.empty()) {
+        silentError = true;
+        continue;
+      }
       // SLV-89: the solver's parse error, which cbmc passes on whole.
       if (smtSolver(options.solver) && floatSortClash(text))
         return std::unexpected(ProverError{"cbmc: SMT2 solver returned an error: " + sortClashReason(options.solver)});
@@ -836,6 +863,8 @@ ProofResult CbmcProver::interpret(const std::string& text, int rc, const Options
       failures.push_back(std::move(f));
     }
   }
+  if (silentError)
+    return std::unexpected(ProverError{"cbmc reported an error without a message (exit " + std::to_string(rc) + ")"});
   if (!haveResult) return std::unexpected(ProverError{"cbmc gave no result (exit " + std::to_string(rc) + ")"});
   // A Gold witness must be the only failed check in a completed query.
   // An ordinary counterexample can still be useful with undecided checks.
