@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Containers
+
+- [Rootless Podman](container/README.md#rootless-podman) uses the same
+  build instructions as Docker through `container/Containerfile`. The guide
+  covers source mounts, file ownership, memory limits and SELinux labels.
+
 ### Stone and Silver
 
 - **Stone: atomic counters and flags** (STN-265). A `std::atomic<int>`

@@ -2,7 +2,7 @@
 
 The image holds pork and everything it runs: Clang 23, the libstdc++ that
 `summaries/std.txt` is written against, CBMC, CaDiCaL, ESBMC with Bitwuzla and
-Z3, and Frama-C with Eva. Nothing else has to be installed on the host.
+Z3, and Frama-C with Eva. The host needs Docker or Podman.
 
 No image is published: you build your own from this Dockerfile. The build
 downloads the sources of each tool at the version given below, so the image
@@ -26,19 +26,6 @@ about 5.5 GB (3.5 GB with `EVA=no`). Build arguments, given as `--build-arg NAME
 | `EVA` | `yes` | `no` leaves out Frama-C, 2 GB of the image. Silver then runs without Eva: the verdicts are the same, proofs that Eva would have settled go to the prover instead. |
 | `ARCH_SNAPSHOT` | 2026/12/11 | The Arch Linux Archive date. Change it only together with pork's Clang version: the verdicts are tested against this one. |
 
-`podman build` works the same way. A few things differ with Podman in
-general:
-
-- The base image has its full name, `docker.io/library/archlinux:base`.
-  Docker and Podman read it the same, whatever registries the machine
-  is set up to search for a short name.
-- Rootless Podman already maps root in the container to you, so files
-  pork writes are yours without `--user` (below). With `--user` they
-  belong to a subordinate id instead: leave the flag out, or use
-  `--userns=keep-id`.
-- On a host with SELinux enforcing, the mounted directory needs a label:
-  `-v "$PWD:$PWD:Z"`.
-
 | Component | Version | Why this one |
 |---|---|---|
 | Arch Linux snapshot (`ARCH_SNAPSHOT`) | 2026/12/11 | Clang 23.1.5 and GCC 16.2.1, as the corpus is tested with |
@@ -47,6 +34,35 @@ general:
 | ESBMC | commit `d840437` | `--silver-prover=esbmc`, built against Clang 22 |
 | Bitwuzla | commit `47db2d3` | ESBMC's default solver |
 | Frama-C | 33.0 (opam) | Eva (`--silver-eva`) |
+
+## Rootless Podman
+
+From the repository root, build as your regular user. The relative link
+`container/Containerfile` points to `Dockerfile`, so both tools use the
+same pinned versions and build arguments.
+
+```sh
+podman build -f container/Containerfile -t localhost/pork .
+```
+
+From your project's root, mount the sources at their original path so that
+the compilation database still resolves them. Adjust the memory limit to
+fit the host.
+
+```sh
+podman run --rm --userns=keep-id --memory=8g -e HOME=/tmp \
+  -v "$PWD:$PWD" -w "$PWD" localhost/pork \
+  --verdicts-out=verdicts.jsonl src/f.cpp -- -std=c++23
+podman run --rm --userns=keep-id --memory=8g -e HOME=/tmp \
+  -v "$PWD:$PWD" -w "$PWD" localhost/pork \
+  --silver --silver-jobs=1 -p build src/core/*.cpp
+```
+
+With `--userns=keep-id`, Pork runs with your user and group IDs and you own
+the output files on the host. The temporary home is writable and disappears
+with the container. On an enforcing SELinux host use `-v "$PWD:$PWD:Z"` for
+a private project directory. This relabels the directory for one container.
+Use `:z` if several containers share that directory.
 
 ## Run
 

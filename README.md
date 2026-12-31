@@ -278,8 +278,10 @@ docker build -f container/Dockerfile -t pork .
 docker run --rm -v "$PWD:$PWD" -w "$PWD" pork -p build --silver src/*.cpp
 ```
 
-[container/README.md](container/README.md) covers the options, your own
-libraries and Podman.
+For [rootless Podman](container/README.md#rootless-podman), build the same
+image with `podman build -f container/Containerfile -t localhost/pork .`.
+See [the container guide](container/README.md) for run commands, memory
+limits and adding your own libraries.
 
 Or install the following:
 - LLVM/Clang 23 with development libraries and CMake package files;
