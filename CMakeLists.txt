@@ -133,6 +133,7 @@ add_library(pork_clang STATIC
   adapters/clang/ClosedRegion.cpp
   adapters/clang/CStorage.cpp
   adapters/clang/CheckerCalls.cpp
+  adapters/clang/RangeCheck.cpp
   adapters/clang/ThreadFlow.cpp
   adapters/clang/CheckerSharing.cpp
   adapters/clang/CheckerIterators.cpp

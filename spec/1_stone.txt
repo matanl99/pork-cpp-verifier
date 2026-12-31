@@ -1088,112 +1088,148 @@ array shall have room for the entire input range. Require the same start
 for in-place output, otherwise distinct arrays known not to alias.
 A pointer into an array whose length N is in its type (a local, also one
 declared in a lambda's body, a parameter `T (&a)[N]`, a field reached
-through `.` or `this`, a row `m[k]` with a constant k) shall be allowed, as an exception to STN-39, in the forms where
-the position can be seen to stay inside the array ([expr.add]/4); `a` as a
-pointer, `std::begin(a)`, `std::cbegin(a)`, `std::ranges::begin(a)` and
-`std::ranges::cbegin(a)` are position 0, `std::end(a)`, `std::cend(a)`,
-`std::ranges::end(a)` and `std::ranges::cend(a)` position N
-([range.access]), and adding or subtracting a constant moves it, within
-[0, N]:
-  - a position read through, `*(a + k)`, `(a + k)->m`, `*(std::begin(a) + k)`,
-    with 0 <= k < N;
-  - one range of one array given to a std function: two pointer arguments
-    next to each other, positions i <= j of the same array, and no other
-    pointer argument (`std::sort(a, a + 4)`, `std::fill(a + 1, std::end(a) - 1,
-    0)`; not `std::copy(a, a + 4, b)`, whose output Stone cannot bound); a
-    pointer to a function (a comparator `std::sort(a, a + 4, less_int)`) is
-    no such pointer argument in a call whose result is discarded: it
-    points into no array, and what it calls follows its own rules
-    (STN-177); a result such as std::find_if's may be the end; a
-    std::ranges algorithm, a call operator of a function object in
+through `.` or `this`, a row `m[k]` with a constant k) shall be allowed,
+as an exception to STN-39, in the forms where the position can be seen
+to stay inside the array ([expr.add]/4).
+
+Positions ([range.access])
+
+  - `a` as a pointer, `std::begin(a)`, `std::cbegin(a)`,
+    `std::ranges::begin(a)` and `std::ranges::cbegin(a)` are position 0.
+  - `std::end(a)`, `std::cend(a)`, `std::ranges::end(a)` and
+    `std::ranges::cend(a)` are position N.
+  - Adding or subtracting a constant moves the position within [0, N].
+
+Allowed forms
+
+  - A position read through, `*(a + k)`, `(a + k)->m`, `*(std::begin(a) + k)`,
+    with 0 <= k < N.
+  - One range of one array given to a std function requires two pointer
+    arguments next to each other, positions i <= j of the same array,
+    and no other pointer argument (`std::sort(a, a + 4)`,
+    `std::fill(a + 1, std::end(a) - 1, 0)`). This excludes
+    `std::copy(a, a + 4, b)`, whose output Stone cannot bound.
+  - A pointer to a function (a comparator `std::sort(a, a + 4, less_int)`)
+    is no such pointer argument in a call whose result is discarded.
+    It points into no array, and what it calls follows its own rules
+    (STN-177).
+  - A result such as std::find_if's may be the end.
+  - A std::ranges algorithm, a call operator of a function object in
     std::ranges (`std::ranges::sort(a, a + 4);`), is such a std function
     when its result is discarded, its arguments counted without the
-    object; a result that is no position counts as discarded in both: a
-    bool (`std::next_permutation(a, a + 3, less_int)`,
+    object.
+  - A result that is no position counts as discarded in both. It may
+    be a bool (`std::next_permutation(a, a + 3, less_int)`,
     `std::ranges::is_sorted(a, a + 3)`), or a std::ranges::in_found_result
     of which only `found` is read, at the call or through a local of it
-    ([algorithms.results]: `in` is last);
-    so is one range of each of two distinct arrays given to one std function
-    (`std::includes(c, c + 4, d, d + 3)`, `std::ranges::swap_ranges(c,
-    c + 2, d, d + 2);`): two pairs of pointer arguments, each pair next
-    to each other, a range in summaries/std.txt and positions i <= j of
-    one array, and no other pointer argument, as one range above. The
-    arrays must be two objects by their names: not the same array (a
-    range that is written could overlap the other), and neither reached
-    through a reference (`int (&r)[4] = c`, a reference parameter: two
-    names may be one array);
-    so is a range with a position inside it: three pointer arguments next
-    to each other that summaries/std.txt names the ranges (i,j), (j,k)
-    and (i,k), positions first <= middle <= last of one array, and no
-    other pointer argument (`std::partial_sort(a, a + 2, a + 4)`,
+    ([algorithms.results], `in` is last).
+  - One range of each of two distinct arrays given to one std function
+    (`std::includes(c, c + 4, d, d + 3)`,
+    `std::ranges::swap_ranges(c, c + 2, d, d + 2);`) requires two pairs
+    of pointer arguments, each pair next to each other, a range in
+    summaries/std.txt and positions i <= j of one array, and no other
+    pointer argument, as for one range above. The arrays must be two
+    objects by their names. They cannot be the same array (a range that
+    is written could overlap the other), and neither may be reached
+    through a reference (`int (&r)[4] = c` or a reference parameter),
+    since two names may be one array.
+  - A range with a position inside it requires three pointer arguments
+    next to each other that summaries/std.txt names the ranges (i,j),
+    (j,k) and (i,k), positions first <= middle <= last of one array,
+    and no other pointer argument (`std::partial_sort(a, a + 2, a + 4)`,
     `std::nth_element(a, std::next(a, 2), std::end(a))`, inplace_merge,
-    rotate); std::next(p, k) and std::prev(p, k) with a constant k (1
-    without it), also the function objects std::ranges::next and
-    std::ranges::prev, are the positions p + k and p - k here, as in the
-    rejected forms below; a middle that is not a constant position (`a +
-    k` with a variable k) leaves the call rejected, its range is
-    Silver's;
-    positions i > j of the same array as a range (interval(i,j) in
+    rotate).
+  - std::next(p, k) and std::prev(p, k) with a constant k (1 without
+    it), also the function objects std::ranges::next and
+    std::ranges::prev, are the positions p + k and p - k here, as in
+    the rejected forms below.
+
+Rejected forms
+
+  - A middle that is not a constant position (`a + k` with a variable k)
+    leaves the call rejected. Its range is Silver's.
+  - Positions i > j of the same array as a range (interval(i,j) in
     summaries/std.txt) of a std function, member or constructor, or of a
-    std::ranges algorithm's iterator form (`std::ranges::find(&a[3], &a[1],
-    x)`), are rejected however they are written, also `std::end(a), std::begin(a)`,
-    `&a[3], &a[0]` (or std::addressof(a[3]), __builtin_addressof, `&*(a + 3)`)
-    and std::next or std::prev (also the function objects std::ranges::next
-    and std::ranges::prev) of a position with a constant count, and a
-    local pointer initialised with one of these that the function only
+    std::ranges algorithm's iterator form
+    (`std::ranges::find(&a[3], &a[1], x)`), are rejected however they
+    are written.
+
+The reversed range check covers these forms where nothing else needs
+a permission.
+
+  - `std::end(a), std::begin(a)`.
+  - `&a[3], &a[0]` (or std::addressof(a[3]), __builtin_addressof,
+    `&*(a + 3)`).
+  - std::next or std::prev (also the function objects std::ranges::next
+    and std::ranges::prev) of a position with a constant count.
+  - A local pointer initialised with one of these that the function only
     reads (`const int* e = std::end(a); ... std::find(e, b, x)`, through
-    any number of copies), or that it otherwise writes only by assignment
-    statements `p = x;` standing in a block or as the whole body of an
-    if, else, loop or case label: then the values that may reach the call,
-    the last such assignment (or the declaration) before it in
-    straight-line code (`lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)`),
-    and where a branch, loop or switch lets more than one reach (`if (c)
-    lo = &a[3];`, an assignment after the call in a loop, a case label that
-    jumps past one), each assignment that reaches it in the function's
-    control flow, as a choice at run time (`may run from`); one that is
-    stepped, bound to a reference, has its address taken, is written in a
-    lambda or in a function with goto, or where more than one value may
-    reach in a function with a try, is not followed, and either arm of
-    a conditional (`c ? &a[3] : &a[0], &a[1]`: `a range of 'a' that may run
-    from element 3 to element 1`); the arms of each bound are taken one by
-    one, not together with the other bound's (`c ? &a[0] : &a[2], c ? &a[1]
-    : &a[3]` is rejected); a bound with more positions than the check
-    follows (64), or whose spellings the check cannot walk to the end (a
-    budget of nodes), may hide a reversed position, so the range is
-    rejected (`a range whose bounds have more positions than Stone
-    follows`); also of a std::array<T, N>, whose length
-    is in its type: `a.end(), a.begin()`, cend/cbegin, std::end(a),
-    std::begin(a), std::cend/std::cbegin, the std::ranges objects of
-    those names, a constant step of them
-    (`a.begin() + 3, a.begin() + 1`), a.data() and std::data(a), and
-    `&a[k]` through operator[], `&a.at(k)` and `&std::get<k>(a)` with a
-    constant k < N (or std::addressof of them), all of one array in every spelling (`&a[3], a.begin()`; with N = 0 begin() ==
-    end(), and rbegin()/rend() go backwards as they should), also of an
-    object of a class derived from std::array whose begin(), end(),
-    data(), operator[] and at() are the std::array's own (`struct D :
-    std::array<int, 4> {};`, `d.end(), d.begin()`, `d.end(), d.data()`,
-    `&d[3], d.begin()`; a class between them that declares its own is not followed),
-    and a range from one std::array base of an object to another
-    (`struct M : std::array<int, 4>, std::array<int, 3> {};`, `m.A3::begin(),
-    m.A4::end()`: two arrays, in either order),
-    where nothing else needs a permission:
-    last is not reachable from first
-    ([iterator.requirements.general]), so the call is undefined whatever
-    the elements are (`calls std::find with a range of 'a' from element 4
-    to element 0: the end lies before the start ...`). A range whose length
-    is known only at run time (`c.data() + c.size(), c.data()`) is
-    undefined only when c is not empty: a question of values, for Silver;
-  - the destination of copy() of a std::basic_string or std::basic_string_view
+    any number of copies).
+  - A local pointer initialised with one of these that the function
+    otherwise writes only by assignment statements `p = x;` standing in
+    a block or as the whole body of an if, else, loop or case label.
+    The check follows the values that may reach the call.
+    - In straight-line code, the last such assignment (or the declaration)
+      before it (`lo = &a[3]; hi = &a[1]; std::count(lo, hi, 1)`).
+    - Where a branch, loop or switch lets more than one reach
+      (`if (c) lo = &a[3];`, an assignment after the call in a loop,
+      a case label that jumps past one), each assignment that reaches
+      it in the function's control flow, as a choice at run time
+      (`may run from`).
+  - A pointer that is stepped, bound to a reference, has its address
+    taken, is written in a lambda or in a function with goto, or where
+    more than one value may reach in a function with a try, is not followed.
+  - Either arm of a conditional (`c ? &a[3] : &a[0], &a[1]` gives
+    `a range of 'a' that may run from element 3 to element 1`). The
+    arms of each bound are taken one by one, independently of the other
+    bound's (`c ? &a[0] : &a[2], c ? &a[1] : &a[3]` is rejected).
+  - A bound with more positions than the check follows (64), or whose
+    spellings the check cannot walk to the end (a budget of nodes), may
+    hide a reversed position, so the range is rejected
+    (`a range whose bounds have more positions than Stone follows`).
+
+For a std::array<T, N>, whose length is in its type, the check also
+follows these forms.
+
+  - `a.end(), a.begin()`, cend/cbegin, std::end(a), std::begin(a),
+    std::cend/std::cbegin and the std::ranges objects of those names.
+  - A constant step of them (`a.begin() + 3, a.begin() + 1`).
+  - a.data() and std::data(a).
+  - `&a[k]` through operator[], `&a.at(k)` and `&std::get<k>(a)` with a
+    constant k < N (or std::addressof of them).
+  - All spellings of one array may be combined (`&a[3], a.begin()`). With
+    N = 0 begin() == end(), and rbegin()/rend() go backwards as they should.
+  - An object of a class derived from std::array whose begin(), end(),
+    data(), operator[] and at() are the std::array's own
+    (`struct D : std::array<int, 4> {};`, `d.end(), d.begin()`,
+    `d.end(), d.data()`, `&d[3], d.begin()`). A class between them that
+    declares its own is not followed.
+  - A range from one std::array base of an object to another
+    (`struct M : std::array<int, 4>, std::array<int, 3> {};`,
+    `m.A3::begin(), m.A4::end()`, two arrays, in either order).
+
+In a reversed range, last is not reachable from first
+([iterator.requirements.general]), so the call is undefined whatever
+the elements are (`calls std::find with a range of 'a' from element 4
+to element 0: the end lies before the start ...`). A range whose length
+is known only at run time
+(`c.data() + c.size(), c.data()`) is undefined only when c is not
+empty, a question of values for Silver.
+
+Copy destination and loop
+
+  - The destination of copy() of a std::basic_string or std::basic_string_view
     (`s.copy(a + i, k, pos)`, [string.copy], [string.view.ops]) with a
-    constant count k and i + k <= N: it writes at most k characters and adds
-    no terminator. The destination shall not reach the characters copied
-    (traits::copy, [char.traits.require]): `v.copy(s.data(), 2)` with v a
-    view of s is rejected, `the destination of the call to '...' may point
-    into the characters it copies`;
-  - the loop `for (T* p = s; p != e; ++p)` (or `p++`, `e != p`) where s and e
+    constant count k and i + k <= N. It writes at most k characters and
+    adds no terminator. The destination shall not reach the characters
+    copied (traits::copy, [char.traits.require]). `v.copy(s.data(), 2)`
+    with v a view of s is rejected, `the destination of the call to '...'
+    may point into the characters it copies`.
+  - The loop `for (T* p = s; p != e; ++p)` (or `p++`, `e != p`) where s and e
     are positions i <= j of the same array, T is the element type (const
-    added at most: a pointer to a base steps by the base's size,
+    added at most, as a pointer to a base steps by the base's size,
     [expr.add]/6), and the body uses p only as `*p` or `p->m`.
+
 Experimental interval mode (--position-intervals). Each cursor must
 remain in [0,N] and each read must lie in [0,N). Widen the loop header
 to the progression from the initial position in the direction of the
