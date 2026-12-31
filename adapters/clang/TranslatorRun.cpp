@@ -771,55 +771,9 @@ std::expected<void, std::string> Translator::buildEntries(const RunState& s, Tra
   return {};
 }
 
-std::expected<CFunction, std::string> Translator::run() {
-  if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
-
-  // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
-  const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
-
-  // Testramen antar giltighet bara för fält som programmet kan läsa.
-  InputReads collect;
-  collect.function(&fd_);
-  std::set<const FieldDecl*> reads = collect.run();
-  reads_ = &reads;
-
-  const auto signature = describeSignature();
-  TranslationHarness frame;
-  auto built = buildHarness(signature, frame);
-  if (!built) {
-    reads_ = nullptr;
-    return fail(built.error());
-  }
-  const auto& params = frame.params;
-  const auto& harness = frame.setupA;
-
-  RunState state;
-  state.ctor = ctor;
-  state.harnessBounds = inputBounds_;
-  if (auto read = readContractPrologue(state); !read) return std::unexpected(read.error());
-
-  if (auto added = addTypeInvariants(state, signature); !added) return std::unexpected(added.error());
-  if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
-
-  if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
-  TRY(body, translateBody(state));
-  state.body = std::move(body);
-
-  state.where = lineOf(fd_.getLocation());
-  // Only a root proof or a probe can activate the domain. In particular
-  // it is absent from both the ordinary definition and the call contract.
-  if (!state.proofConditionText.empty())
-    state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
-  buildDefinition(state, frame);
-
-  if (auto built = buildContract(state, frame); !built) return std::unexpected(built.error());
-  if (auto built = buildInterfacePredicates(state, frame); !built) return std::unexpected(built.error());
-
-  const auto& args = frame.argsA;
-  if (auto built = buildLiskovProofs(state, frame); !built) return std::unexpected(built.error());
-  if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
-  buildOracle(signature, frame);
-  buildComparison(signature, frame, state.pre, state.proofConditionText);
+// The declarations every program starts with: C keywords that are names
+// in C++, and the bounds.
+void Translator::addBoundDecls() {
   // Words that are keywords in C but names in C++ (`int restrict`): in
   // every program, before any translated text, so that the C keeps them
   // as names. The C++ name stays what C++ says; the C one gets `_pork`.
@@ -844,11 +798,13 @@ std::expected<CFunction, std::string> Translator::run() {
                         std::to_string(std::max(options_.unwind, wideCap) + 1) + " */\n";
     }
   }
-  // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
-  // om kontraktet finns: CFunction::inheritsOnly).
-  out_.inheritsOnly = std::ranges::all_of(state.pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
-  if (options_.findBound && state.gated.empty() && !contractOf_ && !fd_.isTemplated() &&
-      !fd_.isTemplateInstantiation() && !ctor && !isa<CXXDestructorDecl>(fd_)) {
+}
+
+// Preconditions a bound search can try (out_.boundCandidates), or why
+// there are none (out_.boundSkip).
+void Translator::findBoundCandidates(const RunState& s) {
+  if (options_.findBound && s.gated.empty() && !contractOf_ && !fd_.isTemplated() &&
+      !fd_.isTemplateInstantiation() && !s.ctor && !isa<CXXDestructorDecl>(fd_)) {
     // Use only named integer values whose spelling survives translation.
     // Avoid templates, packs, references and expressions involving locals.
     std::vector<const ParmVarDecl*> inputs;
@@ -941,22 +897,81 @@ std::expected<CFunction, std::string> Translator::run() {
     }
   }
   if (options_.findBound && out_.boundCandidates.empty()) {
-    if (!state.gated.empty()) out_.boundSkip = "explicit proof range";
+    if (!s.gated.empty()) out_.boundSkip = "explicit proof range";
     else if (contractOf_) out_.boundSkip = "contract definition";
     else if (fd_.isTemplated() || fd_.isTemplateInstantiation()) out_.boundSkip = "function template";
-    else if (ctor || isa<CXXDestructorDecl>(fd_)) out_.boundSkip = "object construction or destruction";
+    else if (s.ctor || isa<CXXDestructorDecl>(fd_)) out_.boundSkip = "object construction or destruction";
     else out_.boundSkip = "no eligible integer expression";
   }
-  if (!state.pre.empty() || !state.gated.empty() || !out_.boundCandidates.empty()) {
-    std::string sat = state.where + "void " + out_.name + "__sat(" + params + ")\n{\n";
-    for (const Cond& c : state.pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
-    sat += state.gated;
+}
+
+// A proof that the preconditions can hold together (out_.satisfiable), or
+// with none a witness for the bound search (out_.boundWitness).
+void Translator::buildSatisfiable(const RunState& s, const TranslationHarness& frame) {
+  if (!s.pre.empty() || !s.gated.empty() || !out_.boundCandidates.empty()) {
+    std::string sat = s.where + "void " + out_.name + "__sat(" + frame.params + ")\n{\n";
+    for (const Cond& c : s.pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
+    sat += s.gated;
     // SLV-133: a tip's precondition shall be satisfiable with these.
     sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
-    sat += state.where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
-    auto& witness = state.pre.empty() && state.gated.empty() ? out_.boundWitness : out_.satisfiable;
-    witness = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
+    sat += s.where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
+    auto& witness = s.pre.empty() && s.gated.empty() ? out_.boundWitness : out_.satisfiable;
+    witness = sat + "void pork_harness(void)\n{\n" + frame.setupA + "  " + out_.name + "__sat(" + frame.argsA + ");\n}\n";
   }
+}
+
+std::expected<CFunction, std::string> Translator::run() {
+  if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
+
+  // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
+  const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
+
+  // Testramen antar giltighet bara för fält som programmet kan läsa.
+  InputReads collect;
+  collect.function(&fd_);
+  std::set<const FieldDecl*> reads = collect.run();
+  reads_ = &reads;
+
+  const auto signature = describeSignature();
+  TranslationHarness frame;
+  auto built = buildHarness(signature, frame);
+  if (!built) {
+    reads_ = nullptr;
+    return fail(built.error());
+  }
+
+  RunState state;
+  state.ctor = ctor;
+  state.harnessBounds = inputBounds_;
+  if (auto read = readContractPrologue(state); !read) return std::unexpected(read.error());
+
+  if (auto added = addTypeInvariants(state, signature); !added) return std::unexpected(added.error());
+  if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
+
+  if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
+  TRY(body, translateBody(state));
+  state.body = std::move(body);
+
+  state.where = lineOf(fd_.getLocation());
+  // Only a root proof or a probe can activate the domain. In particular
+  // it is absent from both the ordinary definition and the call contract.
+  if (!state.proofConditionText.empty())
+    state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
+  buildDefinition(state, frame);
+
+  if (auto built = buildContract(state, frame); !built) return std::unexpected(built.error());
+  if (auto built = buildInterfacePredicates(state, frame); !built) return std::unexpected(built.error());
+
+  if (auto built = buildLiskovProofs(state, frame); !built) return std::unexpected(built.error());
+  if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
+  buildOracle(signature, frame);
+  buildComparison(signature, frame, state.pre, state.proofConditionText);
+  addBoundDecls();
+  // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
+  // om kontraktet finns: CFunction::inheritsOnly).
+  out_.inheritsOnly = std::ranges::all_of(state.pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
+  findBoundCandidates(state);
+  buildSatisfiable(state, frame);
   // SLV-125: for loops in other units that have this function as their
   // step, and the steps of loops here that other units define.
   if (!state.holds.empty()) out_.step = ownStepContract(fd_);

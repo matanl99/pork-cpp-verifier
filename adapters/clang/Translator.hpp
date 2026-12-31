@@ -351,6 +351,9 @@ class Translator {
   std::expected<void, std::string> buildInterfacePredicates(const RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildLiskovProofs(const RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildEntries(const RunState& s, TranslationHarness& frame);
+  void addBoundDecls();
+  void findBoundCandidates(const RunState& s);
+  void buildSatisfiable(const RunState& s, const TranslationHarness& frame);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
