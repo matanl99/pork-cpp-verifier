@@ -89,6 +89,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   also one that names itself through a CRTP base (`struct S : Tag<S>`),
   and so is whether a value may write elsewhere in the flow.
 
+- **Flow: assignments of deeply nested value types** (BRZ-8). The
+  implicit assignment of a struct whose fields nest more than eight levels
+  deep was taken as running user code, so the flow kept the old value's
+  dependencies (`return <- x, y` where it is `return <- x`) and reported
+  no unused writes. The check now goes to any depth.
+
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
   d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is

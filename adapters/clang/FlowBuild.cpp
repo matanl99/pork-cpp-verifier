@@ -1979,18 +1979,26 @@ class Builder {
   // sina specialmedlemmar, baser och fält. (vector::operator= återanvänder
   // befintliga element med elementets operator=: en egen som bara kopierar
   // vissa fält lämnar kvar beroenden på det gamla värdet.)
-  bool userCopyCode(QualType t, unsigned depth = 0) const {
+  // At any depth: "runs own code" is found along some path of fields,
+  // bases, elements and template arguments, and a class met again (seen)
+  // adds no new path, also through a cycle (`struct Node {
+  // std::vector<Node> kids; }`).
+  bool userCopyCode(QualType t) const {
+    std::set<const CXXRecordDecl*> seen;
+    return userCopyCode(t, seen);
+  }
+  bool userCopyCode(QualType t, std::set<const CXXRecordDecl*>& seen) const {
     t = t.getNonReferenceType().getCanonicalType();
-    if (depth > 8) return true;
     if (t->isScalarType()) return false;
-    if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return userCopyCode(at->getElementType(), depth + 1);
+    if (const auto* at = dyn_cast<ConstantArrayType>(t.getTypePtr())) return userCopyCode(at->getElementType(), seen);
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return true;
     rd = rd->getDefinition();
+    if (!seen.insert(rd).second) return false;
     if (library::inStdNamespace(*rd)) {
       if (const auto* sp = dyn_cast<ClassTemplateSpecializationDecl>(rd))
         for (QualType a : typeArguments(*sp))  // a pack too: std::tuple<P, int>
-          if (userCopyCode(a, depth + 1)) return true;
+          if (userCopyCode(a, seen)) return true;
       return false;
     }
     for (const CXXMethodDecl* m : rd->methods())
@@ -1999,9 +2007,9 @@ class Builder {
                                   (isa<CXXConstructorDecl>(m) && cast<CXXConstructorDecl>(m)->isCopyOrMoveConstructor())))
         return true;
     for (const CXXBaseSpecifier& b : rd->bases())
-      if (userCopyCode(b.getType(), depth + 1)) return true;
+      if (userCopyCode(b.getType(), seen)) return true;
     for (const FieldDecl* f : rd->fields())
-      if (userCopyCode(f->getType(), depth + 1)) return true;
+      if (userCopyCode(f->getType(), seen)) return true;
     return false;
   }
 
