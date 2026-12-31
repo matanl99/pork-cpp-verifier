@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::mdspan** (SLV-239). `std::mdspan m(s.data(), 2, 2);
+  m[1, 1]` was "type std::mdspan<...> (trusted type) is not supported
+  yet". A local mdspan with layout_right or layout_left over `data()` of
+  a std::span, std::vector or std::array, or over a C array, is now its
+  pointer and extents. The constructor checks that the extents fit in
+  the elements from the pointer on, and `m[i, j]` checks each index
+  against its extent. An mdspan made before the size is checked is an
+  error if the data may be too short. Parameters, layout_stride and
+  other accessors are not translated yet.
+
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
   d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is

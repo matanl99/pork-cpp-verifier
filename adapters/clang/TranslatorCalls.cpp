@@ -874,6 +874,7 @@ std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethod
       if (const auto* ic = dyn_cast<ImplicitCastExpr>(c.getArg(first)->IgnoreParens()))
         checkedIndex_.insert(ic);
   }
+  if (auto r = mdspanCall(c, *md, object, first)) return *r;  // SLV-239
   if (anyType(ctx_.getCanonicalTagType(md->getParent()))) {  // SLV-235
     if (memberName(*md) != "has_value" || c.getNumArgs() != first || isThis(object)) return std::nullopt;
     TRY(o, objectExpr(object));
@@ -1676,6 +1677,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     return fail("std::error_code constructor (not translated yet)");
   }
   if (auto r = randomConstruct(c)) return *r;  // SLV-238
+  if (auto r = mdspanConstruct(c)) return *r;  // SLV-239
   if (sharedOwnerSpec(c.getType()) != nullptr) return sharedConstruct(c);  // SLV-118
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).

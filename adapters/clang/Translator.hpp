@@ -1087,6 +1087,12 @@ class Translator {
   std::pair<std::string, std::string> engineRange(const ClassTemplateSpecializationDecl& spec, QualType rt);
   std::optional<Text> randomConstruct(const CXXConstructExpr& c);
   std::optional<Text> randomCall(const CallExpr& c, const FunctionDecl& callee);
+  const ClassTemplateSpecializationDecl* mdspanSpec(QualType t);
+  Text mdspanStruct(const ClassTemplateSpecializationDecl& spec);
+  std::optional<std::pair<std::string, std::string>> mdspanSource(const Expr* e, QualType element, std::string& why);
+  std::optional<Text> mdspanConstruct(const CXXConstructExpr& c);
+  std::optional<Text> mdspanCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<std::string> mdspanUse();
   std::optional<Text> filesystemQuery(const CallExpr& c, const FunctionDecl& callee);
   Text anyStruct();
   std::optional<Text> anyCast(const CallExpr& c, const FunctionDecl& callee);

@@ -151,6 +151,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (fd_.hasBody()) throwOnlyCallees(fd_.getBody());
   if (std::optional<std::string> why = sharedLifetime()) return fail(*why);
   if (std::optional<std::string> why = valarrayUse()) return fail(*why);  // SLV-185
+  if (std::optional<std::string> why = mdspanUse()) return fail(*why);  // SLV-239
   if (std::optional<std::string> why = flatUse()) return fail(*why);  // SLV-186
   if (std::optional<std::string> why = initListUse()) return fail(*why);  // SLV-187
 

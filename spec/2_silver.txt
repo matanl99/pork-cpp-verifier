@@ -4691,3 +4691,31 @@ distribution as well, because rounding may reach it. bernoulli gives any
 bool. a(), b(), min(), max() and p() read the parameters. The other
 distributions, random_device, seed sequences and param_type are not
 translated yet.
+
+SLV-239  std::mdspan over a known extent  [allows]
+A std::mdspan<T, std::extents<I, E...>, L> with the default accessor and
+L layout_right or layout_left, of rank at least 1 ([views.multidim]),
+shall be translated as its data pointer and its extents, when it is a
+local variable (not static, not a reference, not captured by a lambda).
+Its data handle must be one whose extent is known:
+- x.data() of a std::span, std::vector or std::array x (a variable or a
+  field), with x.size() elements;
+- a C array a, or a + k with k a constant, as STN-243 allows it, with
+  N - k elements.
+mdspan(p, e...), with every extent or only the dynamic ones, and copies
+are translated. The constructor's preconditions are run-time checks
+([mdspan.extents.cons], [mdspan.mdspan.cons]):
+- each extent is representable as I and not negative;
+- an extent given for a static one equals it;
+- the product of the extents is at most the number of elements from p on,
+  since [p, p + required_span_size()) is an accessible range;
+- that product is representable as I.
+A std::mdspan made before the size of its data is checked is therefore
+an error when the data may be too short. m[i0, ..., ir] requires each
+index to be at least 0 and below its extent ([mdspan.mdspan.members]).
+It is the element at ((i0 * e1 + i1) * e2 + ...) of layout_right, or at
+i0 + e0 * (i1 + e1 * (...)) of layout_left. extent(r) (requires
+r < rank()), size(), empty(), rank() and rank_dynamic() are translated.
+A parameter, result or field of mdspan type, layout_stride, other
+accessors, other data handles, an index given as an array or a span,
+data_handle(), mapping() and stride() are not translated yet.
