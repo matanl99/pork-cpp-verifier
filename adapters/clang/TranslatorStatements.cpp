@@ -512,7 +512,29 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   }
   if (const auto* call = dyn_cast<CallExpr>(e)) {
     const FunctionDecl* fd = call->getDirectCallee();
-    if (fd == nullptr || !formattedOutput(*fd)) return std::nullopt;
+    if (fd == nullptr) return std::nullopt;
+    // SLV-108: printf, fprintf(stdout|stderr), puts and putchar as a
+    // statement. Stone (STN-170) has matched each conversion of the literal
+    // format to its argument's type and kept %s to a string literal, a
+    // suffix of one, or c_str(); what is left is each argument's own
+    // evaluation. The FILE* names a standard stream, nothing in the data.
+    if (!cOutputName(*fd).empty()) {
+      for (const Expr* a : call->arguments()) {
+        if (standardFile(a)) continue;
+        // s.c_str() and s.data() of a std::string end at its terminator
+        // ([string.accessors]): reading the text is reading s.
+        if (const auto* mc = dyn_cast<CXXMemberCallExpr>(a->IgnoreParenImpCasts()))
+          if (const CXXMethodDecl* md = mc->getMethodDecl();
+              md != nullptr && (md->getNameAsString() == "c_str" || md->getNameAsString() == "data") &&
+              pork::library::systemDeclaration(*md) && stringSpec(md->getParent()) != nullptr) {
+            values.push_back(mc->getImplicitObjectArgument());
+            continue;
+          }
+        values.push_back(a);
+      }
+      return outputValues(values);
+    }
+    if (!formattedOutput(*fd)) return std::nullopt;
     if (call->getNumArgs() > 0 && streamParameter(call->getArg(0)) == "std::iostream&")
       return Text(fail("output to a std::iostream& parameter is not translated yet (STN-171)"));
     for (const Expr* a : call->arguments()) {
@@ -526,12 +548,17 @@ std::optional<Text> Translator::outputStatement(const Expr* e) {
   } else {
     return std::nullopt;
   }
+  return outputValues(values);
+}
+
+// The arguments of an output statement, each evaluated and dropped.
+Text Translator::outputValues(const std::vector<const Expr*>& values) {
   std::string out;
   for (const Expr* v : values) {
     TRY(t, insertedValue(v));
     if (!t.empty()) out += t + "\n";
   }
-  return Text(out.empty() ? std::string(";\n") : out);
+  return out.empty() ? std::string(";\n") : out;
 }
 
 namespace {

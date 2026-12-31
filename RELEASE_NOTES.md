@@ -17,6 +17,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   untranslated: "of type holding a std::function member (not translated
   yet)".
 
+- **Silver: printf, fprintf, puts and putchar statements** (SLV-108). A
+  C output call that Stone accepts (STN-170: a literal format whose
+  conversions match the arguments, `fprintf` to stdout or stderr) was
+  "variadic call" or "no contract for 'std::puts'" in Silver. As a
+  statement of its own it is now translated like `std::println`: each
+  argument is evaluated and proved, and `%s` with `s.c_str()` reads `s`.
+  A call whose result is used is still not translated, and says so.
+
 ### Changes to the output
 
 - **Silver: the memory limit is named when cbmc's first error has no

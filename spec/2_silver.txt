@@ -2045,6 +2045,13 @@ expressions of type void are kept as they are. For an inserted conditional
 of type `const char*`, the local can use that type directly, so a flag
 update in a literal separator (STN-170) appears only once, in the
 initialiser and under its original condition.
+A C output call as a statement of its own (STN-170: printf and fprintf to
+stdout or stderr with a literal format, puts, putchar) is such an output
+statement: Stone has matched each conversion to its argument's type and
+kept %s to text known to end, so what is left is each argument's
+evaluation. The FILE* is no value, and an argument s.c_str() or s.data()
+of a std::string is the evaluation of s. A C output call whose result is
+used is not translated yet.
 
 SLV-109  Order of an assignment's operands
 The right operand of an assignment, simple or compound, is sequenced before
@@ -3463,8 +3470,8 @@ with the matching %d, %ld, %lld, %u, %lu or %llu ([string.conversions]):
 the decimal digits, with '-' first for a negative value. The text has at
 most 20 characters; past --vector-bound the result is bounded as every
 growing std::string (SLV-85). std::to_string of a floating-point number,
-std::stoi and the other parsing functions, printf and
-std::filesystem::exists are not translated yet.
+std::stoi and the other parsing functions and std::filesystem::exists
+are not translated yet.
 
 SLV-170  The generated C is checked by a C compiler (--silver-check-c)  [test: CompileCheckProver.RejectsIncompatiblePointer, CompileCheckProver.PassesCompilingProgram]
 Every proof program shall be compiled with a C compiler (`cc -std=gnu11

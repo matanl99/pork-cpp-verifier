@@ -1,4 +1,5 @@
 // The translation to C: members, unary operators, bytes, calls, construction, initialization.
+#include "StdOutput.hpp"
 #include "Translator.hpp"
 #include "PureExchange.hpp"
 #include "FunctionPointer.hpp"
@@ -1434,7 +1435,11 @@ Text Translator::call(const CallExpr& c) {
     }
   for (unsigned i = first; i < c.getNumArgs(); ++i) {
     unsigned pi = i - first;
-    if (pi >= callee->getNumParams()) return fail("variadic call");
+    if (pi >= callee->getNumParams()) {
+      if (std::string out = pork::cOutputName(*callee); !out.empty())  // SLV-108
+        return fail("'" + out + "' whose result is used (translated as a statement of its own only)");
+      return fail("variadic call");
+    }
     QualType pt = callee->getParamDecl(pi)->getType();
     const FunctionDecl* def = callee->getDefinition();
     if (const ParmVarDecl* open = pt->isFunctionPointerType() ? openParameterAt(*callee, pi) : nullptr)
