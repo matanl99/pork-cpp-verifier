@@ -852,7 +852,7 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
   // those types, through fields, bases and template arguments, are tasks too.
   std::set<const CXXRecordDecl*> seen;
   Reason bad;
-  std::function<void(QualType, int)> special;
+  std::function<void(QualType)> special;
   // An expression evaluated in the task's thread (a default member
   // initializer, a default argument): the program's functions it calls are
   // tasks, std there is checked here, and a lambda in it is not followed.
@@ -877,7 +877,7 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
           const FunctionDecl* def = fn->getDefinition() != nullptr ? fn->getDefinition() : fn;
           tasks.emplace_back(def, who + " (whose thread evaluates " + what + ")");
         }
-        if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) special(types_.context().getCanonicalTagType(ctor->getParent()), 1);
+        if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) special(types_.context().getCanonicalTagType(ctor->getParent()));
       }
       if (const auto* d = dyn_cast<CXXDefaultArgExpr>(s)) walk(d->getExpr());
       if (const auto* d = dyn_cast<CXXDefaultInitExpr>(s)) walk(d->getExpr());
@@ -885,16 +885,17 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
     };
     walk(e);
   };
-  special = [&](QualType ty, int depth) {
+  // Every class is followed once (seen), through any depth of fields,
+  // bases, array elements and template arguments.
+  special = [&](QualType ty) {
     ty = ty.getCanonicalType();
-    if (depth > 8) return;
-    if (const auto* arr = ty->getAsArrayTypeUnsafe()) return special(arr->getElementType(), depth + 1);
+    if (const auto* arr = ty->getAsArrayTypeUnsafe()) return special(arr->getElementType());
     const CXXRecordDecl* rd = ty->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return;
     rd = rd->getDefinition();
     if (!seen.insert(rd).second) return;
     if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (QualType a : typeArguments(*s)) special(a, depth + 1);  // a pack too: std::tuple<int, M>
+      for (QualType a : typeArguments(*s)) special(a);  // a pack too: std::tuple<int, M>
     if (pork::library::systemDeclaration(*rd)) return;
     std::string of = " (whose thread runs '";
     // An implicit or defaulted special member is made of the members' and
@@ -927,11 +928,11 @@ Reason Checker::asyncCall(const Expr& call, const std::vector<const Expr*>& args
       // an implicit, defaulted or inherited one too.
       if (const Expr* init = fd->getInClassInitializer())
         evaluatedInTask(init, "the initializer of '" + fd->getNameAsString() + "'");
-      special(fd->getType(), depth + 1);
+      special(fd->getType());
     }
-    for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType(), depth + 1);
+    for (const CXXBaseSpecifier& b : rd->bases()) special(b.getType());
   };
-  for (QualType ty : copied) special(ty, 0);
+  for (QualType ty : copied) special(ty);
   // STN-237: the shared owners the task gets are lent to it by the loan
   // model until it is waited for (not the whole program's rule, STN-236 (g)).
   return bad;
