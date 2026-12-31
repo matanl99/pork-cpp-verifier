@@ -16,6 +16,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   other atomics and an atomic inside another type are still rejected.
   Silver does not translate atomics yet.
 
+- **Silver: local owners** (STN-244, SLV-242). With `--local-owners`,
+  Silver reported the model limit `local ownership does not fit the
+  model` for every function with a local owner and for every proof that
+  needed its body. Silver now translates them: the allocation is an
+  object on the heap, the owner and its copies and references are
+  pointers to it, and delete runs the destructor and frees it. So
+  `int* p = new int(x); set_five(p); int r = divide(p); delete p;` is
+  proved with what `set_five` wrote, and a factory, a consumer and their
+  callers are proved too. Stone still proves the release; Silver checks
+  the run-time errors. A resettable field and a local array still report
+  the model limit.
+
 - **Silver: x87 long double values are unsupported** (SLV-2). The
   target rounds long double to the x87 80-bit format. The C provers
   used a different format and could miss errors when rounding changed

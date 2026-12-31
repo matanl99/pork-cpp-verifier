@@ -46,6 +46,12 @@ can use one fresh slot per function because it excludes loops and recursion.
 
 Stone establishes lifetime discipline. Bronze still checks dependencies.
 Do not let Silver or Gold treat unmodelled storage as a proved value.
+Silver (SLV-242) translates only the new- and delete-expressions Stone
+accepted for the function: an object on the heap that the owner and its
+loans point to, released with its destructor. The provers' pointer
+checks apply to every access, so a mistake in the lifetime proof would
+show as an invalid pointer rather than a proved value. A resettable
+field and the array form keep the model limit.
 See [executable traces](../examples/ownership/README.md).
 
 ## Analysis boundary

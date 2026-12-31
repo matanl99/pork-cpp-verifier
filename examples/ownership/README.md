@@ -32,9 +32,10 @@ build/pork --local-owners --trust examples/ownership/scalar.trust examples/owner
 The example explicitly trusts ordinary global operator new and delete as in
 the STN-106 corpus. The flag does not grant that trust. Replacement functions
 are still checked under STN-185. Silver and Gold may run alongside this option.
-A proof that needs a
-local allocation is outside the Silver model. Other functions remain
-eligible for proof. Receipt output remains disabled with the option.
+Silver translates a local owner as an object on the heap (SLV-242); a
+resettable field and a local array are still outside the Silver model, and
+so is a proof that needs such a body. Other functions remain eligible for
+proof. Receipt output remains disabled with the option.
 
 ## Comparing verdicts
 
