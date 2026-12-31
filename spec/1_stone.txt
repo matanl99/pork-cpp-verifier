@@ -1339,7 +1339,11 @@ does: no second call with a side effect (`v.size() + *std::data(v)`, as
 `v.size() + *v.data()`); its result is c.data(), and what is written
 through it belongs to the expression around it. std::data is trusted on
 a built-in array, a std::array, such a class, a std::vector and a
-std::basic_string only; std::ranges::data and cdata on the first three.
+std::basic_string only. The built-in trust for std::ranges::data and
+std::ranges::cdata covers the first three forms and a const lvalue of
+std::vector instantiated from the library template. On that vector both
+call the const data() member ([range.prim.data], [range.prim.cdata],
+[vector.data]).
 std::as_const(x) is x as a const lvalue ([utility.as.const]): it changes
 nothing in x (STN-21; what is known of x, such as a test of its
 emptiness, stays), and of a

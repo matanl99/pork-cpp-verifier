@@ -1,8 +1,8 @@
 // STN-112: std::data(c), std::ranges::data(c) and std::ranges::cdata(c)
 // are c.data(): null only when c is empty, so a test of c's emptiness
 // makes them non-null on its branch, as it makes c.data(). Untested, all
-// of them may be null. The std::data overload for a container is trusted
-// by the case's own trust file.
+// of them may be null. All three free forms use the built-in trust
+// for a const vector.
 
 // std-trust: builtin
 

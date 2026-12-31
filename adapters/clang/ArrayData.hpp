@@ -107,6 +107,19 @@ inline bool viewData(const clang::FunctionDecl& f) {
   return t->isLValueReferenceType() && constDataClass(t);
 }
 
+// The class template of the lvalue passed to std::data or a ranges
+// access object. Only implicit instantiations from the library qualify.
+inline std::string dataOwnerName(const clang::FunctionDecl& f) {
+  using namespace clang;
+  if (!systemDeclaration(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation ||
+      f.getNumParams() != 1 || !f.getParamDecl(0)->getType()->isLValueReferenceType())
+    return {};
+  const auto* c = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      f.getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl());
+  if (c == nullptr || c->getSpecializationKind() != TSK_ImplicitInstantiation || !systemDeclaration(*c)) return {};
+  return c->getSpecializedTemplate()->getQualifiedNameAsString();
+}
+
 // std::data(c) on a std::vector or a std::basic_string as the library
 // declares them (no specialization of the program's): c.data(), std's own
 // code, which changes nothing in c ([iterator.range], [vector.data],
@@ -116,14 +129,8 @@ inline bool viewData(const clang::FunctionDecl& f) {
 // never for a string.
 inline bool ownerData(const clang::FunctionDecl& f) {
   using namespace clang;
-  if (!f.getIdentifier() || f.getName() != "data" || isa<CXXMethodDecl>(&f) || !systemDeclaration(f) ||
-      !inStdNamespace(f) || f.getTemplateSpecializationKind() != TSK_ImplicitInstantiation || f.getNumParams() != 1 ||
-      !f.getParamDecl(0)->getType()->isLValueReferenceType())
-    return false;
-  const auto* c = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
-      f.getParamDecl(0)->getType().getNonReferenceType()->getAsCXXRecordDecl());
-  if (c == nullptr || c->getSpecializationKind() != TSK_ImplicitInstantiation || !systemDeclaration(*c)) return false;
-  const std::string n = c->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (!f.getIdentifier() || f.getName() != "data" || isa<CXXMethodDecl>(&f) || !inStdNamespace(f)) return false;
+  const std::string n = dataOwnerName(f);
   return n == "std::vector" || n == "std::basic_string";
 }
 

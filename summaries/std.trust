@@ -744,6 +744,10 @@ view:std::data
 owner:std::data
 view:std::ranges::data
 view:std::ranges::cdata
+# [range.prim.data], [range.prim.cdata], [vector.data]: both call the
+# const data() member on a const vector lvalue.
+const-vector:std::ranges::data
+const-vector:std::ranges::cdata
 # [iterator.range]: std::begin(c) is c.begin(), and so on.
 std::begin
 std::end
@@ -1209,6 +1213,10 @@ std::ranges::is_heap
 std::ranges::is_heap_until
 std::ranges::minmax
 std::ranges::find_end
+# [range.prim.size], [range.prim.ssize], [range.prim.empty]: read the
+# range as std::size, std::ssize and std::empty do (roles in std.txt).
+std::ranges::size
+std::ranges::ssize
 std::ranges::empty
 # [alg.partitions]: the std::ranges forms of the std:: functions above.
 std::ranges::partition

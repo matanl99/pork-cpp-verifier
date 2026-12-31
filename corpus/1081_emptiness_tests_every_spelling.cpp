@@ -4,7 +4,7 @@
 // std::empty and std::size, begin() against end(), a local list written
 // with elements, and a push_back or emplace_back just before. The wrong
 // branch, the wrong object or a change after the test leaves them maybe
-// null. The free std functions are trusted by the case's own trust file.
+// null. The free std functions use the built-in trust.
 
 // std-trust: builtin
 

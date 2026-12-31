@@ -1386,6 +1386,13 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
   Callee called{displayName(callee), trustName(callee), hasAnnotation(callee, Annotation::trusted),
                 trustAlias(callee), inProject(callee), assumptionGroup(callee)};
   called.at = callSite();
+  // STN-191: on a const vector lvalue both objects call the const data()
+  // member. Preserve explicit trust in the call operator (STN-24).
+  if ((called.qualifiedName == "std::ranges::data" || called.qualifiedName == "std::ranges::cdata") &&
+      library::dataOwnerName(callee) == "std::vector" &&
+      callee.getParamDecl(0)->getType().getNonReferenceType().isConstQualified() &&
+      !types_.trustsFunction(called.alias))
+    called.alias = "const-vector:" + called.qualifiedName;
   // STN-258: what a trusted function declares is part of what is assumed.
   if (called.trusted)
     if (auto effect = declaredEffect(callee); effect && *effect) called.claim = effectText(**effect);
