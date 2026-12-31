@@ -1,4 +1,5 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
+#include "Atomics.hpp"
 #include "LibraryOrigin.hpp"
 #include "LoanChecker.hpp"
 #include "LoanLiveness.hpp"
@@ -1213,6 +1214,8 @@ const Type* sharedElementOf(QualType t) {
   // lock, and nothing of it leaves the lock.
   if (const CXXRecordDecl* e = el->getAsCXXRecordDecl(); e != nullptr && localcheck::selfLockingMutexOf(*e) != nullptr)
     return nullptr;
+  // STN-265: nor is an atomic counter: its operations do not race.
+  if (atomics::counterType(el)) return nullptr;
   return el.getTypePtr();
 }
 
@@ -1612,7 +1615,9 @@ void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, 
     if (st == s.end()) continue;
     // STN-192: the task of a future reads what it borrows in another
     // thread: any write to it races, not only one that invalidates.
-    if (futureLocal(v))
+    // STN-265: not an atomic counter, whose operations do not race.
+    const VarDecl* changedVar = p.path.empty() ? rootVar(p) : nullptr;
+    if (futureLocal(v) && (changedVar == nullptr || !atomics::counterType(changedVar->getType())))
       for (int id : st->second)
         if (mayOverlap(p, loans_[id].place))
           return fail(at, "changes '" + text(p) + "' while the task of " + name(v) + " may read '" +

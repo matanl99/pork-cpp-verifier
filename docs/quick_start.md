@@ -725,8 +725,9 @@ Also allowed: a lambda that captures locals by reference instead of a named
 function, `if (t.joinable()) t.join();`, a function whose first parameter is
 a `std::stop_token`, local vectors of futures or threads, and
 `std::for_each` or `std::transform` with an execution policy when each call
-writes only its own element. `std::thread`, `detach()`, mutexes and atomics
-are not Stone. The full list is in
+writes only its own element, and an atomic counter (`std::atomic<int>`
+with `load`, `store`, `fetch_add` and `fetch_sub`). `std::thread`,
+`detach()`, mutexes and other atomics are not Stone. The full list is in
 [What each level covers](coverage.md#threads-and-tasks).
 
 ### Recursion

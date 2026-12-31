@@ -1,4 +1,5 @@
 // The loan model's checker: expressions, operands, the results of calls.
+#include "Atomics.hpp"
 #include "PorkHeader.hpp"
 #include "LibraryOrigin.hpp"
 #include "LiteralSuffix.hpp"
@@ -1475,7 +1476,8 @@ void LoanChecker::sharedTypesIn(QualType t, std::set<const Type*>& out, std::set
       if (a.getKind() == TemplateArgument::Type) {
         if (const CXXRecordDecl* e = a.getAsType()->getAsCXXRecordDecl();
             owner && &a == &spec->getTemplateArgs()[0] &&
-            (e == nullptr || localcheck::selfLockingMutexOf(*e) == nullptr))  // STN-238: it locks
+            (e == nullptr || localcheck::selfLockingMutexOf(*e) == nullptr) &&  // STN-238: it locks
+            !atomics::counterType(a.getAsType()))  // STN-265: its operations do not race
           out.insert(a.getAsType().getCanonicalType().getUnqualifiedType().getTypePtr());
         sharedTypesIn(a.getAsType(), out, seen);
       } else if (a.getKind() == TemplateArgument::Pack) {
@@ -1614,6 +1616,11 @@ void LoanChecker::futureWrites(const Expr& d, const State& s) {
   // A future is only waited for (futureUse): get() ends its loans.
   if (var != nullptr && futureLocal(var)) return;
   ASTContext& ctx = fd_.getASTContext();
+  // STN-265: an atomic counter is reached only through its atomic
+  // operations (CheckerCalls allows no other member, here or in the task),
+  // which do not race ([intro.races]/21); its lifetime is the task's
+  // concern as for any object it borrows.
+  if (var != nullptr && atomics::counterType(var->getType())) return;
   // A part made for std::async: Stone checks that the parts are disjoint.
   for (const Stmt* e = &d;;) {
     DynTypedNodeList ps = ctx.getParents(*e);

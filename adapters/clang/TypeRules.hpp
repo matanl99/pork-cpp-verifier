@@ -3,6 +3,7 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include "Atomics.hpp"
 #include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
 #include "MutableLambda.hpp"
@@ -1604,7 +1605,8 @@ class TypeRules {
     // En obetrodd std-mall: dess interna fält (`_M_t`) säger inget för
     // användaren. Domen är densamma, bara skälet pekar på trust-filen.
     if (std::optional<std::string> tmpl = untrustedStdTemplate(decl)) {
-      if (threadName(*tmpl)) return *tmpl == "std::future" ? why : std::string(threadsNotSupported);
+      if (threadName(*tmpl))
+        return *tmpl == "std::future" || atomics::counterRecord(&decl) ? why : std::string(threadsNotSupported);
       // Strömmar: en trust-rad hjälper inte (STN-170 godtar bara de tre
       // standardströmmarna och en std::ostream&-parameter), så tipset pekar dit.
       if (streamTemplate(*tmpl))
@@ -1644,6 +1646,11 @@ class TypeRules {
     if (const CXXRecordDecl* el = t->getAsCXXRecordDecl();
         el != nullptr && selfLockingMutex(*el) != nullptr && !objectReason(*el))
       return std::nullopt;
+    // STN-265: so may an atomic counter: its operations do not race.
+    if (atomics::counterType(t)) {
+      assumed_.insert("type std::atomic");
+      return std::nullopt;
+    }
     if (auto w = whyNotValue(t.getUnqualifiedType()))
       return name + " shares ownership (two values may be the same object) of " + typeName(t) +
              ", which is not a value type: " + *w;
@@ -1680,6 +1687,18 @@ class TypeRules {
       // STN-71: en vy av en temporär array, aldrig en värdetyp (inte heller
       // med `type std::initializer_list` i trust-filen).
       if (tmpl == "std::initializer_list") return name + " is a view of a temporary array";
+      // STN-265: an atomic counter or flag, on its own (a local, a
+      // parameter, the object behind a std::shared_ptr): what may be done
+      // with it is checked per call (atomics::counterCall) and between
+      // threads by the loan model, which follows the variable, not a field
+      // or an element.
+      if (atomics::counterRecord(&decl)) {
+        if (inProgress_.size() > 1)
+          return std::string(threadsNotSupported) + "; an atomic counter is, on its own: " + name +
+                 " inside another type is not (STN-265)";
+        assumed_.insert("type std::atomic");
+        return std::nullopt;
+      }
       // STN-190: std::future<T> from std::async, T a value type or void. It
       // is a value only on its own (a local, a return value, a temporary):
       // inside another type (a container, a field, a capture) or default
@@ -2250,6 +2269,9 @@ class TypeRules {
     if (const CXXRecordDecl* el = a.getAsType()->getAsCXXRecordDecl();
         el != nullptr && selfLockingMutex(*el) != nullptr && sharedOwnerTemplate(withoutTemplateArgs(tmpl.empty() ? owner : tmpl)) &&
         !objectReason(*el))
+      return std::nullopt;
+    // STN-265: and of an atomic counter: its operations do not race.
+    if (atomics::counterType(a.getAsType()) && sharedOwnerTemplate(withoutTemplateArgs(tmpl.empty() ? owner : tmpl)))
       return std::nullopt;
     // STN-199: a std::function inside another std template: std code may
     // make it from a callable (`v.emplace_back(lambda)`) where its

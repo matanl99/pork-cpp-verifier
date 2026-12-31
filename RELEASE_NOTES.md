@@ -7,6 +7,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: atomic counters and flags** (STN-265). A `std::atomic<int>`
+  (or another integer type, or `bool`) as a local, a reference parameter
+  or behind a `std::shared_ptr` is Stone when it is used only through
+  `load()`, `store(v)`, `fetch_add(v)` and `fetch_sub(v)` with the
+  default order. A task that borrows the counter no longer keeps the
+  caller from using it. Other operations, an explicit memory order,
+  other atomics and an atomic inside another type are still rejected.
+  Silver does not translate atomics yet.
+
 - **Silver: x87 long double values are unsupported** (SLV-2). The
   target rounds long double to the x87 80-bit format. The C provers
   used a different format and could miss errors when rounding changed

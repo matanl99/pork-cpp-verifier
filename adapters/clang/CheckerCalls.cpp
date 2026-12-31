@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "Atomics.hpp"
 #include "PositionMode.hpp"
 #include "MutableLambda.hpp"
 #include "DeclaredEffect.hpp"
@@ -1229,6 +1230,31 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     if (!known) return "calls std::stop_token::" + n + ": only stop_requested() and stop_possible() (STN-211)";
     if (n == "stop_requested" || n == "stop_possible")
       callees_.emplace(usr, Callee{displayName(callee), "std::stop_token::" + n, true, ""});
+    return std::nullopt;
+  }
+  // STN-265: an atomic counter or flag, made, destroyed, and used through
+  // load, store, fetch_add and fetch_sub with the default order. Any other
+  // member (exchange, compare_exchange_*, wait, notify_*, the operators,
+  // the conversion) or order stays rejected (STN-169).
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && inSystemHeader(*m) && atomics::atomicClass(*m->getParent())) {
+    const std::string n = m->getNameAsString();
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    const CallExpr* call = currentCall(callee);
+    const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(call);
+    const auto* oc = dyn_cast_or_null<CXXOperatorCallExpr>(call);
+    const Expr* object = mc != nullptr                           ? mc->getImplicitObjectArgument()
+                         : oc != nullptr && oc->getNumArgs() > 0 ? oc->getArg(0)
+                                                                 : nullptr;
+    const bool made = (ctor != nullptr && !ctor->isCopyOrMoveConstructor() && atomics::counterRecord(m->getParent())) ||
+                      (isa<CXXDestructorDecl>(m) && atomics::counterRecord(m->getParent()));
+    if (!made && (mc == nullptr || !atomics::counterCall(*mc))) {
+      if (atomics::counterObject(object) == nullptr) return std::string(threadsNotSupported);
+      if (mc != nullptr && atomics::allowedMember(*m))
+        return "calls std::atomic::" + n + " with a memory order other than the default (STN-265)";
+      return "calls std::atomic::" + n + ": only load, store, fetch_add and fetch_sub, with the default order (STN-265)";
+    }
+    callees_.emplace(usr, Callee{displayName(callee), "std::atomic::" + n, true, ""});
     return std::nullopt;
   }
   // STN-206: the members of a local std::jthread that the form allows; its
