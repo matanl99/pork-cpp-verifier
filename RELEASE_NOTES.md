@@ -395,6 +395,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes to the output
 
+- **--verdicts-out: proof events as the proofs finish.** With `--silver`,
+  the file now gets a line as soon as each function's first safety proof
+  finishes (`{"event": "proof", "name": ..., "loc": ..., "result": "no
+  error"}`, also `error` or `no answer`), in the order the proofs finish
+  and flushed at once, so the file can be followed while a long run goes
+  on. The verdict lines are unchanged and still come at the end, in the
+  report's order. A script that reads verdicts skips lines with `event`
+  (docs/verdicts.md).
+
 - **Silver distinguishes missing support from exclusions** (SLV-2, SLV-149).
   The former `not silver (not supported): cannot translate to C: ...`
   becomes `not silver (not supported yet): Silver does not handle ... yet`

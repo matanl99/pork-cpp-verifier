@@ -11,6 +11,25 @@ with and without the flag (`tests/check_verdicts.py`), except when the
 file cannot be written: then pork says so and exits with 2, as for
 `--reasons-out` and `--receipt-out`.
 
+## Proof events (Silver)
+
+With `--silver`, a line is written as soon as a function's first safety
+proof finishes, in the order the proofs finish, so the file can be read
+while the run goes on (`tail -f`). Such a line has `event` and is not a
+verdict:
+
+```json
+{"event": "proof", "name": "parse", "loc": "src/parse.cpp:12:6", "result": "no error"}
+```
+
+`result` is `no error` (the prover found no run-time error in the
+function's own proof), `error` (it found one) or `no answer` (a timeout, a
+limit or a prover error). The verdict can still differ: retries, the
+functions it calls, bounds and contracts are settled only after every
+proof, and the verdict lines come then, in the report's order. A script
+that reads the verdicts skips lines with `event`. A proof answered from the
+Silver cache is an event too; a function that is not proved has none.
+
 ## A line
 
 ```json
@@ -24,7 +43,7 @@ file cannot be written: then pork says so and exits with 2, as for
 ```
 
 - **`name`, `loc`**: as in the report. The file has a line for every function
-  the report shows, in the same order.
+  the report shows, in the same order, after the proof events.
 - **`level`** gives the first word of the verdict. The possible levels are
   `diamond` (with `--diamond`), `gold` (with `--gold`), `silver`, `bronze`, `stone`, `trusted` and `not-stone`.
 - **`gold`** appears only with `--gold`. A successful witness gives `proved`.
