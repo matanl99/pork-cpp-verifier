@@ -15,6 +15,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   was stone, even when `S::operator<` is `a <= b`. The whole type is now
   followed, so that call is rejected like `std::vector<S>`.
 
+- **Stone: loans inside one deeply nested argument** (STN-62). An
+  argument holds a loan of a container and a loan into its elements, as
+  in `f(L5{L4{L3{L2{L1{P{&w, &w[0]}}}}}})`. When the pointer field lay
+  more than four value fields or bases deep, this was not seen, so a call
+  that appends to `w` and then writes the element was accepted. The whole
+  class is now followed, and the call is rejected as at one level.
+
 - **Silver: the time limit per proof is CPU time** (SLV-240).
   `--silver-timeout` counted the seconds on the clock, so on a loaded
   machine a proof near the limit could time out where it finishes on an

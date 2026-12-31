@@ -5,6 +5,8 @@
 #include "Move.hpp"
 #include "StdFunction.hpp"
 #include "LoanChecker.hpp"
+#include <algorithm>
+#include <vector>
 
 using namespace clang;
 
@@ -13,21 +15,29 @@ namespace pork::loancheck {
 namespace {
 // A class whose fields (also those of its value fields and bases) include a
 // reference or pointer to a non-const class object: a call given the class
-// can change such an object, and with it what lies in its storage.
-bool changesClassThrough(const CXXRecordDecl* rd, int depth = 0) {
-  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 4) return false;
+// can change such an object, and with it what lies in its storage. The
+// whole class is followed, however deeply its value fields nest: a class
+// already seen adds nothing.
+bool changesClassThrough(const CXXRecordDecl* rd, std::vector<const CXXRecordDecl*>& seen) {
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+  if (std::find(seen.begin(), seen.end(), rd) != seen.end()) return false;
+  seen.push_back(rd);
   for (const FieldDecl* f : rd->fields()) {
     QualType t = f->getType();
     if (t->isReferenceType() || t->isPointerType()) {
       QualType p = t->getPointeeType();
       if (!p.isConstQualified() && p->isRecordType()) return true;
-    } else if (changesClassThrough(t->getAsCXXRecordDecl(), depth + 1)) {
+    } else if (changesClassThrough(t->getAsCXXRecordDecl(), seen)) {
       return true;
     }
   }
   for (const CXXBaseSpecifier& b : rd->bases())
-    if (changesClassThrough(b.getType()->getAsCXXRecordDecl(), depth + 1)) return true;
+    if (changesClassThrough(b.getType()->getAsCXXRecordDecl(), seen)) return true;
   return false;
+}
+bool changesClassThrough(const CXXRecordDecl* rd) {
+  std::vector<const CXXRecordDecl*> seen;
+  return changesClassThrough(rd, seen);
 }
 }  // namespace
 
