@@ -868,7 +868,17 @@ the innermost enclosing handler that catches the exception (its class, a
 base of it in [std.exceptions], or `catch (...)`), after the try block's
 locals are destroyed; with no such handler it stays a check as above. A
 throw in a function the body calls, or in a lambda, stays a check (the
-call is not followed out of the callee). A handler that nothing can leave
+call is not followed out of the callee). When such a check fails in the
+caller, and every call of the caller that can reach the throw, directly
+or through further calls, is in a try block with a handler that catches
+its class, the reason is the form Silver does not handle yet (`Silver
+does not handle a throw in 'f' that a handler in this function catches
+yet`), not an error: the handler would run, so the throw is no run-time
+error of the caller. A throw that some call reaches without such a
+handler stays an error, and so does one that would leave a function with
+a non-throwing exception specification, or a destructor, on its way to
+the caller (std::terminate is called, [except.spec]). Declared exits (SLV-244 to SLV-249) are the
+planned way to follow such a throw. A handler that nothing can leave
 for is not translated. A handler's statements are checked where it is
 entered, and SLV-52 does not require them to be reached: like a throw,
 entering a handler is what the proof may show does not happen.
