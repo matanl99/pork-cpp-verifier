@@ -1112,6 +1112,7 @@ class Translator {
   const CXXConstructExpr* makeUniqueConstruct(const FunctionDecl& callee);
   Text makeUniqueCall(const CXXConstructorDecl& ctor, const CallExpr& c, const std::string& self);
   Text ctorInits(const CXXConstructorDecl& ctor);
+  Text baseInit(const CXXCtorInitializer& init, const CXXConstructorDecl& ctor);
   Text construct(const CXXConstructExpr& c);
   Text defaultValue(const CXXRecordDecl& rd);
   // STN-104: an in-class initializer may read earlier fields of the object

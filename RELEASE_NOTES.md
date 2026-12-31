@@ -121,6 +121,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   <stdexcept> handlers are: the exception is used only in `e.what()`. By
   value, by non-const reference and `e.code()` stay rejected.
 
+- **Silver: base initializers and inheriting constructors** (SLV-46,
+  SLV-190). A constructor with a base initializer `D(int x, int y) : B(x),
+  b(y) {}`, or the one `using B::B;` declares, was "base initializer (not
+  translated yet)", and so was every function that made such an object. The
+  base part is now built as a B of its own, by B's constructor or B's
+  value, and copied into the derived object; a virtual call in B's
+  constructor goes to B's own function, as in C++. A base without fields
+  whose constructor is user-provided runs that constructor too, so its
+  precondition is checked. `std::make_unique<D>()` of a class that is not
+  final now runs D's constructor and gives an owner of a polymorphic type
+  (SLV-190), whose calls use the interface contract.
+
 - **Silver: std::chrono durations and time points** (SLV-232). A
   function with a `std::chrono::duration` or `time_point` was "type
   std::chrono::duration<long> (trusted type) is not supported yet". The

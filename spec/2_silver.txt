@@ -764,6 +764,18 @@ B (not translated yet)`.
 A method called through a pointer to its own class (`p->f()`, no
 conversion) gets the object the pointer points to: `*p` for a const method,
 whose object is a value in C, the pointer itself for one that writes.
+A base initializer of a base B (`D(int x, int y) : B(x),
+b(y) {}`, and the inheriting constructor of `using B::B;`) shall be
+translated as a `struct B` of its own, built by B's constructor (with
+the derived constructor's own parameters for an inheriting one) or with
+B's default value for an implicit default constructor, whose fields are
+then copied into the derived object; `: B()` value-initializes it. While
+B's constructor runs the object is a B ([class.cdtor]): its virtual calls
+go to B's own functions, and the derived part does not exist yet, so a B
+of its own is the same program. A virtual base, an implicit copy or move
+of the base, and an inheriting constructor with a reference parameter
+shall not be translated yet. An inheriting constructor has the parameters
+of B's constructor, default arguments included: the call gives each.
 
 SLV-40  User-provided copy and move
 In C every copy is a bitwise copy, so a user-provided copy or move function
@@ -1706,9 +1718,8 @@ SLV-92  Constructors of bases without fields
 When a constructor initializes a base class that has no fields, the
 translation shall skip the base's constructor only when it is trivial, or
 implicit and default with no user-provided default constructor in its own
-bases; otherwise the constructor shall not be translated ("not translated
-yet"), so that a precondition or code in the base's constructor is never
-dropped.
+bases; otherwise the base's constructor shall run as a base initializer
+(SLV-46), so that a precondition or code in it is never dropped.
 
 SLV-93  Destructors and type invariants
 A type invariant (SLV-19) shall hold on entry to a user-provided destructor
@@ -3922,8 +3933,13 @@ only if every user-provided destructor of the program is Silver.
 Otherwise `destroys an object of a class derived from a polymorphic type,
 and the destructor 'X::~X' is not silver`. Not translated yet: any other
 access to the object (a member, a non-dispatching call, `get()`,
-`release()`, `*p` as a value), `std::make_unique<T>` of such a T, and T
-without a virtual destructor. A std::unique_ptr<T> with T final is an
+`release()`, `*p` as a value), and T without a virtual destructor.
+`std::make_unique<D>(args)` of such a D shall run D's constructor (its
+precondition and its writes through the arguments) on an object that is
+then dropped, and give an owner that owns one; with other than a
+user-provided constructor of the program or no arguments it is not
+translated yet. A call through the owner then uses the interface
+contract, not D's own function, even where D is known. A std::unique_ptr<T> with T final is an
 ordinary std::unique_ptr (SLV-77): it owns a T.
 
 SLV-191  Proving again (--no-silver-cache)  [test: CachingProverTest.ProveAgainReadsNothingAndSavesAnAnswer, CachingProverTest.ProveAgainReplacesASavedTimeoutWithAnAnswer, CachingProverTest.ProveAgainDoesNotSaveATimeout, CachingProverTest.ProveAgainKeepsASavedAnswerOnATimeout]

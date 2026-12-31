@@ -1466,10 +1466,29 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
     QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
     if (const Type* et = uniqueArrayElement(*uniqueSpec(c.getType())))  // SLV-146
       return uniqueArrayMake(c, QualType(et, 0));
-    if (polymorphicPointee(c.getType()) != nullptr)  // SLV-190: make_unique<D> of a final D
-      return Text(fail("std::make_unique of a class that is not final (not translated yet)"));
     auto ct = cType(c.getType());
     if (!ct) return Text(std::unexpected(ct.error()));
+    // SLV-190: the owner keeps only that it owns an object, so the object
+    // is built (its constructor runs, with its precondition) and dropped.
+    if (polymorphicPointee(c.getType()) != nullptr) {
+      const auto* ce = makeUniqueConstruct(callee);
+      const CXXConstructorDecl* ctor = ce == nullptr ? nullptr : ce->getConstructor();
+      auto vt = cType(t);
+      if (!vt) return Text(std::unexpected(vt.error()));
+      if (ctor != nullptr && ctor->isUserProvided() && !ctor->isCopyOrMoveConstructor() &&
+          pork::library::projectDeclaration(*ctor)) {
+        std::string tmp = "pork_mu" + std::to_string(++loops_);
+        auto call = makeUniqueCall(*ctor, c, "&" + tmp);
+        if (!call) return call;
+        return Text("({ " + *vt + " " + tmp + " = " + nondet(*vt) + "; " + *call + "; ((" + *ct + "){1}); })");
+      }
+      if (c.getNumArgs() == 0 && ctor != nullptr && !ctor->isUserProvided()) {
+        auto v = valueInit(t);
+        if (!v) return v;
+        return Text("({ " + *vt + " pork_mu" + std::to_string(++loops_) + " = " + *v + "; ((" + *ct + "){1}); })");
+      }
+      return Text(fail("std::make_unique of a class that is not final with these arguments (not translated yet)"));
+    }
     // SLV-77: en egen konstruktor av T med argumenten.
     if (const auto* ce = makeUniqueConstruct(callee); ce != nullptr && ce->getConstructor()->isUserProvided() &&
                                                      !ce->getConstructor()->isCopyOrMoveConstructor() &&

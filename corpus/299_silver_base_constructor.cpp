@@ -1,9 +1,9 @@
 // pork-args: --silver
 //
-// SLV-92: en bas utan fält bidrar inget till C-structen, men dess konstruktor
-// kan ha förvillkor och kod. Bara en trivial eller implicit
-// standardkonstruktor hoppas över; annars översätts konstruktorn inte (än).
-// Granskning 2026-12-04 (G4).
+// SLV-92: a base without fields adds nothing to the C struct, but its
+// constructor may have a precondition and code. Only a trivial or implicit
+// default constructor is skipped; any other runs as a base initializer
+// (SLV-46), so its precondition is checked.
 #include <pork/annotations.hpp>
 
 struct Empty {
@@ -13,15 +13,33 @@ struct Empty {
 };
 struct Child : Empty {
   int n = 0;
-  // rules: SLV-92
-  // expect: stone: not silver: cannot translate to C: constructor of the base class Empty (not translated yet)
+  // rules: SLV-92, SLV-46
+  // expect: stone: not silver (error): precondition of 'Empty::Empty'
   explicit Child(int x) : Empty(x) { n = x; }
 };
 
-// rules: SLV-92
-// expect: stone: not silver: cannot translate 'Child::Child' to C (called at 299_silver_base_constructor.cpp:24)
+// rules: SLV-92, SLV-46
+// expect: stone: not silver (error): precondition of 'Empty::Empty'
 int base_precondition(int) {
   Child c(-1);
+  return c.n;
+}
+
+struct Checked : Empty {
+  int n = 0;
+  // rules: SLV-92, SLV-46
+  // expect: silver
+  explicit Checked(int x) : Empty(x) {
+    PORK_PRE(x > 0);
+    n = x;
+  }
+};
+
+// rules: SLV-92, SLV-46
+// expect: silver
+int base_precondition_met(int x) {
+  PORK_PRE(x > 0 && x < 100);
+  Checked c(x);
   return c.n;
 }
 

@@ -1621,9 +1621,10 @@ Text Translator::ctorInits(const CXXConstructorDecl& ctor) {
         if (bc != nullptr && (bc->isTrivial() || (!bc->isUserProvided() && bc->isDefaultConstructor() &&
                                                   !baseConstructorProblem(*base->getDefinition()))))
           continue;
-        return fail("constructor of the base class " + recordName(*base) + " (not translated yet)");
       }
-      return fail("base initializer (not translated yet)");
+      TRY(part, baseInit(*init, ctor));
+      out += at + part + "\n";
+      continue;
     }
     const FieldDecl* f = init->getMember();
     if (f == nullptr) return fail("member initializer");
@@ -1641,6 +1642,65 @@ Text Translator::ctorInits(const CXXConstructorDecl& ctor) {
     out += at + field + " = " + x + ";\n";
   }
   return out;
+}
+
+// SLV-46: a base initializer. The C struct is flat (allFields), so the
+// base part is built as a B of its own, by B's constructor or B's default
+// value, and its fields are copied into self. While B's constructor runs the
+// object is a B ([class.cdtor]): its virtual calls go to B's own functions,
+// as in the translation of B's constructor, and the derived part does not
+// exist yet, so the B of its own is the same program. A virtual base is not
+// translated.
+Text Translator::baseInit(const CXXCtorInitializer& init, const CXXConstructorDecl& ctor) {
+  const CXXRecordDecl* base = init.getBaseClass()->getAsCXXRecordDecl();
+  if (base == nullptr || !base->hasDefinition()) return fail("base initializer of an incomplete class");
+  base = base->getDefinition();
+  if (init.isBaseVirtual()) return fail("virtual base class " + recordName(*base) + " (not translated yet)");
+  TRY(bt, cType(ctx_.getCanonicalTagType(base)));
+  std::string t = "pork_bi" + std::to_string(++loops_);
+  std::string build;
+  const Expr* e = init.getInit()->IgnoreImplicit();
+  if (const auto* inherited = dyn_cast<CXXInheritedCtorInitExpr>(e)) {
+    // `using B::B;`: B's constructor with this constructor's parameters.
+    const CXXConstructorDecl* bc = inherited->getConstructor();
+    if (bc->getNumParams() != ctor.getNumParams())
+      return fail("inheriting constructor whose parameters are not those of " + displayName(*bc));
+    std::string args = "&" + t;
+    for (unsigned i = 0; i < bc->getNumParams(); ++i) {
+      const ParmVarDecl* p = ctor.getParamDecl(i);
+      if (p->getType()->isReferenceType())
+        return fail("inheriting constructor with a reference parameter (not translated yet)");
+      args += ", " + varName(*p, i);
+    }
+    std::string name = cFunctionName(*bc);
+    if (inContract_) out_.contractCallees.insert(usrOf(*bc));
+    if (!bc->isDefined()) {
+      out_.externals[name] = std::string();
+      out_.contracts.emplace(name, trustName(*bc));
+    }
+    build = bt + " " + t + "; " + name + "(" + args + ");";
+  } else if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
+    const CXXConstructorDecl* bc = ce->getConstructor();
+    if (bc->isUserProvided()) {
+      TRY(call, constructorCall(*bc, *ce, "&" + t));
+      build = bt + " " + t + "; " + call + ";";
+    } else if (bc->isDefaultConstructor()) {
+      // `: B()` value-initializes (zero first), a base left out of the list
+      // default-initializes.
+      TRY(v, ce->requiresZeroInitialization() ? valueInit(ctx_.getCanonicalTagType(base)) : defaultValue(*base));
+      build = bt + " " + t + " = " + v + ";";
+    } else {
+      return fail("implicit copy or move of the base class " + recordName(*base) + " (not translated yet)");
+    }
+  } else {
+    return fail("base initializer (not translated yet)");
+  }
+  std::string back;
+  for (const FieldDecl* f : allFields(*base)) {
+    std::string n = f->getNameAsString();
+    back += " self->" + n + " = " + t + "." + n + ";";
+  }
+  return "{ " + build + back + " }";
 }
 
 Text Translator::construct(const CXXConstructExpr& c) {

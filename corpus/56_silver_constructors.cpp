@@ -147,7 +147,7 @@ struct Reader {
   int get() const { return game_.x; }
 };
 
-// Basinitierare med fält: inte än.
+// A base initializer of a base with fields (SLV-46).
 struct Base {
   int n;
   // rules: SLV-39
@@ -155,8 +155,8 @@ struct Base {
   explicit Base(int k) : n(k) {}
 };
 struct Derived : Base {
-  // rules: SLV-39
-  // expect: stone: not silver: cannot translate to C: base initializer (not translated yet)
+  // rules: SLV-39, SLV-46
+  // expect: silver
   Derived() : Base(3) {}
 };
 
