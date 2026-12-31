@@ -6,7 +6,7 @@ using namespace clang;
 
 namespace pork::ctranslate {
 
-// SLV-236: std::complex<T>, T float, double or long double, as a struct of
+// SLV-236: std::complex<T>, T float or double, as a struct of
 // its real and imaginary parts ([complex]).
 Text Translator::complexStruct(const ClassTemplateSpecializationDecl& spec) {
   TRY(et, cType(spec.getTemplateArgs()[0].getAsType()));

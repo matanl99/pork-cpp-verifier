@@ -7,6 +7,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: x87 long double values are unsupported** (SLV-2). The
+  target rounds long double to the x87 80-bit format. The C provers
+  used a different format and could miss errors when rounding changed
+  a branch. Silver now reports the format limit, including for
+  std::complex<long double>.
+
 - **Stone: an element's operator< is checked however deeply it is nested**
   (STN-177). The search for the class whose own operator< sorts or keys
   stopped after four levels of std::pair, std::tuple, std::optional and

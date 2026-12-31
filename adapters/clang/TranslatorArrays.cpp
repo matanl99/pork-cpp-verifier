@@ -38,7 +38,8 @@ Text Translator::cType(QualType t) {
       case BuiltinType::ULongLong: return "unsigned long long";
       case BuiltinType::Float: return "float";
       case BuiltinType::Double: return "double";
-      case BuiltinType::LongDouble: return "long double";
+      case BuiltinType::LongDouble:
+        return fail("long double values in the target's x87 80-bit format");  // SLV-2
       // SLV-65: teckentyperna är heltalstyper med målets bredd och tecken
       // ([basic.fundamental]); i C den heltalstyp som har samma. Befordran
       // ([conv.prom]) blir då densamma som i C.

@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// Ett smalare flyttal (SLV-9): double -> float och long double -> double.
+// Narrowing double to float (SLV-9) and the unsupported source format (SLV-2).
 // Ett ändligt värde utanför målets intervall är odefinierat i C++
 // ([conv.double]); i C blir det ±inf.
 
@@ -17,8 +17,8 @@ float bad_implicit(double d) {
   return x;
 }
 
-// rules: SLV-9
-// expect: stone: not silver: floating-point conversion overflow at 101_silver_float_narrowing.cpp:22
+// rules: SLV-2
+// expect: stone: not silver: Silver does not handle long double values in the target's x87 80-bit format
 double bad_long_double(long double d) { return static_cast<double>(d); }
 
 // rules: SLV-9

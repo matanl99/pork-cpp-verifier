@@ -336,6 +336,10 @@ bool Translator::isThis(const Expr* e) {
 static bool twiceIsOnce(const Expr* e);
 
 Text Translator::expr(const Expr* e) {
+  // An expression can introduce long double without declaring a local
+  // or using it in a signature, for example in a cast inside a comparison.
+  if (e != nullptr && e->getType().getCanonicalType()->isSpecificBuiltinType(BuiltinType::LongDouble))
+    if (auto type = cType(e->getType()); !type) return type;
   // STN-20, andra stycket: en `++`, `--`, `=` eller `op=` inne i ett uttryck
   // får en markör. Översättningen får inte skriva den två gånger (en
   // kontroll och en åtkomst med samma text): då ändras variabeln två

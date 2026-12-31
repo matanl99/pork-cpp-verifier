@@ -7,8 +7,8 @@
 // written with them proves; before, each call was an unknown value and the
 // check itself overflowed. infinity() is the compiler's constant for it, as
 // the macros INFINITY and HUGE_VAL are. quiet_NaN() is a NaN value
-// (SLV-212); long double has no constant that pork writes, so its calls
-// stay calls without a contract.
+// (SLV-212). The target format of long double values is unsupported in
+// the proof model (SLV-2).
 
 #include <algorithm>
 #include <cmath>
@@ -152,6 +152,6 @@ double huge() { return HUGE_VAL; }
 // expect: silver: assuming std::numeric_limits
 double no_constant() { return std::numeric_limits<double>::quiet_NaN(); }
 
-// rules: SLV-137
-// expect: stone: not silver: no contract for 'std::numeric_limits::infinity'
+// rules: SLV-137, SLV-2
+// expect: stone: not silver: Silver does not handle long double values in the target's x87 80-bit format
 long double wide() { return std::numeric_limits<long double>::infinity(); }

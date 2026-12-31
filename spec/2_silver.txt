@@ -58,6 +58,12 @@ and pointers, unsigned long size_t and long ptrdiff_t, 32-bit float,
 any translation unit containing a definition limits that proof and its
 dependents, even when the host uses the supported model.
 
+The target's long double is x87 extended, but the C provers do not model
+its value format. A translation that needs to represent a long double
+value is unsupported. This applies to parameters, results, fields and
+expressions, including the parts of std::complex<long double>. Unevaluated
+queries such as sizeof(long double) use the value given by Clang.
+
 Where a plain char is unsigned (`-funsigned-char`, Arm) the C keeps `char`
 and the program starts with `#define PORK_CHAR_UNSIGNED 1`, so that every
 prover and compiler that reads it takes a plain char to be unsigned too
@@ -95,7 +101,7 @@ SLV-8  Shifts out of range (negative or too large distance; for C and C++
        before C++20, and with --silver-strict, also a left shift of a
        negative value or with an overflowing result, which C++20 defines)
 SLV-9  Floating-point overflow to +-inf, also in a narrowing conversion
-       (double to float, long double to double)
+       (double to float)
 SLV-10  NaN results
 SLV-11  Float to integer conversion of a value that does not fit, and an integer
         conversion to an enum without a fixed type outside its range of values
@@ -2162,9 +2168,11 @@ literal. infinity() of float or double shall be translated as the
 compiler's constant for it (`__builtin_inf()`, `__builtin_inff()`), and so
 shall the calls the macros INFINITY and HUGE_VAL stand for; a prover that
 does not know the constant gives no proof of that program. A value without
-such a constant (signaling_NaN(), a long double) stays a call of a trusted
-function without a contract; quiet_NaN() is SLV-212's. The static data members (digits, is_signed, ...) are
-constant variables already. The assumption `std::numeric_limits` stays.
+such a constant (signaling_NaN()) stays a call of a trusted function without
+a contract. quiet_NaN() is SLV-212's. A member function returning a long
+double value is unsupported (SLV-2). Static data members (digits,
+is_signed, ...) are constant variables, including those of
+std::numeric_limits<long double>. The assumption `std::numeric_limits` stays.
 
 SLV-112  std::transform with one or two input sequences, std::tolower and std::toupper
 `std::transform(first, last, d_first, op)` over a std::vector or
@@ -4068,8 +4076,8 @@ fits.
 SLV-196  A zero times an infinity
 A floating-point product is a NaN when one operand is zero and the other
 an infinity, in either order. CBMC's NaN check for a product sees the
-infinity only as the left operand, so for `l * r` and `l *= r` of float,
-double or long double the proof program shall assert, before the product,
+infinity only as the left operand, so for `l * r` and `l *= r` of float or
+double the proof program shall assert, before the product,
 that l is not zero while r is an infinity (`NaN on * in l * r`). No
 assertion is needed where r is a finite constant or l is a constant other
 than zero. Operands with effects are evaluated once, into locals; a
@@ -4699,7 +4707,7 @@ resetting, type(), any_cast to a reference or a class type, and
 any_cast<T>(&a), which gives a pointer, are not translated yet.
 
 SLV-236  std::complex
-A std::complex<T> with T float, double or long double shall be translated
+A std::complex<T> with T float or double shall be translated
 as a struct of its real and imaginary parts. An input has finite parts,
 as other floating-point inputs do. The constructors from parts and the
 copy, real() and imag() of both forms, the setters real(x) and imag(x),

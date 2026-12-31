@@ -89,8 +89,8 @@ int in_hex(int x) {
   const auto [end, ec] = std::to_chars(b.data(), b.data() + b.size(), x, 16);
   return ec == std::errc{} ? 1 : 0;
 }
-// rules: SLV-135
-// expect: stone: not silver: Silver does not handle std::to_chars other than
+// rules: SLV-135, SLV-2
+// expect: stone: not silver: Silver does not handle long double values in the target's x87 80-bit format
 int long_double(long double x) {
   std::array<char, 64> b{};
   const auto [end, ec] = std::to_chars(b.data(), b.data() + b.size(), x);
