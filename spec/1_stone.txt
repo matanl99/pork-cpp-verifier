@@ -1743,7 +1743,12 @@ std.txt: find, count, max_element, accumulate, reduce, inner_product,
 std::ranges::distance) and gets no code-running argument that may
 write what it is given (STN-156: a lambda taking `T&` makes the call
 writing): `std::find(v.begin(), v.end(), x) != v.end()`, `v.front() +
-v.back()`, `std::accumulate(v.begin(), v.end(), 0) + 1`. The
+v.back()`, `std::accumulate(v.begin(), v.end(), 0) + 1`. A position
+made from the result (std::next, std::prev, std::find and other reading
+std functions that give a position, `it + n`, `it - n`, `*it`) points
+into the same object and is followed to its own use, which must read in
+the same way: `std::fill_n(std::next(v.begin()), 1, 7)` writes through
+it. The
 customization point objects std::ranges::begin, end, cbegin and cend are
 such accessors, as std::begin, when their range is a built-in array or a
 std class whose own member says so: on the program's own class they call

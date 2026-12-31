@@ -395,6 +395,19 @@ bool Checker::isConstIterator(QualType t) {
 
 // Anropet v.begin()/v.end() bakom en konvertering till const_iterator och
 // ev. `+ n`/`- n`: en std-metod som std.txt säger bara läser och som ger en iterator.
+// A free std function that only reads and gives a position in what its
+// first argument points into (std.txt `reads resultIn(0)`: std::next,
+// std::prev), with an iterator or a pointer as that argument.
+bool Checker::steppedPosition(const CallExpr& c) const {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr || isa<CXXMethodDecl>(fd) || !inSystemHeader(*fd) || !types_.libraryReads(*fd)) return false;
+  LoanRule rule = types_.libraryRuleOf(*fd);
+  if (rule.effect != LoanEffect::reads || rule.resultIn != std::optional<unsigned>(0u)) return false;
+  QualType t = c.getArg(0)->getType();
+  const CXXRecordDecl* r = t->getAsCXXRecordDecl();
+  return t->isPointerType() || (r != nullptr && TypeRules::isGslPointerRecord(*r));
+}
+
 const Expr* Checker::iteratorSource(const Expr* e) const {
   for (;;) {
     e = e->IgnoreParenImpCasts();
@@ -420,6 +433,12 @@ const Expr* Checker::iteratorSource(const Expr* e) const {
         e = b->getLHS();
       else
         break;
+    } else if (const auto* fc = dyn_cast<CallExpr>(e);
+               fc != nullptr && !isa<CXXMemberCallExpr, CXXOperatorCallExpr>(fc) && fc->getNumArgs() >= 1 &&
+               steppedPosition(*fc)) {
+      // std::next(it, n), std::prev(it): a position in what it points into
+      // (std.txt `reads resultIn(0)`), as `it + n`.
+      e = fc->getArg(0);
     } else
       break;
   }

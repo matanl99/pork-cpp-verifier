@@ -77,6 +77,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   argument is evaluated and proved, and `%s` with `s.c_str()` reads `s`.
   A call whose result is used is still not translated, and says so.
 
+- **Stone: a position made from an accessor is followed to its use**
+  (STN-21). `v[1] + (std::fill_n(std::next(v.begin()), 1, 7) - v.begin())`
+  was accepted: v.begin() counted as a read because std::next only
+  reads, but fill_n wrote v[1] through the result while the expression
+  read v[1]. A position made from an accessor's result (std::next,
+  std::prev, std::find, `it + n`, `it - n`) is now followed to its own
+  use. `std::fill(std::next(v.begin()), std::prev(v.end()), 7)` as a
+  statement stays accepted.
+
 - **Silver: std::stoi and the other string-to-number functions**
   (SLV-169). `std::stoi(s)` was "type unsigned long * is not supported"
   because of its default `pos` argument. stoi, stol, stoll, stoul,

@@ -574,7 +574,7 @@ class Checker {
     std::vector<const Expr*> access{};  // accessor calls that need no right of their own
   };
   static bool onlyObjectChanges(const FunctionDecl& fd);
-  static bool argumentOf(const CallExpr& c, const Expr* top);
+  bool argumentOf(const CallExpr& c, const Expr* top) const;
   static bool onlyNumbersBeside(const Stmt* list, const Stmt* self, const CallExpr& accessor);
   static bool iteratorConversion(const CXXConstructExpr& c);
   static bool plainCopy(const CXXConstructorDecl* ctor, int depth = 0);
@@ -956,6 +956,8 @@ class Checker {
   static bool isComparison(OverloadedOperatorKind k);
   static bool iteratorDifference(const clang::FunctionDecl& f);
   static bool isConstIterator(QualType t);
+  bool stdPositionCall(const CallExpr& call) const;
+  bool steppedPosition(const CallExpr& c) const;
   const Expr* iteratorSource(const Expr* e) const;
   std::optional<Reason> arrayFieldInit(const InitListExpr* parent, const Expr* init);
   Reason arrayElements(const Expr* init);

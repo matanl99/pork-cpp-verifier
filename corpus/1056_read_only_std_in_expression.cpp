@@ -29,11 +29,13 @@ bool has_zero(std::array<int, 4>& a) { return std::find(a.data(), a.data() + a.s
 // expect: stone: assuming
 int vector_sum(std::vector<int>& v, int k) { return std::accumulate(v.data(), v.data() + v.size(), 0) + k++; }
 
+// The data() calls only read (a.data() + a.size() goes to accumulate); the
+// assignment is the side effect.
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'std::array<int, 2>::data' modifies its arguments
+// expect: not-stone: side effect inside expression: = (only a local variable or value parameter of arithmetic type may change
 int sum_and_write(std::array<int, 2>& a) { return std::accumulate(a.data(), a.data() + a.size(), 0) + (a[0] = 3); }
 // rules: STN-21
-// expect: not-stone: side effect inside expression: call to 'std::array<int, 2>::data' modifies its arguments
+// expect: not-stone: side effect inside expression: ++ (only a local variable or value parameter of arithmetic type may change
 int sum_and_reference(std::array<int, 2>& a, int& r) { return std::accumulate(a.data(), a.data() + a.size(), 0) + r++; }
 // rules: STN-21
 // expect: not-stone: side effect inside expression: call to 'std::array<int, 4>::data' modifies its arguments

@@ -483,6 +483,14 @@ bool Checker::readAccess(const CallExpr& c) {
   ASTContext& ctx = c.getDirectCallee()->getASTContext();
   const auto* method = dyn_cast<CXXMethodDecl>(c.getDirectCallee());
   bool optional = method && stdOptional(method->getParent());
+  // A position (a pointer, or an iterator or view marked [[gsl::Pointer]])
+  // made from the accessor's result points into the same object: it is
+  // followed to its own use, which must read too (`std::fill_n(
+  // std::next(v.begin()), 1, 7)` writes through it).
+  auto position = [](QualType t) {
+    const CXXRecordDecl* r = t->getAsCXXRecordDecl();
+    return t->isPointerType() || (r != nullptr && TypeRules::isGslPointerRecord(*r));
+  };
   const Stmt* child = &c;
   for (;;) {
     auto parents = ctx.getParents(*child);
@@ -505,7 +513,13 @@ bool Checker::readAccess(const CallExpr& c) {
       const auto* read = uses.size() == 1 ? uses[0].get<ImplicitCastExpr>() : nullptr;
       return read && read->getCastKind() == CK_LValueToRValue;
     } else if (const auto* bo = dyn_cast<BinaryOperator>(p)) {
-      return bo->isComparisonOp() || bo->getOpcode() == BO_Sub;
+      if (bo->isComparisonOp()) return true;
+      if (bo->getOpcode() != BO_Sub && bo->getOpcode() != BO_Add) return false;
+      // p - q is a number; p - n and p + n are positions, followed.
+      if (!position(bo->getType())) return bo->getOpcode() == BO_Sub;
+    } else if (const auto* u = dyn_cast<UnaryOperator>(p)) {
+      // *p: the element, followed to its use.
+      if (u->getOpcode() != UO_Deref) return false;
     } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
                oc != nullptr && !(oc->getOperator() == OO_Call && oc->getDirectCallee() != nullptr &&
                                   !niebloid(*oc->getDirectCallee()).empty())) {
@@ -513,8 +527,17 @@ bool Checker::readAccess(const CallExpr& c) {
       if (f == nullptr || pork::library::projectDeclaration(*f)) return false;
       switch (oc->getOperator()) {
         case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater:
-        case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship: case OO_Minus:
+        case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship:
           return oc->getNumArgs() == 2;
+        case OO_Minus: case OO_Plus:
+          // it - jt is a number; it - n and it + n are positions, followed.
+          if (oc->getNumArgs() != 2) return false;
+          if (!position(oc->getType())) return oc->getOperator() == OO_Minus;
+          break;
+        case OO_Star:
+          // *it: the element, followed to its use.
+          if (oc->getNumArgs() != 1) return false;
+          break;
         default:
           return false;
       }
@@ -524,8 +547,12 @@ bool Checker::readAccess(const CallExpr& c) {
       // writing what it is given (STN-153, STN-156): `count_if(b, e, f)`
       // with f taking `int&` writes through the iterators.
       // A niebloid (std::ranges::distance) is a free function too.
-      return f != nullptr && (!isa<CXXMethodDecl>(f) || !niebloid(*f).empty()) && call->getCallee() != child &&
-             pork::library::systemDeclaration(*f) && readingStdCall(*call, *f);
+      if (f == nullptr || (isa<CXXMethodDecl>(f) && niebloid(*f).empty()) || call->getCallee() == child ||
+          !pork::library::systemDeclaration(*f) || !readingStdCall(*call, *f))
+        return false;
+      // Its result a number or a bool: read. A position (std::next,
+      // std::find) is followed.
+      if (!position(call->getType())) return true;
     } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
       return false;
     }
@@ -595,7 +622,19 @@ bool Checker::onlyObjectChanges(const FunctionDecl& fd) {
 // Is the result of c handed straight to top, as an argument or as its
 // object, through conversions, temporaries, copies and the conversion of
 // an iterator to its const form? Then only top can write through it.
-bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
+// A std free function or niebloid that only reads (readingStdCall) and
+// gives a position: a pointer, or an iterator or view marked [[gsl::Pointer]].
+bool Checker::stdPositionCall(const CallExpr& call) const {
+  const FunctionDecl* f = call.getDirectCallee();
+  if (f == nullptr || (isa<CXXMethodDecl>(f) && niebloid(*f).empty()) || !pork::library::systemDeclaration(*f) ||
+      !readingStdCall(call, *f))
+    return false;
+  QualType t = call.getType();
+  const CXXRecordDecl* r = t->getAsCXXRecordDecl();
+  return t->isPointerType() || (r != nullptr && TypeRules::isGslPointerRecord(*r));
+}
+
+bool Checker::argumentOf(const CallExpr& c, const Expr* top) const {
   if (top == nullptr) return false;
   ParentMapContext& pm = c.getDirectCallee()->getASTContext().getParentMapContext();
   const Stmt* at = &c;
@@ -634,6 +673,11 @@ bool Checker::argumentOf(const CallExpr& c, const Expr* top) {
       // vv[0][0]`, also through another name) would let it invalidate the
       // element.
       if (!onlyNumbersBeside(up, at, c)) return false;
+    } else if (const auto* call = dyn_cast<CallExpr>(up); call != nullptr && call->getCallee() != at && stdPositionCall(*call)) {
+      // `v.erase(std::find(v.begin(), v.end(), 0), v.end())`: a std call
+      // that only reads and gives a position in what the accessor's result
+      // points into (std::find, std::next, std::ranges::next); top gets
+      // that position, as it would get the accessor's result itself.
     } else if (const auto* m = dyn_cast<MemberExpr>(up)) {
       // The object of a member call: allowed only when the member call is top.
       DynTypedNodeList mp = pm.getParents(*m);
@@ -868,7 +912,10 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
       ;  // reads the std::async call's result (STN-208)
     else if (c != nullptr && c != top && mayHaveEffect(c->getDirectCallee()) &&
              accessorCall(c->getDirectCallee()) &&
-             (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee())) &&
+             (onlyObjectChanges(*c->getDirectCallee()) || types_.libraryHoldsWhole(*c->getDirectCallee()) ||
+              // std::ranges::begin(r) of a std class or an array: its one
+              // argument is the object (R&& only forwards it).
+              (rangeAccessObject(*c->getDirectCallee()) && iteratorSource(c) == c)) &&
              !argumentReachesPort(*c) && (argumentOf(*c, top) || feedsReadOnlyCall(*c)))
       access.push_back(c);
     else if (c != nullptr && ((mayHaveEffect(c->getDirectCallee()) && !readsThroughPointersOnly(c->getDirectCallee())) ||
