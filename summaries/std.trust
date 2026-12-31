@@ -482,6 +482,14 @@ range-for:std::ranges::take_view::begin
 range-for:std::ranges::take_view::end
 range-for:std::ranges::drop_view::begin
 range-for:std::ranges::drop_view::end
+# views::zip(r1, ..., rn) and views::enumerate(r) over named const
+# std sequence containers, with a structured binding (STN-35).
+range-for:std::ranges::views::_Zip::operator()
+range-for:std::ranges::views::_Enumerate::operator()
+range-for:std::ranges::zip_view::begin
+range-for:std::ranges::zip_view::end
+range-for:std::ranges::enumerate_view::begin
+range-for:std::ranges::enumerate_view::end
 # the same view built as an argument of a std call whose result
 # is a number or a bool (std::ranges::distance, count_if over a view): a
 # temporary that lives for the call. LocalCheck checks it as in a range-for;

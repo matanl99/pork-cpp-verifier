@@ -2182,7 +2182,12 @@ bool Checker::viewTrust(const FunctionDecl& callee) const {
       "std::ranges::transform_view::begin",  "std::ranges::transform_view::end",
       "std::ranges::reverse_view::begin",    "std::ranges::reverse_view::end",
       "std::ranges::take_view::begin",       "std::ranges::take_view::end",
-      "std::ranges::drop_view::begin",       "std::ranges::drop_view::end"};
+      "std::ranges::drop_view::begin",       "std::ranges::drop_view::end",
+      // STN-35: views::zip and views::enumerate over const containers
+      // (tupleViewFor).
+      "std::ranges::views::_Zip::operator()", "std::ranges::views::_Enumerate::operator()",
+      "std::ranges::zip_view::begin",        "std::ranges::zip_view::end",
+      "std::ranges::enumerate_view::begin",  "std::ranges::enumerate_view::end"};
   return names.contains(trustName(callee));
 }
 

@@ -1132,6 +1132,116 @@ Reason Checker::viewArguments(const Expr* e) {
   return std::nullopt;
 }
 
+// A std sequence container that a range-for traverses by its own
+// iterators.
+static bool sequenceContainer(const ClassTemplateSpecializationDecl* spec) {
+  if (spec == nullptr) return false;
+  std::string tmpl = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  return tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
+         tmpl == "std::forward_list" || tmpl == "std::inplace_vector" ||
+         (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType()) ||
+         // [valarray.range]: std::begin and std::end of a valarray
+         // are pointers into its own array of scalars (no
+         // expression template: a valarray object only).
+         (tmpl == "std::valarray" && spec->getTemplateArgs()[0].getAsType()->isScalarType() &&
+          !spec->getTemplateArgs()[0].getAsType()->isPointerType());
+}
+
+// STN-35: `views::zip(a, b)`, `views::enumerate(v)` or `v | views::enumerate`
+// with named ranges as arguments.
+std::optional<Checker::TupleView> Checker::tupleView(const Expr* e) {
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(peel(e));
+  if (oc == nullptr || oc->getDirectCallee() == nullptr || !inSystemHeader(*oc->getDirectCallee())) return std::nullopt;
+  TupleView tv;
+  if (oc->getOperator() == OO_Call && oc->getNumArgs() >= 2) {
+    tv.what = viewObject(oc->getArg(0));
+    if (tv.what != "zip" && !(tv.what == "enumerate" && oc->getNumArgs() == 2)) return std::nullopt;
+    for (unsigned i = 1; i < oc->getNumArgs(); ++i) tv.bases.push_back(oc->getArg(i));
+  } else if (oc->getOperator() == OO_Pipe && oc->getNumArgs() == 2 && viewObject(oc->getArg(1)) == "enumerate") {
+    tv.what = "enumerate";
+    tv.bases.push_back(oc->getArg(0));
+  } else {
+    return std::nullopt;
+  }
+  for (const Expr*& b : tv.bases) b = b->IgnoreParenImpCasts();
+  return tv;
+}
+
+// STN-35: a range-for over views::zip or views::enumerate. Each range is a
+// named const std sequence container, so every element of the view is a
+// tuple of an index and const references into them: the loop only reads.
+// The view runs to the end of the shortest range ([range.zip.view]); the
+// loan model keeps every range borrowed while the loop runs (the view
+// borrows all its arguments). The loop variable is a structured binding,
+// by value or const&, each part through std::get.
+Reason Checker::tupleViewFor(const CXXForRangeStmt& rf, const TupleView& tv) {
+  const std::string view = "views::" + tv.what;
+  for (const Expr* b : tv.bases) {
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(b->getType()->getAsCXXRecordDecl());
+    if (!b->isGLValue() || !pathOf(b) || !sequenceContainer(spec))
+      return "range-for over " + view + " of " + types_.typeName(b->getType()) +
+             " (expected a named std::vector, std::array, std::list, std::deque, std::forward_list, "
+             "std::inplace_vector, std::string or std::valarray of scalars)";
+    if (!b->getType().isConstQualified())
+      return "range-for over " + view + " of a non-const range: its elements are references that can write "
+             "(only const ranges)";
+    if (auto r = effectAllowed(b)) return r;
+    if (auto w = types_.whyNotValue(b->getType())) return "range-for over a non-value type" + *w;
+  }
+  // The view's code: building it, begin, end, ++, != and *. Each is a std
+  // call that the trust list must name.
+  std::vector<const FunctionDecl*> calls;
+  for (const Stmt* part : {static_cast<const Stmt*>(rf.getRangeStmt()), static_cast<const Stmt*>(rf.getBeginStmt()),
+                           static_cast<const Stmt*>(rf.getEndStmt()), static_cast<const Stmt*>(rf.getCond()),
+                           static_cast<const Stmt*>(rf.getInc()), static_cast<const Stmt*>(rf.getLoopVarStmt())})
+    viewCalls(part, calls);
+  viewRangeFor_ = true;
+  for (const FunctionDecl* f : calls) {
+    if (!inSystemHeader(*f)) {
+      viewRangeFor_ = false;
+      return "range-for over " + view + " calls the program's code";
+    }
+    if (auto r = recordCallee(*f)) {
+      viewRangeFor_ = false;
+      return r;
+    }
+  }
+  viewRangeFor_ = false;
+  const VarDecl* var = rf.getLoopVariable();
+  const auto* bindings = dyn_cast<DecompositionDecl>(var);
+  QualType vt = var->getType();
+  const auto* ref = vt->getAs<LValueReferenceType>();
+  if (bindings == nullptr || vt->isRValueReferenceType() || (ref != nullptr && !ref->getPointeeType().isConstQualified()))
+    return "range-for over " + view + " requires a structured binding, `auto [a, b]` or `const auto& [a, b]`";
+  for (const BindingDecl* binding : bindings->bindings()) {
+    QualType bt = binding->getType().getNonReferenceType();
+    if (auto w = types_.whyNotValue(bt))
+      return "range-for binding '" + binding->getNameAsString() + "' has type " + types_.typeName(bt) + *w;
+    const VarDecl* holding = binding->getHoldingVar();
+    const Expr* init = holding != nullptr ? holding->getInit() : nullptr;
+    const auto* get = dyn_cast_or_null<CallExpr>(init ? init->IgnoreImplicit() : nullptr);
+    const FunctionDecl* callee = get ? get->getDirectCallee() : nullptr;
+    if (callee == nullptr || !inSystemHeader(*callee) || callee->getQualifiedNameAsString() != "std::get")
+      return "range-for structured binding does not use std::get";
+    if (auto r = recordCallee(*callee)) return r;
+  }
+  // The element is a std::tuple of an index (a value) and const references
+  // into the ranges: a part that is a value is the loop's own copy.
+  const auto* tuple = dyn_cast_or_null<ClassTemplateSpecializationDecl>(vt.getNonReferenceType()->getAsCXXRecordDecl());
+  if (tuple == nullptr || !library::systemDeclaration(*tuple) ||
+      tuple->getSpecializedTemplate()->getQualifiedNameAsString() != "std::tuple")
+    return "range-for over " + view + " with an element that is not a std::tuple";
+  for (const TemplateArgument& a : tuple->getTemplateArgs()[0].pack_elements()) {
+    QualType part = a.getAsType();
+    if (part->isReferenceType() && !part.getNonReferenceType().isConstQualified())
+      return "range-for over " + view + " with an element part " + types_.typeName(part) + " that can write";
+  }
+  for (const BindingDecl* binding : bindings->bindings()) bindingPaths_.emplace(binding, Path{var, {}, "", true});
+  Reason r = stmt(rf.getBody());
+  for (const BindingDecl* binding : bindings->bindings()) bindingPaths_.erase(binding);
+  return r;
+}
+
 Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   // STN-190: over a local vector of futures (futureVectorLocal).
   if (const auto* dr = dyn_cast<DeclRefExpr>(rf.getRangeInit()->IgnoreParens());
@@ -1151,6 +1261,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
     if (auto r = stmt(init)) return r;
   if (stackReads_.contains(&rf)) return stmt(rf.getBody());
   if (auto r = destroyed(rf.getLoopVariable()->getType())) return r;  // STN-68: varje varv
+  if (std::optional<TupleView> tv = tupleView(rf.getRangeInit())) return tupleViewFor(rf, *tv);
   const Expr* range = rf.getRangeInit();
   if (ViewChain vc; viewChain(range, vc)) {
     if (auto r = viewCallables(vc)) return r;
@@ -1251,14 +1362,7 @@ Reason Checker::rangeFor(const CXXForRangeStmt& rf) {
   bool span = forwarded == nullptr && types_.isLoanValue(range->getType()) &&
               (!types_.isValueType(range->getType()) || (rd != nullptr && TypeRules::isGslPointerRecord(*rd)));
   std::string tmpl = spec ? spec->getSpecializedTemplate()->getQualifiedNameAsString() : "";
-  bool sequence = tmpl == "std::vector" || tmpl == "std::array" || tmpl == "std::list" || tmpl == "std::deque" ||
-                  tmpl == "std::forward_list" || tmpl == "std::inplace_vector" ||
-                  (tmpl == "std::basic_string" && spec->getTemplateArgs()[0].getAsType()->isCharType()) ||
-                  // [valarray.range]: std::begin and std::end of a valarray
-                  // are pointers into its own array of scalars (no
-                  // expression template: a valarray object only).
-                  (tmpl == "std::valarray" && spec->getTemplateArgs()[0].getAsType()->isScalarType() &&
-                   !spec->getTemplateArgs()[0].getAsType()->isPointerType());
+  bool sequence = sequenceContainer(spec);
   // the multi and unordered variants as map and set (elements are
   // pair<const K, V> or K; no element moves while the loop runs).
   bool mapLike = tmpl == "std::map" || tmpl == "std::multimap" || tmpl == "std::unordered_map" ||

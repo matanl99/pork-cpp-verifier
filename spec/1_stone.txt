@@ -2222,6 +2222,17 @@ temporary that lives for the call, nothing the call returns points into
 it, and it is checked as in a range-for; every other code-running argument
 of the call only reads (STN-156), as the loop variable. A view in a
 variable, the pipe syntax elsewhere and iota without a bound are rejected.
+A range-for may also be over `std::views::zip(r1, ..., rn)` or
+`std::views::enumerate(r)` (also `r | std::views::enumerate`) when every
+range is a const std sequence container (vector, array, list, deque,
+forward_list, inplace_vector, string, valarray of scalars) named by a path.
+The element is a std::tuple of an index and const references into the
+ranges ([range.zip.view], [range.enumerate.view]), so the loop only reads
+them; zip runs to the end of the shortest range. The loop variable is a
+structured binding, `auto [i, x]` or `const auto& [i, x]`, each part
+through std::get. The view borrows every range while the loop runs. A
+non-const range, a temporary and a loop variable that is not a structured
+binding are rejected.
 
 A local std::counted_iterator may immediately follow a local std::vector
 or std::list with a known number of elements from braces. Its start is

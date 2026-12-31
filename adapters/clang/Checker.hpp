@@ -371,6 +371,14 @@ class Checker {
   Reason viewPreconditions(const ViewChain& vc, const std::string& where);
   Reason viewArguments(const Expr* e);
   Reason rangeFor(const CXXForRangeStmt& rf);
+  // STN-35: views::zip(r1, ..., rn) and views::enumerate(r) over named
+  // ranges; empty when the range is no such view.
+  struct TupleView {
+    std::string what;                 // "zip" or "enumerate"
+    std::vector<const Expr*> bases;   // the ranges, in order
+  };
+  std::optional<TupleView> tupleView(const Expr* e);
+  Reason tupleViewFor(const CXXForRangeStmt& rf, const TupleView& tv);
 
   enum class Mode { value, constRef, mutRef };
 

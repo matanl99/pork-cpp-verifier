@@ -56,6 +56,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   untranslated: "of type holding a std::function member (not translated
   yet)".
 
+- **Stone: range-for over views::zip and views::enumerate** (STN-35).
+  `for (auto [x, y] : std::views::zip(a, b))` and
+  `for (auto [i, x] : std::views::enumerate(v))` (also
+  `v | std::views::enumerate`) are accepted when every range is a named
+  const std sequence container. The view borrows every range while the
+  loop runs. Silver does not translate these loops yet.
+
 - **Silver: printf, fprintf, puts and putchar statements** (SLV-108). A
   C output call that Stone accepts (STN-170: a literal format whose
   conversions match the arguments, `fprintf` to stdout or stderr) was
