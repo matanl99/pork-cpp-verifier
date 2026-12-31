@@ -312,8 +312,23 @@ class Translator {
   void buildComparison(const TranslationSignature&, const TranslationHarness&, const std::vector<Cond>&,
                        const std::string& proofConditionText);
   void buildRounds();  // DIA-8
-  // run() in stages (TranslatorRun.cpp).
+  // run() in stages (TranslatorRun.cpp). What the stages share.
+  struct RunState {
+    const CXXConstructorDecl* ctor = nullptr;  // SLV-39
+    std::vector<Cond> pre;           // preconditions, the type invariants first
+    std::size_t invariantsAt = 0;    // how many of pre are type invariants
+    std::vector<Cond> invPost;       // type invariants on exit
+    std::vector<Postcondition> posts;
+    std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
+    std::string proofConditionText;      // PORK_PROVED_FOR
+    std::vector<const Stmt*> stmts;      // the body's statements
+    std::size_t first = 0;               // the first after the contract
+    SourceLocation bodyEnd;
+  };
   std::expected<void, std::string> prepareRun();
+  std::expected<void, std::string> readContractPrologue(RunState& s);
+  std::expected<void, std::string> addTypeInvariants(RunState& s, const TranslationSignature& signature);
+  std::expected<void, std::string> addInheritedPreconditions(RunState& s);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;

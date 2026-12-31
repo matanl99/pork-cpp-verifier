@@ -193,6 +193,169 @@ std::optional<std::string> Translator::variableArrayPointerUse() {
   return std::nullopt;
 }
 
+// The contract at the start of the body (PORK_PRE, PORK_POST, assert,
+// PORK_PROVED_FOR, PORK_UNCHANGED), as GNAT's pragma Precondition first in
+// a body, and where the rest begins.
+std::expected<void, std::string> Translator::readContractPrologue(RunState& s) {
+  bool sawProofCondition = false;
+  const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
+  const std::string precondition = "precondition of '" + shownName + "'";
+  // STN-175: a function-try-block (not of a constructor or destructor) is a
+  // try block around the body, with no contract at its start.
+  const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
+  if (body == nullptr && fnTry == nullptr) return fail("a function whose body is not a block");
+  if (std::optional<std::string> why = variableArrayPointerUse()) return fail(*why);  // STN-254
+  if (body != nullptr) s.stmts.assign(body->body_begin(), body->body_end());
+  else s.stmts.push_back(fnTry);
+  s.bodyEnd = body != nullptr
+                  ? body->getRBracLoc()
+                  : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
+  for (; body != nullptr && s.first < s.stmts.size(); ++s.first) {
+    const Stmt* const* it = &s.stmts[s.first];
+    if (const Expr* bound = proofCondition(*it)) {
+      if (sawProofCondition) return fail("only one PORK_PROVED_FOR per function");
+      sawProofCondition = true;
+      if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
+      if (!validProofCondition(bound, ctx_, !s.ctor)) continue;
+      auto condition = contractExpr(bound);
+      if (!condition) return std::unexpected(condition.error());
+      s.proofConditionText = *condition;
+      llvm::raw_string_ostream os(out_.proofDomain);
+      bound->printPretty(os, nullptr, ctx_.getPrintingPolicy());
+      if (out_.proofDomain.empty() || out_.proofDomain.find_first_of("\r\n\t") != std::string::npos)
+        return fail("cannot display PORK_PROVED_FOR");
+    } else if (const Expr* cond = preCondition(*it)) {
+      auto c = contractExpr(cond, ContractUse::precondition);
+      if (!c) return std::unexpected(c.error());
+      s.pre.push_back({lineOf(cond->getBeginLoc()), *c, precondition});
+    } else if (auto a = assertMacro(*it, sm_, ctx_.getLangOpts())) {
+      auto c = contractExpr(a->condition);
+      if (!c) return std::unexpected(c.error());
+      s.pre.push_back({lineOf((*it)->getBeginLoc()), *c, precondition + ": assert(" + a->text + ")"});
+    } else if (disabledAssert(*it, sm_, ctx_.getLangOpts())) {
+      // assert med NDEBUG: inget förvillkor, men inledningen fortsätter.
+    } else if (std::optional<Postcondition> post = postCondition(*it)) {
+      s.posts.push_back(*post);
+    } else if (const Expr* value = unchangedValue(*it)) {
+      s.unchanged.push_back(value);
+    } else if (flowRequirement(*it) != nullptr) {
+      // Bronze-krav (BRZ-1): inget att översätta.
+    } else {
+      break;
+    }
+  }
+  return {};
+}
+
+// Typinvarianter: förvillkor för parametrar och *this, eftervillkor för
+// T&-parametrar, *this i en icke-const-metod och resultatet (s.invPost).
+// De står först i s.pre, i parameterordning (s.invariantsAt), och antas och
+// kontrolleras före PORK_PRE/PORK_POST: ett kontrakt som anropar en metod på
+// objektet förutsätter invarianten, och metoden kontrollerar den vid inträdet.
+std::expected<void, std::string> Translator::addTypeInvariants(RunState& s, const TranslationSignature& signature) {
+  auto invariant = [&](QualType t, const std::string& value, bool before, bool after, const std::string& name) {
+    // SLV-19: the objects inside it (fields, elements, an optional's value)
+    std::set<std::string> types;
+    // SLV-19: also the objects its reference fields reach (a context). The
+    // function may write them through a const object too, so they are
+    // checked on exit whenever they are there; a dispatching call and a
+    // contract then assume them after their new values (havocInto).
+    std::set<std::string> ownTypes;
+    // The two conditions are compared below: give their loops the same
+    // counters, or a std::array or std::vector alone makes them differ.
+    const unsigned loopsBefore = loops_;
+    std::string owned = nestedInvariants(t, value, ownTypes);
+    loops_ = loopsBefore;
+    if (std::string nested = nestedInvariants(t, value, types, 0, true); !nested.empty()) {
+      std::string which;
+      for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
+      std::string what = "invariant of " + which + " inside '" + name + "'";
+      if (before) {
+        s.pre.insert(s.pre.begin() + static_cast<std::ptrdiff_t>(s.invariantsAt++),
+                   {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'", true});
+        out_.insideInvariants.push_back("the " + what);
+      }
+      if (after || nested != owned) s.invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
+    }
+    const CXXMethodDecl* inv = invariantOf(t);
+    if (inv == nullptr || invariantHelper(*inv, fd_)) return;
+    out_.contractCallees.insert(usrOf(*inv));
+    std::string call = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + value + ")" : value) + ")";
+    std::string type = inv->getParent()->getQualifiedNameAsString();
+    if (before)
+      s.pre.insert(s.pre.begin() + static_cast<std::ptrdiff_t>(s.invariantsAt++),
+                 {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
+    if (after) s.invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
+  };
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md))
+    // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
+    // vid ingången men behöver inte återställas.
+    invariant(selfTypeOf(*md), selfIsPointer() ? "*self" : "self", s.ctor == nullptr,
+              self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_), "*this");
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd_.getParamDecl(i);
+    // STN-254: n > 0 (C11 6.7.6.2p5, evaluated on entry, 6.9.1p10) and the
+    // array a points to has n elements (6.7.6.2p6: the types the call
+    // converts between are compatible only then).
+    const auto& param = signature.parameters[i];
+    if (!param.variableArrayElement.isNull()) {
+      unsigned j = 0;
+      while (j < fd_.getNumParams() && fd_.getParamDecl(j) != param.length) ++j;
+      std::string n = varName(*param.length, j), a = varName(*p, i);
+      std::string cond = "(" + n + " > 0 && (" + a + ".data == 0 || " + a + ".size == (unsigned long)" + n + "))";
+      s.pre.insert(s.pre.begin() + static_cast<std::ptrdiff_t>(s.invariantsAt++),
+                 {lineOf(fd_.getLocation()), cond,
+                  "length of the array '" + p->getNameAsString() + "' points to is '" +
+                      param.length->getNameAsString() + "', above 0, on entry to '" + displayName(fd_) + "'"});
+      continue;
+    }
+    bool pointer = pointers_.contains(p);
+    // SLV-19, SLV-50: the object behind a pointer to non-const, when it is not
+    // null: on entry and on exit, as for a T& parameter.
+    if (QualType pt = p->getType(); pt->isPointerType() && !pt->getPointeeType().isConstQualified() &&
+                                    pt->getPointeeType()->isRecordType() && !pointer) {
+      std::string n = varName(*p, i);
+      if (std::string c = invariantCondition(pt->getPointeeType(), "(*" + n + ")"); !c.empty()) {
+        std::string cond = "(" + n + " == 0 || (" + c + "))";
+        std::string what = "invariant of the object behind '" + p->getNameAsString() + "'";
+        s.pre.insert(s.pre.begin() + static_cast<std::ptrdiff_t>(s.invariantsAt++),
+                   {lineOf(fd_.getLocation()), cond, what + " on entry to '" + displayName(fd_) + "'"});
+        s.invPost.push_back({"", cond, what + " on exit from '" + displayName(fd_) + "'"});
+      }
+      continue;
+    }
+    invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true,
+              pointer && !p->getType()->getPointeeType().isConstant(ctx_), p->getNameAsString());
+  }
+  if (!fd_.getReturnType()->isVoidType() && !fd_.getReturnType()->isReferenceType() &&
+      !fd_.getReturnType()->isPointerType())
+    invariant(fd_.getReturnType(), "pork_result", false, true, "the result");
+  return {};
+}
+
+// En override (eller en definierad virtuell metod) ärver gränssnittets
+// förvillkor: antas i beviset, kontrolleras vid direkta anrop.
+std::expected<void, std::string> Translator::addInheritedPreconditions(RunState& s) {
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isVirtual() && contractOf_ == nullptr) {
+    std::vector<const CXXMethodDecl*> todo{md};
+    std::set<const CXXMethodDecl*> seen;
+    while (!todo.empty()) {
+      const CXXMethodDecl* u = todo.back();
+      todo.pop_back();
+      if (!seen.insert(u).second) continue;
+      todo.insert(todo.end(), u->begin_overridden_methods(), u->end_overridden_methods());
+      TRY(it, cType(ctx_.getCanonicalTagType(u->getParent())));
+      std::string macro = interfaceContractName(*u) + "__inh";
+      out_.inherits[macro] = usrOf(*u);
+      std::string call = macro + "(" + (u->isConst() ? "((" + it + "){0})" : "&(" + it + "){0}");
+      for (unsigned i = 0; i < fd_.getNumParams(); ++i) call += ", " + varName(*fd_.getParamDecl(i), i);
+      s.pre.push_back({lineOf(fd_.getLocation()), call + ")", "precondition of the contract of '" + displayName(*u) + "'"});
+    }
+  }
+  return {};
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
@@ -216,166 +379,14 @@ std::expected<CFunction, std::string> Translator::run() {
   const auto& ret = frame.ret;
   const auto& harness = frame.setupA;
 
-  // Kropp: inledande PORK_PRE/PORK_POST och assert (förvillkor, som GNAT:s
-  // pragma Precondition först i en kropp), sedan resten.
-  std::vector<Cond> pre;
-  std::string proofConditionText;
-  bool sawProofCondition = false;
-  const std::string shownName = contractOf_ ? displayName(*contractOf_) : displayName(fd_);
-  const std::string precondition = "precondition of '" + shownName + "'";
-  std::vector<Postcondition> posts;
-  std::vector<const Expr*> unchanged;  // PORK_UNCHANGED (SLV-49)
+  RunState state;
+  state.ctor = ctor;
   std::string rest;
   const unsigned harnessBounds = inputBounds_;
-  // STN-175: a function-try-block (not of a constructor or destructor) is a
-  // try block around the body, with no contract at its start.
-  const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
-  const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
-  if (body == nullptr && fnTry == nullptr) return fail("a function whose body is not a block");
-  if (std::optional<std::string> why = variableArrayPointerUse()) return fail(*why);  // STN-254
-  std::vector<const Stmt*> stmts;
-  if (body != nullptr) stmts.assign(body->body_begin(), body->body_end());
-  else stmts.push_back(fnTry);
-  SourceLocation bodyEnd = body != nullptr
-                               ? body->getRBracLoc()
-                               : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
-  auto it = stmts.begin();
-  for (; body != nullptr && it != stmts.end(); ++it) {
-    if (const Expr* bound = proofCondition(*it)) {
-      if (sawProofCondition) return fail("only one PORK_PROVED_FOR per function");
-      sawProofCondition = true;
-      if (contractOf_) return fail("PORK_PROVED_FOR in an interface contract");
-      if (!validProofCondition(bound, ctx_, !ctor)) continue;
-      auto condition = contractExpr(bound);
-      if (!condition) return std::unexpected(condition.error());
-      proofConditionText = *condition;
-      llvm::raw_string_ostream os(out_.proofDomain);
-      bound->printPretty(os, nullptr, ctx_.getPrintingPolicy());
-      if (out_.proofDomain.empty() || out_.proofDomain.find_first_of("\r\n\t") != std::string::npos)
-        return fail("cannot display PORK_PROVED_FOR");
-    } else if (const Expr* cond = preCondition(*it)) {
-      auto c = contractExpr(cond, ContractUse::precondition);
-      if (!c) return std::unexpected(c.error());
-      pre.push_back({lineOf(cond->getBeginLoc()), *c, precondition});
-    } else if (auto a = assertMacro(*it, sm_, ctx_.getLangOpts())) {
-      auto c = contractExpr(a->condition);
-      if (!c) return std::unexpected(c.error());
-      pre.push_back({lineOf((*it)->getBeginLoc()), *c, precondition + ": assert(" + a->text + ")"});
-    } else if (disabledAssert(*it, sm_, ctx_.getLangOpts())) {
-      // assert med NDEBUG: inget förvillkor, men inledningen fortsätter.
-    } else if (std::optional<Postcondition> post = postCondition(*it)) {
-      posts.push_back(*post);
-    } else if (const Expr* value = unchangedValue(*it)) {
-      unchanged.push_back(value);
-    } else if (flowRequirement(*it) != nullptr) {
-      // Bronze-krav (BRZ-1): inget att översätta.
-    } else {
-      break;
-    }
-  }
+  if (auto read = readContractPrologue(state); !read) return std::unexpected(read.error());
 
-  // Typinvarianter: förvillkor för parametrar och *this, eftervillkor för
-  // T&-parametrar, *this i en icke-const-metod och resultatet. De antas och
-  // kontrolleras före PORK_PRE/PORK_POST: ett kontrakt som anropar en metod på
-  // objektet förutsätter invarianten, och metoden kontrollerar den vid inträdet.
-  std::vector<Cond> invPost;
-  std::size_t invariantsAt = 0;  // invarianterna först i `pre`, i parameterordning
-  auto invariant = [&](QualType t, const std::string& value, bool before, bool after, const std::string& name) {
-    // SLV-19: the objects inside it (fields, elements, an optional's value)
-    std::set<std::string> types;
-    // SLV-19: also the objects its reference fields reach (a context). The
-    // function may write them through a const object too, so they are
-    // checked on exit whenever they are there; a dispatching call and a
-    // contract then assume them after their new values (havocInto).
-    std::set<std::string> ownTypes;
-    // The two conditions are compared below: give their loops the same
-    // counters, or a std::array or std::vector alone makes them differ.
-    const unsigned loopsBefore = loops_;
-    std::string owned = nestedInvariants(t, value, ownTypes);
-    loops_ = loopsBefore;
-    if (std::string nested = nestedInvariants(t, value, types, 0, true); !nested.empty()) {
-      std::string which;
-      for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
-      std::string what = "invariant of " + which + " inside '" + name + "'";
-      if (before) {
-        pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
-                   {lineOf(fd_.getLocation()), nested, what + " on entry to '" + displayName(fd_) + "'", true});
-        out_.insideInvariants.push_back("the " + what);
-      }
-      if (after || nested != owned) invPost.push_back({"", nested, what + " on exit from '" + displayName(fd_) + "'"});
-    }
-    const CXXMethodDecl* inv = invariantOf(t);
-    if (inv == nullptr || invariantHelper(*inv, fd_)) return;
-    out_.contractCallees.insert(usrOf(*inv));
-    std::string call = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + value + ")" : value) + ")";
-    std::string type = inv->getParent()->getQualifiedNameAsString();
-    if (before)
-      pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
-                 {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
-    if (after) invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
-  };
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md))
-    // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
-    // vid ingången men behöver inte återställas.
-    invariant(selfTypeOf(*md), selfIsPointer() ? "*self" : "self", ctor == nullptr,
-              self_ == Self::pointer && !isa<CXXDestructorDecl>(fd_), "*this");
-  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-    const ParmVarDecl* p = fd_.getParamDecl(i);
-    // STN-254: n > 0 (C11 6.7.6.2p5, evaluated on entry, 6.9.1p10) and the
-    // array a points to has n elements (6.7.6.2p6: the types the call
-    // converts between are compatible only then).
-    const auto& param = signature.parameters[i];
-    if (!param.variableArrayElement.isNull()) {
-      unsigned j = 0;
-      while (j < fd_.getNumParams() && fd_.getParamDecl(j) != param.length) ++j;
-      std::string n = varName(*param.length, j), a = varName(*p, i);
-      std::string cond = "(" + n + " > 0 && (" + a + ".data == 0 || " + a + ".size == (unsigned long)" + n + "))";
-      pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
-                 {lineOf(fd_.getLocation()), cond,
-                  "length of the array '" + p->getNameAsString() + "' points to is '" +
-                      param.length->getNameAsString() + "', above 0, on entry to '" + displayName(fd_) + "'"});
-      continue;
-    }
-    bool pointer = pointers_.contains(p);
-    // SLV-19, SLV-50: the object behind a pointer to non-const, when it is not
-    // null: on entry and on exit, as for a T& parameter.
-    if (QualType pt = p->getType(); pt->isPointerType() && !pt->getPointeeType().isConstQualified() &&
-                                    pt->getPointeeType()->isRecordType() && !pointer) {
-      std::string n = varName(*p, i);
-      if (std::string c = invariantCondition(pt->getPointeeType(), "(*" + n + ")"); !c.empty()) {
-        std::string cond = "(" + n + " == 0 || (" + c + "))";
-        std::string what = "invariant of the object behind '" + p->getNameAsString() + "'";
-        pre.insert(pre.begin() + static_cast<std::ptrdiff_t>(invariantsAt++),
-                   {lineOf(fd_.getLocation()), cond, what + " on entry to '" + displayName(fd_) + "'"});
-        invPost.push_back({"", cond, what + " on exit from '" + displayName(fd_) + "'"});
-      }
-      continue;
-    }
-    invariant(p->getType(), (pointer ? "*" : "") + varName(*p, i), true,
-              pointer && !p->getType()->getPointeeType().isConstant(ctx_), p->getNameAsString());
-  }
-  if (!fd_.getReturnType()->isVoidType() && !fd_.getReturnType()->isReferenceType() &&
-      !fd_.getReturnType()->isPointerType())
-    invariant(fd_.getReturnType(), "pork_result", false, true, "the result");
-
-  // En override (eller en definierad virtuell metod) ärver gränssnittets
-  // förvillkor: antas i beviset, kontrolleras vid direkta anrop.
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isVirtual() && contractOf_ == nullptr) {
-    std::vector<const CXXMethodDecl*> todo{md};
-    std::set<const CXXMethodDecl*> seen;
-    while (!todo.empty()) {
-      const CXXMethodDecl* u = todo.back();
-      todo.pop_back();
-      if (!seen.insert(u).second) continue;
-      todo.insert(todo.end(), u->begin_overridden_methods(), u->end_overridden_methods());
-      TRY(it, cType(ctx_.getCanonicalTagType(u->getParent())));
-      std::string macro = interfaceContractName(*u) + "__inh";
-      out_.inherits[macro] = usrOf(*u);
-      std::string call = macro + "(" + (u->isConst() ? "((" + it + "){0})" : "&(" + it + "){0}");
-      for (unsigned i = 0; i < fd_.getNumParams(); ++i) call += ", " + varName(*fd_.getParamDecl(i), i);
-      pre.push_back({lineOf(fd_.getLocation()), call + ")", "precondition of the contract of '" + displayName(*u) + "'"});
-    }
-  }
+  if (auto added = addTypeInvariants(state, signature); !added) return std::unexpected(added.error());
+  if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
 
   // PORK_OLD(e) i eftervillkoren (SLV-51): e sparas när förvillkoren
   // antagits, som PORK_UNCHANGED; i eftervillkoret står kopian. I
@@ -392,7 +403,7 @@ std::expected<CFunction, std::string> Translator::run() {
       }
       for (const Stmt* k : s->children()) walk(k);
     };
-    for (const Postcondition& post : posts) walk(post.condition);
+    for (const Postcondition& post : state.posts) walk(post.condition);
     if (!found.empty() && contractOf_ != nullptr) return fail("PORK_OLD in an interface contract (not translated yet)");
     for (const CallExpr* c : found) {
       const Expr* e = oldValue(c);
@@ -407,7 +418,7 @@ std::expected<CFunction, std::string> Translator::run() {
   }
   // Eftervillkoret i funktionen: värdeparametrar är ingångsvärdena (kopior
   // tas först), T& och *this slutvärdena; kontrolleras vid varje return.
-  if (!posts.empty()) {
+  if (!state.posts.empty()) {
     PostNames entryNames;
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       const ParmVarDecl* p = fd_.getParamDecl(i);
@@ -424,7 +435,7 @@ std::expected<CFunction, std::string> Translator::run() {
       old += ct + " " + copy + " = " + varName(*p, i) + ";\n";
       entryNames[p] = copy;
     }
-    TRY(check, postText(posts, "pork_result", PostUse::check, std::move(entryNames)));
+    TRY(check, postText(state.posts, "pork_result", PostUse::check, std::move(entryNames)));
     postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
   }
   // PORK_UNCHANGED (SLV-49): värdet sparas när förvillkoren antagits och
@@ -434,7 +445,7 @@ std::expected<CFunction, std::string> Translator::run() {
     std::string type, name, text, what;
   };
   std::vector<Kept> kept;
-  for (const Expr* e : unchanged) {
+  for (const Expr* e : state.unchanged) {
     TRY(ct, cType(e->getType()));
     auto v = contractExpr(e);
     if (!v) return std::unexpected(v.error());
@@ -448,7 +459,7 @@ std::expected<CFunction, std::string> Translator::run() {
                   ", " + quoted(k.what) + ");";
   if (!keptChecks.empty()) postCheck_ = keptChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
   std::string invChecks;
-  for (const Cond& c : invPost)
+  for (const Cond& c : state.invPost)
     invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
   if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
   // SLV-179: a vector parameter whose capacity is followed: any value at
@@ -475,7 +486,8 @@ std::expected<CFunction, std::string> Translator::run() {
       std::string n = varName(*p, i);
       scopes_.back().push_back(destructorCall(*directDestructor(p->getType()), pointers_.contains(p) ? n : "&" + n));
     }
-  for (; it != stmts.end(); ++it) {
+  for (std::size_t k = state.first; k < state.stmts.size(); ++k) {
+    const Stmt* const* it = &state.stmts[k];
     directChild_ = withoutHints(*it);
     TRY(s, stmt(*it));
     rest += reached(*it) + s;
@@ -483,7 +495,7 @@ std::expected<CFunction, std::string> Translator::run() {
   rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
   scopes_.pop_back();
   if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
-    rest += linesAt(postCheck_, lineOf(bodyEnd)) + "\n";  // slutet av en void-funktion
+    rest += linesAt(postCheck_, lineOf(state.bodyEnd)) + "\n";  // slutet av en void-funktion
   // SLV-158: whether each std::stop_token parameter has shown a stop.
   for (const ParmVarDecl* p : fd_.parameters())
     if (stopState(*p)) old = "_Bool " + varName(*p) + "__stopped = 0;\n" + old;
@@ -503,11 +515,11 @@ std::expected<CFunction, std::string> Translator::run() {
   // Only a root proof or a probe can activate the domain. In particular
   // it is absent from both the ordinary definition and the call contract.
   std::string gated;
-  if (!proofConditionText.empty())
-    gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + proofConditionText + ");\n#endif\n";
+  if (!state.proofConditionText.empty())
+    gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
   auto define = [&](const std::string& name, bool assume) {
     std::string text = where + ret + " " + name + "(" + params + ")\n{\n";
-    for (const Cond& c : pre) {
+    for (const Cond& c : state.pre) {
       // SLV-52: a second reachability run leaves these out, to tell a line
       // that they rule out from one beyond the model's bounds.
       const bool optional = assume && c.inside;
@@ -527,10 +539,10 @@ std::expected<CFunction, std::string> Translator::run() {
   // their invariant. Both the definition and the contract carry it.
   std::string holds;
   // A method too (SLV-125: a step called on *this), not a special member.
-  if (!posts.empty() && contractOf_ == nullptr &&
+  if (!state.posts.empty() && contractOf_ == nullptr &&
       !isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(fd_)) {
     std::string all;
-    for (const Cond& c : pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
+    for (const Cond& c : state.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
     std::string guard = "PORK_HOLDS_" + out_.name;
     holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + params + ")\n{\n  return " +
             (all.empty() ? "1" : all) + ";\n}\n#endif\n";
@@ -544,14 +556,14 @@ std::expected<CFunction, std::string> Translator::run() {
   // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
   // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
   // uppfylla eftervillkoret.
-  const bool contracted = !posts.empty() || !kept.empty() || contractOf_ != nullptr;
+  const bool contracted = !state.posts.empty() || !kept.empty() || contractOf_ != nullptr;
   // SLV-163: the contract would return an arbitrary address.
   if (contracted && returnsPath(fd_))
     return fail("a contract of a function that returns a non-const reference (not translated yet)");
   std::string goldQuery, candidate, equalResults;
   auto contractText = [&]() -> std::expected<std::string, std::string> {
     std::string head = where + ret + " " + out_.name + "(" + params + ")\n{\n";
-    for (const Cond& p : pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+    for (const Cond& p : state.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
     for (unsigned i : nonNullParams_)
       head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
            quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
@@ -614,14 +626,14 @@ std::expected<CFunction, std::string> Translator::run() {
     // and restriction query, never in the two-candidate comparison.
     const auto resultAt = c.size();
     c += resultConstraints;
-    for (const Cond& p : invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
+    for (const Cond& p : state.invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
     for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
-    if (!posts.empty()) {
-      TRY(post, postText(posts, "pork_result", PostUse::assume));
+    if (!state.posts.empty()) {
+      TRY(post, postText(state.posts, "pork_result", PostUse::assume));
       const std::string condition = assumedChecks(post);
       if (options_.gold && contractOf_ == nullptr) {
         std::string assumptions;
-        for (const Cond& p : pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
+        for (const Cond& p : state.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
         for (unsigned i : nonNullParams_)
           assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
         assumptions += gated;
@@ -676,13 +688,13 @@ std::expected<CFunction, std::string> Translator::run() {
   // const&-parametrar ingångsvärdena, T& slutvärdena (anroparen skickar så).
   if (contractOf_ != nullptr) {
     std::string all;
-    for (const Cond& c : pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
+    for (const Cond& c : state.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
     std::string preFn = "_Bool " + out_.name + "__pre(" + params + ")";
     std::string postParams = fd_.getReturnType()->isVoidType() ? params : ret + " pork_result, " + params;
     std::string postFn = "_Bool " + out_.name + "__post(" + postParams + ")";
     std::string postCond = "1";
-    if (!posts.empty()) {
-      TRY(pc, postText(posts, "pork_result", PostUse::check));
+    if (!state.posts.empty()) {
+      TRY(pc, postText(state.posts, "pork_result", PostUse::check));
       postCond = pc;
     }
     out_.predicates = preFn + "\n{\n  return " + (all.empty() ? "1" : all) + ";\n}\n" + postFn + "\n{\n  return " +
@@ -709,8 +721,8 @@ std::expected<CFunction, std::string> Translator::run() {
       // at every call, as every function keeps them on exit; the contract's
       // caller cannot state them, as it does not see the implementation.
       std::string invariants;
-      for (std::size_t k = 0; k < invariantsAt && k < pre.size(); ++k)
-        invariants += (invariants.empty() ? "" : " && ") + std::string("(") + pre[k].text + ")";
+      for (std::size_t k = 0; k < state.invariantsAt && k < state.pre.size(); ++k)
+        invariants += (invariants.empty() ? "" : " && ") + std::string("(") + state.pre[k].text + ")";
       std::string invFn;
       if (!invariants.empty())
         invFn = "_Bool " + out_.name + "__inv(" + params + ")\n{\n  return " + invariants + ";\n}\n";
@@ -766,7 +778,7 @@ std::expected<CFunction, std::string> Translator::run() {
                frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(signature, frame);
-  buildComparison(signature, frame, pre, proofConditionText);
+  buildComparison(signature, frame, state.pre, state.proofConditionText);
   // Words that are keywords in C but names in C++ (`int restrict`): in
   // every program, before any translated text, so that the C keeps them
   // as names. The C++ name stays what C++ says; the C one gets `_pork`.
@@ -793,7 +805,7 @@ std::expected<CFunction, std::string> Translator::run() {
   }
   // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
   // om kontraktet finns: CFunction::inheritsOnly).
-  out_.inheritsOnly = std::ranges::all_of(pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
+  out_.inheritsOnly = std::ranges::all_of(state.pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
   if (options_.findBound && gated.empty() && !contractOf_ && !fd_.isTemplated() &&
       !fd_.isTemplateInstantiation() && !ctor && !isa<CXXDestructorDecl>(fd_)) {
     // Use only named integer values whose spelling survives translation.
@@ -894,14 +906,14 @@ std::expected<CFunction, std::string> Translator::run() {
     else if (ctor || isa<CXXDestructorDecl>(fd_)) out_.boundSkip = "object construction or destruction";
     else out_.boundSkip = "no eligible integer expression";
   }
-  if (!pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {
+  if (!state.pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {
     std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
-    for (const Cond& c : pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
+    for (const Cond& c : state.pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
     sat += gated;
     // SLV-133: a tip's precondition shall be satisfiable with these.
     sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
     sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
-    auto& witness = pre.empty() && gated.empty() ? out_.boundWitness : out_.satisfiable;
+    auto& witness = state.pre.empty() && gated.empty() ? out_.boundWitness : out_.satisfiable;
     witness = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
   }
   // SLV-125: for loops in other units that have this function as their
