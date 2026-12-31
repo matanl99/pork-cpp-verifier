@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::error_code and the path operations** (SLV-237). The
+  std::filesystem queries in their `std::error_code&` overload set the
+  code, which is now modelled by its value. On an error they return false,
+  or `(uintmax_t)-1` for `file_size`. A path's `empty()` and `string()`
+  are exact. `filename()`, `extension()`, `stem()`, `parent_path()` and
+  `p / q` give a path of the length the standard allows, but not its
+  text.
+
 - **Silver: range-for over a class that forwards begin() and end()**
   (SLV-234). `for (int x : bag)`, where `Bag::begin()` is
   `return v.begin();`, was "range-for over this expression". The loop now

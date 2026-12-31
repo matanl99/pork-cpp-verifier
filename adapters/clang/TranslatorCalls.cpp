@@ -879,6 +879,8 @@ std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethod
     TRY(o, objectExpr(object));
     return Text(o + ".has");
   }
+  if (errorCodeType(ctx_.getCanonicalTagType(md->getParent())))  // SLV-237
+    if (auto r = errorCodeMember(c, *md, object, first)) return *r;
   if (const auto* spec = optionalSpec(md->getParent()))
     return optionalCall(c, *md, object, first, *spec);
   if (const auto* spec = expectedSpec(ctx_.getCanonicalTagType(md->getParent())))
@@ -1338,6 +1340,7 @@ Text Translator::call(const CallExpr& c) {
   if (auto s = stoCall(c, *callee)) return *s;      // SLV-169
   if (auto s = filesystemQuery(c, *callee)) return *s;  // SLV-233
   if (auto s = anyCast(c, *callee)) return *s;          // SLV-235
+  if (auto s = pathCall(c, *callee)) return *s;         // SLV-237
   if (isTrustedCallee(*callee)) {
     TRY(n, contractFor(*callee));
     name = n;
@@ -1665,6 +1668,12 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
   if (durationSpec(c.getType()) != nullptr || timePointSpec(c.getType()) != nullptr) return chronoConstruct(c);
   if (complexSpec(c.getType()) != nullptr) return complexConstruct(c);  // SLV-236
+  if (errorCodeType(c.getType())) {  // SLV-237: error_code() is 0
+    TRY(et, cType(c.getType()));
+    if (c.getNumArgs() == 0) return "((" + et + "){ 0 })";
+    if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
+    return fail("std::error_code constructor (not translated yet)");
+  }
   if (sharedOwnerSpec(c.getType()) != nullptr) return sharedConstruct(c);  // SLV-118
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).

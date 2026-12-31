@@ -2246,10 +2246,10 @@ A std::filesystem::path shall be translated as its text, a bounded sequence
 of char like std::string (SLV-85): an input path has at most --vector-bound
 characters, and the verdict shows `std::filesystem::path size <= N`. A path
 can be passed, copied, returned and held as a member, so that functions of
-a class with a path member can be proved. No operation on a path is
-translated (explicit construction, assignment, operator/,
-comparison, string(), empty() and the others): a function that uses one
-is not Silver. A proof says nothing about the path's text.
+a class with a path member can be proved. The operations SLV-237 names
+are translated. The others are not (explicit construction, assignment,
+comparison, concat and the rest): a function that uses one is not Silver.
+A proof says nothing about the path's text beyond SLV-237.
 
 SLV-117  Pointer members as placeholders
 A pointer field that does not own its target (STN-106) and is not an
@@ -4597,8 +4597,10 @@ error ([fs.err.report]). The throw goes to a handler of the function that
 catches it (SLV-43): one of std::filesystem::filesystem_error,
 std::system_error, std::runtime_error or std::exception, the handlers
 STN-175 allows for it, each taken by const reference. Otherwise it is
-a run-time error whose text names the overload with a std::error_code. That overload, the other
-operations and the path operations are not translated yet.
+a run-time error whose text names the overload with a std::error_code.
+That overload and the path operations are in SLV-237. The other
+operations are not translated yet.
+
 
 SLV-234  Range-for over a forwarding class
 A range-for over a class of the program whose begin() and end() return
@@ -4641,3 +4643,25 @@ re * re + im * im. Their floating-point overflow and NaN are run-time
 errors (SLV-9, SLV-10), checked on each part. Division, abs, arg, polar,
 the transcendental functions, the converting constructors, the literals
 and streams are not translated yet.
+
+SLV-237  std::error_code and the path operations
+A std::error_code shall be translated as its value. Its category is not in
+the model. error_code() is 0. value() reads the value, operator bool is
+value() != 0, and clear() sets it to 0. The queries of SLV-233 in the
+overload with a std::error_code& do not throw. They set the code to any
+value, 0 meaning success. On an error (a code other than 0) they return
+false, and file_size returns static_cast<uintmax_t>(-1) ([fs.op.exists],
+[fs.op.file.size] and the other queries). On success they return any value.
+Of a std::filesystem::path (SLV-116):
+- empty() is size == 0, and string() and native() give a std::string with
+  the same text;
+- filename(), extension(), stem() and parent_path() give some path no
+  longer than the path, because [fs.path.decompose] takes a part of its
+  text;
+- p / q, the library's operator/, gives some path at least as long as q
+  and at most as long as p, a separator and q together ([fs.path.append]).
+  A result longer than the model's bound is the model's limit (SLV-105).
+  An operator/ or another function of the program over paths is
+  translated from its own body.
+Which text the parts and the joined path hold is not computed. A proof
+that needs it finds the case where they hold another text.

@@ -43,8 +43,8 @@ std::filesystem::path same(const std::filesystem::path& p) { return p; }
 // expect: stone: not silver: cannot translate to C: constructor of std::filesystem::path
 std::filesystem::path kept(std::filesystem::path p) { return std::filesystem::path(std::move(p)); }
 
-// rules: SLV-116
-// expect: stone: not silver: cannot translate to C: call to trusted member function 'std::filesystem::path::empty'
+// rules: SLV-116, SLV-237
+// expect: silver: std::filesystem::path size <= 16
 bool is_empty(const std::filesystem::path& p) { return p.empty(); }
 
 // rules: SLV-116

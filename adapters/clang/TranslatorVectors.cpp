@@ -890,6 +890,98 @@ std::optional<Text> Translator::anyCast(const CallExpr& c, const FunctionDecl& c
               "; " + nondet(ct) + "; })");
 }
 
+// SLV-237: std::error_code as its value; the category is not in the
+// model. A default-constructed code is 0.
+Text Translator::errorCodeStruct() {
+  std::string name = "struct pork_ec";
+  if (types_.contains(name)) return name;
+  types_.insert(name);
+  out_.decls.emplace_back(name, name + " {\n  int val;\n};\n");
+  return name;
+}
+
+// SLV-237: value(), operator bool and clear() of a std::error_code.
+std::optional<Text> Translator::errorCodeMember(const CallExpr& c, const CXXMethodDecl& md, const Expr* object,
+                                                unsigned first) {
+  std::string m = memberName(md);
+  if (c.getNumArgs() != first || isThis(object)) return std::nullopt;
+  if (m == "value") {
+    TRY(o, objectExpr(object));
+    return Text("(" + o + ").val");
+  }
+  if (m == "operator bool") {
+    TRY(o, objectExpr(object));
+    return Text("((" + o + ").val != 0)");
+  }
+  if (m == "clear" && isPath(object)) {
+    TRY(o, objectExpr(object));
+    return Text("((" + o + ").val = 0)");
+  }
+  return std::nullopt;
+}
+
+// SLV-237: the operations on a std::filesystem::path that read its text.
+// empty() and string() are exact. filename(), extension(), stem() and
+// parent_path() give some path no longer than the path ([fs.path.decompose]
+// takes a part of its text), and p / q some path at least as long as q
+// and at most p, a separator and q ([fs.path.append]). Which text they
+// hold is not computed. A result past the model's bound is the model's
+// limit (SLV-105).
+std::optional<Text> Translator::pathCall(const CallExpr& c, const FunctionDecl& callee) {
+  // Only the library's own functions: an operator/ of the program over
+  // paths is its own body.
+  if (!pork::library::systemDeclaration(callee)) return std::nullopt;
+  if (callee.getIdentifier() == nullptr && callee.getOverloadedOperator() != OO_Slash) return std::nullopt;
+  const auto* md = dyn_cast<CXXMethodDecl>(&callee);
+  const Expr* object = nullptr;
+  unsigned first = 0;
+  if (md != nullptr && !md->isStatic()) {
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(&c)) object = mc->getImplicitObjectArgument();
+    if (object == nullptr || pathDecl(objectType(object)) == nullptr) return std::nullopt;
+  }
+  std::string k = std::to_string(++loops_);
+  if (object != nullptr) {
+    std::string m = memberName(*md);
+    if (c.getNumArgs() != first) return std::nullopt;
+    if (m == "empty") {
+      TRY(o, objectExpr(object));
+      return Text("((" + o + ").size == 0)");
+    }
+    if (m == "string" || m == "native") {
+      QualType rt = c.getType().getNonReferenceType().getUnqualifiedType();
+      if (stringSpec(rt) == nullptr) return std::nullopt;
+      TRY(st, cType(rt));
+      TRY(o, objectExpr(object));
+      std::string s = "pork_ps" + k, i = "pork_pi" + k, p = "pork_pp" + k;
+      return Text("({ struct pork_path " + p + " = " + o + "; " + st + " " + s + "; unsigned long " + i + "; " + s +
+                  ".size = " + p + ".size; for (" + i + " = 0; " + i + " < " + p + ".size && " + i + " < " +
+                  bound() + "; ++" + i + ") " + s + ".data[" + i + "] = " + p + ".data[" + i + "]; " + s + "; })");
+    }
+    if (m == "filename" || m == "extension" || m == "stem" || m == "parent_path") {
+      if (pathDecl(c.getType()) == nullptr) return std::nullopt;
+      TRY(o, objectExpr(object));
+      std::string r = "pork_pr" + k;
+      return Text("({ unsigned long pork_pn" + k + " = (" + o + ").size; struct pork_path " + r + " = " +
+                  nondet("struct pork_path") + "; __CPROVER_assume(" + r + ".size <= pork_pn" + k + "); " + r +
+                  "; })");
+    }
+    return std::nullopt;
+  }
+  if (callee.getOverloadedOperator() == OO_Slash && c.getNumArgs() == 2 && pathDecl(c.getArg(0)->getType()) &&
+      pathDecl(c.getArg(1)->getType()) && pathDecl(c.getType())) {
+    TRY(a, expr(c.getArg(0)));
+    TRY(b, expr(c.getArg(1)));
+    std::string r = "pork_pr" + k, x = "pork_pa" + k, y = "pork_pb" + k;
+    return Text("({ struct pork_path " + x + " = " + a + "; struct pork_path " + y + " = " + b +
+                "; struct pork_path " + r + " = " + nondet("struct pork_path") + "; __CPROVER_assume(" + r +
+                ".size >= " + y + ".size && " + r + ".size <= " + x + ".size + 1ul + " + y + ".size); PORK_LIMIT(" +
+                r + ".size <= " + bound() + ", " +
+                quoted("std::filesystem::path grows past the model's bound (raise --vector-bound)") + "); " + r +
+                "; })");
+  }
+  return std::nullopt;
+}
+
 // SLV-233: the queries of std::filesystem on a path ([fs.op.funcs]):
 // exists, is_regular_file, is_directory, is_symlink and file_size. What
 // the file system holds is not in the model, so the result is any value.
@@ -909,12 +1001,23 @@ std::optional<Text> Translator::filesystemQuery(const CallExpr& c, const Functio
   if (!queries.contains(fn) || c.getNumArgs() < 1 || pathDecl(c.getArg(0)->getType()) == nullptr)
     return std::nullopt;
   const std::string name = "std::filesystem::" + fn;
-  if (c.getNumArgs() != 1)
-    return Text(fail(name + " with a std::error_code (not translated yet)"));
   TRY(px, expr(c.getArg(0)));
   QualType rt = c.getType().getCanonicalType();
   TRY(rct, cType(rt));
   std::string k = std::to_string(++loops_), r = "pork_fsq" + k;
+  // SLV-237: the overload with a std::error_code does not throw. It sets
+  // the code to any value, 0 for success, and on an error returns false
+  // ([fs.op.exists], [fs.op.is.regular.file] and the others), or
+  // static_cast<uintmax_t>(-1) for file_size ([fs.op.file.size]).
+  if (c.getNumArgs() == 2 && errorCodeType(c.getArg(1)->getType())) {
+    TRY(ev, expr(c.getArg(1)));
+    std::string e = "pork_fse" + k;
+    std::string failed = fn == "file_size" ? "(" + rct + ")-1" : "0";
+    return Text("({ " + discarded(c.getArg(0), px) + "; struct pork_ec *" + e + " = &(" + ev + "); " + e +
+                "->val = " + nondet("int") + "; " + rct + " " + r + " = " + e + "->val != 0 ? " + failed + " : " +
+                nondet(rct) + "; " + r + "; })");
+  }
+  if (c.getNumArgs() != 1) return Text(fail(name + " (not translated yet)"));
   return Text("({ " + discarded(c.getArg(0), px) + "; " +
               check("!" + nondet("_Bool"),
                     name + " throws std::filesystem::filesystem_error: the file system reports an error (the "

@@ -42,6 +42,7 @@ const ClassTemplateSpecializationDecl* viewSpec(QualType t);
 const CXXRecordDecl* pathDecl(QualType t);
 bool anyType(QualType t);
 const ClassTemplateSpecializationDecl* complexSpec(QualType t);
+bool errorCodeType(QualType t);
 const ClassTemplateSpecializationDecl* dequeSpec(const CXXRecordDecl* rd);
 const ClassTemplateSpecializationDecl* dequeSpec(QualType t);
 const ClassTemplateSpecializationDecl* listSpec(const CXXRecordDecl* rd);

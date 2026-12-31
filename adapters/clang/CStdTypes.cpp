@@ -182,6 +182,13 @@ const ClassTemplateSpecializationDecl* complexSpec(QualType t) {
     return nullptr;
   return spec;
 }
+// SLV-237: std::error_code.
+bool errorCodeType(QualType t) {
+  if (t.isNull()) return false;
+  const auto* rd = t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  return rd != nullptr && rd->getIdentifier() != nullptr && rd->getName() == "error_code" &&
+         rd->getQualifiedNameAsString() == "std::error_code";
+}
 // SLV-116: std::filesystem::path (libstdc++: std::filesystem::__cxx11::path).
 const CXXRecordDecl* pathDecl(QualType t) {
   if (t.isNull()) return nullptr;
