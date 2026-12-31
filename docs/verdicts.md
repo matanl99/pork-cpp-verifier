@@ -24,7 +24,9 @@ verdict:
 
 `result` is `no error` (the prover found no run-time error in the
 function's own proof), `error` (it found one) or `no answer` (a timeout, a
-limit or a prover error). The verdict can still differ: retries, the
+limit or a prover error). A proof whose only failures are throws in called
+functions that a handler of the function catches (SLV-43) is `no answer`
+too: its verdict is `not supported yet`, not an error. The verdict can still differ: retries, the
 functions it calls, bounds and contracts are settled only after every
 proof, and the verdict lines come then, in the report's order. A script
 that reads the verdicts skips lines with `event`. A proof answered from the

@@ -421,7 +421,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   silver (not supported yet): Silver does not handle a throw in 'f' that a
   handler in this function catches yet`. A throw that some call reaches
   without such a handler, or that would leave a `noexcept` function on
-  the way (std::terminate), is still an error. Neither is Silver.
+  the way (std::terminate), is still an error. Neither is Silver. The
+  proof event in `--verdicts-out` for such a caller is `no answer`, like
+  its verdict, not `error`.
 
 - **--verdicts-out: proof events as the proofs finish.** With `--silver`,
   the file now gets a line as soon as each function's first safety proof
