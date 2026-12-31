@@ -733,7 +733,7 @@ int main(int argc, const char** argv) {
 }
 
 namespace {
-int run(int argc, const char** argv, pork::shield::Run* delivery) {
+std::string programBrand(int argc, const char** argv) {
   // 🐷 i --version och --help: samma villkor som nivåernas emojier (färg på
   // stdout och inte --verdict=word), läst ur argv före parsern, som skriver
   // dem innan de andra flaggorna har värden.
@@ -754,17 +754,10 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                         : verdict == "word" ? pork::VerdictStyle::word
                                                             : pork::VerdictStyle::both);
   }
-  const std::string brand = pig.empty() ? "pork" : pig + " pork";
-  const std::string overview = brand + ": proves properties of C++ functions from Stone through Diamond\n"
-      "       pork file.cpp checks Stone and declared Bronze dependencies without a prover\n"
-      "       pork --all file.cpp also tries Silver, Gold and Diamond where applicable\n"
-      "       pork --shield=DIR [--shield-json] [--silver, --gold or --diamond] checks a Shield delivery\n";
-  const ContractsDir contractsDirs = findContractsDir(argc > 0 ? argv[0] : "pork");
-  const std::string& contractsDir = contractsDirs.found;
-  llvm::cl::SetVersionPrinter([brand, contractsDir](llvm::raw_ostream& out) {
-    out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n'
-        << "contracts " << (contractsDir.empty() ? "not found" : contractsDir) << '\n';
-  });
+  return pig.empty() ? "pork" : pig + " pork";
+}
+
+std::optional<int> printStandaloneInfo(int argc, const char** argv) {
   // --print-std-trust behöver inga källfiler: före parsern, som kräver dem.
   for (int i = 1; i < argc; ++i)
     if (std::string_view(argv[i]) == "--print-std-trust" || std::string_view(argv[i]) == "-print-std-trust") {
@@ -792,103 +785,132 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     std::cerr << '\n';
     return pork::analysisFailed;
   }
-  std::vector<const char*> args(argv, argv + argc);
-  {
-    bool showWarnings = false;
-    for (int i = 1; i < argc; ++i) {
-      std::string_view a(argv[i]);
-      if (a == "--") break;
-      for (std::string_view name : {"--compiler-warnings", "-compiler-warnings"}) {
-        if (a == name || a == std::string(name) + "=true" || a == std::string(name) + "=1") showWarnings = true;
-        if (a == std::string(name) + "=false" || a == std::string(name) + "=0") showWarnings = false;
-      }
-    }
-    // The compiler's warnings come from the project's flags, often written
-    // for another compiler, and are not pork's verdicts: -w unless asked
-    // for. pork reads -w as ignoring warnings, so the annotation header's
-    // scoped pragmas still apply (Action::BeginInvocation).
-    if (!showWarnings) args.insert(args.begin() + 1, "--extra-arg=-w");
-    argc = static_cast<int>(args.size());
-    argv = args.data();
-  }
-  // --color: LLVM registrerar ett eget `color` (true/false, för sina egna
-  // diagnoser). Porks ersätter det och skapas först här, efter LLVM:s.
-  if (auto& registered = llvm::cl::getRegisteredOptions(); registered.count("color") != 0)
-    registered["color"]->removeArgument();
-  llvm::cl::opt<std::string> colorOpt(
+  return std::nullopt;
+}
+
+struct RunOptions {
+  llvm::cl::opt<std::string> colorOpt{
       "color", llvm::cl::init("auto"), llvm::cl::value_desc("auto|always|never"),
       llvm::cl::desc("Colour the verdict words, with an emoji before the function name, and error:/warning: on "
                      "stderr (auto: only where the stream is a terminal, and not when NO_COLOR is set; always: also "
                      "with NO_COLOR; never)"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> verdictOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> verdictOpt{
       "verdict", llvm::cl::init("both"), llvm::cl::value_desc("both|emoji|word"),
       llvm::cl::desc("With colour on, show the verdict as an emoji before the name and the word (both), only the "
                      "emoji, or only the word; also for error:/warning:. Without colour the line is always the "
                      "plain one"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<bool> aiOutput(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<bool> aiOutput{
       "ai-output", llvm::cl::desc("Show unmet levels and conditional verdicts, fold repeated reasons and count "
                                  "assumptions. Defaults to --progress=no --color=never --hints=yes "
                                  "--silver-findings=first --summary=yes --assumptions=short. Explicit options "
                                  "and TOML settings take precedence"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> summaryOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> summaryOpt{
       "summary", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no|units"),
       llvm::cl::desc("Write a last line on stdout with the number of functions per highest level (yes); the line "
                      "never starts with file:line:column. units: before it, the classes and files whose functions "
                      "all reached Stone, with what they assume"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> progressOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> progressOpt{
       "progress", llvm::cl::init("auto"), llvm::cl::value_desc("auto|yes|no"),
       llvm::cl::desc("Show how far the run has come on one line of stderr, written over in place and erased "
                      "before the verdicts (auto: when stderr is a terminal with colour allowed). stdout is the "
                      "same either way"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> assumptionsOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> assumptionsOpt{
       "assumptions", llvm::cl::init("short"), llvm::cl::value_desc("short|full"),
       llvm::cl::desc("How assumptions are written: short (default) groups trusted members by class "
                      "(std::string, std::vector) and leaves out types that only follow another "
                      "(std::allocator); full lists every trusted name as in the trust files"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> hintsOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> hintsOpt{
       "hints", llvm::cl::init("yes"), llvm::cl::value_desc("yes|no"),
       llvm::cl::desc("Write the help entry for a reason last on its line (` [HLP-SPAN-1]`, see "
                      "--explain); no: the lines without it"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> silverFindingsOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> silverFindingsOpt{
       "silver-findings", llvm::cl::init("first"), llvm::cl::value_desc("first|all"),
       llvm::cl::desc("For a function that is not silver: first (default) names the first finding and counts the "
                      "rest (+n more); all also writes every finding on a line of its own under the verdict"),
-      llvm::cl::cat(category));
-  llvm::cl::opt<std::string> explainOpt(
+      llvm::cl::cat(category)};
+  llvm::cl::opt<std::string> explainOpt{
       "explain", llvm::cl::value_desc("HLP-n"),
       llvm::cl::desc("Write the help entry HLP-n (what a reason means and what to write instead) and stop; "
                      "needs no source files"),
-      llvm::cl::cat(category));
-  auto parser =
-      clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
+      llvm::cl::cat(category)};
+  std::vector<const char*> args;
+
+  llvm::Expected<clang::tooling::CommonOptionsParser> parse(int argc, const char** argv, const std::string& overview) {
+    args.assign(argv, argv + argc);
+    {
+      bool showWarnings = false;
+      for (int i = 1; i < argc; ++i) {
+        std::string_view a(argv[i]);
+        if (a == "--") break;
+        for (std::string_view name : {"--compiler-warnings", "-compiler-warnings"}) {
+          if (a == name || a == std::string(name) + "=true" || a == std::string(name) + "=1") showWarnings = true;
+          if (a == std::string(name) + "=false" || a == std::string(name) + "=0") showWarnings = false;
+        }
+      }
+      // The compiler's warnings come from the project's flags, often written
+      // for another compiler, and are not pork's verdicts: -w unless asked
+      // for. pork reads -w as ignoring warnings, so the annotation header's
+      // scoped pragmas still apply (Action::BeginInvocation).
+      if (!showWarnings) args.insert(args.begin() + 1, "--extra-arg=-w");
+      argc = static_cast<int>(args.size());
+      argv = args.data();
+    }
+    return clang::tooling::CommonOptionsParser::create(argc, argv, category, llvm::cl::OneOrMore, overview.c_str());
+  }
+
+  bool applyDefaults(const pork::shield::Run* delivery) {
+    // Keep the last spelling for diagnostics, including in response files.
+    // LLVM's cl::alias forwards only the target name.
+    if (allOpt.getPosition() > diamondOpt.getPosition())
+      diamondOpt = allOpt.getValue();
+    else
+      allOpt = false;
+    pork::AnalysisConfig::Output output;
+    if (!delivery && !applyConfig(output)) return false;
+    if (!aiOutput.getNumOccurrences()) aiOutput = output.aiOutput.value_or(false);
+    // Only colour and progress differ from the normal defaults. Keep these
+    // presentation choices out of the list of explicit prover options.
+    if (!colorOpt.getNumOccurrences()) colorOpt = output.color.value_or(aiOutput ? "never" : "auto");
+    if (!progressOpt.getNumOccurrences()) progressOpt = output.progress.value_or(aiOutput ? "no" : "auto");
+    if (!hintsOpt.getNumOccurrences() && output.hints) hintsOpt = *output.hints;
+    if (!summaryOpt.getNumOccurrences() && output.summary) summaryOpt = *output.summary;
+    if (!assumptionsOpt.getNumOccurrences() && output.assumptions) assumptionsOpt = *output.assumptions;
+    if (!silverFindingsOpt.getNumOccurrences() && output.silverFindings) silverFindingsOpt = *output.silverFindings;
+    return true;
+  }
+};
+
+int run(int argc, const char** argv, pork::shield::Run* delivery) {
+  const std::string brand = programBrand(argc, argv);
+  const std::string overview = brand + ": proves properties of C++ functions from Stone through Diamond\n"
+      "       pork file.cpp checks Stone and declared Bronze dependencies without a prover\n"
+      "       pork --all file.cpp also tries Silver, Gold and Diamond where applicable\n"
+      "       pork --shield=DIR [--shield-json] [--silver, --gold or --diamond] checks a Shield delivery\n";
+  const ContractsDir contractsDirs = findContractsDir(argc > 0 ? argv[0] : "pork");
+  const std::string& contractsDir = contractsDirs.found;
+  llvm::cl::SetVersionPrinter([brand, contractsDir](llvm::raw_ostream& out) {
+    out << brand << ' ' << PORK_VERSION << '\n' << "built with " << clang::getClangFullVersion() << '\n'
+        << "contracts " << (contractsDir.empty() ? "not found" : contractsDir) << '\n';
+  });
+  if (auto result = printStandaloneInfo(argc, argv)) return *result;
+  // --color: LLVM registrerar ett eget `color` (true/false, för sina egna
+  // diagnoser). Porks ersätter det och skapas först här, efter LLVM:s.
+  if (auto& registered = llvm::cl::getRegisteredOptions(); registered.count("color") != 0)
+    registered["color"]->removeArgument();
+  RunOptions options;
+  auto parser = options.parse(argc, argv, overview);
   if (!parser) {
     llvm::errs() << parser.takeError();
     return pork::analysisFailed;
   }
-  // Keep the last spelling for diagnostics, including in response files.
-  // LLVM's cl::alias forwards only the target name.
-  if (allOpt.getPosition() > diamondOpt.getPosition())
-    diamondOpt = allOpt.getValue();
-  else
-    allOpt = false;
-  pork::AnalysisConfig::Output output;
-  if (!delivery && !applyConfig(output)) return pork::analysisFailed;
-  if (!aiOutput.getNumOccurrences()) aiOutput = output.aiOutput.value_or(false);
-  // Only colour and progress differ from the normal defaults. Keep these
-  // presentation choices out of the list of explicit prover options.
-  if (!colorOpt.getNumOccurrences()) colorOpt = output.color.value_or(aiOutput ? "never" : "auto");
-  if (!progressOpt.getNumOccurrences()) progressOpt = output.progress.value_or(aiOutput ? "no" : "auto");
-  if (!hintsOpt.getNumOccurrences() && output.hints) hintsOpt = *output.hints;
-  if (!summaryOpt.getNumOccurrences() && output.summary) summaryOpt = *output.summary;
-  if (!assumptionsOpt.getNumOccurrences() && output.assumptions) assumptionsOpt = *output.assumptions;
-  if (!silverFindingsOpt.getNumOccurrences() && output.silverFindings) silverFindingsOpt = *output.silverFindings;
+  if (!options.applyDefaults(delivery)) return pork::analysisFailed;
   const char* levelFlag = allOpt ? "--all" : diamondOpt ? "--diamond" : "--gold";
   if (diamondOpt) goldOpt = true;
   if (goldOpt && silverProver != "cbmc") {
@@ -915,40 +937,40 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     llvm::errs() << "pork: --local-owners cannot be combined with receipt output\n";
     return pork::analysisFailed;
   }
-  if (colorOpt != "auto" && colorOpt != "always" && colorOpt != "never") {
-    llvm::errs() << "pork: --color=" << colorOpt << ": expected auto, always or never\n";
+  if (options.colorOpt != "auto" && options.colorOpt != "always" && options.colorOpt != "never") {
+    llvm::errs() << "pork: --color=" << options.colorOpt << ": expected auto, always or never\n";
     return pork::analysisFailed;
   }
-  if (verdictOpt != "both" && verdictOpt != "emoji" && verdictOpt != "word") {
-    llvm::errs() << "pork: --verdict=" << verdictOpt << ": expected both, emoji or word\n";
+  if (options.verdictOpt != "both" && options.verdictOpt != "emoji" && options.verdictOpt != "word") {
+    llvm::errs() << "pork: --verdict=" << options.verdictOpt << ": expected both, emoji or word\n";
     return pork::analysisFailed;
   }
-  if (assumptionsOpt != "short" && assumptionsOpt != "full") {
-    llvm::errs() << "pork: --assumptions=" << assumptionsOpt << ": expected short or full\n";
+  if (options.assumptionsOpt != "short" && options.assumptionsOpt != "full") {
+    llvm::errs() << "pork: --assumptions=" << options.assumptionsOpt << ": expected short or full\n";
     return pork::analysisFailed;
   }
-  if (silverFindingsOpt != "first" && silverFindingsOpt != "all") {
-    llvm::errs() << "pork: --silver-findings=" << silverFindingsOpt << ": expected first or all\n";
+  if (options.silverFindingsOpt != "first" && options.silverFindingsOpt != "all") {
+    llvm::errs() << "pork: --silver-findings=" << options.silverFindingsOpt << ": expected first or all\n";
     return pork::analysisFailed;
   }
-  if (hintsOpt != "yes" && hintsOpt != "no") {
-    llvm::errs() << "pork: --hints=" << hintsOpt << ": expected yes or no\n";
+  if (options.hintsOpt != "yes" && options.hintsOpt != "no") {
+    llvm::errs() << "pork: --hints=" << options.hintsOpt << ": expected yes or no\n";
     return pork::analysisFailed;
   }
-  if (progressOpt != "auto" && progressOpt != "yes" && progressOpt != "no") {
-    llvm::errs() << "pork: --progress=" << progressOpt << ": expected auto, yes or no\n";
+  if (options.progressOpt != "auto" && options.progressOpt != "yes" && options.progressOpt != "no") {
+    llvm::errs() << "pork: --progress=" << options.progressOpt << ": expected auto, yes or no\n";
     return pork::analysisFailed;
   }
-  if (summaryOpt != "yes" && summaryOpt != "no" && summaryOpt != "units") {
-    llvm::errs() << "pork: --summary=" << summaryOpt << ": expected yes, no or units\n";
+  if (options.summaryOpt != "yes" && options.summaryOpt != "no" && options.summaryOpt != "units") {
+    llvm::errs() << "pork: --summary=" << options.summaryOpt << ": expected yes, no or units\n";
     return pork::analysisFailed;
   }
   // no-color.org: NO_COLOR satt och inte tom stänger av färgen, utom med --color=always.
   const char* noColor = std::getenv("NO_COLOR");
-  bool colorAllowed = colorOpt == "always" || (colorOpt == "auto" && (noColor == nullptr || *noColor == '\0'));
-  auto colorFor = [&](int fd) { return colorAllowed && (colorOpt == "always" || isatty(fd) != 0); };
-  pork::VerdictStyle style = verdictOpt == "emoji"  ? pork::VerdictStyle::emoji
-                             : verdictOpt == "word" ? pork::VerdictStyle::word
+  bool colorAllowed = options.colorOpt == "always" || (options.colorOpt == "auto" && (noColor == nullptr || *noColor == '\0'));
+  auto colorFor = [&](int fd) { return colorAllowed && (options.colorOpt == "always" || isatty(fd) != 0); };
+  pork::VerdictStyle style = options.verdictOpt == "emoji"  ? pork::VerdictStyle::emoji
+                             : options.verdictOpt == "word" ? pork::VerdictStyle::word
                                                     : pork::VerdictStyle::both;
   // Ett meddelande från pork som avbryter körningen: `pork: `, med färg `💥 pork: `.
   const std::string fatal = pork::TextReport::porkPrefix(colorFor(2), style);
@@ -1055,7 +1077,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
       silverFuzzReach = static_cast<bool>(llvm::sys::findProgramByName("cc"));
       if (!silverFuzzReach && silverOpt) llvm::errs() << "pork: silver: cc not found, running without random reachability runs\n";
     }
-    if (!aiOutput && silverOpt && !standalone)
+    if (!options.aiOutput && silverOpt && !standalone)
       llvm::errs() << "pork: silver: effort " << e->name << " (" << silverProver << " " << proverTimeout << " s"
                    << (silverEva ? ", eva " + std::string(silverEvaOrder) + " " + std::to_string(silverEvaTimeout) + " s"
                                  : std::string())
@@ -1141,7 +1163,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                        ? std::numeric_limits<unsigned>::max() : std::max(30u, 3 * timeout);
     }
   }
-  if (!aiOutput && silverBudget) llvm::errs() << "pork: silver: function budget " << silverBudget << " s\n";
+  if (!options.aiOutput && silverBudget) llvm::errs() << "pork: silver: function budget " << silverBudget << " s\n";
   if (silverSolver == "auto" && (!silverOpt || silverProver != "cbmc" || silverConflicts != 0)) {
     llvm::errs() << fatal << "--silver-solver=auto requires Silver with CBMC and no conflict limit\n";
     return pork::analysisFailed;
@@ -1271,7 +1293,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                 std::move(loans), analysisJobs());
   source.stoneStrict = stoneStrict;
   // Resolve Clang's colour setting after TOML and response files too.
-  if (colorOpt != "auto" || !colorAllowed) source.forceDiagnosticColor = colorAllowed;
+  if (options.colorOpt != "auto" || !colorAllowed) source.forceDiagnosticColor = colorAllowed;
   std::vector<std::string> only;
   for (const std::string& d : onlyDirs) {
     llvm::SmallString<256> abs(d);
@@ -1307,12 +1329,12 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::shield::Report report(delivery ? quiet : std::cout, std::cerr, colorFor(1), colorFor(2), style);
   report.delivery = delivery;
   report.source = &source;
-  report.setAiOutput(aiOutput);
-  report.setSummary(summaryOpt != "no");
-  report.setUnits(summaryOpt == "units");
+  report.setAiOutput(options.aiOutput);
+  report.setSummary(options.summaryOpt != "no");
+  report.setUnits(options.summaryOpt == "units");
   report.setSilver(silverOpt && !nativeOnly);
   report.setInductionStats(silverInductionStats.getNumOccurrences() ? silverInductionStats.getValue()
-                           : !aiOutput && (silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off" ||
+                           : !options.aiOutput && (silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off" ||
                                           silverPrepass == "interval" || silverPrepass == "quick"));
   report.setProver(silverProver);
   report.setGold(goldOpt);
@@ -1322,7 +1344,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     bool dumb = term != nullptr && std::string_view(term) == "dumb";
     // auto: a terminal that may get escape sequences (not --color=never or NO_COLOR).
     bool showProgress =
-        progressOpt == "yes" || (progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb);
+        options.progressOpt == "yes" || (options.progressOpt == "auto" && isatty(2) != 0 && colorFor(2) && !dumb);
     report.setProgress(showProgress);
     // clang's warnings would otherwise land on the progress line. Without
     // it they go to stderr as clang writes them, as before.
@@ -1333,7 +1355,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   source.setProgress([&report](std::size_t done, std::size_t total, const std::string& file) {
     report.progress("files analysed, last " + report.displayPath(file), done, total);
   });
-  report.setFullAssumptions(assumptionsOpt == "full");
+  report.setFullAssumptions(options.assumptionsOpt == "full");
   std::ofstream verdictsFile;
   if (!verdictsOut.empty()) {
     verdictsFile.open(verdictsOut.getValue());
@@ -1343,8 +1365,8 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
     }
     report.setVerdictsOut(&verdictsFile);
   }
-  report.setHints(hintsOpt == "yes");
-  report.setAllFindings(silverFindingsOpt == "all");
+  report.setHints(options.hintsOpt == "yes");
+  report.setAllFindings(options.silverFindingsOpt == "all");
   {
     // Sökvägen som den gavs (`main.cpp:25:5:`), inte den absoluta som clang
     // arbetar med; annan fil under arbetskatalogen relativt den.
@@ -1495,7 +1517,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         }};
   }
   auto standaloneSummary = [&] {
-    if (aiOutput) return;
+    if (options.aiOutput) return;
     if (noSilverCache) {
       if (standaloneProofs.stored() > 0)
         llvm::errs() << "pork: silver: saved " << standaloneProofs.stored() << " of " << standaloneProofs.misses()
@@ -1865,7 +1887,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   }
   pork::IProver& prover = *inner;
   auto evaSummary = [&] {
-    if (aiOutput) return;
+    if (options.aiOutput) return;
     if (prepass)
       llvm::errs() << "pork: silver: prepass " << silverPrepass << " (proof programs): "
                    << prepass->confirmed.load() << " confirmed, " << prepass->proved.load() << " proved, "
@@ -1928,7 +1950,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                              vectorGrowth, retryGrowth, silverBudget, raceOptions, {dir, silverSlow, noSilverCache}};
     if (nativeRace) opts.observe = observeCpp;
     opts.standalone = nativeParticipant;
-    opts.quiet = aiOutput;
+    opts.quiet = options.aiOutput;
     race = pork::silverRace(std::move(opts), cached, *gate);
   }
   std::string json;
@@ -1936,7 +1958,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                          silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race, observer, additional,
                          {}, silverViaEquivalentOpt);
   evaSummary();
-  if (!aiOutput) {
+  if (!options.aiOutput) {
     if (gate && gate->racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
     if (noSilverCache) {
       if (cached.stored() > 0)
