@@ -5068,7 +5068,7 @@ operation. In particular do not export or import a normal-only receipt
 or interface summary for a declared exit. Gold asks its question of
 the normal exit (GLD-8); equivalence and Diamond compare outcomes
 (DIA-9). A product assessment shall keep the exceptional clause
-visible or decline the assessment.
+visible or decline the assessment (SHD-18).
 
 A callee with a declared exit that the caller's unit does not define
 keeps both alternatives as follows. A receipt written with --silver

@@ -509,3 +509,28 @@ file name, so two libraries are told apart in a client's assumptions. There is n
 - A library product has no archives of its own and no pork runtime.
 The receipt of such a product (SHD-11) and a library of headers are
 planned (SHD-1).
+
+SHD-18  Declared exits in a product  [test: shield_cli]
+Planned. A product function whose declared exit Silver proved
+(PORK_THROWS_IF, SLV-244 to SLV-249) keeps its level under SHD-8 as any
+other function does: the clause is part of its proved contract, not a
+gap. SHD-8 is otherwise unchanged; in particular a function proved only
+for some inputs (`proved for`) still counts as Stone. Its row shall show
+the clause (`count: silver (throws std::runtime_error if n < 0)`,
+`"exit": {"type": ..., "guard": ...}` in the JSON form), and the report
+shall list, in a list of its own, the product functions whose rows carry
+such a proved clause, each with its type and guard. A function whose
+exit is not proved, or whose verdict is below Silver, has no clause in
+its row and is not in the list; it is judged by its verdict as before.
+A declared exit cannot leave a program whose main is Silver: main cannot
+declare one (SLV-244), so a Silver main has proved that no exception
+escapes it (SLV-247). A main without that proof is not Silver and limits
+the product by SHD-8, which may give the product a lower level. In a
+library product (SHD-17), an interface function with a proved declared
+exit passes it to the client: the row marks it (`(interface)`, with the
+clause), and the list says that the client's call must handle or
+propagate the exit unless it proves the guard false (SLV-246), as it
+must meet the preconditions.
+A test pairs a function with a proved clause and one with an unproved
+declaration in one product and checks the level, the rows and the list
+in both the text and the JSON form.
