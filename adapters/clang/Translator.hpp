@@ -77,6 +77,7 @@ using Text = std::expected<std::string, std::string>;
 std::unexpected<std::string> fail(std::string why);
 std::string hash8(const std::string& s);
 std::string ident(const std::string& s);
+std::string openTargetsHint();
 std::string quoted(const std::string& s);
 // `text` with the line marker `at` before each statement line that has none:
 // a check the prover makes of a statement the translation adds is then on

@@ -4,12 +4,19 @@
 #include "TranslationSignature.hpp"
 #include "DiamondBuffer.hpp"
 #include "FunctionPointer.hpp"
+#include "StdFunction.hpp"
 #include "MainArgs.hpp"
 #include "OwnerAssignment.hpp"
 
 using namespace clang;
 
 namespace pork::ctranslate {
+
+// STN-234, SLV-173: the form whose function pointer targets Silver knows.
+std::string openTargetsHint() {
+  return "; give the function internal linkage (static or an anonymous namespace), so that the calls in its "
+         "unit give it all its targets (STN-223, SLV-173)";
+}
 
 // the strict weak order of a comparator bool(T, T) ([alg.sorting]):
 // the harness's two arguments a and b, a third c made as the first, and
@@ -143,7 +150,8 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
     // them: the function has internal linkage (STN-223), so those are all.
     if (t->isFunctionPointerType() && localFunctionPointer(*p)) {
       if (openFunctionPointer(*p))  // STN-234
-        return fail("function pointer parameter '" + name + "' whose targets are not known (STN-234)");
+        return fail("function pointer parameter '" + name + "' whose targets are not known (STN-234)" +
+                    openTargetsHint());
       auto targets = pointerTargets(*p);
       if (!targets) return fail("function pointer parameter '" + name + "': " + targets.error());
       fnPointers_[p] = *targets;
@@ -152,6 +160,14 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
                  std::to_string(targets->size()) + ");\n";
       continue;
     }
+    // SLV-34, SLV-174: a call through a std::function parameter dispatches
+    // to the targets of every conversion in the program, and Silver binds
+    // none of them to the call. Say so, with the forms that are proved.
+    if (stdFunctionClass(t.getNonReferenceType()->getAsCXXRecordDecl()) != nullptr)
+      return fail("std::function parameter '" + name +
+                  "' whose targets are not known: a call through it dispatches (SLV-34). A local std::function "
+                  "given its lambdas in the function (SLV-174), or a function pointer parameter of a function "
+                  "with internal linkage (SLV-173), is proved");
     // STN-254: `const T (*a)[n]` is {size, data}: data points to the first of
     // size elements of an object of its own (any valid values), or is null
     // if the function does not require otherwise. Its precondition (below)

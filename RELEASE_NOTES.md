@@ -14,6 +14,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   does, and proves its body. `Bag::begin` itself stays unproved, because
   it returns a container iterator.
 
+- **Silver: why a callback parameter is not proved** (SLV-173). A
+  `std::function` parameter was "type std::function<int (int)> (trusted
+  type) is not supported yet". It now says that its targets are not
+  known, because a call through it dispatches, and names the forms that
+  are proved: a local std::function given its lambdas, or a function
+  pointer parameter of a function with internal linkage. A function
+  pointer parameter whose targets are not known now points to that last
+  form too.
+
 - **Silver: std::any** (SLV-235). A function with a `std::any` was "type
   std::any (trusted type) is not supported yet". `has_value()` and
   `std::any_cast<T>(a)` by value to an arithmetic or enumeration type are

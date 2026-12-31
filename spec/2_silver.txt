@@ -3586,7 +3586,12 @@ function it names; a local pointer or a parameter passed on gives the
 index of its own target, mapped to the callee's list.
 A function pointer parameter of STN-234, whose targets are not known, is
 not translated: neither the function nor a caller that gives it a function
-is Silver.
+is Silver. The reason names the form that is proved: the function with
+internal linkage (STN-223). A std::function parameter, by value or by
+reference, is not translated either: a call through it dispatches (SLV-34)
+to the targets of every conversion in the program. Its reason names the
+forms that are proved, a local std::function given its values in the
+function (SLV-174) and a function pointer parameter of STN-223.
 
 SLV-174  A local std::function with the targets the function gives it
 A local std::function (not static, not a reference) whose values are all
