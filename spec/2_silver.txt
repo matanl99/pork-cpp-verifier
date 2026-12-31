@@ -877,7 +877,14 @@ yet`), not an error: the handler would run, so the throw is no run-time
 error of the caller. A throw that some call reaches without such a
 handler stays an error, and so does one that would leave a function with
 a non-throwing exception specification, or a destructor, on its way to
-the caller (std::terminate is called, [except.spec]). Declared exits (SLV-244 to SLV-249) are the
+the caller (std::terminate is called, [except.spec]). The proofs that
+are tried again count it the same way, and never as proved: in model B
+(SLV-130) and above --vector-bound (SLV-119) only such throws leave the
+first verdict, with a note above --vector-bound; in the search for a
+bound only such throws make the attempt inconclusive; in the contract of
+an overridden method and the order of a comparator they give the reason
+of the form Silver does not handle yet. Another failure beside them is
+reported as before, without them. Declared exits (SLV-244 to SLV-249) are the
 planned way to follow such a throw. A handler that nothing can leave
 for is not translated. A handler's statements are checked where it is
 entered, and SLV-52 does not require them to be reached: like a throw,
