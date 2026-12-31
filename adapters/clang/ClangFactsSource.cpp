@@ -2844,21 +2844,37 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
   // what the step's contract says (its body is only there). Each unit gave
   // the contracts of its steps; a unit that wants one of them is translated
   // again with them. Only such units: most programs have none.
+  // SLV-249, in the same pass: a call of a function with a declared exit
+  // defined in another unit needs that exit's type (the body is only
+  // there). Each unit gave its translated exits; a unit that calls one of
+  // them without its definition is translated again with them, keyed by
+  // the callee's USR. The receipts' exits were known from the start.
   std::map<std::string, StepContract> steps, retrySteps;
+  std::map<std::string, std::string> exits;
+  const std::map<std::string, std::string>* exitsGiven = nullptr;
   if (translate_) {
+    if (translate_->externalExits != nullptr) exits = *translate_->externalExits;
+    std::set<std::string> unitExits;
     for (const FactsMap& m : perFile)
       for (const auto& [usr, f] : m) {
         if (f.c && *f.c && (*f.c)->step) steps.try_emplace(usr, *(*f.c)->step);
         if (f.retryC && *f.retryC && (*f.retryC)->step) retrySteps.try_emplace(usr, *(*f.retryC)->step);
+        if (f.c && *f.c && !(*f.c)->exitType.empty() && exits.try_emplace(usr, (*f.c)->exitType).second)
+          unitExits.insert(usr);
       }
+    if (!unitExits.empty()) exitsGiven = &exits;
     std::vector<std::size_t> again;
     for (std::size_t i = 0; i < perFile.size(); ++i) {
       bool wants = false;
       for (const auto& [usr, f] : perFile[i]) {
-        if (f.c && *f.c)
+        if (f.c && *f.c) {
           for (const std::string& s : (*f.c)->stepsWanted) wants = wants || steps.contains(s);
-        if (f.retryC && *f.retryC)
+          for (const std::string& s : (*f.c)->exitsWanted) wants = wants || unitExits.contains(s);
+        }
+        if (f.retryC && *f.retryC) {
           for (const std::string& s : (*f.retryC)->stepsWanted) wants = wants || retrySteps.contains(s);
+          for (const std::string& s : (*f.retryC)->exitsWanted) wants = wants || unitExits.contains(s);
+        }
       }
       if (wants) again.push_back(i);
     }
@@ -2867,7 +2883,8 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
       strayPerFile[i].clear();
       hiddenPerFile[i].clear();
       namesPerFile[i] = UnitNotes{};
-      if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps, nullptr, false, &retrySteps))
+      if (!runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i], &steps, nullptr, false,
+                  &retrySteps, exitsGiven))
         return std::unexpected("compilation failed, no classification produced");
     }
   }
@@ -2939,7 +2956,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
           hiddenPerFile[i].clear();
           namesPerFile[i] = UnitNotes{};
           failed[i] = runOne(files_[i], perFile[i], strayPerFile[i], hiddenPerFile[i], namesPerFile[i],
-                             translate_ ? &steps : nullptr, &given[i], true, &retrySteps)
+                             translate_ ? &steps : nullptr, &given[i], true, &retrySteps, exitsGiven)
                           ? 0
                           : 1;
         }
@@ -3204,7 +3221,8 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
                               std::vector<std::string>& hidden, UnitNotes& names,
                               const std::map<std::string, StepContract>* steps,
                               const std::map<std::string, std::string>* loanImports, bool quiet,
-                              const std::map<std::string, StepContract>* retrySteps) const {
+                              const std::map<std::string, StepContract>* retrySteps,
+                              const std::map<std::string, std::string>* exits) const {
   names.collectNative = collectNative;
   names.collectCpp = collectCpp;
   names.cppProve = cppProve;
@@ -3216,6 +3234,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   if (translate) {
     translate->steps = steps;
     translate->retrySteps = retrySteps;
+    if (exits != nullptr) translate->externalExits = exits;
   }
   std::optional<LoanOptions> withImports;
   std::map<std::string, std::string> merged;  // STN-228: the receipts' summaries and those of other units

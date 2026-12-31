@@ -398,6 +398,10 @@ struct CFunction {
   // SLV-125: USRs of steps of loops here whose body is in another unit: the
   // unit is translated again with their StepContract.
   std::set<std::string> stepsWanted;
+  // SLV-249: the functions without a definition in this unit that it calls
+  // (USRs), so that a unit calling one with a declared exit in another unit
+  // is translated again with that exit known (TranslateOptions::externalExits).
+  std::set<std::string> exitsWanted;
   // Med PORK_POST: en version med samma namn och signatur som bara
   // kontrollerar förvillkoret och returnerar ett godtyckligt resultat som
   // uppfyller eftervillkoret (T&-parametrar och *this får godtyckliga nya

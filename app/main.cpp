@@ -1177,6 +1177,8 @@ struct RunInputs {
   pork::TrustList trust;
   pork::Receipts receipts;
   std::map<std::string, std::string> receiptLoans;
+  // SLV-249: the receipts' functions with a proved declared exit (USR -> type).
+  std::map<std::string, std::string> receiptExits;
   std::optional<pork::ReceiptOut> receiptOutData;
 };
 
@@ -1217,6 +1219,7 @@ bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
   }
   // STN-228, STN-62: the receipts' loan summaries, for calls of their functions.
   inputs.receiptLoans = inputs.receipts.loanSummaries();
+  inputs.receiptExits = inputs.receipts.exits();
   if (!inputs.receiptLoans.empty()) inputs.loans.imports = &inputs.receiptLoans;
   if (!receiptOut.empty()) {
     inputs.trust.writingReceipt = true;
@@ -1827,7 +1830,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::ReceiptOut* receiptPtr = inputs.receiptOutData ? &*inputs.receiptOutData : nullptr;
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt && !mode.standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", mode.racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0, nullptr, silverProver == "esbmc"})
+                                silverOpt && !mode.standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", mode.racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0, nullptr, silverProver == "esbmc", nullptr, &inputs.receiptExits})
                                           : std::nullopt,
                                 std::move(inputs.loans), analysisJobs());
   source.stoneStrict = stoneStrict;

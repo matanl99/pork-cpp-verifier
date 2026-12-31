@@ -624,6 +624,9 @@ void SilverRun::planProofs() {
       if (g == &f || !modular(*g)) {
         for (const auto& [usr, type] : body.exitCalls) {
           auto target = facts.find(usr);
+          // SLV-249: a function of a receipt, called by its exceptional
+          // contract, whose type the translation took from the receipt.
+          if (target == facts.end() && g->callees.contains(usr) && receiptCharUnsigned.contains(usr)) continue;
           if (!g->callees.contains(usr) || target == facts.end() || target->second.trusted ||
               target->second.usr == f.usr || !modular(target->second) || (*target->second.c)->exitType != type) {
             v.reason = unsupportedForm("missing exceptional contract for " + type);

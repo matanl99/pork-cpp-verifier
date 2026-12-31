@@ -42,6 +42,7 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 //     abi <target, signature or type name><TAB><fingerprint>
 //     level stone
 //     via <usr of the PORK_EQUIVALENT reference, DIA-8>
+//     throws-if <exception type><TAB><guard, as the verdict shows it>
 //     assuming dispatch geo::Sink::put
 //     assuming type std::vector
 //     dispatch c:@N@geo@S@Sink@F@put#I#
@@ -55,7 +56,10 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 //     flow-effect<TAB>port
 //
 // `level` is diamond, gold, silver, bronze, stone, trusted or not-stone,
-// as in the report; `reason` only for not-stone. An `assuming` line may end in a tab and the
+// as in the report; `reason` only for not-stone. `throws-if` (SLV-249)
+// only on a silver function whose declared exit was proved: its contract
+// is then only the exceptional one (`<name>__exit`), whose first line
+// repeats the type and the guard (kExitContractMarker). An `assuming` line may end in a tab and the
 // class the assumption belongs to (`std::vector::clear<TAB>std::vector`),
 // for the short form, and in another tab what a trusted function declares
 // (STN-258, `Channel::send<TAB><TAB>reads its arguments, keeps no loan`).
@@ -92,6 +96,9 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 // say gold).
 inline constexpr int kReceiptFormatNumber = 2;
 inline constexpr std::string_view kReceiptFormat = "pork-receipt 2";
+// SLV-249: the first line of the exceptional contract a receipt carries for
+// a declared exit, followed by its type, a tab and its guard.
+inline constexpr std::string_view kExitContractMarker = "// pork throws-if ";
 
 // SHD-11: what a receipt says about the Shield product it was written for.
 struct ReceiptShield {
@@ -116,6 +123,10 @@ struct ReceiptEntry {
   std::string reason;
   // DIA-8: the usr of the PORK_EQUIVALENT reference its Silver rests on.
   std::string via{};
+  // SLV-249: the proved declared exit (`throws-if`), whose exceptional
+  // contract is the entry's contract. Empty: none.
+  std::string exitType{};
+  std::string exitGuard{};
   Assumptions assumptions;
   std::set<std::string> dispatches;
   std::vector<std::string> requirements;
@@ -176,6 +187,15 @@ struct Receipts {
     for (const Receipt& r : all)
       for (const auto& [usr, e] : r.entries)
         if (e.loans && e.stoneOrBetter()) out.try_emplace(usr, *e.loans);
+    return out;
+  }
+  // SLV-249: the functions with a proved declared exit the receipts give
+  // (USR -> exception type), for the calls of their callers.
+  std::map<std::string, std::string> exits() const {
+    std::map<std::string, std::string> out;
+    for (const Receipt& r : all)
+      for (const auto& [usr, e] : r.entries)
+        if (!e.exitType.empty() && e.provedSilver() && !e.contract.empty()) out.try_emplace(usr, e.exitType);
     return out;
   }
   // The C contracts the receipts give (one translation unit each), for the

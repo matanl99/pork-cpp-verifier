@@ -425,6 +425,17 @@ class Analysis {
             // PORK_PRE): no later write depends on it not happening.
             if (!g_.noThrow) s.passed.insert(decides);
           } else {
+            // SLV-249: a handled call (`!raised#`) of code whose summary is
+            // not known may still throw: its handlers depend on what it reads.
+            auto known = st.call.usr.empty() ? callees_.end() : callees_.find(st.call.usr);
+            if (known == callees_.end() || !known->second.known) {
+              Deps reads = ctl;
+              reads.insert(s.passed);
+              for (const FlowValues& a : st.call.args) reads.insert(resolve(s, a));
+              for (const std::string& r : st.call.refs)
+                if (!r.empty()) reads.insert(read(s, r));
+              raisedDeps_[st.call.id].insert(reads);
+            }
             call(s, st.call, ctl);
           }
           break;

@@ -122,6 +122,29 @@ std::vector<std::pair<std::string, std::string>> receiptViaNotExported(std::stri
   return missing;
 }
 
+namespace {
+
+// SLV-249: the contract a receipt carries for a function whose declared
+// exit Silver proved: only its exceptional contract (`<name>__exit`), led
+// by a comment with the type and the guard, so that the contract's text,
+// and with it every comparison and hash of it, changes with either. Empty
+// when it cannot be carried: not proved, a condition that calls another
+// function, or a guard that does not fit on one line.
+std::string exitContract(const FunctionFacts& f, const Verdict& v) {
+  if (v.kind != Verdict::Kind::silver || v.provedExitType.empty() || !v.provedFor.empty() || !f.c || !*f.c)
+    return "";
+  const CFunction& c = **f.c;
+  if (c.exitType != v.provedExitType || c.contract.empty() || !c.contractCallees.empty() ||
+      c.contract.find(c.name + "__exit(_Bool *pork_raised") == std::string::npos)
+    return "";
+  if (v.provedExitGuard.empty() || v.provedExitGuard.find_first_of("\t\r\n") != std::string::npos ||
+      v.provedExitType.find_first_of("\t\r\n") != std::string::npos)
+    return "";
+  return std::string(kExitContractMarker) + v.provedExitType + "\t" + v.provedExitGuard + "\n" + c.contract;
+}
+
+}  // namespace
+
 std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts,
                          const std::map<std::string, FlowSummary>& flows, const Receipts& read,
                          const std::string& porkVersion, const std::string& library, const std::string& sha256,
@@ -146,12 +169,15 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // A client cannot import the body to check a wider domain. Publish
     // the bound but never export its partial contract as ordinary Silver.
     // SLV-249: nor a declared exit, whose normal contract alone would lose
-    // the exceptional path: at most Stone, with its `throws E` assumption.
-    // Both only lower the level: a rejected function stays not-stone, with
-    // its reason.
+    // the exceptional path: at most Stone, with its `throws E` assumption,
+    // unless its exceptional contract can be carried (exitContract). Both
+    // only lower the level: a rejected function stays not-stone, with its
+    // reason.
     const bool declaredExit = f.declaresExit || !v.provedExitType.empty();
+    const std::string exitText = exitContract(f, v);
     std::string level = levelOf(v, top);
-    if ((!v.provedFor.empty() || declaredExit) && atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::stone))
+    if ((!v.provedFor.empty() || (declaredExit && exitText.empty())) &&
+        atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::stone))
       level = std::string(levelWord(LevelName::stone));
     // STN-244, STN-228: what local ownership requires of the callers is not
     // in a receipt.
@@ -170,6 +196,8 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // the reference's line in this receipt is Silver.
     if (v.kind == Verdict::Kind::silver && !v.silverViaUsr.empty()) os << "  via " << v.silverViaUsr << "\n";
     if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
+    if (!exitText.empty() && isLevel(level, LevelName::silver))
+      os << "  throws-if " << v.provedExitType << "\t" << v.provedExitGuard << "\n";
     if (isLevel(level, LevelName::notStone)) {
       os << "  reason " << reason << "\n";
       continue;
@@ -201,13 +229,14 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     // STN-228: the C contract of a silver function, one translation unit:
     // the types it needs, then the contract. Not when it calls other
     // functions (in its conditions), which the caller's proof may not have.
-    if (atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::silver) && f.c && *f.c &&
-        !(*f.c)->outside.empty() &&
-        (*f.c)->contractCallees.empty()) {
+    // SLV-249: a declared exit has only its exceptional contract.
+    const bool silverLevel = atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::silver);
+    if (silverLevel && ((!exitText.empty() && isLevel(level, LevelName::silver)) ||
+                        (!declaredExit && f.c && *f.c && !(*f.c)->outside.empty() && (*f.c)->contractCallees.empty()))) {
       const CFunction& c = **f.c;
       std::string text = "#include \"pork_contracts.h\"\n";
       for (const auto& [key, decl] : c.decls) text += decl;
-      text += c.outside;
+      text += exitText.empty() ? c.outside : exitText;
       std::size_t at = 0;
       while (at < text.size()) {
         std::size_t end = text.find('\n', at);
@@ -358,6 +387,13 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       e->level = *level;
     }
     else if (key == "reason") e->reason = value;
+    else if (key == "throws-if") {
+      auto parts = fields();
+      if (parts.size() != 2 || parts[0].empty() || parts[1].empty() || !e->exitType.empty())
+        return bad("expected one 'throws-if <type>\t<guard>'");
+      e->exitType = parts[0];
+      e->exitGuard = parts[1];
+    }
     else if (key == "via") {
       if (value.empty() || !e->via.empty()) return bad("no reference or two via lines");
       e->via = value;
@@ -409,6 +445,18 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
   for (const auto& [usr, e2] : r.entries) {
     if (!leveled.contains(usr)) return std::unexpected("function " + usr + ": no level");
     if (e2.name.empty()) return std::unexpected("function " + usr + ": no name");
+    // SLV-249: a declared exit's line and its exceptional contract come
+    // together, on a silver function; neither alone supplies a contract.
+    const bool marked = e2.contract.starts_with(std::string(kExitContractMarker)) ||
+                        e2.contract.find("\n" + std::string(kExitContractMarker)) != std::string::npos;
+    const bool exceptional = e2.contract.find("__exit(_Bool *pork_raised") != std::string::npos;
+    if (!e2.exitType.empty()) {
+      const std::string line = std::string(kExitContractMarker) + e2.exitType + "\t" + e2.exitGuard + "\n";
+      if (e2.level != LevelName::silver || !exceptional || e2.contract.find(line) == std::string::npos)
+        return std::unexpected("function " + usr +
+                               ": a throws-if line needs level silver and the exceptional contract it names (SLV-249)");
+    } else if (marked || exceptional)
+      return std::unexpected("function " + usr + ": an exceptional contract without its throws-if line (SLV-249)");
   }
   // DIA-8: a function Silver via PORK_EQUIVALENT is Silver only when its
   // reference is a function of the same receipt that is Silver; otherwise

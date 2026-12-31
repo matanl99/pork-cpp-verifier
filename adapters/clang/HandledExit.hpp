@@ -66,10 +66,11 @@ inline const clang::CallExpr* callOf(const clang::Expr* e) {
 // try block is not of the form:
 //   try { f(args); ... } catch (...) { ... }
 // where the first statement is a call of a free function that declares an
-// exit (as a statement, a return or the initializer of one variable), its
-// arguments call nothing and write nothing, the rest of the block calls,
-// constructs and throws nothing (it may write: the handlers do not see
-// it), and no handler names its exception object.
+// exit or that this unit does not define (as a statement, a return or the
+// initializer of one scalar variable), its parameters are scalars by
+// value, its arguments call nothing and write nothing, the rest of the
+// block calls, constructs and throws nothing (it may write: the handlers
+// do not see it), and no handler names its exception object.
 inline const clang::CallExpr* handledExitCall(const clang::CXXTryStmt& t) {
   using namespace handled_exit_detail;
   const clang::CompoundStmt* block = t.getTryBlock();
@@ -84,7 +85,12 @@ inline const clang::CallExpr* handledExitCall(const clang::CXXTryStmt& t) {
       call = callOf(v->getInit());
   if (call == nullptr) return nullptr;
   const clang::FunctionDecl* callee = call->getDirectCallee();
-  if (callee == nullptr || llvm::isa<clang::CXXMethodDecl>(callee) || !declaresExit(*callee)) return nullptr;
+  // A callee this unit does not define (another unit, a receipt) is taken
+  // on its form alone: its flow summary, or what it reads when that is
+  // unknown, decides whether it throws (SLV-249).
+  if (callee == nullptr || llvm::isa<clang::CXXMethodDecl>(callee) ||
+      (callee->isDefined() ? !declaresExit(*callee) : callee->isVariadic()))
+    return nullptr;
   for (const clang::ParmVarDecl* p : callee->parameters())
     if (p->getType()->isReferenceType() || !p->getType()->isScalarType() || p->getType()->isPointerType())
       return nullptr;

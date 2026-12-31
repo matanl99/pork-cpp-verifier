@@ -69,6 +69,10 @@ struct TranslateOptions {
   // SLV-242: what Stone proved about the function's local owner (STN-244):
   // the new- and delete-expressions it accepted. Null: none.
   const OwnershipFacts* localOwnership = nullptr;
+  // SLV-249: functions with a proved declared exit that this unit does not
+  // define (USR -> the exception type's qualified name), from a receipt or
+  // from a first translation of the unit that defines them.
+  const std::map<std::string, std::string>* externalExits = nullptr;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

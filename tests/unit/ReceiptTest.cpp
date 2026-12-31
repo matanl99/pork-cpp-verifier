@@ -582,6 +582,91 @@ TEST(Receipt, DeclaredExitIsExportedAsStone) {
   EXPECT_FALSE(text.contains("  c "));
 }
 
+// SLV-249: a proved declared exit is exported with its exceptional
+// contract only, led by its type and guard, and read back as one.
+TEST(Receipt, ProvedDeclaredExitCarriesItsExceptionalContract) {
+  FunctionFacts f = caller("count", "std::abs");
+  f.exported = true;
+  f.signature = "int (int)";
+  f.declaresExit = true;
+  pork::CFunction c;
+  c.name = "f_count_1";
+  c.exitType = "std::runtime_error";
+  c.contract = "int f_count_1__exit(_Bool *pork_raised, int n)\n{\n  return n;\n}\n";
+  f.c = c;
+  auto v = Verdict::stone();
+  v.kind = Verdict::Kind::silver;
+  v.provedExitType = "std::runtime_error";
+  v.provedExitGuard = "n < 0";
+  v.assumptions = {"throws std::runtime_error"};
+  auto text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                                 [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level silver\n"));
+  EXPECT_TRUE(text.contains("  throws-if std::runtime_error\tn < 0\n"));
+  EXPECT_TRUE(text.contains("  c // pork throws-if std::runtime_error\tn < 0\n  c int f_count_1__exit("));
+  EXPECT_TRUE(text.contains("  assuming throws std::runtime_error\n"));
+  auto back = pork::parseReceipt(text);
+  ASSERT_TRUE(back.has_value()) << back.error();
+  Receipts receipts{{*back}};
+  EXPECT_EQ(receipts.exits(), (std::map<std::string, std::string>{{f.usr, "std::runtime_error"}}));
+  EXPECT_EQ(receipts.contracts().size(), 1u);
+  // STN-244, STN-228: local ownership makes it not-stone in a receipt,
+  // without the line or the exceptional contract.
+  f.localOwnership = true;
+  text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                            [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level not-stone\n"));
+  EXPECT_FALSE(text.contains("throws-if"));
+  EXPECT_FALSE(text.contains("  c "));
+  f.localOwnership = false;
+  // A guard that does not fit on one line: Stone, without a contract.
+  v.provedExitGuard = "n <\n 0";
+  text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                            [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level stone\n"));
+  EXPECT_FALSE(text.contains("throws-if"));
+  EXPECT_FALSE(text.contains("  c "));
+}
+
+// SLV-249: the line and its exceptional contract come together, on a
+// silver function; neither alone supplies a contract.
+TEST(Receipt, ThrowsIfAndItsContractComeTogether) {
+  const std::string head = "pork-receipt 2\npork 1.0\nlibrary liba.a sha256 ab\nfunction usr:c\n  name count\n"
+                           "  signature int (int)\n";
+  const std::string line = "  throws-if std::runtime_error\tn < 0\n";
+  const std::string contract = "  c // pork throws-if std::runtime_error\tn < 0\n"
+                               "  c int f_count_1__exit(_Bool *pork_raised, int n);\n";
+  EXPECT_TRUE(pork::parseReceipt(head + "  level silver\n" + line + contract));
+  auto missingLine = pork::parseReceipt(head + "  level silver\n" + contract);
+  ASSERT_FALSE(missingLine);
+  EXPECT_TRUE(missingLine.error().contains("an exceptional contract without its throws-if line (SLV-249)"));
+  EXPECT_FALSE(pork::parseReceipt(head + "  level silver\n" + line));
+  EXPECT_FALSE(pork::parseReceipt(head + "  level stone\n" + line + contract));
+  // the line and the contract's own marker must agree
+  EXPECT_FALSE(pork::parseReceipt(head + "  level silver\n  throws-if std::logic_error\tn < 0\n" + contract));
+  EXPECT_FALSE(pork::parseReceipt(head + "  level silver\n" + line + line + contract));
+}
+
+// SLV-249: the type and the guard belong to the contract's identity, also
+// when the C text of the contract is the same.
+TEST(Receipt, ExitTypeOrGuardAloneMakesAnotherContract) {
+  auto receipt = [](std::string library, std::string marker) {
+    pork::Receipt r;
+    r.library = std::move(library);
+    pork::ReceiptEntry e;
+    e.name = "count";
+    e.level = pork::LevelName::silver;
+    e.contract = std::string(pork::kExitContractMarker) + marker +
+                 "\nint f_count_1__exit(_Bool *pork_raised, int n) { *pork_raised = 0; return n; }\n";
+    r.entries.emplace("c:@F@count#I#", std::move(e));
+    return r;
+  };
+  const auto base = receipt("liba.a", "std::runtime_error\tn < 0");
+  EXPECT_EQ((Receipts{{base, receipt("liba.a", "std::runtime_error\tn < 0")}}).contractClash(), "");
+  EXPECT_NE((Receipts{{base, receipt("libb.a", "std::range_error\tn < 0")}}).contractClash(), "");
+  EXPECT_NE((Receipts{{base, receipt("libb.a", "std::runtime_error\tn < 1")}}).contractClash(), "");
+}
+
 // The limit only lowers: a rejected declaration stays not-stone, with its
 // reason.
 TEST(Receipt, RejectedDeclaredExitStaysNotStoneWithItsReason) {

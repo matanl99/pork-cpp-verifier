@@ -1057,8 +1057,38 @@ bool Translator::exitScope(const Stmt* s) const {
 
 // SLV-246: only a direct call with a visible declaration has a known
 // exceptional continuation. The proof planner checks its dependency.
-std::optional<ExceptionalExit> Translator::calleeExit(const FunctionDecl* fd) {
-  if (!fd || isa<CXXMethodDecl>(fd) || !fd->isDefined() || isTrustedCallee(*fd)) return std::nullopt;
+// The class a qualified name such as `std::runtime_error` names in this
+// unit, or null when the unit does not declare it.
+const CXXRecordDecl* Translator::recordNamed(const std::string& qualified) const {
+  const DeclContext* dc = ctx_.getTranslationUnitDecl();
+  const NamedDecl* found = nullptr;
+  for (std::size_t at = 0; at <= qualified.size();) {
+    std::size_t end = qualified.find("::", at);
+    const std::string part = qualified.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    if (dc == nullptr || part.empty()) return nullptr;
+    auto r = lookupName(*dc, part);
+    if (r.empty() || !r.isSingleResult()) return nullptr;
+    found = r.front();
+    dc = dyn_cast<DeclContext>(found);
+    if (end == std::string::npos) break;
+    at = end + 2;
+  }
+  const auto* rd = dyn_cast_or_null<CXXRecordDecl>(found);
+  return rd != nullptr && rd->hasDefinition() ? rd->getDefinition() : nullptr;
+}
+
+std::optional<ExceptionalExit> Translator::calleeExit(const FunctionDecl* fd) const {
+  if (!fd || isa<CXXMethodDecl>(fd) || isTrustedCallee(*fd)) return std::nullopt;
+  // SLV-249: a function this unit does not define, whose exit a receipt or
+  // the unit that defines it gives. A type this unit does not declare
+  // cannot be caught or declared here: the call has no continuation.
+  if (!fd->isDefined()) {
+    if (options_.externalExits == nullptr) return std::nullopt;
+    auto it = options_.externalExits->find(usrOf(*fd));
+    if (it == options_.externalExits->end()) return std::nullopt;
+    const CXXRecordDecl* rd = recordNamed(it->second);
+    return ExceptionalExit{rd != nullptr ? ctx_.getCanonicalTagType(rd) : QualType(), nullptr};
+  }
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
   if (!body) return std::nullopt;
   for (const Stmt* st : body->body())
@@ -1088,6 +1118,25 @@ Text Translator::exitCall(const Stmt* s, const CallExpr& call, const Exceptional
     return fail("unsupported exceptional call or cleanup");
   const auto type = thrown->getQualifiedNameAsString();
   out_.exitCalls[usrOf(*callee)] = type;
+  // SLV-249: a callee this unit does not define is called by the name of
+  // its exceptional contract, which a receipt or the other unit defines.
+  if (!callee->isDefined()) {
+    out_.exitsWanted.insert(usrOf(*callee));
+    std::string params = "_Bool *pork_raised";
+    for (const ParmVarDecl* p : callee->parameters()) {
+      if (!p->getType()->isIntegralOrEnumerationType()) return fail("unsupported exceptional call or cleanup");
+      TRY(pt, cType(p->getType()));
+      params += ", " + pt;
+    }
+    std::string ret = "void";
+    if (!callee->getReturnType()->isVoidType()) {
+      TRY(rt, cType(callee->getReturnType()));
+      ret = rt;
+    }
+    const std::string name = cFunctionName(*callee) + "__exit";
+    if (std::ranges::none_of(out_.decls, [&](const auto& d) { return d.first == "proto:" + name; }))
+      out_.decls.emplace_back("proto:" + name, ret + " " + name + "(" + params + ");\n");
+  }
   const std::string suffix = std::to_string(++loops_);
   const std::string flag = "pork_raised_" + suffix;
   std::string args = "&" + flag;

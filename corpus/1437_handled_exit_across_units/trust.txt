@@ -1,0 +1,2 @@
+# The trusted function of a.cpp.
+outside

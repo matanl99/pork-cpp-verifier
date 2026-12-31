@@ -118,6 +118,20 @@ TEST(FlowTest, HandledExitDependsOnWhatDecidesTheThrow) {
   EXPECT_EQ(s.at("handled").deps.at("return"), (Deps{"flag"}));
 }
 
+// The same with a callee whose flow is not known (a trusted function):
+// what it reads decides whether the handler runs.
+TEST(FlowTest, HandledCallOfUnknownCodeDependsOnWhatItReads) {
+  std::map<std::string, FlowGraph> graphs;
+  FlowCall c{1, "", "outside", {{V::read("flag")}}, {""}};
+  graphs["handled"] = graph({{{}, {V::read(std::string(kRaisedPrefix) + "1")}, {1, 2}},
+                             {{call(c), ret({})}, {}, {3}},
+                             {{ret({})}, {}, {3}},
+                             {}},
+                            {"flag", "detail"}, {false, false}, true);
+  auto s = computeFlows(graphs);
+  EXPECT_EQ(s.at("handled").deps.at("return"), (Deps{"flag"}));
+}
+
 // void set_value(int& out, int value) { out = value; }
 // void forward_write(int value, int& out) { set_value(out, value); }
 TEST(FlowTest, WriteThroughCallIsAlwaysWhenTheCalleeAlwaysWrites) {

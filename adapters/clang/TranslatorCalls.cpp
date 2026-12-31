@@ -768,6 +768,7 @@ Text Translator::contractFor(const FunctionDecl& callee) {
 }
 
 void Translator::externalCall(const FunctionDecl& callee, const std::string& name) {
+  out_.exitsWanted.insert(usrOf(callee));  // SLV-249
   auto contract = contractFor(callee);
   out_.externals[name] = contract ? *contract : std::string();
   out_.contracts.emplace(name, trustName(callee));
