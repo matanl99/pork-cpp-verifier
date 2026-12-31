@@ -27,7 +27,13 @@ if [ -f "$1" ]; then
         echo restricted >>"$LOG"
     elif [ "$SLOW" = yes ] && grep -q ' f_limited_.*__entry(' "$1" && ! grep -q '^#define PORK_REACH_' "$1"; then
         echo delayed >>"$LOG"
-        exec sleep 15
+        # The full query must consume its CPU allowance before the retry's
+        # wall clock expires, leaving time for the restricted proof.
+        exec "$PYTHON" -I -c '
+import time
+end = time.monotonic() + 15
+while time.monotonic() < end:
+    pass'
     fi
 fi
 exec "$REAL_CBMC" "$@"
@@ -41,7 +47,7 @@ exec "$REAL_CBMC" "$@"
                 "--silver-fuzz-reach=false", "--silver-cache="+str(cache), "--verdicts-out="+str(report),
                 *flags, *files, "--", "-std=c++23", "-I"+str(root/"include")]
         env = dict(os.environ, PATH=tmp+os.pathsep+os.environ["PATH"], LOG=str(log),
-                   REAL_CBMC=real, SLOW="yes" if slow else "no")
+                   REAL_CBMC=real, PYTHON=sys.executable, SLOW="yes" if slow else "no")
         p = subprocess.run(args, env=env, text=True, capture_output=True, timeout=50)
         print(p.stderr, flush=True)
         assert p.returncode == 0, p
