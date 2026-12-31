@@ -4510,7 +4510,8 @@ and STN-225 allow (`lambda converted to
 std::function that captures by reference ... (STN-199)`; a mutable lambda
 `mutable lambda converted to std::function: its state would change through
 a const call operator (STN-199)`), and the loan model takes the
-std::function as holding none of the callable's storage.
+std::function as holding none of the callable's storage. The library's
+own pointers inside the wrapper are not loans of the program.
 A call of a std::function dispatches as a virtual call does (STN-52): its
 targets are the functions of the analysed sources where a callable is
 converted to a std::function of the same signature (the lambda's body, the

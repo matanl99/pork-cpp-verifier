@@ -391,6 +391,10 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
       continue;
     }
     if (p.place.root.kind == Root::referent || p.place.root.kind == Root::self) {
+      // STN-199 and STN-200: the wrapper's implementation pointers are
+      // not loans. A borrowing callback's captures are checked at the
+      // call that supplies it; known local captures were handled above.
+      if (stdFunctionClass(t->getAsCXXRecordDecl()) != nullptr) continue;
       // An object outside the function. Its reference members point to their own
       // roots; other loan-carrying content (an iterator) points to something
       // unknown outside: owned storage under the place.
@@ -479,6 +483,7 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
 std::vector<PlaceRef> LoanChecker::referenceMembers(QualType t, const PlaceRef* writeThrough, bool& other) {
   std::vector<PlaceRef> out;
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (stdFunctionClass(rd) != nullptr) return out;
   if (rd == nullptr || !rd->hasDefinition() || isGslPointer(rd) || isGslOwner(rd)) {
     other = other || types_.loanBearing(t);
     return out;

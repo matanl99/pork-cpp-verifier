@@ -3,6 +3,7 @@
 #include "LoanChecker.hpp"
 #include "LoanLiveness.hpp"
 #include "LockRegions.hpp"
+#include "StdFunction.hpp"
 
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 
@@ -266,8 +267,9 @@ State LoanChecker::parameters() {
     QualType t = p->getType();
     if (t->isReferenceType()) {
       s[p] = {issue({rootOf(p, Root::referent), {}}, !t->getPointeeType().isConstQualified())};
-    } else if (types_.loanBearing(t)) {
+    } else if (types_.loanBearing(t) && stdFunctionClass(t->getAsCXXRecordDecl()) == nullptr) {
       // What a loan-carrying value points to is outside the function.
+      // STN-200 checks captures at the call that supplies a callback.
       bool exclusive = !t->isPointerType() || !t->getPointeeType().isConstQualified();
       // iterator parameters of one type point into one object.
       const ParmVarDecl* holder = iteratorGroup(fd_, p);
