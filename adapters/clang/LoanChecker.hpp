@@ -215,6 +215,8 @@ class LoanChecker {
   // STN-238: guard declarations and the ends of their protected regions.
   std::map<const VarDecl*, const Stmt*> guards_;
   std::set<const Stmt*> selfLock_;
+  std::string waitNote_;  // STN-266: the condition variable of the wait being applied
+  bool conditionWait(const Expr* call, const State& s);
   bool selfLockPart(const Stmt* st);
   // STN-239: the types of what an object of type t holds in its loan fields
   // (the targets of its pointers, references and std::reference_wrapper,

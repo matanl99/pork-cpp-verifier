@@ -67,8 +67,9 @@ Only Stone: the file says nothing about Bronze or Silver.
   `not-analysed`, `other`. The key comes from the text (`core/Reasons.cpp`); a new
   message falls under `other` until it gets one. `threads` is every reason of
   the thread rules: STN-169 and the rules for the tasks and threads Stone code
-  starts (STN-190, STN-192, STN-204 to STN-211) and the atomic counters
-  (STN-265), also when the text begins with `loans:`.
+  starts (STN-190, STN-192, STN-204 to STN-211), the atomic counters
+  (STN-265) and the condition variable wait (STN-266), also when the text
+  begins with `loans:`.
 - **`rule`**: the rule id in the text, otherwise the rule that the kind's check
   enforces (`field-type`: STN-7, `parameter-type`: STN-12, `return-type`: STN-9,
   `local-type`: STN-14, `expression-type`: STN-18, `global`: STN-22,

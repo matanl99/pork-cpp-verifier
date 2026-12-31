@@ -285,6 +285,8 @@ void LoanChecker::fail(const Stmt* at, std::string why) {
   // Implicit nodes (an array filler in `{}`) have no place: then no line.
   PresumedLoc loc = at ? sm_.getPresumedLoc(at->getBeginLoc()) : PresumedLoc();
   unsigned line = loc.isValid() ? loc.getLine() : 0;
+  if (!waitNote_.empty())
+    why += ": the wait on '" + waitNote_ + "' releases the lock, so other threads may change it (STN-266)";
   error_ = why + (line ? " (line " + std::to_string(line) + ")" : "");
 }
 
@@ -293,6 +295,13 @@ void LoanChecker::fail(const Stmt* at, std::string why) {
 void LoanChecker::failChange(const Stmt* at, const std::string& why, const VarDecl* v) {
   std::string lines = changeUse(v, at);
   if (lines.empty()) return fail(at, why);
+  if (!waitNote_.empty()) {  // STN-266: the note before the lines
+    std::string note = std::exchange(waitNote_, std::string());
+    fail(nullptr, why + ": the wait on '" + note + "' releases the lock, so other threads may change it (STN-266)" +
+                      lines);
+    waitNote_ = note;
+    return;
+  }
   fail(nullptr, why + lines);
 }
 

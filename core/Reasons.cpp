@@ -27,7 +27,7 @@ struct KindRule {
 const KindRule kKinds[] = {
     {"not-analysed", "^checks between functions not run", "?"},
     // The thread rules before the loans: a loan of a task is about the task.
-    {"threads", "^threads are not supported|\\(threads are not supported|\\(STN-(169|190|192|20[4-9]|21[01]|265)\\b",
+    {"threads", "^threads are not supported|\\(threads are not supported|\\(STN-(169|190|192|20[4-9]|21[01]|26[56])\\b",
      "STN-169"},
     {"loans", "^loans: ", "STN-62"},
     {"preprocessor", "under a condition on|the compiler macro|another compiler may see", "STN-131"},

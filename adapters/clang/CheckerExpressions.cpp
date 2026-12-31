@@ -1,4 +1,5 @@
 // Checker's rules for expressions, this, uninitialized values, casts, statics, narrow std contracts.
+#include "ConditionWait.hpp"
 #include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
 #include "Checker.hpp"
@@ -517,6 +518,8 @@ Checker::ExprPart Checker::exprLibraryForm(const Expr* e) {
   // declared, so it never outlives the operands.
   if (valarrayExpression(e->getType())) return Decided{std::nullopt};
   if (rangesProjection(e)) return Decided{std::nullopt};  // STN-261
+  if (conditions::conditionOperand(*e, const_cast<ASTContext&>(types_.context())))  // STN-266
+    return Decided{std::nullopt};
   // STN-262: the function std::not_fn wraps is called by the std function
   // before it returns, as when it is given directly (callArgument).
   if (const CallExpr* outer = notFnPredicate(e)) {

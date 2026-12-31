@@ -13,6 +13,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: waiting on a condition variable** (STN-266, STN-238). A
+  self-locking class may hold a `std::condition_variable` field, notify it
+  with `notify_one()` or `notify_all()`, and wait on it with
+  `cv.wait(lock, [this] { return expr; });` in a public method, where
+  `lock` is a local `std::unique_lock` of the class's mutex and the
+  predicate only reads fields. A loan into a field ends at the wait,
+  because other threads may change the field while the lock is released.
+  A wait without a predicate, `wait_for`, `wait_until`, a wait in a
+  helper and `std::condition_variable_any` are still rejected. Silver
+  does not translate condition variables yet.
+
 - **Stone: atomic counters and flags** (STN-265). A `std::atomic<int>`
   (or another integer type, or `bool`) as a local, a reference parameter
   or behind a `std::shared_ptr` is Stone when it is used only through

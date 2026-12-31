@@ -1,4 +1,5 @@
 // Checker's rules for positions, iterators, arrays, hidden aliasing, lambdas, visit.
+#include "ConditionWait.hpp"
 #include "CObservingArray.hpp"
 #include "MutableLambda.hpp"
 #include "ArrayPositions.hpp"
@@ -1024,6 +1025,11 @@ Reason Checker::captures(const LambdaExpr& le, CaptureUse use) {
       if (auto w = types_.whyNotValue(self)) return "lambda captures '*this' of type " + types_.typeName(self) + *w;
       continue;
     }
+    // STN-266: the predicate of a wait reads fields of *this under the
+    // lock the wait holds again; LockRegions checks the rest of its form.
+    if (c.capturesThis() && c.getCaptureKind() == LCK_This &&
+        conditions::waitOf(le, const_cast<ASTContext&>(types_.context())) != nullptr)
+      continue;
     if (c.capturesThis()) return std::string("lambda captures 'this'");
     if (!c.capturesVariable()) return std::string("unsupported lambda capture");
     const auto* vd = dyn_cast<VarDecl>(c.getCapturedVar());
@@ -1446,6 +1452,11 @@ Reason Checker::parallelTask(const CallParts& c, const std::string& shown, const
 Reason Checker::callsNow(const FunctionDecl& callee) const {
   std::string name = trustName(callee);
   if (parallelAlgorithm(callee)) return std::nullopt;  // STN-204
+  // STN-266: the predicate of a wait runs in the waiting thread, before the
+  // wait returns; LockRegions checks the call's form.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && conditions::conditionVariableRecord(m->getParent()) && m->getNameAsString() == "wait")
+    return std::nullopt;
   // STN-199: a conversion to std::function; its calls dispatch to this
   // function, so the callable is checked here (lambdaArguments,
   // callArgument).

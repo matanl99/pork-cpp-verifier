@@ -1,3 +1,4 @@
+#include "ConditionWait.hpp"
 #include "ArrayData.hpp"
 #include "LibraryOrigin.hpp"
 #include "FunctionPointer.hpp"
@@ -1877,6 +1878,7 @@ const FieldDecl* localcheck::selfLockingMutexOf(const CXXRecordDecl& decl) {
       mutex = f;
       continue;
     }
+    if (pork::conditions::conditionField(*f)) continue;  // STN-266
     if (f->isMutable()) return nullptr;
   }
   return mutex;

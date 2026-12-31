@@ -3,6 +3,7 @@
 // rules of LocalCheck and by the facts it gathers for other functions.
 #pragma once
 
+#include "ConditionWait.hpp"
 #include "Atomics.hpp"
 #include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
@@ -1288,6 +1289,7 @@ class TypeRules {
       }
       const FieldDecl* f = o.field;
       if (f == lockField) continue;  // STN-238
+      if (lockField != nullptr && pork::conditions::conditionField(*f)) continue;  // STN-266
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isMutable()) return field + " is mutable";
       const FieldKind kind = fieldKind(*f, *rd);

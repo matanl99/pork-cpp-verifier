@@ -1,4 +1,5 @@
 // Checker's rules for std::async, callees, user code, call parts, moves, ownership transfer.
+#include "ConditionWait.hpp"
 #include "Atomics.hpp"
 #include "PositionMode.hpp"
 #include "MutableLambda.hpp"
@@ -1230,6 +1231,23 @@ Reason Checker::recordCallee(const FunctionDecl& callee, bool dispatch) {
     if (!known) return "calls std::stop_token::" + n + ": only stop_requested() and stop_possible() (STN-211)";
     if (n == "stop_requested" || n == "stop_possible")
       callees_.emplace(usr, Callee{displayName(callee), "std::stop_token::" + n, true, ""});
+    return std::nullopt;
+  }
+  // STN-266: a condition variable field of a self-locking class, made and
+  // destroyed with *this, notified, and waited on in the one form
+  // LockRegions checks. Any other member stays rejected there.
+  if (const auto* m = dyn_cast<CXXMethodDecl>(&callee);
+      m != nullptr && conditions::conditionVariableRecord(m->getParent())) {
+    const std::string n = m->getNameAsString();
+    const auto* ctor = dyn_cast<CXXConstructorDecl>(m);
+    if ((ctor != nullptr && ctor->isDefaultConstructor()) || isa<CXXDestructorDecl>(m)) return std::nullopt;
+    const auto* mc = dyn_cast_or_null<CXXMemberCallExpr>(currentCall(callee));
+    const FieldDecl* field = mc != nullptr ? conditions::receiverField(*mc) : nullptr;
+    if (field == nullptr)
+      return "calls std::condition_variable::" + n +
+             " on something other than a condition variable field of *this (STN-266)";
+    if (auto r = conditions::memberReason(*mc, *m, field->getNameAsString())) return r;
+    callees_.emplace(usr, Callee{displayName(callee), "std::condition_variable::" + n, true, ""});
     return std::nullopt;
   }
   // STN-265: an atomic counter or flag, made, destroyed, and used through

@@ -1,4 +1,5 @@
 // The loan model's checker: known objects and positions, the effects of calls, what calls and lambdas store.
+#include "ConditionWait.hpp"
 #include "LibraryOrigin.hpp"
 #include "LocalMatches.hpp"
 #include "OwnerAssignment.hpp"
@@ -12,6 +13,10 @@
 #include <vector>
 
 using namespace clang;
+
+namespace pork::localcheck {
+const clang::FieldDecl* selfLockingMutexOf(const clang::CXXRecordDecl& decl);  // STN-238, LocalCheck.cpp
+}
 
 namespace pork::loancheck {
 
@@ -507,11 +512,41 @@ static std::vector<std::pair<unsigned, unsigned>> spanInputs(const FunctionDecl&
 }
 
 // Effects of a call: what is written, and do the reference operands overlap (G3)?
+// STN-266: a wait on a condition variable field releases the lock while it
+// blocks, and other threads may change every field of *this: each field is
+// changed at the wait, so a loan into one that is used after it fails. A
+// call on a condition variable field has no other effect on loans: the
+// guard a wait takes is the guard again when it returns, and the predicate
+// only reads (LockRegions). True for such a call.
+bool LoanChecker::conditionWait(const Expr* call, const State& s) {
+  const auto* mc = dyn_cast<CXXMemberCallExpr>(call);
+  const CXXMethodDecl* m = mc ? conditions::conditionMember(*mc) : nullptr;
+  const FieldDecl* cv = m ? conditions::receiverField(*mc) : nullptr;
+  if (cv == nullptr) return false;
+  if (m->getNameAsString() != "wait") return true;
+  const auto* owner = dyn_cast<CXXRecordDecl>(cv->getParent());
+  const FieldDecl* mutex = owner ? localcheck::selfLockingMutexOf(*owner) : nullptr;
+  if (mutex == nullptr) return false;
+  struct Note {
+    std::string& n;
+    ~Note() { n.clear(); }
+  } note{waitNote_};
+  waitNote_ = cv->getNameAsString();
+  for (const FieldDecl* f : cv->getParent()->fields()) {
+    if (f == mutex || conditions::conditionField(*f)) continue;
+    Place p = selfPlace();
+    p.path.push_back(f);
+    change(p, call, s);
+  }
+  return true;
+}
+
 void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   // STN-172: any call may point the one pointer field of a parameter
   // (oneSlot) elsewhere: through an argument, or through a lambda that
   // captures the parameter by reference, whose summary does not say so.
   forgetHeld(s);
+  if (conditionWait(call, s)) return;  // STN-266
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   const Effect effect = rule.effect;
   if (effect == Effect::identity) return identityCallEffects(call, s);
@@ -1122,6 +1157,12 @@ bool LoanChecker::aliasChecks(CallSite& c, State& s) {
   auto& firstArg = c.firstArg;
   auto& readOnlyLoans = c.readOnlyLoans;
   auto& refs = c.refs;
+  // STN-266: the predicate of a wait on a condition variable field captures
+  // this, and LockRegions limits it to reading fields other than the
+  // condition variable; conditionWait changes those fields at the wait.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(call); mc != nullptr && conditions::conditionMember(*mc) != nullptr &&
+                                                          conditions::receiverField(*mc) != nullptr)
+    return false;
   // copies: a const T& parameter whose value is read before the object is
   // changed.
   auto copiedIn = [&](std::size_t k) {
