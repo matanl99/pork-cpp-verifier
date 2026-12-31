@@ -429,6 +429,7 @@ class Translator {
   Text ownedStruct(const FieldDecl& f);
   std::string ownedDeref(const std::string& o, const FieldDecl& f);
   Text ownedValue(const FieldDecl& f, const Expr* e);
+  Text newValue(const CXXNewExpr& n, QualType t);
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);

@@ -586,6 +586,39 @@ std::string Translator::ownedDeref(const std::string& o, const FieldDecl& f) {
          "), &" + o + ".v))";
 }
 
+// The value a new-expression of a single T gives its object: new T(v),
+// new T{v}, new T{}, new T(), or a constructor or aggregate of a class.
+Text Translator::newValue(const CXXNewExpr& n, QualType t) {
+  const Expr* init = n.getInitializer();
+  if (init == nullptr) return fail("new-expression without an initializer (not translated yet)");
+  std::string v;
+  if (const auto* pl = dyn_cast<ParenListExpr>(init)) {
+    if (pl->getNumExprs() != 1) return fail("new-expression with these arguments (not translated yet)");
+    init = pl->getExpr(0);
+  }
+  if (const auto* il = dyn_cast<InitListExpr>(init); il != nullptr && !t->isRecordType()) {
+    if (il->getNumInits() == 0) {
+      TRY(z, valueInit(t));
+      v = z;
+    } else if (il->getNumInits() == 1) {
+      TRY(x, convertedTo(il->getInit(0), t));
+      v = x;
+    } else {
+      return fail("new-expression with these arguments");
+    }
+  } else if (t->isRecordType()) {
+    TRY(x, expr(init));
+    v = x;
+  } else if (isa<CXXScalarValueInitExpr, ImplicitValueInitExpr>(init)) {
+    TRY(z, valueInit(t));
+    v = z;
+  } else {
+    TRY(x, convertedTo(init, t));
+    v = x;
+  }
+  return v;
+}
+
 // Värdet som ett ägande fält får: new T(...), en nollpekare.
 Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
   TRY(ct, ownedStruct(f));
@@ -635,33 +668,7 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
            ", " + quoted(vectorGrowMessage("owning array")) + "); (" + ct + "){1, pork_len, {0}}; })";
   }
   if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
-  const Expr* init = n->getInitializer();
-  if (init == nullptr) return fail("new-expression without an initializer (not translated yet)");
-  std::string v;
-  if (const auto* pl = dyn_cast<ParenListExpr>(init)) {
-    if (pl->getNumExprs() != 1) return fail("new-expression with these arguments (not translated yet)");
-    init = pl->getExpr(0);
-  }
-  if (const auto* il = dyn_cast<InitListExpr>(init); il != nullptr && !t->isRecordType()) {
-    if (il->getNumInits() == 0) {
-      TRY(z, valueInit(t));
-      v = z;
-    } else if (il->getNumInits() == 1) {
-      TRY(x, convertedTo(il->getInit(0), t));
-      v = x;
-    } else {
-      return fail("new-expression with these arguments");
-    }
-  } else if (t->isRecordType()) {
-    TRY(x, expr(init));
-    v = x;
-  } else if (isa<CXXScalarValueInitExpr, ImplicitValueInitExpr>(init)) {
-    TRY(z, valueInit(t));
-    v = z;
-  } else {
-    TRY(x, convertedTo(init, t));
-    v = x;
-  }
+  TRY(v, newValue(*n, t));
   return "((" + ct + "){1, " + v + "})";
 }
 
