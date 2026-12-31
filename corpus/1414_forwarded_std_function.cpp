@@ -5,18 +5,18 @@
 #include <functional>
 
 // rules: STN-199
-// expect: stone: assuming dispatch std::function::operator()
+// expect: stone: assuming std::function::function
 static int call_wrapped(const std::function<int(int)>& f, int x) { return f(x); }
 
 // rules: STN-199
-// expect: stone: assuming dispatch std::function::operator()
+// expect: stone: assuming std::function::function
 static int forward_value(std::function<int(int)> f, int x) {
   int result = call_wrapped(f, x);
   return result + (f ? 1 : 0);
 }
 
 // rules: STN-199
-// expect: stone: assuming dispatch std::function::operator()
+// expect: stone: assuming std::function::function
 static int call_again(std::function<int(int)> f, int x) {
   int result = call_wrapped(f, x);
   if (f) result = f(result);
@@ -24,7 +24,7 @@ static int call_again(std::function<int(int)> f, int x) {
 }
 
 // rules: STN-199
-// expect: stone: assuming dispatch std::function::operator()
+// expect: stone: assuming std::function::function
 static int forward_reference(const std::function<int(int)>& f, int x) {
   int result = call_wrapped(f, x);
   return result + (f ? 1 : 0);
