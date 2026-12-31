@@ -1167,6 +1167,10 @@ class Translator {
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);
+  // call's forms before the callee (TranslatorCalls.cpp).
+  std::optional<Text> callForm(const CallExpr& c);
+  std::optional<Text> gcdLcmCall(const CallExpr& c);
+  std::optional<Text> assignmentCall(const CallExpr& c);
   std::optional<Text> stdMemberCall(const CallExpr& c, const CXXMethodDecl& member, const Expr* object, unsigned first);
   std::optional<Text> sizeAccessCall(const CallExpr& c, const FunctionDecl& callee);
   Text constructEach(const CXXConstructExpr& c, const ConstantArrayType& at, const CXXConstructorDecl& ctor);

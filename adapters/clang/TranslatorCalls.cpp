@@ -1036,7 +1036,10 @@ std::optional<Text> Translator::sizeAccessCall(const CallExpr& c, const Function
   return Text("((" + ct + ")" + **r + ")");
 }
 
-Text Translator::call(const CallExpr& c) {
+// call: the forms that are not calls of their callee in C: input that
+// is new at each evaluation, contract macros, copies and builtins
+// (nullopt: none of them).
+std::optional<Text> Translator::callForm(const CallExpr& c) {
   // SLV-152: each evaluation reads new input, including a repeated
   // execution of the same expression. No state ties two reads together.
   if (const auto* m = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee());
@@ -1112,6 +1115,11 @@ Text Translator::call(const CallExpr& c) {
   if (const FunctionDecl* f = c.getDirectCallee();
       f != nullptr && f->getCanonicalDecl() == fd_.getCanonicalDecl() && c.getBeginLoc().isValid())
     openRound("the recursive call", lineOf(c.getBeginLoc()));
+  return std::nullopt;
+}
+
+// call: std::gcd and std::lcm, with their preconditions.
+std::optional<Text> Translator::gcdLcmCall(const CallExpr& c) {
   if (const auto* f = c.getDirectCallee(); f && c.getNumArgs() == 2 && library::systemDeclaration(*f)) {
     const std::string n = f->getQualifiedNameAsString();
     if (n == "std::gcd" || n == "std::lcm") {
@@ -1145,6 +1153,11 @@ Text Translator::call(const CallExpr& c) {
       return code + "(" + ct + ")" + x + "; })";
     }
   }
+  return std::nullopt;
+}
+
+// call: a memberwise assignment (operator=).
+std::optional<Text> Translator::assignmentCall(const CallExpr& c) {
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
                                                         uniqueSpec(oc->getArg(0)->getType()) != nullptr)
     if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-77: förstör det gamla
@@ -1167,6 +1180,14 @@ Text Translator::call(const CallExpr& c) {
     TRY(r, movedValue(oc->getArg(1)));
     return "(" + l + " = " + r + ")";
   }
+  return std::nullopt;
+}
+
+
+Text Translator::call(const CallExpr& c) {
+  if (auto r = callForm(c)) return *r;
+  if (auto r = gcdLcmCall(c)) return *r;
+  if (auto r = assignmentCall(c)) return *r;
   const FunctionDecl* callee = c.getDirectCallee();
   if (auto r = callee == nullptr ? functionPointerCall(c) : std::nullopt) return *r;  // SLV-160
   if (callee == nullptr) return fail("indirect call");
