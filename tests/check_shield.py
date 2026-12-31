@@ -268,3 +268,43 @@ int half__int(int x) {
             assert report["level"] == level and not report["gaps"], (name, report)
             assert "a lambda it writes" not in row.get("reason", ""), (name, row)
         assert "division by zero" in row["reason"], row
+
+        # SHD-18: a proved declared exit keeps its level, with its clause in
+        # the row and in the list of declared exits; an unproved
+        # declaration has neither and is judged by its verdict.
+        (root / "exits.cpp").write_text("""#include <pork/annotations.hpp>
+#include <stdexcept>
+int count(int n) {
+  PORK_THROWS_IF(std::runtime_error, n < 0);
+  PORK_POST(int r, r == n && r >= 0);
+  if (n < 0) throw std::runtime_error("negative");
+  return n;
+}
+int narrow(int n) {
+  PORK_THROWS_IF(std::runtime_error, n < -1);
+  if (n < 0) throw std::runtime_error("negative");
+  return n;
+}
+""")
+        build("exits", sources=["exits.cpp"], product="library", stdlib="libstdc++")
+        exits = ["--shield=exits", "--silver", "--silver-jobs=1", "--no-silver-cache"]
+        report = json.loads(command(pork, *exits, "--shield-json"))
+        rows = {r["name"]: r for r in report["functions"]}
+        # narrow limits the product to Stone in both forms, whatever count gets.
+        assert report["complete"] and report["level"] == "stone", report
+        assert rows["narrow"]["level"] == "stone" and rows["narrow"]["limiting"] and "exit" not in rows["narrow"], rows
+        listed = [e["name"] for e in report["declared_exits"]]
+        text = command(pork, *exits)
+        lines = text.splitlines()
+        assert lines[0].startswith("Shield: stone") and lines[-1] == lines[0], text
+        assert any(t.endswith(" narrow: stone (limiting) (interface)") for t in lines), text
+        if "declared exceptional exits (PORK_THROWS_IF)" in rows["count"]["reason"]:
+            # Silver does not yet publish a declared exit: no clause anywhere.
+            assert "exit" not in rows["count"] and listed == [] and "declared exits:" not in text, report
+        else:
+            assert rows["count"]["level"] == "silver", rows
+            assert rows["count"]["exit"] == {"type": "std::runtime_error", "guard": "n < 0"}, rows
+            assert listed == ["count"] and report["declared_exits"][0]["interface"], report
+            assert any(t.endswith(" count: silver (throws std::runtime_error if n < 0) (interface)")
+                       for t in text.splitlines()), text
+            assert "declared exits:\n  count: throws std::runtime_error if n < 0\n    interface: " in text, text

@@ -298,15 +298,8 @@ ShieldResult result(const Run& run, const InventoryFile& data, LevelName top,
         verdict.reason = "a lambda it writes is code of the product, which may run it with other values than the "
                          "function's own calls do: its proof does not cover them (SHD-15)";
       }
-      // SLV-249: the assessment does not carry a declared exit's clause yet,
-      // so it does not rest on the proof.
-      if (!verdict.provedExitType.empty() && levelOf(verdict) && *levelOf(verdict) != Level::stone) {
-        verdict.kind = Verdict::Kind::stone;
-        verdict.bronze.reset();
-        verdict.gold = {};
-        verdict.reason = "it declares an exceptional exit (throws " + verdict.provedExitType + " if " +
-                         verdict.provedExitGuard + "), which the assessment does not carry yet (SLV-249)";
-      }
+      // SHD-18: a proved declared exit is part of the proved contract; the
+      // row and the list of declared exits show it.
       evidence.push_back({item.function, verdict, f.result->second, f.references, f.analysedCalls, f.unlisted});
     }
   }
@@ -407,6 +400,12 @@ ShieldResult result(const Run& run, const InventoryFile& data, LevelName top,
     row.assumesContract = std::ranges::any_of(
         v.assumptions, [](const Assumption& a) { return a.kind == AssumptionKind::contract; });
     row.interface = run.interface.contains(key.usr);
+    // SHD-18: the clause only on a row Silver or above (proved for, and
+    // with it Stone, has none).
+    if (!v.provedExitType.empty() && level && *level != Level::stone && *level != Level::bronze) {
+      row.exitType = v.provedExitType;
+      row.exitGuard = v.provedExitGuard;
+    }
     if (auto it = report.uncovered.find(key); it != report.uncovered.end()) row.uncovered = demangled(it->second);
     if (auto it = report.unlisted.find(key); it != report.unlisted.end()) row.unlisted = demangled(it->second);
     row.trusted = report.trusted.contains(key);

@@ -62,6 +62,7 @@ struct ShieldResult {
     std::vector<std::string> preconditions, assumptions;
     bool assumesContract = false;
     bool interface = false;  // SHD-17: an interface function (JSON: in a library product)
+    std::string exitType, exitGuard;  // SHD-18: a proved declared exit, on a Silver row or above
     std::optional<std::vector<std::string>> uncovered, unlisted;
     bool trusted = false;
     std::optional<std::string> definitionText, declaredEffect;

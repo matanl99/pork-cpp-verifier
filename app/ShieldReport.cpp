@@ -96,6 +96,7 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
       }
     }
     os << "  " << leading(color, badge) << row.object << " " << row.name << ": " << row.status
+       << (row.exitType.empty() ? "" : " (throws " + row.exitType + " if " + row.exitGuard + ")")
        << (row.limiting ? " (limiting)" : "") << (row.interface ? " (interface)" : "") << '\n';
     if (!row.provedFor.empty()) os << "    proved for " << row.provedFor << '\n';
     if (row.sizeBound) os << "    up to " << row.sizeBound << " elements\n";
@@ -130,6 +131,17 @@ void writeText(std::ostream& os, const ShieldResult& r, bool color) {
     levels[i].shown = levels[i].reached != 0 || i == 6 || (i == 3 && atLeast(r.top, LevelName::gold)) ||
                       (i == 4 && r.top == LevelName::diamond);
   TextReport::summary(os, color, VerdictStyle::both, total, levels);
+  // SHD-18: the product functions whose rows carry a proved declared exit.
+  bool exitsShown = false;
+  for (const auto& row : r.rows) {
+    if (row.exitType.empty()) continue;
+    if (!exitsShown) os << "declared exits:\n";
+    exitsShown = true;
+    os << "  " << row.name << ": throws " << row.exitType << " if " << row.exitGuard << '\n';
+    if (row.interface)
+      os << "    interface: the client's call must handle or propagate it unless it proves the guard false "
+            "(SLV-246)\n";
+  }
   verdictLine(os, color, r);
 }
 
@@ -169,6 +181,7 @@ void writeJson(llvm::raw_ostream& os, const ShieldResult& r) {
              {"assumptions", strings(row.assumptions)}, {"reason", row.reason}, {"gold_detail", row.goldDetail},
              {"flow_declared", row.flow.has_value()}, {"flow_error", row.flow.value_or("")}};
     if (r.library) o["interface"] = row.interface;
+    if (!row.exitType.empty()) o["exit"] = Object{{"type", row.exitType}, {"guard", row.exitGuard}};
     if (row.uncovered) o["uncovered"] = strings(*row.uncovered);
     if (row.unlisted) o["unlisted"] = strings(*row.unlisted);
     if (row.trusted) {
@@ -183,6 +196,15 @@ void writeJson(llvm::raw_ostream& os, const ShieldResult& r) {
                                {"runtime", true},
                                {"proved", f.proved}, {"not_stone", f.notStone}});
   out["functions"] = std::move(functions);
+  // SHD-18: the list of proved declared exits.
+  Array exits;
+  for (const auto& row : r.rows) {
+    if (row.exitType.empty()) continue;
+    Object e{{"name", row.name}, {"usr", row.usr}, {"type", row.exitType}, {"guard", row.exitGuard}};
+    if (r.library) e["interface"] = row.interface;
+    exits.push_back(std::move(e));
+  }
+  out["declared_exits"] = std::move(exits);
   os << Value(std::move(out)) << '\n';
 }
 

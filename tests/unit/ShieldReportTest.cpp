@@ -114,5 +114,55 @@ TEST(ShieldReport, ACountedContractWithoutAFileHasNoHash) {
   EXPECT_TRUE((*contracts)[1].getAsObject()->get("sha256")->getAsNull().has_value());
 }
 
+// SHD-18: a row with a proved declared exit shows its clause, and the
+// report lists such rows; an interface row says what the client must do.
+TEST(ShieldReport, ProvedDeclaredExitsHaveAClauseAndAListOfTheirOwn) {
+  ShieldResult r;
+  r.artifact = "abc";
+  r.complete = true;
+  r.level = Level::silver;
+  r.library = true;
+  ShieldResult::Row count;
+  count.name = "count";
+  count.usr = "c:@F@count#I#";
+  count.object = "unit1.o";
+  count.status = "silver";
+  count.interface = true;
+  count.exitType = "std::runtime_error";
+  count.exitGuard = "n < 0";
+  ShieldResult::Row plain;
+  plain.name = "plain";
+  plain.object = "unit1.o";
+  plain.status = "silver";
+  r.rows = {count, plain};
+  std::ostringstream text;
+  writeText(text, r, /*color=*/false);
+  const std::string s = text.str();
+  EXPECT_TRUE(s.contains("  unit1.o count: silver (throws std::runtime_error if n < 0) (interface)\n")) << s;
+  EXPECT_TRUE(s.contains("  unit1.o plain: silver\n")) << s;
+  EXPECT_TRUE(s.contains("declared exits:\n  count: throws std::runtime_error if n < 0\n    interface: the client's "
+                         "call must handle or propagate it unless it proves the guard false (SLV-246)\n"))
+      << s;
+  const auto o = json(r);
+  const auto* functions = o.getArray("functions");
+  ASSERT_NE(functions, nullptr);
+  const auto* exit = (*functions)[0].getAsObject()->getObject("exit");
+  ASSERT_NE(exit, nullptr);
+  EXPECT_EQ(exit->getString("type"), "std::runtime_error");
+  EXPECT_EQ(exit->getString("guard"), "n < 0");
+  EXPECT_EQ((*functions)[1].getAsObject()->getObject("exit"), nullptr);
+  const auto* exits = o.getArray("declared_exits");
+  ASSERT_NE(exits, nullptr);
+  ASSERT_EQ(exits->size(), 1u);
+  EXPECT_EQ((*exits)[0].getAsObject()->getString("name"), "count");
+  EXPECT_EQ((*exits)[0].getAsObject()->getBoolean("interface"), true);
+  // Without such a row, no list in the text and an empty one in JSON.
+  r.rows = {plain};
+  std::ostringstream none;
+  writeText(none, r, /*color=*/false);
+  EXPECT_FALSE(none.str().contains("declared exits:"));
+  EXPECT_EQ(json(r).getArray("declared_exits")->size(), 0u);
+}
+
 }  // namespace
 }  // namespace pork::shield
