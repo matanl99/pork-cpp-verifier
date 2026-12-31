@@ -140,6 +140,33 @@ TEST(FuzzReachProver, AssumeIsRespected) {
   EXPECT_EQ(cbmc.calls, 1);
 }
 
+// SLV-88: a failed model limit ends the run, as the provers assume the limit after
+// checking it: a marker after a limit that never holds is not reached
+// within the model, and the program goes to cbmc.
+TEST(FuzzReachProver, FailedLimitEndsTheRun) {
+  Fake cbmc(kNoneReached);
+  FuzzReachProver p(options(), cbmc);
+  std::string q = program(false);
+  q.replace(q.find("  if (k >= 0 && k < 3)"), 0, "  PORK_LIMIT(k < -10, \"test model limit\");\n");
+  EXPECT_EQ(p.prove(q), kNoneReached);
+  EXPECT_EQ(cbmc.calls, 1);
+  EXPECT_EQ(p.allReached(), 0u);
+}
+
+// A limit that holds for some inputs keeps those runs, and the markers
+// reached before a failed limit stay reached.
+TEST(FuzzReachProver, LimitThatHoldsKeepsTheRun) {
+  Fake cbmc(std::unexpected(ProverError{"cbmc timed out", true}));
+  FuzzReachProver p(options(), cbmc);
+  std::string q = program(false);
+  q.replace(q.find("  if (k >= 0 && k < 3)"), 0, "  PORK_LIMIT(k < 2, \"test model limit\");\n");
+  auto r = p.prove(q);
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r->size(), 2u);
+  EXPECT_EQ(cbmc.calls, 0);
+  EXPECT_EQ(p.allReached(), 1u);
+}
+
 // A called function's markers count too (SLV-52, SLV-88): the runs used to
 // answer with the root's only, and the caller failed on the callee's statements.
 const char* kCallee =
