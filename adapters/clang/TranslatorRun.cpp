@@ -254,6 +254,124 @@ std::expected<void, std::string> Translator::readContractPrologue(RunState& s) {
   return {};
 }
 
+namespace {
+
+// SLV-19: the nested predicate must be repeatable, including calls made
+// by it. Accept only expressions over value fields, scalar parameters
+// and constants. In particular a const method alone is no guarantee.
+const Expr* singleReturn(const CXXMethodDecl& method) {
+  const auto* body = dyn_cast_or_null<CompoundStmt>(method.getBody());
+  if (!body || body->size() != 1) return nullptr;
+  const auto* ret = dyn_cast<ReturnStmt>(*body->body_begin());
+  return ret ? ret->getRetValue() : nullptr;
+}
+
+bool repeatable(const Expr* e, unsigned& fuel) {
+  if (!e || !fuel || e->getType().isVolatileQualified()) return false;
+  --fuel;
+  if (isa<CXXThisExpr, IntegerLiteral, FloatingLiteral, CXXBoolLiteralExpr>(e)) return true;
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e)) {
+    const auto* v = dyn_cast<VarDecl>(ref->getDecl());
+    return isa<EnumConstantDecl>(ref->getDecl()) ||
+           (v && (isa<ParmVarDecl>(v) || v->isConstexpr()) && v->getType()->isArithmeticType());
+  }
+  if (const auto* m = dyn_cast<MemberExpr>(e))
+    return isa<FieldDecl>(m->getMemberDecl()) && repeatable(m->getBase(), fuel);
+  if (const auto* p = dyn_cast<ParenExpr>(e)) return repeatable(p->getSubExpr(), fuel);
+  if (const auto* c = dyn_cast<ImplicitCastExpr>(e)) return repeatable(c->getSubExpr(), fuel);
+  if (const auto* u = dyn_cast<UnaryOperator>(e))
+    return (u->getOpcode() == UO_LNot || u->getOpcode() == UO_Minus) && repeatable(u->getSubExpr(), fuel);
+  if (const auto* b = dyn_cast<BinaryOperator>(e))
+    return (b->isComparisonOp() || b->isLogicalOp()) && repeatable(b->getLHS(), fuel) &&
+           repeatable(b->getRHS(), fuel);
+  const auto* call = dyn_cast<CallExpr>(e);
+  if (!call) return false;
+  const auto* method = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+  if (!method || !method->isConst() || method->isVirtual() || method->isVolatile() ||
+      hasAnnotation(*method, Annotation::trusted)) return false;
+  const auto* member = dyn_cast<CXXMemberCallExpr>(call);
+  if (member && !repeatable(member->getImplicitObjectArgument(), fuel)) return false;
+  for (const Expr* arg : call->arguments())
+    if (!repeatable(arg, fuel)) return false;
+  if (optionalSpec(method->getParent()))
+    return (isa<CXXConversionDecl>(method) && method->getReturnType()->isBooleanType()) ||
+           method->getOverloadedOperator() == OO_Star;
+  if (!member || !method->isInstance() || pork::library::systemDeclaration(*method) ||
+      !method->getReturnType()->isBooleanType())
+    return false;
+  for (const auto* p : method->parameters())
+    if (!p->getType()->isArithmeticType()) return false;
+  return repeatable(singleReturn(*method), fuel);
+}
+
+}  // namespace
+
+// Both translations must visit the same invariants, on the same owned
+// fields. Do not follow references or admit another implicit invariant
+// below a checked leaf. Leave all unfamiliar representations alone.
+bool Translator::reusableInside(const CXXMethodDecl& inv) {
+  if (options_.gold || options_.outsideContracts || contractOf_ || declaredExit_ ||
+      !inv.isConst() || inv.isVolatile() ||
+      inv.isVirtual() ||
+      inv.getNumParams() || !inv.getReturnType()->isBooleanType() || !singleReturn(inv) ||
+      isTrustedCallee(inv) || constSelfPointer(inv) || inv.getParent()->getNumBases()) return false;
+  unsigned fuel = 512;
+  bool found = false;
+  auto owned = [&](auto&& visit, QualType t, unsigned depth, bool below) -> bool {
+    if (!fuel || depth > 8 || t->isReferenceType() || t.isVolatileQualified()) return false;
+    --fuel;
+    if (t->isArithmeticType() || t->isEnumeralType()) return true;
+    if (const auto* at = ownedArray(t)) return visit(visit, at->getElementType(), depth + 1, below);
+    const auto* rd = t->getAsCXXRecordDecl();
+    if (!rd || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (const auto* spec = optionalSpec(rd)) return visit(visit, optionalValue(*spec), depth + 1, below);
+    if (const auto* spec = vectorSpec(rd)) return visit(visit, optionalValue(*spec), depth + 1, below);
+    if (pork::library::systemDeclaration(*rd) || rd->isUnion() || rd->isPolymorphic() || rd->getNumBases())
+      return false;
+    if (depth) {
+      if (const auto* leaf = invariantOf(t)) {
+        if (below || invariantHelper(*leaf, fd_) || invariantHelper(*leaf, inv) || !leaf->isConst() ||
+            leaf->isVolatile() || leaf->getNumParams() || !leaf->getReturnType()->isBooleanType() ||
+            leaf->isVirtual() || isTrustedCallee(*leaf) || constSelfPointer(*leaf) ||
+            !repeatable(singleReturn(*leaf), fuel)) return false;
+        found = true;
+        below = true;
+      }
+    }
+    for (const auto* f : rd->fields())
+      if (f->isMutable() || owning_.owning(f) || !visit(visit, f->getType(), depth + 1, below)) return false;
+    return true;
+  };
+  return owned(owned, selfTypeOf(inv), 0, false) && found;
+}
+
+// Consume a pair together. The scope lasts for these two checks only.
+// An assertion can fail and execution continue, so pass the actual bit.
+// A different translation unit may lack the specialized entry point.
+std::string Translator::invariantChecks(const std::vector<Cond>& conditions, bool assume, bool location) {
+  auto check = [&](const Cond& c, const std::string& value) {
+    return (location ? c.line : "") + (assume ? "  __CPROVER_assume(" + value + ");\n"
+                                              : "__CPROVER_assert(" + value + ", " + quoted(c.what) + ");\n");
+  };
+  std::string text;
+  for (std::size_t i = 0; i < conditions.size(); ++i) {
+    const auto& c = conditions[i];
+    if (i + 1 == conditions.size() || conditions[i + 1].withInside.empty()) {
+      text += check(c, c.text);
+      continue;
+    }
+    const auto& next = conditions[++i];
+    const std::string callee = next.text.substr(0, next.text.find('('));
+    text += "#if defined(PORK_INSIDE_" + callee + ") && !defined(PORK_FREE_INSIDE) && "
+            "!defined(PORK_REACH_" + callee + ") && !defined(PORK_VECTOR_B)\n";
+    text += (location ? c.line : "") + "{ _Bool pork_inside = " + c.text + ";\n";
+    text += check(c, "pork_inside") + check(next, next.withInside) + "}\n#else\n";
+    text += check(c, c.text) + check(next, next.text) + "#endif\n";
+  }
+  return text;
+}
+
 // Typinvarianter: förvillkor för parametrar och *this, eftervillkor för
 // T&-parametrar, *this i en icke-const-metod och resultatet (s.invPost).
 // De står först i s.pre, i parameterordning (s.invariantsAt), och antas och
@@ -272,8 +390,10 @@ std::expected<void, std::string> Translator::addTypeInvariants(RunState& s, cons
     // counters, or a std::array or std::vector alone makes them differ.
     const unsigned loopsBefore = loops_;
     std::string owned = nestedInvariants(t, value, ownTypes);
+    bool paired = false;
     loops_ = loopsBefore;
     if (std::string nested = nestedInvariants(t, value, types, 0, true); !nested.empty()) {
+      paired = nested == owned;
       std::string which;
       for (const std::string& n : types) which += (which.empty() ? "'" : ", '") + n + "'";
       std::string what = "invariant of " + which + " inside '" + name + "'";
@@ -289,10 +409,14 @@ std::expected<void, std::string> Translator::addTypeInvariants(RunState& s, cons
     out_.contractCallees.insert(usrOf(*inv));
     std::string call = cFunctionName(*inv) + "(" + (constSelfPointer(*inv) ? "&(" + value + ")" : value) + ")";
     std::string type = inv->getParent()->getQualifiedNameAsString();
+    std::string checked;
+    if (paired && reusableInside(*inv))
+      checked = cFunctionName(*inv) + "__inside(" + value + ", pork_inside)";
     if (before)
       s.pre.insert(s.pre.begin() + static_cast<std::ptrdiff_t>(s.invariantsAt++),
-                 {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'"});
-    if (after) s.invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'"});
+                   {lineOf(fd_.getLocation()), call, "invariant of '" + type + "' on entry to '" + displayName(fd_) + "'", false, checked});
+    if (after)
+      s.invPost.push_back({"", call, "invariant of '" + type + "' on exit from '" + displayName(fd_) + "'", false, checked});
   };
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && objectMember(md))
     // SLV-93: en destruktor avslutar objektets livstid: invarianten gäller
@@ -430,10 +554,11 @@ std::expected<void, std::string> Translator::addSavedValues(RunState& s) {
     keptChecks += (keptChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert((") + k.text + ") == " + k.name +
                   ", " + quoted(k.what) + ");";
   if (!keptChecks.empty()) postCheck_ = keptChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
-  std::string invChecks;
-  for (const Cond& c : s.invPost)
-    invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
-  if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
+  if (!s.invPost.empty()) {
+    std::string checks = invariantChecks(s.invPost, false, false);
+    if (postCheck_.empty()) checks.pop_back();
+    postCheck_ = checks + postCheck_;
+  }
   return {};
 }
 
@@ -497,14 +622,16 @@ Text Translator::translateBody(RunState& s) {
 std::string Translator::defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name,
                                        bool assume) {
   std::string text = s.where + frame.ret + " " + name + "(" + frame.params + ")\n{\n";
-  for (const Cond& c : s.pre) {
-    // SLV-52: a second reachability run leaves these out, to tell a line
-    // that they rule out from one beyond the model's bounds.
-    const bool optional = assume && c.inside;
-    if (optional) text += "#ifndef PORK_FREE_INSIDE\n";
-    text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
-                             : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
-    if (optional) text += "#endif\n";
+  if (!assume) {
+    text += invariantChecks(s.pre, false, true);
+  } else {
+    for (const Cond& c : s.pre) {
+      // SLV-52: a second reachability run leaves these out, to tell a line
+      // that they rule out from one beyond the model's bounds.
+      if (c.inside) text += "#ifndef PORK_FREE_INSIDE\n";
+      text += c.line + "__CPROVER_assume(" + c.text + ");\n";
+      if (c.inside) text += "#endif\n";
+    }
   }
   if (assume) text += s.gated;
   // SLV-133: a precondition that Silver tries for a tip.
@@ -531,7 +658,25 @@ void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
     // or contract (ESBMC refuses an implicit declaration).
     out_.prototype += "_Bool " + out_.name + "__holds(" + frame.params + ");\n";
   }
-  out_.definition = lambdaDefs_ + s.holds + defineFunction(s, frame, out_.name, false);
+  // A direct call still evaluates the nested invariants itself. Only
+  // adjacent generated checks can supply the result. The root entry,
+  // including its optional inside assumption, stays independent.
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
+  if (md && self_ == Self::value && s.posts.empty() && s.kept.empty() && s.pre.size() == 1 && s.pre.front().inside &&
+      hasAnnotation(*md, Annotation::invariant) && reusableInside(*md)) {
+    const std::string name = out_.name + "__inside";
+    TranslationHarness checked = frame;
+    checked.params += ", _Bool pork_inside";
+    out_.prototype += "#define PORK_INSIDE_" + out_.name + " 1\n" + frame.ret + " " + name +
+                      "(" + checked.params + ");\n";
+    auto specialized = s;
+    specialized.pre.front().text = "pork_inside";
+    out_.definition = lambdaDefs_ + defineFunction(specialized, checked, name, false);
+    out_.definition += s.where + frame.ret + " " + out_.name + "(" + frame.params + ")\n{\n  return " +
+                       name + "(self, " + s.pre.front().text + ");\n}\n";
+  } else {
+    out_.definition = lambdaDefs_ + s.holds + defineFunction(s, frame, out_.name, false);
+  }
 }
 
 // The text of the contract version (buildContract), and on the way the
@@ -539,7 +684,7 @@ void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
 Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
   std::string head = declaredExit_ ? s.where + exitSignature_ + "\n{\n"
                                    : s.where + frame.ret + " " + out_.name + "(" + frame.params + ")\n{\n";
-  for (const Cond& p : s.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+  head += invariantChecks(s.pre, false, true);
   for (unsigned i : nonNullParams_)
     head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
          quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
@@ -609,7 +754,7 @@ Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
   // and restriction query, never in the two-s.candidate comparison.
   const auto resultAt = c.size();
   c += resultConstraints;
-  for (const Cond& p : s.invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
+  c += invariantChecks(s.invPost, true, false);
   for (const RunState::Kept& k : s.kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
   if (!s.posts.empty()) {
     TRY(post, postText(s.posts, "pork_result", PostUse::assume));

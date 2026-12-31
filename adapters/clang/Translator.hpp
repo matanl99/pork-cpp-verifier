@@ -306,7 +306,11 @@ class Translator {
   struct Cond {
     std::string line, text, what;
     bool inside = false;  // an invariant of the objects inside an input (SLV-19)
+    // Alternate call using the immediately preceding nested invariant result.
+    std::string withInside{};
   };
+  bool reusableInside(const CXXMethodDecl& inv);
+  static std::string invariantChecks(const std::vector<Cond>& conditions, bool assume, bool location);
   bool binaryFloat(QualType t) const;
   std::expected<void, std::string> buildHarness(const TranslationSignature&, TranslationHarness&);
   void buildOracle(const TranslationSignature&, const TranslationHarness&);
