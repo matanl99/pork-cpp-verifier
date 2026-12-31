@@ -6528,7 +6528,10 @@ type of <stdexcept> (STN-83), std::bad_alloc, the exceptions of the
 vocabulary types (std::bad_optional_access, std::bad_variant_access,
 std::bad_expected_access<E> of any E, std::bad_any_cast and its base
 std::bad_cast: [optional.bad.access], [variant.bad.access], [expected.bad],
-[any.bad.any.cast], all derived from std::exception) or an exception class of the
+[any.bad.any.cast], all derived from std::exception), std::system_error
+and std::filesystem::filesystem_error (what the <system_error> and
+<filesystem> functions without an error_code& throw, [syserr.syserr],
+[fs.class.filesystem.error]) or an exception class of the
 program's own (STN-83); a handler for an own class may read its fields
 (`e.column`). A handler by value, by
 non-const reference or for any other type, a function-try-block of a

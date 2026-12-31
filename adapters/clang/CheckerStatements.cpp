@@ -555,7 +555,11 @@ bool Checker::catchableType(const CXXRecordDecl& rd) {
       // get, any_cast and std::expected::value throw; all derive from
       // std::exception.
       "std::bad_optional_access", "std::bad_variant_access", "std::bad_expected_access", "std::bad_any_cast",
-      "std::bad_cast"};
+      "std::bad_cast",
+      // [syserr.syserr], [fs.class.filesystem.error]: what the <system_error>
+      // and <filesystem> functions without an error_code& throw; a
+      // filesystem_error is a system_error, which is a runtime_error.
+      "std::system_error", "std::filesystem::filesystem_error"};
   if (pork::library::systemDeclaration(rd) && allowed.contains(rd.getQualifiedNameAsString()))
     return true;
   return ownException(&rd);  // the thrower checked the class

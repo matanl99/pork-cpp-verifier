@@ -26,6 +26,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::ranges::copy` and `std::ranges::transform` into a back_inserter
   are not translated yet.
 
+- **Stone: handlers for std::system_error and filesystem_error**
+  (STN-175). `catch (const std::system_error&)` and
+  `catch (const std::filesystem::filesystem_error&)` are accepted as the
+  <stdexcept> handlers are: the exception is used only in `e.what()`. By
+  value, by non-const reference and `e.code()` stay rejected.
+
 - **Silver: std::chrono durations and time points** (SLV-232). A
   function with a `std::chrono::duration` or `time_point` was "type
   std::chrono::duration<long> (trusted type) is not supported yet". The
