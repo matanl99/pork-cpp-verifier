@@ -1752,6 +1752,8 @@ class Translator {
   const CXXRecordDecl* recordNamed(const std::string& qualified) const;
   std::optional<Text> exitStatement(const Stmt* s, const std::string& at);
   Text exitCall(const Stmt* s, const CallExpr& call, const ExceptionalExit& exit, const std::string& at);
+  Text exitReceiver(const CXXMemberCallExpr& call);
+  bool plainLocalObject(const VarDecl& v) const;
   const CallExpr* exitResult_ = nullptr;
   std::string exitValue_;
   std::string exitGuard_;

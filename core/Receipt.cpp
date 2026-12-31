@@ -131,7 +131,9 @@ namespace {
 // when it cannot be carried: not proved, a condition that calls another
 // function, or a guard that does not fit on one line.
 std::string exitContract(const FunctionFacts& f, const Verdict& v) {
-  if (v.kind != Verdict::Kind::silver || v.provedExitType.empty() || !v.provedFor.empty() || !f.c || !*f.c)
+  // SLV-249: only a free function; a member's exit stays at most Stone.
+  if (v.kind != Verdict::Kind::silver || v.provedExitType.empty() || !v.provedFor.empty() || !f.c || !*f.c ||
+      !f.record.empty())
     return "";
   const CFunction& c = **f.c;
   if (c.exitType != v.provedExitType || c.contract.empty() || !c.contractCallees.empty() ||

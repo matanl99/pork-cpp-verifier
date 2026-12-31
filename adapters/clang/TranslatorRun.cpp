@@ -1188,6 +1188,8 @@ std::expected<CFunction, std::string> Translator::run() {
     // marker tells Silver that Gold was asked, so gold() can say why; it is
     // never run.
     if (options_.gold && out_.goldEntry.empty() && declaredNoReturn(fd_)) out_.goldEntry = std::string(kNoNormalExit);
+    // The model's bounds, for a receiver whose class has a string field.
+    addBoundDecls();
     return out_;
   }
   buildDefinition(state, frame);

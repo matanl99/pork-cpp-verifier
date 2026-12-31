@@ -619,6 +619,16 @@ TEST(Receipt, ProvedDeclaredExitCarriesItsExceptionalContract) {
   EXPECT_FALSE(text.contains("throws-if"));
   EXPECT_FALSE(text.contains("  c "));
   f.localOwnership = false;
+  // SLV-249: a member function (here a const method of Counter) keeps the
+  // Stone export, with its throws assumption, even when proved.
+  f.record = "Counter";
+  text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},
+                            [](const FunctionFacts&) { return true; });
+  EXPECT_TRUE(text.contains("  level stone\n")) << text;
+  EXPECT_FALSE(text.contains("throws-if"));
+  EXPECT_FALSE(text.contains("  c "));
+  EXPECT_TRUE(text.contains("  assuming throws std::runtime_error\n"));
+  f.record.clear();
   // A guard that does not fit on one line: Stone, without a contract.
   v.provedExitGuard = "n <\n 0";
   text = pork::writeReceipt({{f.usr, f}}, {{f.usr, v}}, {}, Receipts{}, "1.0", "liba.a", "ab", {},

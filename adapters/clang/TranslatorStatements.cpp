@@ -1045,7 +1045,8 @@ bool Translator::exitScope(const Stmt* s) const {
   if (const auto* ds = dyn_cast<DeclStmt>(s))
     for (const Decl* decl : ds->decls())
       if (const auto* v = dyn_cast<VarDecl>(decl))
-        if (!v->hasLocalStorage() || !v->getType()->isIntegralOrEnumerationType()) return false;
+        if (!v->hasLocalStorage() || !(v->getType()->isIntegralOrEnumerationType() || plainLocalObject(*v)))
+          return false;
   if (const auto* ref = dyn_cast<DeclRefExpr>(s))
     if (const auto* v = dyn_cast<VarDecl>(ref->getDecl()))
       if (v->getType().isVolatileQualified() || (!v->hasLocalStorage() && !v->isUsableInConstantExpressions(ctx_)))
@@ -1053,6 +1054,21 @@ bool Translator::exitScope(const Stmt* s) const {
   for (const Stmt* child : s->children())
     if (!exitScope(child)) return false;
   return true;
+}
+
+// SLV-246: a local object of an aggregate class with integer fields
+// only, initialized without a constructor (`Counter c{3}`): nothing runs
+// when it goes out of scope, so an exceptional transfer leaves no
+// cleanup behind (the receiver of a const method, SLV-244).
+bool Translator::plainLocalObject(const VarDecl& v) const {
+  const QualType t = v.getType();
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || t.isVolatileQualified() || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (!rd->isAggregate() || !rd->hasTrivialDestructor() || rd->isUnion() || rd->getNumBases() != 0) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (!f->getType()->isIntegerType() || f->isBitField() || f->isMutable()) return false;
+  return v.getInit() == nullptr || isa<InitListExpr>(v.getInit()->IgnoreImplicit());
 }
 
 // SLV-246: only a direct call with a visible declaration has a known
@@ -1078,7 +1094,12 @@ const CXXRecordDecl* Translator::recordNamed(const std::string& qualified) const
 }
 
 std::optional<ExceptionalExit> Translator::calleeExit(const FunctionDecl* fd) const {
-  if (!fd || isa<CXXMethodDecl>(fd) || isTrustedCallee(*fd)) return std::nullopt;
+  if (!fd || isTrustedCallee(*fd)) return std::nullopt;
+  // SLV-244: a static member function, or a const non-virtual method of
+  // this run (the receipts carry free functions only).
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd);
+      md != nullptr && !md->isStatic() && (!md->isConst() || md->isVirtual() || !fd->isDefined()))
+    return std::nullopt;
   // SLV-249: a function this unit does not define, whose exit a receipt or
   // the unit that defines it gives. A type this unit does not declare
   // cannot be caught or declared here: the call has no continuation.
@@ -1112,9 +1133,11 @@ std::optional<Text> Translator::exitStatement(const Stmt* s, const std::string& 
 Text Translator::exitCall(const Stmt* s, const CallExpr& call, const ExceptionalExit& exit, const std::string& at) {
   const FunctionDecl* callee = call.getDirectCallee();
   const auto* thrown = exit.type.isNull() ? nullptr : exit.type->getAsCXXRecordDecl();
-  if (!thrown || callee->getCanonicalDecl() == fd_.getCanonicalDecl() || !destroyFrom(0).empty() ||
-      inContract_ || !isa<DeclRefExpr>(call.getCallee()->IgnoreParenImpCasts()) ||
-      !call.getCallee()->IgnoreParenImpCasts()->getType()->isFunctionType())
+  const auto* member = dyn_cast<CXXMemberCallExpr>(&call);
+  if (!thrown || callee->getCanonicalDecl() == fd_.getCanonicalDecl() || !destroyFrom(0).empty() || inContract_ ||
+      (member == nullptr && (!isa<DeclRefExpr>(call.getCallee()->IgnoreParenImpCasts()) ||
+                             !call.getCallee()->IgnoreParenImpCasts()->getType()->isFunctionType())) ||
+      (member == nullptr && isa<CXXOperatorCallExpr>(call)))
     return fail("unsupported exceptional call or cleanup");
   const auto type = thrown->getQualifiedNameAsString();
   out_.exitCalls[usrOf(*callee)] = type;
@@ -1140,6 +1163,12 @@ Text Translator::exitCall(const Stmt* s, const CallExpr& call, const Exceptional
   const std::string suffix = std::to_string(++loops_);
   const std::string flag = "pork_raised_" + suffix;
   std::string args = "&" + flag;
+  // SLV-246: the receiver of a const method, evaluated once with the
+  // arguments, as an ordinary call passes it.
+  if (member != nullptr) {
+    TRY(self, exitReceiver(*member));
+    args += ", " + self;
+  }
   for (const Expr* arg : call.arguments()) {
     TRY(value, expr(arg));
     args += ", " + value;
@@ -1170,6 +1199,37 @@ Text Translator::exitCall(const Stmt* s, const CallExpr& call, const Exceptional
   }
   if (isa<DeclStmt>(s)) return code;
   return "{\n" + code + "}\n";
+}
+
+// SLV-246: `c.take(n)`, `r.take(n)` or `p->take(n)` on an object of the
+// method's own class; a pointer to member or a base stays outside.
+Text Translator::exitReceiver(const CXXMemberCallExpr& call) {
+  const CXXMethodDecl* md = call.getMethodDecl();
+  if (md == nullptr || !isa<MemberExpr>(call.getCallee()->IgnoreParens()))
+    return fail("unsupported exceptional call or cleanup");
+  const Expr* object = call.getImplicitObjectArgument();
+  const Expr* bare = object->IgnoreParens();
+  while (const auto* ic = dyn_cast<ImplicitCastExpr>(bare)) {
+    if (ic->getCastKind() != CK_NoOp && ic->getCastKind() != CK_LValueToRValue)
+      return fail("unsupported exceptional call or cleanup");
+    bare = ic->getSubExpr()->IgnoreParens();
+  }
+  QualType t = bare->getType();
+  if (t->isPointerType()) t = t->getPointeeType();
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || rd->getCanonicalDecl() != md->getParent()->getCanonicalDecl())
+    return fail("unsupported exceptional call or cleanup");
+  const bool pointer = constSelfPointer(*md);
+  if (isThis(object)) {
+    if (self_ == Self::none) return fail("'this' outside a method");
+    return pointer ? selfPointer() : selfValue();
+  }
+  if (object->getType()->isPointerType()) {
+    TRY(p, expr(object));
+    return pointer ? p : "(*" + p + ")";
+  }
+  if (pointer) return pointerArgument(ctx_.getLValueReferenceType(object->getType().withConst()), object);
+  return expr(object);
 }
 
 std::string Translator::exitTransfer(QualType thrown, const std::string& type) {

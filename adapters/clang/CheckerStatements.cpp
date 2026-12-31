@@ -356,6 +356,31 @@ bool standardThrowName(const std::string& type) {
   return allowed.contains(type);
 }
 
+// SLV-244: a field a guard may read: of integer or bool type, not enum.
+bool guardFieldType(QualType t) {
+  return !t.isVolatileQualified() && !t->isEnumeralType() && !t->isReferenceType() && t->isIntegerType();
+}
+
+// SLV-244: a const method's class: no union, template, base, mutable,
+// volatile or reference field, bit-field or anonymous union.
+bool plainExitClass(const CXXRecordDecl& rd) {
+  if (rd.isUnion() || rd.getDescribedClassTemplate() != nullptr || isa<ClassTemplateSpecializationDecl>(rd) ||
+      rd.isDependentContext() || rd.getNumBases() != 0 || rd.getNumVBases() != 0)
+    return false;
+  for (const DeclContext* c = rd.getDeclContext(); c != nullptr; c = c->getParent())
+    if (const auto* outer = dyn_cast<CXXRecordDecl>(c);
+        outer != nullptr && (outer->getDescribedClassTemplate() != nullptr ||
+                             isa<ClassTemplateSpecializationDecl>(outer)))
+      return false;
+  for (const FieldDecl* f : rd.fields()) {
+    const QualType t = f->getType();
+    if (f->isMutable() || f->isBitField() || f->isAnonymousStructOrUnion() || t.isVolatileQualified() ||
+        t->isReferenceType())
+      return false;
+  }
+  return true;
+}
+
 // SLV-244: the guard can observe only integral entry values and constants.
 // Check the syntax even on a short-circuited path. Constant folding could
 // otherwise hide calls or writes in a declaration that no build evaluates.
@@ -367,6 +392,16 @@ bool entryGuard(const Expr* e, const FunctionDecl& fd) {
     if (const auto* var = dyn_cast<VarDecl>(ref->getDecl()))
       return !var->getType()->isReferenceType() && var->isUsableInConstantExpressions(fd.getASTContext());
     return isa<EnumConstantDecl>(ref->getDecl());
+  }
+  // SLV-244: a const method's own integer or bool field, by name or
+  // through this, as the receiver holds it at entry.
+  if (const auto* m = dyn_cast<MemberExpr>(e)) {
+    const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+    const auto* field = dyn_cast<FieldDecl>(m->getMemberDecl());
+    const auto* self = dyn_cast<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
+    return md != nullptr && md->isConst() && !md->isStatic() && field != nullptr && self != nullptr &&
+           field->getParent()->getCanonicalDecl() == md->getParent()->getCanonicalDecl() &&
+           guardFieldType(field->getType());
   }
   if (const auto* c = dyn_cast<CastExpr>(e))
     return (c->getCastKind() == CK_LValueToRValue || c->getCastKind() == CK_IntegralCast ||
@@ -383,8 +418,22 @@ bool entryGuard(const Expr* e, const FunctionDecl& fd) {
 }
 
 Reason throwsIfReason(const FunctionDecl* fd, const ExceptionalExit& exit) {
-  if (!fd || isa<CXXMethodDecl>(fd) || fd->isMain())
-    return "PORK_THROWS_IF requires a free function other than main";
+  if (!fd || fd->isMain()) return "PORK_THROWS_IF requires a function other than main";
+  // SLV-244: a static member function as a free one; a const method on
+  // narrow conditions. A non-const method stays outside.
+  if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && !md->isStatic()) {
+    if (!md->isConst() || md->isVirtual() || isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(md) ||
+        md->isOverloadedOperator() || md->getDescribedFunctionTemplate() != nullptr ||
+        md->getTemplatedKind() != FunctionDecl::TK_NonTemplate || md->isExplicitObjectMemberFunction() ||
+        md->getRefQualifier() == RQ_RValue || md->getMethodQualifiers().hasVolatile())
+      return "PORK_THROWS_IF requires a free function, a static member function or a const non-virtual method";
+    if (!plainExitClass(*md->getParent()))
+      return "PORK_THROWS_IF on a method requires a class without bases, templates, unions, bit-fields and "
+             "mutable, volatile or reference fields";
+  } else if (const auto* sm = dyn_cast<CXXMethodDecl>(fd);
+             sm != nullptr && (sm->isOverloadedOperator() || sm->getTemplatedKind() != FunctionDecl::TK_NonTemplate)) {
+    return "PORK_THROWS_IF requires a free function, a static member function or a const non-virtual method";
+  }
   const auto* proto = fd->getType()->getAs<FunctionProtoType>();
   if (!proto || proto->hasDependentExceptionSpec() || proto->isNothrow())
     return "PORK_THROWS_IF requires a potentially throwing function";
@@ -397,7 +446,7 @@ Reason throwsIfReason(const FunctionDecl* fd, const ExceptionalExit& exit) {
   if (!type || !library::systemDeclaration(*type) || !standardThrowName(type->getQualifiedNameAsString()))
     return "PORK_THROWS_IF requires a standard exception type from <stdexcept>";
   if (!exit.guard->IgnoreParenImpCasts()->getType()->isBooleanType() || !entryGuard(exit.guard, *fd))
-    return "PORK_THROWS_IF requires a pure boolean guard over entry parameters and constants";
+    return "PORK_THROWS_IF requires a pure boolean guard over entry parameters, the receiver's fields and constants";
   return std::nullopt;
 }
 }  // namespace
