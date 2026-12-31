@@ -686,6 +686,91 @@ std::expected<void, std::string> Translator::buildInterfacePredicates(const RunS
   return {};
 }
 
+// Liskov: metoden (och det den överskuggar) mot gränssnittskontraktet.
+std::expected<void, std::string> Translator::buildLiskovProofs(const RunState& s, const TranslationHarness& frame) {
+  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isVirtual() && contractOf_ == nullptr) {
+    std::vector<const CXXMethodDecl*> todo{md};
+    std::set<const CXXMethodDecl*> seen;
+    while (!todo.empty()) {
+      const CXXMethodDecl* u = todo.back();
+      todo.pop_back();
+      if (!seen.insert(u).second) continue;
+      todo.insert(todo.end(), u->begin_overridden_methods(), u->end_overridden_methods());
+      TRY(it, cType(ctx_.getCanonicalTagType(u->getParent())));
+      std::string ic = interfaceContractName(*u);
+      std::string selfArg = u->isConst() ? "pork_if" : "&pork_if";
+      std::string rest;
+      for (std::size_t k = 1; k < frame.inputs.size(); ++k) rest += ", " + frame.inputs[k].a.argument;
+      // SLV-19: the type invariants the method assumes on entry (of
+      // *this, of its parameters and of what their references reach) hold
+      // at every call, as every function keeps them on exit; the contract's
+      // caller cannot state them, as it does not see the implementation.
+      std::string invariants;
+      for (std::size_t k = 0; k < s.invariantsAt && k < s.pre.size(); ++k)
+        invariants += (invariants.empty() ? "" : " && ") + std::string("(") + s.pre[k].text + ")";
+      std::string invFn;
+      if (!invariants.empty())
+        invFn = "_Bool " + out_.name + "__inv(" + frame.params + ")\n{\n  return " + invariants + ";\n}\n";
+      std::string text = invFn + "void pork_harness(void)\n{\n" + frame.setupA + "  " + it +
+                         " pork_if = {0};\n  __CPROVER_assume(" + ic + "__pre(" + selfArg + rest + "));\n";
+      if (!invariants.empty()) text += "  __CPROVER_assume(" + out_.name + "__inv(" + frame.argsA + "));\n";
+      std::string post;
+      if (fd_.getReturnType()->isVoidType()) {
+        text += "  " + out_.name + "(" + frame.argsA + ");\n";
+        post = ic + "__post(" + selfArg + rest + ")";
+      } else {
+        text += "  " + frame.ret + " pork_lr = " + out_.name + "(" + frame.argsA + ");\n";
+        post = ic + "__post(pork_lr, " + selfArg + rest + ")";
+      }
+      text += lineOf(fd_.getLocation()) + "  __CPROVER_assert(" + post + ", " +
+              quoted("postcondition of the contract of '" + displayName(*u) + "'") + ");\n}\n";
+      out_.lsp[usrOf(*u)] = text;
+    }
+  }
+  return {};
+}
+
+// The proofs' entries: the function's own proof, and the Gold questions.
+std::expected<void, std::string> Translator::buildEntries(const RunState& s, TranslationHarness& frame) {
+  if (!s.goldQuery.empty())
+    out_.goldEntry =
+        s.goldQuery + "void pork_harness(void)\n{\n" + frame.setupA + "  " + out_.name + "__gold(" + frame.argsA + ");\n}\n";
+  if (!s.candidate.empty()) {
+    std::string omitted = self_ == Self::none ? "" : "this";
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      if (frame.traced.contains(i)) continue;
+      if (!omitted.empty()) omitted += ", ";
+      const std::string name = fd_.getParamDecl(i)->getNameAsString();
+      omitted += name.empty() ? "argument " + std::to_string(i + 1) : name;
+    }
+    if (!omitted.empty())
+      frame.uniquenessInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
+    std::string choose = out_.name + "__candidate(" + frame.argsA + ")";
+    out_.uniqueEntry = s.candidate + "void pork_harness(void)\n{\n" + frame.setupA + frame.uniquenessInputs +
+        "  " + frame.ret + " pork_first = " + choose + ";\n  " + frame.ret + " pork_second = " + choose + ";\n" +
+        "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
+        "  __CPROVER_assert(" + s.equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
+  }
+  out_.order = orderHarness(frame);
+  out_.bodyBounded = inputBounds_ > s.harnessBounds;
+  // The method proof covers both alias cases. Exercise the early return
+  // on self assignment as well as the transfer between distinct objects.
+  std::string entryArgs = frame.argsA;
+  if (const auto* effects = owning_.transitions(&fd_); effects && effects->size() == 1 &&
+      effects->front().hasPeer && arrayLength(*effects->front().field)) {
+    if (frame.inputs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
+        !pointers_.contains(fd_.getParamDecl(0)))
+      return fail("an array owner peer without two pointer arguments");
+    const auto& receiver = frame.inputs[0].a.argument;
+    const auto& peer = frame.inputs[1].a.argument;
+    entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
+  }
+  out_.entry = defineFunction(s, frame, out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + frame.setupA +
+               frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
+  if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
+  return {};
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
@@ -706,12 +791,11 @@ std::expected<CFunction, std::string> Translator::run() {
     return fail(built.error());
   }
   const auto& params = frame.params;
-  const auto& ret = frame.ret;
   const auto& harness = frame.setupA;
 
   RunState state;
   state.ctor = ctor;
-  const unsigned harnessBounds = inputBounds_;
+  state.harnessBounds = inputBounds_;
   if (auto read = readContractPrologue(state); !read) return std::unexpected(read.error());
 
   if (auto added = addTypeInvariants(state, signature); !added) return std::unexpected(added.error());
@@ -732,82 +816,8 @@ std::expected<CFunction, std::string> Translator::run() {
   if (auto built = buildInterfacePredicates(state, frame); !built) return std::unexpected(built.error());
 
   const auto& args = frame.argsA;
-  // Liskov: metoden (och det den överskuggar) mot gränssnittskontraktet.
-  if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_); md != nullptr && md->isVirtual() && contractOf_ == nullptr) {
-    std::vector<const CXXMethodDecl*> todo{md};
-    std::set<const CXXMethodDecl*> seen;
-    while (!todo.empty()) {
-      const CXXMethodDecl* u = todo.back();
-      todo.pop_back();
-      if (!seen.insert(u).second) continue;
-      todo.insert(todo.end(), u->begin_overridden_methods(), u->end_overridden_methods());
-      TRY(it, cType(ctx_.getCanonicalTagType(u->getParent())));
-      std::string ic = interfaceContractName(*u);
-      std::string selfArg = u->isConst() ? "pork_if" : "&pork_if";
-      std::string rest;
-      for (std::size_t k = 1; k < frame.inputs.size(); ++k) rest += ", " + frame.inputs[k].a.argument;
-      // SLV-19: the type invariants the method assumes on entry (of
-      // *this, of its parameters and of what their references reach) hold
-      // at every call, as every function keeps them on exit; the contract's
-      // caller cannot state them, as it does not see the implementation.
-      std::string invariants;
-      for (std::size_t k = 0; k < state.invariantsAt && k < state.pre.size(); ++k)
-        invariants += (invariants.empty() ? "" : " && ") + std::string("(") + state.pre[k].text + ")";
-      std::string invFn;
-      if (!invariants.empty())
-        invFn = "_Bool " + out_.name + "__inv(" + params + ")\n{\n  return " + invariants + ";\n}\n";
-      std::string text = invFn + "void pork_harness(void)\n{\n" + harness + "  " + it + " pork_if = {0};\n  __CPROVER_assume(" +
-                         ic + "__pre(" + selfArg + rest + "));\n";
-      if (!invariants.empty()) text += "  __CPROVER_assume(" + out_.name + "__inv(" + args + "));\n";
-      std::string post;
-      if (fd_.getReturnType()->isVoidType()) {
-        text += "  " + out_.name + "(" + args + ");\n";
-        post = ic + "__post(" + selfArg + rest + ")";
-      } else {
-        text += "  " + ret + " pork_lr = " + out_.name + "(" + args + ");\n";
-        post = ic + "__post(pork_lr, " + selfArg + rest + ")";
-      }
-      text += lineOf(fd_.getLocation()) + "  __CPROVER_assert(" + post + ", " +
-              quoted("postcondition of the contract of '" + displayName(*u) + "'") + ");\n}\n";
-      out_.lsp[usrOf(*u)] = text;
-    }
-  }
-  if (!state.goldQuery.empty())
-    out_.goldEntry =
-        state.goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
-  if (!state.candidate.empty()) {
-    std::string omitted = self_ == Self::none ? "" : "this";
-    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-      if (frame.traced.contains(i)) continue;
-      if (!omitted.empty()) omitted += ", ";
-      const std::string name = fd_.getParamDecl(i)->getNameAsString();
-      omitted += name.empty() ? "argument " + std::to_string(i + 1) : name;
-    }
-    if (!omitted.empty())
-      frame.uniquenessInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
-    std::string choose = out_.name + "__candidate(" + args + ")";
-    out_.uniqueEntry = state.candidate + "void pork_harness(void)\n{\n" + harness + frame.uniquenessInputs +
-        "  " + ret + " pork_first = " + choose + ";\n  " + ret + " pork_second = " + choose + ";\n" +
-        "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
-        "  __CPROVER_assert(" + state.equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
-  }
-  out_.order = orderHarness(frame);
-  out_.bodyBounded = inputBounds_ > harnessBounds;
-  // The method proof covers both alias cases. Exercise the early return
-  // on self assignment as well as the transfer between distinct objects.
-  std::string entryArgs = args;
-  if (const auto* effects = owning_.transitions(&fd_); effects && effects->size() == 1 &&
-      effects->front().hasPeer && arrayLength(*effects->front().field)) {
-    if (frame.inputs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
-        !pointers_.contains(fd_.getParamDecl(0)))
-      return fail("an array owner peer without two pointer arguments");
-    const auto& receiver = frame.inputs[0].a.argument;
-    const auto& peer = frame.inputs[1].a.argument;
-    entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
-  }
-  out_.entry = defineFunction(state, frame, out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
-               frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
-  if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
+  if (auto built = buildLiskovProofs(state, frame); !built) return std::unexpected(built.error());
+  if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
   buildOracle(signature, frame);
   buildComparison(signature, frame, state.pre, state.proofConditionText);
   // Words that are keywords in C but names in C++ (`int restrict`): in

@@ -315,6 +315,7 @@ class Translator {
   // run() in stages (TranslatorRun.cpp). What the stages share.
   struct RunState {
     const CXXConstructorDecl* ctor = nullptr;  // SLV-39
+    unsigned harnessBounds = 0;                // inputBounds_ after the harness
     std::vector<Cond> pre;           // preconditions, the type invariants first
     std::size_t invariantsAt = 0;    // how many of pre are type invariants
     std::vector<Cond> invPost;       // type invariants on exit
@@ -348,6 +349,8 @@ class Translator {
   Text contractText(RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildContract(RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildInterfacePredicates(const RunState& s, const TranslationHarness& frame);
+  std::expected<void, std::string> buildLiskovProofs(const RunState& s, const TranslationHarness& frame);
+  std::expected<void, std::string> buildEntries(const RunState& s, TranslationHarness& frame);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
