@@ -397,6 +397,19 @@ class Translator {
   Text observedPointerValue(const std::string& name, const Expr* e);
   bool addressOfCopy(const Expr* e);
   static bool sharedSpec(QualType t);
+  // SLV-118: a local std::shared_ptr or std::weak_ptr (TranslatorShared.cpp).
+  static const ClassTemplateSpecializationDecl* sharedOwnerSpec(QualType t);
+  static QualType sharedPointee(const ClassTemplateSpecializationDecl& spec);
+  std::optional<std::string> sharedOwnerProblem(QualType t);
+  bool plainShared(QualType t);
+  bool exposesShared(QualType t);
+  Text sharedStruct(const ClassTemplateSpecializationDecl& spec);
+  static std::string sharedDeref(const std::string& o, const std::string& member);
+  Text sharedFrom(const Expr* x, const std::string& ct, QualType to);
+  Text sharedConstruct(const CXXConstructExpr& c);
+  Text sharedCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<Text> sharedFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text sharedAlive(const CallExpr& c, const std::string& w, QualType pointee);
   bool holdsShared(QualType t);
   static bool functionMember(const FieldDecl* f);
   bool holdsFunctionMember(QualType t);

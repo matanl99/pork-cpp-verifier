@@ -97,6 +97,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   b.end())` is accepted. std::ranges::begin and end on the program's own
   class are no longer taken as reads: they call its own begin() and end().
 
+- **Silver: local std::shared_ptr and std::weak_ptr** (SLV-118). A function
+  with a local shared owner was "local variable 'p' of type holding a
+  std::shared_ptr (not translated yet)". A local `std::shared_ptr<T>` from
+  `std::make_shared` is now a C pointer to the object, so copies share it
+  and a write through one owner is read through the others. A move empties
+  its source. `reset()`, `swap`, `*p`, `p->`, `==` and a test are
+  translated. `w.lock()` and `w.expired()` on a local `std::weak_ptr` follow
+  whether a local owner in scope still holds the object. A shared owner as
+  a parameter, return value or field, or inside a container, is still not
+  translated. T may not run a user-provided destructor.
+
 ### Changes to the output
 
 - **Silver: the memory limit is named when cbmc's first error has no

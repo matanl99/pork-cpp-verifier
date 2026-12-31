@@ -2262,7 +2262,7 @@ to null (default member initializer, member initializer, initializer list).
 Every other use is not translated: initialization from another pointer,
 assignment, comparison of two pointers, and reading through the pointer.
 
-SLV-118  std::shared_ptr and std::function members as placeholders
+SLV-118  std::shared_ptr and std::function members as placeholders, local shared owners
 A std::shared_ptr field shall be translated as a placeholder (SLV-117),
 and every use of the field shall not be translated, null tests included.
 Dropping the last reference runs the target's destructor or a deleter that
@@ -2281,6 +2281,26 @@ the field is not translated: a call, a test (operator bool), a copy and an
 assignment. So a call through it is never given a result. An object
 holding such a field (in a field, a base, or a standard container) is not
 created, copied, assigned or destroyed by a translated function.
+A local std::shared_ptr<T> or std::weak_ptr<T> (a variable or temporary of
+exactly that type, not a reference) shall be translated when T is no array
+and no polymorphic class, holds no shared owner, and its destruction runs no
+user-provided destructor. The owner is a C pointer, null or to the object,
+so copies share the object and a write through one owner is read through
+every other. std::make_shared<T>() (value-initialized) and
+std::make_shared<T>(x) (x a T, or a number for a number type) put the object
+on the heap, where it stays: destroying the last owner runs no code of the
+program. A copy shares the pointer, and a move empties its source. reset()
+and `= nullptr` empty the owner, `swap` exchanges, `*p` and `p->` check
+`get() != nullptr`, and == and != compare the pointers. A weak_ptr holds the
+same pointer. Every owner is a local of the function, so the object has an
+owner exactly while a local std::shared_ptr over T in scope holds it:
+lock() gives the object then and an empty owner otherwise, and expired()
+says the opposite. A lock() or expired() whose full-expression makes a
+std::shared_ptr temporary is not translated. A shared owner as a parameter
+(also by reference), as a return value, in a field outside a placeholder,
+or inside another std type (std::vector<std::shared_ptr<T>>) is not
+translated, nor are use_count(), a std::shared_ptr from a std::weak_ptr, and
+other constructors.
 
 SLV-119  A second proof above the bound
 A proof whose model is bounded (SLV-85: inputs of at most --vector-bound

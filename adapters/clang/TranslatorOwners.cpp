@@ -823,8 +823,12 @@ std::optional<std::string> Translator::sharedLifetime() {
       md != nullptr && (isa<CXXConstructorDecl>(md) || isa<CXXDestructorDecl>(md)) &&
       held(ctx_.getCanonicalTagType(md->getParent())))
     return std::string(isa<CXXConstructorDecl>(md) ? "constructor" : "destructor") + why;
-  for (const ParmVarDecl* p : fd_.parameters())
+  for (const ParmVarDecl* p : fd_.parameters()) {
     if (!p->getType()->isReferenceType() && held(p->getType())) return "parameter by value" + why;
+    // SLV-118: an input owner would need the other owners of its object.
+    if (p->getType()->isReferenceType() && exposesShared(p->getType()))
+      return std::string("parameter of type holding a std::shared_ptr (not translated yet)");
+  }
   if (held(fd_.getReturnType())) return "return value" + why;
   if (!fd_.hasBody()) return std::nullopt;
   std::optional<std::string> out;
@@ -854,22 +858,25 @@ std::optional<std::string> Translator::sharedLifetime() {
       for (const Decl* d : ds->decls())
         if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !tasks_.contains(vd) && !taskVectors_.contains(vd) &&
                                                      !vd->getType()->isReferenceType() &&
-                                                     held(vd->getType()))
+                                                     !plainShared(vd->getType()) && held(vd->getType()))
           out = "local variable '" + vd->getNameAsString() + "'" + why;
     if (const auto* e = dyn_cast<Expr>(st)) {
       if ((isa<CXXConstructExpr>(e) || isa<MaterializeTemporaryExpr>(e) || isa<CXXBindTemporaryExpr>(e) ||
            isa<InitListExpr>(e) || isa<CXXNewExpr>(e) || isa<CXXDeleteExpr>(e)) &&
-          held(e->getType()))
+          !plainShared(e->getType()) && held(e->getType()))
         out = "object" + why;
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
-          oc != nullptr && oc->isAssignmentOp() && held(oc->getArg(0)->getType()))
+          oc != nullptr && oc->isAssignmentOp() && !plainShared(oc->getArg(0)->getType()) &&
+          held(oc->getArg(0)->getType()))
         out = "assignment to an object" + why;
       if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() &&
+                                                       !plainShared(b->getLHS()->getType()) &&
                                                        held(b->getLHS()->getType()))
         out = "assignment to an object" + why;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e))
         if (const CXXMethodDecl* m = mc->getMethodDecl();
-            m != nullptr && isa<CXXDestructorDecl>(m) && held(mc->getImplicitObjectArgument()->getType()))
+            m != nullptr && isa<CXXDestructorDecl>(m) && !plainShared(mc->getImplicitObjectArgument()->getType()) &&
+            held(mc->getImplicitObjectArgument()->getType()))
           out = "destructor call" + why;
       // A library function that may change such an object (pop_back,
       // clear, erase, std::swap, sorting) may drop a reference. A function
@@ -886,11 +893,12 @@ std::optional<std::string> Translator::sharedLifetime() {
           const auto* m = dyn_cast<CXXMethodDecl>(callee);
           unsigned first = 0;
           if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
-            if (m != nullptr && !m->isConst() && held(mc->getImplicitObjectArgument()->getType()))
+            if (m != nullptr && !m->isConst() && !plainShared(mc->getImplicitObjectArgument()->getType()) &&
+                held(mc->getImplicitObjectArgument()->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
           } else if (isa<CXXOperatorCallExpr>(c) && m != nullptr && objectMember(m)) {
             first = 1;
-            if (!m->isConst() && held(c->getArg(0)->getType()))
+            if (!m->isConst() && !plainShared(c->getArg(0)->getType()) && held(c->getArg(0)->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
           }
           for (unsigned i = first; i < c->getNumArgs(); ++i) {
@@ -898,7 +906,7 @@ std::optional<std::string> Translator::sharedLifetime() {
             QualType pt = i - first < callee->getNumParams() ? callee->getParamDecl(i - first)->getType() : QualType();
             bool mutRef = !pt.isNull() && (pt->isReferenceType() || pt->isPointerType()) &&
                           !pt->getPointeeType().isConstQualified();
-            if ((mutRef || pt.isNull()) && held(at))
+            if ((mutRef || pt.isNull()) && !plainShared(at) && held(at))
               out = "call to '" + callee->getQualifiedNameAsString() + "' with an object" + why;
           }
         }
@@ -1153,6 +1161,7 @@ bool Translator::hasUniqueParts(QualType t, int depth) {
   t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
   if (depth > 16) return false;
   if (uniqueSpec(t) != nullptr || indirectSpec(t) != nullptr) return true;
+  if (depth == 0 && sharedOwnerSpec(t) != nullptr) return true;  // SLV-118: a local owner, moved from
   if (const auto* at = ownedArray(t)) return hasUniqueParts(at->getElementType(), depth + 1);
   if (const auto* spec = optionalSpec(t)) return hasUniqueParts(optionalValue(*spec), depth + 1);
   if (const auto* spec = tupleSpec(t)) {
@@ -1178,6 +1187,7 @@ Text Translator::clearMoved(QualType t, const std::string& path, int depth) {
   t = t.getCanonicalType().getNonReferenceType().getUnqualifiedType();
   if (depth > 16) return fail("move of a deeply nested type");
   if (uniqueSpec(t) != nullptr || indirectSpec(t) != nullptr) return path + ".has = 0; ";
+  if (depth == 0 && sharedOwnerSpec(t) != nullptr) return path + ".p = 0; ";  // SLV-118
   if (const auto* at = ownedArray(t)) {
     if (!hasUniqueParts(at->getElementType())) return std::string();
     std::string k = "pork_mk" + std::to_string(++loops_);
@@ -1720,6 +1730,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = durationSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);  // SLV-232
   if (const auto* spec = timePointSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);
   if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
+  if (const auto* spec = sharedOwnerSpec(ctx_.getCanonicalTagType(rd))) return sharedStruct(*spec);  // SLV-118
   if (const auto* spec = indirectSpec(ctx_.getCanonicalTagType(rd))) return indirectStruct(*spec);
   if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);
   if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
@@ -1812,6 +1823,8 @@ Text Translator::record(const CXXRecordDecl& decl) {
       ft = t;
     } else if (unusedPointer(f)) {
       ft = unusedPointerStruct();
+    } else if (exposesShared(f->getType())) {  // SLV-118: only locals are owners in the model
+      return fail("field '" + f->getNameAsString() + "' of type holding a std::shared_ptr (not translated yet)");
     } else {
       TRY(t, cType(f->getType()));
       ft = t;

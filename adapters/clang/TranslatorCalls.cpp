@@ -125,6 +125,15 @@ Text Translator::member(const MemberExpr& m) {
       TRY(o, expr(oc->getArg(0)));
       return uniqueDeref(o, "operator->") + "." + name;
     }
+    if (oc != nullptr && oc->getOperator() == OO_Arrow &&
+        sharedOwnerSpec(oc->getArg(0)->IgnoreParenImpCasts()->getType()) != nullptr) {
+      // SLV-118: the object of a local std::shared_ptr (operator-> is in a
+      // base in libstdc++), with the check.
+      const Expr* so = oc->getArg(0)->IgnoreParenImpCasts();
+      if (!isPath(so)) return fail("std::shared_ptr::operator-> on a temporary");
+      TRY(o, expr(so));
+      return sharedDeref(o, "operator->") + "." + name;
+    }
     if (oc == nullptr || oc->getOperator() != OO_Arrow || !optionalSpec(oc->getArg(0)->getType()))
       return fail("member access through pointer");
     const Expr* object = oc->getArg(0);
@@ -852,6 +861,10 @@ std::optional<Text> Translator::stdHashCall(const CallExpr& c, const FunctionDec
 std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethodDecl& member, const Expr* object,
                                               unsigned first) {
   const CXXMethodDecl* md = &member;
+  // SLV-118: libstdc++ declares most members of std::shared_ptr in its bases.
+  if (const Expr* so = object != nullptr ? object->IgnoreParenImpCasts() : nullptr;
+      so != nullptr && sharedOwnerSpec(so->getType()) != nullptr)
+    return sharedCall(c, *md, so, first);
   // SLV-121: the index of a bounds-checked operator[] or at().
   if (std::string m = memberName(*md); (m == "operator[]" || m == "at") && c.getNumArgs() == first + 1) {
     QualType owner = ctx_.getCanonicalTagType(md->getParent());
@@ -1128,6 +1141,10 @@ Text Translator::call(const CallExpr& c) {
                                                         uniqueSpec(oc->getArg(0)->getType()) != nullptr)
     if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-77: förstör det gamla
       return uniqueCall(c, *md, oc->getArg(0), 1);
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc) &&
+                                                        sharedOwnerSpec(oc->getArg(0)->getType()) != nullptr)
+    if (const auto* md = dyn_cast_or_null<CXXMethodDecl>(c.getDirectCallee()))  // SLV-118
+      return sharedCall(c, *md, oc->getArg(0), 1);
   if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c); oc != nullptr && isMemberwiseAssign(*oc)) {
     if (userMove(oc->getArg(0)->getType()))  // SLV-76
       return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
@@ -1222,6 +1239,7 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = arrayFunction(c, *callee)) return *r;
     if (auto r = tupleFunction(c, *callee)) return *r;
     if (auto r = uniqueFunction(c, *callee)) return *r;
+    if (auto r = sharedFunction(c, *callee)) return *r;  // SLV-118
     if (auto r = indirectFunction(c, *callee)) return *r;
     if (auto r = exchangeFunction(c, *callee)) return *r;
   }
@@ -1639,6 +1657,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
   if (durationSpec(c.getType()) != nullptr || timePointSpec(c.getType()) != nullptr) return chronoConstruct(c);
+  if (sharedOwnerSpec(c.getType()) != nullptr) return sharedConstruct(c);  // SLV-118
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).
   if (bitsetSpec(c.getType()) != nullptr && ownedArray(c.getType()) != nullptr && !ctor->isCopyOrMoveConstructor()) {
