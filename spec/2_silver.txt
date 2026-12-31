@@ -3469,9 +3469,19 @@ parameter as in C++) shall be translated as the std::string sprintf gives
 with the matching %d, %ld, %lld, %u, %lu or %llu ([string.conversions]):
 the decimal digits, with '-' first for a negative value. The text has at
 most 20 characters; past --vector-bound the result is bounded as every
-growing std::string (SLV-85). std::to_string of a floating-point number,
-std::stoi and the other parsing functions and std::filesystem::exists
-are not translated yet.
+growing std::string (SLV-85). std::to_string of a floating-point number
+and std::filesystem::exists are not translated yet.
+std::stoi, stol, stoll, stoul, stoull, stof, stod and stold of a
+std::string shall be translated as any value of the result type, or
+std::invalid_argument when no number can be read (always for empty text),
+or std::out_of_range when it does not fit. Each throw goes to a handler of
+the function that catches it (SLV-43). Otherwise it is a run-time error
+whose text names std::from_chars, which reports both without an
+exception. A null pos (the default) is dropped. pos = &n of a variable
+gets the number of characters read, from 1 to s.size(). The base of the
+integer forms shall be 0 or 2 to 36, checked: for another base strtol
+leaves its end pointer unset, and libstdc++ reads it. A wide string and
+another pos are not translated yet.
 
 SLV-170  The generated C is checked by a C compiler (--silver-check-c)  [test: CompileCheckProver.RejectsIncompatiblePointer, CompileCheckProver.PassesCompilingProgram]
 Every proof program shall be compiled with a C compiler (`cc -std=gnu11

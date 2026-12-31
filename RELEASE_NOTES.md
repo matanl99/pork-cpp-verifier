@@ -25,6 +25,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   argument is evaluated and proved, and `%s` with `s.c_str()` reads `s`.
   A call whose result is used is still not translated, and says so.
 
+- **Silver: std::stoi and the other string-to-number functions**
+  (SLV-169). `std::stoi(s)` was "type unsigned long * is not supported"
+  because of its default `pos` argument. stoi, stol, stoll, stoul,
+  stoull, stof, stod and stold of a std::string now give any value of the
+  type, or throw std::invalid_argument or std::out_of_range. A throw that
+  no handler catches is a finding, and its text points to
+  `std::from_chars`. `&n` as pos gets 1 to `s.size()`, and a base other
+  than 0 or 2 to 36 is a finding.
+
 ### Changes to the output
 
 - **Silver: the memory limit is named when cbmc's first error has no

@@ -1035,6 +1035,7 @@ class Translator {
   // declaration without a prototype when it has none (CFunction::bodiless).
   void externalCall(const FunctionDecl& callee, const std::string& name);
   std::optional<Text> toStringCall(const CallExpr& c, const FunctionDecl& callee);
+  std::optional<Text> stoCall(const CallExpr& c, const FunctionDecl& callee);
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);

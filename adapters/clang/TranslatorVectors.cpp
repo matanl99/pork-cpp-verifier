@@ -3,6 +3,8 @@
 #include "Translator.hpp"
 #include "Lookup.hpp"
 
+#include <set>
+
 using namespace clang;
 
 namespace pork::ctranslate {
@@ -772,6 +774,76 @@ std::optional<Text> Translator::toStringCall(const CallExpr& c, const FunctionDe
            " - 1ul - " + i + "]; ";
   }
   return Text(out + s + ".size = " + n + " <= " + bound() + " ? " + n + " : " + bound() + "; " + s + "; })");
+}
+
+// SLV-169: std::stoi, stol, stoll, stoul, stoull, stof, stod and stold of a
+// std::string ([string.conversions]). The value is any value of the result
+// type; the call throws std::invalid_argument when no number can be read
+// (always for empty text) and std::out_of_range when it does not fit. Each
+// throw goes to a handler that catches it, or is a run-time error. A null
+// pos (the default) is dropped; pos = &n of a variable gets the number of
+// characters read, 1 to s.size(). The base of the integer forms must be 0
+// or 2 to 36: strtol leaves the end pointer unset for another
+// ([c.strings] via C's strtol), which libstdc++ then reads.
+std::optional<Text> Translator::stoCall(const CallExpr& c, const FunctionDecl& callee) {
+  if (pork::library::projectDeclaration(callee) || !pork::library::inStdNamespace(callee) ||
+      callee.getIdentifier() == nullptr)
+    return std::nullopt;
+  static const std::set<std::string> names = {"stoi", "stol", "stoll", "stoul", "stoull", "stof", "stod", "stold"};
+  const std::string fn = callee.getName().str();
+  if (!names.contains(fn) || c.getNumArgs() < 1 || c.getNumArgs() > 3 || callee.getNumParams() != c.getNumArgs())
+    return std::nullopt;
+  const std::string name = "std::" + fn;
+  QualType st = callee.getParamDecl(0)->getType().getNonReferenceType().getUnqualifiedType().getCanonicalType();
+  if (stringSpec(st) == nullptr) return Text(fail(name + " of a wide string (not translated yet)"));
+  QualType rt = c.getType().getCanonicalType();
+  TRY(sname, cType(st));
+  TRY(rname, cType(rt));
+  TRY(sx, expr(c.getArg(0)));
+  std::string k = std::to_string(++loops_);
+  std::string sv = "pork_sts" + k, r = "pork_str" + k;
+  std::string out = "({ " + sname + " " + sv + " = " + sx + "; ";
+  std::string pos;
+  if (c.getNumArgs() >= 2) {
+    const Expr* p = c.getArg(1);
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(p)) p = d->getExpr();
+    if (!p->IgnoreParenImpCasts()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull)) {
+      const auto* amp = dyn_cast<UnaryOperator>(p->IgnoreParenImpCasts());
+      const auto* dr = amp != nullptr && amp->getOpcode() == UO_AddrOf
+                           ? dyn_cast<DeclRefExpr>(amp->getSubExpr()->IgnoreParens())
+                           : nullptr;
+      const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+      if (vd == nullptr || vd->getType()->isReferenceType())
+        return Text(fail(name + " with a pos other than nullptr or &n of a variable (not translated yet)"));
+      TRY(pv, expr(amp->getSubExpr()));
+      pos = pv;
+    }
+  }
+  if (c.getNumArgs() == 3) {
+    const Expr* b = c.getArg(2);
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(b)) b = d->getExpr();
+    TRY(bx, expr(b));
+    std::string bv = "pork_stb" + k;
+    out += "int " + bv + " = " + bx + "; " +
+           check(bv + " == 0 || (" + bv + " >= 2 && " + bv + " <= 36)",
+                 "precondition of '" + name + "': base == 0 || (2 <= base && base <= 36)") +
+           "; ";
+  }
+  out += check("!(" + nondet("_Bool") + " || " + sv + ".size == 0ul)",
+               name + " throws std::invalid_argument: no number at the start of the text (std::from_chars "
+                      "reports this without an exception)",
+               "std::invalid_argument") +
+         "; ";
+  out += check("!" + nondet("_Bool"),
+               name + " throws std::out_of_range: the number does not fit (std::from_chars reports this without "
+                      "an exception)",
+               "std::out_of_range") +
+         "; ";
+  if (!pos.empty())
+    out += pos + " = " + nondet("unsigned long") + "; __CPROVER_assume(" + pos + " >= 1ul && " + pos + " <= " + sv +
+           ".size); ";
+  out += rname + " " + r + " = " + nondet(rname) + "; " + r + "; })";
+  return Text(out);
 }
 
 // basic_string(n, c) som värde (SLV-73).
