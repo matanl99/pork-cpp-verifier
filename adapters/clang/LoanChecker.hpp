@@ -422,7 +422,69 @@ class LoanChecker {
   static bool ownIterator(const CXXRecordDecl& owner, QualType param);
   std::map<const VarDecl*, int, SrcLess> vectorSwapLoans(const FunctionDecl* fd,
                                                        const std::vector<Operand>& ops, const State& s);
+  // What callEffects knows about one call, shared by its parts.
+  // The operands that can reach the same object: reference operands (what they
+  // denote) and loan-carrying operands (what they point to).
+  struct Reach {
+    std::vector<PlaceRef> places;
+    bool written;
+    bool loanSet;  // a loan-carrying value (iterator, span, lambda)
+    std::size_t operand;
+    bool invalidates = true;  // the write invalidates owned storage (not `insert`)
+    bool direct = false;      // what the operand denotes (not what it holds)
+  };
+  struct CallSite {
+    CallSite(const Expr* callExpr, const FunctionDecl* callee, const std::vector<Operand>& operands,
+             const LoanRule& loanRule, const CXXMethodDecl* method, const Summary* summary)
+        : call(callExpr), fd(callee), ops(operands), rule(loanRule), effect(loanRule.effect), md(method),
+          own(summary), ownChanges(operands.size()), ownKeeps(operands.size()), ownDirect(operands.size(), 0),
+          ownThrough(operands.size(), 0), firstArg(!operands.empty() && operands.front().object ? 1 : 0),
+          readOnlyLoans(operands.size(), 0) {}
+    const Expr* call;
+    const FunctionDecl* fd;
+    const std::vector<Operand>& ops;
+    const LoanRule& rule;
+    const Effect effect;
+    const CXXMethodDecl* md;
+    // Own function with a summary: exactly what it changes, per operand.
+    const Summary* own;
+    std::vector<std::vector<PlaceRef>> ownChanges;
+    std::vector<std::vector<unsigned char>> ownKeeps;  // parallel to ownChanges
+    std::vector<char> ownDirect, ownThrough;
+    // What a loan-carrying class operand holds, when the call may write
+    // through it (G3 inside one argument).
+    std::vector<std::pair<std::size_t, std::vector<PlaceRef>>> heldLoans;
+    // The argument's number (without the object), for `position`/`range`.
+    std::size_t firstArg;
+    // STN-168, nodeArguments: an argument that is only read while the new
+    // node is built (a const T&, or a view whose loans only read).
+    std::vector<char> readOnlyLoans;
+    std::vector<Reach> refs;
+    std::vector<PlaceRef> through;  // written through loans that the operands hold
+    std::vector<std::vector<PlaceRef>> compared;  // operands of a comparison
+    bool port = false;
+    // The summary is all the call does (see callEffects).
+    bool wholeEffect = false;
+    QualType copiedValue;
+  };
+  // fail(at, why), and true: a part of callEffects that stops the call.
+  bool stopAt(const Stmt* at, std::string why);
   void callEffects(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s);
+  void identityCallEffects(const Expr* call, State& s);
+  bool movesOwnLoan(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s);
+  void ownSummaryWrites(CallSite& c, State& s);
+  void operandReaches(CallSite& c, State& s);
+  bool entrySeparated(const Root& a, const Root& b, const State& s) const;
+  bool spanInputChecks(CallSite& c, State& s);
+  bool ownIteratorChecks(CallSite& c, State& s);
+  bool iteratorComparisonChecks(CallSite& c, State&);
+  bool rangeChecks(CallSite& c, State&);
+  bool writtenOperandChecks(CallSite& c, State& s);
+  bool aliasChecks(CallSite& c, State& s);
+  bool heldLoanChecks(CallSite& c, State&);
+  void emptiedByCall(CallSite& c, State& s);
+  bool applyOwnSummary(CallSite& c, State& s);
+  void applyLibraryEffects(CallSite& c, State& s);
   std::map<const Expr*, QualType, SrcLess> pairParts(const std::vector<Operand>& ops, const LoanRule& rule,
                                                      const CXXMethodDecl* md) const;
   std::set<const Expr*> copiedIntoElement(const std::vector<Operand>& ops, const CXXMethodDecl* md);

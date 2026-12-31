@@ -514,32 +514,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
   forgetHeld(s);
   const LoanRule rule = libraryRuleImpl(ctx_.lib, fd);
   const Effect effect = rule.effect;
-  if (effect == Effect::identity) {
-    // STN-57 consumes a field of an && receiver. A pointer saved
-    // before the move can read the field without mentioning *this.
-    const auto* receiver = dyn_cast<CXXMethodDecl>(&fd_);
-    if (!checking_ || !receiver || receiver->getRefQualifier() != RQ_RValue || receiver->isConst()) return;
-    if (const Expr* arg = moveArg(call)) {
-      // The address stays valid, so ordinary invalidation alone misses
-      // reads of the moved object itself. Check overlapping live loans.
-      const auto live = liveAt(call, s);
-      for (const PlaceRef& source : places(arg, s)) {
-        const Place& p = source.place;
-        if (p.root.kind != Root::self || p.path.empty()) continue;
-        for (const VarDecl* v : live) {
-          auto it = s.find(v);
-          if (it == s.end()) continue;
-          for (int id : it->second)
-            // STN-90 permits testing the owner itself after a move.
-            if ((isUniquePtr(arg->getType()) ? invalidates : overlap)(p, loans_[id].place) &&
-                !deadSlot(v, id, call, s, live))
-              return failChange(call, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
-                                          text(loans_[id].place) + "' and is used later", v);
-        }
-      }
-    }
-    return;
-  }
+  if (effect == Effect::identity) return identityCallEffects(call, s);
   const auto* md = dyn_cast_or_null<CXXMethodDecl>(fd);
   // `it = c.erase(it)`: the iterator in arg0 dies but is overwritten directly.
   const VarDecl* consumed = rule.consumes ? consumedVariable(call, ops) : nullptr;
@@ -548,16 +523,106 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     ~Reset() { v = nullptr; }
   } reset{consumed_};
   consumed_ = consumed;
-  // A move of an object that borrows from itself
-  // (`n.view = n.name; Named m{std::move(n)};`): the copy gets the source's loan,
-  // but the move changes what the loan points into (a std::string moves its
-  // characters; a std::vector gives its buffer to the target, which the model
-  // does not know the loan now applies to). The same when a std function or a
-  // function without a summary gets the object through a non-const reference
-  // (`v.push_back(std::move(n))`, `std::swap(n, m)`,
-  // `std::optional<Named>{std::move(n)}`): it can move it and give the loan to
-  // something the caller keeps. An own function with a summary changes only what
-  // the summary says, and that change is checked against the loans as usual.
+  if (movesOwnLoan(call, fd, ops, s)) return;
+  // Own function with a summary: exactly what it changes, per operand.
+  const CalleeKnowledge known = isa<CallExpr>(call) ? calleeKnowledge(fd, call) : CalleeKnowledge{};
+  CallSite c(call, fd, ops, rule, md, known.summary);
+  const Summary* own = c.own;
+  if (own != nullptr) ownSummaryWrites(c, s);
+  // The summary is all the call does, also through a polymorphic object it
+  // is given: a declared effect (STN-258), or the summary of the body that
+  // runs, analysed here (a qualified call `b.Base::f(v)`, [class.virtual]/16,
+  // or a member that is not virtual). Such a summary is known only if the
+  // body itself reached no polymorphic object (changeOutside).
+  c.wholeEffect = known.source == CalleeSource::declared ||
+                  (known.source == CalleeSource::analysed && known.summary != nullptr && known.summary->known);
+  c.copiedValue = own == nullptr ? copiedElementType(fd, ops) : QualType{};
+  operandReaches(c, s);
+  // The checks below (STN-74, STN-77, G3) do not change the state and are made
+  // only in the check pass. In the fixpoint fail does nothing, but
+  // `return fail(...)` still aborted the transfer and skipped the call's effects:
+  // more loans in could give fewer out, and the fixpoint could oscillate
+  // (`object.emplace(k, std::move(value)); value = Node(std::move(object));` when
+  // value borrows from itself, corpus 168).
+  if (checking_ && (spanInputChecks(c, s) || ownIteratorChecks(c, s) || iteratorComparisonChecks(c, s) ||
+                    rangeChecks(c, s) || writtenOperandChecks(c, s) || aliasChecks(c, s)))
+    return;
+  if (heldLoanChecks(c, s)) return;
+  emptiedByCall(c, s);
+  if (own != nullptr) {
+    if (applyOwnSummary(c, s)) return;
+  } else {
+    applyLibraryEffects(c, s);
+  }
+  const bool port = c.port;
+  if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
+    storedByLambda(*md, ops, call, s);
+    if (error_) return;
+  }
+  if (port && effect == Effect::standard) {
+    changeOutside(call, s, calleeName(fd));
+    // The implementation can also empty it (`u_.reset()` through a context
+    // reference); a guard before the call does not hold after it.
+    std::erase_if(s.full, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.elementsFull, [](const Place& f) { return external(f.root); });
+    std::erase_if(s.holds, [](const auto& h) { return external(h.first.root); });
+    s.externalEmpty = true;
+  }
+  // insert(p, x): the write through the position also moves only the elements.
+  bool keepsThrough = own == nullptr && fd != nullptr && library::usesLibraryLoanRules(*fd) &&
+                      rule.keepsValues && !ops.empty() && ops.front().object &&
+                      isUniquePtr(elementType(ops.front().e->getType()->isPointerType()
+                                                  ? ops.front().e->getType()->getPointeeType()
+                                                  : ops.front().e->getType().getNonReferenceType()));
+  for (const PlaceRef& r : c.through) change(r.place, call, s, keepsThrough);
+}
+
+bool LoanChecker::stopAt(const Stmt* at, std::string why) {
+  fail(at, std::move(why));
+  return true;
+}
+
+// callEffects for a call whose rule is identity: only a move of a field of an && receiver.
+void LoanChecker::identityCallEffects(const Expr* call, State& s) {
+  // STN-57 consumes a field of an && receiver. A pointer saved
+  // before the move can read the field without mentioning *this.
+  const auto* receiver = dyn_cast<CXXMethodDecl>(&fd_);
+  if (!checking_ || !receiver || receiver->getRefQualifier() != RQ_RValue || receiver->isConst()) return;
+  if (const Expr* arg = moveArg(call)) {
+    // The address stays valid, so ordinary invalidation alone misses
+    // reads of the moved object itself. Check overlapping live loans.
+    const auto live = liveAt(call, s);
+    for (const PlaceRef& source : places(arg, s)) {
+      const Place& p = source.place;
+      if (p.root.kind != Root::self || p.path.empty()) continue;
+      for (const VarDecl* v : live) {
+        auto it = s.find(v);
+        if (it == s.end()) continue;
+        for (int id : it->second)
+          // STN-90 permits testing the owner itself after a move.
+          if ((isUniquePtr(arg->getType()) ? invalidates : overlap)(p, loans_[id].place) &&
+              !deadSlot(v, id, call, s, live))
+            return failChange(call, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
+                                        text(loans_[id].place) + "' and is used later", v);
+      }
+    }
+  }
+  return;
+}
+
+// A move of an object that borrows from itself
+// (`n.view = n.name; Named m{std::move(n)};`): the copy gets the source's loan,
+// but the move changes what the loan points into (a std::string moves its
+// characters; a std::vector gives its buffer to the target, which the model
+// does not know the loan now applies to). The same when a std function or a
+// function without a summary gets the object through a non-const reference
+// (`v.push_back(std::move(n))`, `std::swap(n, m)`,
+// `std::optional<Named>{std::move(n)}`): it can move it and give the loan to
+// something the caller keeps. An own function with a summary changes only what
+// the summary says, and that change is checked against the loans as usual.
+bool LoanChecker::movesOwnLoan(const Expr* call, const FunctionDecl* fd, const std::vector<Operand>& ops, State& s) {
   if (checking_ && !error_ && fd != nullptr) {
     const auto* mm = dyn_cast<CXXMethodDecl>(fd);
     const auto* mc = dyn_cast_or_null<CXXConstructorDecl>(mm);
@@ -577,118 +642,72 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           if (from.place.root.kind == Root::object && r.place.root == from.place.root &&
               mayInvalidate(from.place, r.place)) {
             if (moved)
-              return fail(call, "moves '" + text(from.place) + "' while it borrows its own '" + text(r.place) +
+              return stopAt(call, "moves '" + text(from.place) + "' while it borrows its own '" + text(r.place) +
                                     "' (the move changes what the loan points into)");
-            return fail(call, "passes '" + text(from.place) + "', which borrows its own '" + text(r.place) +
+            return stopAt(call, "passes '" + text(from.place) + "', which borrows its own '" + text(r.place) +
                                   "', to '" + calleeName(fd) + "', which may move it");
           }
     }
   }
-  // Own function with a summary: exactly what it changes, per operand.
-  const CalleeKnowledge known = isa<CallExpr>(call) ? calleeKnowledge(fd, call) : CalleeKnowledge{};
-  const Summary* own = known.summary;
-  std::vector<std::vector<PlaceRef>> ownChanges(ops.size());
-  std::vector<std::vector<unsigned char>> ownKeeps(ops.size());  // parallel to ownChanges
-  std::vector<char> ownDirect(ops.size(), 0), ownThrough(ops.size(), 0);
-  if (own != nullptr) {
-    for (const auto& [slot, path] : own->writes)
-      if (const Operand* o = operandFor(ops, slot)) {
-        bool viaHeld = false;
-        std::vector<PlaceRef> m = mapSlot(ops, slot, path, s, &viaHeld);
-        std::size_t k = static_cast<std::size_t>(o - ops.data());
-        (viaHeld ? ownThrough : ownDirect)[k] = 1;
-        ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
-        ownKeeps[k].insert(ownKeeps[k].end(), m.size(), own->keepsOf(slot, path));
+  return false;
+}
+
+// What an own function with a summary writes, per operand (callEffects).
+void LoanChecker::ownSummaryWrites(CallSite& c, State& s) {
+  auto& ops = c.ops;
+  auto& own = c.own;
+  auto& ownChanges = c.ownChanges;
+  auto& ownKeeps = c.ownKeeps;
+  auto& ownDirect = c.ownDirect;
+  auto& ownThrough = c.ownThrough;
+  for (const auto& [slot, path] : own->writes)
+    if (const Operand* o = operandFor(ops, slot)) {
+      bool viaHeld = false;
+      std::vector<PlaceRef> m = mapSlot(ops, slot, path, s, &viaHeld);
+      std::size_t k = static_cast<std::size_t>(o - ops.data());
+      (viaHeld ? ownThrough : ownDirect)[k] = 1;
+      ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
+      ownKeeps[k].insert(ownKeeps[k].end(), m.size(), own->keepsOf(slot, path));
+    }
+  for (const auto& [slot, path] : own->heldWrites)
+    if (const Operand* o = operandFor(ops, slot)) {
+      // Resolve the pointer fields of a reference argument as writes
+      // through the whole parameter or the parameter enclosing it.
+      std::vector<PlaceRef> m = !o->object && byReference(*o) && o->e->isGLValue()
+                                   ? heldBy(o->e, s, /*throughWrite=*/true)
+                                   : heldByOperand(*o, s);
+      for (PlaceRef& b : m) {
+        b.loan = -1;
+        if (!path.empty()) b.place.path.insert(b.place.path.end(), path.begin() + 1, path.end());
+        widen(b.place);
       }
-    for (const auto& [slot, path] : own->heldWrites)
-      if (const Operand* o = operandFor(ops, slot)) {
-        // Resolve the pointer fields of a reference argument as writes
-        // through the whole parameter or the parameter enclosing it.
-        std::vector<PlaceRef> m = !o->object && byReference(*o) && o->e->isGLValue()
-                                     ? heldBy(o->e, s, /*throughWrite=*/true)
-                                     : heldByOperand(*o, s);
-        for (PlaceRef& b : m) {
-          b.loan = -1;
-          if (!path.empty()) b.place.path.insert(b.place.path.end(), path.begin() + 1, path.end());
-          widen(b.place);
-        }
-        std::size_t k = static_cast<std::size_t>(o - ops.data());
-        ownThrough[k] = 1;
-        ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
-        ownKeeps[k].insert(ownKeeps[k].end(), m.size(), 0);
-      }
-  }
-  // What a loan-carrying class operand holds, when the call may write
-  // through it (G3 inside one argument).
-  std::vector<std::pair<std::size_t, std::vector<PlaceRef>>> heldLoans;
-  // The operands that can reach the same object: reference operands (what they
-  // denote) and loan-carrying operands (what they point to).
-  struct Reach {
-    std::vector<PlaceRef> places;
-    bool written;
-    bool loanSet;  // a loan-carrying value (iterator, span, lambda)
-    std::size_t operand;
-    bool invalidates = true;  // the write invalidates owned storage (not `insert`)
-    bool direct = false;      // what the operand denotes (not what it holds)
-  };
-  // The argument's number (without the object), for `position`/`range`.
-  const std::size_t firstArg = !ops.empty() && ops.front().object ? 1 : 0;
-  // copies: a const T& parameter whose value is read before the object is
-  // changed.
-  auto copiedIn = [&](std::size_t k) {
-    return rule.copies && k >= firstArg && !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
-           ops[k].param->getPointeeType().isConstQualified() && !operandLoanBearing(ops[k]);
-  };
-  // STN-168, nodeArguments: an argument that is only read while the new
-  // node is built (a const T&, or a view whose loans only read).
-  std::vector<char> readOnlyLoans(ops.size(), 0);
-  // A view that only reads what it points to: a pointer to const,
-  // std::basic_string_view, std::span<const T>, a const_iterator of a
-  // contiguous container.
-  auto readOnlyView = [](QualType t) {
-    t = t.getNonReferenceType().getCanonicalType();
-    if (t->isPointerType()) return t->getPointeeType().isConstQualified();
-    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
-    if (spec == nullptr || pork::library::projectDeclaration(*spec)) return false;
-    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
-    const TemplateArgumentList& args = spec->getTemplateArgs();
-    if (n == "std::basic_string_view") return true;
-    if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type) return false;
-    if (n == "std::span") return args[0].getAsType().isConstQualified();
-    if (n == "__gnu_cxx::__normal_iterator")
-      return args[0].getAsType()->isPointerType() && args[0].getAsType()->getPointeeType().isConstQualified();
-    return false;
-  };
-  auto nodeArgument = [&](std::size_t k) {
-    if (!rule.nodeArguments || k < firstArg) return false;
-    if (operandLoanBearing(ops[k]) && readOnlyView(ops[k].e->getType())) return true;
-    bool constRef = !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
-                    ops[k].param->getPointeeType().isConstQualified();
-    return constRef && (!operandLoanBearing(ops[k]) || readOnlyLoans[k] != 0);
-  };
-  auto mayPointIntoObject = [&](std::size_t k) {
-    if (k < firstArg) return false;
-    if (copiedIn(k) || nodeArgument(k)) return true;
-    // STN-150: with `position` and interval(0,j), j is the end of the same range,
-    // so also a position in the object (the same object is checked for the
-    // range).
-    bool intervalEnd = rule.position && std::ranges::any_of(rule.intervals, [&](const auto& iv) {
-                         return iv.first == 0 && k == firstArg + iv.second;
-                       });
-    return (rule.position && k == firstArg) || intervalEnd || (rule.range && operandLoanBearing(ops[k]));
-  };
-  std::vector<Reach> refs;
-  std::vector<PlaceRef> through;  // written through loans that the operands hold
-  std::vector<std::vector<PlaceRef>> compared;  // operands of a comparison
-  bool port = false;
-  // The summary is all the call does, also through a polymorphic object it
-  // is given: a declared effect (STN-258), or the summary of the body that
-  // runs, analysed here (a qualified call `b.Base::f(v)`, [class.virtual]/16,
-  // or a member that is not virtual). Such a summary is known only if the
-  // body itself reached no polymorphic object (changeOutside).
-  const bool wholeEffect = known.source == CalleeSource::declared ||
-                           (known.source == CalleeSource::analysed && known.summary != nullptr && known.summary->known);
-  const QualType copiedValue = own == nullptr ? copiedElementType(fd, ops) : QualType{};
+      std::size_t k = static_cast<std::size_t>(o - ops.data());
+      ownThrough[k] = 1;
+      ownChanges[k].insert(ownChanges[k].end(), m.begin(), m.end());
+      ownKeeps[k].insert(ownKeeps[k].end(), m.size(), 0);
+    }
+}
+
+// What each operand reaches and whether the call writes it (callEffects): refs, through,
+// compared, heldLoans, readOnlyLoans and port.
+void LoanChecker::operandReaches(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& rule = c.rule;
+  auto& effect = c.effect;
+  auto& md = c.md;
+  auto& own = c.own;
+  auto& ownDirect = c.ownDirect;
+  auto& ownThrough = c.ownThrough;
+  auto& heldLoans = c.heldLoans;
+  auto& readOnlyLoans = c.readOnlyLoans;
+  auto& refs = c.refs;
+  auto& through = c.through;
+  auto& compared = c.compared;
+  auto& port = c.port;
+  auto& wholeEffect = c.wholeEffect;
+  auto& copiedValue = c.copiedValue;
   for (std::size_t k = 0; k < ops.size(); ++k) {
     const Operand& o = ops[k];
     bool loanBearing = operandLoanBearing(o);
@@ -827,24 +846,26 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       compared.push_back(range ? std::vector<PlaceRef>{} : held);
     }
   }
-  // The checks below (STN-74, STN-77, G3) do not change the state and are made
-  // only in the check pass. In the fixpoint fail does nothing, but
-  // `return fail(...)` still aborted the transfer and skipped the call's effects:
-  // more loans in could give fewer out, and the fixpoint could oscillate
-  // (`object.emplace(k, std::move(value)); value = Node(std::move(object));` when
-  // value borrows from itself, corpus 168).
-  if (checking_) {
-  // A stored loan can change what an external object holds. From that
-  // point the entry condition no longer proves separation, also at joins.
-  auto separated = [&](const Root& a, const Root& b) {
-    if (a.held == b.held || !s.heldOutside.empty() || !ownParameterOrSelf(a.held ? b : a)) return false;
-    auto holder = holderSlot(a.held ? a : b);
-    auto input = holderSlot(a.held ? b : a);
-    if (!holder || !input) return false;
-    for (auto [h, i] : spanInputs(fd_, types_))
-      if (h == static_cast<unsigned>(*holder) && i == static_cast<unsigned>(*input)) return true;
-    return false;
-  };
+}
+
+// A stored loan can change what an external object holds. From that
+// point the entry condition no longer proves separation, also at joins.
+bool LoanChecker::entrySeparated(const Root& a, const Root& b, const State& s) const {
+  if (a.held == b.held || !s.heldOutside.empty() || !ownParameterOrSelf(a.held ? b : a)) return false;
+  auto holder = holderSlot(a.held ? a : b);
+  auto input = holderSlot(a.held ? b : a);
+  if (!holder || !input) return false;
+  for (auto [h, i] : spanInputs(fd_, types_))
+    if (h == static_cast<unsigned>(*holder) && i == static_cast<unsigned>(*input)) return true;
+  return false;
+}
+
+// The span and buffer arguments of a call that fills a span (spanInputs) are separate.
+bool LoanChecker::spanInputChecks(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& firstArg = c.firstArg;
   // A local owner can have acquired an external allocation by move,
   // including a move into a value parameter followed by another move.
   // Only rely on a local root for storage that moves by copying its bytes.
@@ -861,11 +882,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // operands() can omit streams and format literals. In that case
       // the remaining operands need not have their formal slot numbers.
       if (ops.size() != firstArg + fd->getNumParams() || !holder || !input)
-        return fail(call, "cannot identify the span and buffer arguments of '" + calleeName(fd) + "'");
+        return stopAt(call, "cannot identify the span and buffer arguments of '" + calleeName(fd) + "'");
       auto targets = heldByOperand(*holder, s);
       auto sources = operandPlaces(*input, s);
       if (targets.empty() || sources.empty())
-        return fail(call, "cannot establish separate storage for the span and buffer in '" + calleeName(fd) + "'");
+        return stopAt(call, "cannot establish separate storage for the span and buffer in '" + calleeName(fd) + "'");
       for (const PlaceRef& target : targets)
         for (const PlaceRef& source : sources)
           // A local shared owner can be a copy or the result of weak_ptr::lock.
@@ -874,11 +895,22 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           if (target.place.root == kOutside || source.place.root == kOutside ||
               sharedForm(target.place) || sharedForm(source.place) ||
               movableStorage(target.place.root) || movableStorage(source.place.root) ||
-              (mayOverlap(target.place, source.place, false) && !separated(target.place.root, source.place.root)))
-            return fail(call, "the span held by " + (h == 0 ? std::string("the receiver") : "argument " + std::to_string(h)) +
+              (mayOverlap(target.place, source.place, false) && !entrySeparated(target.place.root, source.place.root, s)))
+            return stopAt(call, "the span held by " + (h == 0 ? std::string("the receiver") : "argument " + std::to_string(h)) +
                                   " of '" + calleeName(fd) + "' may point into the buffer '" + text(source.place) + "'");
     }
   }
+  return false;
+}
+
+// STN-74: an iterator argument of a container's own member points into the object.
+bool LoanChecker::ownIteratorChecks(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& rule = c.rule;
+  auto& md = c.md;
+  auto& firstArg = c.firstArg;
   // STN-74: an argument of the container's own iterator type (insert, erase,
   // emplace_hint ...) must point into the object: everything it borrows must be
   // able to be the object ([sequence.reqmts]: p is an iterator in a). Independent
@@ -912,16 +944,25 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       std::vector<PlaceRef> held = o.e->isGLValue() ? heldBy(o.e, s) : values(o.e, s);
       std::string name = calleeName(fd);
       if (held.empty() || object.empty())
-        return fail(call, "the iterator argument of '" + name + "' must point into its object");
+        return stopAt(call, "the iterator argument of '" + name + "' must point into its object");
       for (const PlaceRef& h : held) {
         bool into = false;
         for (const PlaceRef& b : object) into = into || mustPointInto(h.place, b.place);
         if (!into)
-          return fail(call, "the iterator argument of '" + name + "' must point into '" +
+          return stopAt(call, "the iterator argument of '" + name + "' must point into '" +
                                 text(object.front().place) + "', not '" + text(h.place) + "'");
       }
     }
   }
+  return false;
+}
+
+// Two iterators compared or subtracted point into the same object (STN-136).
+bool LoanChecker::iteratorComparisonChecks(CallSite& c, State&) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& compared = c.compared;
   // Comparison of two iterators: they must point into the same object (otherwise
   // UB).
   // [type.info]: == and != between two std::type_info compare the types,
@@ -937,21 +978,33 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     // w.begin()).
     if (!compared[0].empty() && !compared[1].empty())
       if (auto d = differentObjects(compared[0], compared[1]))
-        return fail(call, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
+        return stopAt(call, "compares '" + d->first + "' with '" + d->second + "', which are not known to be the same object");
   }
   // STN-136: j - i for two iterators requires the same sequence
   // ([iterator.requirements.general]); it - n has only one loan-carrying operand.
   if (fd != nullptr && fd->getOverloadedOperator() == OO_Minus && compared.size() == 2 && ops.size() == 2 &&
       !compared[0].empty() && !compared[1].empty())
     if (auto d = differentObjects(compared[0], compared[1]))
-      return fail(call, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
+      return stopAt(call, "subtracts '" + d->second + "' from '" + d->first + "', which are not known to be the same object");
+  return false;
+}
+
+// The iterator arguments of a std function: their roles, ranges and positions (STN-77, STN-135,
+// STN-137, positionIn).
+bool LoanChecker::rangeChecks(CallSite& c, State&) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& rule = c.rule;
+  auto& own = c.own;
+  auto& firstArg = c.firstArg;
+  auto& refs = c.refs;
   // STN-77: the argument roles are in summaries/std.txt (interval(i,j)). Without
   // a row and with two or more iterators the roles are unknown: rejected.
   if (freeStdFunction(fd)) {
     std::size_t iterators = 0;
     for (const Reach& r : refs) iterators += r.loanSet ? 1 : 0;
     if (iterators >= 2 && rule.origin.empty())
-      return fail(call, "the iterator arguments of '" + calleeName(fd) +
+      return stopAt(call, "the iterator arguments of '" + calleeName(fd) +
                             "' have no roles in summaries/std.txt (interval(i,j))");
   }
   // A range (first, last) points into the same object; std::sort(v.begin(),
@@ -967,7 +1020,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           continue;
         if (refs[i].places.empty() || refs[j].places.empty()) continue;
         if (auto d = differentObjects(refs[i].places, refs[j].places))
-          return fail(call, "the range (first, last) of '" + calleeName(fd) + "' is '" + d->first +
+          return stopAt(call, "the range (first, last) of '" + calleeName(fd) + "' is '" + d->first +
                                 "' to '" + d->second + "', which are not known to be the same object");
       }
   // positionIn(i,j): parameter j is a position in the range parameter i
@@ -991,12 +1044,24 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
               bool inside = range.loanSet ? mustBeSameObject(q.place, r.place) && !manyObjects(q.place.root)
                                           : mustPointInto(q.place, r.place);
               if (!inside)
-                return fail(call, "the position argument of '" + calleeName(fd) + "' is '" + text(q.place) +
+                return stopAt(call, "the position argument of '" + calleeName(fd) + "' is '" + text(q.place) +
                                       "', which is not known to point into its range '" + text(r.place) + "'");
             }
         }
       }
     }
+  return false;
+}
+
+// An operand the call changes through a reference field, another owner (STN-236) or a string
+// copy's destination.
+bool LoanChecker::writtenOperandChecks(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& own = c.own;
+  auto& firstArg = c.firstArg;
+  auto& refs = c.refs;
   // G3 through reference fields: the call writes what a reference field reaches
   // (absolute places, Spawner::game_). A reference operand into the same place is
   // changed during the call (`use(s, s.first())` where use does s.clear()).
@@ -1011,7 +1076,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             // s.game_.players): not only loans in owned storage.
             if (mayInvalidate(w, a.place) || overlap(w, a.place) ||
                 (external(a.place.root) && !(a.place.root == w.root) && mayAlias(w.root, a.place.root, false)))
-              return fail(call, "operand '" + text(a.place) + "' of the call to '" +
+              return stopAt(call, "operand '" + text(a.place) + "' of the call to '" +
                                     (calleeName(fd)) + "' may be changed by the call " +
                                     (w == aw || !capturedByLambda(aw) ? "through a reference field"
                                                                       : "through what the lambda captures by reference") +
@@ -1027,7 +1092,7 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       for (const Place& w : own->sharedWrites)
         for (const PlaceRef& a : r.places)
           if (mayInvalidate(w, a.place) || sharedOverlap(w, a.place))
-            return fail(call, "operand '" + text(a.place) + "' of the call to '" + calleeName(fd) +
+            return stopAt(call, "operand '" + text(a.place) + "' of the call to '" + calleeName(fd) +
                                   "' may be changed by the call through another owner ('" + text(w) + "', STN-236)");
     }
   // [string.copy], [string.view.ops]: s.copy(d, n, pos) writes through d
@@ -1041,8 +1106,63 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           for (const PlaceRef& x : a.places)
             for (const PlaceRef& y : b.places)
               if (mayOverlap(x.place, y.place, false))
-                return fail(call, "the destination of the call to '" + calleeName(fd) +
+                return stopAt(call, "the destination of the call to '" + calleeName(fd) +
                                       "' may point into the characters it copies ('" + text(y.place) + "')");
+  return false;
+}
+
+// G3: two operands that can reach the same object, where one is written.
+bool LoanChecker::aliasChecks(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& rule = c.rule;
+  auto& effect = c.effect;
+  auto& own = c.own;
+  auto& firstArg = c.firstArg;
+  auto& readOnlyLoans = c.readOnlyLoans;
+  auto& refs = c.refs;
+  // copies: a const T& parameter whose value is read before the object is
+  // changed.
+  auto copiedIn = [&](std::size_t k) {
+    return rule.copies && k >= firstArg && !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
+           ops[k].param->getPointeeType().isConstQualified() && !operandLoanBearing(ops[k]);
+  };
+  // A view that only reads what it points to: a pointer to const,
+  // std::basic_string_view, std::span<const T>, a const_iterator of a
+  // contiguous container.
+  auto readOnlyView = [](QualType t) {
+    t = t.getNonReferenceType().getCanonicalType();
+    if (t->isPointerType()) return t->getPointeeType().isConstQualified();
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    if (spec == nullptr || pork::library::projectDeclaration(*spec)) return false;
+    std::string n = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    if (n == "std::basic_string_view") return true;
+    if (args.size() == 0 || args[0].getKind() != TemplateArgument::Type) return false;
+    if (n == "std::span") return args[0].getAsType().isConstQualified();
+    if (n == "__gnu_cxx::__normal_iterator")
+      return args[0].getAsType()->isPointerType() && args[0].getAsType()->getPointeeType().isConstQualified();
+    return false;
+  };
+  auto nodeArgument = [&](std::size_t k) {
+    if (!rule.nodeArguments || k < firstArg) return false;
+    if (operandLoanBearing(ops[k]) && readOnlyView(ops[k].e->getType())) return true;
+    bool constRef = !ops[k].param.isNull() && ops[k].param->isLValueReferenceType() &&
+                    ops[k].param->getPointeeType().isConstQualified();
+    return constRef && (!operandLoanBearing(ops[k]) || readOnlyLoans[k] != 0);
+  };
+  auto mayPointIntoObject = [&](std::size_t k) {
+    if (k < firstArg) return false;
+    if (copiedIn(k) || nodeArgument(k)) return true;
+    // STN-150: with `position` and interval(0,j), j is the end of the same range,
+    // so also a position in the object (the same object is checked for the
+    // range).
+    bool intervalEnd = rule.position && std::ranges::any_of(rule.intervals, [&](const auto& iv) {
+                         return iv.first == 0 && k == firstArg + iv.second;
+                       });
+    return (rule.position && k == firstArg) || intervalEnd || (rule.range && operandLoanBearing(ops[k]));
+  };
   // G3: two operands that can reach the same object, where one is written. Two
   // loan-carrying values may overlap (an iterator pair is a range).
   for (std::size_t i = 0; i < refs.size(); ++i)
@@ -1058,10 +1178,10 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
           const ParmVarDecl* gi = iteratorGroup(*fd, fd->getParamDecl(pi));
           if (gi != nullptr && gi == iteratorGroup(*fd, fd->getParamDecl(pj))) {
             if (refs[i].places.empty() || refs[j].places.empty())
-              return fail(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
+              return stopAt(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
                                     " of '" + calleeName(fd) + "' must point into the same object");
             if (auto d = differentObjects(refs[i].places, refs[j].places))
-              return fail(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
+              return stopAt(call, "the iterator arguments " + std::to_string(pi + 1) + " and " + std::to_string(pj + 1) +
                                     " of '" + calleeName(fd) + "' are '" + d->first + "' and '" + d->second +
                                     "', which are not known to be the same object");
             continue;
@@ -1090,10 +1210,10 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
             !offsetPosition(rule, refs[i].operand, refs[j].operand, firstArg, ops))
           for (const PlaceRef& a : refs[i].places)
             for (const PlaceRef& b : refs[j].places)
-              if (mayOverlap(a.place, b.place, false) && !separated(a.place.root, b.place.root)) {
+              if (mayOverlap(a.place, b.place, false) && !entrySeparated(a.place.root, b.place.root, s)) {
                 std::string places = "'" + text(a.place) + "'";
                 if (a.place != b.place) places += " and '" + text(b.place) + "'";
-                return fail(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
+                return stopAt(call, "iterator arguments " + std::to_string(refs[i].operand + 1) + " and " +
                                       std::to_string(refs[j].operand + 1) + " of '" + calleeName(fd) +
                                       "' may point into the same object (" + places +
                                       "). The algorithm may write through one of them. "
@@ -1127,31 +1247,49 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       if (selfAssignDefined(fd) || guardedSelfMove(call, types_.owningFields())) continue;
       for (const PlaceRef& a : refs[i].places)
         for (const PlaceRef& b : refs[j].places)
-          if (mayOverlap(a.place, b.place, false) && !separated(a.place.root, b.place.root))
-            return fail(call, "operands '" + text(a.place) + "' and '" + text(b.place) + "' of the call to '" +
+          if (mayOverlap(a.place, b.place, false) && !entrySeparated(a.place.root, b.place.root, s))
+            return stopAt(call, "operands '" + text(a.place) + "' and '" + text(b.place) + "' of the call to '" +
                                   (calleeName(fd)) +
                                   "' may be the same object and one is changed");
     }
-  }
-  // G3 inside one argument: one value that holds an exclusive loan of an
-  // object and a loan into that object's storage, given to a call
-  // that may write through its loans, gives the callee two names for parts
-  // of one object, as two arguments would: `f(H{w, w[0]})` with
-  // `struct H { std::vector<int>& a; int& e; }`, where f appends to w and
-  // then writes the element. Loans of the same place (two positions in one
-  // range) are not checked here.
+  return false;
+}
+
+// G3 inside one argument: one value that holds an exclusive loan of an
+// object and a loan into that object's storage, given to a call
+// that may write through its loans, gives the callee two names for parts
+// of one object, as two arguments would: `f(H{w, w[0]})` with
+// `struct H { std::vector<int>& a; int& e; }`, where f appends to w and
+// then writes the element. Loans of the same place (two positions in one
+// range) are not checked here.
+bool LoanChecker::heldLoanChecks(CallSite& c, State&) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& heldLoans = c.heldLoans;
   if (checking_)
     for (const auto& [k, held] : heldLoans)
       for (const PlaceRef& x : held)
         for (const PlaceRef& y : held) {
           if (!x.exclusive || x.place == y.place || !mayInvalidate(x.place, y.place)) continue;
-          return fail(call, "operand " + std::to_string(k + 1) + " of the call to '" + calleeName(fd) + "' holds '" +
+          return stopAt(call, "operand " + std::to_string(k + 1) + " of the call to '" + calleeName(fd) + "' holds '" +
                                 text(x.place) + "' and '" + text(y.place) +
                                 "': the call may change '" + text(x.place) + "' through one and use '" +
                                 text(y.place) + "' through the other");
         }
-  // STN-89: what a call without its own summary can change may be empty
-  // afterwards; new elements in a container come from the arguments.
+  return false;
+}
+
+// STN-89: what a call without its own summary can change may be empty
+// afterwards; new elements in a container come from the arguments.
+void LoanChecker::emptiedByCall(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& rule = c.rule;
+  auto& effect = c.effect;
+  auto& own = c.own;
+  auto& firstArg = c.firstArg;
+  auto& refs = c.refs;
   if (own == nullptr && effect != Effect::identity) {
     bool stdCallee = fd != nullptr && library::usesLibraryLoanRules(*fd);
     bool anyWritten = false;
@@ -1257,110 +1395,108 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
     for (const Place& e : emptied) setEmpty(e, s);
     if (anyWritten && !stdCallee) s.outsideEmpty = true;
   }
-  if (own != nullptr) {
-    for (std::size_t k = 0; k < ownChanges.size(); ++k)
-      for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
-        changeKeeping(ownChanges[k][i].place, call, s, ownKeeps[k][i]);
-    for (const Place& aw : own->absoluteWrites) {
-      const unsigned char bits = own->absoluteKeepsOf(aw);
-      for (const Place& p : atCaller(aw, fd, ops, call, s)) changeKeeping(p, call, s, bits);
-    }
-    for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
-    // STN-93: the loans the callee stores in its operands.
-    for (const Summary::Store& st : own->stores) {
-      if (error_) return;
-      std::vector<PlaceRef> where = mapSlot(ops, st.slot, st.path, s);
-      std::vector<PlaceRef> incoming;
-      if (st.src.slot < 0) incoming = atCaller(st.src.place, st.src.exclusive, fd, ops, call, s);
-      else incoming = mapRet(ops, st.src, s);
-      for (PlaceRef& r : incoming) r.loan = -1;
-      if (incoming.empty()) continue;
-      for (const PlaceRef& w : where) {
-        const VarDecl* vd = w.place.path.empty() ? rootVar(w.place) : localHolder(w.place);
-        if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType() &&
-            vd->getParentFunctionOrMethod() == &fd_) {
-          growLocal(vd, incoming, call, s, false);
-        } else if (w.place.root.kind == Root::referent || w.place.root.kind == Root::self) {
-          escape(incoming, call, "may store");
-          if (!error_) storeOutside({w}, incoming, call, s);
-        } else {
-          return fail(call, "cannot follow the loans the call may store in '" + text(w.place) + "'");
-        }
-        if (error_) return;
-      }
-    }
-  } else {
-    for (const Reach& w : refs) {
-      if (!w.written || w.loanSet) continue;
-      if (!w.invalidates) {
-        // STN-95: the insertion keeps the elements but not the iterators.
-        if ((rule.invalidatesIterators || appendsWithinCapacity(call, s)) && ops[w.operand].object)
-          for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
-        else
-          // An insertion that ends no loan (std::set::insert) still writes.
-          for (const PlaceRef& r : w.places)
-            changeKeeping(r.place, call, s, kKeepsPointees | kKeepsAddresses | kKeepsPositions);
-        continue;
-      }
-      const Operand& o = ops[w.operand];
-      QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
-                                                                : o.e->getType().getNonReferenceType();
-      bool keeps = fd != nullptr && library::usesLibraryLoanRules(*fd) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
-      // The object of a call that reaches a polymorphic object: a loan
-      // that ends is reported as the call's, as changeOutside does.
-      if (o.object && port && effect == Effect::standard) portCall_ = calleeName(fd);
-      for (const PlaceRef& r : w.places) {
-        if (keeps) change(r.place, call, s, keeps);
-        else changeParts(r.place, t, call, s);  // STN-129
-      }
-      portCall_.clear();
-    }
-    // Also insertion (std::deque, std::list, std::map): the new elements can hold
-    // loans from the arguments. STN-170, STN-171: std's `<<`, `>>` and getline on
-    // a local stream copy characters and store no loan in the stream
-    // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
-    // insert_or_assign is a writeAccess that also inserts its arguments.
-    if ((effect == Effect::standard || effect == Effect::insert ||
-         (effect == Effect::writeAccess && rule.insertsArguments)) &&
-        !localStreamCall(call)) {
-      // emplace_back(args...) and the like construct the element
-      // from args; an argument copied into it is not stored as a loan.
-      std::vector<Operand> stored = ops;
-      if (std::set<const Expr*> copied = copiedIntoElement(ops, md); !copied.empty())
-        std::erase_if(stored, [&](const Operand& o) { return !o.object && copied.contains(o.e); });
-      // [re.alg] A completed search replaces the subranges, and
-      // retains no reference to the pattern or the flags.
-      if (const auto* source = localcheck::matchSource(fd_, call); source && !call->isGLValue()) {
-        const Expr* target = cast<CallExpr>(call)->getArg(1)->IgnoreParenImpCasts();
-        const auto* result = cast<VarDecl>(cast<DeclRefExpr>(target)->getDecl());
-        growLocal(result, {{{rootOf(source, Root::object), {}}, false}}, call, s, true);
+}
+
+// The changes and stores of an own function with a summary.
+bool LoanChecker::applyOwnSummary(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& own = c.own;
+  auto& ownChanges = c.ownChanges;
+  auto& ownKeeps = c.ownKeeps;
+  for (std::size_t k = 0; k < ownChanges.size(); ++k)
+    for (std::size_t i = 0; i < ownChanges[k].size(); ++i)
+      changeKeeping(ownChanges[k][i].place, call, s, ownKeeps[k][i]);
+  for (const Place& aw : own->absoluteWrites) {
+    const unsigned char bits = own->absoluteKeepsOf(aw);
+    for (const Place& p : atCaller(aw, fd, ops, call, s)) changeKeeping(p, call, s, bits);
+  }
+  for (const Place& sw : own->sharedWrites) change(sw, call, s);  // STN-236
+  // STN-93: the loans the callee stores in its operands.
+  for (const Summary::Store& st : own->stores) {
+    if (error_) return true;
+    std::vector<PlaceRef> where = mapSlot(ops, st.slot, st.path, s);
+    std::vector<PlaceRef> incoming;
+    if (st.src.slot < 0) incoming = atCaller(st.src.place, st.src.exclusive, fd, ops, call, s);
+    else incoming = mapRet(ops, st.src, s);
+    for (PlaceRef& r : incoming) r.loan = -1;
+    if (incoming.empty()) continue;
+    for (const PlaceRef& w : where) {
+      const VarDecl* vd = w.place.path.empty() ? rootVar(w.place) : localHolder(w.place);
+      if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType() &&
+          vd->getParentFunctionOrMethod() == &fd_) {
+        growLocal(vd, incoming, call, s, false);
+      } else if (w.place.root.kind == Root::referent || w.place.root.kind == Root::self) {
+        escape(incoming, call, "may store");
+        if (!error_) storeOutside({w}, incoming, call, s);
       } else {
-        storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule, md));
+        return stopAt(call, "cannot follow the loans the call may store in '" + text(w.place) + "'");
       }
+      if (error_) return true;
     }
   }
-  if (md != nullptr && md->getParent()->isLambda() && !ops.empty() && ops.front().object) {
-    storedByLambda(*md, ops, call, s);
-    if (error_) return;
+  return false;
+}
+
+// The changes and stores of a call without an own summary.
+void LoanChecker::applyLibraryEffects(CallSite& c, State& s) {
+  auto& call = c.call;
+  auto& fd = c.fd;
+  auto& ops = c.ops;
+  auto& rule = c.rule;
+  auto& effect = c.effect;
+  auto& md = c.md;
+  auto& refs = c.refs;
+  auto& port = c.port;
+  for (const Reach& w : refs) {
+    if (!w.written || w.loanSet) continue;
+    if (!w.invalidates) {
+      // STN-95: the insertion keeps the elements but not the iterators.
+      if ((rule.invalidatesIterators || appendsWithinCapacity(call, s)) && ops[w.operand].object)
+        for (const PlaceRef& r : w.places) change(r.place, call, s, false, true);
+      else
+        // An insertion that ends no loan (std::set::insert) still writes.
+        for (const PlaceRef& r : w.places)
+          changeKeeping(r.place, call, s, kKeepsPointees | kKeepsAddresses | kKeepsPositions);
+      continue;
+    }
+    const Operand& o = ops[w.operand];
+    QualType t = o.object && o.e->getType()->isPointerType() ? o.e->getType()->getPointeeType()
+                                                              : o.e->getType().getNonReferenceType();
+    bool keeps = fd != nullptr && library::usesLibraryLoanRules(*fd) && o.object && rule.keepsValues && isUniquePtr(elementType(t));
+    // The object of a call that reaches a polymorphic object: a loan
+    // that ends is reported as the call's, as changeOutside does.
+    if (o.object && port && effect == Effect::standard) portCall_ = calleeName(fd);
+    for (const PlaceRef& r : w.places) {
+      if (keeps) change(r.place, call, s, keeps);
+      else changeParts(r.place, t, call, s);  // STN-129
+    }
+    portCall_.clear();
   }
-  if (port && effect == Effect::standard) {
-    changeOutside(call, s, calleeName(fd));
-    // The implementation can also empty it (`u_.reset()` through a context
-    // reference); a guard before the call does not hold after it.
-    std::erase_if(s.full, [](const Place& f) { return external(f.root); });
-    std::erase_if(s.nonEmpty, [](const Place& f) { return external(f.root); });
-    std::erase_if(s.backFull, [](const Place& f) { return external(f.root); });
-    std::erase_if(s.elementsFull, [](const Place& f) { return external(f.root); });
-    std::erase_if(s.holds, [](const auto& h) { return external(h.first.root); });
-    s.externalEmpty = true;
+  // Also insertion (std::deque, std::list, std::map): the new elements can hold
+  // loans from the arguments. STN-170, STN-171: std's `<<`, `>>` and getline on
+  // a local stream copy characters and store no loan in the stream
+  // ([ostream.formatted.reqmts], [istream.formatted.reqmts], [string.io]).
+  // insert_or_assign is a writeAccess that also inserts its arguments.
+  if ((effect == Effect::standard || effect == Effect::insert ||
+       (effect == Effect::writeAccess && rule.insertsArguments)) &&
+      !localStreamCall(call)) {
+    // emplace_back(args...) and the like construct the element
+    // from args; an argument copied into it is not stored as a loan.
+    std::vector<Operand> stored = ops;
+    if (std::set<const Expr*> copied = copiedIntoElement(ops, md); !copied.empty())
+      std::erase_if(stored, [&](const Operand& o) { return !o.object && copied.contains(o.e); });
+    // [re.alg] A completed search replaces the subranges, and
+    // retains no reference to the pattern or the flags.
+    if (const auto* source = localcheck::matchSource(fd_, call); source && !call->isGLValue()) {
+      const Expr* target = cast<CallExpr>(call)->getArg(1)->IgnoreParenImpCasts();
+      const auto* result = cast<VarDecl>(cast<DeclRefExpr>(target)->getDecl());
+      growLocal(result, {{{rootOf(source, Root::object), {}}, false}}, call, s, true);
+    } else {
+      storedByCall(stored, md, rule.exchanges || rule.copiesIn, call, s, pairParts(stored, rule, md));
+    }
   }
-  // insert(p, x): the write through the position also moves only the elements.
-  bool keepsThrough = own == nullptr && fd != nullptr && library::usesLibraryLoanRules(*fd) &&
-                      rule.keepsValues && !ops.empty() && ops.front().object &&
-                      isUniquePtr(elementType(ops.front().e->getType()->isPointerType()
-                                                  ? ops.front().e->getType()->getPointeeType()
-                                                  : ops.front().e->getType().getNonReferenceType()));
-  for (const PlaceRef& r : through) change(r.place, call, s, keepsThrough);
 }
 
 // A call without a summary can store loans in a loan-carrying object that it may
