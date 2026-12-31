@@ -122,6 +122,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::from_chars`. `&n` as pos gets 1 to `s.size()`, and a base other
   than 0 or 2 to 36 is a finding.
 
+- **Stone: a write through a temporary std view is a side effect**
+  (STN-109). `v[1] + (std::ranges::fill(std::ranges::subrange(v.begin(),
+  v.end()), 7) - v.begin())` and the same with `std::span<int>(v)` were
+  accepted: a temporary of a std class was taken to change only itself.
+  A std view borrows what it was made from, so a std call that writes it
+  writes there. It is now a side effect inside an expression. Reading
+  calls (`std::ranges::count(std::span<int>(v), 7)`) and the write as a
+  statement stay accepted.
+
 - **Stone: read-only accessors in an assert's condition** (STN-21). A
   std accessor on a non-const object whose result is only read
   (`assert(std::ranges::distance(v.begin(), v.end()) > 2)`,

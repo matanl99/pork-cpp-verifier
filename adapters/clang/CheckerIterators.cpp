@@ -668,6 +668,18 @@ bool Checker::throughLoanPointer(const Use& u) {
   }
 }
 
+// A std view that gives only const access to what it borrows:
+// std::basic_string_view, std::span<const T>. Nothing writes through it.
+static bool constStdView(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr) return false;
+  std::string name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+  if (name == "std::basic_string_view") return true;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  return name == "std::span" && args.size() >= 1 && args[0].getKind() == TemplateArgument::Type &&
+         args[0].getAsType().isConstQualified();
+}
+
 // Sidoeffekt- och aliasingreglerna för ett anrops referensargument.
 Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const std::string& callee,
                  const FunctionDecl* direct) {
@@ -698,14 +710,18 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
   // (`v[0] + Ctx{v}.add(1)`) changes the temporary, a fresh object, and
   // what the temporary borrows (a reference, pointer or view field): inside
   // an expression that is a side effect when the temporary borrows anything.
-  // A lambda's captures follow their own rules (STN-154); std code writes
-  // only through its arguments.
+  // A lambda's captures follow their own rules (STN-154). A temporary std
+  // view (std::span, std::ranges::subrange) borrows what it was made from:
+  // a std call that writes its argument (`std::ranges::fill(
+  // std::span<int>(v), 7)`) writes there. One that only reads does not.
   if (!effectHere)
     for (const Use& u : uses) {
       if (u.mode != Mode::mutRef || u.e == nullptr || !temporary(u)) continue;
       const CXXRecordDecl* rd = useType(u)->getAsCXXRecordDecl();
-      if (rd == nullptr || rd->isLambda() ||
-          pork::library::systemDeclaration(*rd) || !types_.borrows(useType(u)))
+      if (rd == nullptr || rd->isLambda() || !types_.borrows(useType(u))) continue;
+      if (pork::library::systemDeclaration(*rd) &&
+          (direct == nullptr || !pork::library::systemDeclaration(*direct) || types_.libraryReads(*direct) ||
+           constStdView(*rd)))
         continue;
       return "side effect inside expression: call to " + callee +
              " may write through a reference, pointer or view held by a temporary" + oneCallSuffix();

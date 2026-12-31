@@ -2694,7 +2694,13 @@ such a call, on a temporary that borrows anything, shall be a side effect
 (`call to 'Ctx::add' may write through a reference, pointer or view held by
 a temporary`; v[0] may be read after add has grown v). A temporary that
 borrows nothing (`B{}.inc().get() + k`) changes only itself. A temporary
-lambda follows STN-154.
+lambda follows STN-154. A temporary std view (std::span,
+std::ranges::subrange) borrows what it was made from. A std call that takes
+it as a `T&`/`T&&` argument and does not only read it (std.txt) writes
+there. Inside an expression that call shall be a side effect:
+`v[1] + (std::ranges::fill(std::span<int>(v), 7) - std::span<int>(v).begin())`.
+A std call that only reads it (`std::ranges::count(std::span<int>(v), 7)`)
+is not.
 
 STN-54  Calls that reach a port
 A call reaches a port if it is dispatching (STN-52) or an argument (or the
