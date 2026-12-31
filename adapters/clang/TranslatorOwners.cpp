@@ -1745,6 +1745,9 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = silverSpanSpec(ctx_.getCanonicalTagType(rd))) return spanStruct(*spec);
   if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
   if (pathDecl(ctx_.getCanonicalTagType(rd)) != nullptr) return pathStruct();
+  if (QualType rt = ctx_.getCanonicalTagType(rd);
+      randomEngineSpec(rt) != nullptr || uniformSpec(rt) != nullptr || bernoulliType(rt))
+    return randomStruct(rt);  // SLV-238
   if (anyType(ctx_.getCanonicalTagType(rd))) return anyStruct();  // SLV-235
   if (const auto* spec = complexSpec(ctx_.getCanonicalTagType(rd))) return complexStruct(*spec);  // SLV-236
   if (errorCodeType(ctx_.getCanonicalTagType(rd))) return errorCodeStruct();  // SLV-237

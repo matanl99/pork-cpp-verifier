@@ -4665,3 +4665,26 @@ Of a std::filesystem::path (SLV-116):
   translated from its own body.
 Which text the parts and the joined path hold is not computed. A proof
 that needs it finds the case where they hold another text.
+
+SLV-238  <random> engines and uniform distributions
+An engine of <random> (mersenne_twister_engine, linear_congruential_engine,
+subtract_with_carry_engine and the adaptors discard_block_engine,
+independent_bits_engine and shuffle_order_engine, so std::mt19937,
+std::minstd_rand and the others) shall be translated as opaque state.
+Constructing it evaluates the seed. seed() and discard() change nothing
+the model holds. Each call g() gives any value in [g.min(), g.max()].
+That range is exact for the three base engines ([rand.eng.mers],
+[rand.eng.lcong], [rand.eng.sub]) and is the result type's for the
+adaptors. Three distributions hold their parameters:
+- std::uniform_int_distribution<T>(a, b), default b the largest T and
+  default a 0, requires a <= b ([rand.dist.uni.int]);
+- std::uniform_real_distribution<T>(a, b), default [0, 1), requires
+  a <= b and b - a <= numeric_limits<T>::max() ([rand.dist.uni.real]);
+- std::bernoulli_distribution(p), default 0.5, requires 0 <= p <= 1
+  ([rand.dist.bern.bernoulli]).
+A constructor whose precondition the arguments may break is a run-time
+error. d(g) gives any value in [a, b], with b included for the real
+distribution as well, because rounding may reach it. bernoulli gives any
+bool. a(), b(), min(), max() and p() read the parameters. The other
+distributions, random_device, seed sequences and param_type are not
+translated yet.

@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: <random> engines and uniform distributions** (SLV-238).
+  `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
+  d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is
+  not supported yet". An engine is now opaque state whose calls give any
+  value in `[min(), max()]`. `uniform_int_distribution`,
+  `uniform_real_distribution` and `bernoulli_distribution` check their
+  preconditions (`a <= b`, `0 <= p <= 1`) and give any value within
+  their parameters. Other distributions and `random_device` are not
+  translated yet.
+
 - **Silver: std::error_code and the path operations** (SLV-237). The
   std::filesystem queries in their `std::error_code&` overload set the
   code, which is now modelled by its value. On an error they return false,

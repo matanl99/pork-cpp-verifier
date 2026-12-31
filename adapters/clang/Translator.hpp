@@ -1079,6 +1079,14 @@ class Translator {
   Text complexValue(QualType t, const std::string& re, const std::string& im);
   Text complexConstruct(const CXXConstructExpr& c);
   std::optional<Text> complexFunction(const CallExpr& c, const FunctionDecl& callee);
+  static const ClassTemplateSpecializationDecl* randomEngineSpec(QualType t);
+  static const ClassTemplateSpecializationDecl* uniformSpec(QualType t);
+  static bool bernoulliType(QualType t);
+  Text randomStruct(QualType t);
+  std::string largestValue(QualType t);
+  std::pair<std::string, std::string> engineRange(const ClassTemplateSpecializationDecl& spec, QualType rt);
+  std::optional<Text> randomConstruct(const CXXConstructExpr& c);
+  std::optional<Text> randomCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> filesystemQuery(const CallExpr& c, const FunctionDecl& callee);
   Text anyStruct();
   std::optional<Text> anyCast(const CallExpr& c, const FunctionDecl& callee);

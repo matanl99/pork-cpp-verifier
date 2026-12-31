@@ -1226,6 +1226,7 @@ Text Translator::call(const CallExpr& c) {
     if (auto r = variantFunction(c, *callee)) return *r;
     if (auto r = chronoFunction(c, *callee)) return *r;  // SLV-232
     if (auto r = complexFunction(c, *callee)) return *r;  // SLV-236
+    if (auto r = randomCall(c, *callee)) return *r;      // SLV-238
     // SLV-35: two std::allocator objects compare equal ([allocator.globals]).
     if (const OverloadedOperatorKind k = callee->getOverloadedOperator();
         (k == OO_EqualEqual || k == OO_ExclaimEqual) && c.getNumArgs() == 2) {
@@ -1674,6 +1675,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     if (ctor->isCopyOrMoveConstructor() && c.getNumArgs() == 1) return expr(c.getArg(0));
     return fail("std::error_code constructor (not translated yet)");
   }
+  if (auto r = randomConstruct(c)) return *r;  // SLV-238
   if (sharedOwnerSpec(c.getType()) != nullptr) return sharedConstruct(c);  // SLV-118
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).
