@@ -1470,8 +1470,11 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
         why = failedText(r.error());
         v.limitHit = hitLimit(r.error());
       } else if (!r->empty()) {
-        // SLV-43: a caught callee throw is no error of the override.
+        // SLV-43: a caught callee throw is no error of the override. Only
+        // such throws is inconclusive: it keeps the method's own finding,
+        // and still keeps a clean method from Silver.
         const auto errors = uncaughtFailures(*work[i].root, *r);
+        if (errors.empty() && v.kind != Verdict::Kind::silver) continue;
         why = errors.empty() ? caughtThrowReason(caughtThrow(*work[i].root, *r)) : reasonFor(errors, work[i].contracts);
       }
       if (why.empty()) continue;
@@ -1996,6 +1999,10 @@ void SilverRun::checkProofDependencies(const std::map<std::string, std::size_t>&
       const ProofResult& r = results[*job->orderProof];
       if (r && r->empty()) continue;
       if (!r && v.kind != Verdict::Kind::silver) continue;
+      // SLV-43: only caught callee throws is no counterexample to the order:
+      // inconclusive, like a query without an answer. It keeps the caller's
+      // own finding, and still keeps a clean caller from Silver.
+      if (r && uncaughtFailures(*job->root, *r).empty() && v.kind != Verdict::Kind::silver) continue;
       v.kind = Verdict::Kind::stone;
       // The reason is now the comparator's: the findings and the inputs of
       // the proof it replaces are not its own.

@@ -882,8 +882,9 @@ are tried again count it the same way, and never as proved: in model B
 (SLV-130) and above --vector-bound (SLV-119) only such throws leave the
 first verdict, with a note above --vector-bound; in the search for a
 bound only such throws make the attempt inconclusive; in the contract of
-an overridden method and the order of a comparator they give the reason
-of the form Silver does not handle yet. Another failure beside them is
+an overridden method and the order of a comparator they are
+inconclusive: the function's own finding stays, and a function without
+one gets the reason of the form Silver does not handle yet. Another failure beside them is
 reported as before, without them. Declared exits (SLV-244 to SLV-249) are the
 planned way to follow such a throw. A handler that nothing can leave
 for is not translated. A handler's statements are checked where it is

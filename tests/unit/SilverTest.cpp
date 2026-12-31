@@ -2010,3 +2010,131 @@ TEST(Silver, BoundSearchKeepsTheOtherErrorBesideACaughtThrow) {
   EXPECT_EQ(v.modelInputs, "x = -1");
   EXPECT_FALSE(v.limitHit);
 }
+
+// SLV-43 with SLV-110: a comparator's order proof that only finds a throw
+// its handler catches is no counterexample to the order. It keeps the
+// caller's own finding; it still keeps a clean caller from Silver; a real
+// counterexample to the order still decides.
+namespace {
+
+class OrderProver : public pork::IProver {
+ public:
+  pork::ProofResult order = std::vector<ProofFailure>{};
+  std::vector<ProofFailure> use{};  // the failures of use's own proof
+  std::string configuration() const override { return "order"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (p.ends_with("<order>")) return order;
+    if (p.ends_with("<entry use>")) return use;
+    return std::vector<ProofFailure>{};
+  }
+};
+
+Verdict runOrder(const pork::ProofResult& order, std::vector<ProofFailure> use) {
+  FunctionFacts less = fn("less");
+  (**less.c).order = "<order>";
+  less.caughtThrows.emplace(std::pair{std::string("subject.cpp"), 7u}, "leaf");
+  FunctionFacts user = fn("use");
+  user.callees.emplace(std::string(pork::kOrderPrefix) + less.usr, pork::Callee{"less", "less", false});
+  FactsMap facts{{less.usr, less}, {user.usr, user}};
+  std::map<std::string, Verdict> verdicts{{less.usr, Verdict::stone()}, {user.usr, Verdict::stone()}};
+  OrderProver prover;
+  prover.order = order;
+  prover.use = std::move(use);
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(user.usr);
+}
+
+const ProofFailure kUsePost{"postcondition result > 0", "subject.cpp", 15, "", "x = -2"};
+const ProofFailure kOrderCaught{"throw std::invalid_argument is reachable", "subject.cpp", 7, ""};
+
+}  // namespace
+
+TEST(Silver, CaughtOnlyOrderProofKeepsTheCallersOwnFinding) {
+  for (const pork::ProofResult& order : {pork::ProofResult{std::vector<ProofFailure>{}},
+                                         pork::ProofResult{std::vector<ProofFailure>{kOrderCaught}}}) {
+    const Verdict v = runOrder(order, {kUsePost});
+    EXPECT_EQ(v.kind, Verdict::Kind::stone);
+    EXPECT_TRUE(v.reason.starts_with("postcondition result > 0 at subject.cpp:15")) << v.reason;
+    ASSERT_EQ(v.findings.size(), 1u);
+    ASSERT_EQ(v.findingParts.size(), 1u);
+    EXPECT_EQ(v.findingParts.front().line, 15u);
+    EXPECT_EQ(v.modelInputs, "x = -2");
+  }
+}
+
+TEST(Silver, CaughtOnlyOrderProofKeepsACleanCallerFromSilver) {
+  const Verdict v = runOrder(std::vector<ProofFailure>{kOrderCaught}, {});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason.rfind("the comparator less is not shown to be a strict weak order: Silver does not handle a "
+                           "throw in 'leaf'", 0), 0u) << v.reason;
+  EXPECT_TRUE(v.findings.empty());
+  EXPECT_TRUE(v.modelInputs.empty());
+}
+
+TEST(Silver, ARealOrderCounterexampleStillDecides) {
+  const ProofFailure broken{"strict weak order: irreflexivity", "subject.cpp", 3, "", "a = 1"};
+  const Verdict v = runOrder(std::vector<ProofFailure>{broken, kOrderCaught}, {kUsePost});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("the comparator less is not shown to be a strict weak order: strict weak order: "
+                                   "irreflexivity at subject.cpp:3")) << v.reason;
+  EXPECT_FALSE(v.reason.contains("Silver does not handle")) << v.reason;
+  EXPECT_TRUE(v.findings.empty());
+}
+
+// The same for an overridden method's interface contract (Liskov).
+namespace {
+
+class LspProver : public pork::IProver {
+ public:
+  pork::ProofResult lsp = std::vector<ProofFailure>{};
+  std::vector<ProofFailure> own{};  // the failures of impl's own proof
+  std::string configuration() const override { return "lsp"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (p.ends_with("<lsp entry>")) return lsp;
+    if (p.ends_with("<entry impl>")) return own;
+    return std::vector<ProofFailure>{};
+  }
+};
+
+Verdict runLsp(const pork::ProofResult& lsp, std::vector<ProofFailure> own) {
+  FunctionFacts contract = fn("contract");
+  contract.contractFor = "usr:method";
+  FunctionFacts impl = fn("impl");
+  (**impl.c).lsp = {{"usr:method", "<lsp entry>"}};
+  impl.caughtThrows.emplace(std::pair{std::string("subject.cpp"), 7u}, "leaf");
+  FactsMap facts{{contract.usr, contract}, {impl.usr, impl}};
+  std::map<std::string, Verdict> verdicts{{contract.usr, Verdict::stone()}, {impl.usr, Verdict::stone()}};
+  LspProver prover;
+  prover.lsp = lsp;
+  prover.own = std::move(own);
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(impl.usr);
+}
+
+}  // namespace
+
+TEST(Silver, CaughtOnlyContractProofKeepsTheMethodsOwnFinding) {
+  const Verdict clean = runLsp(std::vector<ProofFailure>{}, {});
+  ASSERT_EQ(clean.kind, Verdict::Kind::silver) << clean.reason;  // the set-up proves the contract
+  const Verdict v = runLsp(std::vector<ProofFailure>{kOrderCaught}, {kUsePost});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("postcondition result > 0 at subject.cpp:15")) << v.reason;
+  ASSERT_EQ(v.findings.size(), 1u);
+  EXPECT_EQ(v.modelInputs, "x = -2");
+}
+
+TEST(Silver, CaughtOnlyContractProofKeepsACleanMethodFromSilver) {
+  const Verdict v = runLsp(std::vector<ProofFailure>{kOrderCaught}, {});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason.rfind("does not satisfy the contract of 'contract': Silver does not handle a throw in 'leaf'", 0),
+            0u) << v.reason;
+  EXPECT_TRUE(v.findings.empty());
+}
+
+TEST(Silver, AContractCounterexampleStillDecides) {
+  const ProofFailure broken{"postcondition of the contract", "subject.cpp", 3, "", "a = 1"};
+  const Verdict v = runLsp(std::vector<ProofFailure>{broken, kOrderCaught}, {});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("does not satisfy the contract of 'contract': postcondition of the contract at "
+                                   "subject.cpp:3")) << v.reason;
+}
