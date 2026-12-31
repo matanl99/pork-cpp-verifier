@@ -9,6 +9,7 @@
 
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace pork {
@@ -20,6 +21,13 @@ namespace pork {
 // (std::terminate would be called). By where the translation puts
 // them (the file as the preprocessor presents it, and the line), with the
 // name of the function the throw is in.
-std::map<std::pair<std::string, unsigned>, std::string> caughtThrows(const clang::FunctionDecl& fd);
+struct CaughtThrowSites {
+  std::map<std::pair<std::string, unsigned>, std::string> thrown;
+  // A modeled throw of a standard-library call (std::vector::at,
+  // std::array::at, std::optional::value), by (file, line, the start of
+  // the check's message): the call's line and its statement's line.
+  std::map<std::tuple<std::string, unsigned, std::string>, std::string> modeled;
+};
+CaughtThrowSites caughtThrows(const clang::FunctionDecl& fd);
 
 }  // namespace pork

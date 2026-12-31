@@ -286,9 +286,19 @@ std::vector<Verdict::FindingPart> findingPartsFor(const std::vector<ProofFailure
 std::vector<std::string> caughtThrow(const FunctionFacts& root, const std::vector<ProofFailure>& all) {
   std::vector<std::string> out;
   for (const ProofFailure& f : all) {
-    if (!f.missingFunction.empty() || !f.description.starts_with("throw ") || !f.description.ends_with(" is reachable"))
+    if (!f.missingFunction.empty()) continue;
+    if (f.description.starts_with("throw ") && f.description.ends_with(" is reachable")) {
+      if (auto it = root.caughtThrows.find({f.file, f.line}); it != root.caughtThrows.end()) out.push_back(it->second);
       continue;
-    if (auto it = root.caughtThrows.find({f.file, f.line}); it != root.caughtThrows.end()) out.push_back(it->second);
+    }
+    // A modeled throw of a standard-library call: the check's own message.
+    for (auto it = root.caughtModeledThrows.lower_bound({f.file, f.line, ""});
+         it != root.caughtModeledThrows.end() && std::get<0>(it->first) == f.file && std::get<1>(it->first) == f.line;
+         ++it)
+      if (f.description.starts_with(std::get<2>(it->first))) {
+        out.push_back(it->second);
+        break;
+      }
   }
   return out;
 }

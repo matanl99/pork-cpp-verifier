@@ -10,6 +10,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -588,6 +589,11 @@ struct FunctionFacts {
   // (file, line) as the translation places them, with the name of the
   // function the throw is in (adapters/clang/CaughtThrows.hpp).
   std::map<std::pair<std::string, unsigned>, std::string> caughtThrows{};
+  // SLV-43: the same for a modeled throw of a standard-library call
+  // (std::vector::at, std::array::at, std::optional::value): by (file,
+  // line, the start of the check's message), so that another check on
+  // the same line stays an error.
+  std::map<std::tuple<std::string, unsigned, std::string>, std::string> caughtModeledThrows{};
   // STN-244: the functions a local owner is lent to (usr -> name). None
   // may throw, at any depth: the owner would leak.
   std::map<std::string, std::string> lendCalls{};

@@ -141,8 +141,10 @@ int clamped_positive(int x) {
   }
 }
 
+// The lambda's at() throws std::out_of_range, which the handler around the
+// call catches: the form Silver does not handle yet, not an error.
 // rules: SLV-43
-// expect: stone: not silver: precondition of 'std::vector::at': index < size()
+// expect: stone: not silver (not supported yet): Silver does not handle a throw in 'slot_by_lambda(const std::vector<int> &, std::size_t)::(lambda)::operator()' that a handler in this function catches yet
 int slot_by_lambda(const std::vector<int>& slots, std::size_t i) {
   try {
     auto get = [&slots](std::size_t k) { return slots.at(k); };

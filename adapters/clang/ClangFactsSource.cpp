@@ -2123,7 +2123,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (loans_.allReasons) f.reasons.push_back(*ownershipFailure);
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries, &f.paramWrites);
-    if (!f.trusted && translate_) f.caughtThrows = caughtThrows(*fd);  // SLV-43
+    if (!f.trusted && translate_) {  // SLV-43
+      auto sites = caughtThrows(*fd);
+      f.caughtThrows = std::move(sites.thrown);
+      f.caughtModeledThrows = std::move(sites.modeled);
+    }
     if (!f.trusted) ownerOrigins(*fd, trust_, f);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) classShape(*md, trust_, f);
     if (!f.trusted) {
