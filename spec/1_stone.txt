@@ -5747,7 +5747,7 @@ rules, the loop variable and the loans are F's. A range-for over a class
 whose begin() and end() are anything else is rejected (`its begin() and
 end() must be `return F.begin();` and `return F.end();` for the same field
 F of a std container`). Silver translates such a loop over a named object
-as a loop over F (SLV-234). It does not translate one over a temporary.
+or temporary as a loop over F (SLV-234).
 
 STN-170  Formatted output  [allows]
 std::format, std::print and std::println are trusted (STN-24, the built-in

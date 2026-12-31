@@ -1447,7 +1447,8 @@ class Translator {
   static std::string loopBody(const std::string& body);
   Text positionLoop(const ForStmt& f, const array_positions::Loop& loop, const std::string& at);
   Text rangeFor(const CXXForRangeStmt& rf, const std::string& at);
-  const Expr* forwardedRange(const CXXForRangeStmt& rf);
+  const Expr* forwardedRange(const CXXForRangeStmt& rf, const VarDecl** bound = nullptr);
+  Text rangeForOver(const CXXForRangeStmt& rf, const std::string& at, const Expr* range, bool forwarded);
   std::optional<Text> viewRangeFor(const CXXForRangeStmt& rf, const std::string& at);
   Text viewCallable(const Expr* callable, const std::string& element, QualType elementType);
   Text loopCondition(const Expr* cond);

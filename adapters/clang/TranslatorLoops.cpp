@@ -565,12 +565,23 @@ Text Translator::positionLoop(const ForStmt& f, const array_positions::Loop& loo
 // only return begin() and end() of the same field (STN-222's form,
 // `return v.begin();`) goes over that field: the member expression
 // `range.field`, built here with the constness of the range. Otherwise
-// nullptr.
-const Expr* Translator::forwardedRange(const CXXForRangeStmt& rf) {
+// nullptr. A temporary of the class whose destruction runs no
+// user-provided destructor is bound once to the loop's range variable
+// ([stmt.ranged]), returned in `bound`, and the member expression is
+// over that variable.
+const Expr* Translator::forwardedRange(const CXXForRangeStmt& rf, const VarDecl** bound) {
   const Expr* range = rf.getRangeInit();
   QualType rt = range->getType().getNonReferenceType();
   const CXXRecordDecl* rd = rt->getAsCXXRecordDecl();
-  if (rd == nullptr || !pork::library::projectDeclaration(*rd) || !isPath(range)) return nullptr;
+  if (rd == nullptr || !pork::library::projectDeclaration(*rd)) return nullptr;
+  const VarDecl* temporary = nullptr;
+  if (!isPath(range)) {
+    const auto* ds = dyn_cast_or_null<DeclStmt>(rf.getRangeStmt());
+    const auto* rv = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    const bool fresh = range->IgnoreImplicit()->isPRValue();  // a temporary, not a reference
+    if (rv == nullptr || !fresh || destroys(rt)) return nullptr;
+    temporary = rv;
+  }
   auto field = [](const Stmt* s) -> const FieldDecl* {
     const auto* ds = dyn_cast_or_null<DeclStmt>(s);
     const auto* v = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
@@ -585,15 +596,30 @@ const Expr* Translator::forwardedRange(const CXXForRangeStmt& rf) {
     return nullptr;
   QualType ft = f->getType();
   if (rt.isConstQualified()) ft.addConst();
-  return MemberExpr::CreateImplicit(ctx_, const_cast<Expr*>(range), false, const_cast<FieldDecl*>(f), ft, VK_LValue,
-                                    OK_Ordinary);
+  Expr* base = const_cast<Expr*>(range);
+  if (temporary != nullptr) {
+    base = DeclRefExpr::Create(ctx_, NestedNameSpecifierLoc(), SourceLocation(), const_cast<VarDecl*>(temporary), false,
+                               SourceLocation(), rt.getUnqualifiedType(), VK_LValue);
+    if (bound != nullptr) *bound = temporary;
+  }
+  return MemberExpr::CreateImplicit(ctx_, base, false, const_cast<FieldDecl*>(f), ft, VK_LValue, OK_Ordinary);
 }
 
 Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
   if (auto v = viewRangeFor(rf, at)) return *v;  // SLV-166
-  const Expr* range = forwardedRange(rf);  // SLV-234
-  const bool forwarded = range != nullptr;
-  if (!forwarded) range = rf.getRangeInit();
+  const VarDecl* bound = nullptr;
+  const Expr* forwarded = forwardedRange(rf, &bound);  // SLV-234
+  if (bound == nullptr)
+    return rangeForOver(rf, at, forwarded != nullptr ? forwarded : rf.getRangeInit(), forwarded != nullptr);
+  // A temporary: evaluated once into the range variable, then the loop
+  // goes over its field.
+  TRY(init, expr(rf.getRangeInit()));
+  TRY(ct, cType(bound->getType().getNonReferenceType().getUnqualifiedType()));
+  TRY(loop, rangeForOver(rf, at, forwarded, true));
+  return "{\n" + at + ct + " " + varName(*bound) + " = " + init + ";\n" + loop + "}\n";
+}
+
+Text Translator::rangeForOver(const CXXForRangeStmt& rf, const std::string& at, const Expr* range, bool forwarded) {
   if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74
     return fail("range-for variable whose destruction runs a user-provided destructor (not translated yet)");
   // SLV-44: en ägd array (variabel, parameter, fält, konstant tabell, rad i

@@ -29,8 +29,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   (SLV-234). `for (int x : bag)`, where `Bag::begin()` is
   `return v.begin();`, was "range-for over this expression". The loop now
   goes over the field, as a range-for over a std::vector or std::array
-  does, and proves its body. `Bag::begin` itself stays unproved, because
-  it returns a container iterator.
+  does, and proves its body. A temporary (`for (int x : make_bag())`) is
+  evaluated once and goes over the field of the begin() its call
+  selects. `Bag::begin` itself stays unproved, because it returns a
+  container iterator.
 
 - **Silver: why a callback parameter is not proved** (SLV-173). A
   `std::function` parameter was "type std::function<int (int)> (trusted
