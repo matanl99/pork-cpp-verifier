@@ -11,8 +11,14 @@ class Script : public IProver {
   std::string configuration() const override { return "test"; }
   unsigned calls = 0, timeout = 0, crash = 0;
   bool empty = false, retryTimeout = false;
+  std::vector<std::string> programs{};
+  // A counterexample for the equality question, when set.
+  std::string differ{};
   ProofResult prove(const std::string& program) override {
     ++calls;
+    programs.push_back(program);
+    if (!differ.empty() && program.contains("different observable results"))
+      return std::vector<ProofFailure>{{"different observable results", "", 0, "", differ}};
     if (calls == crash) return std::unexpected(ProverError{"cbmc exited with status 6", false});
     if (calls == timeout || (retryTimeout && calls == 5)) return std::unexpected(ProverError{"timeout", true});
     if (program.contains(kGoldMarker) && !empty)
@@ -209,15 +215,48 @@ TEST(Diamond, RejectConflictingLayouts) {
 }
 }  // namespace
 
-// SLV-249: equivalence and Diamond do not carry a declared exit yet, on
-// either side of the pair; no comparison runs.
-TEST(Diamond, DeclaredExitOnEitherSideIsNotCompared) {
-  for (const std::string side : {"i", "r"}) {
+// DIA-9: a pair with a declared exit is compared by outcome: both leave
+// by the exit (of one exact type) or both return equal observations.
+TEST(Diamond, DeclaredExitIsComparedByOutcome) {
+  {
     Fixture f;
-    (**f.facts[side].c).exitType = "std::runtime_error";
+    for (const std::string id : {"i", "r"}) {
+      (**f.facts[id].c).exitType = "std::invalid_argument";
+      (**f.facts[id].c).comparison.exitType = "std::invalid_argument";
+    }
     auto& v = f.run();
-    EXPECT_EQ(f.prover.calls, 0u) << side;
-    EXPECT_EQ(v.kind, Verdict::Kind::stone) << side;
-    EXPECT_TRUE(v.diamond->detail.contains("declared exceptional exit (SLV-249)")) << v.diamond->detail;
+    EXPECT_EQ(v.diamond->status, "equal");
+    ASSERT_EQ(f.prover.programs.size(), 3u);
+    const auto& equality = f.prover.programs.back();
+    EXPECT_TRUE(equality.contains("i__exit(&pork_xa")) << equality;
+    EXPECT_TRUE(equality.contains("r__exit(&pork_xb")) << equality;
+    EXPECT_TRUE(equality.contains("(pork_xa && pork_xb && 1) || (!pork_xa && !pork_xb && pork_ra == pork_rb)"))
+        << equality;
   }
+  // Only one side declares it, or the types differ: a throw is never equal.
+  for (const std::string other : {"", "std::out_of_range"}) {
+    Fixture f;
+    (**f.facts["r"].c).exitType = "std::invalid_argument";
+    (**f.facts["r"].c).comparison.exitType = "std::invalid_argument";
+    (**f.facts["i"].c).exitType = other;
+    (**f.facts["i"].c).comparison.exitType = other;
+    f.run();
+    const auto& equality = f.prover.programs.back();
+    EXPECT_TRUE(equality.contains(other.empty() ? " i(" : "i__exit(&pork_xa")) << equality;
+    EXPECT_TRUE(equality.contains("(pork_xa && pork_xb && 0)")) << equality;
+  }
+}
+
+// DIA-9: a difference names the input and both outcomes.
+TEST(Diamond, DifferenceNamesBothOutcomes) {
+  Fixture f;
+  (**f.facts["r"].c).exitType = "std::invalid_argument";
+  (**f.facts["r"].c).comparison.exitType = "std::invalid_argument";
+  f.prover.differ = "input 0 = -1\nimplementation throws = FALSE\nreference throws = TRUE\n"
+                    "implementation = 0\nreference = 0\n";
+  auto& v = f.run();
+  EXPECT_EQ(v.diamond->status, "different");
+  EXPECT_TRUE(v.reason.starts_with(
+      "PORK_EQUIVALENT: different observable results: i returns 0, r throws std::invalid_argument\n"))
+      << v.reason;
 }

@@ -294,6 +294,9 @@ struct Comparison {
   Buffer buffer = Buffer::none;
   bool variableArithmetic = false;  // auto solver hint for Diamond equality
   bool constantDivision = false;  // solver hint only, no change to the executable body
+  // DIA-9: the declared exit's type; the body is then `<name>__exit(_Bool
+  // *pork_raised, ...)` in executable.
+  std::string exitType{};
   std::optional<Rounds> rounds{};
   bool operator==(const Comparison&) const = default;
 };

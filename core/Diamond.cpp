@@ -17,6 +17,18 @@ bool unreachedOnly(const Verdict& v) {
          v.reason.contains(" is never reached in the proof: ") && !v.reason.contains(" of this caller");
 }
 
+// DIA-9: whether usr names a constructor or the destructor of the
+// standard exception type (`std::invalid_argument` ->
+// `c:@N@std@S@invalid_argument@F@invalid_argument#...`, `...@F@~invalid_argument#`).
+bool exitConstructor(const std::string& usr, const std::string& type) {
+  constexpr std::string_view std = "std::";
+  if (!type.starts_with(std)) return false;
+  const std::string name = type.substr(std.size());
+  if (name.find(':') != std::string::npos) return false;
+  const std::string member = "c:@N@std@S@" + name + "@F@";
+  return usr.starts_with(member + name + "#") || usr.starts_with(member + "~" + name + "#");
+}
+
 // Only executable bodies can supply evidence. In particular, following
 // calls must cross modular boundaries, even when Silver used a contract.
 std::expected<Pair, std::string> independent(const FactsMap& facts, const Evidence& verdicts,
@@ -53,8 +65,6 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     if (id != impl.usr && !verdicts.at(id).provedFor.empty())
       return "requires unrestricted Silver evidence for " + f.name;
     const auto& c = **f.c;
-    // SLV-249: equivalence and Diamond do not carry a declared exit yet.
-    if (!c.exitType.empty()) return f.name + ": declared exceptional exit (SLV-249)";
     // DIA-1: the pair's own signatures are compared; a function they only
     // call contributes its body, so its parameters may be of any form Silver
     // translates (a step taking std::span<const T, C>).
@@ -84,6 +94,10 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
     for (const auto& [target, callee] : f.callees) {
       // The C body already contains the operation and its index check.
       if (sameBuffer && !callee.inProject && !facts.contains(target) && c.comparison.arrayAccesses.contains(target))
+        continue;
+      // DIA-9: the declared exception's constructor; the throw is not
+      // translated as a call (its argument is a literal, SLV-245).
+      if (!callee.inProject && !facts.contains(target) && !c.exitType.empty() && exitConstructor(target, c.exitType))
         continue;
       if (auto why = self(target, seen, forbidden); !why.empty()) return why;
     }
@@ -120,6 +134,9 @@ struct Query {
   // expression (S0). Empty when the pair does not have the forms.
   std::vector<std::string> safety{};
   bool startConstant = false;
+  // DIA-9: the two functions' names and declared exit types (empty for
+  // none), to name the two outcomes of a difference.
+  std::string implName{}, refName{}, implExit{}, refExit{};
 
   std::string program(Stage stage) const {
     if (stage == Stage::witness)
@@ -129,6 +146,33 @@ struct Query {
     return setup + compare + "}\n";
   }
 };
+
+// DIA-9: `I throws std::invalid_argument, R returns 3`, from the values a
+// difference's counterexample gives the two outcomes.
+std::string outcomes(const Query& q, const std::string& inputs) {
+  auto value = [&](const std::string& label) -> std::optional<std::string> {
+    const std::string key = label + " = ";
+    for (std::size_t at = 0; at < inputs.size();) {
+      auto end = inputs.find('\n', at);
+      if (end == std::string::npos) end = inputs.size();
+      std::string_view line(inputs.data() + at, end - at);
+      while (line.starts_with(' ')) line.remove_prefix(1);
+      if (line.starts_with(key)) return std::string(line.substr(key.size()));
+      at = end + 1;
+    }
+    return std::nullopt;
+  };
+  auto side = [&](const std::string& name, const std::string& role, const std::string& exit) -> std::string {
+    const auto thrown = value(role + " throws");
+    if (!thrown) return {};
+    if (*thrown == "TRUE" || *thrown == "1") return name + " throws " + exit;
+    const auto result = value(role);
+    return name + " returns" + (result ? " " + *result : std::string());
+  };
+  const auto i = side(q.implName, "implementation", q.implExit), r = side(q.refName, "reference", q.refExit);
+  if (i.empty() || r.empty()) return {};
+  return i + ", " + r;
+}
 
 bool accept(Stage stage, const ProofResult& result, DiamondResult& d) {
   if (!result) {
@@ -344,6 +388,24 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
                  (value ? a.result + " pork_rb = " : "") + r.name + "(" + refArgs + ");\n" +
                  a.copies +
                  "__CPROVER_assert(1" + a.observations + ", \"" + difference + "\");\n";
+  // DIA-9: a declared exit is an outcome. Both leave by it (of one exact
+  // type), or both return normally with equal observations; the outputs
+  // are compared only on normal returns.
+  const auto& refExit = r.comparison.exitType;
+  if (!a.exitType.empty() || !refExit.empty()) {
+    auto callOf = [](const std::string& name, bool exit, const std::string& flag, const std::string& args) {
+      if (!exit) return name + "(" + args + ")";
+      return name + "__exit(&" + flag + (args.empty() ? "" : ", " + args) + ")";
+    };
+    const bool sameType = !a.exitType.empty() && a.exitType == refExit;
+    compare = "_Bool pork_xa = 0, pork_xb = 0;\n" + (value ? a.result + " pork_ra = " : "") +
+              callOf(i.name, !a.exitType.empty(), "pork_xa", a.arguments) + ";\n" +
+              (value ? a.result + " pork_rb = " : "") + callOf(r.name, !refExit.empty(), "pork_xb", refArgs) + ";\n" +
+              "__CPROVER_input(\"implementation throws\", pork_xa);\n"
+              "__CPROVER_input(\"reference throws\", pork_xb);\n" + a.copies +
+              "__CPROVER_assert((pork_xa && pork_xb && " + (sameType ? "1" : "0") + ") || (!pork_xa && !pork_xb" +
+              a.observations + "), \"" + difference + "\");\n";
+  }
   // Only the equality query executes the two bodies.
   if (a.constantDivision || r.comparison.constantDivision)
     compare = std::string(kDiamondDivision) + "\n" + compare;
@@ -360,6 +422,10 @@ std::expected<Query, std::string> prepare(const FactsMap& facts, const Evidence&
   q.rounds = roundObligations(facts, verdicts, i, r, *program, q.roundsWords, q.safety);
   if (!i.goldEntry.empty()) q.goldRounds.swap(q.rounds);
   q.startConstant = i.comparison.rounds && i.comparison.rounds->startConstant;
+  q.implName = f.name;
+  q.refName = facts.at(d.binding.reference).name;
+  q.implExit = a.exitType;
+  q.refExit = refExit;
   return q;
 }
 
@@ -494,7 +560,12 @@ void diamond(const FactsMap& facts, Evidence& verdicts, IProver& prover, unsigne
       // A failed stage keeps whether the prover stopped at a limit, so the
       // report names the limit and not a tool error.
       if (!answers[k] && !answers[k].error().notRun) v.limitHit = hitLimit(answers[k].error());
-      if (!accept(stage, answers[k], d)) continue;
+      if (!accept(stage, answers[k], d)) {
+        if (d.status == "different" && (!q.implExit.empty() || !q.refExit.empty()) && answers[k] && !answers[k]->empty())
+          if (auto words = outcomes(q, answers[k]->front().modelInputs); !words.empty())
+            d.detail = std::string(difference) + ": " + words + "\n" + answers[k]->front().modelInputs;
+        continue;
+      }
       if (byRounds) {
         v.limitHit = false;
         q.bounded = false;

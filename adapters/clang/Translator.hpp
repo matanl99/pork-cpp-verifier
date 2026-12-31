@@ -341,6 +341,7 @@ class Translator {
   std::expected<void, std::string> addInheritedPreconditions(RunState& s);
   std::expected<void, std::string> addSavedValues(RunState& s);
   Text translateBody(RunState& s);
+  std::string exitDefinition(const RunState& s);
   std::string defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name, bool assume);
   void buildDefinition(RunState& s, const TranslationHarness& frame);
   Text contractText(RunState& s, const TranslationHarness& frame);

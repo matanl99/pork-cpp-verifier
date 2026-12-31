@@ -640,6 +640,23 @@ std::string Translator::defineFunction(const RunState& s, const TranslationHarne
   return text + s.body + "}\n";
 }
 
+// DIA-9: `f__exit(_Bool *pork_raised, ...)` with the body: an uncaught
+// throw of the declared type, or a call's propagated exit of it, checks
+// the guard as in the proof and then leaves with *pork_raised set.
+std::string Translator::exitDefinition(const RunState& s) {
+  const std::string escape = "__CPROVER_assert(pork_exit_allowed, " +
+                             quoted("throw " + out_.exitType + " outside PORK_THROWS_IF") + ");\n__CPROVER_assume(0);";
+  const std::string leave = "__CPROVER_assert(pork_exit_allowed, " +
+                            quoted("throw " + out_.exitType + " outside PORK_THROWS_IF") + ");\n*pork_raised = 1;\nreturn" +
+                            (fd_.getReturnType()->isVoidType() ? "" : " 0") + ";";
+  std::string body = s.body;
+  for (std::size_t at = body.find(escape); at != std::string::npos; at = body.find(escape, at + leave.size()))
+    body.replace(at, escape.size(), leave);
+  std::string text = s.where + exitSignature_ + "\n{\n  *pork_raised = 0;\n" + invariantChecks(s.pre, false, true);
+  for (const auto& [shadow, decl] : shadows_) text += linesAt(decl, s.where);
+  return text + body + "}\n";
+}
+
 // The prototype and the definition, with the precondition as a predicate
 // (SLV-125) when there is a postcondition.
 void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
@@ -1188,6 +1205,13 @@ std::expected<CFunction, std::string> Translator::run() {
     // marker tells Silver that Gold was asked, so gold() can say why; it is
     // never run.
     if (options_.gold && out_.goldEntry.empty() && declaredNoReturn(fd_)) out_.goldEntry = std::string(kNoNormalExit);
+    // DIA-9: the body as it runs, for an equivalence: the declared exit
+    // sets *pork_raised and returns, where its own proof showed the guard
+    // holds. Only Diamond's programs use it; Silver's use the contract.
+    out_.comparison.executable = exitDefinition(state);
+    out_.comparison.exitType = out_.exitType;
+    buildOracle(signature, frame);
+    buildComparison(signature, frame, state.pre, state.proofConditionText);
     // The model's bounds, for a receiver whose class has a string field.
     addBoundDecls();
     return out_;

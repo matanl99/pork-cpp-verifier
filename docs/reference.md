@@ -1956,7 +1956,16 @@ bound is not Diamond. Integer values, trivial aggregates of integers, one
 reference or receiver, `void` functions and IEEE floating copies are
 supported. The receiver can also be a standard-layout, trivially copyable
 class with private integer fields and user-defined constructors.
-Pointer results, external functions and recursion are unsupported. In
+Pointer results, external functions and recursion are unsupported.
+
+A function with a proved declared exit (`PORK_THROWS_IF`) is compared by
+outcome: for each input both functions leave by an exception of the same
+exact type, or both return equal results. The message and the guards are
+not compared, and outputs other than the result only on normal returns.
+A function without a declaration that returns where the other throws
+differs: `PORK_EQUIVALENT: different observable results: fast returns 0,
+ref throws std::invalid_argument`, with the input after it.
+`--silver-via-equivalent` does not apply to such a pair. In
 `--verdicts-out`, the `diamond` field holds the same
 ([verdicts.md](verdicts.md)). Diamond says that the two functions agree,
 not that the reference is right; a shared helper can carry a mistake into
