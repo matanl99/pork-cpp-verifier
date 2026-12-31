@@ -258,6 +258,19 @@ static const CXXForRangeStmt* literalElementLoop(const Expr* e) {
   return rf && (u ? rf->getBeginStmt() : rf->getLoopVarStmt()) == decl ? rf : nullptr;
 }
 
+// STN-35: the standard adaptors that borrow named ranges in a
+// range-for. A stored view or an lvalue range has no extended temporary
+// here and follows the ordinary holder path.
+static bool borrowingLoopView(QualType t) {
+  const auto* rd = t->getAsCXXRecordDecl();
+  if (!rd || !library::systemDeclaration(*rd)) return false;
+  const std::string name = rd->getQualifiedNameAsString();
+  return name == "std::ranges::reverse_view" || name == "std::ranges::filter_view" ||
+         name == "std::ranges::transform_view" || name == "std::ranges::take_view" ||
+         name == "std::ranges::drop_view" || name == "std::ranges::zip_view" ||
+         name == "std::ranges::enumerate_view";
+}
+
 // The loans the object in a glvalue of loan-carrying type holds.
 std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
   e = strip(e);
@@ -269,13 +282,8 @@ std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
   // as well would turn their element loans into unknown member targets.
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     const auto* v = dyn_cast<VarDecl>(dr->getDecl());
-    if (v && v->isImplicit() && v->getName().starts_with("__range")) {
-      const auto* rd = e->getType()->getAsCXXRecordDecl();
-      if (rd && library::systemDeclaration(*rd) &&
-          (rd->getQualifiedNameAsString() == "std::ranges::zip_view" ||
-           rd->getQualifiedNameAsString() == "std::ranges::enumerate_view"))
-        if (const auto* view = extendedBy(*v)) return values(view->getSubExpr(), s);
-    }
+    if (v && v->isImplicit() && v->getName().starts_with("__range") && borrowingLoopView(e->getType()))
+      if (const auto* view = extendedBy(*v)) return values(view->getSubExpr(), s);
   }
   if (const auto* loop = literalElementLoop(e)) {
     if (auto items = literalListRange(*loop)) {
