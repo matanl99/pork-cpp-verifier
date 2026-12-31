@@ -1887,3 +1887,126 @@ TEST(Silver, WithoutDeclaredExitEveryThrowsAssumptionIsProvedAway) {
   EXPECT_TRUE(r.verdicts.at(f.usr).assumptions.empty());
   EXPECT_TRUE(r.verdicts.at(f.usr).provedExitType.empty());
 }
+
+// SLV-43 in the retries: a throw in a called function that a handler of
+// the function catches is no error there either. Its failure sits at the
+// throw, which the facts name as caught.
+namespace {
+
+const ProofFailure kCaught{"throw std::out_of_range is reachable", "/src/x.cpp", 7, ""};
+const ProofFailure kPost{"postcondition r > 0", "/src/x.cpp", 9, "", "x = -1"};
+
+FunctionFacts catching(FunctionFacts f) {
+  f.caughtThrows.emplace(std::pair{std::string("/src/x.cpp"), 7u}, "thrower");
+  return f;
+}
+
+ModelBRun runModelBCaught(const pork::ProofResult& modelB, const pork::ProofResult& wide) {
+  FunctionFacts a = catching(fn("a"));
+  a.c->value().assumptions = {"std::vector size <= 16"};
+  a.c->value().harnessBounded = true;
+  a.c->value().sizeBound = 16;
+  a.c->value().widePrefix = "<wide>";
+  a.c->value().wideBound = 32;
+  a.c->value().vectorB = true;
+  FactsMap facts{{a.usr, a}};
+  ModelBRun out;
+  out.verdicts = {{a.usr, Verdict::stone()}};
+  ModelBProver prover;
+  prover.modelB = modelB;
+  prover.wide = wide;
+  pork::silver(facts, out.verdicts, prover);
+  out.modelBRuns = prover.modelBRuns;
+  return out;
+}
+
+// The first proof runs out of time; a bound's witness exists; the proof
+// with the bound answers `restricted`.
+class CaughtBoundProver : public pork::IProver {
+ public:
+  pork::ProofResult restricted = std::vector<ProofFailure>{};
+  std::string configuration() const override { return "caught bound"; }
+  pork::ProofResult prove(const std::string& p) override {
+    if (!p.starts_with("#define PORK_TRY_PRE (")) return std::unexpected(pork::ProverError{"cbmc timed out", true});
+    if (p.ends_with("<witness>")) return std::vector<ProofFailure>{{pork::kSatisfiableMarker, "x.cpp", 1, ""}};
+    return restricted;
+  }
+};
+
+Verdict runCaughtBound(const pork::ProofResult& restricted) {
+  FunctionFacts f = catching(fn("f"));
+  (**f.c).boundWitness = "<witness>";
+  (**f.c).boundCandidates = {"x <= 16"};
+  FactsMap facts{{f.usr, f}};
+  std::map<std::string, Verdict> verdicts{{f.usr, Verdict::stone()}};
+  CaughtBoundProver prover;
+  prover.restricted = restricted;
+  pork::silver(facts, verdicts, prover);
+  return verdicts.at(f.usr);
+}
+
+}  // namespace
+
+TEST(Silver, ModelBWithOnlyACaughtThrowLeavesTheVerdictOfModelA) {
+  // As a finding of the model: model B proved nothing more, the second
+  // proof runs, and nothing names the caught throw as an error.
+  auto r = runModelBCaught(std::vector<ProofFailure>{kCaught}, std::vector<ProofFailure>{});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(r.modelBRuns, 1u);
+  EXPECT_EQ(v.kind, Verdict::Kind::silver);
+  EXPECT_EQ(v.sizeBound, 16u);
+  EXPECT_TRUE(v.findings.empty());
+  EXPECT_FALSE(v.reason.contains("throw")) << v.reason;
+}
+
+TEST(Silver, ModelBKeepsTheOtherErrorBesideACaughtThrow) {
+  auto r = runModelBCaught(std::vector<ProofFailure>{kCaught, kPost}, std::vector<ProofFailure>{});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("postcondition r > 0 at x.cpp:9 (with a std::vector of any size)")) << v.reason;
+  ASSERT_EQ(v.findings.size(), 1u);
+  EXPECT_EQ(v.modelInputs, "x = -1");
+}
+
+TEST(Silver, WideProofWithOnlyACaughtThrowIsANote) {
+  auto r = runModelBCaught(std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 rounds", "x.cpp", 3, ""}},
+                           std::vector<ProofFailure>{kCaught});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::silver);
+  EXPECT_TRUE(v.findings.empty());
+  EXPECT_EQ(v.proverNote,
+            "a throw in 'thrower' that a handler catches, not handled yet with inputs of up to 32 elements, above "
+            "--vector-bound");
+}
+
+TEST(Silver, WideProofKeepsTheOtherErrorBesideACaughtThrow) {
+  auto r = runModelBCaught(std::vector<ProofFailure>{{std::string(pork::kLoopBoundFailure) + "64 rounds", "x.cpp", 3, ""}},
+                           std::vector<ProofFailure>{kCaught, kPost});
+  const Verdict& v = r.verdicts.at("usr:a");
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, "postcondition r > 0 at x.cpp:9 (with inputs of up to 32 elements, above --vector-bound)");
+  ASSERT_EQ(v.findings.size(), 1u);
+  EXPECT_EQ(v.modelInputs, "x = -1");
+}
+
+TEST(Silver, BoundSearchWithOnlyACaughtThrowProvesNoBound) {
+  // Neither a proved bound nor a finding: the search is inconclusive.
+  const Verdict v = runCaughtBound(std::vector<ProofFailure>{kCaught});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.findings.empty());
+  EXPECT_FALSE(v.reason.contains("PORK_PROVED_FOR")) << v.reason;
+  EXPECT_FALSE(v.reason.contains("throw std::out_of_range")) << v.reason;
+  EXPECT_TRUE(v.reason.contains("bound search inconclusive, tried x <= 16")) << v.reason;
+  EXPECT_TRUE(v.limitHit);
+}
+
+TEST(Silver, BoundSearchKeepsTheOtherErrorBesideACaughtThrow) {
+  const Verdict v = runCaughtBound(std::vector<ProofFailure>{kCaught, kPost});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_TRUE(v.reason.starts_with("postcondition r > 0 at x.cpp:9")) << v.reason;
+  ASSERT_EQ(v.findings.size(), 1u);
+  ASSERT_EQ(v.findingParts.size(), 1u);
+  EXPECT_EQ(v.findingParts.front().line, 9u);
+  EXPECT_EQ(v.modelInputs, "x = -1");
+  EXPECT_FALSE(v.limitHit);
+}

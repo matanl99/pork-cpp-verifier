@@ -293,6 +293,15 @@ std::vector<std::string> caughtThrow(const FunctionFacts& root, const std::vecto
   return out;
 }
 
+// SLV-43: the failures of `all` that are errors of `root`: all but the
+// throws in called functions that a handler of root catches.
+std::vector<ProofFailure> uncaughtFailures(const FunctionFacts& root, const std::vector<ProofFailure>& all) {
+  std::vector<ProofFailure> out;
+  for (const ProofFailure& f : all)
+    if (caughtThrow(root, {f}).empty()) out.push_back(f);
+  return out;
+}
+
 // SLV-43: the reason when every failure is such a caught throw.
 std::string caughtThrowReason(const std::vector<std::string>& caught) {
   return unsupportedForm("a throw in '" + caught.front() + "' that a handler in this function catches");
@@ -1346,9 +1355,7 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       v.reason = caughtThrowReason(caught);
     } else {
       // Such a throw is no finding; the other failures are.
-      std::vector<ProofFailure> errors;
-      for (const ProofFailure& f : *failures)
-        if (caughtThrow(*work[i].root, {f}).empty()) errors.push_back(f);
+      std::vector<ProofFailure> errors = uncaughtFailures(*work[i].root, *failures);
       v.reason = reasonFor(errors, work[i].contracts);
       v.findings = findingsFor(errors, work[i].contracts);
       v.findingParts = findingPartsFor(errors, work[i].contracts);
@@ -1462,8 +1469,11 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       if (!r) {
         why = failedText(r.error());
         v.limitHit = hitLimit(r.error());
-      } else if (!r->empty())
-        why = reasonFor(*r, work[i].contracts);
+      } else if (!r->empty()) {
+        // SLV-43: a caught callee throw is no error of the override.
+        const auto errors = uncaughtFailures(*work[i].root, *r);
+        why = errors.empty() ? caughtThrowReason(caughtThrow(*work[i].root, *r)) : reasonFor(errors, work[i].contracts);
+      }
       if (why.empty()) continue;
       v.kind = Verdict::Kind::stone;
       v.reason = !r && r.error().notRun ? why : "does not satisfy the contract of '" + l.method + "': " + why;
@@ -1635,6 +1645,10 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
         if (!f.description.starts_with(kLoopBoundFailure) && f.description.find("(raise --") == std::string::npos &&
             !f.description.starts_with("pork: ") && f.missingFunction.empty())
           errors.push_back(f);
+      // SLV-43: a caught callee throw is no error. With only such throws
+      // model B proved nothing more, and the verdict of model A stands, as
+      // for a finding of the model itself (below).
+      errors = uncaughtFailures(*job.root, errors);
       if (!errors.empty()) {
         v.kind = Verdict::Kind::stone;
         // SLV-130: the container that model B let grow, a std::vector, a
@@ -1783,6 +1797,13 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
           errors.push_back(f);
         else
           modelBound = true;
+      // SLV-43: a caught callee throw above --vector-bound is not proved
+      // there, and is no error: a note, as for a model bound.
+      if (auto caught = caughtThrow(*job.root, errors); !errors.empty() && caught.size() == errors.size()) {
+        noteAbove("a throw in '" + caught.front() + "' that a handler catches, not handled yet");
+        continue;
+      }
+      errors = uncaughtFailures(*job.root, errors);
       if (errors.empty()) {
         if (modelBound) noteAbove("checked only to a model bound");
         continue;
@@ -1827,7 +1848,10 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       if (v.kind != Verdict::Kind::stone || (!run.empty() && !run[work[i].proof])) continue;
       const ProofResult& failures = results[work[i].proof];
       if (!failures || failures->empty()) continue;
-      const ProofFailure& f = reportedFailure(*failures);
+      // SLV-43: the reported failure is among the errors, as in the reason.
+      const auto errors = uncaughtFailures(*work[i].root, *failures);
+      if (errors.empty()) continue;
+      const ProofFailure f = reportedFailure(errors);
       if (!f.missingFunction.empty() || !v.reason.starts_with(f.description)) continue;
       // preconditions whose self-test is not run (only inherited ones):
       // whether the tip contradicts them is not known
@@ -1978,8 +2002,11 @@ void SilverRun::checkProofDependencies(const std::map<std::string, std::size_t>&
       v.findings.clear();
       v.findingParts.clear();
       v.modelInputs.clear();
+      const auto errors = r ? uncaughtFailures(*job->root, *r) : std::vector<ProofFailure>{};
       v.reason = "the comparator " + shown + " is not shown to be a strict weak order: " +
-                 (r ? reasonFor(*r, job->contracts) : failedText(r.error()));
+                 (!r                ? failedText(r.error())
+                  : errors.empty() ? caughtThrowReason(caughtThrow(*job->root, *r))
+                                   : reasonFor(errors, job->contracts));
       break;
     }
   }
@@ -2211,10 +2238,14 @@ void SilverRun::suggestBounds() {
         return Probe::stop;
       }
       if (check->empty()) return Probe::proved;
-      v.reason = reasonFor(*check, job.contracts);
-      v.findings = findingsFor(*check, job.contracts);
-      v.findingParts = findingPartsFor(*check, job.contracts);
-      v.modelInputs = reportedFailure(*check).modelInputs;
+      // SLV-43: only caught callee throws under the bound: not proved, and
+      // no finding.
+      const auto errors = uncaughtFailures(*job.root, *check);
+      if (errors.empty()) return Probe::inconclusive;
+      v.reason = reasonFor(errors, job.contracts);
+      v.findings = findingsFor(errors, job.contracts);
+      v.findingParts = findingPartsFor(errors, job.contracts);
+      v.modelInputs = reportedFailure(errors).modelInputs;
       v.limitHit = false;
       return Probe::finding;
     };
