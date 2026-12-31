@@ -423,7 +423,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   without such a handler, or that would leave a `noexcept` function on
   the way (std::terminate), is still an error. Neither is Silver. The
   proof event in `--verdicts-out` for such a caller is `no answer`, like
-  its verdict, not `error`.
+  its verdict, not `error`. The proofs Silver tries again (with a container
+  of any size, with inputs above `--vector-bound`, in the search for a
+  bound, for an overridden method's contract and a comparator's order)
+  count such a throw the same way: never an error, and never proved.
 
 - **--verdicts-out: proof events as the proofs finish.** With `--silver`,
   the file now gets a line as soon as each function's first safety proof
