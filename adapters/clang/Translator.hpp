@@ -716,7 +716,14 @@ class Translator {
   const Expr* wholeSpan(const Expr* first, const Expr* last) const;
   bool elementHeld(const Expr* object) const;
 
-  // In TranslatorAlgorithms.cpp: list edits, iterators, std algorithms, scans, valid inputs.
+  // In TranslatorAlgorithms.cpp: algorithm dispatch and input ranges.
+  // In TranslatorSequenceEdits.cpp: list operations and sequence edits.
+  // In TranslatorModifying.cpp: copy, swap, transform, generate and for_each.
+  // In TranslatorNumeric.cpp: numeric algorithms and folds.
+  // In TranslatorOrdering.cpp: ordering, extrema, heaps and permutations.
+  // In TranslatorIterators.cpp: iterator operations and comparisons.
+  // In TranslatorValues.cpp: variant visitation and valid input values.
+  // In TranslatorSearch.cpp: searches, scans and equality.
   Text listOperation(const CallExpr& c, const Expr* object, unsigned first, const ClassTemplateSpecializationDecl& spec,
                      const std::string& o, const std::string& seq, const std::string& member);
   std::optional<std::string> listMoves(const Expr* object, const Expr* call, const std::string& seq,
