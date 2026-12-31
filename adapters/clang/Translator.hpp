@@ -1074,6 +1074,10 @@ class Translator {
   Text chronoConstruct(const CXXConstructExpr& c);
   std::optional<Text> chronoFunction(const CallExpr& c, const FunctionDecl& callee);
   Text chronoMember(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  Text complexStruct(const ClassTemplateSpecializationDecl& spec);
+  Text complexValue(QualType t, const std::string& re, const std::string& im);
+  Text complexConstruct(const CXXConstructExpr& c);
+  std::optional<Text> complexFunction(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> filesystemQuery(const CallExpr& c, const FunctionDecl& callee);
   Text anyStruct();
   std::optional<Text> anyCast(const CallExpr& c, const FunctionDecl& callee);

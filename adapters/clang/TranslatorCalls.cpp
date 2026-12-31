@@ -1223,6 +1223,7 @@ Text Translator::call(const CallExpr& c) {
   if (pork::library::systemDeclaration(*callee)) {
     if (auto r = variantFunction(c, *callee)) return *r;
     if (auto r = chronoFunction(c, *callee)) return *r;  // SLV-232
+    if (auto r = complexFunction(c, *callee)) return *r;  // SLV-236
     // SLV-35: two std::allocator objects compare equal ([allocator.globals]).
     if (const OverloadedOperatorKind k = callee->getOverloadedOperator();
         (k == OO_EqualEqual || k == OO_ExclaimEqual) && c.getNumArgs() == 2) {
@@ -1663,6 +1664,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
   if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
   if (durationSpec(c.getType()) != nullptr || timePointSpec(c.getType()) != nullptr) return chronoConstruct(c);
+  if (complexSpec(c.getType()) != nullptr) return complexConstruct(c);  // SLV-236
   if (sharedOwnerSpec(c.getType()) != nullptr) return sharedConstruct(c);  // SLV-118
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).

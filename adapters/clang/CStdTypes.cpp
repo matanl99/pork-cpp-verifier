@@ -171,6 +171,17 @@ bool anyType(QualType t) {
   return rd != nullptr && rd->getIdentifier() != nullptr && rd->getName() == "any" &&
          rd->getQualifiedNameAsString() == "std::any";
 }
+// SLV-236: std::complex<T> with T float, double or long double.
+const ClassTemplateSpecializationDecl* complexSpec(QualType t) {
+  if (t.isNull()) return nullptr;
+  const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl());
+  if (spec == nullptr || spec->getName() != "complex" || !library::inStdNamespace(*spec)) return nullptr;
+  const TemplateArgumentList& args = spec->getTemplateArgs();
+  if (args.size() != 1 || args[0].getKind() != TemplateArgument::Type || !args[0].getAsType()->isRealFloatingType())
+    return nullptr;
+  return spec;
+}
 // SLV-116: std::filesystem::path (libstdc++: std::filesystem::__cxx11::path).
 const CXXRecordDecl* pathDecl(QualType t) {
   if (t.isNull()) return nullptr;

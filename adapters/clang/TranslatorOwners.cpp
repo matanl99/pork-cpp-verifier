@@ -1738,6 +1738,7 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = viewSpec(ctx_.getCanonicalTagType(rd))) return viewStruct(*spec);
   if (pathDecl(ctx_.getCanonicalTagType(rd)) != nullptr) return pathStruct();
   if (anyType(ctx_.getCanonicalTagType(rd))) return anyStruct();  // SLV-235
+  if (const auto* spec = complexSpec(ctx_.getCanonicalTagType(rd))) return complexStruct(*spec);  // SLV-236
   if (fromCharsResult(ctx_.getCanonicalTagType(rd))) {  // ptr as an index into the text
     std::string name = "struct pork_fcr";
     if (!types_.contains(name)) {

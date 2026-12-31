@@ -4926,6 +4926,10 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
   }
   if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
     return assumeValid(optionalValue(*spec), path + ".v");
+  if (const auto* spec = complexSpec(t)) {  // SLV-236: finite parts, as a floating-point input
+    QualType et = spec->getTemplateArgs()[0].getAsType();
+    return assumeValid(et, path + ".re") + assumeValid(et, path + ".im");
+  }
   if (const auto* spec = assocSpec(t)) return assocValid(*spec, path);
   if (const auto* spec = uniqueSpec(t); spec != nullptr && uniqueArrayElement(*spec) != nullptr) {
     // SLV-146: an array of at most the bound elements, like a std::vector.

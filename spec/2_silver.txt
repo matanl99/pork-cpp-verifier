@@ -4608,3 +4608,18 @@ or else is a run-time error. Otherwise the cast gives any value of T: the
 value held is not in the model. Constructing, assigning, emplacing,
 resetting, type(), any_cast to a reference or a class type, and
 any_cast<T>(&a), which gives a pointer, are not translated yet.
+
+SLV-236  std::complex
+A std::complex<T> with T float, double or long double shall be translated
+as a struct of its real and imaginary parts. An input has finite parts,
+as other floating-point inputs do. The constructors from parts and the
+copy, real() and imag() of both forms, the setters real(x) and imag(x),
+assignment of a T or of the same complex type, +=, -= and *= by a T or
+the same complex type, unary + and -, binary +, - and * of two complex
+values or of a complex value and a T, == and !=, conj and norm compute as
+libstdc++ does ([complex.member.ops], [complex.ops],
+[complex.value.ops]). A product is (ac - bd) + (ad + bc)i, and norm is
+re * re + im * im. Their floating-point overflow and NaN are run-time
+errors (SLV-9, SLV-10), checked on each part. Division, abs, arg, polar,
+the transcendental functions, the converting constructors, the literals
+and streams are not translated yet.

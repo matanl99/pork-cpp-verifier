@@ -15,6 +15,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   Constructing or changing an any, and the pointer form of any_cast, are
   not translated yet.
 
+- **Silver: std::complex** (SLV-236). A function with a
+  `std::complex<double>` was "type std::complex<double> (trusted type) is
+  not supported yet". Complex values of float, double and long double are
+  now two parts. Construction, `real`/`imag`, `+ - *` with complex or
+  scalar operands, the compound assignments, `==`, `conj` and `norm` are
+  translated, with floating-point overflow and NaN checked on each part.
+  So `a * a` for an unknown `a` is an overflow finding. Division, `abs`,
+  `arg` and the transcendental functions are not translated yet.
+
 - **Silver: std::filesystem queries** (SLV-233). `exists`,
   `is_regular_file`, `is_directory`, `is_symlink` and `file_size` of a
   path were "no contract for 'std::filesystem::exists'". They now give any
