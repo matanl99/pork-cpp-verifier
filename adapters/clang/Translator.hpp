@@ -335,6 +335,7 @@ class Translator {
     std::string where;  // the function's line
     std::string gated;  // PORK_PROVED_FOR, for a root proof or a probe
     std::string holds;  // the precondition as a predicate (SLV-125)
+    std::string goldQuery, candidate, equalResults;  // Gold
   };
   std::expected<void, std::string> prepareRun();
   std::expected<void, std::string> readContractPrologue(RunState& s);
@@ -344,6 +345,9 @@ class Translator {
   Text translateBody(RunState& s);
   std::string defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name, bool assume);
   void buildDefinition(RunState& s, const TranslationHarness& frame);
+  Text contractText(RunState& s, const TranslationHarness& frame);
+  std::expected<void, std::string> buildContract(RunState& s, const TranslationHarness& frame);
+  std::expected<void, std::string> buildInterfacePredicates(const RunState& s, const TranslationHarness& frame);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;

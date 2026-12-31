@@ -519,13 +519,171 @@ void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
     std::string all;
     for (const Cond& c : s.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
     std::string guard = "PORK_HOLDS_" + out_.name;
-    s.holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + frame.params + ")\n{\n  return " +
-            (all.empty() ? "1" : all) + ";\n}\n#endif\n";
+    s.holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + frame.params +
+              ")\n{\n  return " + (all.empty() ? "1" : all) + ";\n}\n#endif\n";
     // Declared with the prototype: a loop calls it before the definition
     // or contract (ESBMC refuses an implicit declaration).
     out_.prototype += "_Bool " + out_.name + "__holds(" + frame.params + ");\n";
   }
   out_.definition = lambdaDefs_ + s.holds + defineFunction(s, frame, out_.name, false);
+}
+
+// The text of the contract version (buildContract), and on the way the
+// Gold queries (s.goldQuery, s.candidate, s.equalResults).
+Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
+  std::string head = s.where + frame.ret + " " + out_.name + "(" + frame.params + ")\n{\n";
+  for (const Cond& p : s.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
+  for (unsigned i : nonNullParams_)
+    head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
+         quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
+  // The contract and the Gold query share the old values, arbitrary
+  // outputs, type invariants and UNCHANGED constraints, in that order.
+  std::string c;
+  for (const RunState::Kept& k : s.kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
+  c += s.savedOlds;
+  const auto beforeOutputs = c.size();
+  // *this och T&: nya värden; const& till en objekttyp: det dess
+  // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
+  if (self_ != Self::none) {
+    TRY(h, havocInto(selfTypeOf(llvm::cast<CXXMethodDecl>(fd_)),
+                     selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer, true));
+    c += h;
+  }
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+    const ParmVarDecl* p = fd_.getParamDecl(i);
+    // SLV-241: a call of the target may write what its captures by
+    // reference name.
+    if (stdFunctions_.contains(p)) {
+      TRY(h, capturedHavoc(*p));
+      c += h;
+      continue;
+    }
+    // the elements of a std::span<T> parameter get new values, as
+    // the object behind a T&: the function may have written them.
+    if (const auto* ss = silverSpanSpec(p->getType().getNonReferenceType()); ss != nullptr && writableSpan(*ss)) {
+      TRY(h, havocSpan(*ss, pointers_.contains(p) ? "(*" + varName(*p, i) + ")" : varName(*p, i)));
+      c += h;
+      continue;
+    }
+    // SLV-50: objektet bakom en T* som inte är null får nya värden.
+    if (p->getType()->isPointerType()) {
+      QualType pointee = p->getType()->getPointeeType();
+      if (pointee.isConstQualified()) continue;
+      std::string n = varName(*p, i);
+      TRY(h, havocInto(pointee, "(*" + n + ")", true, true));
+      if (!h.empty()) c += "  if (" + n + " != 0) {\n" + h + "  }\n";
+      continue;
+    }
+    if (!p->getType()->isReferenceType()) continue;
+    bool pointer = pointers_.contains(p);
+    bool writable = !p->getType()->getPointeeType().isConstant(ctx_);  // const std::string& är en pekare (SLV-59)
+    TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i),
+                     writable, true));
+    c += h;
+  }
+  const bool unchangedInputs = c.size() == beforeOutputs;
+  std::string resultConstraints;
+  if (!fd_.getReturnType()->isVoidType()) {
+    const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
+                          returnsOwnClass(fd_);
+    c += "  " + frame.ret + " pork_result = " + (receiver ? selfValue() : nondet(frame.ret)) + ";\n";
+    if (!fd_.getReturnType()->isPointerType())
+      resultConstraints = assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
+  }
+  // A bit_cast can return NaN or infinity even when model inputs are
+  // finite. Keep the finite constraint only in the ordinary contract
+  // and restriction query, never in the two-s.candidate comparison.
+  const auto resultAt = c.size();
+  c += resultConstraints;
+  for (const Cond& p : s.invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
+  for (const RunState::Kept& k : s.kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
+  if (!s.posts.empty()) {
+    TRY(post, postText(s.posts, "pork_result", PostUse::assume));
+    const std::string condition = assumedChecks(post);
+    if (options_.gold && contractOf_ == nullptr) {
+      std::string assumptions;
+      for (const Cond& p : s.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
+      for (unsigned i : nonNullParams_)
+        assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
+      assumptions += s.gated;
+      s.goldQuery = s.where + "void " + out_.name + "__gold(" + frame.params + ")\n{\n" + assumptions;
+      // A separate question about the return value. Reuse one input
+      // only if choosing an output cannot change the caller's storage.
+      QualType result = fd_.getReturnType().getCanonicalType();
+      bool exactFloat = binaryFloat(result) && !unsupportedFloatingMode(fd_) &&
+                        ctx_.getTargetInfo().getTriple().getArch() == llvm::Triple::x86_64;
+      if (unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
+        if (auto same = sameValue(result, "pork_first", "pork_second", false)) {
+          s.equalResults = *same;
+          std::string choices = c;
+          if (exactFloat) choices.erase(resultAt, resultConstraints.size());
+          s.candidate = s.where + frame.ret + " " + out_.name + "__candidate(" + frame.params + ")\n{\n" +
+                        assumptions + choices + "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
+        }
+      }
+      s.goldQuery += c + s.where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
+    }
+    c += "  __CPROVER_assume(" + condition + ");\n";
+  }
+  c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
+  return s.holds + head + c;
+}
+
+// Kontraktsversionen (modulärt bevis): förvillkoret kontrolleras, sedan
+// godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
+// resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
+// uppfylla eftervillkoret.
+std::expected<void, std::string> Translator::buildContract(RunState& s, const TranslationHarness& frame) {
+  const bool contracted = !s.posts.empty() || !s.kept.empty() || contractOf_ != nullptr;
+  // SLV-163: the contract would return an arbitrary address.
+  if (contracted && returnsPath(fd_))
+    return fail("a contract of a function that returns a non-const reference (not translated yet)");
+  if (contracted) {
+    TRY(c, contractText(s, frame));
+    out_.contract = c;
+    if (options_.outsideContracts) out_.outside = c;
+  } else if (options_.outsideContracts && !returnsPath(fd_) && contractOf_ == nullptr &&
+             !isa<CXXConstructorDecl, CXXDestructorDecl>(fd_)) {
+    // A receipt's caller cannot see the body: without a postcondition the
+    // contract only checks the precondition. What it cannot make stays out.
+    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
+    if (auto c = contractText(s, frame)) out_.outside = *c;
+    else out_.decls = std::move(decls);
+  }
+  // A caller without the body calls the function as a trusted one, by the
+  // name of its trusted contract (`geo__div_by__int__int`): the receipt's
+  // contract defines that name. A member function has none (not yet).
+  if (!out_.outside.empty()) {
+    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
+    std::map<std::string, std::string> contracts = out_.contracts;
+    auto name = contractFor(fd_);
+    out_.decls = std::move(decls);
+    out_.contracts = std::move(contracts);
+    out_.outside = name ? "#define " + out_.name + " " + *name + "\n" + out_.outside : std::string();
+  }
+  return {};
+}
+
+// Gränssnittskontrakt: villkoren som egna funktioner, för Liskov-bevisen.
+// Parametrarna är som i kontraktet; i eftervillkoret är värde- och
+// const&-parametrar ingångsvärdena, T& slutvärdena (anroparen skickar så).
+std::expected<void, std::string> Translator::buildInterfacePredicates(const RunState& s,
+                                                                      const TranslationHarness& frame) {
+  if (contractOf_ != nullptr) {
+    std::string all;
+    for (const Cond& c : s.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
+    std::string preFn = "_Bool " + out_.name + "__pre(" + frame.params + ")";
+    std::string postParams = fd_.getReturnType()->isVoidType() ? frame.params : frame.ret + " pork_result, " + frame.params;
+    std::string postFn = "_Bool " + out_.name + "__post(" + postParams + ")";
+    std::string postCond = "1";
+    if (!s.posts.empty()) {
+      TRY(pc, postText(s.posts, "pork_result", PostUse::check));
+      postCond = pc;
+    }
+    out_.predicates = preFn + "\n{\n  return " + (all.empty() ? "1" : all) + ";\n}\n" + postFn + "\n{\n  return " +
+                      postCond + ";\n}\n";
+  }
+  return {};
 }
 
 std::expected<CFunction, std::string> Translator::run() {
@@ -570,154 +728,8 @@ std::expected<CFunction, std::string> Translator::run() {
     state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
   buildDefinition(state, frame);
 
-  // Kontraktsversionen (modulärt bevis): förvillkoret kontrolleras, sedan
-  // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
-  // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
-  // uppfylla eftervillkoret.
-  const bool contracted = !state.posts.empty() || !state.kept.empty() || contractOf_ != nullptr;
-  // SLV-163: the contract would return an arbitrary address.
-  if (contracted && returnsPath(fd_))
-    return fail("a contract of a function that returns a non-const reference (not translated yet)");
-  std::string goldQuery, candidate, equalResults;
-  auto contractText = [&]() -> std::expected<std::string, std::string> {
-    std::string head = state.where + ret + " " + out_.name + "(" + params + ")\n{\n";
-    for (const Cond& p : state.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
-    for (unsigned i : nonNullParams_)
-      head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
-           quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
-    // The contract and the Gold query share the old values, arbitrary
-    // outputs, type invariants and UNCHANGED constraints, in that order.
-    std::string c;
-    for (const RunState::Kept& k : state.kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
-    c += state.savedOlds;
-    const auto beforeOutputs = c.size();
-    // *this och T&: nya värden; const& till en objekttyp: det dess
-    // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
-    if (self_ != Self::none) {
-      TRY(h, havocInto(selfTypeOf(llvm::cast<CXXMethodDecl>(fd_)),
-                       selfIsPointer() ? "(*self)" : "self", self_ == Self::pointer, true));
-      c += h;
-    }
-    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-      const ParmVarDecl* p = fd_.getParamDecl(i);
-      // SLV-241: a call of the target may write what its captures by
-      // reference name.
-      if (stdFunctions_.contains(p)) {
-        TRY(h, capturedHavoc(*p));
-        c += h;
-        continue;
-      }
-      // the elements of a std::span<T> parameter get new values, as
-      // the object behind a T&: the function may have written them.
-      if (const auto* ss = silverSpanSpec(p->getType().getNonReferenceType()); ss != nullptr && writableSpan(*ss)) {
-        TRY(h, havocSpan(*ss, pointers_.contains(p) ? "(*" + varName(*p, i) + ")" : varName(*p, i)));
-        c += h;
-        continue;
-      }
-      // SLV-50: objektet bakom en T* som inte är null får nya värden.
-      if (p->getType()->isPointerType()) {
-        QualType pointee = p->getType()->getPointeeType();
-        if (pointee.isConstQualified()) continue;
-        std::string n = varName(*p, i);
-        TRY(h, havocInto(pointee, "(*" + n + ")", true, true));
-        if (!h.empty()) c += "  if (" + n + " != 0) {\n" + h + "  }\n";
-        continue;
-      }
-      if (!p->getType()->isReferenceType()) continue;
-      bool pointer = pointers_.contains(p);
-      bool writable = !p->getType()->getPointeeType().isConstant(ctx_);  // const std::string& är en pekare (SLV-59)
-      TRY(h, havocInto(p->getType().getNonReferenceType(), pointer ? "(*" + varName(*p, i) + ")" : varName(*p, i),
-                       writable, true));
-      c += h;
-    }
-    const bool unchangedInputs = c.size() == beforeOutputs;
-    std::string resultConstraints;
-    if (!fd_.getReturnType()->isVoidType()) {
-      const bool receiver = self_ == Self::pointer && fd_.getReturnType()->isLValueReferenceType() &&
-                            returnsOwnClass(fd_);
-      c += "  " + ret + " pork_result = " + (receiver ? selfValue() : nondet(ret)) + ";\n";
-      if (!fd_.getReturnType()->isPointerType())
-        resultConstraints = assumeValid(fd_.getReturnType().getNonReferenceType(), "pork_result");
-    }
-    // A bit_cast can return NaN or infinity even when model inputs are
-    // finite. Keep the finite constraint only in the ordinary contract
-    // and restriction query, never in the two-candidate comparison.
-    const auto resultAt = c.size();
-    c += resultConstraints;
-    for (const Cond& p : state.invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
-    for (const RunState::Kept& k : state.kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
-    if (!state.posts.empty()) {
-      TRY(post, postText(state.posts, "pork_result", PostUse::assume));
-      const std::string condition = assumedChecks(post);
-      if (options_.gold && contractOf_ == nullptr) {
-        std::string assumptions;
-        for (const Cond& p : state.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
-        for (unsigned i : nonNullParams_)
-          assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
-        assumptions += state.gated;
-        goldQuery = state.where + "void " + out_.name + "__gold(" + params + ")\n{\n" + assumptions;
-        // A separate question about the return value. Reuse one input
-        // only if choosing an output cannot change the caller's storage.
-        QualType result = fd_.getReturnType().getCanonicalType();
-        bool exactFloat = binaryFloat(result) && !unsupportedFloatingMode(fd_) &&
-                          ctx_.getTargetInfo().getTriple().getArch() == llvm::Triple::x86_64;
-        if (unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
-          if (auto same = sameValue(result, "pork_first", "pork_second", false)) {
-            equalResults = *same;
-            std::string choices = c;
-            if (exactFloat) choices.erase(resultAt, resultConstraints.size());
-            candidate = state.where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + choices +
-                        "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
-          }
-        }
-        goldQuery += c + state.where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
-      }
-      c += "  __CPROVER_assume(" + condition + ");\n";
-    }
-    c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
-    return state.holds + head + c;
-  };
-  if (contracted) {
-    TRY(c, contractText());
-    out_.contract = c;
-    if (options_.outsideContracts) out_.outside = c;
-  } else if (options_.outsideContracts && !returnsPath(fd_) && contractOf_ == nullptr &&
-             !isa<CXXConstructorDecl, CXXDestructorDecl>(fd_)) {
-    // A receipt's caller cannot see the body: without a postcondition the
-    // contract only checks the precondition. What it cannot make stays out.
-    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
-    if (auto c = contractText()) out_.outside = *c;
-    else out_.decls = std::move(decls);
-  }
-  // A caller without the body calls the function as a trusted one, by the
-  // name of its trusted contract (`geo__div_by__int__int`): the receipt's
-  // contract defines that name. A member function has none (not yet).
-  if (!out_.outside.empty()) {
-    std::vector<std::pair<std::string, std::string>> decls = out_.decls;
-    std::map<std::string, std::string> contracts = out_.contracts;
-    auto name = contractFor(fd_);
-    out_.decls = std::move(decls);
-    out_.contracts = std::move(contracts);
-    out_.outside = name ? "#define " + out_.name + " " + *name + "\n" + out_.outside : std::string();
-  }
-
-  // Gränssnittskontrakt: villkoren som egna funktioner, för Liskov-bevisen.
-  // Parametrarna är som i kontraktet; i eftervillkoret är värde- och
-  // const&-parametrar ingångsvärdena, T& slutvärdena (anroparen skickar så).
-  if (contractOf_ != nullptr) {
-    std::string all;
-    for (const Cond& c : state.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
-    std::string preFn = "_Bool " + out_.name + "__pre(" + params + ")";
-    std::string postParams = fd_.getReturnType()->isVoidType() ? params : ret + " pork_result, " + params;
-    std::string postFn = "_Bool " + out_.name + "__post(" + postParams + ")";
-    std::string postCond = "1";
-    if (!state.posts.empty()) {
-      TRY(pc, postText(state.posts, "pork_result", PostUse::check));
-      postCond = pc;
-    }
-    out_.predicates = preFn + "\n{\n  return " + (all.empty() ? "1" : all) + ";\n}\n" + postFn + "\n{\n  return " +
-                      postCond + ";\n}\n";
-  }
+  if (auto built = buildContract(state, frame); !built) return std::unexpected(built.error());
+  if (auto built = buildInterfacePredicates(state, frame); !built) return std::unexpected(built.error());
 
   const auto& args = frame.argsA;
   // Liskov: metoden (och det den överskuggar) mot gränssnittskontraktet.
@@ -760,9 +772,10 @@ std::expected<CFunction, std::string> Translator::run() {
       out_.lsp[usrOf(*u)] = text;
     }
   }
-  if (!goldQuery.empty())
-    out_.goldEntry = goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
-  if (!candidate.empty()) {
+  if (!state.goldQuery.empty())
+    out_.goldEntry =
+        state.goldQuery + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__gold(" + args + ");\n}\n";
+  if (!state.candidate.empty()) {
     std::string omitted = self_ == Self::none ? "" : "this";
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
       if (frame.traced.contains(i)) continue;
@@ -773,10 +786,10 @@ std::expected<CFunction, std::string> Translator::run() {
     if (!omitted.empty())
       frame.uniquenessInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
     std::string choose = out_.name + "__candidate(" + args + ")";
-    out_.uniqueEntry = candidate + "void pork_harness(void)\n{\n" + harness + frame.uniquenessInputs +
+    out_.uniqueEntry = state.candidate + "void pork_harness(void)\n{\n" + harness + frame.uniquenessInputs +
         "  " + ret + " pork_first = " + choose + ";\n  " + ret + " pork_second = " + choose + ";\n" +
         "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
-        "  __CPROVER_assert(" + equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
+        "  __CPROVER_assert(" + state.equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
   }
   out_.order = orderHarness(frame);
   out_.bodyBounded = inputBounds_ > harnessBounds;
