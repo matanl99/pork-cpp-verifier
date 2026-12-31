@@ -1921,9 +1921,7 @@ yet, because Silver does not prove the exit yet ([Silver](#silver)).
 Once it does (GLD-8), Gold asks the same question about the normal exit,
 and **Gold will not promise which exit is taken**: the exception clause
 permits the throw where the guard holds, it does not require it, and a
-normal return there must still meet the postcondition. A `[[noreturn]]`
-function has no normal exit, so a `PORK_POST` there restricts nothing:
-`not gold: POST constrains no normal exit`.
+normal return there must still meet the postcondition.
 
 A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
 Silver, as does one whose question got no answer. Gold keeps Silver's
@@ -1966,11 +1964,11 @@ supported. The receiver can also be a standard-layout, trivially copyable
 class with private integer fields and user-defined constructors.
 Pointer results, external functions and recursion are unsupported.
 
-A relation needs Silver evidence for both functions, so a function that
-may throw, with or without a declared exit (`PORK_THROWS_IF`), is not
-compared yet: Silver does not prove a declared exit yet
-([Silver](#silver)). Once it does (DIA-9), such a pair is compared by
-outcome, an exception of the same exact type or equal results. In
+A relation needs Silver evidence for both functions, so a function with
+a declared exit (`PORK_THROWS_IF`) is not compared yet: Silver does not
+prove a declared exit yet ([Silver](#silver)). Once it does (DIA-9), a
+pair with a proved declared exit is compared by outcome, an exception of
+the same exact type or equal results. In
 `--verdicts-out`, the `diamond` field holds the same
 ([verdicts.md](verdicts.md)). Diamond says that the two functions agree,
 not that the reference is right; a shared helper can carry a mistake into
