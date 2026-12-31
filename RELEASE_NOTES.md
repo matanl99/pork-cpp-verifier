@@ -74,6 +74,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   These searches, and several others with the same kind of limit, now go
   to any depth.
 
+- **Stone: deeply nested values may change thread** (STN-250). A task
+  argument whose type held values nested more than eight levels deep (a
+  struct with a ten-dimensional array of structs) was taken as borrowing
+  and rejected. The search now goes to any depth and looks at each class
+  once.
+
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
   d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is

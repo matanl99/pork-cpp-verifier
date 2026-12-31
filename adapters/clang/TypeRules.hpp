@@ -34,6 +34,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pork {
@@ -476,13 +477,13 @@ class TypeRules {
   // STN-190: a type whose value may borrow (a pointer, a reference, a type
   // marked [[gsl::Pointer]] such as std::span or an iterator), also inside a
   // template argument or a field: the task would share what it borrows.
-  // A record already being looked at further up adds nothing on a second
-  // visit (its fields and bases are looked at there): a class that names
-  // itself through a CRTP base (`struct S : Printable<S>`) is not cut off
-  // at the depth limit, which counts as borrowing.
-  bool borrows(QualType t, int depth = 0) {
-    std::set<const CXXRecordDecl*> open;
-    return borrows(t, depth, open);
+  // At any depth: a record already being looked at further up adds nothing
+  // on a second visit (its fields and bases are looked at there), so a
+  // class that names itself through a CRTP base (`struct S :
+  // Printable<S>`) ends the search (TypeSearch).
+  bool borrows(QualType t) {
+    TypeSearch search;
+    return borrows(t, search);
   }
   // STN-250: whether a value of t may change thread: be copied or moved to
   // another thread, or lent to it exclusively (to write). nullopt, or why
@@ -510,62 +511,72 @@ class TypeRules {
     if (borrows(t)) return ": it borrows, and the threads would reach what it borrows through it";
     return std::nullopt;
   }
-  bool borrows(QualType t, int depth, std::set<const CXXRecordDecl*>& open) {
+  // A search through a type at any depth: `open` holds the classes being
+  // looked at further up (one met again adds nothing there), `done` the
+  // answers already known, so a class met many times is looked at once.
+  // `cut` says that an answer relied on an open class: such a "no" holds
+  // only inside the search that cut it and is not kept.
+  struct TypeSearch {
+    std::set<const CXXRecordDecl*> open;
+    std::map<const CXXRecordDecl*, bool> done;
+    bool cut = false;
+  };
+  bool borrows(QualType t, TypeSearch& search) {
     t = t.getCanonicalType();
-    if (depth > 8 || t->isPointerType() || t->isReferenceType() || t->isMemberPointerType()) return true;
-    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrows(a->getElementType(), depth + 1, open);
+    if (t->isPointerType() || t->isReferenceType() || t->isMemberPointerType()) return true;
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrows(a->getElementType(), search);
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (isGslPointerRecord(*rd)) return true;
-    if (!open.insert(rd).second) return false;
-    bool out = false;
-    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
-        out = out || borrows(a, depth + 1, open);
-    if (!out && pork::library::projectDeclaration(*rd)) {
-      for (const FieldDecl* f : rd->fields()) {
-        // STN-106 a: an owning field carries the loans of what it owns.
-        QualType ft = f->getType();
-        if (ft->isPointerType() && owning_.owning(f)) ft = ft->getPointeeType();
-        out = out || borrows(ft, depth + 1, open);
-      }
-      for (const CXXBaseSpecifier& b : rd->bases()) out = out || borrows(b.getType(), depth + 1, open);
-    }
-    open.erase(rd);
-    return out;
+    return searchClass(*rd, search, [&](QualType sub) { return borrows(sub, search); });
   }
   // STN-109: whether a value of t may give write access to what it borrows:
   // a pointer or reference to non-const, a view whose element access is not
   // const (std::span<int>, an iterator), or a class with such a field or
   // base. std::span<const T>, std::string_view, a `const T&` field and a
   // const_iterator give only reads.
-  bool borrowsWritable(QualType t, int depth = 0) {
-    std::set<const CXXRecordDecl*> open;
-    return borrowsWritable(t, depth, open);
+  bool borrowsWritable(QualType t) {
+    TypeSearch search;
+    return borrowsWritable(t, search);
   }
-  bool borrowsWritable(QualType t, int depth, std::set<const CXXRecordDecl*>& open) {
+  bool borrowsWritable(QualType t, TypeSearch& search) {
     t = t.getCanonicalType();
-    if (depth > 8 || t->isMemberPointerType()) return true;
+    if (t->isMemberPointerType()) return true;
     if (t->isPointerType() || t->isReferenceType()) return !t->getPointeeType().isConstQualified();
-    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrowsWritable(a->getElementType(), depth + 1, open);
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrowsWritable(a->getElementType(), search);
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (isGslPointerRecord(*rd)) return !pork::library::systemDeclaration(*rd) || !constElementAccess(*rd);
-    if (!open.insert(rd).second) return false;
+    return searchClass(*rd, search, [&](QualType sub) { return borrowsWritable(sub, search); });
+  }
+  // The template arguments of rd, and for a class of the program its
+  // fields (STN-106 a: an owning field carries the loans of what it owns)
+  // and bases: whether `part` holds for one of them.
+  template <class Part>
+  bool searchClass(const CXXRecordDecl& rd, TypeSearch& search, Part part) {
+    if (auto it = search.done.find(&rd); it != search.done.end()) return it->second;
+    if (!search.open.insert(&rd).second) {
+      search.cut = true;
+      return false;
+    }
+    const bool outerCut = std::exchange(search.cut, false);
     bool out = false;
-    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
-      for (QualType a : typeArguments(*s)) out = out || borrowsWritable(a, depth + 1, open);
-    if (!out && pork::library::projectDeclaration(*rd)) {
-      for (const FieldDecl* f : rd->fields()) {
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(&rd))
+      for (QualType a : typeArguments(*s))  // a pack too: std::tuple<long*>
+        out = out || part(a);
+    if (!out && pork::library::projectDeclaration(rd)) {
+      for (const FieldDecl* f : rd.fields()) {
         QualType ft = f->getType();
         if (ft->isPointerType() && owning_.owning(f)) ft = ft->getPointeeType();
-        out = out || borrowsWritable(ft, depth + 1, open);
+        out = out || part(ft);
       }
-      for (const CXXBaseSpecifier& b : rd->bases()) out = out || borrowsWritable(b.getType(), depth + 1, open);
+      for (const CXXBaseSpecifier& b : rd.bases()) out = out || part(b.getType());
     }
-    open.erase(rd);
+    search.open.erase(&rd);
+    if (out || !search.cut) search.done.emplace(&rd, out);
+    search.cut = search.cut || outerCut;
     return out;
   }
   // A std view or iterator whose element access (operator*, or operator[]
