@@ -1373,21 +1373,28 @@ class BoundWalk {
   Bound of(const Expr* e) {
     Bound b;
     walk(e, b);
-    b.exhausted = nodes_ > rangeBoundNodes;
+    b.exhausted = b.exhausted || nodes_ > rangeBoundNodes;
     return b;
   }
 
  private:
   static constexpr std::size_t kMaxPositions = 64;
 
+  // A position past kMaxPositions is not kept: the bound is then
+  // exhausted, as past the node budget, so a reversed pair among the
+  // dropped ones is not missed (unknown is rejected).
   static void add(Bound& b, const array_positions::Position& p) {
-    if (b.positions.size() >= kMaxPositions) return;
     for (const auto& q : b.positions)
       if (q.key == p.key && q.at == p.at && q.length == p.length) return;
+    if (b.positions.size() >= kMaxPositions) {
+      b.exhausted = true;
+      return;
+    }
     b.positions.push_back(p);
   }
   static void moved(const Bound& from, std::int64_t k, Bound& out) {
     out.chosen = out.chosen || from.chosen;
+    out.exhausted = out.exhausted || from.exhausted;
     for (array_positions::Position p : from.positions) {
       if (!p.length) continue;
       std::int64_t at = static_cast<std::int64_t>(p.at) + k;
@@ -1398,6 +1405,7 @@ class BoundWalk {
   }
   static void merge(const Bound& from, Bound& out) {
     out.chosen = out.chosen || from.chosen;
+    out.exhausted = out.exhausted || from.exhausted;
     for (const auto& p : from.positions) add(out, p);
   }
 

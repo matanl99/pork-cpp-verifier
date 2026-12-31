@@ -33,6 +33,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   A run that stays below the limit in CPU time is still stopped after
   four times the limit on the clock. `--silver-budget` stays clock time.
 
+- **Stone: a bound with more than 64 positions is rejected** (STN-191).
+  The range check kept the first 64 positions of a bound and dropped the
+  rest without a trace. So a reversed range among the dropped ones was
+  accepted: `std::find(c == 0 ? &a[0] : ... : c == 63 ? &a[63] : &a[70],
+  &a[65], 1)` was stone, although `[70, 65)` is reversed. The range is
+  now rejected, as past the node budget: "a range whose bounds have more
+  positions than Stone follows".
+
 - **Stone: std::ranges::iota_view of integers in a variable** (STN-35).
   `auto i = std::ranges::iota_view(1, 5); i.front()` was "no definition"
   or "modifies its arguments". An iota_view whose bounds are integers is
