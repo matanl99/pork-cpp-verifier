@@ -161,8 +161,9 @@ inline void addHandlerLiveness(const clang::CFG& cfg, std::map<const clang::Stmt
     return live;
   };
   // En hanterare i ett yttre try-block kan själv ha ett try-block: upprepa
-  // tills det som lever i hanterarna inte växer.
-  for (int round = 0; round < 8; ++round) {
+  // tills det som lever i hanterarna inte växer. Each round only adds
+  // variables to `out`, so it ends, however deep the try blocks nest.
+  for (;;) {
     std::map<const CFGBlock*, std::set<const VarDecl*>> handlers = handlerLive();
     std::map<const CFGBlock*, std::set<const VarDecl*>> liveIn;
     for (const auto& [d, l] : handlers) liveIn[d] = l;

@@ -103,21 +103,28 @@ bool isView(QualType t) {
   return !lookupName(*rd, "iterator_category").empty();
 }
 
-bool holdsView(QualType t, unsigned depth = 0) {
+// Through fields (a reference field's class too) and bases at any depth;
+// a class already being looked at adds nothing.
+bool holdsView(QualType t, std::set<const CXXRecordDecl*>& open) {
   t = t.getNonReferenceType().getCanonicalType();
   while (const ArrayType* at = t->getAsArrayTypeUnsafe()) t = at->getElementType().getCanonicalType();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-  if (rd == nullptr || !rd->hasDefinition() || depth > 8) return false;
+  if (rd == nullptr || !rd->hasDefinition()) return false;
   rd = rd->getDefinition();
   std::string name = rd->getQualifiedNameAsString();
   if (name == "std::basic_string_view" || name == "std::span" || name == "std::reference_wrapper") return true;
   if (!lookupName(*rd, "iterator_category").empty()) return true;
-  if (pork::library::systemDeclaration(*rd)) return false;
+  if (pork::library::systemDeclaration(*rd) || !open.insert(rd).second) return false;
   for (const FieldDecl* f : rd->fields())
-    if (holdsView(f->getType(), depth + 1)) return true;
+    if (holdsView(f->getType(), open)) return true;
   for (const CXXBaseSpecifier& b : rd->bases())
-    if (holdsView(b.getType(), depth + 1)) return true;
+    if (holdsView(b.getType(), open)) return true;
   return false;
+}
+
+bool holdsView(QualType t) {
+  std::set<const CXXRecordDecl*> open;
+  return holdsView(t, open);
 }
 
 // STN-158: håller ett objekt av typen ett referensfält (också i ett fält,
@@ -2961,14 +2968,15 @@ class Builder {
   // STN-210: a type whose destruction joins threads (std::jthread, also as
   // an element or argument of a std template): emptying or replacing it
   // waits for them, which is an effect the flow has no place for.
-  static bool joinsThreads(QualType t, int depth = 0) {
+  // Template arguments at any depth: a type is a finite tree.
+  static bool joinsThreads(QualType t) {
     t = t.getCanonicalType().getNonReferenceType();
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
-    if (rd == nullptr || depth > 8) return false;
+    if (rd == nullptr) return false;
     if (rd->getQualifiedNameAsString() == "std::jthread") return true;
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd))
       for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type && joinsThreads(a.getAsType(), depth + 1)) return true;
+        if (a.getKind() == TemplateArgument::Type && joinsThreads(a.getAsType())) return true;
     return false;
   }
 
