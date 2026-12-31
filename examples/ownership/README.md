@@ -31,8 +31,7 @@ build/pork --trust examples/ownership/scalar.trust examples/ownership/scalar.cpp
 
 The example explicitly trusts ordinary global operator new and delete as in
 the STN-106 corpus. Local ownership does not grant that trust. Replacement
-functions are still checked under STN-185. `--local-owners` is accepted
-until the next release and changes nothing.
+functions are still checked under STN-185.
 Silver translates a local owner as an object on the heap (SLV-242); a
 resettable field and a local array are still outside the Silver model, and
 so is a proof that needs such a body. Other functions remain eligible for
@@ -45,8 +44,7 @@ what it requires of its callers is not part of a receipt.
 Run `python3 tests/check_owner_paths.py build/pork` to enumerate the branch
 and lifetime cases. Append the path to a prototype binary to check both
 against the same expected answers. Each run splits the cases across four
-translation units and checks the rules with one and four workers, with
-and without `--local-owners`. The separate order.cpp test covers a caller that
+translation units and checks the rules with one and four workers. The separate order.cpp test covers a caller that
 requests a summary before the definition is visited.
 
 ## Additional cases

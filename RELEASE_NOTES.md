@@ -28,12 +28,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   owners, factories, consumers, local arrays, C storage, exclusive chains
   and trees were checked only with `--local-owners`. Stone now checks them
   in every run, so `int* p = new int(x); ... delete p;` in one function is
-  Stone without the option. `--local-owners` is still accepted until the
-  next release and changes nothing; drop it from scripts. The option no
-  longer refuses `--receipt-out`: a receipt does not record what local
-  ownership requires of the callers, so an exported function whose
-  verdict uses it is `not-stone` in the receipt with the reason `local
-  ownership (STN-244) is not recorded in a receipt`. A function whose
+  Stone without an option. The experimental option `--local-owners` is
+  gone: pork rejects it as an unknown option, so drop it from scripts.
+  Receipt output, which the option refused, works with local ownership:
+  a receipt does not record what local ownership requires of the
+  callers, so an exported function whose verdict uses it is `not-stone`
+  in the receipt with the reason `local ownership (STN-244) is not
+  recorded in a receipt`. A function whose
   form the rule does not cover keeps the reason it had before, with the
   local ownership failure after it (`new-expression outside the
   initializer of an owning field (STN-106); local ownership: unsupported
