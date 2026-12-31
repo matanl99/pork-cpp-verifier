@@ -421,13 +421,33 @@ std::expected<std::string, std::string> comparisonProgram(const Bodies& parts) {
   return program;
 }
 
-std::vector<ContractProbe> silver(
-    const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
-    unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
-    const std::function<bool(const FunctionFacts&)>& chosen,
-    const std::function<void(std::size_t, std::size_t)>& progress,
-    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted,
-    const std::set<std::string>* roots) {
+namespace {
+
+bool hasWitness(const ProofResult& sat) {
+  return sat && sat->size() == 1 && sat->front().description == kSatisfiableMarker &&
+         sat->front().missingFunction.empty();
+}
+
+void recoverSelfTest(ProofResult& self, const ProofResult& domain) {
+  if (!self && !self.error().notRun && !self.error().outOfMemoryAt &&
+      (self.error().timedOut || self.error().gaveUpAt) && hasWitness(domain))
+    self = domain;
+}
+
+struct SilverRun {
+  const FactsMap& facts;
+  std::map<std::string, Verdict>& verdicts;
+  IProver& prover;
+  unsigned jobs;
+  const std::function<bool(const FunctionFacts&)>& wanted;
+  const std::function<bool(const FunctionFacts&)>& chosen;
+  const std::function<void(std::size_t, std::size_t)>& progress;
+  const std::map<std::string, bool>& receiptCharUnsigned;
+  unsigned budgetSeconds;
+  bool safetyFirst;
+  std::set<std::string>* attempted;
+  const std::set<std::string>* roots;
+
   struct Lsp {
     std::size_t proof;
     std::string method;  // gränssnittsmetoden vars kontrakt bevisas
@@ -459,13 +479,42 @@ std::vector<ContractProbe> silver(
     std::optional<std::size_t> domainTest{};
     ProofBudget* clock = nullptr;
   };
-  std::vector<Job> work;
+  std::vector<Job> work{};
   // Stable addresses across all batches. Each program belongs to the root
   // being checked, including inlined code and speculative retries.
-  std::deque<ProofBudget> clocks;
-  std::vector<ProofBudget*> mainClocks, domainClocks;
-  std::vector<std::string> domainTests;
-  std::vector<std::string> programs;
+  std::deque<ProofBudget> clocks{};
+  std::vector<ProofBudget*> mainClocks{}, domainClocks{};
+  std::vector<std::string> domainTests{};
+  std::vector<std::string> programs{};
+  std::vector<const FunctionFacts*> todo{};
+  std::vector<bool> run{};
+  std::vector<ProofResult> results{}, witnesses{};
+
+  struct SilverInA {
+    Assumptions assumptions;
+    unsigned sizeBound;
+    bool silver;
+    std::string provedFor;
+  };
+
+  void planProofs();
+  void selectPrograms();
+  void provePrograms();
+  bool witnessed(const Job& job) const { return hasWitness(witnesses[*job.domainTest]); }
+  static std::set<std::size_t> reachedIn(const ProofResult& r, const CFunction& c);
+  static bool boundedInputs(const Job& job);
+  static unsigned boundOf(const Job& job);
+  std::set<std::size_t> evaluateVerdicts();
+  void checkProofDependencies(const std::map<std::string, std::size_t>& jobOfUsr,
+                              const std::map<const Verdict*, SilverInA>& silverInA,
+                              const std::map<const Verdict*, Assumptions>& stoneAssumed);
+  void suggestBounds();
+  void nameCallResults();
+  void listUncheckedChecks();
+  std::vector<ContractProbe> collectContractProbes(const std::set<std::size_t>& unboundedByB);
+};
+
+void SilverRun::planProofs() {
   // the functions that something orders by (only they get the proof).
   std::set<std::string> ordered;
   for (const auto& [usr, g] : facts)
@@ -482,7 +531,6 @@ std::vector<ContractProbe> silver(
     return verdicts.at(f.usr).kind == Verdict::Kind::stone && f.contractFor.empty() &&  // kontraktet själv bevisas inte
            !f.isConsteval;
   };
-  std::vector<const FunctionFacts*> todo;
   std::set<const FunctionFacts*> queued;
   auto enqueue = [&](const FunctionFacts* g) {
     if (candidate(*g) && queued.insert(g).second) todo.push_back(g);
@@ -729,11 +777,12 @@ std::vector<ContractProbe> silver(
     work.back().uniqueness = std::move(uniqueness);
     programs.push_back(std::move(program));
   }
+}
 
+void SilverRun::selectPrograms() {
   // SLV-100: vilka program bevisaren kör. De valda funktionerna och, som en
   // fixpunkt, det deras bevis bygger på (eftervillkor och implementationer
   // bakom dispatch): de måste vara bevisade för att det valda ska bli silver.
-  std::vector<bool> run;
   if (chosen) {
     std::set<const FunctionFacts*> prove;
     // A selected caller can lack a Job and still require an order proof.
@@ -764,10 +813,9 @@ std::vector<ContractProbe> silver(
       if (job.orderProof) run[*job.orderProof] = true;
     }
   }
-  auto hasWitness = [](const ProofResult& sat) {
-    return sat && sat->size() == 1 && sat->front().description == kSatisfiableMarker &&
-           sat->front().missingFunction.empty();
-  };
+}
+
+void SilverRun::provePrograms() {
   // WitnessProbe only ordinary model-A self-tests. Keep programs intact for
   // induction retries, larger models and proof-range validation.
   struct WitnessProbe {
@@ -801,7 +849,7 @@ std::vector<ContractProbe> silver(
       deferred.push_back(&job);
     }
   }
-  auto results = proveAll(programs, prover, jobs, mainClocks, initial, progress);
+  results = proveAll(programs, prover, jobs, mainClocks, initial, progress);
   for (const auto* job : deferred) {
     auto& safety = results[job->proof];
     if (!safety || !safety->empty()) continue;
@@ -918,16 +966,10 @@ std::vector<ContractProbe> silver(
       const auto& answer = results[job.proof];
       checkDomain[*job.domainTest] = answer ? answer->empty() : hitLimit(answer.error());
     }
-  auto witnesses = proveAll(domainTests, prover, jobs, domainClocks, checkDomain);
-  auto witnessed = [&](const Job& job) { return hasWitness(witnesses[*job.domainTest]); };
+  witnesses = proveAll(domainTests, prover, jobs, domainClocks, checkDomain);
   // The domain harness assumes every precondition before the extra bound.
   // Its marker therefore also witnesses the ordinary preconditions, but
   // only in the same model. Keep definitive answers and tool failures.
-  auto recoverSelfTest = [&](ProofResult& self, const ProofResult& domain) {
-    if (!self && !self.error().notRun && !self.error().outOfMemoryAt &&
-        (self.error().timedOut || self.error().gaveUpAt) && hasWitness(domain))
-      self = domain;
-  };
   for (const auto& job : work)
     if (job.selfTest && job.domainTest && checkDomain[*job.domainTest])
       recoverSelfTest(results[*job.selfTest], witnesses[*job.domainTest]);
@@ -954,6 +996,31 @@ std::vector<ContractProbe> silver(
       results[job.proof] = std::move(retries[i]);
     }
   }
+}
+
+std::set<std::size_t> SilverRun::reachedIn(const ProofResult& r, const CFunction& c) {
+  const std::string pre = std::string(kReachMarker) + " " + c.name + " ";
+  std::set<std::size_t> got;
+  for (const ProofFailure& f : *r)
+    if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
+  return got;
+}
+
+bool SilverRun::boundedInputs(const Job& job) {
+  return job.parts.front()->harnessBounded ||
+         std::ranges::any_of(job.parts, [&](const CFunction* c) {
+           return c->bodyBounded || (c != job.parts.front() && job.asContract.contains(c) && c->harnessBounded);
+         });
+}
+
+unsigned SilverRun::boundOf(const Job& job) {
+  unsigned bound = 0;
+  if (boundedInputs(job))
+    for (const CFunction* c : job.parts) bound = std::max(bound, c->sizeBound);
+  return bound;
+}
+
+std::set<std::size_t> SilverRun::evaluateVerdicts() {
   // Count each selected root once, independently of cache hits, inlining,
   // reachability checks and retries with a larger input model.
   for (const Job& job : work) {
@@ -981,13 +1048,6 @@ std::vector<ContractProbe> silver(
     if (g.c && *g.c) factsOf.emplace(&**g.c, &g);
   std::map<std::string, std::size_t> jobOfUsr;
   for (std::size_t j = 0; j < work.size(); ++j) jobOfUsr.emplace(work[j].root->usr, j);
-  auto reachedIn = [&](const ProofResult& r, const CFunction& c) {
-    const std::string pre = std::string(kReachMarker) + " " + c.name + " ";
-    std::set<std::size_t> got;
-    for (const ProofFailure& f : *r)
-      if (f.description.starts_with(pre)) got.insert(std::stoul(f.description.substr(pre.size())));
-    return got;
-  };
   // Retry unanswered reachability queries with short concrete traces.
   // Never replace a safety proof or infer dead code from this subset.
   {
@@ -1082,18 +1142,6 @@ std::vector<ContractProbe> silver(
   // in any part are bounded, or when it takes a called function by its
   // contract and that function's own proof is bounded (SLV-18: the caller
   // is then silver only up to the bound too).
-  auto boundedInputs = [&](const Job& job) {
-    return job.parts.front()->harnessBounded ||
-           std::ranges::any_of(job.parts, [&](const CFunction* c) {
-             return c->bodyBounded || (c != job.parts.front() && job.asContract.contains(c) && c->harnessBounded);
-           });
-  };
-  auto boundOf = [&](const Job& job) {
-    unsigned bound = 0;
-    if (boundedInputs(job))
-      for (const CFunction* c : job.parts) bound = std::max(bound, c->sizeBound);
-    return bound;
-  };
   auto addAssumptions = [&](const Job& job, Verdict& v) {
     for (const CFunction* c : job.parts) {
       v.assumptions.insert(c->assumptions.begin(), c->assumptions.end());
@@ -1404,12 +1452,6 @@ std::vector<ContractProbe> silver(
   // bound from. Model B assumes the contracts of the functions the proof
   // relies on; one that is itself silver only up to N elements gives the
   // bound back below (the fixpoint).
-  struct SilverInA {
-    Assumptions assumptions;
-    unsigned sizeBound;
-    bool silver;
-    std::string provedFor;
-  };
   std::map<const Verdict*, SilverInA> silverInA;
   {
     struct ProgramsB {
@@ -1807,6 +1849,13 @@ std::vector<ContractProbe> silver(
     }
   }
 
+  checkProofDependencies(jobOfUsr, silverInA, stoneAssumed);
+  return unboundedByB;
+}
+
+void SilverRun::checkProofDependencies(const std::map<std::string, std::size_t>& jobOfUsr,
+                                       const std::map<const Verdict*, SilverInA>& silverInA,
+                                       const std::map<const Verdict*, Assumptions>& stoneAssumed) {
   // a caller that orders by a comparator from the program. A proved
   // order changes nothing. A counterexample is the reason, also over another
   // (a std algorithm that is not translated). A comparator whose order was
@@ -1993,7 +2042,9 @@ std::vector<ContractProbe> silver(
       return true;
     });
   }
+}
 
+void SilverRun::suggestBounds() {
   // A restricted proof only supports advice. A counterexample on a
   // subset of legal inputs is a finding for the original function.
   // Do not mix a value hint with a size bound
@@ -2097,7 +2148,9 @@ std::vector<ContractProbe> silver(
     if (v.limitHit && !attempts.empty())
       v.reason += " (bound search inconclusive, tried " + attempts + ")";
   }
+}
 
+void SilverRun::nameCallResults() {
   // SLV-107: cbmc names the value that a called function returns by the
   // function's C name (`100 / return_value_f_zero_of_c69618ed`); the reason
   // names the C++ call instead (`100 / zero_of(...)`).
@@ -2107,7 +2160,9 @@ std::vector<ContractProbe> silver(
   for (const Job& job : work)
     if (job.verdict->reason.find("return_value_") != std::string::npos)
       for (const auto& [c, cxx] : calls) replaceWord(job.verdict->reason, c, cxx);
+}
 
+void SilverRun::listUncheckedChecks() {
   // SLV-150: a function that got no proof of its own (no answer, a bound of
   // the model, a form that is not translated) names the checks of its own
   // code that are not done, as the prover lists them in its proof program:
@@ -2140,6 +2195,9 @@ std::vector<ContractProbe> silver(
       threads.emplace_back(lister);
     lister();
   }
+}
+
+std::vector<ContractProbe> SilverRun::collectContractProbes(const std::set<std::size_t>& unboundedByB) {
   // The input model and the selection belong to the final verdict. A
   // model B proof can regain a size bound through its callees (SLV-130).
   std::vector<ContractProbe> probes;
@@ -2154,6 +2212,27 @@ std::vector<ContractProbe> silver(
                       job.parts.front()->proofDomain, job.root->line, job.root->column});
   }
   return probes;
+}
+
+}  // namespace
+
+std::vector<ContractProbe> silver(
+    const FactsMap& facts, std::map<std::string, Verdict>& verdicts, IProver& prover,
+    unsigned jobs, const std::function<bool(const FunctionFacts&)>& wanted,
+    const std::function<bool(const FunctionFacts&)>& chosen,
+    const std::function<void(std::size_t, std::size_t)>& progress,
+    const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted,
+    const std::set<std::string>* roots) {
+  SilverRun analysis{facts, verdicts, prover, jobs, wanted, chosen, progress, receiptCharUnsigned,
+                     budgetSeconds, safetyFirst, attempted, roots};
+  analysis.planProofs();
+  analysis.selectPrograms();
+  analysis.provePrograms();
+  const auto unboundedByB = analysis.evaluateVerdicts();
+  analysis.suggestBounds();
+  analysis.nameCallResults();
+  analysis.listUncheckedChecks();
+  return analysis.collectContractProbes(unboundedByB);
 }
 
 std::vector<std::string> uncheckedItems(const std::vector<ProgramCheck>& checks, const std::string& function,
