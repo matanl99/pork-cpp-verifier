@@ -9,9 +9,12 @@
 namespace pork {
 
 using SilverSelection = std::function<bool(const FunctionFacts&)>;
+// The last argument is called once per function the portfolio decides,
+// with its answer, as a proof event (IReport::proofFinished).
 using SilverPortfolio = std::function<void(const FactsMap&, std::map<std::string, Verdict>&,
                                            const SilverSelection&, const SilverSelection&,
-                                           const std::map<std::string, bool>&)>;
+                                           const std::map<std::string, bool>&,
+                                           const std::function<void(const FunctionFacts&, const ProofResult&)>&)>;
 // Optional second proof. It can only restrict an existing Silver verdict.
 using AdditionalProof = std::function<std::expected<std::string, std::string>(const FunctionFacts&)>;
 // Only a complete independent proof of a closed function may promote Stone.

@@ -406,7 +406,9 @@ struct Race {
 SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof& gate) {
   return [opts = std::move(options), &prechecks, &gate](const FactsMap& facts, Verdicts& verdicts,
                                                  const SilverSelection& wanted, const SilverSelection& selected,
-                                                 const std::map<std::string, bool>& chars) {
+                                                 const std::map<std::string, bool>& chars,
+                                                 const std::function<void(const FunctionFacts&, const ProofResult&)>&
+                                                     proofDone) {
     gate.racing = true;
     (void)prechecks.configuration();
     auto wide = facts;
@@ -458,6 +460,19 @@ SilverPortfolio silverRace(RaceOptions options, IProver& prechecks, PendingProof
       if (opts.standalone && a.verdict.kind == Verdict::Kind::silver && !a.fallback &&
           (a.usedSolver || !a.standalone.empty()) && !opts.standalone->record(f, a.source()))
         std::cerr << "pork: silver: could not save the winner for " << f.name << "\n";
+      // One proof event per function: the answer of the race, not of each
+      // participant (the others are stopped). Before the dependencies'
+      // verdicts are moved out below: a finding there is the race's too.
+      if (proofDone) {
+        if (a.verdict.kind == Verdict::Kind::silver)
+          proofDone(f, ProofResult{std::vector<ProofFailure>{}});
+        else if (a.hasFinding()) {
+          ProofFailure failure;
+          failure.description = a.verdict.reason;
+          proofDone(f, ProofResult{std::vector<ProofFailure>{failure}});
+        } else
+          proofDone(f, ProofResult{std::unexpected(ProverError{a.verdict.reason})});
+      }
       // Collect separately so source order and cache policy cannot erase
       // an actual contract result when the callee was not selected itself.
       if (selected) {

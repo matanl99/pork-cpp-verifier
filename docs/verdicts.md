@@ -29,6 +29,10 @@ functions it calls, bounds and contracts are settled only after every
 proof, and the verdict lines come then, in the report's order. A script
 that reads the verdicts skips lines with `event`. A proof answered from the
 Silver cache is an event too; a function that is not proved has none.
+With `--silver-racers` the event comes when the race has decided the
+function, one per function: `no error` when it is Silver, `error` when the
+race found one, `no answer` otherwise. The solvers that were stopped write
+none.
 
 ## A line
 

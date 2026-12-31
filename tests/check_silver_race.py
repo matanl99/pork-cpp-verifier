@@ -101,6 +101,31 @@ bool above_mean(std::mt19937& engine) {
         if not selected:
             assert "(not supported yet)" in rows["above_mean"]["verdict"], rows["above_mean"]
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
+        # The race writes one proof event per function it decides.
+        events = [r for r in map(json.loads, report.read_text().splitlines()) if "event" in r]
+        decided = {e["name"]: e["result"] for e in events}
+        assert len(decided) == len(events), events
+        assert decided["sort_roughly"] == "error", events
+        if not selected:
+            assert decided["by_row"] == decided["clearly_less"] == "no error", events
+        else:
+            assert set(decided) == {"sort_roughly"}, events
+
+    # The caller chosen alone, its callee with a finding: the race's event
+    # is an error, as in the whole run (the dependency's finding counts).
+    src.write_text("#include <pork/annotations.hpp>\n"
+                   "int bad(int x) { PORK_POST(int r, r <= 20); return 20 / x; }\n"
+                   "int caller(int x) { return bad(x); }\n")
+    for chosen in ([], ["--silver-function=caller"]):
+        report.unlink(missing_ok=True)
+        args = [pork, "--silver", "--silver-racers=minisat,minisat-raw", "--silver-jobs=2",
+                "--silver-hunt=0", "--silver-eva=false", "--silver-fuzz-reach=false",
+                "--silver-cache="+str(d/("dep-chosen" if chosen else "dep-full")),
+                "--verdicts-out="+str(report), *chosen, src, "--", "-std=c++23",
+                "-I"+str(Path(__file__).resolve().parents[1] / "include")]
+        subprocess.run(args, text=True, capture_output=True, timeout=40, check=True)
+        events = {r["name"]: r["result"] for r in map(json.loads, report.read_text().splitlines()) if "event" in r}
+        assert events.get("caller") == "error", (chosen, events)
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'
                    'PORK_EQUIVALENT(ref)\nint wrong(int x) { return x == 0 ? 1 : x; }\n'

@@ -401,8 +401,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   error"}`, also `error` or `no answer`), in the order the proofs finish
   and flushed at once, so the file can be followed while a long run goes
   on. The verdict lines are unchanged and still come at the end, in the
-  report's order. A script that reads verdicts skips lines with `event`
-  (docs/verdicts.md).
+  report's order. With `--silver-racers` there is one event per function,
+  when the race has decided it. A script that reads verdicts skips lines
+  with `event` (docs/verdicts.md).
 
 - **Silver distinguishes missing support from exclusions** (SLV-2, SLV-149).
   The former `not silver (not supported): cannot translate to C: ...`

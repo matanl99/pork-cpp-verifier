@@ -142,8 +142,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     auto selected = [&](const FunctionFacts& f) { return chosen(f) || required.contains(f.usr); };
     const auto chars = trust.receipts ? trust.receipts->contractCharUnsigned() : std::map<std::string, bool>{};
     const Choice targets = chosenNames.empty() ? Choice{} : Choice(selected);
+    auto proofDone = [&](const FunctionFacts& f, const ProofResult& answer) { report.proofFinished(f, answer); };
     if (portfolio && !replacements) {
-      portfolio(*facts, verdict, wanted, targets, chars);
+      portfolio(*facts, verdict, wanted, targets, chars, proofDone);
     } else {
       auto progress = [&](std::size_t done, std::size_t total) {
         report.progress(std::string(levelTitle(LevelName::silver)) + " proofs done (a function can need several)",
@@ -165,7 +166,6 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
           if (!called) deferred.insert(id);
         }
       auto first = [&](const FunctionFacts& f) { return !deferred.contains(f.usr) && wanted(f); };
-      auto proofDone = [&](const FunctionFacts& f, const ProofResult& answer) { report.proofFinished(f, answer); };
       auto probes =
           silver(*facts, verdict, *prover, jobs, first, targets, progress, chars, silverBudget, false, nullptr, nullptr,
                  proofDone);
