@@ -4960,6 +4960,22 @@ The condition c shall be a pure boolean expression over by-value entry
 parameters and constants. Reject calls, writes, reads of a result,
 nested contracts and any other inputs.
 
+A static member function may declare an exit as a free function does.
+A const member function may declare one under the same conditions on
+its parameters and result when it is not virtual, not a constructor,
+destructor, operator or member template, is not volatile-qualified,
+has no explicit object parameter and no `&&` qualifier, and its class is not a union, not a
+class template or a member of one, has no base class, and has no
+mutable, volatile or reference field, no bit-field and no anonymous
+union. Its condition may also read the receiver's own non-static fields
+of integer or bool type (not enum, as for parameters) by name (`limit`,
+`this->limit`), as the receiver holds them at entry; the method cannot
+change them. A static data member is no field here: a constexpr one is a
+constant, any other is an input outside the guard. Other fields, a field
+of a field and the receiver's address remain other inputs. A non-const
+method stays rejected (it would need a summary of the receiver on the
+exceptional path, SLV-248).
+
 Planned. Silver shall prove that evaluating c is defined for every
 input satisfying the preconditions, even on paths
 that never throw. Save its value at entry. For example, `1 / n > 0`
@@ -4984,7 +5000,13 @@ unreachable before excluding that branch at a call.
 SLV-246  Calling a function with a declared exit
 Planned. When a supported direct call uses a proved exceptional contract,
 Silver shall evaluate each argument once, prove the callee's preconditions
-and instantiate the guard on the resulting parameter values. The proof
+and instantiate the guard on the resulting parameter values. For a const
+method (SLV-244), the receiver is evaluated once too, on an object, a
+reference or a pointer of the method's own class (`c.take(n)`,
+`r.take(n)`, `p->take(n)`); for a pointer, its null and validity checks
+come first, and the guard is then instantiated on the fields of the
+object it reaches. A call through a pointer to member stays outside
+(SLV-248). The proof
 shall cover both alternatives below.
 
 - On normal return use the ordinary result, if any, and only the proved
@@ -5139,3 +5161,12 @@ exception cannot repair that failed proof.
 For a declared `[[noreturn]] void fail()` with guard true, Silver
 shall reject a reachable normal return. A function that calls fail()
 only for n < 0 may propagate its exit under that narrower guard.
+
+For `struct Counter { int limit; int take(int n) const; }` where take
+declares `PORK_THROWS_IF(std::out_of_range, n > limit)` and
+`PORK_POST(int r, r == n && r <= limit)`, throws for n > limit and
+returns n otherwise, both obligations hold, and narrowing the guard to
+`n > limit && n != 4` fails for limit = 3 and n = 4. A caller with
+`Counter c{3}` that returns c.take(n) in a try block and zero from a
+handler for std::out_of_range proves a result of at most 3. A non-const
+take, or a guard reading a field of type std::string, is rejected.
