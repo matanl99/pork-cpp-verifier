@@ -427,6 +427,39 @@ std::map<std::string, Verdict> runAll(ByContentProver& prover, std::initializer_
 
 }  // namespace
 
+TEST(Silver, ExceptionalCallNeedsTheExactTranslatedContract) {
+  ByContentProver prover;
+  auto caller = fn("caller", {"target"});
+  auto target = withPost(fn("target"));
+  (*target.c)->exitType = "std::runtime_error";
+  (*target.c)->exitGuard = "n < 0";
+  auto verdict = [&] { return runAll(prover, {caller, target}).at("usr:caller").kind; };
+  EXPECT_EQ(verdict(), Verdict::Kind::stone);  // no exceptional continuation
+  (*caller.c)->exitCalls[target.usr] = "std::logic_error";
+  EXPECT_EQ(verdict(), Verdict::Kind::stone);
+  (*caller.c)->exitCalls[target.usr] = (*target.c)->exitType;
+  EXPECT_EQ(verdict(), Verdict::Kind::silver);
+  (*target.c)->contract.clear();
+  EXPECT_EQ(verdict(), Verdict::Kind::stone);
+  EXPECT_EQ(runAll(prover, {caller}).at("usr:caller").kind, Verdict::Kind::stone);
+}
+
+TEST(Silver, CatchingAnExceptionCannotRepairAnUnprovedContract) {
+  ByContentProver prover;
+  auto caller = fn("caught", {"forward"});
+  auto forward = withPost(fn("forward", {"bad"}));
+  auto bad = withPost(fn("bad"));
+  (*forward.c)->exitType = (*bad.c)->exitType = "std::runtime_error";
+  (*forward.c)->exitGuard = (*bad.c)->exitGuard = "n < 0";
+  (*caller.c)->exitCalls[forward.usr] = (*forward.c)->exitType;
+  (*forward.c)->exitCalls[bad.usr] = (*bad.c)->exitType;
+  auto v = runAll(prover, {caller, forward, bad});
+  EXPECT_EQ(v.at("usr:bad").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:forward").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:caught").kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.at("usr:caught").reason, "relies on the unproven exceptional contract of 'forward'");
+}
+
 TEST(Silver, CalleeWithPostIsUsedAsContractAndNotFollowed) {
   ByContentProver prover;
   runAll(prover, {fn("a", {"b"}), withPost(fn("b", {"c"})), fn("c")});

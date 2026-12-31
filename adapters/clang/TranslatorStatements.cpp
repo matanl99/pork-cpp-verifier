@@ -969,6 +969,7 @@ Text Translator::stmt(const Stmt* s) {
     }
     return out;
   }
+  if (auto exit = exitStatement(s, at)) return *exit;
   if (const auto* e = dyn_cast<Expr>(s)) return exprStatement(e, at);
   if (const auto* cs = dyn_cast<CompoundStmt>(s)) return blockStatement(cs);
   if (isa<NullStmt>(s)) return at + ";\n";
@@ -1035,7 +1036,11 @@ bool Translator::exitScope(const Stmt* s) const {
     return ctor && ctor->getNumArgs() == 1 && isa<StringLiteral>(ctor->getArg(0)->IgnoreParenImpCasts()) &&
            library::systemDeclaration(*ctor->getConstructor());
   }
-  if (isa<CallExpr, LambdaExpr, CXXConstructExpr, CXXNewExpr, CXXDeleteExpr, CXXBindTemporaryExpr>(s))
+  if (const auto* call = dyn_cast<CallExpr>(s))
+    if (!calleeExit(call->getDirectCallee())) return false;
+  if (const auto* op = dyn_cast<UnaryOperator>(s))
+    if (op->getOpcode() == UO_AddrOf || op->getOpcode() == UO_Deref) return false;
+  if (isa<LambdaExpr, CXXConstructExpr, CXXNewExpr, CXXDeleteExpr, CXXBindTemporaryExpr>(s))
     return false;
   if (const auto* ds = dyn_cast<DeclStmt>(s))
     for (const Decl* decl : ds->decls())
@@ -1048,6 +1053,81 @@ bool Translator::exitScope(const Stmt* s) const {
   for (const Stmt* child : s->children())
     if (!exitScope(child)) return false;
   return true;
+}
+
+// SLV-246: only a direct call with a visible declaration has a known
+// exceptional continuation. The proof planner checks its dependency.
+std::optional<ExceptionalExit> Translator::calleeExit(const FunctionDecl* fd) {
+  if (!fd || isa<CXXMethodDecl>(fd) || !fd->isDefined() || isTrustedCallee(*fd)) return std::nullopt;
+  const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
+  if (!body) return std::nullopt;
+  for (const Stmt* st : body->body())
+    if (auto exit = exceptionalExit(st)) return exit;
+  return std::nullopt;
+}
+
+std::optional<Text> Translator::exitStatement(const Stmt* s, const std::string& at) {
+  const Expr* e = dyn_cast<Expr>(s);
+  if (const auto* r = dyn_cast<ReturnStmt>(s)) e = r->getRetValue();
+  if (const auto* d = dyn_cast<DeclStmt>(s); d && d->isSingleDecl())
+    if (const auto* v = dyn_cast<VarDecl>(d->getSingleDecl()); v && v->hasLocalStorage() && v->getType()->isIntegerType())
+      e = v->getInit();
+  const auto* call = e ? dyn_cast<CallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+  if (!call) return std::nullopt;
+  auto exit = calleeExit(call->getDirectCallee());
+  if (!exit) return std::nullopt;
+  return exitCall(s, *call, *exit, at);
+}
+
+Text Translator::exitCall(const Stmt* s, const CallExpr& call, const ExceptionalExit& exit, const std::string& at) {
+  const FunctionDecl* callee = call.getDirectCallee();
+  const auto* thrown = exit.type.isNull() ? nullptr : exit.type->getAsCXXRecordDecl();
+  if (!thrown || callee->getCanonicalDecl() == fd_.getCanonicalDecl() || !destroyFrom(0).empty() ||
+      inContract_ || !isa<DeclRefExpr>(call.getCallee()->IgnoreParenImpCasts()) ||
+      !call.getCallee()->IgnoreParenImpCasts()->getType()->isFunctionType())
+    return fail("unsupported exceptional call or cleanup");
+  const auto type = thrown->getQualifiedNameAsString();
+  out_.exitCalls[usrOf(*callee)] = type;
+  const std::string suffix = std::to_string(++loops_);
+  const std::string flag = "pork_raised_" + suffix;
+  std::string args = "&" + flag;
+  for (const Expr* arg : call.arguments()) {
+    TRY(value, expr(arg));
+    args += ", " + value;
+  }
+  std::string code = at + "_Bool " + flag + ";\n" + at;
+  const bool keep = !isa<Expr>(s) && !call.getType()->isVoidType();
+  const std::string result = "pork_call_result_" + suffix;
+  if (keep) {
+    TRY(ct, cType(call.getType()));
+    code += ct + " " + result + " = ";
+  }
+  code += cFunctionName(*callee) + "__exit(" + args + ");\n";
+  code += at + "if (" + flag + ") {\n";
+  if (auto jump = catchJump(type, thrown)) code += *jump;
+  else code += exitTransfer(exit.type, type);
+  code += "\n}\n";
+  // A return conversion, initialization and the caller's own postcondition
+  // happen only after the normal continuation has been selected.
+  if (keep) {
+    exitResult_ = &call;
+    exitValue_ = result;
+    auto next = isa<ReturnStmt>(s) ? returnStatement(cast<ReturnStmt>(s), at) : declStatement(cast<DeclStmt>(s), at);
+    exitResult_ = nullptr;
+    if (!next) return next;
+    code += *next;
+  } else if (isa<ReturnStmt>(s)) {
+    code += linesAt(postCheck_, at) + "\nreturn;\n";
+  }
+  if (isa<DeclStmt>(s)) return code;
+  return "{\n" + code + "}\n";
+}
+
+std::string Translator::exitTransfer(QualType thrown, const std::string& type) {
+  const bool match = declaredExit_ && ctx_.hasSameUnqualifiedType(declaredExit_->type, thrown);
+  const std::string check = match ? "pork_exit_allowed" : "0";
+  const std::string why = match ? "outside PORK_THROWS_IF" : "escapes the call";
+  return "__CPROVER_assert(" + check + ", " + quoted("throw " + type + " " + why) + ");\n__CPROVER_assume(0);";
 }
 
 // SLV-245: a local handler takes precedence. Only an uncaught exact

@@ -1740,6 +1740,14 @@ class Translator {
   // SLV-244: the expression is evaluated once, after all preconditions.
   std::optional<ExceptionalExit> declaredExit_;
   bool exitScope(const Stmt* s) const;
+  static std::optional<ExceptionalExit> calleeExit(const FunctionDecl* fd);
+  std::optional<Text> exitStatement(const Stmt* s, const std::string& at);
+  Text exitCall(const Stmt* s, const CallExpr& call, const ExceptionalExit& exit, const std::string& at);
+  const CallExpr* exitResult_ = nullptr;
+  std::string exitValue_;
+  std::string exitGuard_;
+  std::string exitSignature_;
+  std::string exitTransfer(QualType thrown, const std::string& type);
   std::string escapeCheck(const CXXThrowExpr& te, const std::string& type);
 
   std::set<std::string> types_;

@@ -311,6 +311,11 @@ struct CFunction {
   std::string prototype;
   std::string definition;  // PORK_PRE kontrolleras (så anropas funktionen)
   std::string entry;       // PORK_PRE antas, plus pork_harness() som anropar med godtyckliga indata
+  // SLV-246: the proved clause belongs to the function, and each
+  // supported call names the exact type its continuation handles.
+  std::string exitType{};
+  std::string exitGuard{};
+  std::map<std::string, std::string> exitCalls{};  // callee USR -> exception type
   // Optional advice after a timeout. Receiver sizes have separate
   // C expressions for the solver and C++ spellings for the user.
   std::map<std::string, std::string> receiverBounds{};

@@ -537,11 +537,19 @@ void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
 // The text of the contract version (buildContract), and on the way the
 // Gold queries (s.goldQuery, s.candidate, s.equalResults).
 Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
-  std::string head = s.where + frame.ret + " " + out_.name + "(" + frame.params + ")\n{\n";
+  std::string head = declaredExit_ ? s.where + exitSignature_ + "\n{\n"
+                                   : s.where + frame.ret + " " + out_.name + "(" + frame.params + ")\n{\n";
   for (const Cond& p : s.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
   for (unsigned i : nonNullParams_)
     head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
          quoted("non-null '" + fd_.getParamDecl(i)->getNameAsString() + "' of '" + displayName(fd_) + "'") + ");\n";
+  // SLV-246: the parameters already hold the converted argument values.
+  // Choose the exit before creating a result or assuming a normal post.
+  if (declaredExit_) {
+    head += "  *pork_raised = (" + exitGuard_ + ") && " + nondet("_Bool") + ";\n";
+    head += "  if (*pork_raised) return" + std::string(fd_.getReturnType()->isVoidType() ? "" : " 0") + ";\n";
+    if (declaredNoReturn(fd_)) head += "  __CPROVER_assume(0);\n";
+  }
   // The contract and the Gold query share the old values, arbitrary
   // outputs, type invariants and UNCHANGED constraints, in that order.
   std::string c;
@@ -606,7 +614,7 @@ Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
   if (!s.posts.empty()) {
     TRY(post, postText(s.posts, "pork_result", PostUse::assume));
     const std::string condition = assumedChecks(post);
-    if (options_.gold && contractOf_ == nullptr) {
+    if (options_.gold && !declaredExit_ && contractOf_ == nullptr) {
       std::string assumptions;
       for (const Cond& p : s.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
       for (unsigned i : nonNullParams_)
@@ -958,13 +966,25 @@ std::expected<CFunction, std::string> Translator::run() {
   if (declaredExit_) {
     for (std::size_t k = state.first; k < state.stmts.size(); ++k)
       if (!exitScope(state.stmts[k])) return fail("effects or cleanup in a function with a declared exit");
+    if (!out_.proofDomain.empty()) return fail("a proof domain on a declared exit");
     TRY(guard, contractExpr(declaredExit_->guard));
+    exitGuard_ = guard;
+    out_.exitType = declaredExit_->type->getAsCXXRecordDecl()->getQualifiedNameAsString();
+    llvm::raw_string_ostream os(out_.exitGuard);
+    declaredExit_->guard->printPretty(os, nullptr, ctx_.getPrintingPolicy());
+    if (out_.exitGuard.empty() || out_.exitGuard.find_first_of("\r\n\t") != std::string::npos)
+      return fail("cannot display PORK_THROWS_IF");
     state.old = lineOf(declaredExit_->guard->getBeginLoc()) + "_Bool pork_exit_allowed = " + guard + ";\n" + state.old;
     if (declaredNoReturn(fd_))
       postCheck_ = "__CPROVER_assert(0, \"normal return from a noreturn function\");\n" + postCheck_;
   }
   TRY(body, translateBody(state));
   state.body = std::move(body);
+  if (!declaredExit_ && !out_.exitCalls.empty()) {
+    if (isa<CXXConstructorDecl, CXXDestructorDecl>(fd_)) return fail("exceptional transfer in a special member");
+    for (std::size_t k = state.first; k < state.stmts.size(); ++k)
+      if (!exitScope(state.stmts[k])) return fail("effects or cleanup across an exceptional transfer");
+  }
 
   state.where = lineOf(fd_.getLocation());
   // Only a root proof or a probe can activate the domain. In particular
@@ -972,8 +992,13 @@ std::expected<CFunction, std::string> Translator::run() {
   if (!state.proofConditionText.empty())
     state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
   if (declaredExit_) {
-    // Standalone proof only. No ordinary definition, call summary,
-    // comparison or receipt can represent both alternatives yet.
+    // A distinct signature prevents an ordinary call from consuming a
+    // summary with an exceptional path. Do not export it in a receipt.
+    exitSignature_ = frame.ret + " " + out_.name + "__exit(_Bool *pork_raised" +
+                     (frame.params == "void" ? "" : ", " + frame.params) + ")";
+    out_.prototype = exitSignature_ + ";\n";
+    TRY(summary, contractText(state, frame));
+    out_.contract = std::move(summary);
     if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
     buildSatisfiable(state, frame);
     return out_;

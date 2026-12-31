@@ -336,6 +336,7 @@ bool Translator::isThis(const Expr* e) {
 static bool twiceIsOnce(const Expr* e);
 
 Text Translator::expr(const Expr* e) {
+  if (exitResult_ && e == exitResult_) return exitValue_;
   // An expression can introduce long double without declaring a local
   // or using it in a signature, for example in a cast inside a comparison.
   if (e != nullptr && e->getType().getCanonicalType()->isSpecificBuiltinType(BuiltinType::LongDouble))

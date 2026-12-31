@@ -1273,6 +1273,7 @@ std::optional<Text> Translator::stdLibraryCall(const CallExpr& c, const Function
 
 
 Text Translator::call(const CallExpr& c) {
+  if (calleeExit(c.getDirectCallee())) return fail("exceptional call outside a supported statement");
   if (auto r = callForm(c)) return *r;
   if (auto r = gcdLcmCall(c)) return *r;
   if (auto r = assignmentCall(c)) return *r;

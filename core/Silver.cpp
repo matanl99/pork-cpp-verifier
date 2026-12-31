@@ -591,6 +591,30 @@ void SilverRun::planProofs() {
         }
         break;
       }
+      // SLV-246: a declared exit needs the exact modular dependency.
+      // An indirect call or a declaration from another unit may have
+      // reached this point without a translated exceptional continuation.
+      const CFunction& body = **g->c;
+      if (g == &f || !modular(*g)) {
+        for (const auto& [usr, type] : body.exitCalls) {
+          auto target = facts.find(usr);
+          if (!g->callees.contains(usr) || target == facts.end() || target->second.trusted ||
+              target->second.usr == f.usr || !modular(target->second) || (*target->second.c)->exitType != type) {
+            v.reason = unsupportedForm("missing exceptional contract for " + type);
+            break;
+          }
+        }
+        if (!v.reason.empty()) break;
+        for (const auto& edge : g->callees) {
+          auto target = facts.find(edge.first);
+          if (target != facts.end() && target->second.c && *target->second.c &&
+              !(*target->second.c)->exitType.empty() && !body.exitCalls.contains(edge.first)) {
+            v.reason = unsupportedForm("call without an exceptional continuation for " + target->second.name);
+            break;
+          }
+        }
+        if (!v.reason.empty()) break;
+      }
       parts.push_back(&**g->c);
       names.emplace(&**g->c, g->name);
       // STN-228: a receipt's contract is read as the program reads plain char.
@@ -1980,9 +2004,12 @@ void SilverRun::checkProofDependencies(const std::map<std::string, std::size_t>&
       for (const FunctionFacts* g : job.relies) {
         if (verdicts.at(g->usr).kind == Verdict::Kind::silver) continue;
         v.kind = Verdict::Kind::stone;
-        v.reason = verdicts.at(g->usr).runtimeProved
-                       ? "relies on the postcondition of '" + g->name + "', which is not bronze"
-                       : "relies on the unproven postcondition of '" + g->name + "'";
+        if (g->c && *g->c && !(*g->c)->exitType.empty())
+          v.reason = "relies on the unproven exceptional contract of '" + g->name + "'";
+        else
+          v.reason = verdicts.at(g->usr).runtimeProved
+                         ? "relies on the postcondition of '" + g->name + "', which is not bronze"
+                         : "relies on the unproven postcondition of '" + g->name + "'";
         changed = true;
         break;
       }
