@@ -7287,9 +7287,10 @@ through. Check each return before removing that path. Assume no correlation
 between tests. Further forms are listed below. Reject all other statements.
 STN-106 covers fields with the extension below. The usual checks on allocation
 functions (including STN-185), initializers and loans still apply. The
-option is incompatible with receipt generation. Silver shall report a
-model limit for a function with a local owner and for proofs that need
-its body. Independent proofs remain eligible for Silver and Gold.
+option is incompatible with receipt generation. Silver translates a
+function with a local owner (SLV-242); for the forms SLV-242 names it
+reports a model limit, as for proofs that need such a body. Independent
+proofs remain eligible for Silver and Gold.
 
 Loop extension [test: local_owners]
 A single counted for or simple while may enclose the entire owner block.

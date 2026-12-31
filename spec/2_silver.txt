@@ -4853,3 +4853,22 @@ proof, as an overrider of SLV-190 is. In the function's contract version
 values, as the object behind a T& does: the call may write them. A
 parameter whose targets are not known stays a dispatching call, with the
 reason of STN-264.
+
+SLV-242  Local owners  [allows] [test: local_owners_silver]
+A function Stone accepts under STN-244 is translated with its local
+owner. A new-expression Stone accepted for it (the owner's initializer, a
+factory's result, an allocation given to a consumer) is an object of its
+type on the heap, initialized as the new-expression says (SLV-75: the
+value, the value-initialized value, a constructor or an aggregate), and
+the pointer to that object. A delete-expression Stone accepted runs the
+type's user-provided destructor, if it has one, and releases the object.
+The owner, its pointer copies and its references are pointers in C, so a
+read through any of them sees every write before it, also one made by a
+call the owner is lent to. A factory returns the pointer. A consumer is
+proved for an object on the heap of any valid value, as its callers give
+it. Allocation failure (std::bad_alloc) is not modelled, as for SLV-75.
+Stone proves that each object is released exactly once and that nothing
+uses it after that; the provers' pointer checks still apply to every
+access. A resettable field and the array form of STN-244 report the model
+limit `local ownership does not fit the model`, as does a proof that needs
+such a body.
