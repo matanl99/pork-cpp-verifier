@@ -745,6 +745,8 @@ add_test(NAME standalone_silver_verdicts_race COMMAND Python3::Interpreter -I
   --pork-flag=--silver-racers=minisat,esbmc-cpp-native)
 set_tests_properties(standalone_silver_esbmc_direct standalone_silver_verdicts_ordinary
   standalone_silver_verdicts_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 600)
+add_test(NAME caught_throw_events COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_caught_throw_events.py $<TARGET_FILE:pork>)
+set_tests_properties(caught_throw_events PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME silver_race COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race.py $<TARGET_FILE:pork>)
 set_tests_properties(silver_race PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME silver_race_native COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_silver_race_native.py $<TARGET_FILE:pork>)

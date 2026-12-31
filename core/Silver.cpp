@@ -293,6 +293,11 @@ std::vector<std::string> caughtThrow(const FunctionFacts& root, const std::vecto
   return out;
 }
 
+// SLV-43: the reason when every failure is such a caught throw.
+std::string caughtThrowReason(const std::vector<std::string>& caught) {
+  return unsupportedForm("a throw in '" + caught.front() + "' that a handler in this function catches");
+}
+
 std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
   // Ett körtidsfel redovisas före loopgränsen (räknaren står först i
@@ -891,7 +896,21 @@ void SilverRun::provePrograms() {
   for (const auto& job : work) rootOf.emplace(job.proof, job.root);
   ProofDone finished;
   if (proofDone) finished = [&](std::size_t i, const ProofResult& answer) {
-    if (auto it = rootOf.find(i); it != rootOf.end()) proofDone(*it->second, answer);
+    auto it = rootOf.find(i);
+    if (it == rootOf.end()) return;
+    // SLV-43: failures that are only throws a handler of this function
+    // catches are no error of it; the verdict is "not supported yet", so
+    // the event has no answer. The result itself is unchanged.
+    if (answer && !answer->empty()) {
+      const auto caught = caughtThrow(*it->second, *answer);
+      if (caught.size() == answer->size()) {
+        ProverError none;
+        none.message = caughtThrowReason(caught);
+        proofDone(*it->second, std::unexpected(std::move(none)));
+        return;
+      }
+    }
+    proofDone(*it->second, answer);
   };
   results = proveAll(programs, prover, jobs, mainClocks, initial, progress, finished);
   for (const auto* job : deferred) {
@@ -1324,7 +1343,7 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
     else if (const auto caught = caughtThrow(*work[i].root, *failures); caught.size() == failures->size()) {
       // SLV-43: only throws that a handler here catches. The path after
       // the handler is not translated, so it is not Silver, and no error.
-      v.reason = unsupportedForm("a throw in '" + caught.front() + "' that a handler in this function catches");
+      v.reason = caughtThrowReason(caught);
     } else {
       // Such a throw is no finding; the other failures are.
       std::vector<ProofFailure> errors;
