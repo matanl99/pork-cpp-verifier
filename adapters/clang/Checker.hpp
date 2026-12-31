@@ -634,6 +634,8 @@ class Checker {
   Reason systemUninitialized(const CXXRecordDecl& rd);
   Reason partUninitialized(const CXXRecordDecl& part);
   Reason defaultInit(const CXXRecordDecl& rd, bool zeroed = false);
+  Reason defaultInit(const CXXRecordDecl& rd, bool zeroed, std::map<const CXXRecordDecl*, Reason>& done);
+  Reason subobjectsInit(const CXXRecordDecl& rd, bool zeroed, std::map<const CXXRecordDecl*, Reason>& done);
 
   template <typename Range>
   static std::vector<const Expr*> argList(Range range) {

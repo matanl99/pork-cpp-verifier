@@ -80,6 +80,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   and rejected. The search now goes to any depth and looks at each class
   once.
 
+- **Stone: types made of many copies of one class** (STN-15, STN-63,
+  STN-190). Whether a type is a value type, whether its default
+  initialisation sets every field, and whether it carries loans was
+  worked out again for each copy of a class in it, which grows
+  exponentially with the depth: a type of 16 levels of two fields each
+  took 3 s for a copy and an assignment. Each class is now judged once.
+
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
   d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is

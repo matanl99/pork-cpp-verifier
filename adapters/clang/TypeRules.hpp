@@ -1226,9 +1226,13 @@ class TypeRules {
     // A cycle back to a class whose answer is being worked out (`struct S {
     // std::atomic<S*> n; }`: the reason for the template argument S* asks
     // whether S is an object type): assumed, as in structuralRecordReason.
-    // The outer call gives the answer.
+    // The outer call gives the answer. A recordReason under way that got
+    // here does not keep its answer (reasonCut_).
     const auto* key = decl.getCanonicalDecl();
-    if (!objectInProgress_.insert(key).second) return std::nullopt;
+    if (!objectInProgress_.insert(key).second) {
+      reasonCut_ = true;
+      return std::nullopt;
+    }
     struct Leave {
       std::set<const CXXRecordDecl*>& s;
       const CXXRecordDecl* k;
@@ -1565,7 +1569,26 @@ class TypeRules {
   //  - rekursiv via betrodda typer (STN-63, `struct Node { std::vector<Node>
   //    kids; }`): en värdetyp om den är det under antagandet att den är det
   //    (koinduktivt). Utan skyddet går whyNotValue/recordReason runt i oändlighet.
+  //
+  // Each class is judged once per TypeRules (reasonCache_): a type made of
+  // many copies of one class would otherwise be walked once per copy, which
+  // grows exponentially with its depth. The answer depends on whether the
+  // class is inside another type (std::future, STN-190), so that is part of
+  // the key. Not kept: an answer that took the assumption above for a class
+  // still being judged (it holds only inside that walk), and one given while
+  // libraryInnerCause walks (which sets the assumptions back). The first
+  // answer has already recorded its assumptions in assumed_.
   std::optional<std::string> recordReason(const CXXRecordDecl& decl) {
+    const std::pair<const CXXRecordDecl*, bool> key{decl.getCanonicalDecl(), !inProgress_.empty()};
+    if (!innerWalk_)
+      if (auto it = reasonCache_.find(key); it != reasonCache_.end()) return it->second;
+    const bool outerCut = std::exchange(reasonCut_, false);
+    std::optional<std::string> why = uncachedRecordReason(decl);
+    if (!innerWalk_ && !reasonCut_) reasonCache_.emplace(key, why);
+    reasonCut_ = reasonCut_ || outerCut;
+    return why;
+  }
+  std::optional<std::string> uncachedRecordReason(const CXXRecordDecl& decl) {
     std::optional<std::string> why = structuralRecordReason(decl);
     if (!why) return why;
     // En obetrodd std-mall: dess interna fält (`_M_t`) säger inget för
@@ -1620,7 +1643,10 @@ class TypeRules {
   std::optional<std::string> structuralRecordReason(const CXXRecordDecl& decl) {
     std::string name = recordName(decl);
     const auto* key = decl.getCanonicalDecl();
-    if (!inProgress_.insert(key).second) return std::nullopt;  // antagandet
+    if (!inProgress_.insert(key).second) {  // antagandet
+      reasonCut_ = true;
+      return std::nullopt;
+    }
     struct Leave {
       std::set<const CXXRecordDecl*>& s;
       const CXXRecordDecl* k;
@@ -2306,6 +2332,8 @@ class TypeRules {
   Assumptions& assumed_;
   const LoanSummaries* summaries_;
   std::set<const CXXRecordDecl*> inProgress_;  // recordReason på väg ner (STN-63)
+  std::map<std::pair<const CXXRecordDecl*, bool>, std::optional<std::string>> reasonCache_;  // recordReason
+  bool reasonCut_ = false;  // an answer under way took the STN-63 assumption
   std::set<const CXXRecordDecl*> objectInProgress_;  // objectReason on the way down
   OwningFields owning_;                         // STN-106
 };

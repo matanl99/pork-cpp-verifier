@@ -462,8 +462,10 @@ class Types {
   // itself. That is right only for the type at the top: a false further down can depend on
   // a type above that is not decided yet (map<string, Node> is decided before tag),
   // and saved, it made that answer depend on the order the types were asked in.
-  // Therefore false is saved only at the top, where the whole graph under the type has been
-  // traversed; true is always final.
+  // Therefore false is saved only where no type above was met on the way
+  // down (cut_ stays false), at the top at the latest; true is always final.
+  // Without that a type made of many copies of one class was looked at once
+  // per copy, exponential in its depth.
   bool loanBearing(QualType t, std::set<const CXXRecordDecl*, SrcLess>& active) {
     t = t.getCanonicalType().getUnqualifiedType();
     if (t->isReferenceType()) return true;
@@ -480,7 +482,11 @@ class Types {
     if (rd == nullptr || !rd->hasDefinition()) return false;
     rd = rd->getDefinition();
     if (auto it = memo_.find(rd); it != memo_.end()) return it->second;
-    if (!active.insert(rd).second) return false;  // decided by the type above
+    if (!active.insert(rd).second) {  // decided by the type above
+      cut_ = true;
+      return false;
+    }
+    const bool outerCut = std::exchange(cut_, false);
     bool result = false;
     // STN-174: std::error_code and std::error_condition point to their category,
     // a static object (generic_category(), system_category()) or a custom
@@ -510,6 +516,7 @@ class Types {
          // of the program.
          n == "std::mutex")) {
       active.erase(rd);
+      cut_ = outerCut;
       return memo_[rd] = false;
     }
     // STN-190: a std::future refers to a shared state that holds the result
@@ -536,7 +543,8 @@ class Types {
                  (owning(f) ? loanBearing(f->getType()->getPointeeType(), active) : loanBearing(f->getType(), active));
     }
     active.erase(rd);
-    if (result || active.empty()) memo_[rd] = result;
+    if (result || active.empty() || !cut_) memo_[rd] = result;
+    cut_ = cut_ || outerCut;
     return result;
   }
 
@@ -580,6 +588,7 @@ class Types {
 
  private:
   std::map<const CXXRecordDecl*, bool, SrcLess> memo_;
+  bool cut_ = false;  // loanBearing: an answer under way met a type in `active`
   std::map<std::pair<const CXXRecordDecl*, const void*>, bool> reach_;
   OwningFields owning_;
 };

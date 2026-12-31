@@ -1099,6 +1099,20 @@ Reason Checker::partUninitialized(const CXXRecordDecl& part) {
 // `zeroed`: objektet värdeinitieras ([dcl.init.general]: nollställs före den
 // implicita konstruktorn), så ett fält utan initierare har ett värde.
 Reason Checker::defaultInit(const CXXRecordDecl& rd, bool zeroed) {
+  std::map<const CXXRecordDecl*, Reason> done;
+  return defaultInit(rd, zeroed, done);
+}
+
+// done: the classes already judged in this object, so a class that is a
+// subobject many times is judged once (in the same place, the same answer).
+Reason Checker::defaultInit(const CXXRecordDecl& rd, bool zeroed, std::map<const CXXRecordDecl*, Reason>& done) {
+  if (auto it = done.find(&rd); it != done.end()) return it->second;
+  Reason out = subobjectsInit(rd, zeroed, done);
+  done.emplace(&rd, out);
+  return out;
+}
+
+Reason Checker::subobjectsInit(const CXXRecordDecl& rd, bool zeroed, std::map<const CXXRecordDecl*, Reason>& done) {
   for (const Subobject& o : subobjects(rd)) {
     std::string what = o.field != nullptr ? "field '" + o.field->getNameAsString() + "'"
                                            : "base " + types_.typeName(o.type());
@@ -1133,7 +1147,7 @@ Reason Checker::defaultInit(const CXXRecordDecl& rd, bool zeroed) {
         return c->isDefaultConstructor() && c->isUserProvided();
       });
       if (!own)
-        if (auto r = defaultInit(*sub->getDefinition(), zeroed)) return r;
+        if (auto r = defaultInit(*sub->getDefinition(), zeroed, done)) return r;
       continue;
     }
     if (sub != nullptr && !hasFields(o.type())) continue;  // tom: inget att initiera
