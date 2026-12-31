@@ -40,6 +40,28 @@ A loop that counts to a parameter (`for (unsigned i = 0; i < n; ++i)`) can be bo
 same way (`PORK_PRE(n <= 64)`), or written in the induction form (SLV-125), so that it is not
 unrolled at all.
 
+**Another option.** If the algorithm has a constant iteration limit for
+all supported inputs, put that limit in the loop header. Keep the original
+exit test as a `break`. This lets the prover use a small bound while the
+callers keep the same input range.
+
+```cpp
+std::uint32_t gcd(std::uint32_t a, std::uint32_t b) {
+  for (int round = 0; round < 48; ++round) {
+    if (b == 0) break;
+    const auto remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+```
+
+Silver can check that the executed rounds are safe. Whether 48 rounds
+always finish Euclid's algorithm is a separate property. Justify the
+bound or check a contract that establishes completion before using the
+result.
+
 **Not a fix:** a bound that is tighter than what the callers pass. Their calls are then
 rejected for the precondition, which is correct, but it moves the problem to the callers.
 

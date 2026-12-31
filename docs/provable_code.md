@@ -315,6 +315,17 @@ for (int t = 0; t < ticks(); ++t) ...   // the prover must allow 600 iterations
 Use a `constexpr` constant instead. The loop then runs exactly 84 times, and
 `--unwind` must cover 84, not 600.
 
+When the inputs determine when the loop finishes but the algorithm gives a
+fixed maximum, put the maximum in the loop header and keep the original
+stop condition as a `break`. In one comparison, the input-dependent forms
+of Euclid's algorithm and a binary search over 1024 elements hit the time
+limit. With caps of 48 and 11 rounds respectively and early exits, Eva
+proved both. See the [Euclid example](help/HLP-TIMEOUT-2.md).
+
+The input range stays the same. Silver
+checks the bounded loop as written. Establish separately that the cap is
+enough if the result depends on reaching the original exit condition.
+
 ## 5. Bound the inputs
 
 A loop over a `std::vector` parameter runs up to `--vector-bound` +
