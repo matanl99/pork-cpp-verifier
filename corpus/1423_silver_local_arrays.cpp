@@ -35,6 +35,7 @@ unsigned count_flags(unsigned slots, unsigned char mark) {
 long past_end(unsigned slots) {
   long* values = new long[slots]{};
   long total = 0;
+  // analyzer: core.uninitialized.Assign: the read past the end is an index error, which Silver reports (array index out of bounds)
   for (unsigned k = 0; k <= slots; ++k) total += values[k];
   delete[] values;
   return total;

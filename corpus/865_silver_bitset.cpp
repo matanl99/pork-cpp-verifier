@@ -31,7 +31,6 @@ bool count_of_a_parameter(const std::bitset<5>& v) {
 
 // rules: SLV-184
 // expect: stone: not silver: std::bitset::test throws std::out_of_range: pos >= N
-// expect[esbmc]: stone: not silver: array bounds violated
 bool position_out_of_range(unsigned i) {
   std::bitset<4> v;
   return v.test(i);
