@@ -72,6 +72,7 @@ using namespace clang::tooling;
 
 namespace pork {
 bool cStorage(const FunctionDecl&, std::vector<const FunctionDecl*>&, std::string&);
+bool cStorageForm(std::string_view reason);
 bool closedRegion(const FunctionDecl&, std::vector<const FunctionDecl*>&);
 namespace {
 
@@ -2053,15 +2054,22 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // Closed regions have no externally visible pointer parameters,
     // aliases or results. The region proof checks every operation and
     // hands the ordinary dependency pass all direct calls.
+    // STN-244: a form local ownership does not cover keeps the ordinary
+    // reason, with this one after it.
+    std::optional<std::string> ownershipFailure;
     if (loans_.localOwners && !f.trusted && !f.local && !declaredNoReturn(*fd)) {
       std::vector<const FunctionDecl*> direct;
       std::string reason;
-      if (cStorage(*fd, direct, reason) || closedRegion(*fd, direct)) {
-        if (!reason.empty()) {
-          f.local = "local ownership: " + reason;
-          if (loans_.mode == LoanMode::report) f.rulesRejected = true;
-          if (loans_.allReasons) f.reasons.push_back(*f.local);
-        }
+      const bool region = cStorage(*fd, direct, reason) || closedRegion(*fd, direct);
+      // A lifetime error in a covered form keeps this rule's reason alone.
+      if (!reason.empty() && cStorageForm(reason)) ownershipFailure = "local ownership: " + reason;
+      if (!reason.empty() && !cStorageForm(reason)) {
+        f.local = "local ownership: " + reason;
+        if (loans_.mode == LoanMode::report) f.rulesRejected = true;
+        if (loans_.allReasons) f.reasons.push_back(*f.local);
+      }
+      if (region && reason.empty()) {
+        f.localOwnership = true;
         for (const auto* target : direct) {
           const auto name = target->getQualifiedNameAsString();
           f.callees.emplace(usrOf(*target), Callee{name, name});
@@ -2082,13 +2090,16 @@ class Visitor : public DynamicRecursiveASTVisitor {
                 : !loanContext_.lendsSelf(*fd) ? SelfUse::writesOnly
                                                : SelfUse::unknown;
     const auto& owners = loanContext_.ownership(*fd);
+    if (!f.trusted && (owners.owner() || owners.transfers())) f.localOwnership = true;
     if (!f.trusted && owners.transfers()) {
       if (owners.consumes()) f.ownershipContract = "requires exclusive ownership of the first argument";
       if (owners.produces()) f.ownershipContract = "requires an owner for the returned allocation";
       for (const auto* target : owners.callees()) f.ownershipCalls.insert(usrOf(*target));
       for (const auto* target : owners.lends()) f.lendCalls.emplace(usrOf(*target), target->getQualifiedNameAsString());
     }
-    if (!f.trusted && !f.local && owners.failure) f.local = owners.failure;
+    if (!f.trusted && !f.local && owners.failure && owners.lifetime) f.local = owners.failure;
+    if (!f.trusted && !f.local && owners.failure && !owners.lifetime && !ownershipFailure)
+      ownershipFailure = owners.failure;
     if (!f.trusted && !f.local) {  // betrodd: kroppen ignoreras
       std::vector<std::string> rules;
       f.local = checkFunction(*fd, trust_, f.callees, f.assumedTypes, &f.dispatchCalls, &loans_.summaries,
@@ -2104,6 +2115,11 @@ class Visitor : public DynamicRecursiveASTVisitor {
       (void)checkFunction(*fd, trust_, f.laterCallees, types, nullptr, &loans_.summaries, nullptr, nullptr, nullptr,
                           &rules, selfUse);
       f.reasons.insert(f.reasons.end(), rules.begin(), rules.end());
+    }
+    if (ownershipFailure && !f.trusted) {
+      // Without an ordinary reason the failure alone (the form is still not covered).
+      f.local = f.local ? *f.local + "; " + *ownershipFailure : *ownershipFailure;
+      if (loans_.allReasons) f.reasons.push_back(*ownershipFailure);
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries, &f.paramWrites);
     if (!f.trusted) ownerOrigins(*fd, trust_, f);

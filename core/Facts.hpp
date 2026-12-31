@@ -568,6 +568,9 @@ struct FunctionFacts {
   // visas i domen för en Stone-funktion.
   // Transfer is allowed only at calls verified by the closed owner grammar.
   std::string ownershipContract{};
+  // STN-244: the verdict uses local ownership (an owner, a transfer, or a
+  // closed ownership region). A receipt gives it not-stone (STN-228).
+  bool localOwnership = false;
   std::set<std::string> ownershipCalls{};
   // STN-244: the functions a local owner is lent to (usr -> name). None
   // may throw, at any depth: the owner would leak.

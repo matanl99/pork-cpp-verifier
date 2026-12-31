@@ -672,9 +672,9 @@ class NullInBody {
   Resource* p_;
 };
 
-// new och delete utanför ett ägande fält.
-// rules: STN-106
-// expect: not-stone: new-expression outside the initializer of an owning field
+// new and delete in one function: a local owner (STN-244).
+// rules: STN-244
+// expect: stone: assuming operator delete, operator new
 int local_new() {
   Resource* r = new Resource{1};
   int v = r->value;

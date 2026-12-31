@@ -15,6 +15,10 @@
 
 namespace pork {
 
+// STN-244: the receipt's reason for a function whose verdict uses local
+// ownership.
+inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is not recorded in a receipt";
+
 // STN-228: a receipt is what pork found for the exported functions of a
 // library (FunctionFacts::exported), written next to the library file when
 // the library is built (--receipt-out) and read when a program that links it

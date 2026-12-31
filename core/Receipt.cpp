@@ -153,6 +153,13 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     std::string level = levelOf(v, top);
     if ((!v.provedFor.empty() || declaredExit) && atLeast(levelNamed(level).value_or(LevelName::notStone), LevelName::stone))
       level = std::string(levelWord(LevelName::stone));
+    // STN-244, STN-228: what local ownership requires of the callers is not
+    // in a receipt.
+    std::string reason = v.reason;
+    if (f.localOwnership && !isLevel(level, LevelName::notStone) && !isLevel(level, LevelName::trusted)) {
+      level = levelWord(LevelName::notStone);
+      reason = kLocalOwnershipReceipt;
+    }
     os << "function " << usr << "\n";
     os << "  name " << f.name << "\n";
     os << "  signature " << f.signature << "\n";
@@ -164,7 +171,7 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     if (v.kind == Verdict::Kind::silver && !v.silverViaUsr.empty()) os << "  via " << v.silverViaUsr << "\n";
     if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
     if (isLevel(level, LevelName::notStone)) {
-      os << "  reason " << v.reason << "\n";
+      os << "  reason " << reason << "\n";
       continue;
     }
     // Each assumption with the class it belongs to after a tab (its group),

@@ -29,6 +29,9 @@ class OwnershipFacts {
   const auto& lends() const { return lends_; }
   bool checked(const clang::Stmt* node) const { return nodes_.contains(node); }
   std::optional<std::string> failure;
+  // The failure breaks the lifetime rules in a form STN-244 covers (a leak,
+  // a wrong release), rather than naming a form it does not cover.
+  bool lifetime = false;
 
  private:
   bool reset_ = false;

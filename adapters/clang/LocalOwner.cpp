@@ -5,11 +5,16 @@
 #include <clang/AST/ExprCXX.h>
 #include <clang/Basic/SourceManager.h>
 
+#include <string_view>
+
 using namespace clang;
 
 namespace pork {
 namespace {
 
+// STN-244: lifetime errors in a covered form (Ownership::lifetime).
+constexpr std::string_view kOverwrite = "owner overwrite at line ";
+constexpr std::string_view kWrongRelease = "delete requires the original base and matching allocation form at line ";
 
 const VarDecl* variable(const Expr* e) {
   if (!e) return nullptr;
@@ -270,7 +275,7 @@ struct Check {
     }
     if (const auto* d = dyn_cast<CXXDeleteExpr>(s)) {
       if (d->isArrayForm() != arrayOwner() || variable(d->getArgument()) != owner)
-        return "delete requires the original base and matching allocation form at line " + line(s);
+        return std::string(kWrongRelease) + line(s);
       nodes.insert(s);
       return {};
     }
@@ -290,7 +295,7 @@ struct Check {
     }
     if (const auto* op = dyn_cast<BinaryOperator>(s);
         op && op->isAssignmentOp() && variable(op->getLHS()) == owner)
-      return "owner overwrite at line " + line(s);
+      return std::string(kOverwrite) + line(s);
     return "unsupported statement at line " + line(s);
   }
 
@@ -453,6 +458,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
       // A sibling may run after the allocation but before the callee takes over.
       if (call->getNumArgs() == 2 && !shape.value(call->getArg(1))) {
         failure = "local ownership: argument may throw before transfer";
+        lifetime = true;  // the allocation would leak
         return;
       }
       calls.insert(call->getDirectCallee());
@@ -524,6 +530,7 @@ OwnershipFacts::OwnershipFacts(const FunctionDecl& fd) {
     nodes_.clear();
     lends_.clear();
     failure = "local ownership: " + *why;
+    lifetime = why->starts_with(kOverwrite) || why->starts_with(kWrongRelease);
   } else {
     acquisition_ = init;
     owner_ = owner;

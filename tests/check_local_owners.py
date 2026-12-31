@@ -1,4 +1,4 @@
-"""Regression cases for opt-in local ownership. Parse only, never execute inputs."""
+"""Regression cases for local ownership (STN-244). Parse only, never execute inputs."""
 import re
 import subprocess
 import sys
@@ -26,7 +26,13 @@ def check(source, expected, *flags):
 
 
 reject = "not-stone: local ownership: "
-check("scalar.cpp", {"pair_ok": "not-stone: new-expression"})
+# A form STN-244 does not cover keeps the ordinary reason first.
+form = "not-stone: new-expression outside the initializer of an owning field (STN-106); local ownership: "
+cform = "not-stone: unsupported cast: BitCast; local ownership: "
+# STN-244 is part of Stone: --local-owners is accepted and changes nothing.
+plain, flagged = run("scalar.cpp"), run("scalar.cpp", "--local-owners")
+if plain.returncode or plain.stdout != flagged.stdout:
+    sys.exit("--local-owners changed the output\n" + plain.stdout + flagged.stdout)
 check("scalar.cpp", {
     "pair_ok": "stone",
     "missing": reject + "live owner",
@@ -36,9 +42,6 @@ check("scalar.cpp", {
     "array_form": "stone",
     "wrong_delete": reject + "delete requires",
 }, "--local-owners")
-result = run("scalar.cpp", "--local-owners", "--receipt-out=unused")
-if not result.returncode or "--local-owners cannot" not in result.stderr:
-    sys.exit("expected refusal with receipt output")
 check("loans.cpp", {
     "copy_read": "stone",
     "reference_read": "stone",
@@ -55,7 +58,7 @@ check("branches.cpp", {
     "mixed_exit": reject + "live owner at end",
 }, "--local-owners")
 
-# The opt-in does not replace the ordinary cross-unit allocation checks.
+# Local ownership does not replace the ordinary cross-unit allocation checks.
 replacement = subprocess.run(
     [sys.argv[1], "--local-owners", "--jobs=1", "--color=never",
      str(root / "scalar.cpp"), str(root.parents[1] / "corpus/439_replaced_operator_new.cpp"),
@@ -72,12 +75,12 @@ check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "li
 check("local.cpp", {"iterations": "stone", "skipped_cleanup": reject + "live owner"}, "--local-owners")
 check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live owner",
                     "loop_ret": "stone", "loop_sum": "stone", "loop_break": reject + "live owner",
-                    "loop_released": reject + "released", "loop_extra": reject + "expected scalar",
+                    "loop_released": reject + "released", "loop_extra": form + "expected scalar",
                     "retained": "not-stone"}, "--local-owners")
 check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"}, "--local-owners")
-check("unwind.cpp", {"released_throw": "stone", "handler_missing": reject,
+check("unwind.cpp", {"released_throw": "stone", "handler_missing": form,
                      "handler_both": reject + "live owner"}, "--local-owners")
-dtor_error = reject + "requires a nonthrowing destructor"
+dtor_error = form + "requires a nonthrowing destructor"
 check("objects.cpp", {"a7": "stone", "a7c": "stone", "aggregate": "stone",
                       "default_throw": dtor_error, "nested_throw": dtor_error}, "--local-owners")
 check("objects.cpp", {"object_read": "stone", "object_expired": reject + "released",
@@ -108,7 +111,6 @@ check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
 check("entry.cpp", {"release": "stone", "early": "not-stone: throws something",
                     "safe": "stone", "local": "stone", "unsafe": reject + "argument may throw",
                     "before": reject + "call to"}, "--local-owners")
-check("reset.cpp", {"repeat": "not-stone: local variable"})
 check("reset.cpp", {"repeat": "stone", "overwrite": "not-stone: local variable",
                     "leaks": "not-stone: local variable"}, "--local-owners")
 check("access.cpp", {"read_before": "stone", "empty": "not-stone: loans: passes 'x.ptr'",
@@ -132,28 +134,26 @@ check("copies.cpp", {"copy_empty": "stone", "independent": "stone", "assign": "s
                      "unsafe_copy": "not-stone: local variable"}, "--local-owners")
 check("copies.cpp", {"copy_empty_read": "not-stone: loans: passes",
                      "assign_empty_read": "not-stone: loans: passes"}, "--local-owners")
-check("arrays.cpp", {"dynamic": "not-stone: new-expression"})
 check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
                      "mismatch": reject + "delete requires", "interior": reject + "delete requires",
-                     "wrong_transfer": reject + "call requires", "escape_array": "not-stone: new-expression"},
+                     "wrong_transfer": form + "call requires", "escape_array": "not-stone: new-expression"},
       "--local-owners")
 check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
                        "inner": reject + "delete requires", "old_ref": reject + "released at line"},
       "--local-owners")
-check("counted.cpp", {"fill": "not-stone: new-expression"})
 check("counted.cpp", {"fill": "stone", "sum": "stone", "count_up": "stone", "count_down": "stone",
                       "unchecked": "stone", "negative": "stone", "too_long": "stone", "dead_loan": "stone",
                       "live_reference": reject + "element written at line 60 while 'r' borrows",
                       "live_pointer": reject + "element written at line 68 while 'b' borrows",
-                      "through_copy": reject + "unsupported statement", "through_address": reject + "unsupported statement",
-                      "counter_written": reject + "unsupported statement in a counted loop",
-                      "nested": reject + "unsupported statement in a counted loop",
-                      "leaves": reject + "unsupported statement in a counted loop",
-                      "postfix": reject + "unsupported loop", "in_outer_loop": reject + "unsupported loop",
-                      "after_release": reject + "released at line 117", "scalar_owner": reject + "unsupported statement"},
+                      "through_copy": form + "unsupported statement", "through_address": form + "unsupported statement",
+                      "counter_written": form + "unsupported statement in a counted loop",
+                      "nested": form + "unsupported statement in a counted loop",
+                      "leaves": form + "unsupported statement in a counted loop",
+                      "postfix": form + "unsupported loop", "in_outer_loop": form + "unsupported loop",
+                      "after_release": reject + "released at line 117", "scalar_owner": form + "unsupported statement"},
       "--local-owners")
 check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
-                     "throwing_destructor": reject + "array requires", "borrowed_field": reject + "array requires",
+                     "throwing_destructor": form + "array requires", "borrowed_field": form + "array requires",
                      "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
 check("moves.cpp", {"repeat_constructor": "stone", "repeat_assignment": "stone",
                     "read_empty_constructor": "not-stone: loans: passes 'y.ptr'"}, "--local-owners")
@@ -192,7 +192,6 @@ double read_after_repeat() {
           "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
 
 bad_region = "not-stone: local variable"
-check("chains.cpp", {"many": bad_region})
 check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",
                      "parameter": bad_region, "variable_argument": bad_region,
                      "two_roots": bad_region, "result": bad_region,
@@ -205,17 +204,16 @@ check("trees.cpp", {"leaves": "stone", "transfer_tree": "stone", "shared_child":
 check("linked.cpp", {"first_node": "stone", "last_node": "stone", "middle_node": "stone",
                      "stale_prev": bad_region, "free_prev": bad_region}, "--local-owners")
 storage_flags = ("--local-owners", "--trust", str(root / "storage.trust"))
-check("malloc.cpp", {"scalar": "not-stone: unsupported cast"})
 check("malloc.cpp", {"scalar": "stone", "free_null": "stone", "mixed": reject + "delete cannot",
                      "twice": reject + "second free", "late": reject + "use after free",
-                     "uninitialized": reject + "read before", "unchecked": reject + "requires a null",
-                     "wrong_family": reject + "call requires"}, *storage_flags)
+                     "uninitialized": reject + "read before", "unchecked": cform + "requires a null",
+                     "wrong_family": form + "call requires"}, *storage_flags)
 check("calloc.cpp", {"both": "stone", "dynamic_count": "stone", "zero_size": "stone",
-                     "zero_read": reject + "unsupported C storage", "wrong_type": reject + "requires int",
-                     "wrong_size": reject + "requires int", "interior_free": reject + "free requires",
+                     "zero_read": cform + "unsupported C storage", "wrong_type": cform + "requires int",
+                     "wrong_size": cform + "requires int", "interior_free": reject + "free requires",
                      "conditional": reject + "conditional free"}, *storage_flags)
 check("realloc.cpp", {"grow": "stone", "overwrite": reject + "realloc must use a temporary",
-                      "stale": reject + "retired allocation", "zero": reject + "realloc requires a positive",
+                      "stale": reject + "retired allocation", "zero": cform + "realloc requires a positive",
                       "lost_failure": reject + "realloc failure", "uninitialized_tail": reject + "read before"},
       *storage_flags)
 check("realloc.cpp", {"wrong_failure": reject + "realloc failure retains",

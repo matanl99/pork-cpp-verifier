@@ -216,7 +216,9 @@ struct Node {
 
 // help: HLP-OWN-1
 // rules: STN-106
-// expect: not-stone: new-expression outside the initializer of an owning field (STN-106) [HLP-OWN-1]
+// The form is outside STN-244's local owners (Node has a pointer field), so
+// STN-106's reason stays first, with the local ownership failure after it.
+// expect: not-stone: new-expression outside the initializer of an owning field (STN-106); local ownership: requires initialized scalar or simple value object and ordinary global new [HLP-OWN-1]
 int node_value() {
   Node* n = new Node{};
   int v = n->v;

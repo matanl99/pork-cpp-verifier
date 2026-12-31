@@ -4,14 +4,26 @@
 #include <clang/Basic/SourceManager.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <optional>
 #include <set>
+#include <string_view>
 #include "LibraryOrigin.hpp"
 
 using namespace clang;
 
 namespace pork {
 namespace {
+
+// STN-244: the reasons that name a form this rule does not cover. Any other
+// reason breaks the lifetime rules in a covered form (cStorageForm).
+constexpr const char* kLiveBase = "realloc requires a live base with known positive length";
+constexpr const char* kPositiveSize = "realloc requires a positive size without overflow";
+constexpr const char* kGuardedBlock = "requires a guarded element block";
+constexpr const char* kUnsupported = "unsupported C storage operation";
+constexpr const char* kIntStorage = "requires int storage of the matching size";
+constexpr const char* kNullGuard = "requires a null guard before access";
+constexpr const char* kElementCount = "requires a literal or size_t element count";
 using Calls = std::vector<const FunctionDecl*>;
 
 const VarDecl* var(const Expr* e) {
@@ -92,9 +104,9 @@ struct Storage {
   std::string resize(const VarDecl* fresh, const CallExpr* call, const Stmt* guard) {
     if (!live || !ctx.hasSameType(fresh->getType(), owner->getType()) ||
         var(call->getArg(0)) != owner || dynamicCount || !count)
-      return "realloc requires a live base with known positive length";
+      return kLiveBase;
     const auto n = length(call->getArg(1));
-    if (!n) return "realloc requires a positive size without overflow";
+    if (!n) return kPositiveSize;
     const auto* failure = dyn_cast_or_null<CompoundStmt>(failed(guard, fresh));
     if (!failure || failure->size() != 2 || !exits(failure->body_back()))
       return "realloc failure must release the original owner and return";
@@ -143,7 +155,7 @@ struct Storage {
         !test->isConstexpr() && !test->getInit() && !test->getConditionVariable() && !test->getElse() &&
         var(test->getCond()) == dynamicCount) {
       const auto* body = dyn_cast<CompoundStmt>(test->getThen());
-      if (!body) return "requires a guarded element block";
+      if (!body) return kGuardedBlock;
       Storage branch = *this;
       branch.dynamicCount = nullptr;
       branch.count = 1;
@@ -174,10 +186,17 @@ struct Storage {
         if (auto i = element(v->getInit()))
           return *i < prefix || written.contains(*i) ? "" : "read before initialization";
     }
-    return "unsupported C storage operation";
+    return kUnsupported;
   }
 };
 }  // namespace
+
+bool cStorageForm(std::string_view reason) {
+  return std::ranges::any_of(std::initializer_list<std::string_view>{kLiveBase, kPositiveSize, kGuardedBlock,
+                                                                      kUnsupported, kIntStorage, kNullGuard,
+                                                                      kElementCount},
+                             [&](std::string_view form) { return reason == form; });
+}
 
 // Return true only for this protocol. A nonempty reason rejects the body.
 bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, std::string& reason) {
@@ -201,12 +220,12 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
   if (!zeroed && !libraryCall(call, "malloc", 1)) return false;
   ASTContext& ctx = fd.getASTContext();
   if (!ctx.hasSameType(owner->getType(), ctx.getPointerType(ctx.IntTy)) || !intSize(call->getArg(zeroed ? 1 : 0), ctx)) {
-    reason = "requires int storage of the matching size";
+    reason = kIntStorage;
     return true;
   }
   calls.push_back(call->getDirectCallee());
   if (body->size() < 2 || !exits(failed(body->body_begin()[1], owner))) {
-    reason = "requires a null guard before access";
+    reason = kNullGuard;
     return true;
   }
   Storage state{ctx, calls, owner};
@@ -220,7 +239,7 @@ bool cStorage(const FunctionDecl& fd, std::vector<const FunctionDecl*>& calls, s
       state.dynamicCount = count;
       state.count = 0;
     } else {
-      reason = "requires a literal or size_t element count";
+      reason = kElementCount;
       return true;
     }
   }

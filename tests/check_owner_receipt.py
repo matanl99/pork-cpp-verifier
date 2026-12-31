@@ -67,7 +67,7 @@ int main() { return combined(42) == 42 ? 0 : 1; }
     require(analyse("client.cpp", *flags), r"linked: not-stone: .*read_value")
     default = analyse("client.cpp", use)
     require(default, r"linked: stone: .*receipt libvalue\.a")
-    require(default, r"owned: not-stone: new-expression")
+    require(default, r"owned: not-stone: calls .operator (new|delete).")
     output = analyse("client.cpp", use, *flags)
     require(output, r"combined: stone: .*receipt libvalue\.a")
     require(output, r"invalid: not-stone: .*null")
@@ -79,6 +79,33 @@ int main() { return combined(42) == 42 ? 0 : 1; }
     run(compiler, "-std=c++23", "-c", "value.cpp", "-o", "value.o")
     run(archiver, "rs", library, "value.o")
     require(analyse("client.cpp", use, *flags, expected=2), r"is not the library .*SHA-256 differs")
+
+# A receipt does not record what local ownership requires of the callers
+# (STN-244, STN-228): an exported function that uses it is not-stone there,
+# with the reason; the analysis itself still calls it stone.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "owned.hpp").write_text("int owned(int n);\nint plain(int n);\n")
+    (root / "owned.cpp").write_text("""
+#include "owned.hpp"
+int owned(int n) {
+  int* p = new int(n);
+  int x = *p;
+  delete p;
+  return x;
+}
+int plain(int n) { return n + 0; }
+""")
+    run(compiler, "-std=c++23", "-c", "owned.cpp", "-o", "owned.o")
+    run(archiver, "rcs", "libowned.a", "owned.o")
+    for flags in ([], ["--local-owners"]):
+        exported = analyse("owned.cpp", "--trust", str(trust), *flags, "--receipt-out=owned.receipt",
+                           "--receipt-library=libowned.a", "--receipt-header=owned.hpp")
+        require(exported, r"owned: stone")
+        text = (root / "owned.receipt").read_text()
+        require(text, r"  name owned\n(  .*\n)*?  level not-stone\n"
+                      r"  reason local ownership \(STN-244\) is not recorded in a receipt\n")
+        require(text, r"  name plain\n(  .*\n)*?  level stone\n")
 
 # Check the same concrete template in a joint analysis and through a receipt.
 with tempfile.TemporaryDirectory() as work:

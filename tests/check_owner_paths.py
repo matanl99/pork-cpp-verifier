@@ -74,7 +74,8 @@ with tempfile.TemporaryDirectory() as work:
     for binary in sys.argv[1:]:
         for jobs, enabled in ((1, True), (4, True), (4, False)):
             results = verdicts(binary, files, jobs, enabled)
-            wrong = [name for name, ok in results.items() if ok != (enabled and expected[name])]
+            # STN-244 is part of Stone: the flag changes nothing.
+            wrong = [name for name, ok in results.items() if ok != expected[name]]
             if wrong:
                 sys.exit(f"{binary} jobs={jobs} enabled={enabled} unexpected: {wrong}")
     print(f"{len(cases)} cases, {len(sys.argv)-1} binaries, serial and parallel checks passed")

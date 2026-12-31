@@ -286,8 +286,11 @@ llvm::cl::opt<std::string> silverEffort(
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
+// STN-244: local ownership is part of Stone. Accepted and ignored until the
+// next release.
 llvm::cl::opt<bool> localOwnersOpt(
-    "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
+    "local-owners", llvm::cl::desc("Has no effect: local ownership (STN-244) is part of Stone"),
+    llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
     "loans",
     llvm::cl::desc("Loan model (always on, Stone needs both it and the rules): enforce, or report "
@@ -905,10 +908,6 @@ bool validateRunOptions(const RunOptions& options) {
     llvm::errs() << "pork: --range-bound-positions cannot be combined with receipt output\n";
     return false;
   }
-  if (localOwnersOpt && !receiptOut.empty()) {
-    llvm::errs() << "pork: --local-owners cannot be combined with receipt output\n";
-    return false;
-  }
   if (options.colorOpt != "auto" && options.colorOpt != "always" && options.colorOpt != "never") {
     llvm::errs() << "pork: --color=" << options.colorOpt << ": expected auto, always or never\n";
     return false;
@@ -1187,7 +1186,7 @@ struct RunInputs {
 };
 
 bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
-  inputs.loans.localOwners = localOwnersOpt;
+  inputs.loans.localOwners = true;  // STN-244, with or without --local-owners
   inputs.loans.allReasons = !reasonsOut.empty();
   inputs.loans.dumpSummaries = dumpLoanSummary;
   if (loansOpt == "report") inputs.loans.mode = pork::LoanMode::report;
