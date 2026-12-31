@@ -47,7 +47,11 @@ namespace {
 // Ett värde som kan skriva någon annanstans: en pekare, en iterator, en vy
 // med skrivbara element, en klass med referens- eller pekarfält. En skrivning
 // genom det syns inte som en plats, så flödet räknas inte ut.
-bool refLike(QualType t) {
+// `seen`: the classes already looked at in this call. Only value fields and
+// bases are followed, so a class met again has given "no" (a "yes" ends the
+// search), and a type made of many copies of one class costs one look per
+// class.
+bool refLike(QualType t, std::set<const CXXRecordDecl*>& seen) {
   t = t.getNonReferenceType().getCanonicalType();
   if (t->isPointerType()) return !t->getPointeeType().isConstQualified();
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
@@ -76,15 +80,21 @@ bool refLike(QualType t) {
   // std::initializer_list's array is const ([support.initlist]): nothing is
   // written through it.
   if (system && (name == "std::valarray" || name == "std::initializer_list")) return false;
+  if (!seen.insert(rd).second) return false;
   for (const FieldDecl* f : rd->fields()) {
     QualType ft = f->getType();
     if (ft->isReferenceType() || ft->isPointerType()) return true;
-    if (!system && refLike(QualType(ft->getBaseElementTypeUnsafe(), 0))) return true;
+    if (!system && refLike(QualType(ft->getBaseElementTypeUnsafe(), 0), seen)) return true;
   }
   if (!system)
     for (const CXXBaseSpecifier& b : rd->bases())
-      if (refLike(b.getType())) return true;
+      if (refLike(b.getType(), seen)) return true;
   return false;
+}
+
+bool refLike(QualType t) {
+  std::set<const CXXRecordDecl*> seen;
+  return refLike(t, seen);
 }
 
 // Is t, or does it hold (in a field, a base or an element of a class of the
