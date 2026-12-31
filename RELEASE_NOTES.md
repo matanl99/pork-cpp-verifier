@@ -13,9 +13,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   value, or throw `std::filesystem::filesystem_error`. A throw that no
   handler catches is a finding whose text points to the `std::error_code`
   overload. A `catch (const std::exception&)` or
-  `catch (const std::runtime_error&)` catches it. A handler of
-  `std::system_error` or `filesystem_error` itself is still refused by
-  Stone.
+  `catch (const std::runtime_error&)` catches it, and so do
+  `catch (const std::system_error&)` and
+  `catch (const std::filesystem::filesystem_error&)`.
 
 - **Silver: std::transform and std::copy into std::back_inserter**
   (SLV-230). `std::transform(v.begin(), v.end(), std::back_inserter(r),

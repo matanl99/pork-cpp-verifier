@@ -4569,8 +4569,8 @@ the file system holds is not in the model, and Stone assumes no race on
 it. The path is evaluated. Each call may also throw
 std::filesystem::filesystem_error, because the system may report an
 error ([fs.err.report]). The throw goes to a handler of the function that
-catches it (SLV-43): one of std::runtime_error or std::exception, which
-are the handlers STN-175 allows for it, because Stone does not take a
-handler of std::system_error or of filesystem_error itself. Otherwise it is
+catches it (SLV-43): one of std::filesystem::filesystem_error,
+std::system_error, std::runtime_error or std::exception, the handlers
+STN-175 allows for it, each taken by const reference. Otherwise it is
 a run-time error whose text names the overload with a std::error_code. That overload, the other
 operations and the path operations are not translated yet.
