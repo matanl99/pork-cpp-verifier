@@ -3715,12 +3715,17 @@ outside the domain, as std::string::at throws std::out_of_range.
 - G1: the destructors that run while the exception leaves are those of the
   live locals, and a local's destructor is accounted where it is declared
   (STN-68), also on a path that only throws.
-- G2: no code of the function runs after the throw except destructors; the
-  exception object may only borrow string literals (a std::string message is
-  copied into it).
+- G2: when a throw escapes the function, only destructors run there
+  after the throw. A local handler follows STN-175. The exception object
+  may only borrow string literals (a std::string message is copied into it).
 - G4: a throw can leave `T&` parameters and `*this` partly changed. A caller
   outside Stone that catches sees that state, which is within the effects
-  the signature shows. A Bronze flow describes normal return only.
+  the signature shows. BRZ-2 also accounts for the dependencies of
+  outputs visible where a throw leaves the function.
+
+Planned (SLV-244 to SLV-249). A declaration shall leave the Stone
+checks and the assumption `throws E` unchanged. The assumption alone
+shall never supply a proved exceptional exit to a caller.
 
 STN-84  Structured bindings
 `auto [a, b] = e;`, `auto& [a, b] = e;` and `const auto& [a, b] = e;` shall
@@ -6710,8 +6715,15 @@ destructor rethrows when its handler ends, and is rejected.
 - Assumptions. The verdict carries the assumptions of the try block, `throws
   E` included (E's constructor and destructor are std code and run whether
   or not a handler catches it).
-- Bronze does not compute the flow of a function with a try block, and
-  Silver does not translate it (C has no exceptions).
+- Bronze currently declines flow for a function with a try block.
+  Silver translates local handlers under SLV-43.
+
+Planned (SLV-247). A declared exit shall preserve all Stone paths
+above. Silver may match a standard base in a handler even though a
+declaration must name the exact escaping type. A function-try-block
+has no prologue for a declaration. Bronze shall compute flow through
+a supported handler for a declared call as specified in BRZ-2. Where
+that flow cannot be established, BRZ-3 still applies.
 
 STN-198  What Stone leaves to Silver  [test: TextReport.StoneSaysWhatItLeavesToSilver, TextReport.SilverRunSaysNothingOfWhatStoneLeaves]
 Stone checks lifetimes, loans, aliasing and ownership, and the emptiness of

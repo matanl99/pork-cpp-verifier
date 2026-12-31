@@ -897,6 +897,11 @@ assumed as elsewhere). A throw whose construction is not quiet stays a
 check. A function that the C code calls only to build a thrown object (the
 constructor of an exception class) is not part of the proof.
 
+Planned exception to the checks above (SLV-244 to SLV-249). Silver
+shall allow an escape proved under a declaration and follow such an
+exit out of a supported call. The proved clause replaces the discharged
+`throws E` assumption in Silver. All other checks still apply.
+
 SLV-44  Owned arrays
 An owned array `T[N]` (STN-75) shall be translated as a C struct holding a
 `T v[N]`, so that it is a value as in C++: a struct with an array field is
@@ -996,6 +1001,10 @@ shall check them without writing a counterexample for each (its plain
 output), since for a function of two 64 KiB arrays the counterexamples
 alone took longer than the time allowed, and the statements were reported
 as not reached for want of time.
+
+Planned (SLV-247). When a declared exit can reach a handler, Silver
+shall check its statements on entry as in SLV-43. The exemption for
+handler statements shall not extend to code after the try block.
 
 SLV-53  List constructors, emplace_back and reserve
 `std::vector<T>{a, b, c}` and `std::string{'a', 'b'}` (the
@@ -4925,3 +4934,139 @@ The elements stay the elements: `{1, 2, 3, 4}` gives no 0 at any
 position, and `{0, 1, 2, 3}` can give one last. A generator of the
 program, std::ranges::shuffle and std::random_shuffle are not
 translated yet.
+
+== Declared exceptional exits (planned) ==
+
+The annotation and the six rules below are planned. Until implemented,
+SLV-43 applies unchanged. For programs without the annotation the
+existing rules for local handlers and escaping throws shall still apply.
+
+SLV-244  Declaring an exceptional exit
+Planned. Where a free function takes only integer or bool values and
+returns an integer, bool or void, Pork shall allow a single
+`PORK_THROWS_IF(E, c)` in its contract prologue, subject to SLV-248.
+E shall name one of the standard exception classes from <stdexcept>
+listed in STN-83. Match the exact type after resolving aliases. Pork
+shall reject a second declaration, a declaration on main or a function
+with a non-throwing exception specification, and any declaration outside
+this scope or outside the prologue. The declaration shall have no
+run-time effect.
+
+The condition c shall be a pure boolean expression over by-value entry
+parameters and constants. Reject calls, writes, reads of a result,
+nested contracts and any other inputs. Silver shall prove that evaluating
+c is defined for every input satisfying the preconditions, even on paths
+that never throw. Save its value at entry. For example, `1 / n > 0`
+shall fail when the preconditions admit n = 0.
+
+SLV-245  Checking the two exits
+Planned. On normal return Silver shall prove the ordinary postconditions.
+On an exceptional exit that escapes the function, Silver shall prove
+that the declaration names its exact type and that the saved condition
+is true. A true condition permits both throwing and returning normally.
+Reassigning a parameter shall not change the saved value.
+
+Only an explicit STN-83 throw of the declared standard type constructed
+quietly from a string literal, or a propagated declared exit (SLV-246),
+may use this permission. An undeclared, mismatched or disallowed escape
+shall retain the SLV-43 obligation to prove it unreachable. Silver shall
+still check all evaluations before the exit, including construction and
+cleanup. No declaration permits termination or undefined behavior.
+For a `[[noreturn]]` helper, Silver shall separately prove normal return
+unreachable before excluding that branch at a call.
+
+SLV-246  Calling a function with a declared exit
+Planned. When a supported direct call uses a proved exceptional contract,
+Silver shall evaluate each argument once, prove the callee's preconditions
+and instantiate the guard on the resulting parameter values. The proof
+shall cover both alternatives below.
+
+- On normal return use the ordinary result, if any, and only the proved
+  normal contract, including when the guard holds. Omit this path only
+  if ruled out by proof.
+- When the guard holds, the exact exception E may leave the call.
+  No result exists on this path. Do not complete an initialization,
+  return or assignment from the call, assume a normal postcondition,
+  or execute statements skipped by the transfer.
+
+If the guard is proved false at the call site, no exceptional branch is
+needed. The clause itself shall never be assumed as an input restriction.
+Both alternatives require the callee proof with its assumptions and
+bounds. A missing, failed or inconclusive dependency proof shall not
+supply an exceptional contract.
+
+SLV-247  Catching and propagating declared exits
+Planned. When an exception leaves a supported call, Silver shall follow
+the first matching handler in the innermost matching try block, including
+a permitted standard base or `catch (...)` under STN-175. Check the
+handler and the continuation it reaches. A return from a handler is a
+normal return of the caller and must meet its postconditions. Falling
+through to the continuation also handles the exception. A fresh throw
+from a handler cannot select a sibling handler of the same try. Rethrow
+remains rejected under STN-175. Keep SLV-43's exemption from SLV-52
+for handler statements.
+
+Only an exit that escapes all matching handlers needs a declaration in
+the caller. At each such boundary prove SLV-245 again using the caller's
+own entry guard. If no declaration is allowed, including at main or a
+noexcept boundary, Silver shall prove that no exception escapes.
+
+SLV-248  Limits of exceptional transfer
+Planned. The new call translation shall be limited to direct calls as
+whole statements, scalar initializers and simple return expressions.
+Any function that exports a declared exit shall be free of caller-visible
+writes and I/O on both normal and exceptional paths. Where a transfer
+could cross nontrivial cleanup in any frame, including a temporary,
+Silver shall decline that translation. The quiet standard exception
+itself follows SLV-43. Silver shall decline transfers through callbacks,
+indirect or virtual calls, recursion, constructors or destructors, and
+transfers requiring an exceptional state summary for mutable references,
+pointers or shared state. Check these limits on the entire path to the
+handler. Existing local throws and handlers retain their ordinary rules.
+
+SLV-249  Evidence and consumers
+Planned. When Silver proves a declared exit, the text and machine-readable
+verdicts shall report its type and entry guard as a proved clause. Keep
+the STN-83 assumption `throws E` distinct. An unproved exit shall identify
+the throw or call site and the unmatched type or unproved guard.
+
+Flow analysis shall include what actually selects an exceptional path
+(BRZ-2), even when the declared permission is constant. If that flow
+cannot be established, decline the affected proof. Changing the type,
+guard or proof shall invalidate dependent cached answers and require
+rechecking any dependent exported contract before reuse. A consumer
+that cannot preserve both alternatives shall decline the affected
+operation. In particular do not export or import a normal-only receipt
+or interface summary for a declared exit. The first version shall
+decline Gold, Diamond and equivalence proofs for functions with declared
+escaping exits. A product assessment shall keep the exceptional clause
+visible or decline the assessment.
+
+== Examples for SLV-244 to SLV-249 (planned) ==
+
+For `count(int n)` with `PORK_THROWS_IF(std::runtime_error, n < 0)`
+and `PORK_POST(int r, r == n && r >= 0)`, throwing std::runtime_error
+with a literal message for negative n and returning n otherwise shall
+satisfy both obligations. Narrowing the guard to n < -1 shall fail for
+n = -1. With only `r == n` as the normal condition, returning n for
+every input, even a negative one, shall also satisfy the contract.
+
+A caller returning count(n) in a try block and zero in a matching
+handler can prove a nonnegative result from the stronger contract.
+The weaker contract alone admits a negative normal result. A caller
+that proves n >= 0 needs no handler or declaration. With unrestricted n
+and no declaration, removing the handler or catching only std::logic_error
+shall prevent Silver. A division by zero before the throw or inside a
+reachable handler shall still be a finding.
+
+If count throws std::range_error instead, its exact-type check shall
+fail even though a handler for std::runtime_error would catch it.
+If count overwrites n with -1 before throwing for every input, the
+entry guard shall fail for an input of zero. If a forwarding function
+declares the same type with a guard of n < -1 and returns count(n),
+its propagation check shall fail at -1. Another caller catching the
+exception cannot repair that failed proof.
+
+For a declared `[[noreturn]] void fail()` with guard true, Silver
+shall reject a reachable normal return. A function that calls fail()
+only for n < 0 may propagate its exit under that narrower guard.
