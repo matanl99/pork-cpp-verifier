@@ -1,7 +1,8 @@
 # Local ownership in Stone (STN-244)
 
 Run `python3 examples/ownership/check.py build/pork` from the source root
-to check the default STN-106 verdicts and ten hand-written event sequences.
+to check the Stone verdicts of local.cpp and ten hand-written event
+sequences (ctest `ownership_example`).
 The [model](../../docs/local-ownership.md) explains the transitions.
 Run `ctest --test-dir build -R '^local_owners$' --output-on-failure`
 to check the implementation.

@@ -1,4 +1,4 @@
-"""Check the default Stone verdicts and the proposed ownership trace examples."""
+"""Check the Stone verdicts of local.cpp (STN-244) and the ownership trace examples."""
 from pathlib import Path
 import re
 import subprocess
@@ -50,19 +50,25 @@ class Ownership(unittest.TestCase):
             with self.subTest(path=events):
                 self.assertEqual(check_path(events), expected)
 
-    def test_default_stone(self):
-        source = Path(__file__).with_name("local.cpp")
+    def test_stone(self):
+        # Local ownership is part of Stone; the trust file trusts ordinary
+        # global operator new and delete, as the corpus does.
+        here = Path(__file__).parent
         output = subprocess.check_output(
-            [pork, "--color=never", "--jobs=1", str(source), "--", "-std=c++23"],
+            [pork, "--color=never", "--jobs=1", "--trust", str(here / "scalar.trust"),
+             str(here / "local.cpp"), "--", "-std=c++23"],
             text=True, timeout=30)
         rows = dict(re.findall(r"local\.cpp:\d+:\d+: (\w+): (.*)", output))
-        self.assertEqual(set(rows), {
-            "balanced", "branches", "missing_path", "iterations", "skipped_cleanup",
-            "exceptional_exit", "cleaned_exit", "ordinary_loan"})
-        self.assertEqual(rows.pop("ordinary_loan"), "stone")
-        for name, verdict in rows.items():
+        expected = {
+            "balanced": "stone", "branches": "stone", "iterations": "stone", "cleaned_exit": "stone",
+            "ordinary_loan": "stone",
+            "missing_path": "not-stone: local ownership: live owner at end of function",
+            "skipped_cleanup": "not-stone: local ownership: live owner at next iteration",
+            "exceptional_exit": "not-stone: local ownership: live owner at end of function"}
+        self.assertEqual(set(rows), set(expected))
+        for name, prefix in expected.items():
             with self.subTest(function=name):
-                self.assertRegex(verdict, r"^not-stone: new-expression .*STN-106")
+                self.assertTrue(rows[name].startswith(prefix), rows[name])
 
 
 if __name__ == "__main__":

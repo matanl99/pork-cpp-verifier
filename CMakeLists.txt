@@ -470,6 +470,8 @@ add_test(NAME thread_flow_receipt
           $<TARGET_FILE:pork> ${CMAKE_CXX_COMPILER} ${CMAKE_AR})
 
 # STN-244: check local ownership with and without the option.
+add_test(NAME ownership_example
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/examples/ownership/check.py $<TARGET_FILE:pork>)
 add_test(NAME local_owners
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_local_owners.py $<TARGET_FILE:pork>)
 
