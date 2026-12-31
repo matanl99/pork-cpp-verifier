@@ -56,11 +56,11 @@ const auto adds_start = [](int x) { return x + start; };
 // expect: not-stone: in the lambda: uses variable 'start' with static storage
 int with_start(int v) { return adds_start(v); }
 
-// Not const: the object may be assigned.
+// Not const: assigning it changes nothing, since it holds no state.
 auto reassignable = [](int x) { return x - 1; };
 
 // rules: STN-22
-// expect: not-stone: uses variable 'reassignable' with static storage
+// expect: stone
 int lowered(int v) { return reassignable(v); }
 
 // A reference to the closure is a variable with static storage.

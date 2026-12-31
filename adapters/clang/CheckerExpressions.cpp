@@ -1416,6 +1416,27 @@ bool Checker::libraryInitializedConstant(const VarDecl& vd) const {
 
 bool Checker::lockedStatic(const VarDecl& vd) const { return lockedStaticObject(vd); }
 
+namespace {
+
+// A class (no union) with no state: no non-static data member, no virtual
+// function or base, no static data member, in it or in any base.
+// CXXRecordDecl::isEmpty is about layout: it also holds for a class whose
+// only field is an empty [[no_unique_address]] member, so the fields are
+// checked by name too.
+bool statelessClass(QualType t) {
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || rd->isUnion() || !rd->hasDefinition() || !rd->isEmpty() || !rd->field_empty())
+    return false;
+  for (const Decl* d : rd->decls())
+    if (const auto* v = dyn_cast<VarDecl>(d); (v != nullptr && v->isStaticDataMember()) || isa<VarTemplateDecl>(d))
+      return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!statelessClass(b.getType())) return false;
+  return true;
+}
+
+}  // namespace
+
 Reason Checker::staticVariable(const VarDecl& vd) const {
   if (vd.hasLocalStorage()) return std::nullopt;
   if (lockedStatic(vd)) return std::nullopt;
@@ -1425,15 +1446,21 @@ Reason Checker::staticVariable(const VarDecl& vd) const {
     return "uses variable '" + vd.getQualifiedNameAsString() + "' with static storage";
   }
   if (vd.isConstexpr()) return std::nullopt;  // kompileringstidskonstant
-  // STN-22: a const object of a captureless lambda's closure type with
-  // constant initialization (`const auto twice = [](int x) { ... };`): it
-  // holds no state ([expr.prim.lambda.closure]), runs no code at start, and
-  // const keeps it from being replaced; its operator() is checked where it
-  // is called, as for a constexpr one.
-  if (const CXXRecordDecl* rd = vd.getType()->getAsCXXRecordDecl();
-      rd != nullptr && rd->isLambda() && rd->capture_size() == 0 && vd.getType().isConstQualified() &&
-      !vd.getType().isVolatileQualified() && vd.hasConstantInitialization())
-    return std::nullopt;
+  // STN-22: an object of a class with no state (a captureless lambda's
+  // closure type, std::placeholders::_1) that runs no code at start
+  // (`auto twice = [](int x) { ... };`). Reading it reads nothing, and
+  // assigning it changes nothing, const or not; its member functions are
+  // checked where they are called, as for a constexpr one.
+  if (statelessClass(vd.getType()) && !vd.getType().isVolatileQualified()) {
+    if (vd.hasConstantInitialization()) return std::nullopt;
+    // A library declaration without a visible definition (libstdc++'s
+    // `extern const _Placeholder<1> _1;`): a trivial default constructor
+    // runs no code either.
+    const CXXRecordDecl* rd = vd.getType()->getAsCXXRecordDecl();
+    if (pork::library::systemDeclaration(vd) && vd.getType().isConstQualified() && vd.getAnyInitializer() == nullptr &&
+        rd->hasTrivialDefaultConstructor())
+      return std::nullopt;
+  }
   // `static const size_type npos = -1;` (std::string::npos): const och
   // konstant initierad, alltså en kompileringstidskonstant.
   // En out-of-line-definition kan sakna initierare även när den

@@ -38,6 +38,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `system_clock::now()` are any time point. Calendar types, `floor`,
   `ceil`, `round` and floating-point `<=>` are not translated yet.
 
+- **Stone: a global object with no state is no use of static storage**
+  (STN-22). A captureless lambda at namespace scope, const or not
+  (`auto show = [](int x) { ... };`), `std::placeholders::_1` and any
+  other object of a class with no data members, no static data members
+  and no virtual functions, with constant initialization, can now be used
+  in a Stone function. Its member functions are still checked where they
+  are called. Before, only a const captureless lambda was accepted.
+
 - **Silver: a class with a std::function member** (SLV-118). A class with
   a `std::function` field could not be translated at all ("type
   std::function<...> (trusted type) is not supported yet"), so not even

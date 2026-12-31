@@ -21,6 +21,8 @@ int next_id(Ids& ids) { ids.last += 1; return ids.last; }
 ```
 
 Constants may stay global as `constexpr`, or `const` with a constant initializer.
+An object with no state, such as a captureless lambda (`auto show = [](int x) { ... };`) or
+`std::placeholders::_1`, may stay global too, const or not.
 
 **Not a fix:** a trust entry for the global or for the functions that use it.
 

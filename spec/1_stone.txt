@@ -1865,12 +1865,19 @@ STN-22  Names
 Names shall refer to parameters, locals, enum constants, constexpr
 variables (including static constexpr members), const variables with a
 constant initializer (`static const size_type npos = -1;`) or const arrays
-with constant initialization (STN-75), or a const (not volatile) object of
-a captureless lambda's closure type with constant initialization (`const
-auto twice = [](int x) { return 2 * x; };`: it holds no state and runs no
-code at start, [expr.prim.lambda.closure]; its operator() is checked at the
-call, as a constexpr one's is; a reference or pointer to it is still a
-variable with static storage). A variable with static storage is a
+with constant initialization (STN-75), or a (not volatile) object, const
+or not, of a class with no state and constant initialization (`auto twice
+= [](int x) { return 2 * x; };`, `std::placeholders::_1`): a class, not a
+union, with no non-static data member (an empty [[no_unique_address]]
+member is one), no virtual function or base and no static data member, in
+it or in any base, such as a captureless lambda's
+closure type ([expr.prim.lambda.closure]). Reading it reads nothing and
+assigning it changes nothing; its member functions are checked at the call,
+as a constexpr one's are (a static local in a lambda's body is rejected
+there). A const one declared in the library without a visible initializer,
+whose class has a trivial default constructor, counts too (libstdc++'s
+`extern const _Placeholder<1> _1;`). A reference or pointer to it is still
+a variable with static storage; a lambda with an init-capture has a field. A variable with static storage is a
 constant only if its value holds no address: it is not a reference or a
 pointer and has none in its fields, bases or elements (`constexpr int& r =
 counter;` reaches a mutable global). The analysis shall reject references to
