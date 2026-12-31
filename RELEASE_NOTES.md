@@ -24,6 +24,22 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   helper and `std::condition_variable_any` are still rejected. Silver
   does not translate condition variables yet.
 
+- **Stone: local ownership is on by default** (STN-244, STN-228). Local
+  owners, factories, consumers, local arrays, C storage, exclusive chains
+  and trees were checked only with `--local-owners`. Stone now checks them
+  in every run, so `int* p = new int(x); ... delete p;` in one function is
+  Stone without the option. `--local-owners` is still accepted until the
+  next release and changes nothing; drop it from scripts. The option no
+  longer refuses `--receipt-out`: a receipt does not record what local
+  ownership requires of the callers, so an exported function whose
+  verdict uses it is `not-stone` in the receipt with the reason `local
+  ownership (STN-244) is not recorded in a receipt`. A function whose
+  form the rule does not cover keeps the reason it had before, with the
+  local ownership failure after it (`new-expression outside the
+  initializer of an owning field (STN-106); local ownership: unsupported
+  loop at line 9`); a leak, a second release or a use after release in a
+  covered form keeps the local ownership reason alone.
+
 - **Stone: atomic counters and flags** (STN-265). A `std::atomic<int>`
   (or another integer type, or `bool`) as a local, a reference parameter
   or behind a `std::shared_ptr` is Stone when it is used only through
