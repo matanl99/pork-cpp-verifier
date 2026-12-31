@@ -1745,8 +1745,14 @@ write what it is given (STN-156: a lambda taking `T&` makes the call
 writing): `std::find(v.begin(), v.end(), x) != v.end()`, `v.front() +
 v.back()`, `std::accumulate(v.begin(), v.end(), 0) + 1`. The
 customization point objects std::ranges::begin, end, cbegin and cend are
-such accessors, as std::begin. The same holds in a value inserted into an
-output stream (STN-170). A const method of a base class called on its
+such accessors, as std::begin, when their range is a built-in array or a
+std class whose own member says so: on the program's own class they call
+its begin() or end(), code of its own. The same holds in a value inserted
+into an output stream (STN-170), and in the condition of an assert, of an
+assumption (STN-221) or of a proof, which shall have no side effect
+(`assert(std::ranges::distance(v.begin(), v.end()) > 2)`).
+lexicographical_compare, lexicographical_compare_three_way and includes
+only read both ranges ([alg.lex.comparison], [includes]). A const method of a base class called on its
 result (`o->read()` with read in a base of the element) is a read of it
 too, as a base is part of the object (STN-2). It changes nothing,
 and the order between two of them does not matter. An accessor whose result is written through

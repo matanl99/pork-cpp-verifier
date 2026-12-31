@@ -368,6 +368,7 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
       // diagnosed separately and supplies no assumptions to Silver.
       if (!ctranslate::validProofCondition(bound, types_.context(), !isa<CXXConstructorDecl>(fd))) continue;
       pureCondition_ = true;
+      markReadAccessors(bound);
       Reason r = expr(bound);
       pureCondition_ = false;
       if (r) return r;
@@ -378,6 +379,7 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
                                       : assertMacro(*it, types_.context().getSourceManager(),
                                                     types_.context().getLangOpts())) {
       pureCondition_ = true;  // STN-20: ingen sidoeffekt i villkoret
+      markReadAccessors(a->condition);
       Reason r = expr(a->condition);  // förvillkor (se CTranslate)
       pureCondition_ = false;
       if (r) return r;
@@ -429,6 +431,7 @@ Reason Checker::stmtImpl(const Stmt* s) {
   // assert(c): bara villkoret är koden (se Assert.hpp), och det är rent.
   if (auto a = assertMacro(s, types_.context().getSourceManager(), types_.context().getLangOpts())) {
     pureCondition_ = true;  // STN-20: ingen sidoeffekt i villkoret (NDEBUG tar bort det)
+    markReadAccessors(a->condition);
     Reason r = expr(a->condition);
     pureCondition_ = false;
     return r;
@@ -439,6 +442,7 @@ Reason Checker::stmtImpl(const Stmt* s) {
   if (std::vector<const Expr*> as = assumptions(s); !as.empty()) {
     for (const Expr* a : as) {
       pureCondition_ = inAssumption_ = true;
+      markReadAccessors(a);
       Reason r = expr(a);
       pureCondition_ = inAssumption_ = false;
       if (r) return r;

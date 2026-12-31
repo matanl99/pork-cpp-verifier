@@ -55,6 +55,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::from_chars`. `&n` as pos gets 1 to `s.size()`, and a base other
   than 0 or 2 to 36 is a finding.
 
+- **Stone: read-only accessors in an assert's condition** (STN-21). A
+  std accessor on a non-const object whose result is only read
+  (`assert(std::ranges::distance(v.begin(), v.end()) > 2)`,
+  `assert(std::accumulate(v.begin(), m, 0) < 10)`) is no side effect in
+  the condition of an assert or an assumption, as it is not in a
+  statement. std::lexicographical_compare,
+  lexicographical_compare_three_way and includes only read their ranges,
+  so `!std::lexicographical_compare(a.begin(), a.end(), b.begin(),
+  b.end())` is accepted. std::ranges::begin and end on the program's own
+  class are no longer taken as reads: they call its own begin() and end().
+
 ### Changes to the output
 
 - **Silver: the memory limit is named when cbmc's first error has no

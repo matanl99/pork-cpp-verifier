@@ -431,6 +431,18 @@ bool Checker::readsThroughPointersOnly(const FunctionDecl* fd) const {
 // Writes through what it returns are separate operations (an assignment,
 // ++, a call that takes the element as T&), checked as such; the loan
 // model follows the borrow.
+// The call operator of std::ranges::begin, end, cbegin or cend
+// ([range.access]).
+static bool rangeAccessObject(const FunctionDecl& fd) {
+  const auto* md = dyn_cast<CXXMethodDecl>(&fd);
+  if (md == nullptr || md->getOverloadedOperator() != OO_Call) return false;
+  std::string cls = md->getParent()->getQualifiedNameAsString();
+  for (const char* cpo : {"_Begin", "_End", "_CBegin", "_CEnd"})
+    if (cls == std::string("std::ranges::__access::") + cpo || cls == std::string("std::ranges::__cust_access::") + cpo)
+      return true;
+  return false;
+}
+
 bool Checker::accessorCall(const FunctionDecl* fd) const {
   if (fd == nullptr || fd->isVariadic()) return false;
   if (pork::library::projectDeclaration(*fd)) return false;
@@ -439,12 +451,7 @@ bool Checker::accessorCall(const FunctionDecl* fd) const {
     // [range.access]: std::ranges::begin(r), end, cbegin, cend
     // (customization point objects) give an iterator into r, as
     // std::begin(r) (std.txt `free begin ...: access`).
-    if (md->getOverloadedOperator() == OO_Call) {
-      std::string cls = md->getParent()->getQualifiedNameAsString();
-      for (const char* cpo : {"_Begin", "_End", "_CBegin", "_CEnd"})
-        if (cls == std::string("std::ranges::__access::") + cpo || cls == std::string("std::ranges::__cust_access::") + cpo)
-          return true;
-    }
+    if (rangeAccessObject(*md)) return true;
   } else {
     // A free function: its arguments are only the object (std::begin(c)).
     for (const ParmVarDecl* p : fd->parameters())
@@ -467,6 +474,12 @@ static bool stdOptional(const CXXRecordDecl* rd) {
 // effect.
 bool Checker::readAccess(const CallExpr& c) {
   if (!accessorCall(c.getDirectCallee())) return false;
+  // std::ranges::end(b) of the program's own class calls b.end(), code of
+  // its own that may write: only an array or a std class (iteratorSource).
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(&c);
+      oc != nullptr && oc->getOperator() == OO_Call && rangeAccessObject(*oc->getDirectCallee()) &&
+      iteratorSource(oc) != oc)
+    return false;
   ASTContext& ctx = c.getDirectCallee()->getASTContext();
   const auto* method = dyn_cast<CXXMethodDecl>(c.getDirectCallee());
   bool optional = method && stdOptional(method->getParent());
@@ -518,6 +531,23 @@ bool Checker::readAccess(const CallExpr& c) {
     }
     child = p;
   }
+}
+
+// STN-20: in a condition that shall have no side effect (an assert, an
+// assumption, a proof condition) an accessor whose result is only read
+// (readAccess: `assert(std::ranges::distance(v.begin(), v.end()) == 3)`)
+// changes nothing, also on a non-const object. oneEffectCall marks these
+// in a statement; a condition has no call that may change anything, so
+// only the marking is needed here.
+void Checker::markReadAccessors(const Expr* condition) {
+  std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+    // A lambda's body is checked as a function of its own.
+    if (s == nullptr || isa<LambdaExpr, StmtExpr, BlockExpr>(s)) return;
+    if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && mayHaveEffect(c->getDirectCallee()) && readAccess(*c))
+      readCalls_.insert(c);
+    for (const Stmt* k : s->children()) walk(k);
+  };
+  walk(condition);
 }
 
 // Ett anrop till en const-funktion som ändå når en port genom ett

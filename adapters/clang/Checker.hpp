@@ -556,6 +556,7 @@ class Checker {
   bool writesOnlyUnreached(const Stmt* s, const std::set<const VarDecl*>& named) const;
   bool accessorCall(const FunctionDecl* fd) const;
   bool readAccess(const CallExpr& c);
+  void markReadAccessors(const Expr* condition);
   bool argumentReachesPort(const CallExpr& c);
   static std::string callName(const Expr* c);
 
