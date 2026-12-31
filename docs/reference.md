@@ -1898,7 +1898,10 @@ whether two different values can satisfy all the clauses for the same
 input. `at-most-one` establishes uniqueness within the model. It does not
 establish existence for each input or agreement with the intended behaviour.
 `multiple` gives a counterexample when available. Neither answer changes
-the level. See [the report fields](verdicts.md) for the limits.
+the level. The summary counts the Gold functions that are not shown
+`at-most-one`, which includes those where the query was not asked:
+`3 gold (2 of them not shown at-most-one)`. See
+[the report fields](verdicts.md) for the limits.
 
 A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
 Silver, as does one whose question got no answer. Gold keeps Silver's

@@ -84,6 +84,9 @@ GLD-6  Gold given or limited by another rule  [test: pork_gold, Shield.OnlyProve
 
 GLD-7  Reporting  [test: pork_gold]
 With --gold, the summary line shall count the Gold functions (`4 silver,
-3 gold`), and --verdicts-out shall give each function a `gold` field:
+3 gold`), and of them those whose return values per input are not
+`at-most-one` (GLD-5: multiple, unknown, unsupported or not asked), as
+`3 gold (2 of them not shown at-most-one)`; the count changes no level.
+--verdicts-out shall give each function a `gold` field:
 `proved`, `nonrestricting`, `unknown`, `no-post`, `not-silver` or
 `not-run`. Without --gold there is no Gold question and no `gold` field.

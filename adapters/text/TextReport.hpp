@@ -161,6 +161,7 @@ class TextReport : public IReport {
   std::vector<std::string> scopedFunctions_;
   unsigned scopedGold_ = 0;
   unsigned boundedGold_ = 0;
+  unsigned notAtMostOneGold_ = 0;  // Gold, Diamond included, without `at-most-one` (GLD-7)
   bool progress_ = false;
   bool progressShown_ = false;
   std::mutex progressMutex_;

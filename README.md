@@ -60,7 +60,7 @@ example.cpp:7:5: ratio: gold
     log_level = 0
     result 1 = 1073741824
     result 2 = 536870912
-pork: 2 functions: 2 stone, 1 bronze, 1 silver, 1 gold, 0 diamond, 0 not-stone
+pork: 2 functions: 2 stone, 1 bronze, 1 silver, 1 gold (1 of them not shown at-most-one), 0 diamond, 0 not-stone
 ```
 
 `add` is Stone, but `a + b` can overflow, so it is not Silver. `ratio` is

@@ -41,7 +41,9 @@ with tempfile.TemporaryDirectory() as tmp:
         actual = run(folder, mixed, "--all", *flags)
         assert actual == run(folder, mixed, "--diamond", *flags), actual
         code, text, rows = actual
-        assert code == 0 and "3 silver, 2 gold, 1 diamond" in text, text
+        # GLD-7: `same` is Diamond through PORK_EQUIVALENT without a
+        # PORK_POST, so the at-most-one query is not asked for it.
+        assert code == 0 and "3 silver, 2 gold (1 of them not shown at-most-one), 1 diamond" in text, text
         assert {k: v["level"] for k, v in rows.items()} == {
             "identity": "silver", "checked": "gold", "same": "diamond", "different": "stone"}, rows
         assert rows["different"]["diamond"]["status"] == "different", rows

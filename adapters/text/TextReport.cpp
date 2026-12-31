@@ -359,6 +359,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       if (v.sizeBound != 0) ++boundedGold_;
       if (contracted) ++contractedGold_;
       if (!v.provedFor.empty()) ++scopedGold_;
+      if (v.uniqueness != U::unique) ++notAtMostOneGold_;  // GLD-7
       [[fallthrough]];
     case Mark::silver:
       ++counts_[0];
@@ -813,6 +814,10 @@ void TextReport::finish() {
       if (const unsigned c = i == 2 ? contractedSilver_ : i == 3 ? contractedGold_ : 0)
         text += " (" + std::to_string(c) + " of them assuming a trusted contract)";
       if (i == 2 && viaSilver_) text += " (" + std::to_string(viaSilver_) + " of them via PORK_EQUIVALENT)";
+      // GLD-7: Gold says the postcondition excludes some result, not that it
+      // fixes one; those not shown at-most-one (GLD-5) are counted.
+      if (i == 3 && notAtMostOneGold_)
+        text += " (" + std::to_string(notAtMostOneGold_) + " of them not shown at-most-one)";
       if (i == 5 && !trustedFields_.empty())  // STN-257
         text += " (and " + std::to_string(trustedFields_.size()) +
                 (trustedFields_.size() == 1 ? " trusted field)" : " trusted fields)");

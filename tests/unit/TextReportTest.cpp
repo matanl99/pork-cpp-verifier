@@ -994,7 +994,45 @@ TEST(TextReport, SummaryListsDiamondAfterGold) {
   report.setDiamond(true);
   report.function(fact(), v);
   report.finish();
-  EXPECT_TRUE(out.str().ends_with("pork: 1 function: 1 stone, 1 bronze, 1 silver, 1 gold, 1 diamond, 0 not-stone\n")) << out.str();
+  EXPECT_TRUE(out.str().ends_with("pork: 1 function: 1 stone, 1 bronze, 1 silver, 1 gold (1 of them not shown "
+                                  "at-most-one), 1 diamond, 0 not-stone\n"))
+      << out.str();
+}
+
+// GLD-7: the gold line counts the Gold functions whose return values per
+// input are not shown at-most-one (multiple, unknown, unsupported or not
+// asked); an at-most-one function is not counted, and no level changes.
+TEST(TextReport, SummaryCountsGoldNotShownAtMostOne) {
+  using U = pork::Verdict::Uniqueness;
+  std::ostringstream out, err;
+  pork::TextReport report(out, err);
+  report.setGold(true);
+  for (U u : {U::unique, U::multiple, U::unknown, U::unsupported, U::notRun}) {
+    auto v = pork::Verdict::stone();
+    v.kind = pork::Verdict::Kind::silver;
+    v.gold.status = pork::GoldResult::Status::proved;
+    v.uniqueness = u;
+    report.function(fact(), v);
+  }
+  report.finish();
+  EXPECT_TRUE(out.str().ends_with("pork: 5 functions: 5 stone, 5 bronze, 5 silver, 5 gold (4 of them not shown "
+                                  "at-most-one), 0 not-stone\n"))
+      << out.str();
+}
+
+// GLD-7: when every Gold function is at-most-one the gold line has no note.
+TEST(TextReport, SummaryGoldAllAtMostOneHasNoNote) {
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.gold.status = pork::GoldResult::Status::proved;
+  v.uniqueness = pork::Verdict::Uniqueness::unique;
+  std::ostringstream out, err;
+  pork::TextReport report(out, err);
+  report.setGold(true);
+  report.function(fact(), v);
+  report.finish();
+  EXPECT_TRUE(out.str().ends_with("pork: 1 function: 1 stone, 1 bronze, 1 silver, 1 gold, 0 not-stone\n"))
+      << out.str();
 }
 
 // SLV-188: the limit under a verdict that is not silver for want of an
