@@ -1273,6 +1273,7 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     if (!isPath(object)) return fail("std::string::append on a temporary");
     TRY(o, objectExpr(object));
     TRY(x, stringArg(spec, c.getArg(first)));
+    noteModelCost(c.getExprLoc(), "the string append");
     return stringAppend(spec, o, x);
   }
   // SLV-35: s.assign(x) with one argument is s = x ([string.assign]).
@@ -1302,6 +1303,7 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(o, objectExpr(object));
     TRY(x, replacement(spec, c, first, first + 1));
     if (member == "assign_range") return "(" + o + " = " + x + ")";
+    noteModelCost(c.getExprLoc(), "the string append");
     return stringAppend(spec, o, x);
   }
   if ((member == "operator=" || member == "operator+=") && nargs == 1) {
@@ -1317,6 +1319,7 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     }
     TRY(x, stringArg(spec, a));
     if (member == "operator=") return "(" + o + " = " + x + ")";
+    noteModelCost(c.getExprLoc(), "the string append");
     return stringAppend(spec, o, x);
   }
   // SLV-47: replace(pos, count, str) ([string.replace]): out_of_range om
@@ -1549,6 +1552,7 @@ std::optional<Text> Translator::stringFunction(const CallExpr& c) {
   if (!y) return y;
   if (order) return seqOrder(op, *name, *x, *y);
   if (op == OO_Plus) {
+    noteModelCost(oc->getOperatorLoc(), "the string concatenation");
     auto app = stringAppend(*spec, "pork_sa", *y);
     if (!app) return app;
     return Text("({ " + *name + " pork_sa = " + *x + "; " + *app + "; pork_sa; })");

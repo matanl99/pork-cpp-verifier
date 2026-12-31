@@ -392,6 +392,7 @@ Text Translator::knownStreamRead(const VarDecl& vd, const InputExpr& in, bool ne
 // `s << a << b` as a statement on a known stream.
 Text Translator::knownStreamWrite(const VarDecl& vd, const Expr* chain) {
   TRY(name, knownStreamStruct(vd));
+  noteModelCost(chain->getBeginLoc(), "the string stream write");
   std::string k = knownStreamPrefix(name);
   std::string s = "(&" + varName(vd) + ")";
   std::vector<const Expr*> values;

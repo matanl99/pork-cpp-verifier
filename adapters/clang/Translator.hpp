@@ -1227,6 +1227,7 @@ class Translator {
   std::string sourceText(const Expr& e);
   void wrapBounds(const Expr* cond);
   std::string lineOf(SourceLocation loc);
+  void noteModelCost(SourceLocation loc, std::string operation);
   static bool unreachableCall(const Expr* e);
   std::string reached(const Stmt* s);
   bool harmless(const Stmt* s) const;

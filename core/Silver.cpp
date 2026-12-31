@@ -1249,6 +1249,12 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
                         ". Moving the arithmetic to a helper with a contract can make the caller's proof "
                         "smaller (SLV-192)";
         }
+        if (v.safetyTimedOut) {
+          auto costs = locatedHintsOf(work[i].parts, work[i].asContract, factsOf, &CFunction::modelCosts);
+          if (!costs.empty())
+            v.reason += "; possible model cost from " + listed(costs) +
+                        ". Splitting the code alone may leave the same work in the proof (SLV-192)";
+        }
         if (!open.empty()) {
           std::string named = listed(open);
           // more time is not the advice here

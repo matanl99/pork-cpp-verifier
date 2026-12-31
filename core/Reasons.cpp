@@ -80,6 +80,7 @@ const HelpRule kHelp[] = {
     {"HLP-DEPENDS-1", " depends on .*, which PORK_DEPENDS does not allow"},
     {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},
     {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},
+    {"HLP-TIMEOUT-5", "^prover failed: .*; possible model cost from "},
     {"HLP-TIMEOUT-2", "^prover failed: .* as often as the inputs say"},
     {"HLP-TIMEOUT-4", "^prover failed: .*; possible proof cost from the floating-point "},
     {"HLP-TIMEOUT-3", "^prover failed: .* two values that the inputs choose"},

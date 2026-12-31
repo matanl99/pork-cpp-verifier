@@ -39,6 +39,7 @@ more work than it needs, is a `note:` on stderr that names its entry.
 | [HLP-TIMEOUT-2](HLP-TIMEOUT-2.md) | the prover timed out on a loop or recursion that runs as often as the inputs say | a precondition that bounds the inputs to what the callers need |
 | [HLP-TIMEOUT-3](HLP-TIMEOUT-3.md) | the prover timed out on a function that multiplies two values the inputs choose | a precondition that bounds one of them to what the callers pass |
 | [HLP-TIMEOUT-4](HLP-TIMEOUT-4.md) | the timed-out proof contains floating-point division or multiplication with nonconstant operands | isolate the arithmetic in a helper with a contract |
+| [HLP-TIMEOUT-5](HLP-TIMEOUT-5.md) | a timed-out proof models text or grows a sequence in a loop | check what the model copies before splitting the code |
 | [HLP-RECURSIVE-1](HLP-RECURSIVE-1.md) | `recursive type Node (not translated yet)`: a type holding a container of itself | a table of nodes linked by index |
 | [HLP-BINARY-1](HLP-BINARY-1.md) | `read`, `write`, `tellg` or a stream iterator on a file | `>>` and `<<` a byte at a time, after `std::noskipws` |
 | [HLP-FILE-1](HLP-FILE-1.md) | a `FILE*` from `std::fopen` or `std::tmpfile` | `std::ifstream` and `std::ofstream` |

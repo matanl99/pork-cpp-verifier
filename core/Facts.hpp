@@ -338,6 +338,8 @@ struct CFunction {
   // SLV-192: floating-point multiplications and divisions with two
   // nonconstant operands. These are possible sources of cost on a timeout.
   std::set<std::string> openFloatOperations;
+  // SLV-192: translated text operations and sequence growth in loop bodies.
+  std::set<std::string> modelCosts;
   // SLV-70: modellen begränsar indata eller tillstånd (en storlek <= --vector-bound).
   // Utan det täcker modellen alla indata, och en sats som aldrig nås är död.
   bool bounded = false;

@@ -82,6 +82,11 @@ void Translator::wrapBounds(const Expr* cond) {
                         sourceText(*b)});
 }
 
+void Translator::noteModelCost(SourceLocation loc, std::string operation) {
+  if (unsigned line = sm_.getPresumedLineNumber(sm_.getExpansionLoc(loc)))
+    out_.modelCosts.insert(std::move(operation) + " at line " + std::to_string(line));
+}
+
 std::string Translator::lineOf(SourceLocation loc) {
   PresumedLoc p = sm_.getPresumedLoc(sm_.getExpansionLoc(loc));
   if (p.isInvalid()) return "";

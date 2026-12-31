@@ -1701,8 +1701,8 @@ inputs say: a precondition that bounds them makes the proof smaller
 (SLV-16)` (at most two named, `and N more` for the rest). Only what runs in
 that proof is named: a callee there as its contract (SLV-18) is not. A loop
 over a container or a span is not named: it ends within the model's sizes
-(SLV-81), so a precondition does not make it shorter, and the reason is
-the time alone. The
+(SLV-81), so a precondition does not make it shorter. Other proof costs
+can still be named (SLV-192). The
 proved function's own come first, then those of the functions it inlines,
 each in the order of their lines. An inlined loop or recursive call
 names its function. A location in a different file includes the file name.
@@ -4062,6 +4062,16 @@ and operations in a body inlined into the proof. Name their locations as
 above. Present the operations as a possible proof cost and suggest moving
 them into a helper with a contract. Keep the loop hint when it applies and
 keep the arithmetic checks unchanged.
+
+When a safety proof times out, name the following possible model costs
+in the translated bodies, with the same location and contract rules as
+above. Include insertions into a local string stream whose contents the
+model follows (SLV-176), string concatenation and string appends that copy
+text, and push_back or emplace_back on a sequence in a loop body.
+A timeout does not establish which operation consumed the time. Explain
+that splitting the code alone may leave the proof cost unchanged. Prefer
+the model help entry when a loop hint also applies. Keep the verdict,
+model, bounds and other diagnostics unchanged.
 
 SLV-193  The inputs of a finding: --silver-counterexample  [test: CbmcProver.CounterexampleShowsASizeAsANumberAndKeepsTheOmittedLine, silver_counterexample]
 With --silver-counterexample (cbmc), the lines under a verdict that is

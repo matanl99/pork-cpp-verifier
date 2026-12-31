@@ -665,6 +665,32 @@ Text Translator::inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const E
   return "(" + guard + ", " + r + ")";
 }
 
+// SLV-192: only an append inside a loop body, not an unrelated loop
+// elsewhere in the function or the initializer of a for statement.
+static bool inLoopBody(const CallExpr& call, ASTContext& ctx) {
+  const Stmt* child = &call;
+  while (child) {
+    auto parents = ctx.getParents(*child);
+    if (parents.size() != 1) return false;
+    // A local initializer reaches the body through VarDecl and
+    // DeclStmt. Keep the statement so a for initializer stays outside.
+    if (const auto* var = parents[0].get<VarDecl>()) {
+      auto declarations = ctx.getParents(*var);
+      if (declarations.size() != 1) return false;
+      child = declarations[0].get<DeclStmt>();
+      continue;
+    }
+    const auto* parent = parents[0].get<Stmt>();
+    if (!parent || isa<LambdaExpr>(parent)) return false;
+    if (const auto* loop = dyn_cast<ForStmt>(parent); loop && loop->getBody() == child) return true;
+    if (const auto* loop = dyn_cast<CXXForRangeStmt>(parent); loop && loop->getBody() == child) return true;
+    if (const auto* loop = dyn_cast<WhileStmt>(parent); loop && loop->getBody() == child) return true;
+    if (const auto* loop = dyn_cast<DoStmt>(parent); loop && loop->getBody() == child) return true;
+    child = parent;
+  }
+  return false;
+}
+
 Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                 const ClassTemplateSpecializationDecl& spec, const std::string* as) {
   if (as == nullptr)
@@ -677,6 +703,8 @@ Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
   TRY(o, objectExpr(object));
   bool path = isPath(object);
   unsigned nargs = c.getNumArgs() - first;
+  if ((member == "push_back" || member == "emplace_back") && inLoopBody(c, ctx_))
+    noteModelCost(c.getExprLoc(), seq + "::" + member + " in a loop");
   // SLV-74: a std::vector over an owner: element access, size, and adding
   // a moved element by the owner's move constructor; nothing else yet.
   if (vectorOwner(optionalValue(spec))) {

@@ -758,6 +758,21 @@ TEST(Silver, TimeoutWithALoopAsTheInputsSayDoesNotNameProducts) {
             "precondition that bounds them makes the proof smaller (SLV-16)");
 }
 
+TEST(Silver, ModelCostHintRequiresASafetyTimeout) {
+  auto f = fn("f");
+  f.c->value().modelCosts = {"the string append at line 4", "the string append at line 11",
+                              "the string append at line 9"};
+  Fixture timeout;
+  timeout.prover.answer = std::unexpected(pork::ProverError{"cbmc timed out after 10 s", true});
+  run(timeout, {f});
+  EXPECT_TRUE(timeout.verdicts.at(f.usr).reason.contains(
+      "possible model cost from the string append at line 4, the string append at line 9 and 1 more"));
+  Fixture conflict;
+  conflict.prover.answer = std::unexpected(pork::ProverError{"conflicts", false, 100});
+  run(conflict, {f});
+  EXPECT_FALSE(conflict.verdicts.at(f.usr).reason.contains("model cost"));
+}
+
 TEST(Silver, FloatArithmeticHintRequiresATimeout) {
   auto f = fn("f");
   f.c->value().openFloatOperations = {"the floating-point division at line 3"};
