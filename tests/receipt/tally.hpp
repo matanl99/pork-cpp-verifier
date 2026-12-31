@@ -18,6 +18,7 @@ int first_of(int a, int b);
 void split(int x, int& hi, int& lo);
 int read_at(const int* p);
 int sum_to(int n);
+int alternating();
 // Reads a local std::istringstream (STN-171).
 int first_number(const std::string& text);
 

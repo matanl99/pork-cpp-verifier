@@ -39,6 +39,14 @@ int sum_to(int n) {
   return n > 0 && n < 100 ? n + parts[0] : parts[1];
 }
 
+// STN-191: the last step reaches exactly one past the end.
+int alternating() {
+  const int a[4] = {1, 2, 3, 4};
+  int sum = 0;
+  for (const int* p = a; p < a + 4; p += 2) sum += *p;
+  return sum;
+}
+
 int apply(Op op, int x) {
   int r = op(x);
   return r;

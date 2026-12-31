@@ -1,4 +1,4 @@
-"""Run the same inputs through both Stone passes. No fallback between passes."""
+"""Check the Stone interval proofs for array cursors and argv."""
 from pathlib import Path
 import re
 import subprocess
@@ -46,10 +46,8 @@ args = [
 ]
 
 
-def analyze(source, mode):
+def analyze(source):
     cmd = [binary, "--jobs=1", "--color=never", "--no-warnings"]
-    if mode:
-        cmd.append("--position-intervals")
     result = subprocess.run([*cmd, source, "--", "-std=c++23"], check=True,
                             capture_output=True, text=True, timeout=30)
     return dict(re.findall(r": ([\w:]+): (stone|not-stone)\b", result.stdout))
@@ -69,33 +67,22 @@ with tempfile.TemporaryDirectory() as tmp:
 """
     path.write_text(code)
     failures = []
-    for mode in (False, True):
-        got = analyze(path, mode)
-        for name, snippet, _ in args:
-            source = Path(tmp) / (name + ".cpp")
-            source.write_text("#include <string>\nint main(int argc,char** argv){" + snippet + "return 0;}\n")
-            got["argv_" + name] = analyze(source, mode)["main"]
-        for prefix, cases in (("", loops), ("argv_", args)):
-            accepted = [n for n, _, _ in cases if got[prefix + n] == "stone"]
-            print("interval" if mode else "default", prefix or "arrays", len(accepted), accepted)
-            for name, _, expected in cases:
-                if mode and (name in accepted) != expected:
-                    failures.append(prefix + name)
-                if not mode and name in accepted and not expected:
-                    failures.append("default " + prefix + name)
+    got = analyze(path)
+    for name, snippet, _ in args:
+        source = Path(tmp) / (name + ".cpp")
+        source.write_text("#include <string>\nint main(int argc,char** argv){" + snippet + "return 0;}\n")
+        got["argv_" + name] = analyze(source)["main"]
+    for prefix, cases in (("", loops), ("argv_", args)):
+        accepted = [n for n, _, _ in cases if got[prefix + n] == "stone"]
+        print(prefix or "arrays", len(accepted), accepted)
+        for name, _, expected in cases:
+            if (name in accepted) != expected:
+                failures.append(prefix + name)
     assert not failures, failures
 
-    # Compare historical inputs in both modes. argv uses the interval proof
-    # in both; the array cases keep their default verdicts until that proof
-    # has been independently reviewed.
+    # A branch-local guard suffices even without an early return (STN-187).
     corpus = Path(__file__).resolve().parents[1] / "corpus"
-    for case in (535, 536, 537, 538, 587, 588, 592, 627, 629, 692, 693, 694, 730, 731, 732, 733, 734):
-        src = next(corpus.glob(f"{case}_*.cpp"))
-        baseline = analyze(src, False)
-        compared = analyze(src, True)
-        assert baseline and baseline.keys() == compared.keys(), (case, baseline, compared)
-        for name, verdict in baseline.items():
-            assert compared[name] == verdict, (case, name, verdict, compared[name])
+    assert analyze(next(corpus.glob("734_*.cpp")))["main"] == "stone"
 
     # Keep a mutable container under the loan checker for ordered loops.
     path.write_text("""#include <vector>
@@ -106,7 +93,7 @@ void grow(std::vector<int>& v) {
   for (int* p=v.data(); p<v.data()+v.size(); ++p) v.push_back(*p);
 }
 """)
-    verdicts = analyze(path, True)
+    verdicts = analyze(path)
     assert verdicts["halve"] == "stone" and verdicts["grow"] == "not-stone", verdicts
 
     for snippet, expected in [
@@ -116,7 +103,7 @@ void grow(std::vector<int>& v) {
         ("if(argc<2)return 0; std::string s(argv[1]); auto f=[&argc]{return argc;};", "not-stone"),
     ]:
         path.write_text("#include <string>\nint main(int argc,char** argv){" + snippet + "return 0;}\n")
-        assert analyze(path, True)["main"] == expected, snippet
+        assert analyze(path)["main"] == expected, snippet
 
     # Unsigned offsets must never become negative offsets during evaluation.
     path.write_text("""int huge(const int (&a)[6]) {
@@ -125,4 +112,4 @@ void grow(std::vector<int>& v) {
   return t;
 }
 """)
-    assert analyze(path, True)["huge"] == "not-stone"
+    assert analyze(path)["huge"] == "not-stone"

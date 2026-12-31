@@ -98,8 +98,8 @@ bool isTemporaryThroughThis(const Expr* e);
 // STN-191: appended to the reason when a pointer into an array is rejected.
 inline constexpr const char* kArrayFormsHint =
     " (into an array, Stone permits *(a + k) with a constant k < N, one range of the array given to a std "
-    "function, and for (T* p = a; p != a + N; ++p) reading through p; of c.data() on a vector, string or span "
-    "only the range [c.data(), c.data() + c.size()) and that loop: STN-191)";
+    "function, and loops with proven bounds on reads and steps. For c.data() on a vector, string or span, "
+    "only the range [c.data(), c.data() + c.size()) and forward unit-step loops over it are allowed: STN-191)";
 
 // STN-67: egen kod som en funktion i en systemheader kan köra. Följer de
 // instansierade kropparna (och implicita specialmedlemmar) tills den når

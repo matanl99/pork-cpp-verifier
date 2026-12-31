@@ -153,7 +153,7 @@ def main():
             entries[name] = block
         check(set(entries) == {"tally::add", "tally::drain", "tally::send_first", "tally::remember", "tally::first_of",
                                "tally::split", "tally::read_at", "tally::Box::Box", "tally::Box::first", "tally::sum_to",
-                               "tally::apply", "tally::halve", "tally::checked", "tally::square_area",
+                               "tally::alternating", "tally::apply", "tally::halve", "tally::checked", "tally::square_area",
                                "tally::first_number", "tally::Feeder::Feeder", "tally::Feeder::feed",
                                "tally::Starter::Starter", "tally::Starter::feed"},
               f"receipt: functions {sorted(entries)}")
@@ -193,6 +193,7 @@ def main():
                "(uses variable 'tally::kept' with static storage) (STN-228)")
         expect(v, "send_counted", "stone: assuming dispatch tally::Sink::put, receipt libtally.a")
         expect(v, "box_then_clear", "stone: assuming receipt libtally.a")
+        expect(v, "use_alternating", "stone: assuming receipt libtally.a")
         expect(v, "sum_to_ten", "stone: assuming receipt libtally.a, std::array")
         # STN-171: a local string stream's assumption is pork's own rule, not
         # a trust line, so the program accepts it as the library's run did.

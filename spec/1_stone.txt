@@ -1230,7 +1230,7 @@ Copy destination and loop
     added at most, as a pointer to a base steps by the base's size,
     [expr.add]/6), and the body uses p only as `*p` or `p->m`.
 
-Experimental interval mode (--position-intervals). Each cursor must
+Stone proves cursor positions by intervals. Each cursor must
 remain in [0,N] and each read must lie in [0,N). Widen the loop header
 to the progression from the initial position in the direction of the
 constant step. Intersect with the true edge of < or <=, or the reverse
@@ -1242,9 +1242,10 @@ true edge 0 <= p < q < N proves both reads and both steps. No cursor
 may be changed or escape in the body. A symbolic c.size() permits
 only a forward unit step from c.data() towards its matching end.
 The same loans must protect the container throughout the loop.
-For a new loop form Silver reports `not silver (not supported yet):
+Silver translates the forward unit-step != loop above. For other
+interval loops it reports `not silver (not supported yet):
 Silver does not handle interval position loop yet`.
-No failed interval check falls back to the default loop recognizer.
+A failed interval check rejects the loop.
 
 The pointer borrows the array, as indexing does (STN-62). Given to a std
 function (a range or copy's destination), it writes the array's elements

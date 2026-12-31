@@ -61,6 +61,7 @@ int box_then_clear() {
 int read_null() { return tally::read_at(nullptr); }
 
 // Calls a library function that uses std inside only (std::array).
+int use_alternating() { return tally::alternating(); }
 int sum_to_ten() { return tally::sum_to(10); }
 
 // STN-234: what a program gives tally::apply shall be Stone and not throw,

@@ -12,13 +12,14 @@
 //     or three, first <= middle <= last of one array, that std.txt names
 //     the ranges (i,j), (j,k), (i,k) (`std::partial_sort(a, a + 2, a + 4)`);
 //     std::next(p, k) / std::prev(p, k) with a constant k are p + k, p - k;
-//   - the canonical loop `for (T* p = a; p != a + N; ++p)` (std::begin and
-//     std::end too, start <= end <= N), in whose body p is only read
-//     through (`*p`, `p->m`).
+//   - cursor loops proved by intervalLoop, including the canonical
+//     `for (T* p = a; p != a + N; ++p)`. Each read stays inside the array
+//     and every step, including the last, stays in [0, N].
 //
 // `c.data()` of a std::array<T, N> is a position as `a` is. Of a std::vector,
 // std::basic_string or std::span only the start `c.data()` and the end
-// `c.data() + c.size()` are known, so only the range and the loop take them.
+// `c.data() + c.size()` are known. Loops over this range
+// advance by one under != or <.
 // That c stays valid (no push_back while p is used) is the loan model's
 // (p borrows c[*], as an iterator does).
 //
@@ -601,7 +602,6 @@ struct Loop {
   Position start, end;
 };
 
-inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx);
 std::optional<Loop> intervalLoop(const ForStmt& f, ASTContext& ctx);
 
 class Finder : public DynamicRecursiveASTVisitor {
@@ -753,12 +753,12 @@ class Finder : public DynamicRecursiveASTVisitor {
     return true;
   }
   bool VisitForStmt(ForStmt* f) override {
-    auto loop = positionIntervals ? intervalLoop(*f, ctx_) : permittedLoop(*f, ctx_);
+    auto loop = intervalLoop(*f, ctx_);
     if (!loop) return true;
     commit(loop->start);
     commit(loop->end);
     out.steps.insert(f->getInc());
-    if (positionIntervals) out.steps.insert(f->getCond());
+    out.steps.insert(f->getCond());
     out.loopConditions.insert(f->getCond());
     return true;
   }
@@ -906,6 +906,7 @@ class Finder : public DynamicRecursiveASTVisitor {
   IsRange isRange_;
 };
 
+// Silver translates only the original unit-step loop.
 // `for (T* p = s; p != e; ++p)`: s <= e positions of the same array, T the
 // element type, and the body uses p only as `*p` or `p->m`.
 inline std::optional<Loop> permittedLoop(const ForStmt& f, ASTContext& ctx) {

@@ -286,9 +286,6 @@ llvm::cl::opt<std::string> silverEffort(
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
-llvm::cl::opt<bool> positionIntervalsOpt(
-    "position-intervals", llvm::cl::desc("Use experimental Stone interval proofs for array positions (argv uses them always)"),
-    llvm::cl::cat(category));
 llvm::cl::opt<bool> localOwnersOpt(
     "local-owners", llvm::cl::desc("Experimental Stone checks for local ownership"), llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
@@ -898,7 +895,6 @@ bool validateRunOptions(const RunOptions& options) {
     return false;
   }
   if (goldOpt) silverOpt = true;
-  pork::positionIntervals = positionIntervalsOpt;
   pork::rangeBoundNodes = rangeBoundNodesOpt;
   if (rangeBoundNodesOpt.getNumOccurrences() > 0 && !receiptOut.empty()) {
     llvm::errs() << "pork: --range-bound-nodes cannot be combined with receipt output\n";
@@ -907,10 +903,6 @@ bool validateRunOptions(const RunOptions& options) {
   pork::rangeBoundPositions = rangeBoundPositionsOpt;
   if (rangeBoundPositionsOpt.getNumOccurrences() > 0 && !receiptOut.empty()) {
     llvm::errs() << "pork: --range-bound-positions cannot be combined with receipt output\n";
-    return false;
-  }
-  if (positionIntervalsOpt && !receiptOut.empty()) {
-    llvm::errs() << "pork: --position-intervals cannot be combined with receipt output\n";
     return false;
   }
   if (localOwnersOpt && !receiptOut.empty()) {

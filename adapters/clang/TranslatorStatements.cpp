@@ -1327,7 +1327,7 @@ Text Translator::forStatement(const ForStmt* f, const std::string& at) {
       return orUnrolled(proof, *f);
     }
   if (auto loop = array_positions::permittedLoop(*f, ctx_)) return positionLoop(*f, *loop, at);  // STN-191
-  if (positionIntervals && array_positions::intervalLoop(*f, ctx_))
+  if (array_positions::intervalLoop(*f, ctx_))
     return fail("interval position loop (not translated yet)");
   if (!unrolling_) {
     if (std::optional<Induction> ind = induction(*f); ind && !ind->generic) {  // SLV-125
