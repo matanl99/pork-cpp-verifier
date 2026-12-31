@@ -102,7 +102,7 @@ std::size_t replace_text(std::string& out, const std::string& in) {
 
 // Elements of another type: not translated yet.
 // rules: SLV-84
-// expect: stone: not silver: cannot translate to C: std::vector::vector from another element type
+// expect: stone: not silver: Silver does not handle std::vector::vector from another element type
 std::size_t widen(const std::vector<int>& in) {
   std::vector<long> out(in.begin(), in.end());
   return out.size();

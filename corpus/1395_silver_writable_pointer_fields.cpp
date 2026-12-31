@@ -91,7 +91,7 @@ struct Pair {
 };
 
 // rules: SLV-201
-// expect: stone: not silver (not supported): cannot translate to C: the writable pointer member 'first' of 'p' may point to the same object as 'second'
+// expect: stone: not silver (not supported yet): Silver does not handle the writable pointer member 'first' of 'p' when it may point to the same object as 'second'
 int both(Pair& p) {
   if (p.first == nullptr || p.second == nullptr) return 0;
   *p.first = 1;
@@ -105,7 +105,7 @@ struct Inside {
 };
 
 // rules: SLV-201
-// expect: stone: not silver (not supported): cannot translate to C: the writable pointer member 'p' of 's' may point into 's' itself
+// expect: stone: not silver (not supported yet): Silver does not handle the writable pointer member 'p' of 's' when it may point into 's' itself
 int through_self(Inside& s) {
   if (s.p == nullptr) return 0;
   *s.p = 5;

@@ -136,7 +136,7 @@ int span_by_field() {
 }
 
 // rules: SLV-204
-// expect: stone: not silver (not supported): cannot translate to C: std::ranges::sort with these arguments
+// expect: stone: not silver (not supported yet): Silver does not handle std::ranges::sort with these arguments
 int temporary_subspan(std::vector<int> v) {
   if (v.size() < 2 || v.size() > 4) return 0;
   std::span<int> s(v);

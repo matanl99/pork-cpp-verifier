@@ -44,5 +44,5 @@ void banner(bool loud) {
 }
 
 // rules: SLV-108
-// expect: stone: not silver (not supported): cannot translate to C: 'printf' whose result is used (translated as a statement of its own only)
+// expect: stone: not silver (not supported yet): Silver does not handle the return value of 'printf' (use the call as a statement on its own) yet
 int counted(int n) { return std::printf("%d\n", n); }

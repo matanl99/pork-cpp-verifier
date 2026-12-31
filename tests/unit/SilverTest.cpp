@@ -200,14 +200,30 @@ TEST(Silver, MissingContractIsReportedBeforeAnError) {
   EXPECT_EQ(v.findings.front(), "x.cpp:5: postcondition of 'a'");
 }
 
+TEST(Silver, UnsupportedFormsKeepTheirHintsAndRuleDecisions) {
+  Fixture r;
+  FunctionFacts a = fn("a"), b = fn("b"), c = fn("c");
+  a.c = std::unexpected(std::string("type std::ranges::min_max_result<int *> (trusted type) is not supported yet"));
+  b.c = std::unexpected(std::string("comparison of the pointer member 'p' with another pointer "
+                                   "(not translated: the model's objects are separate)"));
+  c.c = std::unexpected(std::string("recursive type Node (not translated yet)"));
+  run(r, {a, b, c});
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "Silver does not handle type std::ranges::min_max_result<int *> "
+                                           "(trusted type) yet. Use indices to keep track of the minimum and maximum");
+  EXPECT_EQ(pork::notSilverKind(r.verdicts.at("usr:a").reason), "not supported yet");
+  EXPECT_EQ(pork::notSilverKind(r.verdicts.at("usr:b").reason), "outside Silver");
+  EXPECT_TRUE(r.verdicts.at("usr:b").reason.ends_with("(SLV-201)"));
+  EXPECT_EQ(r.verdicts.at("usr:c").reason, "Silver does not handle recursive type Node yet");
+}
+
 TEST(Silver, UntranslatableCalleeIsNamed) {
   Fixture r;
   FunctionFacts b = fn("b");
   b.c = std::unexpected(std::string("statement X is not supported"));
   run(r, {fn("a", {"b"}), b});
   // Anroparen nämner bara den anropade, inte dess hinder (de står i b:s dom).
-  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C");
-  EXPECT_EQ(r.verdicts.at("usr:b").reason, "cannot translate to C: statement X is not supported");
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "Silver does not handle 'b' yet");
+  EXPECT_EQ(r.verdicts.at("usr:b").reason, "Silver does not handle statement X yet");
   EXPECT_TRUE(r.prover.programs.empty());
 }
 
@@ -218,7 +234,7 @@ TEST(Silver, UntranslatableCalleeIsNamedWithTheCallSite) {
   FunctionFacts b = fn("b");
   b.c = std::unexpected(std::string("statement X is not supported"));
   run(r, {a, b});
-  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C (called at x.cpp:79)");
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "Silver does not handle 'b' yet (called at x.cpp:79)");
 }
 
 TEST(Silver, UntranslatableIndirectCalleeIsNamedWithTheCallThatLeadsThere) {
@@ -228,7 +244,7 @@ TEST(Silver, UntranslatableIndirectCalleeIsNamedWithTheCallThatLeadsThere) {
   FunctionFacts b = fn("b");
   b.c = std::unexpected(std::string("statement X is not supported"));
   run(r, {a, fn("h", {"b"}), b});
-  EXPECT_EQ(r.verdicts.at("usr:a").reason, "cannot translate 'b' to C (called at x.cpp:5 through 'h')");
+  EXPECT_EQ(r.verdicts.at("usr:a").reason, "Silver does not handle 'b' yet (called at x.cpp:5 through 'h')");
 }
 
 TEST(Silver, TrustedCalleeIsLeftToItsContract) {
@@ -1611,7 +1627,7 @@ TEST(Silver, UncheckedIsUnknownWithoutAList) {
   b.c = std::unexpected(std::string("pointer comparison"));
   auto verdicts = runListing(prover, {fn("a"), b});
   EXPECT_EQ(verdicts.at("usr:a").unchecked, (std::vector<std::string>{"unknown"}));
-  EXPECT_EQ(pork::notSilverKind(verdicts.at("usr:b").reason), "not supported");
+  EXPECT_EQ(pork::notSilverKind(verdicts.at("usr:b").reason), "not supported yet");
   EXPECT_EQ(verdicts.at("usr:b").unchecked, (std::vector<std::string>{"unknown"}));
 }
 

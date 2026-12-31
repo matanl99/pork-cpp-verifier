@@ -24,14 +24,14 @@ void raise(int& price) { price = 120; }
 long count_all(const std::vector<int>& values) { return static_cast<long>(values.size()); }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: std::async with a generic lambda is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle std::async with a generic lambda (SLV-159) yet
 int computed() {
   auto task = std::async([](auto amount) { return amount; }, 3);
   return task.get();
 }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle a task of std::async (std::future, STN-192) (SLV-159) yet
 int handed_on() {
   auto task = std::async(half, 8);
   auto other = std::move(task);
@@ -39,11 +39,11 @@ int handed_on() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a task of std::async (std::future, STN-192) is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle a task of std::async (std::future, STN-192) (SLV-159) yet
 std::future<int> started() { return std::async(half, 8); }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: a std::jthread with a generic lambda is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle a std::jthread with a generic lambda (SLV-159) yet
 void joined() {
   int price = 0;
   std::jthread worker([&price](auto amount) { price = amount; }, 120);
@@ -51,7 +51,7 @@ void joined() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: std::async with a copied argument for parameter 'values' is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle std::async with a copied argument for parameter 'values' (SLV-159) yet
 long workers(std::vector<int> values) {
   auto task = std::async(count_all, values);
   return task.get();

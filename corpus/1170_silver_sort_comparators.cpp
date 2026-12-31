@@ -159,7 +159,7 @@ int nan_excluded() {
 }
 
 // rules: SLV-203
-// expect: stone: not silver (not supported): cannot translate to C: std::sort with a lambda that captures by reference
+// expect: stone: not silver (not supported yet): Silver does not handle std::sort with a lambda that captures by reference
 int by_reference(std::array<int, 3> a) {
   int m = 1;
   std::sort(a.begin(), a.end(), [&m](int x, int y) { return x + m < y + m; });

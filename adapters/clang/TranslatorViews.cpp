@@ -1014,7 +1014,7 @@ std::expected<std::size_t, std::string> Translator::altIndex(const ClassTemplate
       if (found) return fail("std::variant with " + t.getAsString() + " more than once");
       found = k;
     }
-  if (!found) return fail(t.getAsString() + " is not an alternative of " + recordName(spec));
+  if (!found) return fail(t.getAsString() + " as an alternative of " + recordName(spec));
   return *found;
 }
 
@@ -1361,7 +1361,7 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, b
       ret = r;
     }
     const auto* body = dyn_cast_or_null<CompoundStmt>(op.getBody());
-    if (body == nullptr) return fail("lambda body is not a block");
+    if (body == nullptr) return fail("a lambda whose body is not a block");
     for (const Stmt* s : body->body())
       if (preCondition(s) != nullptr) return fail("PORK_PRE in a lambda");
     const std::size_t firstReach = out_.reach.size();
@@ -1452,7 +1452,7 @@ Text Translator::lambdaArgCall(const Expr* f, QualType param, const std::string&
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return fail(what + " needs a lambda");
+    if (var == nullptr || !lambdaVars_.contains(var)) return fail(what + " without a lambda");
     le = lambdaVars_.at(var);
   }
   if (param.isNull()) {
@@ -1531,8 +1531,8 @@ Text Translator::argument(const FunctionDecl& callee, unsigned i, const Expr* ar
   if (const ParmVarDecl* open = i < callee.getNumParams() && callee.getParamDecl(i)->getType()->isFunctionPointerType()
                                     ? openParameterAt(callee, i)
                                     : nullptr)
-    return fail("'" + open->getNameAsString() + "' of '" + displayName(callee) +
-                "' is a function pointer parameter whose targets are not known (STN-234)");
+    return fail("function pointer parameter '" + open->getNameAsString() + "' of '" + displayName(callee) +
+                "' whose targets are not known (STN-234)");
   // SLV-173: to a function pointer parameter (STN-223): the index of the
   // target among the parameter's targets.
   if (const FunctionDecl* def = callee.getDefinition(); def != nullptr && i < def->getNumParams() &&

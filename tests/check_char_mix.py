@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-MIX = "cannot translate to one C program: plain char is"
+MIX = "mixed plain char signedness (SLV-2): plain char is"
 
 
 def run(pork, work, include, ref_flag, impl_flag, cache):

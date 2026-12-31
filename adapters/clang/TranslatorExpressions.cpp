@@ -1380,7 +1380,7 @@ Text Translator::constantVar(const VarDecl& vd) {
   const VarDecl* init = nullptr;
   if (vd.getAnyInitializer(init) != nullptr)
     if (const APValue* v = init->evaluateValue()) return constant(*v, vd.getType());
-  return fail("variable '" + vd.getNameAsString() + "' is not a constant");
+  return fail("variable '" + vd.getNameAsString() + "' that is not a constant");
 }
 
 // from_chars_result, and to_chars_result (SLV-135), which has the same model.

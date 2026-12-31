@@ -56,5 +56,5 @@ int growth_missed() {
 }
 
 // rules: SLV-164, STN-7
-// expect: stone: not silver: cannot translate to C: call of Shape<Square>::area on an object that is not seen to be a Square
+// expect: stone: not silver: Silver does not handle call of Shape<Square>::area on an object that is not seen to be a Square
 int through_base(const Shape<Square>& shape) { return shape.area(); }

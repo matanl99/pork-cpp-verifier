@@ -12,20 +12,20 @@
 struct Bag {
   std::vector<int> items;
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto begin() const { return items.begin(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto end() const { return items.end(); }
 };
 
 struct Row {
   std::array<int, 4> cells;
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto begin() { return cells.begin(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto end() { return cells.end(); }
 };
 

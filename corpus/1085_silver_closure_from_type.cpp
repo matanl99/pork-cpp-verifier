@@ -32,7 +32,7 @@ int divides(int x) {
 }
 
 // rules: SLV-199
-// expect: stone: not silver (not supported): cannot translate to C: call of a lambda through a closure object other than the lambda expression
+// expect: stone: not silver (not supported yet): Silver does not handle call of a lambda through a closure object other than the lambda expression
 int member_closure(int x) {
   struct Box {
     decltype([](int y) { return y; }) f;

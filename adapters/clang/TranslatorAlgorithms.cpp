@@ -1410,7 +1410,7 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
       fop = **f;
       var = nullptr;
     } else {
-      return fail(n + " needs a lambda or a function object");
+      return fail(n + " without a lambda or function object");
     }
   }
   if (le != nullptr)
@@ -1591,7 +1591,7 @@ std::optional<Text> Translator::generateCall(const CallExpr& c) {
     if (!le) {
       const auto* dr = dyn_cast_or_null<DeclRefExpr>(p);
       var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-      if (!var || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda or function"));
+      if (!var || !lambdaVars_.contains(var)) return Text(fail(n + " without a lambda or function"));
       le = lambdaVars_.at(var);
     }
     const auto* op = le->getCallOperator();
@@ -1619,7 +1619,7 @@ std::optional<Text> Translator::generateCall(const CallExpr& c) {
         const auto* v = cap.capturesVariable() ? dyn_cast<VarDecl>(cap.getCapturedVar()) : nullptr;
         const Expr* e = *init++;
         if (!v || !e || cap.getCaptureKind() != LCK_ByCopy || !v->getType().getNonReferenceType()->isArithmeticType())
-          return Text(fail(n + " needs arithmetic captures by value"));
+          return Text(fail(n + " with captures other than arithmetic values copied into the lambda"));
         const std::string slot = "pork_gc" + k + "_" + std::to_string(j++);
         TRY(ct, cType(v->getType().getNonReferenceType().getUnqualifiedType()));
         TRY(value, expr(e));
@@ -1729,7 +1729,7 @@ std::optional<Text> Translator::forEachCall(const CallExpr& c) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
     if (var == nullptr || !lambdaVars_.contains(var))
-      return Text(fail(n + " needs a lambda or a function (not translated yet)"));
+      return Text(fail(n + " without a lambda or a function (not translated yet)"));
     le = lambdaVars_.at(var);
   }
   QualType et = elementOf(r);
@@ -2000,7 +2000,7 @@ std::optional<Text> Translator::transformReduceCall(const CallExpr& c) {
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
     var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return Text(fail(n + " needs a lambda (not translated yet)"));
+    if (var == nullptr || !lambdaVars_.contains(var)) return Text(fail(n + " without a lambda (not translated yet)"));
     le = lambdaVars_.at(var);
   }
   // The calls of f may come in any order: without captures they share nothing.
@@ -2422,7 +2422,7 @@ std::optional<Text> Translator::foldCall(const CallExpr& c, const VarDecl* local
   const bool withIter = n.ends_with("_with_iter");
   const bool optional = n.ends_with("_first") || n.ends_with("_first_with_iter") || n.ends_with("_last");
   if (local != nullptr && !withIter) return std::nullopt;
-  if (withIter && local == nullptr) return Text(fail(n + " needs a local for its iterator result"));
+  if (withIter && local == nullptr) return Text(fail(n + " without a local for its iterator result"));
   const unsigned end = c.getNumArgs();
   const unsigned count = optional ? 3 : 4;
   if (end != count && end != count + 1) return Text(fail(n + " with these arguments"));
@@ -4078,7 +4078,7 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     if (le == nullptr) {
       const auto* dr = dyn_cast<DeclRefExpr>(p->IgnoreParenImpCasts());
       var = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-      if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::" + out.algo + " needs a lambda");
+      if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::" + out.algo + " without a lambda");
       le = lambdaVars_.at(var);
     }
     const CXXMethodDecl* op = callOperatorFor(*le, et);
@@ -4702,7 +4702,7 @@ Text Translator::visit(const CallExpr& c) {
     if (le == nullptr) {
       const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
       var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-      if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::visit needs a lambda");
+      if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::visit without a lambda");
       le = lambdaVars_.at(var);
     }
     std::vector<std::string> vs;
@@ -4741,7 +4741,7 @@ Text Translator::visit(const CallExpr& c) {
   if (le == nullptr) {
     const auto* dr = dyn_cast<DeclRefExpr>(visitor->IgnoreParenImpCasts());
     var = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::visit needs a lambda");
+    if (var == nullptr || !lambdaVars_.contains(var)) return fail("std::visit without a lambda");
     le = lambdaVars_.at(var);
   }
   const Expr* object = c.getArg(1);

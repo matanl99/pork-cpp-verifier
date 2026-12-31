@@ -71,7 +71,7 @@ unsigned long per_draw(std::minstd_rand& g) { return 4000000000ul / g(); }
 unsigned long long per_top_bit(std::mt19937_64& g) { return 100 / (g() >> 63); }
 
 // rules: SLV-238
-// expect: stone: not silver (not supported): cannot translate to C: type std::normal_distribution
+// expect: stone: not silver (not supported yet): Silver does not handle type std::normal_distribution
 bool positive(std::mt19937& g) {
   std::normal_distribution<double> d;
   return d(g) > 0;

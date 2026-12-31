@@ -19,7 +19,7 @@ class Log {
 public:
   using Hook = std::function<void(const State&, const State&)>;
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C: constructor of type holding a std::function member (not translated yet)
+  // expect: stone: not silver: Silver does not handle constructor of type holding a std::function member yet
   explicit Log(Hook hook = {}) : hook_{std::move(hook)} {}
   // rules: SLV-118
   // expect: silver: assuming type std::function
@@ -32,13 +32,13 @@ public:
   // expect: stone: not silver (error): arithmetic overflow on signed +
   [[nodiscard]] int next() const { return n_ + 1; }
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C: call to trusted member function 'std::function<void (const State &, const State &)>::operator bool'
+  // expect: stone: not silver: Silver does not handle call to trusted member function 'std::function<void (const State &, const State &)>::operator bool'
   [[nodiscard]] bool hooked() const { return static_cast<bool>(hook_); }
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C: type std::function
+  // expect: stone: not silver: Silver does not handle type std::function
   void tick(const State& before) const { hook_(before, state_); }
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C: std::function member 'hook_' used (not translated yet)
+  // expect: stone: not silver: Silver does not handle a use of the std::function member 'hook_' yet
   int touch() const {
     (void)hook_;
     return 1;
@@ -55,14 +55,14 @@ private:
 int state_of(const Log& log) { return log.state().x % 2 + log.count() % 2; }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: local variable 'log' of type holding a std::function member (not translated yet)
+// expect: stone: not silver: Silver does not handle local variable 'log' of type holding a std::function member yet
 int fresh() {
   Log log;
   return log.count();
 }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: return value of type holding a std::function member (not translated yet)
+// expect: stone: not silver: Silver does not handle return value of type holding a std::function member yet
 Log copy_of(const Log& log) { return log; }
 
 // A local std::function stays SLV-174's.

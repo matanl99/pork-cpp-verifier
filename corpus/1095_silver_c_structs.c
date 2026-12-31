@@ -88,5 +88,5 @@ int name_at(struct Name n, int i) { return n.s[i]; }
 int name_first(struct Name n) { return n.s[0]; }
 
 // rules: SLV-200, STN-181
-// expect: stone: not silver (not supported): cannot translate to C: incomplete type struct E
+// expect: stone: not silver (not supported yet): Silver does not handle incomplete type struct E
 int opaque(const struct E *e) { return e != 0; }

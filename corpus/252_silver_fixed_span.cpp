@@ -45,7 +45,7 @@ long long sum_wide(std::span<const int, 4> s) {
 
 // Större än gränsen: översätts inte.
 // rules: SLV-67
-// expect: stone: not silver: cannot translate to C: std::span<const int, 40> with extent 40 above --vector-bound
+// expect: stone: not silver: Silver does not handle std::span<const int, 40> with extent 40 above --vector-bound
 int big(std::span<const int, 40> s) { return s[39]; }
 
 // En dynamisk span redovisas som span, inte vektor.

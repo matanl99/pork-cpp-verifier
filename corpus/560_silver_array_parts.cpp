@@ -104,7 +104,7 @@ int one_too_many(const Block& a) {
 
 // The whole array as a span is still declined (SLV-68).
 // rules: SLV-68, SLV-120
-// expect: stone: not silver: cannot translate to C: std::span from an array of 256 elements above --vector-bound + --vector-growth
+// expect: stone: not silver: Silver does not handle std::span from an array of 256 elements above --vector-bound + --vector-growth
 int whole(const Block& a) {
     return sum_upto16(std::span<const std::uint8_t>(a));
 }

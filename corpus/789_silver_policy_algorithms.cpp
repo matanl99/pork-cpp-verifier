@@ -166,7 +166,7 @@ long pairs(const std::vector<Pair>& cells) {
 
 // A trivially copyable value of the element type is assigned as bytes.
 // rules: STN-204, SLV-157
-// expect: stone: not silver: cannot translate to C: std::fill with a non-scalar element type
+// expect: stone: not silver: Silver does not handle std::fill with a non-scalar element type
 void pairs_filled(std::vector<Pair>& cells) {
   std::fill(std::execution::par, cells.begin(), cells.end(), Pair{1, 2});
 }

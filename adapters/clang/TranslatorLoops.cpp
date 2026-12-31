@@ -1412,7 +1412,7 @@ Text Translator::local(const VarDecl& vd) {
           !isTrustedCallee(*callee)) {
         if (auto why = copyChangesMeaning(vd, *call))
           return fail("const reference '" + vd.getNameAsString() + "' to the result of '" +
-                      callee->getNameAsString() + "' would be a copy in C, " + *why);
+                      callee->getNameAsString() + "' when it requires a copy, " + *why);
         TRY(x, expr(target));
         return "const " + ct + " " + name + " = " + x + ";\n";
       }
@@ -1425,7 +1425,7 @@ Text Translator::local(const VarDecl& vd) {
         bc != nullptr && t.isConstant(ctx_) &&
         (bc->getCastKind() == CK_UncheckedDerivedToBase || bc->getCastKind() == CK_DerivedToBase)) {
       if (auto why = copyChangesMeaning(vd, *bc->getSubExpr()))
-        return fail("const reference '" + vd.getNameAsString() + "' to a base would be a copy in C, " + *why);
+        return fail("const reference '" + vd.getNameAsString() + "' to a base when it requires a copy, " + *why);
       TRY(x, baseCopy(*bc, *bc->getSubExpr(), true));
       return "const " + ct + " " + name + " = " + x + ";\n";
     }
@@ -1925,7 +1925,7 @@ Text Translator::returnValue(const Expr* e) {
   if (const auto* dr = dyn_cast<DeclRefExpr>(x)) {
     const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
     if (vd == nullptr || (!nullables_.contains(vd) && !observing_.contains(vd)))
-      return fail("returned pointer is not a get_if pointer");
+      return fail("a returned pointer other than a get_if pointer");
     std::string n = varName(*vd);
     return "(" + n + " ? ((" + st + "){1, *" + n + "}) : " + none + ")";
   }
@@ -2133,7 +2133,7 @@ Text Translator::functionPointerArgument(const ParmVarDecl& param, const Expr* a
   const Expr* a = arg->IgnoreParenImpCasts();
   if (const FunctionDecl* f = namedFunction(a)) {
     auto k = indexOf(f);
-    if (!k) return fail("'" + f->getNameAsString() + "' is not a target of '" + param.getNameAsString() + "'");
+    if (!k) return fail("'" + f->getNameAsString() + "' outside the known targets of '" + param.getNameAsString() + "'");
     return std::to_string(*k);
   }
   const auto* own = functionPointerVar(a);
@@ -2142,7 +2142,7 @@ Text Translator::functionPointerArgument(const ParmVarDecl& param, const Expr* a
   std::string chain;
   for (std::size_t j = own->size(); j-- > 0;) {
     auto k = indexOf((*own)[j]);
-    if (!k) return fail("'" + (*own)[j]->getNameAsString() + "' is not a target of '" + param.getNameAsString() + "'");
+    if (!k) return fail("'" + (*own)[j]->getNameAsString() + "' outside the known targets of '" + param.getNameAsString() + "'");
     chain = chain.empty() ? std::to_string(*k)
                           : "(" + sel + " == " + std::to_string(j) + " ? " + std::to_string(*k) + " : " + chain + ")";
   }
@@ -2250,7 +2250,7 @@ Text Translator::viewCallable(const Expr* callable, const std::string& element, 
     if (lambdaVar == nullptr)
       for (const LambdaCapture& cap : le->captures())
         if (cap.getCaptureKind() != LCK_ByRef)
-          return fail("lambda in a view that captures by copy (not translated yet; name it in a local variable)");
+          return fail("lambda in a view that captures by copy (name it in a local variable)");
     const CXXMethodDecl* op = le->getCallOperator();
     if (op == nullptr || op->isExplicitObjectMemberFunction()) return fail("lambda in a view of this form");
     TRY(a, argumentFor(*op));

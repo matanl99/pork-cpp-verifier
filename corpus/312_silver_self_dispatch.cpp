@@ -18,7 +18,7 @@ PORK_INTERFACE_CONTRACT int now(const IClock& self) { PORK_POST(int r, r == 42);
 struct Wrap final : IClock {
   const IClock& inner;
   // rules: SLV-18
-  // expect: stone: not silver: cannot translate to C: reference field 'inner' bound to a const reference parameter
+  // expect: stone: not silver: Silver does not handle reference field 'inner' bound to a const reference parameter
   explicit Wrap(const IClock& i) : inner(i) {}
   // rules: SLV-18
   // expect: stone: not silver: relies on the contract of 'Wrap::now', which leads back to 'Wrap::now': recursion through contracts is not proved to terminate

@@ -72,7 +72,7 @@ void shifted(std::vector<int>& v) {
 }
 
 // rules: SLV-112
-// expect: stone: not silver: cannot translate to C: std::transform with a lambda that captures by reference
+// expect: stone: not silver: Silver does not handle std::transform with a lambda that captures by reference
 void captured(std::vector<int>& v, const int& step) {
   std::transform(v.begin(), v.end(), v.begin(), [&](int x) { return x / step; });
 }
@@ -437,7 +437,7 @@ int minus_pairs() {
 
 // A reference field shares state with the caller: not translated.
 // rules: SLV-112
-// expect: stone: not silver: cannot translate to C: std::transform with the function object Shared, which has a field that is not a scalar value (not translated yet)
+// expect: stone: not silver: Silver does not handle std::transform with the function object Shared, which has a field that is not a scalar value yet
 int shared_limit() {
   std::array<int, 2> a{5, 7};
   int k = 6;
@@ -499,7 +499,7 @@ int limit_unchanged() {
 
 // A write to a capture by reference depends on the order of the calls.
 // rules: SLV-112
-// expect: stone: not silver: cannot translate to C: std::transform with a lambda that captures by reference (the order of the calls is not fixed)
+// expect: stone: not silver: Silver does not handle std::transform with a lambda that captures by reference (the order of the calls is not fixed)
 int count_calls() {
   std::array<int, 3> a{1, 5, 9};
   int count = 0;
@@ -511,7 +511,7 @@ int count_calls() {
 }
 
 // rules: SLV-112
-// expect: stone: not silver: cannot translate to C: std::transform with a lambda that captures by reference (the order of the calls is not fixed)
+// expect: stone: not silver: Silver does not handle std::transform with a lambda that captures by reference (the order of the calls is not fixed)
 int count_calls_inside() {
   std::array<int, 3> a{1, 5, 9};
   int k = 1;

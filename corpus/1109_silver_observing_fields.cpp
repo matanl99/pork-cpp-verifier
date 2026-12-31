@@ -95,11 +95,11 @@ int held(int a) {
 }
 
 // rules: SLV-201
-// expect: stone: not silver (not supported): cannot translate to C: comparison of the pointer member 'p' with another pointer (not translated: the model's objects are separate)
+// expect: stone: not silver (outside Silver): comparison of the pointer member 'p' with another pointer: the model separates objects that may alias in the caller (SLV-201)
 bool same(const Ref& r, const Ref& q) { return r.p == q.p; }
 
 // rules: SLV-201
-// expect: stone: not silver (not supported): cannot translate to C: the value of the pointer member 'p' (not translated: only null, &x, a pointer member or a pointer parameter)
+// expect: stone: not silver (not supported yet): Silver does not handle the value of the pointer member 'p' (use null, &x, a pointer member or a pointer parameter)
 int from_get_if(const std::variant<int, V>& x) {
   Ref r;
   r.p = std::get_if<V>(&x);

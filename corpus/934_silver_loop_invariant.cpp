@@ -79,7 +79,7 @@ int never_holds(const std::vector<int>& commands) {
 }
 
 // rules: SLV-125
-// expect: stone: not silver (not supported): cannot translate to C: PORK_LOOP_INVARIANT other than as the first statement of a loop body
+// expect: stone: not silver (not supported yet): Silver does not handle PORK_LOOP_INVARIANT other than as the first statement of a loop body
 int lift_later(const std::vector<int>& commands) {
   int floor = 1;
   for (int cmd : commands) {

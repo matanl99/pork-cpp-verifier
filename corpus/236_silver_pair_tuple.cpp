@@ -105,7 +105,7 @@ int binding_struct(Point& p) {
 }
 
 // rules: SLV-56
-// expect: stone: not silver: cannot translate to C: ordering of double
+// expect: stone: not silver: Silver does not handle ordering of double
 bool order_double(std::pair<double, int> a, std::pair<double, int> b) { return a < b; }
 
 #ifdef PORK_RUN

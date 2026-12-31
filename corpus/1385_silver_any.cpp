@@ -57,11 +57,11 @@ double as_double(std::any a) {
 }
 
 // rules: SLV-235
-// expect: stone: not silver (not supported): cannot translate to C: std::any_cast of a pointer to std::any
+// expect: stone: not silver (not supported yet): Silver does not handle std::any_cast of a pointer to std::any
 const int* peek(const std::any& a) { return std::any_cast<int>(&a); }
 
 // rules: SLV-235
-// expect: stone: not silver (not supported): cannot translate to C: call to trusted member function 'std::any::reset'
+// expect: stone: not silver (not supported yet): Silver does not handle call to trusted member function 'std::any::reset'
 bool cleared(std::any& a) {
   a.reset();
   return a.has_value();

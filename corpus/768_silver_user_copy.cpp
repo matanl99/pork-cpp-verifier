@@ -91,7 +91,7 @@ struct Pair {
 };
 
 // rules: SLV-40
-// expect: stone: not silver: cannot translate to C: implicit copy or move of Pair, which runs a user-provided copy or move constructor
+// expect: stone: not silver: Silver does not handle implicit copy or move of Pair, which runs a user-provided copy or move constructor
 int enclosing(int x) {
   Stamped s{x};
   Pair p{Stamped{0}, 1};

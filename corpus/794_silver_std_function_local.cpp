@@ -227,7 +227,7 @@ int summed_digits_wrong(const std::vector<int>& v) {
 
 // std::transform has no fixed order of calls.
 // rules: SLV-174
-// expect: stone: not silver (not supported): cannot translate to C: std::function 'count' with a lambda that captures by reference
+// expect: stone: not silver (not supported yet): Silver does not handle std::function 'count' with a lambda that captures by reference
 int counted_in_transform(const std::vector<int>& v) {
     PORK_PRE(v.size() <= 4);
     int seen = 0;

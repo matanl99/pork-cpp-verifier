@@ -128,7 +128,7 @@ int two_instances() {
 }
 
 // rules: SLV-95
-// expect: stone: not silver: cannot translate to C: std::accumulate with a lambda that captures by reference (not translated yet)
+// expect: stone: not silver: Silver does not handle std::accumulate with a lambda that captures by reference yet
 int scaled(std::array<int, 3> v) {
   PORK_PRE(v[0] >= 0 && v[0] < 100 && v[1] >= 0 && v[1] < 100 && v[2] >= 0 && v[2] < 100);
   int k = 2;

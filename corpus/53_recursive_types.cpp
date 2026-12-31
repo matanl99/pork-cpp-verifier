@@ -14,7 +14,7 @@ struct Node {
 };
 
 // rules: STN-63
-// expect: stone: not silver: cannot translate to C: recursive type Node (not translated yet)
+// expect: stone: not silver: Silver does not handle recursive type Node yet
 int value(const Node& n) { return n.v; }
 
 // rules: STN-63
@@ -43,7 +43,7 @@ struct WithPointer {
 // Ett pekarfält gör inte längre typen till annat än en värdetyp med lån (STN-172);
 // Silver translates the pointer field as a placeholder (SLV-117), but the type is recursive.
 // rules: STN-63, STN-172, SLV-117
-// expect: stone: not silver: cannot translate to C: recursive type WithPointer (not translated yet)
+// expect: stone: not silver: Silver does not handle recursive type WithPointer yet
 int first(const WithPointer& w) { return static_cast<int>(w.more.size()); }
 
 // Samma typ två gånger utan rekursion är ingen rekursion.

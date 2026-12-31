@@ -127,7 +127,7 @@ struct EmplacePoint {
   int y;
 };
 // rules: SLV-53
-// expect: stone: not silver: cannot translate to C: std::vector::emplace_back is not supported
+// expect: stone: not silver: Silver does not handle std::vector::emplace_back yet
 int emplace_two_arguments() {
   std::vector<EmplacePoint> v;
   v.emplace_back(1, 2);

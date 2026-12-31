@@ -77,7 +77,7 @@ int as_digit(unsigned x) {
 
 // Not translated: a buffer that is a parameter or a long double.
 // rules: SLV-135
-// expect: stone: not silver: cannot translate to C: std::to_chars other than
+// expect: stone: not silver: Silver does not handle std::to_chars other than
 int into_parameter(std::array<char, 16>& b, int x) {
   const auto [end, ec] = std::to_chars(b.data(), b.data() + b.size(), x);
   return ec == std::errc{} ? 1 : 0;
@@ -90,7 +90,7 @@ int in_hex(int x) {
   return ec == std::errc{} ? 1 : 0;
 }
 // rules: SLV-135
-// expect: stone: not silver: cannot translate to C: std::to_chars other than
+// expect: stone: not silver: Silver does not handle std::to_chars other than
 int long_double(long double x) {
   std::array<char, 64> b{};
   const auto [end, ec] = std::to_chars(b.data(), b.data() + b.size(), x);

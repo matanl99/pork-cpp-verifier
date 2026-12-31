@@ -64,7 +64,7 @@ struct Body {
 
   // Two pointers compared: not translated.
   // rules: SLV-117, SLV-201
-  // expect: stone: not silver (not supported): cannot translate to C: comparison of the pointer member 'shape' with another pointer (not translated: the model's objects are separate)
+  // expect: stone: not silver (outside Silver): comparison of the pointer member 'shape' with another pointer: the model separates objects that may alias in the caller (SLV-201)
   bool same_shape(const Body& o) const { return shape == o.shape; }
 };
 

@@ -86,7 +86,7 @@ int not_left_by_one() {
 }
 
 // rules: SLV-228
-// expect: projected: stone: not silver (not supported): cannot translate to C: std::ranges::remove with a projection or comparator (not translated yet)
+// expect: projected: stone: not silver (not supported yet): Silver does not handle std::ranges::remove with a projection or comparator yet
 int projected(std::vector<int>& cells) {
   std::ranges::remove(cells, 0, [](int x) { return x / 2; });
   return 0;

@@ -87,7 +87,7 @@ void chained() {
 }
 
 // rules: SLV-183
-// expect: stone: not silver: cannot translate to C: std::vector::append_range of a temporary (name the range in a local first)
+// expect: stone: not silver: Silver does not handle std::vector::append_range of a temporary (name the range in a local first)
 void other_temporary(std::span<const int> s) {
   std::vector<int> v;
   v.append_range(std::span<const int>(s));

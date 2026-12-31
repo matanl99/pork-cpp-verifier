@@ -1100,7 +1100,7 @@ Text Translator::stmt(const Stmt* s) {
       if (vd == nullptr)
         return fail("local declaration of " + std::string(decl->getDeclKindName()) + " " +
                     (isa<NamedDecl>(decl) ? "'" + cast<NamedDecl>(decl)->getNameAsString() + "' " : "") + "at " +
-                    where(decl->getLocation()) + " is not supported; move it out of the function");
+                    where(decl->getLocation()) + " (move it out of the function)");
       TRY(v, local(*vd));
       out += at + v;
       // SLV-159: a deferred task that writes ran only if it was fetched
@@ -1425,7 +1425,7 @@ std::optional<Text> Translator::caughtObject(const Expr* e) {
   if (const auto* dr = dyn_cast<DeclRefExpr>(x))
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && caught_.contains(vd))
       return Text(fail("the exception object '" + vd->getNameAsString() +
-                       "' of a handler is translated only in e.what()"));
+                       "' of a handler outside e.what()"));
   return std::nullopt;
 }
 
@@ -1484,7 +1484,7 @@ Text Translator::tryStmt(const CXXTryStmt& ts, const std::string& at) {
     if (named) {
       if (ownWhatAt[k])
         return fail("the exception object '" + e->getNameAsString() +
-                    "' of a handler may be of a class that overrides what() (not translated yet)");
+                    "' of a handler that may be of a class that overrides what() (not translated yet)");
       std::string w = "pork_what_" + std::to_string(id) + "_" + std::to_string(k);
       enter = "char " + w + " = " + nondet("char") + ";\n";
       caught_[e] = w;

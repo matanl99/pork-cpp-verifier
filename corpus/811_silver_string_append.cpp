@@ -55,7 +55,7 @@ int appended_past_bound() {
 
 // The reference append returns is not translated.
 // rules: SLV-35
-// expect: stone: not silver (not supported): cannot translate to C: local reference to std::basic_string<char>::append is not supported
+// expect: stone: not silver (not supported yet): Silver does not handle local reference to std::basic_string<char>::append yet
 int appended_reference() {
   std::string s = "ab";
   std::string& r = s.append("c");

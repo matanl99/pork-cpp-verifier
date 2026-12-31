@@ -39,7 +39,7 @@ bool duplicates_kept() {
 }
 
 // rules: SLV-186
-// expect: stone: not silver (not supported): cannot translate to C: std::flat_set<int>::find, which gives an iterator
+// expect: stone: not silver (not supported yet): Silver does not handle std::flat_set<int>::find, which gives an iterator
 int find_gives_an_iterator() {
   std::flat_set<int> s{1, 2};
   return *s.find(2);

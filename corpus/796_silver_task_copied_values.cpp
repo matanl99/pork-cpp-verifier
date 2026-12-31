@@ -160,7 +160,7 @@ int copy_with_token() {
 }
 
 // rules: SLV-159
-// expect: stone: not silver: cannot translate to C: std::async with a copied argument for parameter 'h' is not translated yet (SLV-159)
+// expect: stone: not silver: Silver does not handle std::async with a copied argument for parameter 'h' (SLV-159) yet
 long owner_copied() {
   Holder h{{1, 2, 3}};
   auto task = std::async(count_items, h);

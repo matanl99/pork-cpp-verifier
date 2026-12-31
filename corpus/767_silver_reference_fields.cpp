@@ -86,7 +86,7 @@ int copied(int a) {
 }
 
 // rules: SLV-162, STN-158
-// expect: stone: not silver: cannot translate to C: initializer list of a class with a reference field bound to something other than a local
+// expect: stone: not silver: Silver does not handle initializer list of a class with a reference field bound to something other than a local
 int from_const_reference(const int& a) {
   View v{a};
   return v.value;

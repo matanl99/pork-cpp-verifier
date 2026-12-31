@@ -144,7 +144,7 @@ def category(verdict, detail, violated):
         return "caught" if violated else "imprecise"
     if "no answer" in detail or "model limit" in detail or "timeout" in detail:
         return "timeout"
-    if "not supported" in detail:
+    if "not supported" in detail or "outside Silver" in detail:
         return "unsupported"
     if "callee" in detail or "relies on" in detail:
         return "callee"

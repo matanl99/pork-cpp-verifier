@@ -40,7 +40,7 @@ if "--silver" in sys.argv:
                    "--no-silver-cache", "--silver-timeout=5", "--jobs=1")
     assert rows["immediate"].startswith("silver"), rows["immediate"]
     for name in stone_only:
-        assert rows[name].startswith("stone: not silver (not supported)"), (name, rows[name])
+        assert rows[name].startswith("stone: not silver (not supported yet)"), (name, rows[name])
     sys.exit(0)
 
 rows = analyze(source, "--jobs=1")

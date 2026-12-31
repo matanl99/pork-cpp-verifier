@@ -91,7 +91,7 @@ int merge_unsorted() {
 }
 
 // rules: SLV-126
-// expect: stone: not silver: cannot translate to C: std::list::sort while an iterator, reference or pointer into the list is held
+// expect: stone: not silver: Silver does not handle std::list::sort while an iterator, reference or pointer into the list is held
 int first_held_across_sort(Scores& s) {
   if (s.empty()) return 0;
   auto first = s.begin();

@@ -232,7 +232,7 @@ struct Pinger final : Port {
 // expect: stone: not silver: no contract for 'Port::ping (interface contract)'
 void use_port(Port& p) { p.ping(); }
 // rules: SLV-46
-// expect: stone: not silver: cannot translate to C: conversion to the non-const base class Port (not translated yet)
+// expect: stone: not silver: Silver does not handle conversion to the non-const base class Port yet
 void port_caller(Pinger& p) { use_port(p); }
 
 // A const method of the base on `this` in the derived class, qualified or

@@ -49,7 +49,7 @@ int assumed_bird(const Animal& a) { return expect_value(is_bird(a), 1); }
 int always_animal(const Bird& b) { return expect_value(dynamic_cast<const Animal*>(&b) == nullptr ? 0 : 1, 1); }
 
 // rules: SLV-165, STN-89
-// expect: stone: not silver: cannot translate to C: dynamic_cast used other than in a test for null
+// expect: stone: not silver: Silver does not handle dynamic_cast used other than in a test for null
 int legs_of_bird(const Animal& a) {
   if (const auto* b = dynamic_cast<const Bird*>(&a)) return b->legs();
   return 0;

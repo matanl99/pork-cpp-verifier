@@ -468,13 +468,12 @@ TEST(Receipt, SaysWhyAFunctionOfItHasNoContract) {
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'lib::bump' (+1 more)", receipts),
             "calls 'lib::bump', which is stone but not silver in the receipt of liba.a (+1 more)");
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'lib::step'", receipts),
-            "calls 'lib::step', silver in the receipt of liba.a, but the receipt carries no contract for it");
+            "call to 'lib::step' (SLV-21): the receipt of liba.a records silver without a contract");
   // a function no receipt names keeps the reason of SLV-21
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'other'", receipts), "no contract for 'other'");
   EXPECT_EQ(pork::notSilverKind("calls 'lib::bump', which is stone but not silver in the receipt of liba.a"), "callee");
-  EXPECT_EQ(pork::notSilverKind("calls 'lib::step', silver in the receipt of liba.a, but the receipt carries no "
-                                "contract for it"),
-            "not supported");
+  EXPECT_EQ(pork::notSilverKind(pork::explainReceiptContracts("no contract for 'lib::step'", receipts)),
+            "outside Silver");
 }
 
 TEST(Receipt, TellsOverloadsApartByTheUsrOfTheCall) {
@@ -485,7 +484,7 @@ TEST(Receipt, TellsOverloadsApartByTheUsrOfTheCall) {
   ASSERT_TRUE(r.has_value()) << r.error();
   Receipts receipts{{*r}};
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", "usr:l"}}),
-            "calls 'scale', silver in the receipt of liba.a, but the receipt carries no contract for it");
+            "call to 'scale' (SLV-21): the receipt of liba.a records silver without a contract");
   EXPECT_EQ(pork::explainReceiptContracts("no contract for 'scale'", receipts, {{"scale", "usr:i"}}),
             "calls 'scale', which is stone but not silver in the receipt of liba.a");
   // without the usr (or with both overloads called), the name does not say

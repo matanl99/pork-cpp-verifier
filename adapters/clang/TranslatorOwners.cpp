@@ -828,14 +828,14 @@ Text Translator::writablePointerAlias(QualType root, const std::string& name) {
     std::string why = "the writable pointer member '" + w.field->getNameAsString() + "' of " + name;
     std::string reason;
     if (w.many) {
-      reason = why + " is in each element of an array or container, and the elements' pointers may point to the "
+      reason = why + " when it is in each element of an array or container, and the elements' pointers may point to the "
                      "same object (not translated yet)";
     } else if (holdsPart(root, w.type, 0)) {
-      reason = why + " may point into " + name + " itself (not translated yet)";
+      reason = why + " when it may point into " + name + " itself (not translated yet)";
     } else {
       for (std::size_t j = 0; j < targets.size() && reason.empty(); ++j)
         if (j != i && (holdsPart(targets[j].type, w.type, 0) || holdsPart(w.type, targets[j].type, 0)))
-          reason = why + " may point to the same object as '" + targets[j].field->getNameAsString() +
+          reason = why + " when it may point to the same object as '" + targets[j].field->getNameAsString() +
                    "' (not translated yet)";
     }
     // A placeholder as before (SLV-117): a function that does not use the
@@ -1077,7 +1077,7 @@ bool Translator::nullConstant(const Expr* e) {
 
 Text Translator::unusedPointerUse(const FieldDecl& f) {
   if (functionMember(&f))  // SLV-118: not called, tested, copied or assigned
-    return fail("std::function member '" + f.getNameAsString() + "' used (not translated yet)");
+    return fail("a use of the std::function member '" + f.getNameAsString() + "'");
   if (auto a = aliasedPointers_.find(&f); a != aliasedPointers_.end()) return fail(a->second);
   return fail("pointer member '" + f.getNameAsString() + "' of type " + f.getType().getAsString() +
               " (not translated yet)");
@@ -1097,13 +1097,13 @@ Text Translator::observedPointerValue(const std::string& name, const Expr* e) {
   const auto* dr = dyn_cast<DeclRefExpr>(v);
   const auto* pv = dr != nullptr ? dyn_cast<ParmVarDecl>(dr->getDecl()) : nullptr;
   if (u != nullptr && u->getOpcode() == UO_AddrOf && addressOfCopy(u->getSubExpr()))
-    return fail("the address of a parameter passed as a copy in C, stored in the pointer member '" +
+    return fail("the address of a parameter passed by copy, stored in the pointer member '" +
                 name + "' (not translated)");
   if ((u != nullptr && u->getOpcode() == UO_AddrOf) || observedPointerRead(v) != nullptr ||
       (pv != nullptr && observing_.contains(pv)))
     return expr(e);
   return fail("the value of the pointer member '" + name +
-              "' (not translated: only null, &x, a pointer member or a pointer parameter)");
+              "' (use null, &x, a pointer member or a pointer parameter)");
 }
 
 // Is x (in `&x`) part of an object that is a copy in C: a `const T&`

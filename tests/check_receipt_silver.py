@@ -16,7 +16,7 @@ is arbitrary. It checks
     calls another function),
   - bumped calls bump, which is stone but not silver in the receipt
     (callee), and decremented calls decrement, silver in the receipt but
-    without a contract there (not supported),
+    without a contract there (outside Silver under SLV-21),
   - the same verdicts with the library's sources, apart from what only the
     body shows,
   - in C, the same two reasons for functions with a pointer parameter, of
@@ -88,8 +88,8 @@ def c_receipt_reasons(pork, d, include):
             v[m.group(1)] = m.group(2)
     expect(v, "put_sum", "stone: not silver (callee): calls 'add_to', which is stone but not silver in the receipt "
                          "of libptr.a")
-    expect(v, "put_first", "stone: not silver (not supported): calls 'put_one', silver in the receipt of libptr.a, "
-                           "but the receipt carries no contract for it")
+    expect(v, "put_first", "stone: not silver (outside Silver): call to 'put_one' (SLV-21): "
+               "the receipt of libptr.a records silver without a contract")
 
 
 def two_directories(pork, d, src, include):
@@ -174,8 +174,8 @@ def main():
         expect(v, "halved", "silver: assuming receipt libdivide.a")
         expect(v, "bumped", "stone: not silver (callee): calls 'divide::bump', which is stone but not silver "
                             "in the receipt of libdivide.a")
-        expect(v, "decremented", "stone: not silver (not supported): calls 'divide::decrement', silver in the "
-                                 "receipt of libdivide.a, but the receipt carries no contract for it")
+        expect(v, "decremented", "stone: not silver (outside Silver): call to 'divide::decrement' (SLV-21): "
+               "the receipt of libdivide.a records silver without a contract")
 
         # Receipts written before contract hashes carry the same verdicts.
         receipt.write_text(re.sub(r"^# contract .*\n", "", text, flags=re.M))

@@ -105,7 +105,9 @@ file:line:col: name: not-stone: <reason> [HLP-…]
 
 The `<kind>` of a function that is not silver is one of `error` (a finding),
 `contradiction` (the preconditions can never hold), `model limit`,
-`not supported`, `callee` (it relies on a function that is not proved) or
+`not supported yet` (missing implementation), `outside Silver` (a named
+rule excludes the form), `not supported` (for example a missing contract),
+`callee` (it relies on a function that is not proved) or
 `no answer` (the prover gave no answer within the limits). Only `error` and
 `contradiction` are answers about the code. The others mean that the
 function was not checked, and a line under the verdict names what was left

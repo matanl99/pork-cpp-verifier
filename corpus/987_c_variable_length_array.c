@@ -102,7 +102,7 @@ int next_array(size_t n, const unsigned char (*b)[n]) {
 
 // Other uses of the pointer are Stone, not translated to C yet.
 // rules: STN-254
-// expect: stone: not silver (not supported): cannot translate to C: a pointer to an array of variable length used other than as (*a)[k] or an argument (not translated yet)
+// expect: stone: not silver (not supported yet): Silver does not handle a pointer to an array of variable length used other than as (*a)[k] or an argument yet
 int is_null(size_t n, const unsigned char (*b)[n]) {
   return b == 0;
 }

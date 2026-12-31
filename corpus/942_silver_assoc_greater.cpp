@@ -66,7 +66,7 @@ int first_string(std::set<std::string, std::greater<std::string>> s) {
 
 // The transparent std::greater<> is not translated yet.
 // rules: SLV-58
-// expect: stone: not silver (not supported): cannot translate to C: std::set with a custom comparison or hash
+// expect: stone: not silver (not supported yet): Silver does not handle std::set with a custom comparison or hash
 int transparent(const std::set<int, std::greater<>>& s) {
   return s.empty() ? 0 : *s.begin();
 }

@@ -51,7 +51,7 @@ int thrown_when_full(int x) {
 }
 
 // rules: SLV-147
-// expect: stone: not silver: cannot translate to C: std::inplace_vector::try_push_back with an argument that is computed (not translated yet)
+// expect: stone: not silver: Silver does not handle std::inplace_vector::try_push_back with an argument that is computed yet
 int computed_argument(int x, int y) {
   std::inplace_vector<int, 1> v;
   v.try_push_back(x);

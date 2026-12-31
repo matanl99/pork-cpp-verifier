@@ -1470,14 +1470,14 @@ Text Translator::call(const CallExpr& c) {
     unsigned pi = i - first;
     if (pi >= callee->getNumParams()) {
       if (std::string out = pork::cOutputName(*callee); !out.empty())  // SLV-108
-        return fail("'" + out + "' whose result is used (translated as a statement of its own only)");
+        return fail("the return value of '" + out + "' (use the call as a statement on its own)");
       return fail("variadic call");
     }
     QualType pt = callee->getParamDecl(pi)->getType();
     const FunctionDecl* def = callee->getDefinition();
     if (const ParmVarDecl* open = pt->isFunctionPointerType() ? openParameterAt(*callee, pi) : nullptr)
-      return fail("'" + open->getNameAsString() + "' of '" + displayName(*callee) +
-                  "' is a function pointer parameter whose targets are not known (STN-234)" + openTargetsHint());
+      return fail("function pointer parameter '" + open->getNameAsString() + "' of '" + displayName(*callee) +
+                  "' whose targets are not known (STN-234)" + openTargetsHint());
     if (pt->isFunctionPointerType() && def != nullptr && localFunctionPointer(*def->getParamDecl(pi))) {
       TRY(a, functionPointerArgument(*def->getParamDecl(pi), c.getArg(i)));  // SLV-173
       add(a);
@@ -2063,7 +2063,7 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
       TRY(x, defaultValue(*sub->getDefinition()));
       v = x;
     } else {
-      return fail("field '" + f->getNameAsString() + "' of " + recordName(rd) + " has no initializer");
+      return fail("field '" + f->getNameAsString() + "' of " + recordName(rd) + " without an initializer");
     }
     parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
     fields.emplace_back(f->getNameAsString(), v);

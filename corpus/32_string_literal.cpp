@@ -70,5 +70,5 @@ void pointer_choice(bool b) { print_line(b ? "yes" : "no"); }
 // == between pointers (STN-39); whether the two literals are one object is
 // unspecified, not undefined.
 // rules: STN-39
-// expect: stone: not silver: cannot translate to C: pointer comparison
+// expect: stone: not silver: Silver does not handle pointer comparison
 bool same_literal() { return "a" == "a"; }

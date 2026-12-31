@@ -92,7 +92,7 @@ int modify_while_borrowed(std::vector<Planned>& planned) {
 // Pekaren får flyttas till ett annat objekt (lånemodellen följer det nya
 // lånet). Silver översätter inte tilldelning av pekare än.
 // rules: STN-39, STN-62, SLV-2
-// expect: stone: not silver: cannot translate to C: assignment to a pointer
+// expect: stone: not silver: Silver does not handle assignment to a pointer
 int reseat(const Planned& a, const Planned& b) {
   // The first pointer is never read (BRZ: the result of a `const T*`
   // function points into its arguments, STN-11).
@@ -130,7 +130,7 @@ const Pass* from_local(const Planned& p) { Planned local = p; return std::get_if
 // A writable pointer into a writable reference parameter: Stone, but Silver
 // does not translate it yet.
 // rules: STN-11, SLV-41
-// expect: stone: not silver (not supported): cannot translate to C: return type Pass * (a writable pointer, not translated yet)
+// expect: stone: not silver (not supported yet): Silver does not handle return type Pass * (a writable pointer) yet
 Pass* mutable_pointer(Planned& p) { return std::get_if<Pass>(&p.cmd); }
 
 struct Holder {

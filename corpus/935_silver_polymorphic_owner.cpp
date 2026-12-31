@@ -96,14 +96,14 @@ int moved_on() {
 }
 
 // rules: SLV-190
-// expect: stone: not silver: cannot translate to C: std::unique_ptr::operator-> of a std::unique_ptr to a polymorphic type, other than for a dispatching call (not translated yet)
+// expect: stone: not silver: Silver does not handle std::unique_ptr::operator-> of a std::unique_ptr to a polymorphic type, other than for a dispatching call yet
 int not_dispatching() {
   std::unique_ptr<Shape> s = std::make_unique<Square>();
   return s->per_side();
 }
 
 // rules: SLV-190
-// expect: stone: not silver: cannot translate to C: member of an object owned by a std::unique_ptr to a polymorphic type (not translated yet)
+// expect: stone: not silver: Silver does not handle member of an object owned by a std::unique_ptr to a polymorphic type yet
 int a_member() {
   std::unique_ptr<Shape> s = std::make_unique<Square>();
   return s->sides;

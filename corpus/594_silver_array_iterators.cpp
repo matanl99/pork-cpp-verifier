@@ -177,7 +177,7 @@ int sum_reversed_at(const std::array<int, 4>& a, int k) {
 
 // Positions of two arrays are not compared in the model.
 // rules: SLV-134
-// expect: stone: not silver: cannot translate to C: comparison of iterators into different std::arrays
+// expect: stone: not silver: Silver does not handle comparison of iterators into different std::arrays
 bool same_start(const std::array<int, 3>& a, const std::array<int, 3>& b) { return a.begin() == b.begin(); }
 
 #ifdef PORK_RUN

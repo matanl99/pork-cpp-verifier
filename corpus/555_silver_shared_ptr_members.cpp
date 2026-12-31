@@ -29,7 +29,7 @@ class Glyph {
 
   // The member itself, also a null test: not translated.
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C
+  // expect: stone: not silver: Silver does not handle
   bool styled() const { return style_ != nullptr; }
 
  private:
@@ -47,7 +47,7 @@ struct Cell {
 
   // Assigning the whole object drops the old reference.
   // rules: SLV-118
-  // expect: stone: not silver: cannot translate to C: assignment to an object of type holding a std::shared_ptr (not translated yet)
+  // expect: stone: not silver: Silver does not handle assignment to an object of type holding a std::shared_ptr yet
   void reset() { *this = Cell{}; }
 };
 
@@ -67,7 +67,7 @@ int first_width(std::vector<Cell>& row) { return row.empty() ? 0 : row[0].width;
 
 // A copy is destroyed at the end of the block.
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: local variable 'c' of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle local variable 'c' of type holding a std::shared_ptr yet
 int copied_width(const std::vector<Cell>& row) {
   if (row.empty()) return 0;
   Cell c = row[0];
@@ -75,24 +75,24 @@ int copied_width(const std::vector<Cell>& row) {
 }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: parameter by value of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle parameter by value of type holding a std::shared_ptr yet
 int by_value(Cell c) { return c.width; }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: return value of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle return value of type holding a std::shared_ptr yet
 Cell blank() { return Cell{}; }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: call to 'std::vector<Cell>::pop_back' on an object of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle call to 'std::vector<Cell>::pop_back' on an object of type holding a std::shared_ptr yet
 void drop_last(std::vector<Cell>& row) {
   if (!row.empty()) row.pop_back();
 }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: call to 'std::swap' with an object of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle call to 'std::swap' with an object of type holding a std::shared_ptr yet
 void exchange(Cell& a, Cell& b) { std::swap(a, b); }
 
 // A function of the program that drops one is found when it is translated.
 // rules: SLV-118
-// expect: stone: not silver: cannot translate 'Cell::reset' to C
+// expect: stone: not silver: Silver does not handle 'Cell::reset' yet
 void wipe(Cell& c) { c.reset(); }

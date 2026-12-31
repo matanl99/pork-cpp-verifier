@@ -37,9 +37,9 @@ unsigned long percent(double rate, const std::string& name) {
 }
 
 // rules: SLV-114
-// expect: stone: not silver: cannot translate to C: std::format with a dynamic width or precision
+// expect: stone: not silver: Silver does not handle std::format with a dynamic width or precision
 std::string padded(int x, int w) { return std::format("{:{}}", x, w); }
 
 // rules: SLV-114
-// expect: stone: not silver: cannot translate to C: std::format with more fixed text than the string bound
+// expect: stone: not silver: Silver does not handle std::format with more fixed text than the string bound
 std::string long_text(int x) { return std::format("a fixed text that is long: {}", x); }

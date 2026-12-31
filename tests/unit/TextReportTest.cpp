@@ -360,8 +360,8 @@ TEST(TextReport, NotSilverKindFromTheReason) {
   EXPECT_EQ(notSilverKind("'g' does not fit the model (called at a.cpp:9)"), "model limit");
   EXPECT_EQ(notSilverKind("prover failed: cbmc timed out after 10 s (raise --silver-timeout)"), "no answer");
   EXPECT_EQ(notSilverKind("not proved in this run (not chosen by --silver-function)"), "no answer");
-  EXPECT_EQ(notSilverKind("cannot translate to C: std::to_chars other than (first, last, value)"), "not supported");
-  EXPECT_EQ(notSilverKind("not translated to C 'g'"), "not supported");
+  EXPECT_EQ(notSilverKind("Silver does not handle std::to_chars other than (first, last, value) yet"), "not supported yet");
+  EXPECT_EQ(notSilverKind("Silver does not handle 'g' yet"), "not supported yet");
   EXPECT_EQ(notSilverKind("no contract for 'g'"), "not supported");
   EXPECT_EQ(notSilverKind("relies on the unproven postcondition of 'g'"), "callee");
   EXPECT_EQ(notSilverKind("the comparator 'Less' is not shown to be a strict weak order (its order is not proved)"),
@@ -486,7 +486,7 @@ TEST(TextReportColor, HourglassOnlyWhenTheProverGaveNoAnswer) {
             third + " " + hourglass + " a.cpp:3:5: ns::f: " + green + "bronze" + reset + ": " + bold +
                 "not silver" + reset + " (no answer): prover failed: timeout after 10 s\n");
   EXPECT_EQ(coloured(notSilver("overflow")).out.find(hourglass), std::string::npos);
-  EXPECT_EQ(coloured(notSilver("cannot translate to C: x")).out.find(hourglass), std::string::npos);
+  EXPECT_EQ(coloured(notSilver("Silver does not handle x yet")).out.find(hourglass), std::string::npos);
   EXPECT_EQ(coloured(notSilver("prover failed: timeout"), pork::VerdictStyle::word).out.find(hourglass),
             std::string::npos);
 }
@@ -1072,34 +1072,34 @@ TEST(TextReport, LimitOfTheModel) {
                       "--unwind) or is dead code",
                       false, 16),
             "reachability (cbmc): bounds 16 elements; rerun with --silver-function=ns::f --vector-bound=32");
-  EXPECT_EQ(limitLine("cannot translate to C: std::span from an array of 64 elements above --vector-bound + "
-                      "--vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::span from an array of 64 elements above --vector-bound + "
+                      "--vector-growth yet"),
             "translation (pork): 64 elements; rerun with --silver-function=ns::f --vector-bound=64");
   // The size of a span is in its type, the length of a string in characters.
-  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 48> with extent 48 above --vector-bound + "
-                      "--vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::span<const unsigned char, 48> with extent 48 above --vector-bound + "
+                      "--vector-growth yet"),
             "translation (pork): 48 elements; rerun with --silver-function=ns::f --vector-bound=48");
-  EXPECT_EQ(limitLine("cannot translate to C: std::string(b.data(), r.ptr) of up to 40 characters, above "
-                      "--vector-bound + --vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::string(b.data(), r.ptr) of up to 40 characters, above "
+                      "--vector-bound + --vector-growth yet"),
             "translation (pork): 40 characters; rerun with --silver-function=ns::f --vector-bound=40");
   // --vector-bound is an unsigned, with --vector-growth added to it: the
   // largest size that gets the advice is half its range.
-  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 2147483647> with extent 2147483647 above "
-                      "--vector-bound + --vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::span<const unsigned char, 2147483647> with extent 2147483647 above "
+                      "--vector-bound + --vector-growth yet"),
             "translation (pork): 2147483647 elements; rerun with --silver-function=ns::f --vector-bound=2147483647");
-  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 2147483648> with extent 2147483648 above "
-                      "--vector-bound + --vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::span<const unsigned char, 2147483648> with extent 2147483648 above "
+                      "--vector-bound + --vector-growth yet"),
             "translation (pork): 2147483648 elements");
-  EXPECT_EQ(limitLine("cannot translate to C: std::span<const unsigned char, 4294967296> with extent 4294967296 above "
-                      "--vector-bound + --vector-growth"),
+  EXPECT_EQ(limitLine("Silver does not handle std::span<const unsigned char, 4294967296> with extent 4294967296 above "
+                      "--vector-bound + --vector-growth yet"),
             "translation (pork): 4294967296 elements");
 }
 
 // A size no option holds: the line and --verdicts-out name no option.
 TEST(TextReport, LimitOfASizeNoOptionHolds) {
   auto v = pork::Verdict::stone();
-  v.reason = "cannot translate to C: std::span<const unsigned char, 4294967296> with extent 4294967296 above "
-             "--vector-bound + --vector-growth";
+  v.reason = "Silver does not handle std::span<const unsigned char, 4294967296> with extent 4294967296 above "
+             "--vector-bound + --vector-growth yet";
   std::ostringstream out, err, json;
   pork::TextReport report(out, err);
   report.setVerdictsOut(&json);
@@ -1112,7 +1112,7 @@ TEST(TextReport, LimitOfASizeNoOptionHolds) {
 }
 
 TEST(TextReport, LimitOfAFormNotTranslatedAndOfAFunctionNotChosen) {
-  EXPECT_EQ(limitLine("cannot translate to C: std::unique_ptr to a polymorphic type (not translated yet)"),
+  EXPECT_EQ(limitLine("Silver does not handle std::unique_ptr to a polymorphic type yet"),
             "translation (pork): not translated");
   EXPECT_EQ(limitLine("not proved in this run (not chosen by --silver-function)"),
             "selection (pork): not run; rerun with --silver-function=ns::f");

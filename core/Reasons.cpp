@@ -83,7 +83,7 @@ const HelpRule kHelp[] = {
     {"HLP-TIMEOUT-2", "^prover failed: .* as often as the inputs say"},
     {"HLP-TIMEOUT-3", "^prover failed: .* two values that the inputs choose"},
     {"HLP-TIMEOUT-1", "^prover failed: [a-z]+ timed out"},
-    {"HLP-RECURSIVE-1", "^cannot translate to C: recursive type [^ ]+ \\(not translated yet\\)"},
+    {"HLP-RECURSIVE-1", "^Silver does not handle recursive type .+ yet"},
     {"HLP-FILE-1", "^(local variable|parameter) '[^']*' has type (std::)?FILE \\*( \\(|$)|"
                    "^expression of type (std::)?FILE \\*( \\(|$)|field '[^']*' of [^ ]+ has type (std::)?FILE \\* \\("},
     {"HLP-STRSTREAM-1", "^(local variable|parameter) '[^']*' has type (const )?std::(i|o)?strstream( &)? "
@@ -170,15 +170,17 @@ std::string notSilverKind(const std::string& reason) {
       r.contains(" does not fit the model") || r.contains(" is larger than the model (") || modelFinding(r))
     return "model limit";
   // STN-228: a function of a receipt that is not silver there is a callee;
-  // one that is silver but has no contract there is not supported.
+  // SLV-21 excludes a call whose receipt provides no contract for it.
   if (r.starts_with("calls '") && r.contains(" but not silver in the receipt of ")) return "callee";
   // SLV-171: an operation whose laws are not proved for all values gives a
   // result the standard leaves open, not a run-time error ([numerics.defns]).
   if (r.starts_with("the operation of '") && r.contains("' is not shown commutative and associative"))
     return "not supported";
-  if (r.starts_with("cannot translate") || r.starts_with("not translated to C") || r.starts_with("no contract for '") ||
-      (r.starts_with("calls '") && r.contains(", but the receipt carries no contract for it")))
-    return "not supported";
+  if (r.starts_with(kUnhandledForm)) return "not supported yet";
+  if (r.starts_with(kMixedChar) || r.ends_with(kSeparateObjects) ||
+      (r.starts_with("call to '") && r.contains("' (SLV-21): the receipt of ")))
+    return "outside Silver";
+  if (r.starts_with("cannot translate") || r.starts_with("no contract for '")) return "not supported";
   if (r.starts_with("relies on ") || r.starts_with("the interface contract '") || r.starts_with("the comparator "))
     return "callee";
   return "error";
@@ -223,7 +225,7 @@ std::string quotedName(const std::string& function) {
 std::optional<Limit> limitOf(const std::string& reason, const std::string& function, const std::string& prover,
                              unsigned sizeBound, bool limitHit, const std::optional<ProverStop>& stop) {
   const std::string kind = notSilverKind(reason);
-  if (kind != "no answer" && kind != "model limit" && kind != "not supported") return std::nullopt;
+  if (kind != "no answer" && kind != "model limit" && !unsupportedKind(kind)) return std::nullopt;
   std::string_view r(reason);
   const std::string chosen = "--silver-function=" + quotedName(function);
   Limit l;
@@ -337,7 +339,7 @@ std::optional<Limit> limitOf(const std::string& reason, const std::string& funct
     l.rerun = chosen + " --silver-effort=thorough";
     return l;
   }
-  if (kind == "not supported") {
+  if (unsupportedKind(kind)) {
     l.phase = "translation";
     l.tool = "pork";
     l.kind = "not translated";
@@ -422,7 +424,8 @@ std::string limitText(const Limit& l) {
 }
 
 std::vector<std::string> notSilverKinds() {
-  return {"error", "contradiction", "model limit", "no answer", "not supported", "callee"};
+  return {"error", "contradiction", "model limit", "no answer",
+          "not supported yet", "outside Silver", "not supported", "callee"};
 }
 
 bool demotedByCallee(const std::string& reason) {

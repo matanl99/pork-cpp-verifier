@@ -108,7 +108,7 @@ std::size_t insert_first(Tasks& t, int x) {
 // it still refers to the old first element in C++ (7); the model would
 // move it, so the function is not translated.
 // rules: SLV-123
-// expect: stone: not silver: cannot translate to C: std::list::insert while an iterator, reference or pointer into the list is held
+// expect: stone: not silver: Silver does not handle std::list::insert while an iterator, reference or pointer into the list is held
 int insert_before_held() {
   Tasks t{7};
   auto it = t.begin();
@@ -118,7 +118,7 @@ int insert_before_held() {
 }
 
 // rules: SLV-123
-// expect: stone: not silver: cannot translate to C: std::list::push_front while an iterator, reference or pointer into the list is held
+// expect: stone: not silver: Silver does not handle std::list::push_front while an iterator, reference or pointer into the list is held
 int reference_held() {
   Tasks t{7};
   int& last = t.back();

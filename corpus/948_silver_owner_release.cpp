@@ -77,7 +77,7 @@ int adopted_when_empty() {
 
 // Other takers are not translated yet.
 // rules: SLV-75
-// expect: stone: not silver: cannot translate to C: std::unique_ptr::reset (not translated yet)
+// expect: stone: not silver: Silver does not handle std::unique_ptr::reset yet
 bool reset_from(int x) {
   Owner a(x);
   std::unique_ptr<int> u;

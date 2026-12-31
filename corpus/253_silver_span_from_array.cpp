@@ -77,7 +77,7 @@ struct Table {
 int from_field(const Table& t) { return head(t.row); }
 
 // rules: SLV-68
-// expect: stone: not silver: cannot translate to C: std::span from an array of 40 elements above --vector-bound
+// expect: stone: not silver: Silver does not handle std::span from an array of 40 elements above --vector-bound
 long long from_big(const std::array<int, 40>& a) { return sum(a); }
 
 #ifdef PORK_RUN

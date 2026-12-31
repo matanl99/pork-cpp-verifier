@@ -53,7 +53,7 @@ int sum_overflows() {
 }
 
 // rules: SLV-185
-// expect: stone: not silver (not supported): cannot translate to C: std::valarray parameter (not translated yet)
+// expect: stone: not silver (not supported yet): Silver does not handle std::valarray parameter yet
 int size_of_a_parameter(const std::valarray<int>& v) {
   return static_cast<int>(v.size());
 }

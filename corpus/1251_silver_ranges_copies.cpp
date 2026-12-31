@@ -83,7 +83,7 @@ int span_back(std::span<const int> view) {
 }
 
 // rules: SLV-229
-// expect: negated: stone: not silver (not supported): cannot translate to C: std::ranges::copy_if with a projection (not translated yet)
+// expect: negated: stone: not silver (not supported yet): Silver does not handle std::ranges::copy_if with a projection yet
 int negated(const std::vector<int>& vals) {
   std::vector<int> picked(vals.size());
   std::ranges::copy_if(vals, picked.begin(), [](int x) { return x > 0; }, [](int x) { return -x; });

@@ -244,7 +244,7 @@ struct MayThrow {
   explicit MayThrow(int v) : x(v) {}
 };
 // rules: SLV-25
-// expect: stone: not silver (not supported): cannot translate to C: std::variant::valueless_by_exception with an alternative that is not a scalar
+// expect: stone: not silver (not supported yet): Silver does not handle std::variant::valueless_by_exception with an alternative that is not a scalar
 int variant_class_may_be_valueless() {
   std::variant<int, MayThrow> v{3};
   return v.valueless_by_exception() ? 1 : 0;

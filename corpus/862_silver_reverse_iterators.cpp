@@ -77,7 +77,7 @@ int ordered_containers() {
 }
 
 // rules: SLV-181
-// expect: stone: not silver (not supported): cannot translate to C: reverse iterator expression
+// expect: stone: not silver (not supported yet): Silver does not handle reverse iterator expression
 int in_an_algorithm() {
   std::vector<int> v{1, 2, 3};
   auto r = std::find(v.rbegin(), v.rend(), 2);

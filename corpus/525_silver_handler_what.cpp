@@ -57,7 +57,7 @@ struct Loud : std::runtime_error {
 };
 
 // rules: SLV-43
-// expect: stone: not silver: cannot translate to C: the exception object 'failure' of a handler may be of a class that overrides what()
+// expect: stone: not silver: Silver does not handle the exception object 'failure' of a handler that may be of a class that overrides what()
 int own_text(int x) {
   try {
     if (x < 0) throw Loud("negative");

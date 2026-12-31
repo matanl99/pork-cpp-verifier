@@ -205,7 +205,7 @@ struct Node {
 
 // help: HLP-RECURSIVE-1
 // rules: SLV-24
-// expect: stone: not silver: cannot translate to C: recursive type Node (not translated yet)
+// expect: stone: not silver: Silver does not handle recursive type Node yet
 long tree_total(const Node& n) {
   long s = n.value;
   for (const Node& k : n.kids) s += tree_total(k);

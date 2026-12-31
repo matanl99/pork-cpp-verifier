@@ -1206,8 +1206,8 @@ true edge 0 <= p < q < N proves both reads and both steps. No cursor
 may be changed or escape in the body. A symbolic c.size() permits
 only a forward unit step from c.data() towards its matching end.
 The same loans must protect the container throughout the loop.
-Silver reports new loop forms as `not silver (not supported)` with
-`interval position loop (not translated yet)`.
+For a new loop form Silver reports `not silver (not supported yet):
+Silver does not handle interval position loop yet`.
 No failed interval check falls back to the default loop recognizer.
 
 The pointer borrows the array, as indexing does (STN-62). Given to a std
@@ -6449,8 +6449,8 @@ link in a graph, and ownership and lifetime there are not loans (`not-stone:
 indexing, ordering and delete through the field are rejected as for any
 pointer (STN-39, STN-62).
 Bronze does not follow such fields (the function is not computed), and
-Silver does not translate them yet (`not silver: cannot translate to C:
-type const T * is not supported`).
+Silver does not translate them yet (`not silver (not supported yet):
+Silver does not handle type const T * yet`).
 When a pointer field is neither owning (STN-106) nor observing, the reason
 shall name what stops it as observing first: the target's type and what
 makes it no object type, with the same chain as other type reasons
@@ -6865,9 +6865,8 @@ receipt gives no contract has none in the caller's proof, and the reason
 says why: the function is not silver in the library (`calls 'geo::bump',
 which is stone but not silver in the receipt of libgeo.a`, a callee), or
 it is but its contract cannot be carried, as for a member function or a
-condition that calls another function (`calls 'geo::step', silver in the
-receipt of libgeo.a, but the receipt carries no contract for it`, not
-supported). The function is the one the call names (its usr: of two
+condition that calls another function (`call to 'geo::step' (SLV-21): the receipt
+of libgeo.a records silver without a contract`, outside Silver). The function is the one the call names (its usr: of two
 overloads, the one called); where that is not known and the functions of
 the name give different answers, the reason stays `no contract for`.
 A function the receipt names may be given to a function pointer parameter
@@ -6889,8 +6888,8 @@ std::basic_string_view operand (`w == L"ab"`, `w + L"c"`): the string
 copies the text and the view borrows the static array, which outlives
 everything. Any other use, a parameter of an own function among them, is
 rejected as before (`unsupported cast: ArrayToPointerDecay`). Silver does
-not translate these string types yet (`type std::basic_string<wchar_t>
-(trusted type) is not supported yet`).
+not translate these string types yet (`Silver does not handle type
+std::basic_string<wchar_t> (trusted type) yet`).
 
 STN-230  The buffer of a local string stream  [allows]
 On a local std::ostringstream, std::istringstream or std::stringstream

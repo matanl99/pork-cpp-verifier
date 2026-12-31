@@ -44,6 +44,39 @@ std::string basename(const std::string& path) {
 bool charUnsigned(const CFunction& c) {
   return std::ranges::any_of(c.decls, [](const auto& d) { return d.first == "pork_char_unsigned"; });
 }
+// SLV-2, SLV-149. Keep translator diagnostics local to the translator.
+// Only a decision backed by a rule can put a form outside Silver.
+std::string unsupportedForm(std::string form) {
+  constexpr std::string_view separate = " (not translated: the model's objects are separate)";
+  if (form.ends_with(separate)) {
+    form.resize(form.size() - separate.size());
+    return form + kSeparateObjects;
+  }
+
+  // A diagnostic may include a rule, an explanation or a suggestion.
+  // Keep that detail and say "yet" only once.
+  for (std::string_view suffix : {" (not translated yet)", " (not translated)", " is not supported yet",
+                                  " is not translated yet", " is not supported", ", not translated yet",
+                                  "; not translated yet"}) {
+    const auto at = form.rfind(suffix);
+    if (at == std::string::npos) continue;
+    const auto end = at + suffix.size();
+    if (end == form.size() || form[end] == ')' || form[end] == ';' || form[end] == ' ') {
+      form.erase(at, suffix.size());
+      break;
+    }
+  }
+  // The suggestion follows the complete sentence about the missing form.
+  for (std::string_view detail : {"; give the function internal linkage", ": a call through it dispatches"}) {
+    if (const auto at = form.find(detail); at != std::string::npos)
+      return kUnhandledForm + form.insert(at, " yet");
+  }
+  std::string hint;
+  if (form.contains("std::ranges::min_max_result<"))
+    hint = ". Use indices to keep track of the minimum and maximum";
+  return kUnhandledForm + form + " yet" + hint;
+}
+
 std::string charMix(const std::string& a, const CFunction& ca, const std::string& b) {
   return "plain char is " + std::string(charUnsigned(ca) ? "unsigned" : "signed") + " in " + a + " and " +
          (charUnsigned(ca) ? "signed" : "unsigned") + " in " + b +
@@ -489,7 +522,7 @@ std::vector<ContractProbe> silver(
         break;
       }
       if (!g->c) {
-        v.reason = "not translated to C" + who;
+        v.reason = unsupportedForm(g == &f ? "this function" : who.substr(1));
         break;
       }
       if (!*g->c) {
@@ -499,10 +532,10 @@ std::vector<ContractProbe> silver(
         const std::string& e = g->c->error();
         bool limit = e.starts_with(kModelLimit);
         if (g == &f) {
-          v.reason = limit ? e.substr(kModelLimit.size()) : "cannot translate to C: " + e;
+          v.reason = limit ? e.substr(kModelLimit.size()) : unsupportedForm(e);
         } else {
           std::string at = callSiteOf(facts, f, *g);
-          v.reason = (limit ? who.substr(1) + " does not fit the model" : "cannot translate" + who + " to C") +
+          v.reason = (limit ? who.substr(1) + " does not fit the model" : unsupportedForm(who.substr(1))) +
                      (at.empty() ? "" : " (called at " + at + ")");
         }
         break;
@@ -514,7 +547,7 @@ std::vector<ContractProbe> silver(
         if (auto r = receiptCharUnsigned.find(calleeUsr);
             v.reason.empty() && !facts.contains(calleeUsr) && r != receiptCharUnsigned.end() &&
             r->second != charUnsigned(*parts.front()))
-          v.reason = "cannot translate to one C program: " +
+          v.reason = kMixedChar +
                      charMix("'" + f.name + "'", *parts.front(), "the receipt's contract of '" + callee.name + "'");
       if (!v.reason.empty()) break;
       if (!g->contractFor.empty()) {
@@ -547,7 +580,7 @@ std::vector<ContractProbe> silver(
           impls.emplace_back(&g, std::string(kDestroysUnknown));
     for (const CFunction* c : parts)
       if (charUnsigned(*c) != charUnsigned(*parts.front())) {
-        v.reason = "cannot translate to one C program: " +
+        v.reason = kMixedChar +
                    charMix("'" + f.name + "'", *parts.front(), "'" + names[c] + "'");
         break;
       }
@@ -582,7 +615,7 @@ std::vector<ContractProbe> silver(
         }
         const CFunction& ic = **it->second->c;
         if (charUnsigned(ic) != charUnsigned(*parts.front()) && v.reason.empty())
-          v.reason = "cannot translate to one C program: " +
+          v.reason = kMixedChar +
                      charMix("'" + f.name + "'", *parts.front(), "the interface contract '" + it->second->name + "'");
         for (const auto& [key, text] : ic.decls)
           if (declared.insert(key).second) program += text;
@@ -636,7 +669,7 @@ std::vector<ContractProbe> silver(
       }
       const CFunction& ic = **it->second->c;
       if (charUnsigned(ic) != charUnsigned(*parts.front()) && v.reason.empty())
-        v.reason = "cannot translate to one C program: " +
+        v.reason = kMixedChar +
                    charMix("'" + f.name + "'", *parts.front(), "the interface contract '" + it->second->name + "'");
       std::string p = program;
       std::set<std::string> more = declared;
@@ -2083,7 +2116,7 @@ std::vector<ContractProbe> silver(
     // SLV-100: not proved here by choice; the run that proves it says.
     if (v.kind != Verdict::Kind::stone || v.reason.empty() || v.reason == kNotProvedInThisRun) continue;
     std::string kind = notSilverKind(v.reason);
-    if (kind != "no answer" && kind != "model limit" && kind != "not supported") continue;
+    if (kind != "no answer" && kind != "model limit" && !unsupportedKind(kind)) continue;
     auto it = jobOfVerdict.find(&v);
     if (it == jobOfVerdict.end()) v.unchecked = {"unknown"};
     else listed.emplace_back(&v, it->second);

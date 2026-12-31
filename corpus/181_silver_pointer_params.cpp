@@ -105,7 +105,7 @@ int reads(const Node* n) {
 int reads_twice(const Node& a) { return reads(&a) - reads(&a); }
 
 // rules: SLV-50
-// expect: stone: not silver: cannot translate to C: pointer comparison
+// expect: stone: not silver: Silver does not handle pointer comparison
 int same(const Node* a, const Node* b) { return a == b; }
 
 // En pekarparameter som returneras (STN-11): {has, v} i C.

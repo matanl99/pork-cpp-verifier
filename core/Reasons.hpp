@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pork {
@@ -43,6 +44,15 @@ std::vector<std::string> helpIds();
 // "dispatches to non-stone 'f'").
 bool demotedByCallee(const std::string& reason);
 
+// Distinguish an implementation gap from a limit of the proof model.
+inline constexpr char kUnhandledForm[] = "Silver does not handle ";
+inline constexpr char kMixedChar[] = "mixed plain char signedness (SLV-2): ";
+inline constexpr char kSeparateObjects[] = ": the model separates objects that may alias in the caller (SLV-201)";
+
+inline bool unsupportedKind(std::string_view kind) {
+  return kind == "not supported" || kind == "not supported yet" || kind == "outside Silver";
+}
+
 // SLV-149: the kind of a not silver reason, the word in `not silver
 // (model limit): ...`, one of kNotSilverKinds:
 //  - "error": the prover found an execution with a run-time error or a
@@ -53,8 +63,9 @@ bool demotedByCallee(const std::string& reason);
 //    reaches within those bounds;
 //  - "no answer": the prover gave none within a limit (time, memory), or
 //    the proof was not run here (--silver-function);
-//  - "not supported": a form that is not translated to C, or a call with no
-//    contract and no body;
+//  - "not supported yet": a form Silver cannot handle yet;
+//  - "outside Silver": a restriction decided by a named Silver rule;
+//  - "not supported": other missing support, such as a missing contract;
 //  - "callee": the proof holds on the contract of another function, which
 //    is not proved (relies on its postcondition, an interface, a comparator).
 std::string notSilverKind(const std::string& reason);

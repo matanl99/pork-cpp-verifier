@@ -49,7 +49,7 @@ int at_first(const std::map<int, std::pair<int, int>>& m) {
 // --- G7: optional = optional av annan typ (SLV-23) ----------------------------
 
 // rules: SLV-23
-// expect: stone: not silver: cannot translate to C: assignment from std::optional<int> to std::optional<long> (not translated yet)
+// expect: stone: not silver: Silver does not handle assignment from std::optional<int> to std::optional<long> yet
 long optional_other_type(std::optional<int> b) {
   std::optional<long> a;
   a = b;

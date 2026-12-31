@@ -13,16 +13,16 @@ struct Pair {
   std::array<int, 3> low;
   std::array<int, 3> high;
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto begin() const { return low.begin(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto end() const { return low.end(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto begin() { return high.begin(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto end() { return high.end(); }
 };
 
@@ -50,10 +50,10 @@ int off_fifteen() {
 struct Box {
   std::vector<int> items;
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto begin() const { return items.begin(); }
   // rules: SLV-234
-  // expect: stone: not silver (not supported): cannot translate to C
+  // expect: stone: not silver (not supported yet): Silver does not handle
   auto end() const { return items.end(); }
 };
 

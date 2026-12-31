@@ -165,7 +165,7 @@ int round_trip(int n) {
 
 // Used in a loop, a std::stringstream is not translated yet.
 // rules: SLV-155
-// expect: stone: not silver (not supported): cannot translate to C: a local std::stringstream is not translated yet (SLV-155)
+// expect: stone: not silver (not supported yet): Silver does not handle a local std::stringstream (SLV-155) yet
 int round_trip_in_loop(int n) {
   std::stringstream s;
   for (int i = 0; i < 1; ++i) s << n;

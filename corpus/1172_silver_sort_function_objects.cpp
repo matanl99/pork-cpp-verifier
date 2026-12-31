@@ -120,7 +120,7 @@ int not_an_ordering_bad(std::array<int, 3> a) {
 }
 
 // rules: SLV-203
-// expect: stone: not silver (not supported): cannot translate to C: std::sort with the function object Overloaded, whose call operator is overloaded or a template
+// expect: stone: not silver (not supported yet): Silver does not handle std::sort with the function object Overloaded, whose call operator is overloaded or a template
 int overloaded(std::array<int, 3> a) {
   std::sort(a.begin(), a.end(), Overloaded{});
   return 0;

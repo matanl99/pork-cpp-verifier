@@ -51,7 +51,7 @@ unsigned long count(const Turn& t) { return t.all().size(); }
 // Ändringen i loopen kommer efter sista användningen i varvet, men nästa
 // varv använder p igen (bindningen är utanför loopen).
 // rules: STN-10, STN-62, SLV-42
-// expect: stone: not silver: cannot translate to C: const reference 'p' to the result of 'planned' would be a copy in C
+// expect: stone: not silver: Silver does not handle const reference 'p' to the result of 'planned' when it requires a copy
 int modify_in_loop(Turn& t, int n) {
   const Vec2& p = t.planned();
   int sum = 0;
@@ -69,7 +69,7 @@ int bound_getter(const Turn& t) { const Vec2& p = t.planned(); return p.x; }
 // p lånar fältet t.target; retarget skriver fältet, lånet lever (STN-62).
 // Stone; i C vore p en kopia som inte ser ändringen (SLV-42).
 // rules: STN-10, STN-62, SLV-42
-// expect: stone: not silver: cannot translate to C: const reference 'p' to the result of 'planned' would be a copy in C
+// expect: stone: not silver: Silver does not handle const reference 'p' to the result of 'planned' when it requires a copy
 // loans: ok
 int modify_while_bound(Turn& t) { const Vec2& p = t.planned(); t.retarget(Vec2{1, 2}); return p.x; }
 

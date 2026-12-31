@@ -123,11 +123,11 @@ int owner_out_of_scope() {
 }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: parameter of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle parameter of type holding a std::shared_ptr yet
 int from_parameter(const std::shared_ptr<int>& p) { return p ? *p % 3 : 0; }
 
 // rules: SLV-118
-// expect: stone: not silver: cannot translate to C: local variable 'v' of type holding a std::shared_ptr (not translated yet)
+// expect: stone: not silver: Silver does not handle local variable 'v' of type holding a std::shared_ptr yet
 int in_a_vector() {
   std::vector<std::shared_ptr<int>> v;
   v.push_back(std::make_shared<int>(1));

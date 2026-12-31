@@ -103,7 +103,7 @@ std::size_t names(std::deque<std::string>& q) {
 // The reference stays on the old first element (7) in C++; the model
 // would move it, so the function is not translated.
 // rules: SLV-122
-// expect: stone: not silver: cannot translate to C: std::deque::push_front while a reference or pointer to an element is held
+// expect: stone: not silver: Silver does not handle std::deque::push_front while a reference or pointer to an element is held
 int held_across_push_front() {
   Queue q{7};
   int& first = q[0];

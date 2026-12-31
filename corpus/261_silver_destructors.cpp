@@ -143,15 +143,15 @@ int switch_break(int x) {
 // --- Översätts inte än ------------------------------------------------------------
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: temporary of type Div
+// expect: stone: not silver: Silver does not handle temporary of type Div
 int temporary(int x) { return Div{x}.d; }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: parameter 'g' of type Div by value
+// expect: stone: not silver: Silver does not handle parameter 'g' of type Div by value
 int by_value(Div g) { return g.d; }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: return of a local
+// expect: stone: not silver: Silver does not handle return of a local
 Div returned(int x) {
   Div g{x};
   return g;
@@ -178,7 +178,7 @@ int member_ok(int x) {
 }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: std::reset on std::optional<Div>
+// expect: stone: not silver: Silver does not handle std::reset on std::optional<Div>
 void optional_reset(std::optional<Div>& o) { o.reset(); }
 
 #ifdef PORK_RUN

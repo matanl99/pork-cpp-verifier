@@ -69,7 +69,7 @@ int grows_past_the_model(int n) {
 }
 
 // rules: SLV-178
-// expect: stone: not silver (not supported): cannot translate to C: std::vector::emplace with more than one argument
+// expect: stone: not silver (not supported yet): Silver does not handle std::vector::emplace with more than one argument
 int two_arguments() {
   std::vector<std::string> v;
   v.emplace(v.begin(), 2, 'a');

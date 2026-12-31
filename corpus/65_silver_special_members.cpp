@@ -17,7 +17,7 @@ struct Outer {
 // C would copy Outer bitwise, C++ runs Copied(const Copied&), which may
 // overflow: not translated.
 // rules: SLV-40
-// expect: stone: not silver: cannot translate to C: implicit copy or move of Outer, which runs a user-provided copy or move constructor
+// expect: stone: not silver: Silver does not handle implicit copy or move of Outer, which runs a user-provided copy or move constructor
 int enclosing_copy(int x) {
   Outer o{};
   o.c.v = x;
@@ -36,7 +36,7 @@ struct Plain {
 };
 
 // rules: SLV-2
-// expect: stone: not silver: cannot translate to C: local reference to Plain::operator+=
+// expect: stone: not silver: Silver does not handle local reference to Plain::operator+=
 int bind_result() {
   Plain a{1};
   Plain b{2};

@@ -229,8 +229,8 @@ inline std::string explainReceiptContracts(std::string text, const Receipts& rec
   auto why = [](const std::string& name, const ReceiptEntry& e, const std::string& library) -> std::string {
     if (!e.stoneOrBetter()) return "";
     if (e.provedSilver())
-      return "calls '" + name + "', " + e.levelText() + " in the receipt of " + library +
-             ", but the receipt carries no contract for it";
+      return "call to '" + name + "' (SLV-21): the receipt of " + library + " records " + e.levelText() +
+             " without a contract";
     return "calls '" + name + "', which is " + e.levelText() + " but not silver in the receipt of " + library;
   };
   for (std::size_t at = text.find(marker); at != std::string::npos; at = text.find(marker, at + 1)) {

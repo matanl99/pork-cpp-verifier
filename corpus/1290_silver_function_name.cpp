@@ -62,7 +62,7 @@ void missing_zero() {
 
 // SLV-50 still excludes general pointer equality.
 // rules: STN-170, SLV-50
-// expect: stone: not silver: cannot translate to C: pointer comparison
+// expect: stone: not silver: Silver does not handle pointer comparison
 bool same() {
   const char* p = __func__;
   return p == __func__;

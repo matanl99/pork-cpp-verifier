@@ -41,7 +41,7 @@ FIELDS = {"name", "loc", "level", "verdict", "size_bound", "no_answer", "assumin
           "unchecked", "help"}
 NOT_SILVER = re.compile(r"not silver \(([a-z ]+)\)")
 MORE = re.compile(r" \(\+(\d+) more\)")
-FINDING_KINDS = {"error", "model limit", "not supported", "callee", "no answer", "contradiction"}
+FINDING_KINDS = {"error", "model limit", "not supported", "not supported yet", "outside Silver", "callee", "no answer", "contradiction"}
 # Cases with the Silver forms of assumption: size bounds, input and output,
 # loops of a constant count (derived), a timeout; and with findings.
 SILVER_CASES = ["271_silver_loop_counter.cpp", "382_silver_array_loop.cpp", "704_silver_return_counter_bound.cpp",

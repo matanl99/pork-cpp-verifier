@@ -78,7 +78,7 @@ int count_at_least(int k) {
 }
 
 // rules: SLV-166, STN-35
-// expect: stone: not silver: cannot translate to C: lambda in a view that captures by copy
+// expect: stone: not silver: Silver does not handle lambda in a view that captures by copy
 int count_inline(int k) {
   const std::array<int, 3> a{1, 2, 3};
   int n = 0;

@@ -90,7 +90,7 @@ int adaptors() {
 }
 
 // rules: SLV-177
-// expect: stone: not silver (not supported): cannot translate to C: vector swap with a saved element
+// expect: stone: not silver (not supported yet): Silver does not handle vector swap with a saved element
 int iterator_after_swap() {
   std::vector<int> v{1};
   std::vector<int> o{2};

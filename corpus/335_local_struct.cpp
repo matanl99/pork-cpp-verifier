@@ -103,7 +103,7 @@ int local_struct_dangling(std::vector<int>& v) {
 }
 
 // rules: STN-14, STN-158
-// expect: stone: not silver: cannot translate to C: initializer list of a class with a reference field
+// expect: stone: not silver: Silver does not handle initializer list of a class with a reference field
 int local_struct_loan_ended(std::vector<int>& v) {
   const int& e = v[0];
   struct Q {
@@ -144,7 +144,7 @@ int local_struct_default_member() {
 // A local class is allowed (STN-14); Silver translates it as any class
 // (SLV-161), but not yet its initialization with a base.
 // rules: STN-14, SLV-161
-// expect: stone: not silver: cannot translate to C: initializer list of a class with base classes
+// expect: stone: not silver: Silver does not handle initializer list of a class with base classes
 int local_struct_base() {
   struct Q : P {
     int z;

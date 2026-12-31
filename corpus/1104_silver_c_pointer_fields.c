@@ -71,5 +71,5 @@ int handle_tested(struct H h) {
 int handle_divides(struct H h) { return 10 / h.k; }
 
 // rules: STN-181, STN-260, SLV-200, SLV-117
-// expect: stone: not silver (not supported): cannot translate to C: incomplete type struct E
+// expect: stone: not silver (not supported yet): Silver does not handle incomplete type struct E
 const struct E *handle_given(struct H h) { return h.h; }

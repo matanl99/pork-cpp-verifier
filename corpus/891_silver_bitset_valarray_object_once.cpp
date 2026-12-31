@@ -19,21 +19,21 @@ bool temporary_counted_once(unsigned long x) { return std::bitset<8>(x).count() 
 unsigned long temporary_size_evaluated(unsigned long x) { return std::bitset<8>(10ul / x).size(); }
 
 // rules: SLV-184
-// expect: stone: not silver: cannot translate to C: std::bitset::size on the result of a call or an assignment (not translated yet)
+// expect: stone: not silver: Silver does not handle std::bitset::size on the result of a call or an assignment yet
 unsigned long after_set() {
   std::bitset<8> a;
   return a.set().size();
 }
 
 // rules: SLV-184
-// expect: stone: not silver: cannot translate to C: std::bitset::count on the result of a call or an assignment (not translated yet)
+// expect: stone: not silver: Silver does not handle std::bitset::count on the result of a call or an assignment yet
 unsigned long after_flip() {
   std::bitset<8> a;
   return a.flip().count();
 }
 
 // rules: SLV-185
-// expect: stone: not silver: cannot translate to C: std::valarray::sum on the result of a call or an assignment (not translated yet)
+// expect: stone: not silver: Silver does not handle std::valarray::sum on the result of a call or an assignment yet
 int after_add() {
   std::valarray<int> a{0, 0};
   return (a += 1).sum();

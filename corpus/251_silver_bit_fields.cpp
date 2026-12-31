@@ -82,7 +82,7 @@ struct Wide {
 };
 
 // rules: SLV-66
-// expect: stone: not silver: cannot translate to C: bit-field 'big' of type unsigned long long and width 40
+// expect: stone: not silver: Silver does not handle bit-field 'big' of type unsigned long long and width 40
 unsigned long long wide(const Wide& w) { return w.big; }
 
 #ifdef PORK_RUN

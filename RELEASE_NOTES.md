@@ -259,6 +259,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Changes to the output
 
+- **Silver distinguishes missing support from exclusions** (SLV-2, SLV-149).
+  The former `not silver (not supported): cannot translate to C: ...`
+  becomes `not silver (not supported yet): Silver does not handle ... yet`
+  or `not silver (outside Silver)` with a reason and rule number.
+  Proof levels stay the same. A call whose receipt records Silver without
+  a contract names the contract requirement in SLV-21.
+
 - **Silver: the memory limit is named when cbmc's first error has no
   text** (SLV-99). At the memory limit cbmc can write an error without text
   before its "Out of memory", and the verdict was "prover failed: cbmc: "

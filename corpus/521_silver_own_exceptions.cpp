@@ -15,7 +15,7 @@
 struct DepthError : std::runtime_error {
   int depth;
   // rules: SLV-43
-  // expect: stone: not silver: cannot translate to C
+  // expect: stone: not silver: Silver does not handle
   DepthError(const std::string& m, int d) : std::runtime_error(m), depth(d) {}
 };
 
@@ -26,7 +26,7 @@ struct WidthError : std::out_of_range {
 struct LoudError : std::runtime_error {
   int ratio;
   // rules: SLV-43
-  // expect: stone: not silver: cannot translate to C
+  // expect: stone: not silver: Silver does not handle
   LoudError(int a, int b) : std::runtime_error("loud"), ratio(a / b) {}
 };
 

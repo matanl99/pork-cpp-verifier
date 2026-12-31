@@ -158,7 +158,7 @@ void shifted_onto_input(std::vector<int>& steps) {
 
 // Floating sums depend on the grouping.
 // rules: SLV-175
-// expect: stone: not silver: cannot translate to C: std::inclusive_scan over elements that are not integers of at least the rank of int
+// expect: stone: not silver: Silver does not handle std::inclusive_scan over elements that are not integers of at least the rank of int
 double floating(std::array<double, 2> steps) {
   std::array<double, 2> totals{};
   std::inclusive_scan(steps.begin(), steps.end(), totals.begin());

@@ -97,7 +97,7 @@ void shuffle_rows(std::vector<int>& xs) { std::shuffle(xs.begin(), xs.end(), std
         assert "(error)" in reason and "incomparability is transitive" in reason, reason
         assert "sort_roughly stage=2" not in result.stderr, result.stderr
         if not selected:
-            assert "(not supported)" in rows["shuffle_rows"]["verdict"], rows["shuffle_rows"]
+            assert "(not supported yet)" in rows["shuffle_rows"]["verdict"], rows["shuffle_rows"]
             assert rows["by_row"]["level"] == rows["clearly_less"]["level"] == "silver"
 
     src.write_text('#include <pork/annotations.hpp>\nint ref(int x) { return x; }\n'

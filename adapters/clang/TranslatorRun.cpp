@@ -122,7 +122,7 @@ std::expected<CFunction, std::string> Translator::run() {
         continue;
       if (releasedField(*m) == f) continue;  // SLV-75: release()
       if (silverOwnerProblem(*f))
-        return fail("method-based ownership proof (STN-106) has no Silver translation");
+        return fail("a method-based ownership proof (STN-106)");
     }
   }
   // SLV-2: where plain char is unsigned (-funsigned-char, Arm) the C keeps
@@ -190,7 +190,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // try block around the body, with no contract at its start.
   const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
-  if (body == nullptr && fnTry == nullptr) return fail("function body is not a block");
+  if (body == nullptr && fnTry == nullptr) return fail("a function whose body is not a block");
   // STN-254: a pointer to an array of variable length is translated where
   // it is `(*a)[k]`, or given to a call (memcpy, memmove and memset on a
   // position in it: Memset.hpp).
@@ -738,7 +738,7 @@ std::expected<CFunction, std::string> Translator::run() {
       effects->front().hasPeer && arrayLength(*effects->front().field)) {
     if (frame.inputs.size() != 2 || !selfIsPointer() || fd_.getNumParams() != 1 ||
         !pointers_.contains(fd_.getParamDecl(0)))
-      return fail("array owner peer requires two pointer arguments");
+      return fail("an array owner peer without two pointer arguments");
     const auto& receiver = frame.inputs[0].a.argument;
     const auto& peer = frame.inputs[1].a.argument;
     entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";

@@ -73,5 +73,5 @@ double strength(const Signal& s) {
 bool loud(const Signal& s) { return std::norm(s.sample) > 1e6; }
 
 // rules: SLV-236
-// expect: stone: not silver (not supported): cannot translate to C: std::complex operator/
+// expect: stone: not silver (not supported yet): Silver does not handle std::complex operator/
 cplx ratio(cplx a, cplx b) { return a / b; }

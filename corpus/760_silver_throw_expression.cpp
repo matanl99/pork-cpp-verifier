@@ -21,7 +21,7 @@ int unchecked_next(int a) {
 }
 
 // rules: SLV-43, STN-220
-// expect: stone: not silver (not supported): cannot translate to C: throw-expression in a ?: used as a place
+// expect: stone: not silver (not supported yet): Silver does not handle throw-expression in a ?: used as a place
 void set_positive(int& x, int a) {
   (a > 0 ? x : throw std::out_of_range("not positive")) = 1;
 }

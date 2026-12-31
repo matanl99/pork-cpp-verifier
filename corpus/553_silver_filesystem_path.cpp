@@ -25,7 +25,7 @@ class Settings {
 
   // Assignment is a path operation.
   // rules: SLV-116
-  // expect: stone: not silver: cannot translate to C: call to trusted member function 'std::filesystem::path::operator='
+  // expect: stone: not silver: Silver does not handle call to trusted member function 'std::filesystem::path::operator='
   void set_log_file(std::filesystem::path p) { log_file_ = std::move(p); }
 
  private:
@@ -40,7 +40,7 @@ std::filesystem::path same(const std::filesystem::path& p) { return p; }
 
 // An explicit construction is a path operation.
 // rules: SLV-116
-// expect: stone: not silver: cannot translate to C: constructor of std::filesystem::path
+// expect: stone: not silver: Silver does not handle constructor of std::filesystem::path
 std::filesystem::path kept(std::filesystem::path p) { return std::filesystem::path(std::move(p)); }
 
 // rules: SLV-116, SLV-237
@@ -48,7 +48,7 @@ std::filesystem::path kept(std::filesystem::path p) { return std::filesystem::pa
 bool is_empty(const std::filesystem::path& p) { return p.empty(); }
 
 // rules: SLV-116
-// expect: stone: not silver: cannot translate to C: constructor of std::filesystem::path
+// expect: stone: not silver: Silver does not handle constructor of std::filesystem::path
 std::filesystem::path child(const std::filesystem::path& p) { return p / "x"; }
 
 // rules: SLV-116

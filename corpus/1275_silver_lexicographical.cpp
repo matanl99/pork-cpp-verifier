@@ -169,7 +169,7 @@ bool reversed_first() {
 
 // A comparison after conversion to unsigned would put -1 after 2.
 // rules: SLV-95
-// expect: stone: not silver (not supported): cannot translate to C: std::lexicographical_compare with a converting comparator
+// expect: stone: not silver (not supported yet): Silver does not handle std::lexicographical_compare with a converting comparator
 bool converting_order() {
   const std::vector<int> a{-1}, b{2};
   return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), std::less<unsigned>{});

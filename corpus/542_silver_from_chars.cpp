@@ -93,7 +93,7 @@ int other_base(std::string_view text) {
 
 // The text changes in the function: data() would not be the same.
 // rules: SLV-111
-// expect: stone: not silver: cannot translate to C: std::from_chars other than
+// expect: stone: not silver: Silver does not handle std::from_chars other than
 int changed_text(std::string_view text) {
   int value = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -103,7 +103,7 @@ int changed_text(std::string_view text) {
 
 // A result that is not const may be assigned again: ptr is not followed.
 // rules: SLV-111
-// expect: stone: not silver: cannot translate to C: std::from_chars_result::ptr compared with
+// expect: stone: not silver: Silver does not handle std::from_chars_result::ptr compared with
 int mutable_result(const std::string& text) {
   int value = 0;
   std::from_chars_result r = std::from_chars(text.data(), text.data() + text.size(), value);

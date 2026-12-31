@@ -68,7 +68,7 @@ bool empty_optional() {
 }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: temporary of type Owner
+// expect: stone: not silver: Silver does not handle temporary of type Owner
 bool from_prvalue(int x) {
   std::optional<Owner> o{Owner(x)};
   return o.has_value();

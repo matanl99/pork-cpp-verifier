@@ -49,8 +49,9 @@ More in the [equivalence notes](equivalence.md).
 The translation starts from clang's AST, not from the source text: types,
 implicit conversions and which overload is called are already decided. This
 works because Stone has restricted the language to something with a direct
-counterpart in C. Everything else gives `cannot translate to C: ...`, never
-a guess.
+counterpart in C. Missing support gives `not silver (not supported yet)`.
+An explicit exclusion gives `not silver (outside Silver)` with the reason
+and the rule that sets the limit.
 
 | C++ | C |
 |---|---|
@@ -161,7 +162,7 @@ sections below describe the main ones. The full list, with every operation,
 is in [spec/2_silver.txt](../spec/2_silver.txt), for example SLV-35
 (`std::string`), SLV-26 (`std::span`), SLV-58 (`std::map`, `std::set` and the
 unordered containers) and SLV-138 (`std::ostream&` parameters). A trusted
-type without a model gives `type X (trusted type) is not supported yet`.
+type without a model gives `Silver does not handle type X (trusted type) yet`.
 
 ## `std::optional<T>`
 

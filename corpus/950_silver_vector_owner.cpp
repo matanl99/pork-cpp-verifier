@@ -86,7 +86,7 @@ bool source_empty(int x) {
 }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: std::clear on std::vector<Owner>
+// expect: stone: not silver: Silver does not handle std::clear on std::vector<Owner>
 void cleared(int x) {
   Owner a(x);
   std::vector<Owner> v;
@@ -95,7 +95,7 @@ void cleared(int x) {
 }
 
 // rules: SLV-74
-// expect: stone: not silver: cannot translate to C: type std::vector<Checked> over class Checked
+// expect: stone: not silver: Silver does not handle type std::vector<Checked> over class Checked
 int checked(int x) {
   Checked a(x);
   std::vector<Checked> v;

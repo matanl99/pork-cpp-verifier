@@ -52,7 +52,7 @@ int use_then_change(D d) {
 }
 
 // rules: SLV-46, SLV-42
-// expect: stone: not silver: cannot translate to C: const reference 'b' to a base would be a copy in C, and an assignment may change what it refers to while it is used later
+// expect: stone: not silver: Silver does not handle const reference 'b' to a base when it requires a copy, and an assignment may change what it refers to while it is used later
 int field_then_use(D d) {
   const Base& b = d;
   d.n = 3;
@@ -60,7 +60,7 @@ int field_then_use(D d) {
 }
 
 // rules: SLV-46, SLV-42
-// expect: stone: not silver: cannot translate to C: const reference 'b' to a base would be a copy in C, and 'push_back' may change what it refers to while it is used later
+// expect: stone: not silver: Silver does not handle const reference 'b' to a base when it requires a copy, and 'push_back' may change what it refers to while it is used later
 int grow_then_use(D d) {
   const Base& b = d;
   d.bv.push_back(1);

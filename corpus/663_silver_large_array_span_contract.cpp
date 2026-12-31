@@ -104,7 +104,7 @@ void invert_no_post(std::span<std::uint8_t> pixels) {
 }
 
 // rules: SLV-68
-// expect: stone: not silver: cannot translate to C: std::span from an array of 4096 elements above --vector-bound + --vector-growth (with PORK_POST, 'invert_no_post' would take it by its contract, SLV-68)
+// expect: stone: not silver: Silver does not handle std::span from an array of 4096 elements above --vector-bound + --vector-growth (with PORK_POST, 'invert_no_post' would take it by its contract, SLV-68)
 void without_post(Image& img) { invert_no_post(img); }
 
 using Flags = std::array<bool, kPixels>;
@@ -119,7 +119,7 @@ void set_first(std::span<bool> s) {
 
 // A bool has values that are not bit patterns of it: not translated.
 // rules: SLV-68
-// expect: stone: not silver: cannot translate to C: std::span from an array of 4096 elements above --vector-bound
+// expect: stone: not silver: Silver does not handle std::span from an array of 4096 elements above --vector-bound
 void flags(Flags& f) { set_first(f); }
 
 // Only the array passed to the callee may change, even at offset zero.

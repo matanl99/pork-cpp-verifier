@@ -185,7 +185,7 @@ char first_of_shorter(const std::string& a) {
 
 // The view is returned: it would outlive the copy in C.
 // rules: SLV-45
-// expect: stone: not silver: cannot translate to C: std::string_view into a local const reference
+// expect: stone: not silver: Silver does not handle std::string_view into a local const reference
 std::string_view shorter_returned(const std::string& a, const std::string& b) {
   const std::string& r = shorter(a, b);
   std::string_view v = r;
@@ -194,7 +194,7 @@ std::string_view shorter_returned(const std::string& a, const std::string& b) {
 
 // The reference in an inner block: the copy ends there.
 // rules: SLV-45
-// expect: stone: not silver: cannot translate to C: std::string_view into a local const reference
+// expect: stone: not silver: Silver does not handle std::string_view into a local const reference
 std::size_t shorter_inner(const std::string& a, const std::string& b) {
   std::string_view v;
   {

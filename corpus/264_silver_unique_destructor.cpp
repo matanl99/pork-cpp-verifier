@@ -144,7 +144,7 @@ struct Outer {
 };
 
 // rules: SLV-77
-// expect: stone: not silver: cannot translate to C: std::unique_ptr to struct Outer, whose members or bases run user-provided destructors
+// expect: stone: not silver: Silver does not handle std::unique_ptr to struct Outer, whose members or bases run user-provided destructors
 bool owns_outer(const std::unique_ptr<Outer>& p) { return p != nullptr; }
 
 #ifdef PORK_RUN

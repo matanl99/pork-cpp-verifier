@@ -32,7 +32,7 @@ int exact_capacity_wrong() {
 }
 
 // rules: SLV-35
-// expect: stone: not silver (not supported): cannot translate to C: std::string::capacity after reserve
+// expect: stone: not silver (not supported yet): Silver does not handle std::string::capacity after reserve
 int after_reserve() {
   std::string s("ABCA");
   s.reserve(6);

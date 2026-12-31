@@ -130,8 +130,8 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
   if (fd_.isMain() && fd_.getNumParams() == 2) {
     auto copy = argvCopyOf(fd_);
     if (!copy && argvReadsOf(fd_))
-      return fail("main reads argv[k] after a guard on argc (STN-187), which is not translated yet; the copy "
-                  "`std::vector<std::string> args(argv, argv + argc);` is (SLV-151)");
+      return fail("reading argv[k] after a guard on argc (STN-187, use the copy "
+                  "`std::vector<std::string> args(argv, argv + argc);` from SLV-151)");
     if (!copy) return fail(copy.error());
     argvCopy_ = *copy;
     QualType t = argvCopy_->getType().getUnqualifiedType();

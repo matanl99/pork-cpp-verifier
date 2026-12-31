@@ -36,7 +36,7 @@ int keys_that_cancel() {
 }
 
 // rules: SLV-186
-// expect: stone: not silver (not supported): cannot translate to C: iterator operation
+// expect: stone: not silver (not supported yet): Silver does not handle iterator operation
 int multiset_insert() {
   std::flat_multiset<int> s;
   s.insert(2);
@@ -54,7 +54,7 @@ int map_range_for() {
 }
 
 // rules: SLV-186
-// expect: stone: not silver (not supported): cannot translate to C: std::flat_set<int>::find, which gives an iterator
+// expect: stone: not silver (not supported yet): Silver does not handle std::flat_set<int>::find, which gives an iterator
 int find_used() {
   std::flat_set<int> s;
   s.insert(1);

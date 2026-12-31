@@ -8,11 +8,11 @@ struct S {
   std::integer_sequence<int, 1, 2, 3> seq;
   int v;
   // rules: SLV-76
-  // expect: stone: not silver: cannot translate to C: type std::integer_sequence<int, 1, 2, 3> (trusted type) is not supported yet
+  // expect: stone: not silver: Silver does not handle type std::integer_sequence<int, 1, 2, 3> (trusted type) yet
   S() : seq{}, v(1) {}
 };
 // rules: SLV-76
-// expect: stone: not silver: cannot translate to C: type std::integer_sequence<int, 1, 2, 3> (trusted type) is not supported yet
+// expect: stone: not silver: Silver does not handle type std::integer_sequence<int, 1, 2, 3> (trusted type) yet
 int f() {
   S s;
   return s.v;

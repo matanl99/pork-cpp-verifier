@@ -131,7 +131,7 @@ struct ISink {
 };
 
 // rules: SLV-129
-// expect: stone: not silver: cannot translate to C: dispatching call with a std::span<T> parameter (not translated yet)
+// expect: stone: not silver: Silver does not handle dispatching call with a std::span<T> parameter yet
 void fill_through(ISink& sink, std::span<std::uint8_t, 4> dst) {
     sink.fill(dst);
 }

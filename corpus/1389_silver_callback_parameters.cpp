@@ -7,15 +7,15 @@
 #include <functional>
 
 // rules: SLV-173
-// expect: stone: not silver (not supported): cannot translate to C: std::function parameter 'f' whose targets are not known
+// expect: stone: not silver (not supported yet): Silver does not handle std::function parameter 'f' whose targets are not known yet: a call through it dispatches
 int apply(const std::function<int(int)>& f, int a) { return f(a); }
 
 // rules: SLV-173
-// expect: stone: not silver (not supported): cannot translate to C: std::function parameter 'f' whose targets are not known
+// expect: stone: not silver (not supported yet): Silver does not handle std::function parameter 'f' whose targets are not known yet: a call through it dispatches
 int apply_copy(std::function<int(int)> f, int a) { return f(a); }
 
 // rules: SLV-173
-// expect: stone: not silver (not supported): cannot translate to C: function pointer parameter 'op' whose targets are not known (STN-234); give the function internal linkage
+// expect: stone: not silver (not supported yet): Silver does not handle function pointer parameter 'op' whose targets are not known (STN-234) yet; give the function internal linkage
 int apply_open(int (*op)(int), int a) { return op(a); }
 
 namespace {
@@ -41,5 +41,5 @@ int square(int x) { return x * x; }
 int both(int a) { return apply_known(halve, a) + apply_known(square, a); }
 
 // rules: SLV-173
-// expect: stone: not silver (not supported): cannot translate to C: 'op' of 'apply_open' is a function pointer parameter whose targets are not known (STN-234); give the function internal linkage
+// expect: stone: not silver (not supported yet): Silver does not handle function pointer parameter 'op' of 'apply_open' whose targets are not known (STN-234) yet; give the function internal linkage
 int open_caller(int a) { return apply_open(triple_small, a); }

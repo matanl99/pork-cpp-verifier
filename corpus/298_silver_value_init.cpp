@@ -78,7 +78,7 @@ int base_field_value_init(int) {
 
 // Basens egen standardkonstruktor körs av den implicita: inte översatt än.
 // rules: SLV-91
-// expect: stone: not silver: cannot translate to C: user-provided constructor of BU (not translated yet)
+// expect: stone: not silver: Silver does not handle user-provided constructor of BU yet
 int base_user_constructor(int) {
   DU d;
   return 10 / (d.get() - 1);

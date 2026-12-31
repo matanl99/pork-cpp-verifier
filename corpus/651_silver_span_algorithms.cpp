@@ -51,7 +51,7 @@ int total(std::span<const int> s) { return std::accumulate(s.begin(), s.end(), 0
 
 // An iterator into a span is followed no further.
 // rules: SLV-95
-// expect: stone: not silver (not supported): cannot translate to C: type
+// expect: stone: not silver (not supported yet): Silver does not handle type
 long copied(std::span<const int> src, std::span<int> dst) {
   PORK_PRE(src.size() <= dst.size());
   auto end = std::copy(src.begin(), src.end(), dst.begin());

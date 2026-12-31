@@ -17,19 +17,19 @@ struct Point {
 };
 
 // rules: SLV-41
-// expect: stone: not silver (not supported): cannot translate to C: return type int & (a non-const reference, not translated yet)
+// expect: stone: not silver (not supported yet): Silver does not handle return type int & (a non-const reference) yet
 int& first(std::vector<int>& v) {
   PORK_PRE(!v.empty());
   return v[0];
 }
 
 // rules: SLV-41
-// expect: stone: not silver (not supported): cannot translate to C: return type int * (a writable pointer, not translated yet)
+// expect: stone: not silver (not supported yet): Silver does not handle return type int * (a writable pointer) yet
 int* x_ptr(Point& p) { return &p.x; }
 
 // The write through the result makes p.x 100, out of range for t.
 // rules: SLV-41
-// expect: stone: not silver: cannot translate 'x_ptr' to C
+// expect: stone: not silver: Silver does not handle 'x_ptr' yet
 int index_after_write(Point& p) {
   PORK_PRE(p.x >= 0 && p.x < 10);
   const std::array<int, 10> t{};
@@ -39,7 +39,7 @@ int index_after_write(Point& p) {
 }
 
 // rules: SLV-41
-// expect: stone: not silver: cannot translate 'first' to C
+// expect: stone: not silver: Silver does not handle 'first' yet
 int index_after_assign(std::vector<int>& v) {
   PORK_PRE(!v.empty() && v[0] >= 0 && v[0] < 10);
   const std::array<int, 10> t{};

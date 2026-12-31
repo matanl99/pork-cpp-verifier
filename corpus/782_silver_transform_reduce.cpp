@@ -131,7 +131,7 @@ int reduce_wrong_sum() {
 
 // A wider init: two int elements may be added in int.
 // rules: SLV-171
-// expect: stone: not silver: cannot translate to C: std::reduce over elements of another type than init (not translated yet)
+// expect: stone: not silver: Silver does not handle std::reduce over elements of another type than init yet
 long long reduce_wider_init() {
   std::array<int, 2> a{INT_MAX, 1};
   return std::reduce(a.begin(), a.end(), 0LL);
@@ -231,7 +231,7 @@ int pair_differences() {
 
 // int products added into a long long: two of them may be added in int.
 // rules: SLV-171
-// expect: stone: not silver: cannot translate to C: std::transform_reduce over elements whose product does not have the type of init (not translated yet)
+// expect: stone: not silver: Silver does not handle std::transform_reduce over elements whose product does not have the type of init yet
 long long dot_wider_init() {
   std::array<int, 2> a{1, 2}, b{3, 4};
   return std::transform_reduce(a.begin(), a.end(), b.begin(), 0LL);

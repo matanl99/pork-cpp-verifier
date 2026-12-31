@@ -2,7 +2,7 @@
 
 **When you see it:**
 
-- `not silver: cannot translate to C: recursive type Node (not translated yet)` on a function
+- `not silver (not supported yet): Silver does not handle recursive type Node yet` on a function
   that uses a type holding a container of itself (`std::vector<Node>` in `Node`, or a
   `std::variant` with a `std::vector` or `std::map` of the type, as in a JSON value)
 

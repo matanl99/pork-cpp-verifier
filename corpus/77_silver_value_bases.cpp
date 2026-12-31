@@ -12,7 +12,7 @@ struct Agg : Coordinates {
 };
 
 // rules: SLV-2
-// expect: stone: not silver: cannot translate to C: initializer list of a class with base classes
+// expect: stone: not silver: Silver does not handle initializer list of a class with base classes
 int aggregate() {
   Agg a{{1, 2}, 3};
   return a.z;
@@ -24,7 +24,7 @@ int take(const Coordinates& c) { return c.x > 0 ? 1 : 0; }
 
 struct Point : Coordinates {
   // rules: SLV-2
-  // expect: stone: not silver: cannot translate to C: base initializer
+  // expect: stone: not silver: Silver does not handle base initializer
   Point(int a, int b) : Coordinates{a, b} {}
 };
 
@@ -33,5 +33,5 @@ struct Hide : Coordinates {
 };
 
 // rules: SLV-2
-// expect: stone: not silver: cannot translate to C: field 'x' of Hide hides a base class field
+// expect: stone: not silver: Silver does not handle field 'x' of Hide hides a base class field
 int hidden(const Hide& h) { return h.x > h.Coordinates::x ? 1 : 0; }

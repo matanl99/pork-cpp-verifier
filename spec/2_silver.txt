@@ -24,8 +24,12 @@ Silver shall only be attempted for Stone functions; every other verdict
 stays as it is.
 
 SLV-2  Exact translation or none  [test: Silver.UntranslatableCalleeIsNamed]
-Each Stone function shall be translated to C with the same behaviour, or get
-`not silver: cannot translate to C: <construct>`; never an approximation.
+Each Stone function shall be translated to C with the same behaviour.
+When this cannot be done exactly, report
+`not silver (not supported yet): Silver does not handle <construct> yet`
+for missing support. For an explicit exclusion, report
+`not silver (outside Silver): <construct>: <reason>` and name the deciding
+SLV rule. Both outcomes leave the function at its previous level.
 The names the translation gives its own variables (`pork_...`, and `self`
 for the object of a method) are not taken from the program: a variable of
 the program with such a name gets the prefix `pork_u_` in C. A local
@@ -62,7 +66,7 @@ prover and compiler that reads it takes a plain char to be unsigned too
 the program, so a proof saved for a signed char is not reused. One program
 holds one plain char: a function whose proof would join translations from
 units that differ there (one built with `-funsigned-char`, one without) is
-`not silver` with "cannot translate to one C program: plain char is ...",
+`not silver` with "mixed plain char signedness (SLV-2): plain char is ...",
 as is a --flow-oracle run over such a call ("untested"), whichever
 unit holds the caller. So is a call to a function whose contract comes
 from a receipt (STN-228) of a library whose plain char differs from the
@@ -532,8 +536,9 @@ keeps the original unchanged while the view lives, as long as the copy
 lives as long as the view: the reference is declared in the outermost block
 of the function, and nothing the function gives back may hold a view (its
 return value, what a non-const reference or pointer parameter refers to,
-*this of a non-const member function). Otherwise: `not silver: cannot
-translate to C: std::string_view into a local const reference`. size, length,
+*this of a non-const member function). Otherwise: `not silver (not supported yet):
+Silver does not handle std::string_view into a local const reference yet`. size,
+length,
 empty, ==, !=, copy and assignment shall be modelled exactly; operator[],
 front and back shall check `index < size()` or `!empty()`
 (`precondition of 'std::string_view::operator[]': index < size()`);
@@ -605,8 +610,9 @@ translated to a C pointer to the translated type; `&x`, `nullptr`, `*p`,
 as in C. A range-for over `*p` (STN-151) over a sequence or an ordered
 map or set copies the pointer once before the loop and goes over what it
 points to. A comparison of two pointers where neither is a null pointer
-constant is not translated yet (`not silver: cannot translate to C: pointer
-comparison`), so a proof does not depend on whether two objects are the
+constant is not translated yet (`not silver (not supported yet): Silver does not
+handle pointer
+comparison yet`), so a proof does not depend on whether two objects are the
 same. Therefore `&x` of a const& parameter, of *this in a const method or of
 a local const reference, which are values in C, may point at the C copy: the
 loan model keeps x unchanged while the pointer lives (STN-62), so every read
@@ -732,10 +738,11 @@ SLV-41  Non-const reference returns  [rejects]
 A function returning `T&` into `*this` (STN-76) or into a parameter
 (STN-10), or `T*` to a value type that is not const (STN-11), shall not be
 translated yet, except as SLV-163 says: the caller writes through the
-result, and a C function returning the value would be another program. `not silver: cannot translate
-to C: return type T & (a non-const reference, not translated yet)`, `...
-return type T * (a writable pointer, not translated yet)`; a caller is not
-translated either (`cannot translate 'f' to C`). `return *this` as `C&`
+result, and a C function returning the value would be another program. `not silver
+(not supported yet): Silver does not handle return type T & (a non-const
+reference) yet`, `...
+return type T * (a writable pointer) yet`; a caller is not
+translated either (`Silver does not handle 'f' yet`). `return *this` as `C&`
 (STN-73) is translated.
 
 SLV-46  Conversion to a base class
@@ -759,8 +766,9 @@ A pointer into the derived struct instead would be a conversion between
 different struct types (SLV-2). A conversion to a non-const polymorphic
 base (an interface: a call through it may change the derived part, which
 the copy leaves out), or one outside a call, shall not be translated yet:
-`not silver: cannot translate to C: conversion to the non-const base class
-B (not translated yet)`.
+`not silver (not supported yet): Silver does not handle conversion to the
+non-const base class
+B yet`.
 A method called through a pointer to its own class (`p->f()`, no
 conversion) gets the object the pointer points to: `*p` for a const method,
 whose object is a value in C, the pointer itself for one that writes.
@@ -813,8 +821,9 @@ the wide ones), also as the result of a << or >> of the standard library on
 it (not a project operator, even a trusted one), is a root of
 its own: it refers to no variable of the program ([iostream.objects]), so
 `std::cout << b.x` changes no root of b.
-`not silver: cannot translate to C: const reference 'p' to the result of
-'f' would be a copy in C, and ...`. Found when STN-33 (which made
+`not silver (not supported yet): Silver does not handle const reference 'p' to the
+result of
+'f' when it requires a copy, and ... yet`. Found when STN-33 (which made
 the copy safe) moved to the loan model.
 
 SLV-43  throw is a run-time error
@@ -856,9 +865,10 @@ value, made when the handler is entered: the text is the implementation's
 ([exception]/what: an implementation-defined NTBS), so no proof may depend
 on it, and Stone reaches no further than its first char (STN-39). When a
 class of the program that overrides what() may reach the handler, its own
-code would run there, and the handler is not translated yet (`not silver:
-cannot translate to C: the exception object 'e' of a handler may be of a
-class that overrides what() (not translated yet)`); neither is any other
+code would run there, and the handler is not translated yet (`not silver (not
+supported yet): Silver does not handle the exception object 'e' of a handler that
+may be of a
+class that overrides what() yet`); neither is any other
 use of `e` (the fields of an own exception class) or a temporary with a
 destructor of the program in the try block.
 
@@ -909,7 +919,7 @@ the same type likewise. Not translated yet: elements built by a constructor
 with arguments, `std::array<T, 0>`, iterators, `data()` outside the forms
 of SLV-131, comparison of
 elements of a class type, and ordering of floating-point elements (NaN is
-unordered): `not silver: cannot translate to C: ...`.
+unordered): `not silver (not supported yet): Silver does not handle ... yet`.
 
 SLV-52  Every statement is reached in the proof
 A proof holds only for the inputs the model allows (`--vector-bound`,
@@ -1037,8 +1047,9 @@ polymorphic) shall be `{has, v}`, as std::optional: ownership is not
 visible in C, and Stone has shown the lifetimes. T shall not run a
 user-provided destructor when destroyed (its own, or one of a field, a base
 or an element, also inside std types): the deletion inside std would run it
-and the model would not (`not silver: cannot translate to C: std::unique_ptr
-to T, whose destruction runs a user-provided destructor`). `*p` and `p->`
+and the model would not (`not silver (not supported yet): Silver does not handle
+std::unique_ptr
+to T, whose destruction runs a user-provided destructor yet`). `*p` and `p->`
 shall check `get() != nullptr` (`precondition of
 'std::unique_ptr::operator*': get() != nullptr`); `p.get()` shall be a
 pointer into p or null, `p` in a condition, `p == nullptr` and
@@ -1348,8 +1359,9 @@ through T's move constructor and, as a local, destroys each element by
 T's destructor. A reallocation moves the elements and destroys the
 emptied old ones, which with these two functions changes nothing the
 program sees, so it is not modelled. Element access, size() and empty()
-are translated; every other member over such a T is not yet (`not
-silver: cannot translate to C: std::vector::insert over an owner class`). Everything else that runs a user-provided
+are translated; every other member over such a T is not yet (`not silver (not
+supported yet): Silver does not handle std::vector::insert over an owner class
+yet`). Everything else that runs a user-provided
 destructor shall not be translated yet: temporaries, other parameters
 passed by value, returning such a local or parameter (elision makes the
 destruction depend on the compiler), locals whose bases run one,
@@ -1384,9 +1396,9 @@ writes to the owner. A release of a single owned value,
 returns the value it hands over and leaves f empty; its result is
 translated where it is taken over at once, `delete o.release();` (the
 value is destroyed) and `std::unique_ptr<T> u{o.release()};` (u owns it),
-and elsewhere not (`not silver: cannot translate to C: result of
+and elsewhere not (`not silver (not supported yet): Silver does not handle result of
 'C::release' other than deleted at once or taken over by a
-std::unique_ptr`).
+std::unique_ptr yet`).
 For a single owned value the move assignment is translated as written,
 like every other method: std::swap of the field of two objects
 exchanges their values, and a local initialized by
@@ -1788,7 +1800,7 @@ field is std::copy(r.begin(), r.end(), out), as an expression statement
 only (its result, an in_out_result, is not translated). An iterator into a
 span is followed no further: the result of std::copy into a span, a span
 iterator in a variable, a step or a comparison of one stay
-`not supported`. Two spans the function receives do not overlap: Stone
+`not supported yet`. Two spans the function receives do not overlap: Stone
 rejects the call that would make them (a std::span<T> borrows its source
 exclusively, STN-62).
 
@@ -2027,7 +2039,8 @@ characters) and its place, `expression 'a <=> b' at f.cpp:12 is not
 supported`, with the class name last in parentheses for debugging. A local
 declaration that is not translated names its kind, name and place and
 suggests moving it out of the function. A function that calls a function
-that cannot be translated is `not silver: cannot translate 'g' to C (called
+that cannot be translated is `not silver (not supported yet): Silver does not
+handle 'g' yet (called
 at f.cpp:79)`: the place of its call of g, or of the call in it that leads
 to g (`... through 'h'`), and not g's reasons, which g's own verdict gives.
 Places are the file name without its directory and the line, as in the
@@ -2948,8 +2961,10 @@ reason is, in parentheses after `not silver`, the same words on every line:
   beyond the model is not known;
 - `no answer`: the prover gave none within a limit (time, memory,
   conflicts, SLV-89), or the proof was not run here (SLV-100);
-- `not supported`: a form or a type that is not translated to C, or a
-  called function with neither contract nor body;
+- `not supported yet`: a form or type Silver does not handle yet
+- `outside Silver`: an explicit exclusion explained by a named Silver rule
+- `not supported`: other missing support, including a called function with
+  neither contract nor body
 - `callee`: the proof holds on another function's contract that is not
   proved (relies on its postcondition, an interface contract, a
   comparator's order).

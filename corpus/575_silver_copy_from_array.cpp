@@ -63,7 +63,7 @@ void into_string(std::string& s) {
 
 // Another element type would convert each element: not translated.
 // rules: SLV-95
-// expect: stone: not silver: cannot translate to C: std::copy into another element type
+// expect: stone: not silver: Silver does not handle std::copy into another element type
 void other_type(std::vector<int>& out) {
   PORK_PRE(out.size() >= 2);
   const std::array<short, 2> b{1, 2};

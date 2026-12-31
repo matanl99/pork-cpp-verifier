@@ -30,7 +30,7 @@ int printed_to_two_streams(const Stone& s) {
 }
 
 // rules: SLV-42, SLV-46
-// expect: stone: not silver (not supported): cannot translate to C: const reference 't' to a base would be a copy in C, and an assignment may change
+// expect: stone: not silver (not supported yet): Silver does not handle const reference 't' to a base when it requires a copy, and an assignment may change
 int changed_after_printing() {
   Stone s;
   s.width = 4;
