@@ -337,6 +337,7 @@ class Translator {
   std::expected<void, std::string> addTypeInvariants(RunState& s, const TranslationSignature& signature);
   std::expected<void, std::string> addInheritedPreconditions(RunState& s);
   std::expected<void, std::string> addSavedValues(RunState& s);
+  Text translateBody(RunState& s);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;

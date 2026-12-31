@@ -431,6 +431,61 @@ std::expected<void, std::string> Translator::addSavedValues(RunState& s) {
   return {};
 }
 
+// The body: what the translation adds before it, its statements, the
+// destructors at its end and the saved values first.
+Text Translator::translateBody(RunState& s) {
+  std::string rest;
+  // SLV-179: a vector parameter whose capacity is followed: any value at
+  // least its size on entry, the same until a change that may reallocate.
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (capacityFloor(*p)) {
+      std::string n = varName(*p), cap = n + "__cap";
+      std::string v = pointers_.contains(p) ? "(*" + n + ")" : n;
+      rest += "unsigned long " + cap + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + cap + " >= " + v +
+              ".size);\n";
+    }
+  if (s.ctor != nullptr) {
+    TRY(inits, ctorInits(*s.ctor));
+    rest += inits;
+  }
+  // SLV-150: the statements the translation adds before the body (a
+  // followed capacity, the initializers) are on the function's line.
+  rest = linesAt(rest, lineOf(fd_.getLocation()));
+  scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
+  // SLV-74: the function destroys its parameters by value (calleeDestroys),
+  // after its locals.
+  for (unsigned i = 0; i < fd_.getNumParams(); ++i)
+    if (const ParmVarDecl* p = fd_.getParamDecl(i); calleeDestroys(p->getType())) {
+      std::string n = varName(*p, i);
+      scopes_.back().push_back(destructorCall(*directDestructor(p->getType()), pointers_.contains(p) ? n : "&" + n));
+    }
+  for (std::size_t k = s.first; k < s.stmts.size(); ++k) {
+    const Stmt* const* it = &s.stmts[k];
+    directChild_ = withoutHints(*it);
+    TRY(text, stmt(*it));
+    rest += reached(*it) + text;
+  }
+  rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
+  scopes_.pop_back();
+  if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
+    rest += linesAt(postCheck_, lineOf(s.bodyEnd)) + "\n";  // slutet av en void-funktion
+  // SLV-158: whether each std::stop_token parameter has shown a stop.
+  for (const ParmVarDecl* p : fd_.parameters())
+    if (stopState(*p)) s.old = "_Bool " + varName(*p) + "__stopped = 0;\n" + s.old;
+  // The saved values (PORK_OLD, PORK_UNCHANGED) too.
+  rest = linesAt(s.old, lineOf(fd_.getLocation())) + rest;
+  postCheck_.clear();
+  for (const std::string& m : issuedMarks_) {
+    std::size_t n = 0;
+    for (const std::string* text : {&lambdaDefs_, &rest})
+      for (std::size_t at = text->find(m); at != std::string::npos; at = text->find(m, at + 1)) ++n;
+    if (n != 1)
+      return fail("a side effect inside an expression would be evaluated " + std::to_string(n) +
+                  " times in the translation (not translated yet)");
+  }
+  return rest;
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
@@ -456,7 +511,6 @@ std::expected<CFunction, std::string> Translator::run() {
 
   RunState state;
   state.ctor = ctor;
-  std::string rest;
   const unsigned harnessBounds = inputBounds_;
   if (auto read = readContractPrologue(state); !read) return std::unexpected(read.error());
 
@@ -464,54 +518,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
 
   if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
-  // SLV-179: a vector parameter whose capacity is followed: any value at
-  // least its size on entry, the same until a change that may reallocate.
-  for (const ParmVarDecl* p : fd_.parameters())
-    if (capacityFloor(*p)) {
-      std::string n = varName(*p), cap = n + "__cap";
-      std::string v = pointers_.contains(p) ? "(*" + n + ")" : n;
-      rest += "unsigned long " + cap + " = " + nondet("unsigned long") + ";\n__CPROVER_assume(" + cap + " >= " + v +
-              ".size);\n";
-    }
-  if (ctor != nullptr) {
-    TRY(inits, ctorInits(*ctor));
-    rest += inits;
-  }
-  // SLV-150: the statements the translation adds before the body (a
-  // followed capacity, the initializers) are on the function's line.
-  rest = linesAt(rest, lineOf(fd_.getLocation()));
-  scopes_.emplace_back();  // SLV-74: funktionskroppens lokaler
-  // SLV-74: the function destroys its parameters by value (calleeDestroys),
-  // after its locals.
-  for (unsigned i = 0; i < fd_.getNumParams(); ++i)
-    if (const ParmVarDecl* p = fd_.getParamDecl(i); calleeDestroys(p->getType())) {
-      std::string n = varName(*p, i);
-      scopes_.back().push_back(destructorCall(*directDestructor(p->getType()), pointers_.contains(p) ? n : "&" + n));
-    }
-  for (std::size_t k = state.first; k < state.stmts.size(); ++k) {
-    const Stmt* const* it = &state.stmts[k];
-    directChild_ = withoutHints(*it);
-    TRY(s, stmt(*it));
-    rest += reached(*it) + s;
-  }
-  rest += destroyFrom(0);  // slutet av en void-funktion (efter return: död C)
-  scopes_.pop_back();
-  if (!postCheck_.empty() && fd_.getReturnType()->isVoidType())
-    rest += linesAt(postCheck_, lineOf(state.bodyEnd)) + "\n";  // slutet av en void-funktion
-  // SLV-158: whether each std::stop_token parameter has shown a stop.
-  for (const ParmVarDecl* p : fd_.parameters())
-    if (stopState(*p)) state.old = "_Bool " + varName(*p) + "__stopped = 0;\n" + state.old;
-  // The saved values (PORK_OLD, PORK_UNCHANGED) too.
-  rest = linesAt(state.old, lineOf(fd_.getLocation())) + rest;
-  postCheck_.clear();
-  for (const std::string& m : issuedMarks_) {
-    std::size_t n = 0;
-    for (const std::string* text : {&lambdaDefs_, &rest})
-      for (std::size_t at = text->find(m); at != std::string::npos; at = text->find(m, at + 1)) ++n;
-    if (n != 1)
-      return fail("a side effect inside an expression would be evaluated " + std::to_string(n) +
-                  " times in the translation (not translated yet)");
-  }
+  TRY(rest, translateBody(state));
 
   std::string where = lineOf(fd_.getLocation());
   // Only a root proof or a probe can activate the domain. In particular
