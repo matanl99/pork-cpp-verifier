@@ -83,7 +83,7 @@ struct S { int get(int x) const { return x; } };
         result = subprocess.run([driver, src, "-std=c++23", "-DDEN=2", *flags],
                                 capture_output=True, text=True, timeout=20)
         assert result.returncode == 0, result.stderr
-        return {r["name"]: r for r in map(json.loads, result.stdout.splitlines())}
+        return {r["name"]: r for r in map(json.loads, result.stdout.splitlines()) if "event" not in r}
 
     rows = plans()
     good = {"marker_comment", "alias", "grouped", "intermediate", "quotient", "bits"}

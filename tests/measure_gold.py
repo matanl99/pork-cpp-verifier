@@ -76,7 +76,7 @@ def measure(pair, args):
         (folder / (phase + ".log")).write_text(result.stderr)
         if result.returncode not in (0, 1):
             raise RuntimeError(f"{case.name} exited {result.returncode}\n{result.stderr[-800:]}")
-        rows = [json.loads(line) for line in report.read_text().splitlines()]
+        rows = [r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r]
         return result.returncode, rows
 
     code, cold = run("--gold", "cold")

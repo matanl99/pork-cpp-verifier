@@ -93,7 +93,7 @@ exec "$REAL_ESBMC" "$@"
             return
         assert p.returncode == 0, p
         children_gone()
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         return rows[name], p.stderr
 
     def files(cache):
@@ -232,7 +232,7 @@ exec "$REAL_ESBMC" "$@"
     for report, p in started:
         _, err = p.communicate(timeout=90)
         assert p.returncode == 0, err
-        row, = [r for r in map(json.loads, report.read_text().splitlines()) if r["name"] == "half"]
+        row, = [r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r and r["name"] == "half"]
         assert row["level"] == "silver", row
         logs.append(err)
     assert f"half winner={NAME}" in logs[0] and "half winner=cbmc:minisat" in logs[1], logs

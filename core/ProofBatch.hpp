@@ -26,11 +26,14 @@ struct ContractProbe {
 void describeBoundRetry(ProofResult& answer, const std::string& domain);
 
 using ProofProgress = std::function<void(std::size_t done, std::size_t total)>;
+// A program the prover ran has its answer: the program's index and the
+// answer, from the worker that ran it, so several threads may call it.
+using ProofDone = std::function<void(std::size_t index, const ProofResult& answer)>;
 
 // Up to jobs workers, with answers in input order. For an unselected
 // program, return a cached answer or notRun without starting the prover.
 std::vector<ProofResult> runPrograms(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
                                      const std::vector<bool>& selected, const ProofProgress& progress,
-                                     const std::vector<ProofBudget*>& budgets = {});
+                                     const std::vector<ProofBudget*>& budgets = {}, const ProofDone& finished = {});
 
 }  // namespace pork

@@ -138,7 +138,8 @@ def run_pork(pork, source, mode_flags, compiler_args, cache, env=None, extra=(),
         if report.exists():
             for line in report.read_text().splitlines():
                 row = json.loads(line)
-                rows[row["name"]] = row
+                if "event" not in row:  # a proof event, not a verdict (docs/verdicts.md)
+                    rows[row["name"]] = row
         return p, rows
 
 

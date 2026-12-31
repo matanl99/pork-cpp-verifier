@@ -18,7 +18,7 @@ def run(mode, source, *options, cache=None):
              f"--verdicts-out={report}", *options, str(source),
              "--", "-std=c++23", f"-I{root / 'include'}"],
             stdout=subprocess.PIPE, text=True, check=True)
-        rows = [json.loads(line) for line in report.read_text().splitlines()]
+        rows = [r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r]
         return result.stdout, {row["name"]: row for row in rows}
 
 

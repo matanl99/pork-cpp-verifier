@@ -165,14 +165,17 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
           if (!called) deferred.insert(id);
         }
       auto first = [&](const FunctionFacts& f) { return !deferred.contains(f.usr) && wanted(f); };
-      auto probes = silver(*facts, verdict, *prover, jobs, first, targets, progress, chars, silverBudget);
+      auto proofDone = [&](const FunctionFacts& f, const ProofResult& answer) { report.proofFinished(f, answer); };
+      auto probes =
+          silver(*facts, verdict, *prover, jobs, first, targets, progress, chars, silverBudget, false, nullptr, nullptr,
+                 proofDone);
       if (!deferred.empty()) {
         const auto named = silverViaFirst(*facts, verdict, *prover, jobs, deferred);
         std::set<std::string> rest;
         std::ranges::set_difference(deferred, named, std::inserter(rest, rest.end()));
         if (!rest.empty()) {
           auto more = silver(*facts, verdict, *prover, jobs, wanted, targets, progress, chars, silverBudget, false,
-                             nullptr, &rest);
+                             nullptr, &rest, proofDone);
           std::ranges::move(more, std::back_inserter(probes));
         }
       }

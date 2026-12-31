@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
         report.unlink(missing_ok=True)
         p = subprocess.run(args, capture_output=True, text=True)
         assert report.exists(), p.stdout + p.stderr
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         return rows, [f.read_text() for f in keep.glob("*.c")]
 
     plain, normal = run("plain")

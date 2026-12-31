@@ -62,7 +62,7 @@ exec "$REAL_CBMC" "$@"
         assert p.returncode == 0, p
         for pid in pids.read_text().splitlines():
             assert not Path("/proc", pid).exists(), pid
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         return rows[name], p.stderr
 
     original = src.read_text()
@@ -94,7 +94,7 @@ bool above_mean(std::mt19937& engine) {
                 "--silver-cache="+str(d/("chosen" if selected else "full")),
                 "--verdicts-out="+str(report), *selected, orders, "--", "-std=c++23"]
         result = subprocess.run(args, text=True, capture_output=True, timeout=40, check=True)
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         reason = rows["sort_roughly"]["verdict"]
         assert "(error)" in reason and "incomparability is transitive" in reason, reason
         assert "sort_roughly stage=2" not in result.stderr, result.stderr
@@ -148,7 +148,7 @@ bool above_mean(std::mt19937& engine) {
     old = entry.read_bytes()
     # Replay the unselected wide proof without starting a worker for it.
     def previous():
-        return next(r for r in map(json.loads, report.read_text().splitlines()) if r["name"] == "grows")
+        return next(r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r and r["name"] == "grows")
 
     _, log = run("ok", "minisat", delay="all")
     assert "grows stage=" not in log and previous()["level"] == "silver" and not pids.read_text()

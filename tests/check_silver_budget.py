@@ -48,7 +48,7 @@ exec "$REAL_CBMC" "$@"
         print(p.stdout, p.stderr, flush=True)
         if limit and slow == "yes":
             assert "--silver-budget=" + str(2 * limit) in p.stdout, p.stdout
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         assert rows["fresh"]["level"] == "silver"
         return rows["delayed"]
 

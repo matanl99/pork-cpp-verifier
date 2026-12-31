@@ -70,7 +70,7 @@ def measure(case, src, lines, args):
             cmd.extend([copy, "--", "-iquote", src.parent, *args.flags])
             proc = subprocess.run(cmd, capture_output=True, text=True)
             rows = ([r for r in map(json.loads, report.read_text().splitlines())
-                     if r["name"] == name] if report.exists() else [])
+                     if "event" not in r and r["name"] == name] if report.exists() else [])
             if proc.returncode != 0 or len(rows) != 1:
                 detail = (f"{len(rows)} matching report rows for {name}, expected one"
                           if len(rows) > 1 or proc.returncode == 0 else proc.stderr[-500:])

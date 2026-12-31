@@ -63,7 +63,7 @@ exec "$REAL_CBMC" "$@"
                *flags, src, "--", "-std=c++23", "-I"+str(root/"include")]
         p = subprocess.run(cmd, env=environment, capture_output=True, text=True, timeout=90, check=True)
         print(p.stdout, p.stderr, flush=True)
-        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
 
     plain = run(env)
     assert all("PORK_PROVED_FOR" not in row["verdict"] for row in plain.values())

@@ -256,6 +256,10 @@ class IReport {
   virtual void progress(const std::string& what, std::size_t done, std::size_t total) {
     (void)what, (void)done, (void)total;
   }
+  // A function's first safety proof in Silver has its answer (not its
+  // verdict), as it finishes, before any function(). Called from several
+  // threads.
+  virtual void proofFinished(const FunctionFacts& f, const ProofResult& answer) { (void)f, (void)answer; }
   virtual void error(const std::string& message) = 0;
 };
 

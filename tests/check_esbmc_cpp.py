@@ -111,7 +111,7 @@ int Demo::unrelated() const { return 7; }
     run(*proof)
     baseline = report.read_bytes()
     assert any(r["name"] == "Demo::selected" and r["level"] == "silver"
-               for r in map(json.loads, report.read_text().splitlines()))
+               for r in map(json.loads, report.read_text().splitlines()) if "event" not in r)
     report.unlink()
     log = run(*proof, "--silver-cpp-observer", "--silver-cpp-slice")
     assert "bounded pass [omitted siblings=1]" in log and report.read_bytes() == baseline

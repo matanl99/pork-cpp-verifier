@@ -1149,6 +1149,23 @@ TEST(TextReport, LimitOfASizeNoOptionHolds) {
   EXPECT_NE(out.str().find("  limit: translation (pork): 4294967296 elements\n"), std::string::npos) << out.str();
 }
 
+// --verdicts-out (docs/verdicts.md): an event line per safety proof, with
+// its result, and none without the file.
+TEST(TextReport, ProofEventsGoToTheVerdictsFile) {
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.proofFinished(fact(), std::vector<pork::ProofFailure>{});
+  report.setVerdictsOut(&json);
+  report.proofFinished(fact(), std::vector<pork::ProofFailure>{});
+  report.proofFinished(fact(), std::vector<pork::ProofFailure>{pork::ProofFailure{"division by zero", "a.cpp", 3, {}}});
+  report.proofFinished(fact(), std::unexpected(pork::ProverError{"timed out after 10 s", true}));
+  EXPECT_EQ(json.str(),
+            "{\"event\": \"proof\", \"name\": \"ns::f\", \"loc\": \"a.cpp:3:5\", \"result\": \"no error\"}\n"
+            "{\"event\": \"proof\", \"name\": \"ns::f\", \"loc\": \"a.cpp:3:5\", \"result\": \"error\"}\n"
+            "{\"event\": \"proof\", \"name\": \"ns::f\", \"loc\": \"a.cpp:3:5\", \"result\": \"no answer\"}\n");
+  EXPECT_EQ(out.str(), "");
+}
+
 TEST(TextReport, LimitOfAFormNotTranslatedAndOfAFunctionNotChosen) {
   EXPECT_EQ(limitLine("Silver does not handle std::unique_ptr to a polymorphic type yet"),
             "translation (pork): not translated");

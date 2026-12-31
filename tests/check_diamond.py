@@ -31,7 +31,7 @@ def check(folder, sources, *flags, mode="--diamond", jobs=1, style="word", env=N
     text = run.stdout
     if log is not None:
         log.append(run.stderr)
-    return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, text
+    return {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}, text
 
 
 with tempfile.TemporaryDirectory() as tmp:

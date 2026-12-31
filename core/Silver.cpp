@@ -338,8 +338,9 @@ std::string cxxNames(std::string d) {
 
 std::vector<ProofResult> proveAll(const std::vector<std::string>& programs, IProver& prover, unsigned jobs,
                                   const std::vector<ProofBudget*>& clocks, const std::vector<bool>& run = {},
-                                  const std::function<void(std::size_t, std::size_t)>& progress = {}) {
-  auto results = runPrograms(programs, prover, jobs, run, progress, clocks);
+                                  const std::function<void(std::size_t, std::size_t)>& progress = {},
+                                  const ProofDone& finished = {}) {
+  auto results = runPrograms(programs, prover, jobs, run, progress, clocks, finished);
   for (ProofResult& r : results)
     if (r)
       for (ProofFailure& f : *r) f.description = cxxNames(std::move(f.description));
@@ -446,6 +447,7 @@ struct SilverRun {
   bool safetyFirst;
   std::set<std::string>* attempted;
   const std::set<std::string>* roots;
+  const ProofFinished& proofDone;
 
   struct Lsp {
     std::size_t proof;
@@ -848,7 +850,14 @@ void SilverRun::provePrograms() {
       deferred.push_back(&job);
     }
   }
-  results = proveAll(programs, prover, jobs, mainClocks, initial, progress);
+  // --verdicts-out: each function's safety proof as it finishes.
+  std::map<std::size_t, const FunctionFacts*> rootOf;
+  for (const auto& job : work) rootOf.emplace(job.proof, job.root);
+  ProofDone finished;
+  if (proofDone) finished = [&](std::size_t i, const ProofResult& answer) {
+    if (auto it = rootOf.find(i); it != rootOf.end()) proofDone(*it->second, answer);
+  };
+  results = proveAll(programs, prover, jobs, mainClocks, initial, progress, finished);
   for (const auto* job : deferred) {
     auto& safety = results[job->proof];
     if (!safety || !safety->empty()) continue;
@@ -2237,9 +2246,9 @@ std::vector<ContractProbe> silver(
     const std::function<bool(const FunctionFacts&)>& chosen,
     const std::function<void(std::size_t, std::size_t)>& progress,
     const std::map<std::string, bool>& receiptCharUnsigned, unsigned budgetSeconds, bool safetyFirst, std::set<std::string>* attempted,
-    const std::set<std::string>* roots) {
+    const std::set<std::string>* roots, const ProofFinished& proofDone) {
   SilverRun analysis{facts, verdicts, prover, jobs, wanted, chosen, progress, receiptCharUnsigned,
-                     budgetSeconds, safetyFirst, attempted, roots};
+                     budgetSeconds, safetyFirst, attempted, roots, proofDone};
   analysis.planProofs();
   analysis.selectPrograms();
   analysis.provePrograms();

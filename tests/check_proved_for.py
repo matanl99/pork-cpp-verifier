@@ -93,7 +93,7 @@ exec "$REAL_CBMC" "$@"
     def run(environment):
         p = subprocess.run(cmd, env=environment, capture_output=True, text=True, timeout=90, check=True)
         print(p.stdout, p.stderr, flush=True)
-        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, p.stdout + p.stderr
+        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}, p.stdout + p.stderr
 
     for _ in range(2):
         rows, text = run(env)

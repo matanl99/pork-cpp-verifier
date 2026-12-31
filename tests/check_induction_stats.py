@@ -52,7 +52,7 @@ exec "$REAL_CBMC" "$@"
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=70, check=True)
         text = p.stdout + p.stderr
         print(text, flush=True)
-        rows = [json.loads(line) for line in report.read_text().splitlines()]
+        rows = [r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r]
         return text, [(r["name"], r["level"], r["no_answer"]) for r in rows]
 
     stats = "--silver-induction-stats"

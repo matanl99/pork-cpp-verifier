@@ -575,6 +575,18 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   }
 }
 
+void TextReport::proofFinished(const FunctionFacts& f, const ProofResult& answer) {
+  if (json_ == nullptr) return;
+  std::ostringstream loc;
+  where(loc, f.file, f.line, f.column);
+  std::string at = loc.str();
+  at = at.substr(0, at.size() - 2);  // without the ": " after the column
+  const char* result = !answer ? "no answer" : answer->empty() ? "no error" : "error";
+  std::lock_guard lock(jsonMutex_);
+  *json_ << "{\"event\": \"proof\", \"name\": " << jsonString(f.name) << ", \"loc\": " << jsonString(at)
+         << ", \"result\": \"" << result << "\"}" << std::endl;  // flushed: read while the run goes on
+}
+
 void TextReport::strayRequirement(const StrayRequirement& s) {
   clearProgress();
   Look look{colorErr_, style_};

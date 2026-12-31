@@ -96,6 +96,9 @@ class TextReport : public IReport {
   // --verdicts-out (docs/verdicts.md): one JSON object per function on
   // `json`, the verdict with every assumption and its kind.
   void setVerdictsOut(std::ostream* json) { json_ = json; }
+  // --verdicts-out: an event line per first safety proof as it finishes
+  // (`{"event": "proof", ...}`, docs/verdicts.md), before the verdict lines.
+  void proofFinished(const FunctionFacts& f, const ProofResult& answer) override;
   // SLV-188: the prover that Silver runs (--silver-prover), named as the tool
   // of a limit when the reason does not name one.
   void setProver(std::string prover) { prover_ = std::move(prover); }
@@ -165,6 +168,7 @@ class TextReport : public IReport {
   bool progress_ = false;
   bool progressShown_ = false;
   std::mutex progressMutex_;
+  std::mutex jsonMutex_;  // event lines come from the prover's workers
   void clearProgress();
   // A class or a file in the summary per unit: how many of its functions
   // reached Stone, what those rest on, and the names of the others.

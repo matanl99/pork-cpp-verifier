@@ -51,7 +51,7 @@ exec "$REAL_CBMC" "$@"
         p = subprocess.run(args, env=env, text=True, capture_output=True, timeout=50)
         print(p.stderr, flush=True)
         assert p.returncode == 0, p
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         return rows, p.stderr
 
     src.write_text("""

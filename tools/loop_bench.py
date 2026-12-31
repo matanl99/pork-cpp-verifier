@@ -96,7 +96,7 @@ def measure(pork, case, bound, diamond, work):
     r = subprocess.run(args, text=True, capture_output=True, cwd=work)
     if r.returncode or not rows.exists():
         raise RuntimeError(f"{case[0]}: {r.stdout}\n{r.stderr}")
-    row = next(x for x in map(json.loads, rows.read_text().splitlines()) if x["name"] == "probe")
+    row = next(x for x in map(json.loads, rows.read_text().splitlines()) if "event" not in x and x["name"] == "probe")
     seconds, rss = stats.read_text().split()
     match = re.search(r"induction: (\d+) of (\d+).*?(\d+) retried", r.stderr)
     return dict(case=case[0], bound=bound, mode="diamond" if diamond else "silver",

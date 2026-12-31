@@ -39,7 +39,7 @@ int unsupported(int x) { return x ? x : 1; }
             assert not log.read_text() and not proofs()
             return
         run.stderr = p.stderr
-        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}, p.stdout
+        return {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}, p.stdout
 
     def proofs():
         return sorted((cache / "standalone-cpp" / "proofs").glob("*/*.proof"))

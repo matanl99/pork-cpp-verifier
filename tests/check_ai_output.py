@@ -19,11 +19,18 @@ def run(source, *opts, status=0):
     return p
 
 
+def settled(text):
+    """The verdict lines in order, and the proof events, which come in the
+    order the proofs finish (docs/verdicts.md), as a sorted list."""
+    lines = text.splitlines()
+    return [line for line in lines if '"event"' not in line], sorted(line for line in lines if '"event"' in line)
+
+
 def compare(source, *opts, status=0):
     full = run(source, "--no-config", *opts, status=status)
-    verdicts, why = report.read_bytes(), reasons.read_bytes()
+    verdicts, why = report.read_text(), reasons.read_bytes()
     compact = run(source, "--no-config", "--ai-output", *opts, status=status)
-    assert report.read_bytes() == verdicts and reasons.read_bytes() == why
+    assert settled(report.read_text()) == settled(verdicts) and reasons.read_bytes() == why
     assert compact.stdout.splitlines()[-1].split("; assumptions:")[0] == full.stdout.splitlines()[-1]
     assert "from cache" not in compact.stderr and "induction:" not in compact.stderr
     assert "warning:" not in compact.stderr and "effort " not in compact.stderr
@@ -31,7 +38,7 @@ def compare(source, *opts, status=0):
         assert compact.stderr.count("not values") == 1 and "--silver" in compact.stderr, compact.stderr
     if status == 1:
         assert "error:" in compact.stderr and compact.stderr.count("error:") == full.stderr.count("error:")
-    rows = [json.loads(line) for line in verdicts.splitlines()]
+    rows = [r for r in map(json.loads, verdicts.splitlines()) if "event" not in r]
     counts = Counter(a["kind"] for row in rows for a in row["assuming"])
     for kind in ("trusted", "io", "bound", "unknown", "contract", "derived"):
         assert f"{kind}={counts[kind]}" in compact.stdout.splitlines()[-1].split()
@@ -77,10 +84,10 @@ with tempfile.TemporaryDirectory() as work:
                            "PORK_EQUIVALENT(ref) unsigned other(unsigned x) { return x ^ 1U; }\n")
         flags = ("--no-config", "--diamond", *silver[1:])
         run(diamond, *flags)
-        original = report.read_bytes()
+        original = settled(report.read_text())
         p = run(diamond, "--ai-output", *flags)
         assert p.stdout.count("different observable results") == 1, p.stdout
-        assert report.read_bytes() == original
+        assert settled(report.read_text()) == original
         rate = "tests/data/silver_findings/rate.cpp"
         assert "  finding:" not in run(rate, "--ai-output", "--no-config", *silver).stdout
         assert run(rate, f"--config={config}", *silver).stdout.count("  finding:") == 3

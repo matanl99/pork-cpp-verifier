@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 using pork::CFunction;
@@ -59,6 +60,30 @@ void run(Fixture& r, std::initializer_list<FunctionFacts> fs) {
 }
 
 }  // namespace
+
+// --verdicts-out: each function's safety proof is reported once as it
+// finishes, with its answer, before the verdicts are settled.
+TEST(Silver, EachSafetyProofIsReportedOnceWithItsAnswer) {
+  FactsMap facts;
+  std::map<std::string, Verdict> verdicts;
+  for (const auto& f : {fn("a"), fn("b", {"a"})}) {
+    facts.emplace(f.usr, f);
+    verdicts.emplace(f.usr, Verdict::stone());
+  }
+  FakeProver prover;
+  prover.answer = std::vector<ProofFailure>{ProofFailure{"division by zero", "a.cpp", 3, {}}};
+  std::mutex m;
+  std::map<std::string, std::size_t> seen;
+  std::size_t failed = 0;
+  pork::silver(facts, verdicts, prover, 1, {}, {}, {}, {}, 0, false, nullptr, nullptr,
+               [&](const FunctionFacts& f, const pork::ProofResult& answer) {
+                 std::lock_guard lock(m);
+                 ++seen[f.name];
+                 if (answer && !answer->empty()) ++failed;
+               });
+  EXPECT_EQ(seen, (std::map<std::string, std::size_t>{{"a", 1}, {"b", 1}}));
+  EXPECT_EQ(failed, 2u);
+}
 
 TEST(Silver, ProvedStoneFunctionBecomesSilver) {
   Fixture r;

@@ -19,7 +19,10 @@ SILVER_CASES). A case is run without and with --verdicts-out. It checks that
     parentheses on the verdict line; a verdict that counts findings
     (`(+2 more)`) has that many and one in `findings`, each with file, line,
     text and a kind; `unchecked` is the list of the `unchecked:` line under
-    the verdict.
+    the verdict,
+  - a proof event (`event`, with --silver only) has name, loc and a result
+    of EVENT_RESULTS, names a function on stdout, and comes before every
+    verdict line.
 """
 import json
 import os
@@ -39,6 +42,7 @@ HELP = re.compile(r" \[HLP-[A-Z0-9-]+(?:, HLP-[A-Z0-9-]+)*\]$")
 KINDS = {"trusted", "io", "bound", "derived"}
 FIELDS = {"name", "loc", "level", "verdict", "size_bound", "no_answer", "assuming", "derived", "findings",
           "unchecked", "help"}
+EVENT_RESULTS = {"no error", "error", "no answer"}
 NOT_SILVER = re.compile(r"not silver \(([a-z ]+)\)")
 MORE = re.compile(r" \(\+(\d+) more\)")
 FINDING_KINDS = {"error", "model limit", "not supported", "not supported yet", "outside Silver", "callee", "no answer", "contradiction"}
@@ -77,12 +81,18 @@ def check_case(pork, case, files, extra, silver):
             return errors
         if not out.exists():
             return errors + ["no file"]
-        rows = []
+        rows, events = [], []
         for n, line in enumerate(out.read_text().splitlines(), 1):
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as e:
                 errors.append(f"line {n}: not JSON: {e}")
+                continue
+            if "event" in row:
+                if not silver or rows or row.keys() != {"event", "name", "loc", "result"} or \
+                        row["event"] != "proof" or row["result"] not in EVENT_RESULTS:
+                    errors.append(f"line {n}: event {row}")
+                events.append(row)
                 continue
             if missing := FIELDS - row.keys():
                 errors.append(f"line {n}: missing {sorted(missing)}")
@@ -134,6 +144,11 @@ def check_case(pork, case, files, extra, silver):
             errors.append(f"{r['name']}: unchecked {r['unchecked']}, on stdout '{under.get(key, '')}'")
     for key in lines.keys() - in_file:
         errors.append(f"{key[1]} ({key[0]}): not in the file")
+    if silver and not events and any(r["level"] == "silver" for r in rows):
+        errors.append("a silver verdict without any proof event")
+    for e in events:
+        if (e["loc"], e["name"]) not in lines:
+            errors.append(f"event for {e['name']} ({e['loc']}): no such function on stdout")
     return errors
 
 

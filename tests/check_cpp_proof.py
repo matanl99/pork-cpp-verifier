@@ -54,7 +54,7 @@ struct Pair {
         print(p.stdout, p.stderr, flush=True)
         assert p.returncode == rc, p
         if not rc:
-            return {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+            return {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
 
     rows = run()
     for name in ("half", "percent", "bounded_sum", "branch", "halfu", "halfl", "mod64",

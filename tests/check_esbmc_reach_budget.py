@@ -53,7 +53,8 @@ exec "$REAL_ESBMC" "$@"
         assert not limit or delayed.exists(), out
         if limit:
             assert "limit: reachability (" in out, out
-            detail = json.loads(verdicts.read_text())["limit"]
+            row, = [r for r in map(json.loads, verdicts.read_text().splitlines()) if "event" not in r]
+            detail = row["limit"]
             assert detail["phase"] == "reachability" and detail["option"] == limit.split("=")[0], detail
         return out
 

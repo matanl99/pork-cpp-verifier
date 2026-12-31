@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as work:
              "--silver-jobs=1", "--verdicts-out=" + str(report), str(examples / "mixed.cpp"), str(caller),
              "--", "-std=c++23", "-I" + str(root / "include")],
             capture_output=True, text=True, timeout=60, check=True)
-        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
         if rows["independent"]["level"] != mode:
             sys.exit(run.stdout)
         for name in ("owned", "direct", "indirect", "across"):

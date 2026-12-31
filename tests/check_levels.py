@@ -21,7 +21,7 @@ def run(folder, body, *flags, env=None):
          source, "--", "-std=c++23", f"-I{include}"],
         text=True, capture_output=True, env=env)
     assert result.returncode in (0, 1), result
-    rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
+    rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
     return result.returncode, result.stdout, rows
 
 
