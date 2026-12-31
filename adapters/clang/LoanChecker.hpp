@@ -682,6 +682,12 @@ class LoanChecker {
   void leaveAssert(State& e, unsigned key) const;
   void refine(State& e, const CFGBlock& pred, const CFGBlock& b);
   void stmt(const Stmt* st, State& s);
+  void stmtDecl(const DeclStmt* ds, const Stmt* st, State& s);
+  void stmtAssign(const BinaryOperator* b, const Stmt* st, State& s);
+  void stmtCall(const CallExpr* c, const Stmt* st, State& s);
+  void stmtConstruct(const CXXConstructExpr* c, State& s);
+  void stmtReturn(const ReturnStmt* r, const Stmt* st, State& s);
+  void stmtThrow(const CXXThrowExpr* te, const Stmt* st, State& s);
   static bool withoutLoanEffect(const Stmt* st);
   std::string temporaryText(const Place& p) const;
   void growLocal(const VarDecl* vd, const std::vector<PlaceRef>& refs, const Stmt* at, State& s, bool replace);

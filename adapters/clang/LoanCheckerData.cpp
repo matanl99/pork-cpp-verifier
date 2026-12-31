@@ -1241,64 +1241,7 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
   }
   if (const auto* il = dyn_cast<InitListExpr>(st)) listEmptiness(il, s);
-  if (const auto* ds = dyn_cast<DeclStmt>(st)) {
-    for (const Decl* d : ds->decls()) {
-      const auto* vd = dyn_cast<VarDecl>(d);
-      const Expr* init = vd ? vd->getInit() : nullptr;
-      if (init == nullptr) continue;
-      // STN-170 part 1, STN-171, [ofstream.cons], [ostringstream.cons],
-      // [ifstream.cons], [istringstream.cons]: a local stream is opened with
-      // the path and the mode, or copies the text, and holds neither of them.
-      if (vd->hasLocalStorage() && !localStreamType(vd->getType()).empty()) continue;
-      // STN-187: `std::vector<std::string> args(argv, argv + argc);` in main
-      // copies the command line and borrows nothing.
-      if (isArgvCopy(vd)) continue;
-      // STN-188: a composition root's borrows are kept by the rules
-      // (LocalCheck: the borrowed locals are not used while it lives, and
-      // the root is only used in ways that keep no borrow); the loan model
-      // does not follow them.
-      if (std::optional<RootForm> form = rootCandidate(*vd, fd_.getASTContext()); form && rootLoans(*form)) continue;
-      if (const CallExpr* async = futureLocal(vd) ? asyncInit(init) : nullptr) {
-        futureInit(vd, std::vector<const Expr*>(async->arg_begin(), async->arg_end()), st, s);  // STN-192
-        continue;
-      }
-      if (const CXXConstructExpr* ce = jthreadInit(vd)) {
-        futureInit(vd, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), st, s);  // STN-206
-        continue;
-      }
-      if (vd->hasLocalStorage()) {
-        assignOrigin(vd, init, st, s);
-        listObserving({rootOf(vd, Root::object), {}}, init, s);  // STN-172
-        // STN-260: a copy of a struct with `const T *p[N]` (`A q = r;`, the
-        // trivial copy constructor in C++) gives p[*] the source's states,
-        // a call's result unknown ones.
-        if (holdsObservingArray(vd->getType())) {
-          const Expr* from = init->IgnoreParenImpCasts();
-          if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
-              ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
-              ce->getConstructor()->isTrivial())
-            from = ce->getArg(0)->IgnoreParenImpCasts();
-          // A compound literal (a glvalue in C) is a braced value, which
-          // listObserving has followed.
-          bool braced = isa<CompoundLiteralExpr, InitListExpr>(from);
-          if (!braced && from->isGLValue()) {
-            std::vector<Place> src = trackedPlaces(from, s);
-            copyObservingArrays({rootOf(vd, Root::object), {}}, src.size() == 1 ? &src.front() : nullptr,
-                                vd->getType(), s);
-          } else if (!braced && isa<CallExpr>(from)) {
-            copyObservingArrays({rootOf(vd, Root::object), {}}, nullptr, vd->getType(), s);
-          }
-        }
-        if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
-        else if (!vd->getType()->isReferenceType() && containsUnique(vd->getType()))
-          initFrom({rootOf(vd, Root::object), {}}, init, s);
-      } else if (vd->getType()->isReferenceType() || types_.loanBearing(vd->getType())) {
-        // A static local variable outlives the function: as a store.
-        escape(vd->getType()->isReferenceType() ? places(init, s) : values(init, s), st, "stores");
-      }
-    }
-    return;
-  }
+  if (const auto* ds = dyn_cast<DeclStmt>(st)) return stmtDecl(ds, st, s);
   // STN-106: f = std::exchange(o.f, nullptr) in a move assignment: the field takes
   // over o.f (owningInit); after `delete f` it no longer dangles.
   if (const auto* b = dyn_cast<BinaryOperator>(st);
@@ -1314,630 +1257,17 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     return;
   }
-  if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) {
-    std::vector<PlaceRef> target = places(b->getLHS(), s);
-    for (const PlaceRef& r : target) changeParts(r.place, b->getLHS()->getType(), st, s);  // STN-129
-    const Expr* lhs = strip(b->getLHS());
-    const auto* dr = dyn_cast<DeclRefExpr>(lhs);
-    const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-    bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
-    if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
-    // An observing pointer field gets the value's null state.
-    if (b->getOpcode() == BO_Assign && (observingMember(b->getLHS()) != nullptr || observingElement(b->getLHS())))
-      assignObserving(b->getLHS(), b->getRHS(), s);
-    // STN-172, STN-260: a struct of C assigned whole is a plain `=` (no
-    // operator= to follow): what was known of the observing fields under
-    // the place is gone, and a braced or compound-literal value gives them
-    // what its elements give (one place only: of several, one is changed).
-    if (b->getOpcode() == BO_Assign && !fd_.getASTContext().getLangOpts().CPlusPlus &&
-        b->getLHS()->getType()->isRecordType()) {
-      std::vector<Place> assigned = trackedPlaces(b->getLHS(), s);
-      // STN-260: p[*] gets the states of the source's (a parameter's is
-      // then required of the caller), or may be null: the place's own
-      // entry no longer says what it holds (`r = r2; r.p[0]->n`).
-      // A braced value or a compound literal gives them its elements'
-      // states (listObserving).
-      const Expr* rhs = b->getRHS()->IgnoreParenImpCasts();
-      bool braced = isa<InitListExpr, CompoundLiteralExpr>(rhs);
-      std::vector<Place> from = rhs->isGLValue() ? trackedPlaces(rhs, s) : std::vector<Place>{};
-      std::vector<std::pair<Place, bool>> copied;
-      for (const Place& p : assigned)
-        if (!braced || assigned.size() != 1)
-          for (auto& c : observingArrayCopy(p, assigned.size() == 1 && from.size() == 1 ? &from.front() : nullptr,
-                                            b->getLHS()->getType(), s))
-            copied.push_back(std::move(c));
-      for (const Place& p : assigned) clearUnder(p, s);
-      if (assigned.size() == 1) listObserving(assigned.front(), b->getRHS(), s);
-      setObservingArrays(copied, s);
-    }
-    // `(c ? p : q) = v`: which one is changed is unknown, so a pointer that may
-    // become null may be null afterwards (weak update).
-    if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
-      for (const VarDecl* w : assignedPointers(b->getLHS())) {
-        std::vector<Place> assumed;
-        Null null = pointerNull(b->getRHS(), s, &assumed);
-        Place p{rootOf(w, Root::object), {}};
-        if (null == Null::maybe) {
-          s.full.erase(p);
-          s.empty.insert(p);
-          s.emptied.insert(p);
-        }
-        for (const Place& a : assumed) recordRequire(a, false);
-      }
-    if (origin && b->getOpcode() == BO_Assign && types_.loanBearing(vd->getType())) {
-      growLocal(vd, values(b->getRHS(), s), st, s, true);
-    } else if (b->getOpcode() == BO_Assign && types_.loanBearing(b->getLHS()->getType())) {
-      std::vector<PlaceRef> rhs = values(b->getRHS(), s);
-      if (!origin && !storeInLocal(target, rhs, st, s, b->getOpcode() == BO_Assign, b->getLHS()->getType())) {
-        escape(rhs, st, "stores");
-        if (!error_) storeOutside(target, rhs, st, s);
-      }
-    }
-    return;
-  }
+  if (const auto* b = dyn_cast<BinaryOperator>(st); b != nullptr && b->isAssignmentOp()) return stmtAssign(b, st, s);
   if (const auto* u = dyn_cast<UnaryOperator>(st); u != nullptr && u->isIncrementDecrementOp()) {
     change(places(u->getSubExpr(), s), st, s);
     return;
   }
-  if (const auto* c = dyn_cast<CallExpr>(st)) {
-    // STN-210: emplace_back on a local vector of std::jthread starts a
-    // thread (above), which copies its arguments as the constructor of a
-    // std::jthread does ([thread.jthread.cons]): the vector keeps no
-    // reference to them, and holds the thread's loans.
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
-                                                         mc->getMethodDecl()->getNameAsString() == "emplace_back")
-      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
-        if (threadVector(dyn_cast<VarDecl>(d->getDecl()))) return;
-    // STN-192: the same for push_back(std::async(...)) on a local vector of
-    // futures: the future moves in, and the vector holds its loans.
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
-                                                         mc->getNumArgs() == 1 &&
-                                                         (mc->getMethodDecl()->getNameAsString() == "push_back" ||
-                                                          mc->getMethodDecl()->getNameAsString() == "emplace_back") &&
-                                                         asyncInit(mc->getArg(0)) != nullptr)
-      if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
-        if (futureVector(dyn_cast<VarDecl>(d->getDecl()))) return;
-    const FunctionDecl* fd = c->getDirectCallee();
-    // The verified self guard skips every write in a direct x = x.
-    // Keep normal alias checks for references and indirect operands.
-    if (ownership_.reset() && isa<CXXOperatorCallExpr>(c) && c->getNumArgs() == 2) {
-      const auto* m = dyn_cast_or_null<CXXMethodDecl>(fd);
-      const auto* a = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
-      const auto* b = dyn_cast<DeclRefExpr>(c->getArg(1)->IgnoreParenImpCasts());
-      const auto* x = a ? dyn_cast<VarDecl>(a->getDecl()) : nullptr;
-      if (m && m->isCopyAssignmentOperator() && x && x->isLocalVarDecl() &&
-          !x->getType()->isReferenceType() && b && x == b->getDecl() && ctx_.ownership(*m).reset())
-        return;
-    }
-    std::vector<Operand> ops = operands(c, fd);
-    // STN-106: std::exchange(o.f, nullptr) in a move constructor. Ownership passes
-    // over (owningInit); nullptr is no loan. The call writes only o.f.
-    if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
-        m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
-      ops.pop_back();
-      if (fd != nullptr && libraryRuleImpl(ctx_.lib, fd).exchanges && ownSummary(fd, c) == nullptr) exchangeResult(c, s);
-      callEffects(c, fd, ops, s);
-      return;
-    }
-    // STN-89: precondition (not empty), requirement in the summary, move between
-    // unique_ptr, the state of the result.
-    const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
-    const Summary* own = ownSummary(fd, c);
-    // STN-57: a saved pointer can read the moved value even when its
-    // address stays valid. For optional, also check loans of the payload.
-    if (const Expr* arg = moveArg(c); checking_ && arg) {
-      const auto* access = dyn_cast<CallExpr>(arg->IgnoreParenImpCasts());
-      const auto* method = access ? dyn_cast_or_null<CXXMethodDecl>(access->getDirectCallee()) : nullptr;
-      const bool optional = optionalOwner(arg->getType()) ||
-          (method && library::inStdNamespace(*method->getParent()) && method->getParent()->getNameAsString() == "optional" &&
-           (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"));
-      std::string problem;
-      const bool tracked = localcheck::trackedMovedOwner(arg->getType(), types_.owningFields(), problem);
-      if (optional || !tracked) {
-        const auto live = liveAt(c, s);
-        for (const PlaceRef& source : places(arg, s)) {
-          const Place& p = source.place;
-          if (p.root.kind != Root::object) continue;
-          for (const auto& [v, ids] : s) {
-            if (!live.contains(v)) continue;
-            // Keep the existing checks for self-loans and concurrent tasks.
-            if (!optional && (v == rootVar(p) || futureLocal(v))) continue;
-            const bool pointer = v->getType()->isPointerType();
-            for (int id : ids) {
-              const Place& loan = loans_[id].place;
-              // Ordinary invalidation already handles loans into storage.
-              if (!optional && invalidates(p, loan)) continue;
-              if (!optional && loan.root == p.root && loan.path == p.path && loan.extra == p.extra &&
-                  vectorReader(v, arg->getType(), loans_[id].slot)) continue;
-              // Direct arrow accesses and reference bindings may read
-              // a sibling field without observing the moved field.
-              if (!optional && (pointer || isa<DecompositionDecl>(v)) && loan.path.empty() && !loan.extra && !p.path.empty() && p.path.front() &&
-                  fieldVars_.contains(v) && !p.path.front()->getParent()->isUnion() &&
-                  v->getType()->getPointeeType()->getAsRecordDecl() == p.path.front()->getParent()) {
-                auto it = fieldLiveAfter_.find(c);
-                if (it != fieldLiveAfter_.end() && !it->second.contains({v, p.path.front()})) continue;
-              }
-              // STN-96: the moved place is assigned again before the
-              // holder is used: it then reads the new value.
-              if (!optional && !tracked && overlap(p, loan) && assignedBeforeUse(c, p, v, s)) continue;
-              if ((tracked ? invalidates : overlap)(p, loan) && !deadSlot(v, id, c, s, live))
-                return failChange(c, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
-                                         text(loan) + "' and is used later", v);
-            }
-          }
-        }
-      }
-    }
-    // `this Self&& self` (libstdc++'s std::indirect::operator*): argument 0
-    // is the object, though operands() keeps it as parameter 0.
-    bool explicitObject = isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction();
-    if (lrule.nonEmpty && !ops.empty() && (ops.front().object || explicitObject) && !backKnownFull(ops.front().e, s))
-      requireFull(trackedPlaces(ops.front().e, s), st, s);
-    const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
-    // An implicit copy or move assignment of a class with a
-    // unique_ptr: as for the constructor the state is carried over field by field,
-    // and the summary (counted under the requirement that the source is full) does not apply.
-    const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
-    const auto* transitions = types_.owningFields().transitions(amd);
-    struct FieldUpdate {
-      std::vector<Place> receiver, peer;
-      std::optional<OwnerTransition::Slots> after;
-    };
-    std::vector<FieldUpdate> updates;
-    bool releasedFull = false;
-    if (transitions) for (const auto& transition : *transitions) {
-      auto& [receiver, peer, after] = updates.emplace_back();
-      // Snapshot both inputs before callEffects invalidates any loans.
-      const Path field{transition.field};
-      receiver = targetsFor(c, ops, 0, field, s);
-      if (transition.hasPeer) peer = targetsFor(c, ops, 1, field, s);
-      if (receiver.empty() || (transition.hasPeer && peer.empty()))
-        return fail(c, "cannot resolve owner operands");
-      const bool same = receiver.size() == 1 && receiver == peer && strong(receiver.front());
-      auto full = [&](const std::vector<Place>& places) {
-        // Absence of an empty marker for a parameter may be an entry
-        // assumption. Do not silently export it as a guaranteed result.
-        return std::ranges::all_of(places, [&](const Place& p) {
-          return s.full.contains(p) || (!emptySlot(p.root) && !maybeEmpty(p, s));
-        });
-      };
-      const bool selfFull = full(receiver), peerFull = full(peer);
-      releasedFull = transition.releases && selfFull;
-      for (bool x : {false, true}) {
-        if (!x && selfFull) continue;
-        for (bool y : {false, true}) {
-          if (!same && transition.hasPeer && !y && peerFull) continue;
-          const auto& row = same ? transition.same[x] : transition.distinct[x][y];
-          if (after) after->join(row.normal);
-          else after = row.normal;
-          if (!transition.hasPeer || same) break;
-        }
-      }
-      if (same) peer.clear();
-    }
-    bool transfer = !transitions && assign != nullptr && amd != nullptr &&
-                    (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
-                    (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
-                    containsUnique(assign->getArg(0)->getType());
-    if (assign != nullptr && (assign->getOperator() != OO_Equal || assign->getNumArgs() != 2 ||
-                              !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
-      assign = nullptr;
-    // The source is saved before the call (which empties what it is moved from).
-    const Expr* lhs = assign ? assign->getArg(0) : nullptr;
-    const Expr* rhs = assign ? assign->getArg(1) : nullptr;
-    std::optional<Place> source;
-    // STN-260: C++'s trivial operator= of a struct of C that holds `const T
-    // *p[N]` gives p[*] the source's states (worked out before the call, as
-    // in C's `=`; set after its effects).
-    std::vector<std::pair<Place, bool>> observingCopy;
-    if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c);
-        op != nullptr && op->getOperator() == OO_Equal && op->getNumArgs() == 2 && amd != nullptr &&
-        !amd->isUserProvided() && (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
-        holdsObservingArray(op->getArg(0)->getType())) {
-      std::vector<Place> to = trackedPlaces(op->getArg(0), s);
-      const Expr* from = op->getArg(1)->IgnoreParenImpCasts();
-      std::vector<Place> src = from->isGLValue() ? trackedPlaces(from, s) : std::vector<Place>{};
-      for (const Place& t : to)
-        for (auto& p : observingArrayCopy(t, to.size() == 1 && src.size() == 1 ? &src.front() : nullptr,
-                                          op->getArg(0)->getType(), s))
-          observingCopy.push_back(std::move(p));
-    }
-    if (rhs && !rhs->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
-      source = Place{rootOf(c, Root::temporary), {}};
-      initFrom(*source, rhs, s);
-    }
-    // [optional.assign]: x = u on an optional<unique_ptr<T>> (engagement not
-    // tracked, STN-175) constructs or assigns the contained value from u:
-    // x[*] gets u's state, saved here as the source above is.
-    // A std move assignment from another such optional (`x =
-    // std::optional<U>(...)`) gives x the source's states, x[*] included.
-    std::optional<Place> intoOptional;
-    bool wholeOptional = false;
-    if (amd && !ops.empty() && ops.front().object && amd->getOverloadedOperator() == OO_Equal &&
-        c->getNumArgs() == 2 && !tracksEngagement(ops.front().e->getType())) {
-      const Expr* from = ownerIntoOptional(ops.front().e->getType(), c->getArg(1));
-      if (from == nullptr && inStd(*amd) && amd->isMoveAssignmentOperator() &&
-          !ownerOptionalValue(ops.front().e->getType()).isNull() &&
-          fd_.getASTContext().hasSameUnqualifiedType(c->getArg(1)->getType().getNonReferenceType(),
-                                                     ops.front().e->getType().getNonReferenceType())) {
-        from = c->getArg(1);
-        wholeOptional = true;
-      }
-      if (from != nullptr) {
-        intoOptional = Place{rootOf(c->getArg(0), Root::temporary), {}};
-        initFrom(*intoOptional, from, s);
-      }
-    }
-    // release(): the pointer is null exactly when the source was empty; the state is saved
-    // before the call (which empties the source) for the new owner (STN-90).
-    if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
-      if (transitions && transitions->size() == 1 && transitions->front().releases) {
-        // The returned pointer carries the field's pre-call occupancy.
-        if (releasedFull) setFull(*key, s);
-        else setEmpty(*key, s);
-      } else {
-        std::vector<Place> from = trackedPlaces(ops.front().e, s);
-        if (from.size() == 1) copyStates(*key, from.front(), ops.front().e->getType(), s);
-        else setEmpty(*key, s);
-      }
-    }
-    // reset(o.release()): the new owner inherits the source's state.
-    std::optional<Place> handed;
-    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
-        mc != nullptr && mc->getNumArgs() == 1 && isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
-      handed = releaseKey(mc->getArg(0));
-    // swap: the states swap places ([unique.ptr.single.modifiers], [utility.swap]).
-    std::vector<Place> swapped;
-    std::vector<std::vector<Place>> swapTargets;
-    if (lrule.swaps && ops.size() == 2) {
-      for (unsigned k = 0; k < 2; ++k) {
-        swapTargets.push_back(trackedPlaces(ops[k].e, s));
-        Place key{rootOf(k == 0 ? static_cast<const Stmt*>(c) : c->getCallee(), Root::temporary), {}};
-        if (swapTargets.back().size() == 1) copyStates(key, swapTargets.back().front(), ops[k].e->getType(), s);
-        else setEmpty(key, s);
-        swapped.push_back(key);
-      }
-    }
-    // STN-141: exchange(p, v) with a pointer: p is null like v after the call.
-    std::optional<Null> exchangedNull;
-    std::vector<Place> exchangedAssumed;
-    if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && c->getArg(0)->getType()->isPointerType()) {
-      exchangedNull = pointerNull(c->getArg(1)->IgnoreParenImpCasts(), s, &exchangedAssumed);
-      // The result (p's old value) is counted after the effects: save it now.
-      OldNull& old = exchangedOld_[c];
-      old.assumed.clear();
-      old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
-    }
-    if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
-    // STN-141, [utility.exchange]: exchange(obj, v) of an owner (a
-    // std::unique_ptr, an optional of one, ...) moves obj's value out into
-    // the result and then v into obj: the result has obj's old states, obj
-    // v's, saved here before the call's effects as swap's are.
-    std::vector<Place> exchangeTargets;
-    std::optional<Place> exchangedIn, exchangedOut;
-    if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && !c->isGLValue() &&
-        !c->getArg(0)->getType()->isPointerType() && containsUnique(c->getArg(0)->getType().getNonReferenceType())) {
-      exchangeTargets = trackedPlaces(c->getArg(0), s);
-      exchangedOut = Place{rootOf(c->getArg(0), Root::temporary), {}};
-      clearUnder(*exchangedOut, s);
-      if (exchangeTargets.size() == 1) copyStates(*exchangedOut, exchangeTargets.front(), c->getType(), s);
-      else setEmpty(*exchangedOut, s);
-      exchangedIn = Place{rootOf(c->getCallee(), Root::temporary), {}};
-      initFrom(*exchangedIn, c->getArg(1), s);
-    }
-    // STN-260: a struct of C passed by value is a copy without a
-    // constructor: its temporary gets the states of what it copies, a
-    // local's or a compound literal's (`f((struct A){{&a, NULL}, 1})`), so
-    // that the callee's requirements on its parts are checked against them.
-    // In C++, an aggregate that is a struct of C and holds `const T *p[N]`
-    // (STN-260) is copied by its trivial copy constructor, or initialised
-    // in place from a braced list (`f(A{{&a, nullptr}, 1})`).
-    for (const Expr* arg : c->arguments()) {
-      const RecordDecl* rd = arg->getType()->getAsRecordDecl();
-      if (rd == nullptr || arg->isGLValue()) continue;
-      if (isa<CXXRecordDecl>(rd) && !holdsObservingArray(arg->getType())) continue;
-      Place copy = tempPlace(arg);
-      const Expr* from = arg->IgnoreParenImpCasts();
-      if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(from)) from = fc->getSubExpr()->IgnoreParenImpCasts();
-      if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
-          ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
-          ce->getConstructor()->isTrivial())
-        from = ce->getArg(0)->IgnoreParenImpCasts();
-      if (const auto* list = dyn_cast<InitListExpr>(from); list != nullptr && isa<CXXRecordDecl>(rd)) {
-        clearUnder(copy, s);
-        setEmpty(copy, s);
-        listObserving(copy, list, s);
-        continue;
-      }
-      if (const auto* cl = dyn_cast<CompoundLiteralExpr>(from)) {
-        clearUnder(copy, s);
-        listObserving(copy, cl, s);
-      } else if (from->isGLValue()) {
-        std::vector<Place> src = trackedPlaces(from, s);
-        clearUnder(copy, s);
-        if (src.size() == 1) {
-          copyStates(copy, src.front(), from->getType(), s);
-          copyObservingArrays(copy, &src.front(), from->getType(), s);
-        } else {
-          setEmpty(copy, s);
-        }
-      } else {
-        // A call's result, or anything else: what it holds is not known.
-        clearUnder(copy, s);
-        setEmpty(copy, s);
-      }
-    }
-    // Array transitions describe exits. Keep the independent entry
-    // requirements inferred for direct exchange from a live source.
-    if (!transfer && (!transitions || (own && amd->isMoveAssignmentOperator() &&
-        transitions->size() == 1 && arrayLength(*transitions->front().field)))) {
-      if (own) ownRequirements(c, fd, ops, *own, s);
-      else unknownRequirements(c, fd, lrule, ops, s);
-    }
-    // Exempt only the proven holders from this call's invalidations.
-    // Other loans and writes still pass through the usual call checks.
-    auto moved = vectorSwapLoans(fd, ops, s);
-    for (const auto& entry : moved) s.erase(entry.first);
-    callEffects(c, fd, ops, s);
-    for (const auto& [holder, id] : moved) s[holder] = {id};
-    if (own && !transfer && !transitions) ownExit(c, fd, ops, *own, s);
-    for (const auto& [receiver, peer, after] : updates) {
-      auto update = [&](const std::vector<Place>& places, OwnerSlot result) {
-        for (const Place& place : places) {
-          if (result.canDereference()) {
-            if (places.size() == 1) setFull(place, s);
-          } else setEmpty(place, s);
-        }
-      };
-      update(receiver, after->receiver);
-      update(peer, after->peer);
-    }
-    if (transfer && amd->isMoveAssignmentOperator())
-      for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
-    if (exchangedIn) {
-      for (const Place& t : exchangeTargets) {
-        if (exchangeTargets.size() == 1 && strong(t)) {
-          clearUnder(t, s);
-          copyStates(t, *exchangedIn, c->getArg(0)->getType().getNonReferenceType(), s);
-        } else if (anyEmpty(*exchangedIn, s)) {
-          setEmpty(t, s);
-        }
-      }
-      clearUnder(*exchangedIn, s);
-    }
-    if (intoOptional) {
-      auto targets = trackedPlaces(ops.front().e, s);
-      for (const Place& t : targets) {
-        Place inner = wholeOptional ? t : opened(t);
-        if (targets.size() == 1 && strong(t)) {
-          // The optional now holds exactly that value: what the call's
-          // effects said of x (may be empty) is replaced.
-          clearUnder(t, s);
-          copyStates(inner, *intoOptional, c->getArg(1)->getType().getNonReferenceType(), s);
-        } else if (anyEmpty(*intoOptional, s)) {
-          setEmpty(inner, s);
-        }
-      }
-      clearUnder(*intoOptional, s);
-    }
-    if (lhs) {
-      std::vector<Place> target = trackedPlaces(lhs, s);
-      for (const Place& t : target) {
-        if (!source) setEmpty(t, s);
-        else if (target.size() == 1) copyStates(t, *source, lhs->getType(), s);
-        else if (anyEmpty(*source, s)) setEmpty(t, s);
-      }
-      if (source) clearUnder(*source, s);
-    }
-    setObservingArrays(observingCopy, s);
-    for (std::size_t k = 0; k < swapped.size(); ++k) {
-      const std::vector<Place>& to = swapTargets[1 - k];
-      for (const Place& t : to) {
-        if (to.size() == 1) copyStates(t, swapped[k], ops[1 - k].e->getType(), s);
-        else if (anyEmpty(swapped[k], s)) setEmpty(t, s);
-      }
-      clearUnder(swapped[k], s);
-    }
-    if (handed) {
-      for (const Place& t : trackedPlaces(ops.front().e, s)) {
-        if (trackedPlaces(ops.front().e, s).size() == 1) copyStates(t, *handed, ops.front().e->getType(), s);
-        else if (anyEmpty(*handed, s)) setEmpty(t, s);
-      }
-      clearUnder(*handed, s);
-    }
-    if (exchangedNull && *exchangedNull != Null::maybe) {
-      std::vector<Place> to = trackedPlaces(c->getArg(0), s);
-      if (to.size() == 1) setFull(to.front(), s);
-      if (*exchangedNull == Null::assumed)
-        for (const Place& a : exchangedAssumed) recordRequire(a, false);
-    }
-    // STN-175 tracks explicit engagement changes. General optional
-    // value preconditions still belong to Silver (STN-198).
-    if (lrule.exchanges && !own && c->getNumArgs() == 2 && tracksEngagement(c->getType())) {
-      const auto* rhs = c->getArg(1)->getType()->getAsCXXRecordDecl();
-      if (rhs && inStd(*rhs) && hasName(rhs, "nullopt_t"))
-        for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
-    }
-    if (amd && !ops.empty() && ops.front().object && tracksEngagement(ops.front().e->getType())) {
-      auto targets = trackedPlaces(ops.front().e, s);
-      auto op = amd->getOverloadedOperator();
-      if (op == OO_Star || op == OO_Arrow) {
-        for (const auto& p : targets)
-          if (s.emptied.contains(p) || p.root.kind == Root::referent || p.root.kind == Root::self)
-            requireFull({p}, c, s);
-      } else if (hasName(amd, "reset")) {
-        for (const auto& p : targets) setEmpty(p, s);
-      } else if (hasName(amd, "emplace")) {
-        // Construction can fail after destroying the old value.
-        State edge = s;
-        for (const auto& p : targets) setEmpty(p, edge);
-        exceptionEdge(c, edge);
-        if (targets.size() == 1) setFull(targets.front(), s);
-      } else if (op == OO_Equal && c->getNumArgs() == 2) {
-        // Scalar assignment can select move assignment through a
-        // converting optional temporary. Its value constructor engages it.
-        const Expr* value = strip(c->getArg(1));
-        if (const auto* tmp = dyn_cast<MaterializeTemporaryExpr>(value)) value = strip(tmp->getSubExpr());
-        const auto* ctor = dyn_cast<CXXConstructExpr>(value);
-        const bool temporary = ctor && optionalOwner(ctor->getType());
-        if (temporary && ctor->getNumArgs() == 1) value = ctor->getArg(0);
-        QualType rhs = value->getType();
-        const auto* rd = rhs->getAsCXXRecordDecl();
-        if ((temporary && ctor->getNumArgs() == 0) || (rd && inStd(*rd) && hasName(rd, "nullopt_t"))) {
-          for (const auto& p : targets) setEmpty(p, s);
-        } else if (!optionalOwner(rhs) && targets.size() == 1) setFull(targets.front(), s);
-      }
-    }
-    resultEmptiness(c, lrule, own, s);
-    if (exchangedOut) {  // the result: obj's value from before the call
-      Place result = tempPlace(c);
-      clearUnder(result, s);
-      copyStates(result, *exchangedOut, c->getType(), s);
-      clearUnder(*exchangedOut, s);
-    }
-    // Assignment to a loan-bearing local variable: it = m.find(k). To
-    // anything else (a field, `out.text = t`): as a built-in assignment, a
-    // store that the model checks but does not follow (storeOutside).
-    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
-        oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 &&
-        types_.loanBearing(oc->getArg(0)->getType())) {
-      const auto* dr = dyn_cast<DeclRefExpr>(strip(oc->getArg(0)));
-      const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-      // The same type: a copy or move, the target holds exactly what the right-hand side
-      // holds. A converting assignment (`o = s` for a
-      // std::optional<std::string_view>) builds the target from the right-hand side: the target may
-      // borrow what the right-hand side denotes, and the old origin remains.
-      const Expr* rhsExpr = oc->getArg(1);
-      bool sameType = fd_.getASTContext().hasSameUnqualifiedType(
-          oc->getArg(0)->getType().getNonReferenceType().getCanonicalType(),
-          rhsExpr->getType().getNonReferenceType().getCanonicalType());
-      // LC9 (review 2026-12-04): a custom operator= (also in a field
-      // or element) may leave loan-bearing parts untouched: the target then keeps
-      // its old loans, and the right-hand side's are added.
-      std::set<const CXXRecordDecl*, SrcLess> seenAssign;
-      bool replaces = sameType && memberwiseRunsNoUserCode(oc->getArg(0)->getType().getNonReferenceType(), seenAssign);
-      std::vector<PlaceRef> rhs;
-      if (types_.loanBearing(rhsExpr->getType()))
-        rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
-      // STN-142: copiesIn (*bi = x) copies in the right-hand side, does not borrow it.
-      // STN-199: `f = callable` for a std::function keeps a copy too.
-      bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn ||
-                      (oc->getDirectCallee() != nullptr && stdFunctionConversion(*oc->getDirectCallee()) != nullptr);
-      if (!sameType && !copiesIn && !types_.loanBearing(rhsExpr->getType()) && rhsExpr->isGLValue())
-        for (PlaceRef r : places(rhsExpr, s)) {
-          r.place = opened(r.place);
-          r.loan = -1;
-          rhs.push_back(r);
-        }
-      if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType()) {
-        growLocal(vd, rhs, st, s, replaces);
-      } else if (std::vector<PlaceRef> target = places(oc->getArg(0), s);
-                 !storeInLocal(target, rhs, st, s, replaces && !copiesIn, oc->getArg(0)->getType())) {
-        escape(rhs, st, "stores");
-        if (!error_) storeOutside(target, rhs, st, s);
-      }
-    }
-    return;
-  }
-  if (const auto* c = dyn_cast<CXXConstructExpr>(st)) {
-    std::vector<Operand> ops;
-    const CXXConstructorDecl* ctor = c->getConstructor();
-    for (unsigned i = 0; i < c->getNumArgs(); ++i) {
-      // STN-170: std::ostream_iterator<T>(std::cout, "sep"): the stream and
-      // the literal are no place in the program's data (LocalCheck has
-      // checked both).
-      if (ostreamIteratorCtor(*ctor) &&
-          (!standardStream(c->getArg(i)).empty() ||
-           isa<StringLiteral>(c->getArg(i)->IgnoreParenImpCasts())))
-        continue;
-      // STN-187: argv[k] after main's guard on argc, copied by the
-      // constructor: no place in the program's data.
-      if (inArgvCopy(c->getArg(i))) continue;
-      ops.push_back({c->getArg(i), paramType(ctor, i), false});
-    }
-    constructEmptiness(c, s);
-    const Summary* own = ownSummary(ctor);
-    // An implicit copy or move constructor: constructEmptiness has
-    // carried the state over field by field. The summary is counted under
-    // the requirement that the source's fields are not empty, so neither the requirement nor
-    // the exit state applies (an empty unique_ptr may be moved); the source of
-    // a move may be empty afterwards.
-    bool transfer = ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided() && !inStd(*ctor);
-    if (own && c->getNumArgs() == 1 && slotTransfer(ctor, types_.owningFields())) {
-      initFrom(tempPlace(c), c->getArg(0), s);
-      transfer = true;
-    }
-    if (own != nullptr && !transfer) ownRequirements(c, ctor, ops, *own, s);
-    // A move or implicit copy constructor only moves the state
-    // (constructEmptiness): it dereferences nothing.
-    else if (!transfer && !(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
-      unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
-    callEffects(c, ctor, ops, s);
-    if (own != nullptr && !transfer) ownExit(c, ctor, ops, *own, s);
-    if (transfer && ctor->isMoveConstructor() && c->getNumArgs() >= 1)
-      for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
-    return;
-  }
-  if (const auto* r = dyn_cast<ReturnStmt>(st)) {
-    const Expr* v = r->getRetValue();
-    if (v == nullptr) return;
-    QualType rt = fd_.getReturnType();
-    std::vector<PlaceRef> refs;
-    if (rt->isReferenceType())
-      refs = places(v, s);
-    else if (types_.loanBearing(rt))
-      refs = values(v, s);
-    escape(refs, st, "returns");
-    // STN-10, STN-11: a writable result (`T&`, `T*`, not const) gives the
-    // caller write access: it may only come from what the function itself
-    // may write, not from a loan it only reads through (`return u.get();`
-    // with a `const std::unique_ptr<V>&`: its const is shallow). What a
-    // parameter holds in its loans (`return v[0];` with a
-    // `const std::vector<int*>&`) is not its own: whoever stored the
-    // writable pointer there gave that access already.
-    if (QualType pointee = rt->getPointeeType();
-        !pointee.isNull() && (rt->isLValueReferenceType() || rt->isPointerType()) && !pointee.isConstQualified() &&
-        // a stream or a port (polymorphic, never a value type; STN-170)
-        !(pointee->getAsCXXRecordDecl() != nullptr && pointee->getAsCXXRecordDecl()->hasDefinition() &&
-          pointee->getAsCXXRecordDecl()->isPolymorphic()))
-      for (const PlaceRef& ref : refs)
-        if (!ref.exclusive && !ref.place.root.held) {
-          fail(st, "returns a writable " + std::string(rt->isPointerType() ? "pointer" : "reference") + " to '" +
-                       text(ref.place) + "', which it may only read");
-          break;
-        }
-    if (checking_) recordReturns(refs);
-    if (!rt->isReferenceType() && containsUnique(rt) && valueMaybeEmpty(v, s)) record_.returnsMaybeEmpty = true;
-    if (rt->isPointerType() && pointerNull(v, s) != Null::no) record_.returnsNonNull = false;
-    return;
-  }
+  if (const auto* c = dyn_cast<CallExpr>(st)) return stmtCall(c, st, s);
+  if (const auto* c = dyn_cast<CXXConstructExpr>(st)) return stmtConstruct(c, s);
+  if (const auto* r = dyn_cast<ReturnStmt>(st)) return stmtReturn(r, st, s);
   // STN-83: a throw ends the function (no use afterwards). The
   // thrown object must not carry loans out of the function.
-  if (const auto* te = dyn_cast<CXXThrowExpr>(st)) {
-    const Expr* op = te->getSubExpr();
-    if (op == nullptr) {
-      if (!ownership_.owner()) fail(st, "rethrow");
-      return;
-    }
-    for (;;) {  // T("...") is a construction: follow it
-      op = op->IgnoreParens();
-      if (const auto* x = dyn_cast<CXXFunctionalCastExpr>(op)) op = x->getSubExpr();
-      else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(op)) op = x->getSubExpr();
-      else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(op)) op = x->getSubExpr();
-      else break;
-    }
-    // [std.exceptions]: a <stdexcept> object built from a string literal or
-    // a std::string holds a copy of the message, no loan (LocalCheck allows
-    // no other argument, STN-83).
-    if (types_.loanBearing(op->getType()) && !stdExceptionFromMessage(op) && !ownExceptionWithoutLoans(op))
-      for (const PlaceRef& r : values(op, s))
-        if (r.place.root.kind != Root::staticStorage || r.place.root.decl != nullptr) {
-          fail(st, "throws an object that borrows '" + text(r.place) + "'");
-          return;
-        }
-    if (checking_ && !error_) unwinding(st, s);
-    return;
-  }
+  if (const auto* te = dyn_cast<CXXThrowExpr>(st)) return stmtThrow(te, st, s);
   if (ownership_.checked(st)) return;
   // STN-106: new in an owning field's initializer (owningInit takes the rest),
   // delete of an owning field in the destructor (the field dangles: as empty).
@@ -1964,6 +1294,694 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
     }
     fail(st, std::string("cannot follow the loans of ") + st->getStmtClassName());
   }
+}
+
+// A declaration (stmt).
+void LoanChecker::stmtDecl(const DeclStmt* ds, const Stmt* st, State& s) {
+  for (const Decl* d : ds->decls()) {
+    const auto* vd = dyn_cast<VarDecl>(d);
+    const Expr* init = vd ? vd->getInit() : nullptr;
+    if (init == nullptr) continue;
+    // STN-170 part 1, STN-171, [ofstream.cons], [ostringstream.cons],
+    // [ifstream.cons], [istringstream.cons]: a local stream is opened with
+    // the path and the mode, or copies the text, and holds neither of them.
+    if (vd->hasLocalStorage() && !localStreamType(vd->getType()).empty()) continue;
+    // STN-187: `std::vector<std::string> args(argv, argv + argc);` in main
+    // copies the command line and borrows nothing.
+    if (isArgvCopy(vd)) continue;
+    // STN-188: a composition root's borrows are kept by the rules
+    // (LocalCheck: the borrowed locals are not used while it lives, and
+    // the root is only used in ways that keep no borrow); the loan model
+    // does not follow them.
+    if (std::optional<RootForm> form = rootCandidate(*vd, fd_.getASTContext()); form && rootLoans(*form)) continue;
+    if (const CallExpr* async = futureLocal(vd) ? asyncInit(init) : nullptr) {
+      futureInit(vd, std::vector<const Expr*>(async->arg_begin(), async->arg_end()), st, s);  // STN-192
+      continue;
+    }
+    if (const CXXConstructExpr* ce = jthreadInit(vd)) {
+      futureInit(vd, std::vector<const Expr*>(ce->arg_begin(), ce->arg_end()), st, s);  // STN-206
+      continue;
+    }
+    if (vd->hasLocalStorage()) {
+      assignOrigin(vd, init, st, s);
+      listObserving({rootOf(vd, Root::object), {}}, init, s);  // STN-172
+      // STN-260: a copy of a struct with `const T *p[N]` (`A q = r;`, the
+      // trivial copy constructor in C++) gives p[*] the source's states,
+      // a call's result unknown ones.
+      if (holdsObservingArray(vd->getType())) {
+        const Expr* from = init->IgnoreParenImpCasts();
+        if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
+            ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
+            ce->getConstructor()->isTrivial())
+          from = ce->getArg(0)->IgnoreParenImpCasts();
+        // A compound literal (a glvalue in C) is a braced value, which
+        // listObserving has followed.
+        bool braced = isa<CompoundLiteralExpr, InitListExpr>(from);
+        if (!braced && from->isGLValue()) {
+          std::vector<Place> src = trackedPlaces(from, s);
+          copyObservingArrays({rootOf(vd, Root::object), {}}, src.size() == 1 ? &src.front() : nullptr,
+                              vd->getType(), s);
+        } else if (!braced && isa<CallExpr>(from)) {
+          copyObservingArrays({rootOf(vd, Root::object), {}}, nullptr, vd->getType(), s);
+        }
+      }
+      if (vd->getType()->isPointerType()) assignPointer(vd, init, s);
+      else if (!vd->getType()->isReferenceType() && containsUnique(vd->getType()))
+        initFrom({rootOf(vd, Root::object), {}}, init, s);
+    } else if (vd->getType()->isReferenceType() || types_.loanBearing(vd->getType())) {
+      // A static local variable outlives the function: as a store.
+      escape(vd->getType()->isReferenceType() ? places(init, s) : values(init, s), st, "stores");
+    }
+  }
+  return;
+}
+
+// An assignment (stmt).
+void LoanChecker::stmtAssign(const BinaryOperator* b, const Stmt* st, State& s) {
+  std::vector<PlaceRef> target = places(b->getLHS(), s);
+  for (const PlaceRef& r : target) changeParts(r.place, b->getLHS()->getType(), st, s);  // STN-129
+  const Expr* lhs = strip(b->getLHS());
+  const auto* dr = dyn_cast<DeclRefExpr>(lhs);
+  const auto* vd = dr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+  bool origin = vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
+  if (origin && b->getOpcode() == BO_Assign && vd->getType()->isPointerType()) assignPointer(vd, b->getRHS(), s);
+  // An observing pointer field gets the value's null state.
+  if (b->getOpcode() == BO_Assign && (observingMember(b->getLHS()) != nullptr || observingElement(b->getLHS())))
+    assignObserving(b->getLHS(), b->getRHS(), s);
+  // STN-172, STN-260: a struct of C assigned whole is a plain `=` (no
+  // operator= to follow): what was known of the observing fields under
+  // the place is gone, and a braced or compound-literal value gives them
+  // what its elements give (one place only: of several, one is changed).
+  if (b->getOpcode() == BO_Assign && !fd_.getASTContext().getLangOpts().CPlusPlus &&
+      b->getLHS()->getType()->isRecordType()) {
+    std::vector<Place> assigned = trackedPlaces(b->getLHS(), s);
+    // STN-260: p[*] gets the states of the source's (a parameter's is
+    // then required of the caller), or may be null: the place's own
+    // entry no longer says what it holds (`r = r2; r.p[0]->n`).
+    // A braced value or a compound literal gives them its elements'
+    // states (listObserving).
+    const Expr* rhs = b->getRHS()->IgnoreParenImpCasts();
+    bool braced = isa<InitListExpr, CompoundLiteralExpr>(rhs);
+    std::vector<Place> from = rhs->isGLValue() ? trackedPlaces(rhs, s) : std::vector<Place>{};
+    std::vector<std::pair<Place, bool>> copied;
+    for (const Place& p : assigned)
+      if (!braced || assigned.size() != 1)
+        for (auto& c : observingArrayCopy(p, assigned.size() == 1 && from.size() == 1 ? &from.front() : nullptr,
+                                          b->getLHS()->getType(), s))
+          copied.push_back(std::move(c));
+    for (const Place& p : assigned) clearUnder(p, s);
+    if (assigned.size() == 1) listObserving(assigned.front(), b->getRHS(), s);
+    setObservingArrays(copied, s);
+  }
+  // `(c ? p : q) = v`: which one is changed is unknown, so a pointer that may
+  // become null may be null afterwards (weak update).
+  if (vd == nullptr && b->getOpcode() == BO_Assign && b->getLHS()->getType()->isPointerType())
+    for (const VarDecl* w : assignedPointers(b->getLHS())) {
+      std::vector<Place> assumed;
+      Null null = pointerNull(b->getRHS(), s, &assumed);
+      Place p{rootOf(w, Root::object), {}};
+      if (null == Null::maybe) {
+        s.full.erase(p);
+        s.empty.insert(p);
+        s.emptied.insert(p);
+      }
+      for (const Place& a : assumed) recordRequire(a, false);
+    }
+  if (origin && b->getOpcode() == BO_Assign && types_.loanBearing(vd->getType())) {
+    growLocal(vd, values(b->getRHS(), s), st, s, true);
+  } else if (b->getOpcode() == BO_Assign && types_.loanBearing(b->getLHS()->getType())) {
+    std::vector<PlaceRef> rhs = values(b->getRHS(), s);
+    if (!origin && !storeInLocal(target, rhs, st, s, b->getOpcode() == BO_Assign, b->getLHS()->getType())) {
+      escape(rhs, st, "stores");
+      if (!error_) storeOutside(target, rhs, st, s);
+    }
+  }
+  return;
+}
+
+// A call (stmt).
+void LoanChecker::stmtCall(const CallExpr* c, const Stmt* st, State& s) {
+  // STN-210: emplace_back on a local vector of std::jthread starts a
+  // thread (above), which copies its arguments as the constructor of a
+  // std::jthread does ([thread.jthread.cons]): the vector keeps no
+  // reference to them, and holds the thread's loans.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                       mc->getMethodDecl()->getNameAsString() == "emplace_back")
+    if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+      if (threadVector(dyn_cast<VarDecl>(d->getDecl()))) return;
+  // STN-192: the same for push_back(std::async(...)) on a local vector of
+  // futures: the future moves in, and the vector holds its loans.
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c); mc != nullptr && mc->getMethodDecl() != nullptr &&
+                                                       mc->getNumArgs() == 1 &&
+                                                       (mc->getMethodDecl()->getNameAsString() == "push_back" ||
+                                                        mc->getMethodDecl()->getNameAsString() == "emplace_back") &&
+                                                       asyncInit(mc->getArg(0)) != nullptr)
+    if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
+      if (futureVector(dyn_cast<VarDecl>(d->getDecl()))) return;
+  const FunctionDecl* fd = c->getDirectCallee();
+  // The verified self guard skips every write in a direct x = x.
+  // Keep normal alias checks for references and indirect operands.
+  if (ownership_.reset() && isa<CXXOperatorCallExpr>(c) && c->getNumArgs() == 2) {
+    const auto* m = dyn_cast_or_null<CXXMethodDecl>(fd);
+    const auto* a = dyn_cast<DeclRefExpr>(c->getArg(0)->IgnoreParenImpCasts());
+    const auto* b = dyn_cast<DeclRefExpr>(c->getArg(1)->IgnoreParenImpCasts());
+    const auto* x = a ? dyn_cast<VarDecl>(a->getDecl()) : nullptr;
+    if (m && m->isCopyAssignmentOperator() && x && x->isLocalVarDecl() &&
+        !x->getType()->isReferenceType() && b && x == b->getDecl() && ctx_.ownership(*m).reset())
+      return;
+  }
+  std::vector<Operand> ops = operands(c, fd);
+  // STN-106: std::exchange(o.f, nullptr) in a move constructor. Ownership passes
+  // over (owningInit); nullptr is no loan. The call writes only o.f.
+  if (const auto* m = c->getNumArgs() == 2 ? dyn_cast<MemberExpr>(strip(c->getArg(0))) : nullptr;
+      m != nullptr && types_.owningFields().sanctioned(m) && ops.size() == 2) {
+    ops.pop_back();
+    if (fd != nullptr && libraryRuleImpl(ctx_.lib, fd).exchanges && ownSummary(fd, c) == nullptr) exchangeResult(c, s);
+    callEffects(c, fd, ops, s);
+    return;
+  }
+  // STN-89: precondition (not empty), requirement in the summary, move between
+  // unique_ptr, the state of the result.
+  const LoanRule lrule = libraryRuleImpl(ctx_.lib, fd);
+  const Summary* own = ownSummary(fd, c);
+  // STN-57: a saved pointer can read the moved value even when its
+  // address stays valid. For optional, also check loans of the payload.
+  if (const Expr* arg = moveArg(c); checking_ && arg) {
+    const auto* access = dyn_cast<CallExpr>(arg->IgnoreParenImpCasts());
+    const auto* method = access ? dyn_cast_or_null<CXXMethodDecl>(access->getDirectCallee()) : nullptr;
+    const bool optional = optionalOwner(arg->getType()) ||
+        (method && library::inStdNamespace(*method->getParent()) && method->getParent()->getNameAsString() == "optional" &&
+         (method->getOverloadedOperator() == OO_Star || method->getNameAsString() == "value"));
+    std::string problem;
+    const bool tracked = localcheck::trackedMovedOwner(arg->getType(), types_.owningFields(), problem);
+    if (optional || !tracked) {
+      const auto live = liveAt(c, s);
+      for (const PlaceRef& source : places(arg, s)) {
+        const Place& p = source.place;
+        if (p.root.kind != Root::object) continue;
+        for (const auto& [v, ids] : s) {
+          if (!live.contains(v)) continue;
+          // Keep the existing checks for self-loans and concurrent tasks.
+          if (!optional && (v == rootVar(p) || futureLocal(v))) continue;
+          const bool pointer = v->getType()->isPointerType();
+          for (int id : ids) {
+            const Place& loan = loans_[id].place;
+            // Ordinary invalidation already handles loans into storage.
+            if (!optional && invalidates(p, loan)) continue;
+            if (!optional && loan.root == p.root && loan.path == p.path && loan.extra == p.extra &&
+                vectorReader(v, arg->getType(), loans_[id].slot)) continue;
+            // Direct arrow accesses and reference bindings may read
+            // a sibling field without observing the moved field.
+            if (!optional && (pointer || isa<DecompositionDecl>(v)) && loan.path.empty() && !loan.extra && !p.path.empty() && p.path.front() &&
+                fieldVars_.contains(v) && !p.path.front()->getParent()->isUnion() &&
+                v->getType()->getPointeeType()->getAsRecordDecl() == p.path.front()->getParent()) {
+              auto it = fieldLiveAfter_.find(c);
+              if (it != fieldLiveAfter_.end() && !it->second.contains({v, p.path.front()})) continue;
+            }
+            // STN-96: the moved place is assigned again before the
+            // holder is used: it then reads the new value.
+            if (!optional && !tracked && overlap(p, loan) && assignedBeforeUse(c, p, v, s)) continue;
+            if ((tracked ? invalidates : overlap)(p, loan) && !deadSlot(v, id, c, s, live))
+              return failChange(c, "moves '" + text(p) + "' while " + name(v) + " borrows '" +
+                                       text(loan) + "' and is used later", v);
+          }
+        }
+      }
+    }
+  }
+  // `this Self&& self` (libstdc++'s std::indirect::operator*): argument 0
+  // is the object, though operands() keeps it as parameter 0.
+  bool explicitObject = isa_and_nonnull<CXXMethodDecl>(fd) && cast<CXXMethodDecl>(fd)->isExplicitObjectMemberFunction();
+  if (lrule.nonEmpty && !ops.empty() && (ops.front().object || explicitObject) && !backKnownFull(ops.front().e, s))
+    requireFull(trackedPlaces(ops.front().e, s), st, s);
+  const auto* assign = dyn_cast<CXXOperatorCallExpr>(c);
+  // An implicit copy or move assignment of a class with a
+  // unique_ptr: as for the constructor the state is carried over field by field,
+  // and the summary (counted under the requirement that the source is full) does not apply.
+  const auto* amd = dyn_cast_or_null<CXXMethodDecl>(fd);
+  const auto* transitions = types_.owningFields().transitions(amd);
+  struct FieldUpdate {
+    std::vector<Place> receiver, peer;
+    std::optional<OwnerTransition::Slots> after;
+  };
+  std::vector<FieldUpdate> updates;
+  bool releasedFull = false;
+  if (transitions) for (const auto& transition : *transitions) {
+    auto& [receiver, peer, after] = updates.emplace_back();
+    // Snapshot both inputs before callEffects invalidates any loans.
+    const Path field{transition.field};
+    receiver = targetsFor(c, ops, 0, field, s);
+    if (transition.hasPeer) peer = targetsFor(c, ops, 1, field, s);
+    if (receiver.empty() || (transition.hasPeer && peer.empty()))
+      return fail(c, "cannot resolve owner operands");
+    const bool same = receiver.size() == 1 && receiver == peer && strong(receiver.front());
+    auto full = [&](const std::vector<Place>& places) {
+      // Absence of an empty marker for a parameter may be an entry
+      // assumption. Do not silently export it as a guaranteed result.
+      return std::ranges::all_of(places, [&](const Place& p) {
+        return s.full.contains(p) || (!emptySlot(p.root) && !maybeEmpty(p, s));
+      });
+    };
+    const bool selfFull = full(receiver), peerFull = full(peer);
+    releasedFull = transition.releases && selfFull;
+    for (bool x : {false, true}) {
+      if (!x && selfFull) continue;
+      for (bool y : {false, true}) {
+        if (!same && transition.hasPeer && !y && peerFull) continue;
+        const auto& row = same ? transition.same[x] : transition.distinct[x][y];
+        if (after) after->join(row.normal);
+        else after = row.normal;
+        if (!transition.hasPeer || same) break;
+      }
+    }
+    if (same) peer.clear();
+  }
+  bool transfer = !transitions && assign != nullptr && amd != nullptr &&
+                  (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
+                  (!amd->isUserProvided() || slotTransfer(amd, types_.owningFields())) && !inStd(*amd) && assign->getNumArgs() == 2 &&
+                  containsUnique(assign->getArg(0)->getType());
+  if (assign != nullptr && (assign->getOperator() != OO_Equal || assign->getNumArgs() != 2 ||
+                            !(isUniquePtr(assign->getArg(0)->getType()) || transfer)))
+    assign = nullptr;
+  // The source is saved before the call (which empties what it is moved from).
+  const Expr* lhs = assign ? assign->getArg(0) : nullptr;
+  const Expr* rhs = assign ? assign->getArg(1) : nullptr;
+  std::optional<Place> source;
+  // STN-260: C++'s trivial operator= of a struct of C that holds `const T
+  // *p[N]` gives p[*] the source's states (worked out before the call, as
+  // in C's `=`; set after its effects).
+  std::vector<std::pair<Place, bool>> observingCopy;
+  if (const auto* op = dyn_cast<CXXOperatorCallExpr>(c);
+      op != nullptr && op->getOperator() == OO_Equal && op->getNumArgs() == 2 && amd != nullptr &&
+      !amd->isUserProvided() && (amd->isCopyAssignmentOperator() || amd->isMoveAssignmentOperator()) &&
+      holdsObservingArray(op->getArg(0)->getType())) {
+    std::vector<Place> to = trackedPlaces(op->getArg(0), s);
+    const Expr* from = op->getArg(1)->IgnoreParenImpCasts();
+    std::vector<Place> src = from->isGLValue() ? trackedPlaces(from, s) : std::vector<Place>{};
+    for (const Place& t : to)
+      for (auto& p : observingArrayCopy(t, to.size() == 1 && src.size() == 1 ? &src.front() : nullptr,
+                                        op->getArg(0)->getType(), s))
+        observingCopy.push_back(std::move(p));
+  }
+  if (rhs && !rhs->isNullPointerConstant(fd_.getASTContext(), Expr::NPC_ValueDependentIsNotNull)) {
+    source = Place{rootOf(c, Root::temporary), {}};
+    initFrom(*source, rhs, s);
+  }
+  // [optional.assign]: x = u on an optional<unique_ptr<T>> (engagement not
+  // tracked, STN-175) constructs or assigns the contained value from u:
+  // x[*] gets u's state, saved here as the source above is.
+  // A std move assignment from another such optional (`x =
+  // std::optional<U>(...)`) gives x the source's states, x[*] included.
+  std::optional<Place> intoOptional;
+  bool wholeOptional = false;
+  if (amd && !ops.empty() && ops.front().object && amd->getOverloadedOperator() == OO_Equal &&
+      c->getNumArgs() == 2 && !tracksEngagement(ops.front().e->getType())) {
+    const Expr* from = ownerIntoOptional(ops.front().e->getType(), c->getArg(1));
+    if (from == nullptr && inStd(*amd) && amd->isMoveAssignmentOperator() &&
+        !ownerOptionalValue(ops.front().e->getType()).isNull() &&
+        fd_.getASTContext().hasSameUnqualifiedType(c->getArg(1)->getType().getNonReferenceType(),
+                                                   ops.front().e->getType().getNonReferenceType())) {
+      from = c->getArg(1);
+      wholeOptional = true;
+    }
+    if (from != nullptr) {
+      intoOptional = Place{rootOf(c->getArg(0), Root::temporary), {}};
+      initFrom(*intoOptional, from, s);
+    }
+  }
+  // release(): the pointer is null exactly when the source was empty; the state is saved
+  // before the call (which empties the source) for the new owner (STN-90).
+  if (std::optional<Place> key = releaseKey(c); key && ops.front().object) {
+    if (transitions && transitions->size() == 1 && transitions->front().releases) {
+      // The returned pointer carries the field's pre-call occupancy.
+      if (releasedFull) setFull(*key, s);
+      else setEmpty(*key, s);
+    } else {
+      std::vector<Place> from = trackedPlaces(ops.front().e, s);
+      if (from.size() == 1) copyStates(*key, from.front(), ops.front().e->getType(), s);
+      else setEmpty(*key, s);
+    }
+  }
+  // reset(o.release()): the new owner inherits the source's state.
+  std::optional<Place> handed;
+  if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c);
+      mc != nullptr && mc->getNumArgs() == 1 && isUniquePtr(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType()))
+    handed = releaseKey(mc->getArg(0));
+  // swap: the states swap places ([unique.ptr.single.modifiers], [utility.swap]).
+  std::vector<Place> swapped;
+  std::vector<std::vector<Place>> swapTargets;
+  if (lrule.swaps && ops.size() == 2) {
+    for (unsigned k = 0; k < 2; ++k) {
+      swapTargets.push_back(trackedPlaces(ops[k].e, s));
+      Place key{rootOf(k == 0 ? static_cast<const Stmt*>(c) : c->getCallee(), Root::temporary), {}};
+      if (swapTargets.back().size() == 1) copyStates(key, swapTargets.back().front(), ops[k].e->getType(), s);
+      else setEmpty(key, s);
+      swapped.push_back(key);
+    }
+  }
+  // STN-141: exchange(p, v) with a pointer: p is null like v after the call.
+  std::optional<Null> exchangedNull;
+  std::vector<Place> exchangedAssumed;
+  if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && c->getArg(0)->getType()->isPointerType()) {
+    exchangedNull = pointerNull(c->getArg(1)->IgnoreParenImpCasts(), s, &exchangedAssumed);
+    // The result (p's old value) is counted after the effects: save it now.
+    OldNull& old = exchangedOld_[c];
+    old.assumed.clear();
+    old.null = pointerNull(c->getArg(0)->IgnoreParenImpCasts(), s, &old.assumed);
+  }
+  if (lrule.exchanges && own == nullptr) exchangeResult(c, s);
+  // STN-141, [utility.exchange]: exchange(obj, v) of an owner (a
+  // std::unique_ptr, an optional of one, ...) moves obj's value out into
+  // the result and then v into obj: the result has obj's old states, obj
+  // v's, saved here before the call's effects as swap's are.
+  std::vector<Place> exchangeTargets;
+  std::optional<Place> exchangedIn, exchangedOut;
+  if (lrule.exchanges && own == nullptr && c->getNumArgs() == 2 && !c->isGLValue() &&
+      !c->getArg(0)->getType()->isPointerType() && containsUnique(c->getArg(0)->getType().getNonReferenceType())) {
+    exchangeTargets = trackedPlaces(c->getArg(0), s);
+    exchangedOut = Place{rootOf(c->getArg(0), Root::temporary), {}};
+    clearUnder(*exchangedOut, s);
+    if (exchangeTargets.size() == 1) copyStates(*exchangedOut, exchangeTargets.front(), c->getType(), s);
+    else setEmpty(*exchangedOut, s);
+    exchangedIn = Place{rootOf(c->getCallee(), Root::temporary), {}};
+    initFrom(*exchangedIn, c->getArg(1), s);
+  }
+  // STN-260: a struct of C passed by value is a copy without a
+  // constructor: its temporary gets the states of what it copies, a
+  // local's or a compound literal's (`f((struct A){{&a, NULL}, 1})`), so
+  // that the callee's requirements on its parts are checked against them.
+  // In C++, an aggregate that is a struct of C and holds `const T *p[N]`
+  // (STN-260) is copied by its trivial copy constructor, or initialised
+  // in place from a braced list (`f(A{{&a, nullptr}, 1})`).
+  for (const Expr* arg : c->arguments()) {
+    const RecordDecl* rd = arg->getType()->getAsRecordDecl();
+    if (rd == nullptr || arg->isGLValue()) continue;
+    if (isa<CXXRecordDecl>(rd) && !holdsObservingArray(arg->getType())) continue;
+    Place copy = tempPlace(arg);
+    const Expr* from = arg->IgnoreParenImpCasts();
+    if (const auto* fc = dyn_cast<CXXFunctionalCastExpr>(from)) from = fc->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(from);
+        ce != nullptr && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor() &&
+        ce->getConstructor()->isTrivial())
+      from = ce->getArg(0)->IgnoreParenImpCasts();
+    if (const auto* list = dyn_cast<InitListExpr>(from); list != nullptr && isa<CXXRecordDecl>(rd)) {
+      clearUnder(copy, s);
+      setEmpty(copy, s);
+      listObserving(copy, list, s);
+      continue;
+    }
+    if (const auto* cl = dyn_cast<CompoundLiteralExpr>(from)) {
+      clearUnder(copy, s);
+      listObserving(copy, cl, s);
+    } else if (from->isGLValue()) {
+      std::vector<Place> src = trackedPlaces(from, s);
+      clearUnder(copy, s);
+      if (src.size() == 1) {
+        copyStates(copy, src.front(), from->getType(), s);
+        copyObservingArrays(copy, &src.front(), from->getType(), s);
+      } else {
+        setEmpty(copy, s);
+      }
+    } else {
+      // A call's result, or anything else: what it holds is not known.
+      clearUnder(copy, s);
+      setEmpty(copy, s);
+    }
+  }
+  // Array transitions describe exits. Keep the independent entry
+  // requirements inferred for direct exchange from a live source.
+  if (!transfer && (!transitions || (own && amd->isMoveAssignmentOperator() &&
+      transitions->size() == 1 && arrayLength(*transitions->front().field)))) {
+    if (own) ownRequirements(c, fd, ops, *own, s);
+    else unknownRequirements(c, fd, lrule, ops, s);
+  }
+  // Exempt only the proven holders from this call's invalidations.
+  // Other loans and writes still pass through the usual call checks.
+  auto moved = vectorSwapLoans(fd, ops, s);
+  for (const auto& entry : moved) s.erase(entry.first);
+  callEffects(c, fd, ops, s);
+  for (const auto& [holder, id] : moved) s[holder] = {id};
+  if (own && !transfer && !transitions) ownExit(c, fd, ops, *own, s);
+  for (const auto& [receiver, peer, after] : updates) {
+    auto update = [&](const std::vector<Place>& places, OwnerSlot result) {
+      for (const Place& place : places) {
+        if (result.canDereference()) {
+          if (places.size() == 1) setFull(place, s);
+        } else setEmpty(place, s);
+      }
+    };
+    update(receiver, after->receiver);
+    update(peer, after->peer);
+  }
+  if (transfer && amd->isMoveAssignmentOperator())
+    for (const Place& p : trackedPlaces(rhs, s)) setEmpty(p, s);
+  if (exchangedIn) {
+    for (const Place& t : exchangeTargets) {
+      if (exchangeTargets.size() == 1 && strong(t)) {
+        clearUnder(t, s);
+        copyStates(t, *exchangedIn, c->getArg(0)->getType().getNonReferenceType(), s);
+      } else if (anyEmpty(*exchangedIn, s)) {
+        setEmpty(t, s);
+      }
+    }
+    clearUnder(*exchangedIn, s);
+  }
+  if (intoOptional) {
+    auto targets = trackedPlaces(ops.front().e, s);
+    for (const Place& t : targets) {
+      Place inner = wholeOptional ? t : opened(t);
+      if (targets.size() == 1 && strong(t)) {
+        // The optional now holds exactly that value: what the call's
+        // effects said of x (may be empty) is replaced.
+        clearUnder(t, s);
+        copyStates(inner, *intoOptional, c->getArg(1)->getType().getNonReferenceType(), s);
+      } else if (anyEmpty(*intoOptional, s)) {
+        setEmpty(inner, s);
+      }
+    }
+    clearUnder(*intoOptional, s);
+  }
+  if (lhs) {
+    std::vector<Place> target = trackedPlaces(lhs, s);
+    for (const Place& t : target) {
+      if (!source) setEmpty(t, s);
+      else if (target.size() == 1) copyStates(t, *source, lhs->getType(), s);
+      else if (anyEmpty(*source, s)) setEmpty(t, s);
+    }
+    if (source) clearUnder(*source, s);
+  }
+  setObservingArrays(observingCopy, s);
+  for (std::size_t k = 0; k < swapped.size(); ++k) {
+    const std::vector<Place>& to = swapTargets[1 - k];
+    for (const Place& t : to) {
+      if (to.size() == 1) copyStates(t, swapped[k], ops[1 - k].e->getType(), s);
+      else if (anyEmpty(swapped[k], s)) setEmpty(t, s);
+    }
+    clearUnder(swapped[k], s);
+  }
+  if (handed) {
+    for (const Place& t : trackedPlaces(ops.front().e, s)) {
+      if (trackedPlaces(ops.front().e, s).size() == 1) copyStates(t, *handed, ops.front().e->getType(), s);
+      else if (anyEmpty(*handed, s)) setEmpty(t, s);
+    }
+    clearUnder(*handed, s);
+  }
+  if (exchangedNull && *exchangedNull != Null::maybe) {
+    std::vector<Place> to = trackedPlaces(c->getArg(0), s);
+    if (to.size() == 1) setFull(to.front(), s);
+    if (*exchangedNull == Null::assumed)
+      for (const Place& a : exchangedAssumed) recordRequire(a, false);
+  }
+  // STN-175 tracks explicit engagement changes. General optional
+  // value preconditions still belong to Silver (STN-198).
+  if (lrule.exchanges && !own && c->getNumArgs() == 2 && tracksEngagement(c->getType())) {
+    const auto* rhs = c->getArg(1)->getType()->getAsCXXRecordDecl();
+    if (rhs && inStd(*rhs) && hasName(rhs, "nullopt_t"))
+      for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
+  }
+  if (amd && !ops.empty() && ops.front().object && tracksEngagement(ops.front().e->getType())) {
+    auto targets = trackedPlaces(ops.front().e, s);
+    auto op = amd->getOverloadedOperator();
+    if (op == OO_Star || op == OO_Arrow) {
+      for (const auto& p : targets)
+        if (s.emptied.contains(p) || p.root.kind == Root::referent || p.root.kind == Root::self)
+          requireFull({p}, c, s);
+    } else if (hasName(amd, "reset")) {
+      for (const auto& p : targets) setEmpty(p, s);
+    } else if (hasName(amd, "emplace")) {
+      // Construction can fail after destroying the old value.
+      State edge = s;
+      for (const auto& p : targets) setEmpty(p, edge);
+      exceptionEdge(c, edge);
+      if (targets.size() == 1) setFull(targets.front(), s);
+    } else if (op == OO_Equal && c->getNumArgs() == 2) {
+      // Scalar assignment can select move assignment through a
+      // converting optional temporary. Its value constructor engages it.
+      const Expr* value = strip(c->getArg(1));
+      if (const auto* tmp = dyn_cast<MaterializeTemporaryExpr>(value)) value = strip(tmp->getSubExpr());
+      const auto* ctor = dyn_cast<CXXConstructExpr>(value);
+      const bool temporary = ctor && optionalOwner(ctor->getType());
+      if (temporary && ctor->getNumArgs() == 1) value = ctor->getArg(0);
+      QualType rhs = value->getType();
+      const auto* rd = rhs->getAsCXXRecordDecl();
+      if ((temporary && ctor->getNumArgs() == 0) || (rd && inStd(*rd) && hasName(rd, "nullopt_t"))) {
+        for (const auto& p : targets) setEmpty(p, s);
+      } else if (!optionalOwner(rhs) && targets.size() == 1) setFull(targets.front(), s);
+    }
+  }
+  resultEmptiness(c, lrule, own, s);
+  if (exchangedOut) {  // the result: obj's value from before the call
+    Place result = tempPlace(c);
+    clearUnder(result, s);
+    copyStates(result, *exchangedOut, c->getType(), s);
+    clearUnder(*exchangedOut, s);
+  }
+  // Assignment to a loan-bearing local variable: it = m.find(k). To
+  // anything else (a field, `out.text = t`): as a built-in assignment, a
+  // store that the model checks but does not follow (storeOutside).
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+      oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 &&
+      types_.loanBearing(oc->getArg(0)->getType())) {
+    const auto* dr = dyn_cast<DeclRefExpr>(strip(oc->getArg(0)));
+    const auto* vd = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    // The same type: a copy or move, the target holds exactly what the right-hand side
+    // holds. A converting assignment (`o = s` for a
+    // std::optional<std::string_view>) builds the target from the right-hand side: the target may
+    // borrow what the right-hand side denotes, and the old origin remains.
+    const Expr* rhsExpr = oc->getArg(1);
+    bool sameType = fd_.getASTContext().hasSameUnqualifiedType(
+        oc->getArg(0)->getType().getNonReferenceType().getCanonicalType(),
+        rhsExpr->getType().getNonReferenceType().getCanonicalType());
+    // LC9 (review 2026-12-04): a custom operator= (also in a field
+    // or element) may leave loan-bearing parts untouched: the target then keeps
+    // its old loans, and the right-hand side's are added.
+    std::set<const CXXRecordDecl*, SrcLess> seenAssign;
+    bool replaces = sameType && memberwiseRunsNoUserCode(oc->getArg(0)->getType().getNonReferenceType(), seenAssign);
+    std::vector<PlaceRef> rhs;
+    if (types_.loanBearing(rhsExpr->getType()))
+      rhs = rhsExpr->isGLValue() ? heldBy(rhsExpr, s) : values(rhsExpr, s);
+    // STN-142: copiesIn (*bi = x) copies in the right-hand side, does not borrow it.
+    // STN-199: `f = callable` for a std::function keeps a copy too.
+    bool copiesIn = libraryRuleImpl(ctx_.lib, oc->getDirectCallee()).copiesIn ||
+                    (oc->getDirectCallee() != nullptr && stdFunctionConversion(*oc->getDirectCallee()) != nullptr);
+    if (!sameType && !copiesIn && !types_.loanBearing(rhsExpr->getType()) && rhsExpr->isGLValue())
+      for (PlaceRef r : places(rhsExpr, s)) {
+        r.place = opened(r.place);
+        r.loan = -1;
+        rhs.push_back(r);
+      }
+    if (vd != nullptr && vd->hasLocalStorage() && !vd->getType()->isReferenceType()) {
+      growLocal(vd, rhs, st, s, replaces);
+    } else if (std::vector<PlaceRef> target = places(oc->getArg(0), s);
+               !storeInLocal(target, rhs, st, s, replaces && !copiesIn, oc->getArg(0)->getType())) {
+      escape(rhs, st, "stores");
+      if (!error_) storeOutside(target, rhs, st, s);
+    }
+  }
+  return;
+}
+
+// A construction (stmt).
+void LoanChecker::stmtConstruct(const CXXConstructExpr* c, State& s) {
+  std::vector<Operand> ops;
+  const CXXConstructorDecl* ctor = c->getConstructor();
+  for (unsigned i = 0; i < c->getNumArgs(); ++i) {
+    // STN-170: std::ostream_iterator<T>(std::cout, "sep"): the stream and
+    // the literal are no place in the program's data (LocalCheck has
+    // checked both).
+    if (ostreamIteratorCtor(*ctor) &&
+        (!standardStream(c->getArg(i)).empty() ||
+         isa<StringLiteral>(c->getArg(i)->IgnoreParenImpCasts())))
+      continue;
+    // STN-187: argv[k] after main's guard on argc, copied by the
+    // constructor: no place in the program's data.
+    if (inArgvCopy(c->getArg(i))) continue;
+    ops.push_back({c->getArg(i), paramType(ctor, i), false});
+  }
+  constructEmptiness(c, s);
+  const Summary* own = ownSummary(ctor);
+  // An implicit copy or move constructor: constructEmptiness has
+  // carried the state over field by field. The summary is counted under
+  // the requirement that the source's fields are not empty, so neither the requirement nor
+  // the exit state applies (an empty unique_ptr may be moved); the source of
+  // a move may be empty afterwards.
+  bool transfer = ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided() && !inStd(*ctor);
+  if (own && c->getNumArgs() == 1 && slotTransfer(ctor, types_.owningFields())) {
+    initFrom(tempPlace(c), c->getArg(0), s);
+    transfer = true;
+  }
+  if (own != nullptr && !transfer) ownRequirements(c, ctor, ops, *own, s);
+  // A move or implicit copy constructor only moves the state
+  // (constructEmptiness): it dereferences nothing.
+  else if (!transfer && !(ctor->isCopyOrMoveConstructor() && (inStd(*ctor) || !ctor->isUserProvided())))
+    unknownRequirements(c, ctor, libraryRuleImpl(ctx_.lib, ctor), ops, s);
+  callEffects(c, ctor, ops, s);
+  if (own != nullptr && !transfer) ownExit(c, ctor, ops, *own, s);
+  if (transfer && ctor->isMoveConstructor() && c->getNumArgs() >= 1)
+    for (const Place& p : trackedPlaces(c->getArg(0), s)) setEmpty(p, s);
+  return;
+}
+
+// A return (stmt).
+void LoanChecker::stmtReturn(const ReturnStmt* r, const Stmt* st, State& s) {
+  const Expr* v = r->getRetValue();
+  if (v == nullptr) return;
+  QualType rt = fd_.getReturnType();
+  std::vector<PlaceRef> refs;
+  if (rt->isReferenceType())
+    refs = places(v, s);
+  else if (types_.loanBearing(rt))
+    refs = values(v, s);
+  escape(refs, st, "returns");
+  // STN-10, STN-11: a writable result (`T&`, `T*`, not const) gives the
+  // caller write access: it may only come from what the function itself
+  // may write, not from a loan it only reads through (`return u.get();`
+  // with a `const std::unique_ptr<V>&`: its const is shallow). What a
+  // parameter holds in its loans (`return v[0];` with a
+  // `const std::vector<int*>&`) is not its own: whoever stored the
+  // writable pointer there gave that access already.
+  if (QualType pointee = rt->getPointeeType();
+      !pointee.isNull() && (rt->isLValueReferenceType() || rt->isPointerType()) && !pointee.isConstQualified() &&
+      // a stream or a port (polymorphic, never a value type; STN-170)
+      !(pointee->getAsCXXRecordDecl() != nullptr && pointee->getAsCXXRecordDecl()->hasDefinition() &&
+        pointee->getAsCXXRecordDecl()->isPolymorphic()))
+    for (const PlaceRef& ref : refs)
+      if (!ref.exclusive && !ref.place.root.held) {
+        fail(st, "returns a writable " + std::string(rt->isPointerType() ? "pointer" : "reference") + " to '" +
+                     text(ref.place) + "', which it may only read");
+        break;
+      }
+  if (checking_) recordReturns(refs);
+  if (!rt->isReferenceType() && containsUnique(rt) && valueMaybeEmpty(v, s)) record_.returnsMaybeEmpty = true;
+  if (rt->isPointerType() && pointerNull(v, s) != Null::no) record_.returnsNonNull = false;
+  return;
+}
+
+// A throw (stmt).
+void LoanChecker::stmtThrow(const CXXThrowExpr* te, const Stmt* st, State& s) {
+  const Expr* op = te->getSubExpr();
+  if (op == nullptr) {
+    if (!ownership_.owner()) fail(st, "rethrow");
+    return;
+  }
+  for (;;) {  // T("...") is a construction: follow it
+    op = op->IgnoreParens();
+    if (const auto* x = dyn_cast<CXXFunctionalCastExpr>(op)) op = x->getSubExpr();
+    else if (const auto* x = dyn_cast<CXXBindTemporaryExpr>(op)) op = x->getSubExpr();
+    else if (const auto* x = dyn_cast<MaterializeTemporaryExpr>(op)) op = x->getSubExpr();
+    else break;
+  }
+  // [std.exceptions]: a <stdexcept> object built from a string literal or
+  // a std::string holds a copy of the message, no loan (LocalCheck allows
+  // no other argument, STN-83).
+  if (types_.loanBearing(op->getType()) && !stdExceptionFromMessage(op) && !ownExceptionWithoutLoans(op))
+    for (const PlaceRef& r : values(op, s))
+      if (r.place.root.kind != Root::staticStorage || r.place.root.decl != nullptr) {
+        fail(st, "throws an object that borrows '" + text(r.place) + "'");
+        return;
+      }
+  if (checking_ && !error_) unwinding(st, s);
+  return;
 }
 
 // Nodes that only read or count: they create, move or change no
