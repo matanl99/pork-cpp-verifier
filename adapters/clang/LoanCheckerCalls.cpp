@@ -555,7 +555,11 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       }
     for (const auto& [slot, path] : own->heldWrites)
       if (const Operand* o = operandFor(ops, slot)) {
-        std::vector<PlaceRef> m = heldByOperand(*o, s);
+        // Resolve the pointer fields of a reference argument as writes
+        // through the whole parameter or the parameter enclosing it.
+        std::vector<PlaceRef> m = !o->object && byReference(*o) && o->e->isGLValue()
+                                     ? heldBy(o->e, s, /*throughWrite=*/true)
+                                     : heldByOperand(*o, s);
         for (PlaceRef& b : m) {
           b.loan = -1;
           if (!path.empty()) b.place.path.insert(b.place.path.end(), path.begin() + 1, path.end());

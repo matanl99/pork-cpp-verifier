@@ -3943,6 +3943,10 @@ itself calls functions with such summaries. A summary holds in every round
 rounds, at most three, may stop before nothing changes. Where the summary cannot express an
 effect (a stored loan, a call reaching a polymorphic object, a path through
 a pointer field) or the model rejects the callee, the call has no summary.
+A write through an observing pointer in a parameter's fields is a write
+through that parameter's loans. This also applies when a helper takes
+the whole parameter or a value subobject as a reference argument and
+writes through it.
 A call without a summary changes its non-const object and non-const
 reference arguments, may write through the exclusive loans of its
 loan-bearing operands, and returns loans of owned storage in all of them.

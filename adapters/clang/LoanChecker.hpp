@@ -297,14 +297,15 @@ class LoanChecker {
   static const Expr* strip(const Expr* e);
   std::vector<PlaceRef> places(const Expr* e, const State& s);
   std::vector<PlaceRef> held(const std::set<int>& ids, bool exclusive) const;
-  std::vector<PlaceRef> heldBy(const Expr* e, const State& s);
+  std::vector<PlaceRef> heldBy(const Expr* e, const State& s, bool throughWrite = false);
   const VarDecl* localHolder(const Place& p) const;
   static bool slotMayHold(const std::vector<const FieldDecl*>& slot, const std::vector<const FieldDecl*>& path);
   static bool loanField(const FieldDecl* f);
   bool localPlace(const Place& p) const;
   Root holderRoot(const Place& p) const;
-  std::vector<PlaceRef> heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e, const State& s);
-  std::vector<PlaceRef> referenceMembers(QualType t, bool& other);
+  std::vector<PlaceRef> heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e, const State& s,
+                               bool throughWrite = false);
+  std::vector<PlaceRef> referenceMembers(QualType t, const PlaceRef* writeThrough, bool& other);
   bool ownExceptionWithoutLoans(const Expr* op);
   static bool stdExceptionFromMessage(const Expr* op);
   std::vector<PlaceRef> values(const Expr* e, const State& s);

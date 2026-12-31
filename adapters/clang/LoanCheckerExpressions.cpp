@@ -272,7 +272,7 @@ static bool borrowingLoopView(QualType t) {
 }
 
 // The loans the object in a glvalue of loan-carrying type holds.
-std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
+std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s, bool throughWrite) {
   e = strip(e);
   if (!e->isGLValue()) return values(e, s);
   if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) return values(t->getSubExpr(), s);
@@ -293,7 +293,7 @@ std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
       return out;
     }
   }
-  return heldIn(places(e, s), e->getType(), e, s);
+  return heldIn(places(e, s), e->getType(), e, s, throughWrite);
 }
 
 // A field or element (owned storage, `cs[*]`) in a local variable of its own
@@ -343,7 +343,8 @@ Root LoanChecker::holderRoot(const Place& p) const {
 }
 
 // The loans the objects at the places hold (the objects' type: `t`).
-std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e, const State& s) {
+std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, QualType t, const Expr* e,
+                                          const State& s, bool throughWrite) {
   if (isa_and_nonnull<CallExpr>(e) && e->isGLValue())
     if (const auto* text = localcheck::matchSource(fd_, e)) return {{{rootOf(text, Root::object), {}}, false}};
   std::vector<PlaceRef> out;
@@ -419,7 +420,7 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
         else
           fields.push_back({{rootOf(last, Root::referent), {}}, p.exclusive, -1});
       } else {
-        fields = referenceMembers(t, other);
+        fields = referenceMembers(t, throughWrite ? &p : nullptr, other);
       }
       out.insert(out.end(), fields.begin(), fields.end());
       // Other loan-carrying content points to something unknown outside, not to
@@ -475,7 +476,7 @@ std::vector<PlaceRef> LoanChecker::heldIn(const std::vector<PlaceRef>& objects, 
 // The targets of the reference members of a class (also in bases and value
 // fields). `other`: the class carries loans in another way (pointer,
 // iterator).
-std::vector<PlaceRef> LoanChecker::referenceMembers(QualType t, bool& other) {
+std::vector<PlaceRef> LoanChecker::referenceMembers(QualType t, const PlaceRef* writeThrough, bool& other) {
   std::vector<PlaceRef> out;
   const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition() || isGslPointer(rd) || isGslOwner(rd)) {
@@ -484,7 +485,7 @@ std::vector<PlaceRef> LoanChecker::referenceMembers(QualType t, bool& other) {
   }
   rd = rd->getDefinition();
   for (const CXXBaseSpecifier& b : rd->bases()) {
-    std::vector<PlaceRef> got = referenceMembers(b.getType(), other);
+    std::vector<PlaceRef> got = referenceMembers(b.getType(), writeThrough, other);
     out.insert(out.end(), got.begin(), got.end());
   }
   for (const FieldDecl* f : rd->fields()) {
@@ -494,9 +495,17 @@ std::vector<PlaceRef> LoanChecker::referenceMembers(QualType t, bool& other) {
     } else if (ft->isReferenceType()) {
       out.push_back({{rootOf(f, Root::referent), {}}, !ft->getPointeeType().isConstQualified(), -1});
     } else if (ft->isPointerType()) {
-      out.push_back({{rootOf(f, Root::referent), {}}, !ft->getPointeeType().isConstQualified(), -1});
+      bool writable = !ft->getPointeeType().isConstQualified();
+      // As with a direct read of this field, an observing pointer in a
+      // parameter or *this belongs to that holder. Keep the connection
+      // so a helper's writes are replayed through its enclosing argument.
+      Root holder = writeThrough != nullptr ? holderRoot(writeThrough->place) : kOutside;
+      if (holder != kOutside && writable && !types_.owning(f) && library::projectDeclaration(*f))
+        out.push_back({{holder, {nullptr}}, writeThrough->exclusive, -1});
+      else
+        out.push_back({{rootOf(f, Root::referent), {}}, writable, -1});
     } else if (types_.loanBearing(ft)) {
-      std::vector<PlaceRef> got = referenceMembers(ft, other);
+      std::vector<PlaceRef> got = referenceMembers(ft, writeThrough, other);
       out.insert(out.end(), got.begin(), got.end());
     }
   }
