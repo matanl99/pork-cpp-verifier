@@ -324,11 +324,19 @@ class Translator {
     std::vector<const Stmt*> stmts;      // the body's statements
     std::size_t first = 0;               // the first after the contract
     SourceLocation bodyEnd;
+    // The saved values: all of them at the start of the body, the PORK_OLD
+    // ones and the PORK_UNCHANGED ones apart for the contract (SLV-49, SLV-51).
+    std::string old, savedOlds;
+    struct Kept {
+      std::string type, name, text, what;
+    };
+    std::vector<Kept> kept;
   };
   std::expected<void, std::string> prepareRun();
   std::expected<void, std::string> readContractPrologue(RunState& s);
   std::expected<void, std::string> addTypeInvariants(RunState& s, const TranslationSignature& signature);
   std::expected<void, std::string> addInheritedPreconditions(RunState& s);
+  std::expected<void, std::string> addSavedValues(RunState& s);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;

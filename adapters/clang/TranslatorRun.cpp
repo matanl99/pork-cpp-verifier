@@ -356,6 +356,81 @@ std::expected<void, std::string> Translator::addInheritedPreconditions(RunState&
   return {};
 }
 
+// The values a postcondition or PORK_UNCHANGED compares with (s.old, at
+// the start of the body; s.savedOlds and s.kept for the contract), and the
+// checks at each return (postCheck_).
+std::expected<void, std::string> Translator::addSavedValues(RunState& s) {
+  // PORK_OLD(e) i eftervillkoren (SLV-51): e sparas när förvillkoren
+  // antagits, som PORK_UNCHANGED; i eftervillkoret står kopian. I
+  // kontraktsversionen sparas e före de nya värdena.
+  {
+    std::vector<const CallExpr*> found;
+    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+      if (st == nullptr) return;
+      if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && oldValue(c) != nullptr) {
+        found.push_back(c);
+        return;
+      }
+      for (const Stmt* k : st->children()) walk(k);
+    };
+    for (const Postcondition& post : s.posts) walk(post.condition);
+    if (!found.empty() && contractOf_ != nullptr) return fail("PORK_OLD in an interface contract (not translated yet)");
+    for (const CallExpr* c : found) {
+      const Expr* e = oldValue(c);
+      TRY(ct, cType(e->getType()));
+      auto v = contractExpr(e);
+      if (!v) return std::unexpected(v.error());
+      std::string name = "pork_oldv" + std::to_string(olds_.size());
+      olds_[c] = name;
+      s.savedOlds += ct + " " + name + " = " + *v + ";\n";
+    }
+    s.old += s.savedOlds;
+  }
+  // Eftervillkoret i funktionen: värdeparametrar är ingångsvärdena (kopior
+  // tas först), T& och *this slutvärdena; kontrolleras vid varje return.
+  if (!s.posts.empty()) {
+    PostNames entryNames;
+    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
+      const ParmVarDecl* p = fd_.getParamDecl(i);
+      if (pointers_.contains(p) || p->getName().empty()) continue;
+      if (stdFunctions_.contains(p)) continue;  // SLV-241: never changed, no value to copy
+      std::string copy = "pork_old_" + varName(*p, i);
+      if (p->getType()->isPointerType()) {  // SLV-50: pekarvärdet vid ingången
+        TRY(pt, pointerCType(p->getType()));
+        s.old += pt + copy + " = " + varName(*p, i) + ";\n";
+        entryNames[p] = copy;
+        continue;
+      }
+      TRY(ct, cType(p->getType().getNonReferenceType()));
+      s.old += ct + " " + copy + " = " + varName(*p, i) + ";\n";
+      entryNames[p] = copy;
+    }
+    TRY(check, postText(s.posts, "pork_result", PostUse::check, std::move(entryNames)));
+    postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
+  }
+  // PORK_UNCHANGED (SLV-49): värdet sparas när förvillkoren antagits och
+  // jämförs vid varje return. Kontraktsversionen sparar det före de nya
+  // värdena och antar likheten efter.
+  for (const Expr* e : s.unchanged) {
+    TRY(ct, cType(e->getType()));
+    auto v = contractExpr(e);
+    if (!v) return std::unexpected(v.error());
+    std::string name = "pork_unchanged" + std::to_string(s.kept.size());
+    s.kept.push_back({ct, name, *v, "unchanged value of '" + displayName(fd_) + "': " + sourceText(*e)});
+    s.old += ct + " " + name + " = " + *v + ";\n";
+  }
+  std::string keptChecks;
+  for (const RunState::Kept& k : s.kept)
+    keptChecks += (keptChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert((") + k.text + ") == " + k.name +
+                  ", " + quoted(k.what) + ");";
+  if (!keptChecks.empty()) postCheck_ = keptChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
+  std::string invChecks;
+  for (const Cond& c : s.invPost)
+    invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
+  if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
+  return {};
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
@@ -388,80 +463,7 @@ std::expected<CFunction, std::string> Translator::run() {
   if (auto added = addTypeInvariants(state, signature); !added) return std::unexpected(added.error());
   if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
 
-  // PORK_OLD(e) i eftervillkoren (SLV-51): e sparas när förvillkoren
-  // antagits, som PORK_UNCHANGED; i eftervillkoret står kopian. I
-  // kontraktsversionen sparas e före de nya värdena.
-  std::string old;
-  std::string savedOlds;
-  {
-    std::vector<const CallExpr*> found;
-    std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
-      if (s == nullptr) return;
-      if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && oldValue(c) != nullptr) {
-        found.push_back(c);
-        return;
-      }
-      for (const Stmt* k : s->children()) walk(k);
-    };
-    for (const Postcondition& post : state.posts) walk(post.condition);
-    if (!found.empty() && contractOf_ != nullptr) return fail("PORK_OLD in an interface contract (not translated yet)");
-    for (const CallExpr* c : found) {
-      const Expr* e = oldValue(c);
-      TRY(ct, cType(e->getType()));
-      auto v = contractExpr(e);
-      if (!v) return std::unexpected(v.error());
-      std::string name = "pork_oldv" + std::to_string(olds_.size());
-      olds_[c] = name;
-      savedOlds += ct + " " + name + " = " + *v + ";\n";
-    }
-    old += savedOlds;
-  }
-  // Eftervillkoret i funktionen: värdeparametrar är ingångsvärdena (kopior
-  // tas först), T& och *this slutvärdena; kontrolleras vid varje return.
-  if (!state.posts.empty()) {
-    PostNames entryNames;
-    for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
-      const ParmVarDecl* p = fd_.getParamDecl(i);
-      if (pointers_.contains(p) || p->getName().empty()) continue;
-      if (stdFunctions_.contains(p)) continue;  // SLV-241: never changed, no value to copy
-      std::string copy = "pork_old_" + varName(*p, i);
-      if (p->getType()->isPointerType()) {  // SLV-50: pekarvärdet vid ingången
-        TRY(pt, pointerCType(p->getType()));
-        old += pt + copy + " = " + varName(*p, i) + ";\n";
-        entryNames[p] = copy;
-        continue;
-      }
-      TRY(ct, cType(p->getType().getNonReferenceType()));
-      old += ct + " " + copy + " = " + varName(*p, i) + ";\n";
-      entryNames[p] = copy;
-    }
-    TRY(check, postText(state.posts, "pork_result", PostUse::check, std::move(entryNames)));
-    postCheck_ = "__CPROVER_assert(" + check + ", " + quoted("postcondition of '" + displayName(fd_) + "'") + ");";
-  }
-  // PORK_UNCHANGED (SLV-49): värdet sparas när förvillkoren antagits och
-  // jämförs vid varje return. Kontraktsversionen sparar det före de nya
-  // värdena och antar likheten efter.
-  struct Kept {
-    std::string type, name, text, what;
-  };
-  std::vector<Kept> kept;
-  for (const Expr* e : state.unchanged) {
-    TRY(ct, cType(e->getType()));
-    auto v = contractExpr(e);
-    if (!v) return std::unexpected(v.error());
-    std::string name = "pork_unchanged" + std::to_string(kept.size());
-    kept.push_back({ct, name, *v, "unchanged value of '" + displayName(fd_) + "': " + sourceText(*e)});
-    old += ct + " " + name + " = " + *v + ";\n";
-  }
-  std::string keptChecks;
-  for (const Kept& k : kept)
-    keptChecks += (keptChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert((") + k.text + ") == " + k.name +
-                  ", " + quoted(k.what) + ");";
-  if (!keptChecks.empty()) postCheck_ = keptChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
-  std::string invChecks;
-  for (const Cond& c : state.invPost)
-    invChecks += (invChecks.empty() ? "" : "\n") + std::string("__CPROVER_assert(") + c.text + ", " + quoted(c.what) + ");";
-  if (!invChecks.empty()) postCheck_ = invChecks + (postCheck_.empty() ? "" : "\n" + postCheck_);
+  if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
   // SLV-179: a vector parameter whose capacity is followed: any value at
   // least its size on entry, the same until a change that may reallocate.
   for (const ParmVarDecl* p : fd_.parameters())
@@ -498,9 +500,9 @@ std::expected<CFunction, std::string> Translator::run() {
     rest += linesAt(postCheck_, lineOf(state.bodyEnd)) + "\n";  // slutet av en void-funktion
   // SLV-158: whether each std::stop_token parameter has shown a stop.
   for (const ParmVarDecl* p : fd_.parameters())
-    if (stopState(*p)) old = "_Bool " + varName(*p) + "__stopped = 0;\n" + old;
+    if (stopState(*p)) state.old = "_Bool " + varName(*p) + "__stopped = 0;\n" + state.old;
   // The saved values (PORK_OLD, PORK_UNCHANGED) too.
-  rest = linesAt(old, lineOf(fd_.getLocation())) + rest;
+  rest = linesAt(state.old, lineOf(fd_.getLocation())) + rest;
   postCheck_.clear();
   for (const std::string& m : issuedMarks_) {
     std::size_t n = 0;
@@ -556,7 +558,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
   // resultat; allt antas giltigt (Silver-funktioner ger giltiga värden) och
   // uppfylla eftervillkoret.
-  const bool contracted = !state.posts.empty() || !kept.empty() || contractOf_ != nullptr;
+  const bool contracted = !state.posts.empty() || !state.kept.empty() || contractOf_ != nullptr;
   // SLV-163: the contract would return an arbitrary address.
   if (contracted && returnsPath(fd_))
     return fail("a contract of a function that returns a non-const reference (not translated yet)");
@@ -570,8 +572,8 @@ std::expected<CFunction, std::string> Translator::run() {
     // The contract and the Gold query share the old values, arbitrary
     // outputs, type invariants and UNCHANGED constraints, in that order.
     std::string c;
-    for (const Kept& k : kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
-    c += savedOlds;
+    for (const RunState::Kept& k : state.kept) c += "  " + k.type + " " + k.name + " = " + k.text + ";\n";
+    c += state.savedOlds;
     const auto beforeOutputs = c.size();
     // *this och T&: nya värden; const& till en objekttyp: det dess
     // kontextreferenser pekar på (även en const-metod kan skriva genom dem).
@@ -627,7 +629,7 @@ std::expected<CFunction, std::string> Translator::run() {
     const auto resultAt = c.size();
     c += resultConstraints;
     for (const Cond& p : state.invPost) c += "  __CPROVER_assume(" + p.text + ");\n";
-    for (const Kept& k : kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
+    for (const RunState::Kept& k : state.kept) c += "  __CPROVER_assume((" + k.text + ") == " + k.name + ");\n";
     if (!state.posts.empty()) {
       TRY(post, postText(state.posts, "pork_result", PostUse::assume));
       const std::string condition = assumedChecks(post);
