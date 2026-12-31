@@ -51,8 +51,34 @@ accepted for the function: an object on the heap that the owner and its
 loans point to, released with its destructor. The provers' pointer
 checks apply to every access, so a mistake in the lifetime proof would
 show as an invalid pointer rather than a proved value. A resettable
-field and the array form keep the model limit.
+field and an array of objects keep the model limit.
 See [executable traces](../examples/ownership/README.md).
+
+## Local arrays
+
+A local owner of `new T[n]{}` with arithmetic T may be indexed through the
+original owner only: `p[i]` is read wherever a value is read, and
+`p[i] = v;` or `p[i] op= v;` is a statement. With an array owner the
+function may also assign its arithmetic locals. A write to an element is
+rejected while a reference, a pointer into the array or a copy of the owner
+is still used later. `q[i]` through a copy and `b[k]` through `&p[i]` are
+rejected.
+
+Between the allocation and the release counted loops may run:
+`for (T i = a; i < b; ++i)` (or `<=`), or `for (T i = a; i > b; --i)` (or
+`>=`), with an integer counter declared in it that the body does not
+write. The body holds element writes, assignments, scalar declarations and
+if/else; nothing in it releases, returns, breaks, continues, throws or
+loops again. A function in the loop extension (owner inside an outer loop)
+cannot have this loop.
+
+Silver gives the array zeroed storage, of the constant length or of the
+model's capacity, and a length. The length is checked first: below zero
+or above PTRDIFF_MAX / sizeof(T) is the error `array new length out of
+range`. A length that is not a constant is bounded as an input
+(`local array size <= 16` by default). Each index is checked against the
+length: `array index out of bounds`. The examples are in
+[counted.cpp](../examples/ownership/counted.cpp).
 
 ## Analysis boundary
 

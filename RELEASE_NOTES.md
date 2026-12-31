@@ -25,8 +25,21 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `int* p = new int(x); set_five(p); int r = divide(p); delete p;` is
   proved with what `set_five` wrote, and a factory, a consumer and their
   callers are proved too. Stone still proves the release; Silver checks
-  the run-time errors. A resettable field and a local array still report
-  the model limit.
+  the run-time errors. A resettable field and a local array of objects
+  still report the model limit.
+
+- **Local arrays: element writes and counted loops** (STN-244, SLV-242).
+  With `--local-owners`, a local `int* p = new int[n]{};` could only be
+  read and released, and Silver reported the model limit. Stone now
+  accepts `p[i] = v;` and `p[i] += v;` through the original owner,
+  assignments to arithmetic locals, and counted `for` loops between the
+  allocation and `delete[]`. It rejects an element write while a
+  reference or pointer into the array is still used, and indexing through
+  a copy or through `&p[i]`. Silver proves these functions with bounded
+  storage (`silver (up to 16 elements)` for a length that is not a
+  constant), and reports `array new length out of range` for a negative
+  or too large length and `array index out of bounds` for an index outside
+  the array.
 
 - **Silver: x87 long double values are unsupported** (SLV-2). The
   target rounds long double to the x87 80-bit format. The C provers
