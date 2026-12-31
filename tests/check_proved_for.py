@@ -59,23 +59,27 @@ with tempfile.TemporaryDirectory() as tmp:
     report = d / "out.jsonl"
     # Delay both safety attempts of slow and selected unrestricted queries.
     # All actual answers, including the restricted checks, come from CBMC.
+    # A stalled prover spins rather than sleeps: the time limit counts CPU
+    # time (SLV-240), so a spinning run stops after --silver-timeout, while
+    # a sleeping one would run to four times the limit on the clock. The
+    # timeout keeps the loop in pork's process group and ends it in any case.
     shim = d / "cbmc"
     shim.write_text(r"""#!/bin/sh
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
 if [ -f "$1" ] && grep -q ' f_slow_.*__entry(' "$1" && ! grep -q '^#define PORK_REACH_' "$1"; then
-  exec sleep 15
+  exec timeout --foreground 15 sh -c 'while :; do :; done'
 fi
 if [ -f "$1" ] && ! grep -q '^#define PORK_APPLY_PROOF_BOUND\|^#define PORK_REACH_' "$1"; then
   # Force an inconclusive ordinary self-test for a restricted and a full
   # proof. Only the matching domain harness can establish satisfiability.
   if grep -Eq ' f_(limited|recover)_.*__sat[(]' "$1"; then
     echo self >> "$PROOF_LOG"
-    exec sleep 15
+    exec timeout --foreground 15 sh -c 'while :; do :; done'
   fi
   if grep -Eq ' f_(limited|all)_.*__entry[(]' "$1" ||
      { grep -q 'pork_ra = f_partial_' "$1" && ! grep -q 'assume(f_partial_.*__scope(' "$1"; }; then
     echo "$1" >> "$PROOF_LOG"
-    exec sleep 15
+    exec timeout --foreground 15 sh -c 'while :; do :; done'
   fi
 fi
 exec "$REAL_CBMC" "$@"
@@ -146,7 +150,7 @@ int valid(std::span<int> s,int x) { PORK_PRE(s.size() > 16 || x == 0); PORK_PROV
 if [ -f "$1" ] && grep -q ' f_narrow_.*__entry(' "$1" &&
    ! grep -Eq '^#define (PORK_APPLY_PROOF_BOUND|PORK_REACH_|PORK_VECTOR_B)' "$1"; then
     echo narrow >> "$PROOF_LOG"
-    exec sleep 15
+    exec timeout --foreground 15 sh -c 'while :; do :; done'
 fi
 exec "$REAL_CBMC" "$@"
 """)
@@ -172,7 +176,7 @@ case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
 if [ -f "$1" ] && ! grep -q '^#define PORK_REACH_' "$1" &&
    { grep -q ' f_dual_.*__entry(' "$1" ||
      { grep -q '^#define PORK_VECTOR_B' "$1" && grep -q ' f_wide_.*__entry(' "$1"; }; }; then
-    exec sleep 15
+    exec timeout --foreground 15 sh -c 'while :; do :; done'
 fi
 exec "$REAL_CBMC" "$@"
 """)
@@ -239,7 +243,7 @@ int hidden_size(int x) { PORK_PROVED_FOR(global.size() <= 4); return x; }
 case " $* " in *" --show-properties "*) exec "$REAL_CBMC" "$@" ;; esac
 if [ -f "$1" ] && grep -Eq ' f_(vsize|Bag__count|Bag__nested)_.*__entry[(]' "$1" &&
    ! grep -Eq '^#define (PORK_APPLY_PROOF_BOUND|PORK_REACH_)' "$1"; then
-    exec sleep 15
+    exec timeout --foreground 15 sh -c 'while :; do :; done'
 fi
 exec "$REAL_CBMC" "$@"
 """)
