@@ -118,9 +118,10 @@ static int positive(int x) {
   return x;
 }
 
-// A throw in a called function stays a check.
+// A throw in a called function stays a check; the handler catches it, so
+// it is a form Silver does not handle yet, not an error.
 // rules: SLV-43
-// expect: stone: not silver: throw std::invalid_argument is reachable
+// expect: stone: not silver (not supported yet): Silver does not handle a throw in 'positive' that a handler in this function catches yet
 int positive_or_zero(int x) {
   try {
     return positive(x);

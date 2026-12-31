@@ -572,6 +572,11 @@ struct FunctionFacts {
   // closed ownership region). A receipt gives it not-stone (STN-228).
   bool localOwnership = false;
   std::set<std::string> ownershipCalls{};
+  // SLV-43: throws that the function's calls reach, at any depth, where
+  // every such call is in a try block whose handler catches the class; by
+  // (file, line) as the translation places them, with the name of the
+  // function the throw is in (adapters/clang/CaughtThrows.hpp).
+  std::map<std::pair<std::string, unsigned>, std::string> caughtThrows{};
   // STN-244: the functions a local owner is lent to (usr -> name). None
   // may throw, at any depth: the owner would leak.
   std::map<std::string, std::string> lendCalls{};

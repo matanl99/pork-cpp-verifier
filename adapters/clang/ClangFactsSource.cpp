@@ -11,6 +11,7 @@
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
+#include "CaughtThrows.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
 #include <llvm/Support/SHA256.h>
@@ -2122,6 +2123,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (loans_.allReasons) f.reasons.push_back(*ownershipFailure);
     }
     if (!f.trusted) f.paramInit = parameterInitialization(*fd, &loans_.summaries, &f.paramWrites);
+    if (!f.trusted && translate_) f.caughtThrows = caughtThrows(*fd);  // SLV-43
     if (!f.trusted) ownerOrigins(*fd, trust_, f);
     if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md)) classShape(*md, trust_, f);
     if (!f.trusted) {

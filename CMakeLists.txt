@@ -123,6 +123,7 @@ add_library(pork_clang STATIC
   adapters/clang/CheckerEffects.cpp
   adapters/clang/CheckerExpressions.cpp
   adapters/clang/LocalOwner.cpp
+  adapters/clang/CaughtThrows.cpp
   adapters/clang/ResetOwner.cpp
   adapters/clang/OwnerMethods.cpp
   adapters/clang/OwningField.cpp

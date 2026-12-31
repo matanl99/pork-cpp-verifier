@@ -281,6 +281,18 @@ std::vector<Verdict::FindingPart> findingPartsFor(const std::vector<ProofFailure
   return out;
 }
 
+// SLV-43: the callees whose throw, a failure of `all`, a handler around the
+// call in `root` catches; one entry per such failure.
+std::vector<std::string> caughtThrow(const FunctionFacts& root, const std::vector<ProofFailure>& all) {
+  std::vector<std::string> out;
+  for (const ProofFailure& f : all) {
+    if (!f.missingFunction.empty() || !f.description.starts_with("throw ") || !f.description.ends_with(" is reachable"))
+      continue;
+    if (auto it = root.caughtThrows.find({f.file, f.line}); it != root.caughtThrows.end()) out.push_back(it->second);
+  }
+  return out;
+}
+
 std::string reasonFor(const std::vector<ProofFailure>& all,
                       const std::map<std::string, std::string>& contracts) {
   // Ett körtidsfel redovisas före loopgränsen (räknaren står först i
@@ -1309,12 +1321,20 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       if (!boundedInputs(work[i]))
         std::erase_if(v.assumptions, [](const Assumption& a) { return a.kind == AssumptionKind::bound; });
     }
-    else {
-      v.reason = reasonFor(*failures, work[i].contracts);
-      v.findings = findingsFor(*failures, work[i].contracts);
-      v.findingParts = findingPartsFor(*failures, work[i].contracts);
+    else if (const auto caught = caughtThrow(*work[i].root, *failures); caught.size() == failures->size()) {
+      // SLV-43: only throws that a handler here catches. The path after
+      // the handler is not translated, so it is not Silver, and no error.
+      v.reason = unsupportedForm("a throw in '" + caught.front() + "' that a handler in this function catches");
+    } else {
+      // Such a throw is no finding; the other failures are.
+      std::vector<ProofFailure> errors;
+      for (const ProofFailure& f : *failures)
+        if (caughtThrow(*work[i].root, {f}).empty()) errors.push_back(f);
+      v.reason = reasonFor(errors, work[i].contracts);
+      v.findings = findingsFor(errors, work[i].contracts);
+      v.findingParts = findingPartsFor(errors, work[i].contracts);
       if (!note.empty()) v.reason += " (" + note + ")";
-      v.modelInputs = reportedFailure(*failures).modelInputs;
+      v.modelInputs = reportedFailure(errors).modelInputs;
     }
     if (v.kind != Verdict::Kind::silver) continue;
     // Varje sats ska nås inom modellens gränser; annars är beviset tomt
