@@ -4517,6 +4517,12 @@ range of one, or all of a span), and write through an iterator of a
 std::vector or a std::deque, checking room on each write ("destination
 has room"), or through std::back_inserter(v) of a std::vector, which
 grows v up to the model's bound.
+std::transform (one or two input sequences, SLV-112) and std::copy and
+std::move (three arguments) shall also write through std::back_inserter(v)
+of a std::vector of their result's element type, as a statement: one
+push_back per input element, the callable proved per element and its
+result converted to v's elements, never into an input. std::ranges::copy
+and std::ranges::transform into std::back_inserter are not translated yet.
 
 SLV-231  std::ranges::swap_ranges
 std::ranges::swap_ranges(r1, r2) and swap_ranges(first1, last1, first2,

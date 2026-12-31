@@ -798,6 +798,18 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::copyLoop
   else if (const Expr* s = wholeSpan(c.getArg(0), c.getArg(1))) r = spanRange(n, s, false);
   else r = algoRange(n, c.getArg(0), c.getArg(1), false);
   if (!r) return std::unexpected(r.error());
+  // SLV-230: into std::back_inserter(v): one push_back per element.
+  if (const auto* bi = dyn_cast<CallExpr>(out->IgnoreImplicit()->IgnoreParens());
+      bi != nullptr && bi->getDirectCallee() != nullptr &&
+      bi->getDirectCallee()->getQualifiedNameAsString() == "std::back_inserter") {
+    auto vo = vectorOutput(c, n, 2, elementOf(*r).getCanonicalType().getUnqualifiedType(), indexOnly);
+    if (!vo) return std::unexpected(vo.error());
+    if (vo->object == r->o) return fail(n + " appending to its input (not translated yet)");
+    std::string i = "pork_ai" + std::to_string(++loops_);
+    return Iter{vo->container, "({ " + rangeHead(*r, n) + vo->setup + "for (unsigned long " + i + " = " + r->f +
+                                   "; " + inRange(*r, i) + "; ++" + i + ") { " +
+                                   writeElement(*vo, r->o + r->data + "[" + i + "]", n) + "} " + vo->cursor + "; })"};
+  }
   Iter d;
   QualType delement;
   if (const Expr* s = spanBegin(out)) {
@@ -1087,6 +1099,9 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   const Expr* dcont = nullptr;
   std::string dobj, ddata = ".data", dsize, dindex;
   QualType dt;
+  // SLV-230: std::back_inserter(v) as d_first appends one element per
+  // input element to a std::vector (the result is not used).
+  std::optional<VectorOutput> append;
   if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), true)) {
     if (!*pr) return std::unexpected(pr->error());
     r = **pr;
@@ -1129,16 +1144,33 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
     auto ar = algoRange(n, c.getArg(a0), c.getArg(a0 + 1), true);
     if (!ar) return std::unexpected(ar.error());
     r = *ar;
-    auto d = iterOf(c.getArg(ad));
-    if (!d) return std::unexpected(n + ": " + d.error());
-    const auto* dspec = sequenceSpec(d->container->getType());
-    if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
-    TRY(o, expr(d->container));
-    dobj = o;
-    dcont = d->container;
-    dindex = d->index;
-    dsize = dobj + ".size";
-    dt = optionalValue(*dspec);
+    const auto* bi = dyn_cast<CallExpr>(c.getArg(ad)->IgnoreImplicit()->IgnoreParens());
+    if (bi != nullptr && bi->getDirectCallee() != nullptr &&
+        bi->getDirectCallee()->getQualifiedNameAsString() == "std::back_inserter") {
+      if (partial) return fail(n + " into std::back_inserter (not translated yet)");
+      const auto* vspec = vectorSpec(bi->getNumArgs() == 1
+                                         ? bi->getArg(0)->getType().getNonReferenceType()->getAsCXXRecordDecl()
+                                         : nullptr);
+      if (vspec == nullptr) return fail(n + " into std::back_inserter of another container than std::vector");
+      dt = optionalValue(*vspec);
+      auto out = vectorOutput(c, n, ad, dt.getCanonicalType(), true);
+      if (!out) return std::unexpected(out.error());
+      if (out->object == r.o) return fail(n + " appending to its input (not translated yet)");
+      append = *out;
+      dcont = out->container;
+      dobj = out->object;
+    } else {
+      auto d = iterOf(c.getArg(ad));
+      if (!d) return std::unexpected(n + ": " + d.error());
+      const auto* dspec = sequenceSpec(d->container->getType());
+      if (dspec == nullptr) return fail(n + " into this container (not translated yet)");
+      TRY(o, expr(d->container));
+      dobj = o;
+      dcont = d->container;
+      dindex = d->index;
+      dsize = dobj + ".size";
+      dt = optionalValue(*dspec);
+    }
   }
   dt = dt.getCanonicalType().getUnqualifiedType();
   if (!dt->isIntegralOrEnumerationType() && !dt->isRealFloatingType())
@@ -1432,7 +1464,8 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
              " - " + r.f + " <= " + ssize + " - " + s2 + ", " +
              quoted("precondition of 'std::transform': [first2, first2 + (last1 - first1)) is a valid range") +
              "); ";
-    if (dobj == sobj)
+    if (append && append->object == sobj) return fail(n + " appending to its second input (not translated yet)");
+    if (!append && dobj == sobj)
       second += "__CPROVER_assert(" + dd + " == " + s2 + " || " + dd + " + (" + r.l + " - " + r.f + ") <= " + s2 +
                 " || " + s2 + " + (" + r.l + " - " + r.f + ") <= " + dd + ", " +
                 quoted("precondition of 'std::transform': d_first is first2 or the ranges do not overlap") + "); ";
@@ -1449,6 +1482,10 @@ std::optional<std::expected<Translator::Iter, std::string>> Translator::transfor
   }
   TRY(rct, cType(rt));
   TRY(conv, convertedValue(rt, dt, t));
+  if (append)  // SLV-230: one push_back per element, up to the model's bound
+    return Iter{dcont, "({ " + fhead + rangeHead(r, n) + append->setup + second + "for (unsigned long " + i + " = " +
+                           r.f + "; " + inRange(r, i) + secondGuard + "; ++" + i + ") { " + rct + " " + t + " = " +
+                           call + "; " + writeElement(*append, conv, n) + "} " + append->cursor + "; })"};
   std::string overlap = dobj == r.o ? "__CPROVER_assert(" + dd + " == " + r.f + " || " + dd + " + (" + r.l +
                                           " - " + r.f + ") <= " + r.f + " || " + r.l + " <= " + dd + ", " +
                                           quoted("precondition of 'std::transform': d_first is first or the "

@@ -7,6 +7,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::transform and std::copy into std::back_inserter**
+  (SLV-230). `std::transform(v.begin(), v.end(), std::back_inserter(r),
+  f)` was "std::transform: iterator expression (not translated yet)". It
+  is now translated as `std::copy_if` into a back_inserter already was:
+  one push_back per element, with the callable proved for each. The same
+  holds for the binary form, for `std::copy` and for `std::move`.
+  `std::ranges::copy` and `std::ranges::transform` into a back_inserter
+  are not translated yet.
+
 - **Silver: std::chrono durations and time points** (SLV-232). A
   function with a `std::chrono::duration` or `time_point` was "type
   std::chrono::duration<long> (trusted type) is not supported yet". The
