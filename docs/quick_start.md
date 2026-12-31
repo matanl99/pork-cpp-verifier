@@ -273,8 +273,9 @@ to it and `--no-std-trust` turns it off.
 
 ## Appendix: forms that work
 
-Each form below was run through Pork. The verdicts are kept in
-`corpus/649_quick_start_forms.cpp`, so they stay true when the rules change.
+`corpus/649_quick_start_forms.cpp` records verdicts for the examples below.
+For file handling, see also `corpus/399_filesystem_ops.cpp` and
+`corpus/602_help_entries.cpp`.
 
 ### main and the command line
 
@@ -293,17 +294,23 @@ int main(int argc, char** argv) {
 }
 ```
 
-Single arguments may also be read where the flow shows the index is below
-`argc`, copied into a `std::string` or a file stream or printed with `<<`:
-`if (argc > 1) name = std::string(argv[1]);`, `for (int i = 1; i < argc; ++i)
-std::cout << argv[i] << '\n';`. Any other use of `argc` or `argv` (an index
-not proven below `argc`, `argv + 1`, passing them on, `std::atoi(argv[1])`)
-rejects `main` (STN-187); Silver proves only the copy. The verdict lists
-`input argv`. Keep `main` thin:
-parse the arguments, open the files, and call the core with values, spans and
-streams (`std::istream&`, `std::ostream&`).
+If `main` uses a function-try-block, put the same declaration at the top
+of its `try` block. The `catch` handlers must not use `argc` or `argv`
+(STN-187).
 
-Silver proves such a `main` too (SLV-151). The copy `args` is its input, as a
+As an alternative to copying the whole command line, Stone allows reads
+of individual arguments when it can prove that the index is nonnegative
+and below `argc`. Copy the argument into a `std::string` or a file stream,
+or print it with `<<`. For example, `if (argc > 1) name = std::string(argv[1]);`
+guards a single read and `for (int i = 1; i < argc; ++i) std::cout << argv[i] << '\n';`
+guards each read in a loop. Stone rejects unchecked indices, `argv + 1`
+and calls such as `std::atoi(argv[1])` (STN-187). Both forms of argument
+handling carry the assumption `input argv`.
+
+Keep `main` thin. Parse the arguments, open the files and call the core
+with values, spans and streams (`std::istream&`, `std::ostream&`).
+
+For Silver, use the vector copy (SLV-151). The copy `args` is its input, as a
 `std::vector<std::string>` parameter is for any other function: any number
 of arguments and any text in them, up to the bound (`--vector-bound`), with
 the assumptions `input argv`, `std::vector size <= N` and `std::string size
@@ -315,12 +322,26 @@ main: stone: not silver (error): precondition of 'std::vector::operator[]': inde
 ```
 
 Check the size first, or use `args.at(1)` and handle `std::out_of_range`.
-Any other form of `main` with `argc` and `argv` is rejected by Stone before
-Silver looks at it.
 
-Read input with `std::getline(in, line)` or `in >> x` in the loop condition,
-and turn text into numbers with `std::from_chars`, which reports errors
-instead of throwing:
+### Reading and writing files
+
+| Task | Example | Stone |
+|---|---|---|
+| Read text | `while (std::getline(in, line))` or `while (in >> x)` | Yes (STN-171). Initialise `x` before the loop. |
+| Write text or a byte | `out << line` or `out.put(c)` | Yes (STN-170). Check `out.fail()` after closing the file. |
+| Query a path | `std::filesystem::exists(p)` or `std::filesystem::file_size(p, ec)` | Yes (STN-174). Pork assumes `filesystem: no race`. Check `ec` before using the size. |
+| Save the stream position | `auto pos = in.tellg()` | No. In libstdc++, `pos_type` contains a union. |
+| Read a buffer | `in.read(reinterpret_cast<char*>(bytes.data()), n)` | No. Stone rejects the cast and cannot tie the byte count to the buffer. |
+| Read binary data | `in >> std::noskipws;` followed by `char c = 0;` and `while (in >> c)` | Yes (STN-171). This keeps whitespace and zero bytes. |
+
+Open a binary file with `std::ifstream in(name, std::ios::binary);` and
+check `in.is_open()`. Limit the number of bytes you store. When extraction
+stops, check for a read error with `in.bad() || !in.eof()`.
+[HLP-BINARY-1](help/HLP-BINARY-1.md) shows how to read a file into
+a `std::vector<unsigned char>` and write the bytes back.
+
+To parse an integer from a line, use `std::from_chars`. It reports errors
+without throwing.
 
 ```cpp
 std::expected<int, std::string> parse_int(std::string_view s) {
