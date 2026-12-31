@@ -3847,16 +3847,22 @@ separately). The loan model shall reject a function
     changed, counting the loans held by lambdas and classes with reference
     members (G3); two iterators or views may overlap;
   - when an argument holds an exclusive loan of an object and a loan into
-    that object's storage, its type is a class of the program, a lambda,
-    std::array, std::optional, std::pair, std::tuple, std::variant or
-    std::expected, a non-const class object can be changed through one of
-    its fields, and the call may write
-    through the operand's loans (G3 inside one argument: `f(H{w, w[0]})`
-    with `struct H { std::vector<int>& a; int& e; }`, where f can append to
-    w and then use the element); an implicit copy or move of the value is
-    no such call. The field may be reached through value fields, base
-    classes, array elements and the values in the standard wrappers
-    listed above, however deeply nested;
+    that object's storage, a non-const class object can be changed through
+    a reference or pointer it holds, and the call may write through the
+    operand's loans (G3 inside one argument: `f(H{w, w[0]})` with `struct
+    H { std::vector<int>& a; int& e; }`, where f can append to w and then
+    use the element). The reference or pointer may be reached through
+    value fields, base classes and array elements, however deeply nested.
+    A std class template that holds values (a container or its adaptor,
+    std::array, std::optional, std::pair, std::tuple, std::variant,
+    std::expected) holds what its type arguments name, whatever the
+    library's representation: `std::vector<H>` by value is checked as H
+    is. Another std class is followed through its fields (a
+    std::reference_wrapper holds a pointer), except std::insert_iterator,
+    back_insert_iterator and front_insert_iterator, which keep their
+    container in step. An implicit copy or move of the value is no such
+    call, nor is the copy or move constructor of such a std class whose
+    held types copy without a user-provided copy or move of the program;
   - when it compares iterators that point into different objects
     ([iterator.requirements]: `==` is defined only within one sequence); a
     view with begin(), such as std::string_view, is a range, and `==` on it

@@ -7,6 +7,8 @@
 #include "TemplateArgs.hpp"
 #include "LoanChecker.hpp"
 #include <algorithm>
+#include <set>
+#include <string>
 #include <vector>
 
 using namespace clang;
@@ -14,22 +16,38 @@ using namespace clang;
 namespace pork::loancheck {
 
 namespace {
-// These standard wrappers hold their values directly. Follow their element
-// types because the implementation may store an alternative in a raw buffer.
-const ClassTemplateSpecializationDecl* stdValueWrapper(const CXXRecordDecl& rd) {
+// The standard iterators that hold a pointer to a container and keep a
+// position in it in step themselves ([insert.iterators]): a call given one
+// changes the container only through it.
+bool keepsContainerInStep(const ClassTemplateSpecializationDecl& spec) {
+  const auto name = spec.getSpecializedTemplate()->getName();
+  return name == "insert_iterator" || name == "back_insert_iterator" || name == "front_insert_iterator";
+}
+
+// A specialization of a class template of namespace std that holds the
+// values its type arguments name, by value, whatever the library's
+// representation: the containers, their adaptors, std::array and the value
+// wrappers. Its allocator, comparator or hash is held by value too.
+const ClassTemplateSpecializationDecl* stdValueHolder(const CXXRecordDecl& rd) {
   const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
   if (spec == nullptr || !inStd(rd)) return nullptr;
   const auto* primary = spec->getSpecializedTemplate();
   const auto* context = primary->getDeclContext();
   while (context->isInlineNamespace()) context = context->getParent();
   if (!library::stdContext(*context)) return nullptr;
-  const auto name = primary->getName();
-  return name == "optional" || name == "pair" || name == "tuple" || name == "variant" || name == "expected"
-             ? spec : nullptr;
+  static const std::set<std::string, std::less<>> holders{
+      "array",      "deque",    "forward_list",  "list",          "map",       "multimap",
+      "multiset",   "set",      "unordered_map", "unordered_multimap", "unordered_multiset",
+      "unordered_set", "vector", "valarray",     "basic_string",  "queue",     "stack",
+      "priority_queue", "optional", "pair",      "tuple",         "variant",   "expected"};
+  return holders.contains(primary->getName()) ? spec : nullptr;
 }
 
-// Count reference and pointer fields that let a call change a class object.
-// Follow value fields, bases, array elements and the values in std wrappers.
+// Whether a call given a value of type t can change a class object through
+// a reference or pointer it holds. Follow value fields, bases and array
+// elements, however deeply nested. A std value holder (stdValueHolder) is
+// followed through the types it holds; another std class through its
+// fields, except the insert iterators, which keep their container in step.
 bool changesClassThrough(QualType t, std::vector<const CXXRecordDecl*>& seen) {
   while (const auto* a = t->getAsArrayTypeUnsafe()) t = a->getElementType();
   if (t->isReferenceType() || t->isPointerType()) {
@@ -40,21 +58,50 @@ bool changesClassThrough(QualType t, std::vector<const CXXRecordDecl*>& seen) {
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
   if (std::find(seen.begin(), seen.end(), rd) != seen.end()) return false;
   seen.push_back(rd);
-  if (const auto* spec = stdValueWrapper(*rd))
+  if (const auto* spec = stdValueHolder(*rd))
     return std::ranges::any_of(typeArguments(*spec), [&](QualType arg) { return changesClassThrough(arg, seen); });
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      spec != nullptr && inStd(*rd) && keepsContainerInStep(*spec))
+    return false;
   for (const FieldDecl* f : rd->fields())
     if (changesClassThrough(f->getType(), seen)) return true;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (changesClassThrough(b.getType(), seen)) return true;
   return false;
 }
-bool changesClassThrough(QualType type, const CXXRecordDecl& rd) {
-  // Library types such as std::insert_iterator keep the container and its
-  // position in step. Arrays and value wrappers just hold their elements.
-  const auto* a = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
-  if (inStd(rd) && !stdValueWrapper(rd) &&
-      (a == nullptr || a->getSpecializedTemplate()->getQualifiedNameAsString() != "std::array"))
-    return false;
+// Whether a copy or move of a value of type t runs no copy or move of the
+// program's that is user-provided: the bytes and the library's own
+// copies, which write through nothing the value holds.
+bool copiedPlainly(QualType t, std::vector<const CXXRecordDecl*>& seen) {
+  while (const auto* a = t->getAsArrayTypeUnsafe()) t = a->getElementType();
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return true;
+  if (std::find(seen.begin(), seen.end(), rd) != seen.end()) return true;
+  seen.push_back(rd);
+  if (const auto* spec = stdValueHolder(*rd))
+    return std::ranges::all_of(typeArguments(*spec), [&](QualType arg) { return copiedPlainly(arg, seen); });
+  if (inStd(*rd)) return true;
+  for (const CXXConstructorDecl* c : rd->ctors())
+    if (c->isCopyOrMoveConstructor() && c->isUserProvided()) return false;
+  for (const CXXMethodDecl* m : rd->methods())
+    if ((m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && m->isUserProvided()) return false;
+  for (const FieldDecl* f : rd->fields())
+    if (!copiedPlainly(f->getType(), seen)) return false;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (!copiedPlainly(b.getType(), seen)) return false;
+  return true;
+}
+// A copy or move constructor that only copies the value: an implicit one,
+// or that of a std value holder whose held types copy plainly.
+bool copiesValueOnly(const CXXConstructorDecl& ctor) {
+  if (!ctor.isCopyOrMoveConstructor()) return false;
+  if (!ctor.isUserProvided()) return true;
+  const CXXRecordDecl* rd = ctor.getParent();
+  if (rd == nullptr || stdValueHolder(*rd) == nullptr) return false;
+  std::vector<const CXXRecordDecl*> seen;
+  return copiedPlainly(rd->getASTContext().getCanonicalTagType(rd), seen);
+}
+bool changesClassThrough(QualType type) {
   std::vector<const CXXRecordDecl*> seen;
   return changesClassThrough(type, seen);
 }
@@ -768,9 +815,9 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // of the value itself by an implicit constructor, which writes through
       // nothing.
       const auto* ctor = dyn_cast_or_null<CXXConstructorDecl>(fd);
-      bool copiesValue = ctor != nullptr && ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided();
+      bool copiesValue = ctor != nullptr && copiesValueOnly(*ctor);
       if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object &&
-          changesClassThrough(type, *rd))
+          changesClassThrough(type))
         heldLoans.push_back({k, held});
       // A comparison requires the same object only for positions (iterators,
       // pointers). A view (string_view, span) is itself a range, with begin():

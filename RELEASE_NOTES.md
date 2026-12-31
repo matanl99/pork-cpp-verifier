@@ -43,7 +43,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `P a[1][1]`) or in a `std::array<P, N>`, whether as the argument or as a
   field. Stone also includes the values in std::optional, std::pair,
   std::tuple, std::variant and std::expected, including when the loans
-  were stored after construction.
+  were stored after construction. A std container given by value is
+  checked through its elements too (`std::vector<P>`, `std::list<P>`,
+  `std::vector<std::pair<int, P>>`), and other std classes, such as a
+  `std::reference_wrapper` field, through what they hold; only the insert
+  iterators, which keep their container in step, stay exempt. Copying such
+  a container is no such call.
 
 - **Silver: the time limit per proof is CPU time** (SLV-240).
   `--silver-timeout` counted the seconds on the clock, so on a loaded
