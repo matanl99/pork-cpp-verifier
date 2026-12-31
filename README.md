@@ -17,16 +17,15 @@ AdaCore. [What a verdict promises](docs/verification-confidence.md)
 |---|---|---|---|
 | 🗿 | **Stone** | Every value initialized, side effects visible, no hidden aliasing, no dangling references. Memory safe except for bounds and empty values, which [Silver proves](docs/what_stone_sees.md#what-stone-leaves-to-silver). [Spec](spec/1_stone.txt) | [stone.cpp](examples/showcase/stone.cpp) |
 | 🥉 | **Bronze** | Each output depends only on the inputs declared with `PORK_DEPENDS`. [Spec](spec/3_bronze.txt) | [bronze.cpp](examples/showcase/bronze.cpp) |
-| 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent. [Spec](spec/2_silver.txt) | [silver.cpp](examples/showcase/silver.cpp) |
-| 🥇 | **Gold** | The result is proved to meet its `PORK_POST`, a postcondition that rules out at least one otherwise valid output. [Spec](spec/6_gold.txt) | [examples/gold](examples/gold/README.md) |
+| 🥈 | **Silver** | For inputs meeting the preconditions, the checked runtime errors are absent and any declared postconditions hold on normal return. [Spec](spec/2_silver.txt) | [silver.cpp](examples/showcase/silver.cpp) |
+| 🥇 | **Gold** | Silver plus a `PORK_POST` that rules out an otherwise valid output for at least one allowed input. [Spec](spec/6_gold.txt) | [examples/gold](examples/gold/README.md) |
 | 💎 | **Diamond** | A replacement is proved to give the same result as its named reference (`PORK_EQUIVALENT`) for every input. [Spec](spec/4_diamond.txt) | [replacement.cpp](examples/diamond/replacement.cpp) |
 | 🛡️ | **Shield** | A built program or static library: every function in it accounted for, and the product gets the lowest level among its own functions. [What counts](docs/shield.md#what-counts) · [Spec](spec/5_shield.txt) | [examples/shield](examples/shield/) |
 
-Each level requires the one below it. A `PORK_DEPENDS` that does not
-hold therefore stops Silver too. Shield is not a step on that ladder: it
-gives a whole product the lowest level among its functions. What each level
-needs installed, and what
-Pork says when a tool is missing: [Levels and what they need](docs/levels.md).
+A failed `PORK_DEPENDS` check blocks Silver. A function without a declared
+flow requirement can still reach Silver, but you have no verified Bronze
+claim about its dependencies. Shield reports coverage for a whole product.
+See [Levels and what they need](docs/levels.md) for tool requirements.
 
 ## Quick start
 
@@ -63,11 +62,12 @@ example.cpp:7:5: ratio: gold
 pork: 2 functions: 2 stone, 1 bronze, 1 silver, 1 gold (1 of them not shown at-most-one), 0 diamond, 0 not-stone
 ```
 
-`add` is Stone, but `a + b` can overflow, so it is not Silver. `ratio` is
-Gold: no runtime error for the inputs its precondition allows, its result
-depends only on `x`, and its postcondition is proved. The lines under it
-show the witness: without the postcondition, other results would be
-allowed too. [A longer walk through the levels](docs/tutorial.md)
+The addition in `add` can overflow. For `1 <= x && x <= 100`, Pork proves
+that `ratio` is safe, depends only on `x` and returns at least 1. Its
+postcondition rules out 0, so it earns Gold. The two positive values in
+the report both **satisfy** the postcondition for the same input. They
+show that the contract leaves the answer open. The implementation itself
+returns 1 for `x = 64`. [Walk through the levels](docs/tutorial.md)
 
 ### What the compiler does not see
 
@@ -120,20 +120,72 @@ and `static_cast<int>((static_cast<long long>(a) + b) / 2)` is Silver.
   verdicts.
 - [Gold](examples/gold/README.md) and [Diamond](docs/diamond.md).
 
+## Gold
+
+Silver checks the implementation, including its postconditions. Gold
+also checks the contract on its own. Can Pork find an allowed input
+and an otherwise valid output that violates the postcondition?
+
+* `PORK_POST(int r, true)` accepts every integer. The function stays
+  Silver with `not gold: POST excludes no output in the model`.
+* `PORK_POST(int r, r >= 0)` excludes −1. The demo's `nonnegative`
+  earns Gold even though many results satisfy this clause.
+
+The same preconditions, assumptions and size bounds apply to both checks.
+
+With CBMC installed, run the [Gold demo](examples/gold/README.md) from
+the repository root.
+
+```sh
+./build/pork --gold --silver-counterexample examples/gold/contracts.cpp -- -std=c++23 -Iinclude
+```
+
+`maximum` earns Gold. The same code without a postcondition
+(`unchecked_maximum`) earns Silver. `broken_maximum` returns the smaller
+argument and violates its postcondition, so it stays Stone.
+See the [Gold integration test](tests/check_gold.py).
+
 ## Shield
 
-Shield checks a built product instead of single functions. The product is
-an executable, a static archive or a library on its own. A builder records
-every function the linker put into it, and Pork checks each one. The
-product gets the lowest level among them, and only when every linked
-function was observed.
+Shield checks a rebuilt executable or static library. The builder
+records the linked functions, including those from selected archive
+members. Every product function needs a matching
+observation. Incomplete coverage or a `not-stone` function leaves the
+product without a level. With complete coverage the lowest level wins.
+
+Run the [Shield demo](examples/shield/) from the repository root with
+CBMC and the [build tools](docs/shield.md#reproducible-build-profile).
 
 ```sh
 python3 -I app/shield_build.py shield-demo --build examples/shield/plan.json --pork build/pork
 ./build/pork --shield=shield-demo --gold
 ```
 
-The last line is `🛡️ Shield: gold`. [Shield](docs/shield.md)
+Both `main` and `answer` earn Gold. The last line in plain text is
+`Shield: gold`. Remove only the `PORK_POST` line from `main` in a copy
+of the demo and rebuild into a fresh directory. The same check now gives
+these lines from the report.
+
+```text
+  unit1.o main: silver (limiting)
+  unit2.o answer: gold
+pork: 2 functions: 2 stone, 2 bronze, 2 silver, 1 gold, 0 not-stone
+Shield: silver
+```
+
+The counts include higher levels. Neither function declares a flow
+requirement, so `2 bronze` does not mean two dependency claims were
+verified. A function that only reaches Stone needs a successful explicit
+flow check to move to Bronze. An inconclusive proof earns no upgrade.
+A proof restricted to a subset of inputs (`proved for`) counts as Stone.
+Size bounds and assumptions stay visible even above the minimum.
+
+Shield lists trusted code, standard library components, external
+dependencies and specification-only references separately. They do
+not determine the minimum. An all-trusted product has no level. Linking
+Pork's optional C runtime caps the level at Silver. Support for shared
+libraries is still open. See [Shield](docs/shield.md), the
+[coverage rules](spec/5_shield.txt) and the [integration test](tests/check_shield.py).
 
 ## Receipts
 
