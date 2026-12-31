@@ -86,12 +86,10 @@ struct LoanContext::Impl {
   std::optional<std::map<std::string, const FieldDecl*>> fieldsByUsr{};
   // by the function whose body asked (a lambda's: the function it is in)
   std::map<const FunctionDecl*, std::set<std::string>, SrcLess> wanted{};
-  bool localOwners = false;
   std::string dump{};  // --dump-loan-summary (LoanSummaryDump.hpp)
   std::map<const FunctionDecl*, OwnershipFacts> owners{};
   const OwnershipFacts& ownership(const FunctionDecl& fd) {
     static const OwnershipFacts empty;
-    if (!localOwners) return empty;
     // A summary request may reach the declaration before the definition.
     // Always inspect the definition and share one entry across redeclarations.
     const auto* definition = fd.getDefinition();

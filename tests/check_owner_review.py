@@ -31,13 +31,12 @@ for flags, method in [((), "Owner::Owner"), (("-DLITERAL_CTOR",), "Owner::operat
 
 direct = ("Chain::push_front", "nil", "normal", "attributed", "late_free")
 clients = ("one", "many", "call_many", "call_nil", "call_late")
-for options in ((), ("--local-owners",)):
-    rejected = analyze("noreturn", *options)
-    for function in direct:
-        expect(rejected, function, "not-stone: [[noreturn]] function may return")
-    for function in clients:
-        expect(rejected, function, "not-stone")
-positive = analyze("noreturn", "--local-owners", flags=("-DRETURNING",))
+rejected = analyze("noreturn")
+for function in direct:
+    expect(rejected, function, "not-stone: [[noreturn]] function may return")
+for function in clients:
+    expect(rejected, function, "not-stone")
+positive = analyze("noreturn", flags=("-DRETURNING",))
 for function in direct + clients:
     expect(positive, function, "stone")
 

@@ -1,4 +1,4 @@
-// pork-args: --silver --local-owners
+// pork-args: --silver
 //
 // SLV-242, STN-244: Silver proves the functions Stone accepts with a local
 // owner. The allocation is an object on the heap and the owner and its

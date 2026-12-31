@@ -42,11 +42,9 @@ add("constant_true", "if (true) delete p; return 0;", False)
 add("constant", "if (false) delete p; delete p; return 0;", False)
 
 
-def verdicts(binary, files, jobs, enabled):
+def verdicts(binary, files, jobs):
     args = [binary, "--color=never", "--no-warnings", f"--jobs={jobs}",
             "--trust", str(root / "examples/ownership/scalar.trust")]
-    if enabled:
-        args.append("--local-owners")
     result = subprocess.run([*args, *files, "--", "-std=c++23"], text=True,
                             capture_output=True, timeout=40)
     if result.returncode:
@@ -72,10 +70,9 @@ with tempfile.TemporaryDirectory() as work:
         owner.write("int callee() { int* p = new int(1); delete p; return 1; }\n")
     expected = {name: ok for name, (_, ok) in cases.items()}
     for binary in sys.argv[1:]:
-        for jobs, enabled in ((1, True), (4, True), (4, False)):
-            results = verdicts(binary, files, jobs, enabled)
-            # STN-244 is part of Stone: the flag changes nothing.
+        for jobs in (1, 4):
+            results = verdicts(binary, files, jobs)
             wrong = [name for name, ok in results.items() if ok != expected[name]]
             if wrong:
-                sys.exit(f"{binary} jobs={jobs} enabled={enabled} unexpected: {wrong}")
+                sys.exit(f"{binary} jobs={jobs} unexpected: {wrong}")
     print(f"{len(cases)} cases, {len(sys.argv)-1} binaries, serial and parallel checks passed")

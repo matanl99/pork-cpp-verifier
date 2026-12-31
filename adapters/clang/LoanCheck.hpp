@@ -32,7 +32,6 @@ struct LoanOptions {
   // STN-62, over units: loan summaries of functions defined in other units
   // (USR -> text, LoanContext::exportSummary). Null: none.
   const std::map<std::string, std::string>* imports = nullptr;
-  bool localOwners = false;
   // --dump-loan-summary: print the final loan summary of the functions this
   // names (and of the lambdas in them) to stderr. Changes no verdict.
   std::string dumpSummaries;
@@ -82,7 +81,7 @@ struct KeptOwnerCall {
 class LoanContext {
  public:
   // The library must outlive the context. `dump`: --dump-loan-summary.
-  explicit LoanContext(const LoanSummaries& lib, bool localOwners = false, std::string dump = {});
+  explicit LoanContext(const LoanSummaries& lib, std::string dump = {});
   ~LoanContext();
   LoanContext(const LoanContext&) = delete;
   LoanContext& operator=(const LoanContext&) = delete;

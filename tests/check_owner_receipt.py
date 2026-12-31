@@ -63,7 +63,7 @@ int main() { return combined(42) == 42 ? 0 : 1; }
     export = [f"--receipt-out={receipt}", f"--receipt-library={library}", f"--receipt-header={header}"]
     require(analyse("value.cpp", *export), r"read_value: stone")
     use = f"--receipt={receipt}"
-    flags = ["--local-owners", "--trust", str(trust)]
+    flags = ["--trust", str(trust)]
     require(analyse("client.cpp", *flags), r"linked: not-stone: .*read_value")
     default = analyse("client.cpp", use)
     require(default, r"linked: stone: .*receipt libvalue\.a")
@@ -98,14 +98,13 @@ int plain(int n) { return n + 0; }
 """)
     run(compiler, "-std=c++23", "-c", "owned.cpp", "-o", "owned.o")
     run(archiver, "rcs", "libowned.a", "owned.o")
-    for flags in ([], ["--local-owners"]):
-        exported = analyse("owned.cpp", "--trust", str(trust), *flags, "--receipt-out=owned.receipt",
-                           "--receipt-library=libowned.a", "--receipt-header=owned.hpp")
-        require(exported, r"owned: stone")
-        text = (root / "owned.receipt").read_text()
-        require(text, r"  name owned\n(  .*\n)*?  level not-stone\n"
-                      r"  reason local ownership \(STN-244\) is not recorded in a receipt\n")
-        require(text, r"  name plain\n(  .*\n)*?  level stone\n")
+    exported = analyse("owned.cpp", "--trust", str(trust), "--receipt-out=owned.receipt",
+                       "--receipt-library=libowned.a", "--receipt-header=owned.hpp")
+    require(exported, r"owned: stone")
+    text = (root / "owned.receipt").read_text()
+    require(text, r"  name owned\n(  .*\n)*?  level not-stone\n"
+                  r"  reason local ownership \(STN-244\) is not recorded in a receipt\n")
+    require(text, r"  name plain\n(  .*\n)*?  level stone\n")
 
 # Check the same concrete template in a joint analysis and through a receipt.
 with tempfile.TemporaryDirectory() as work:

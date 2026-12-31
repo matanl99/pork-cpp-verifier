@@ -311,9 +311,8 @@ const Summary* LoanContext::Impl::summary(const FunctionDecl& fd) {
   return s && s->known ? &*s : nullptr;
 }
 
-LoanContext::LoanContext(const LoanSummaries& lib, bool localOwners, std::string dump)
+LoanContext::LoanContext(const LoanSummaries& lib, std::string dump)
     : impl_(std::make_unique<Impl>(Impl{lib, {}, {}})) {
-  impl_->localOwners = localOwners;
   impl_->dump = std::move(dump);
 }
 

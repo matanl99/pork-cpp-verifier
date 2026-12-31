@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as work:
     for mode in ("silver", "gold"):
         report = Path(work) / (mode + ".jsonl")
         run = subprocess.run(
-            [sys.argv[1], "--" + mode, "--local-owners", "--color=never", "--verdict=word",
+            [sys.argv[1], "--" + mode, "--color=never", "--verdict=word",
              "--trust", str(examples / "scalar.trust"), "--no-silver-cache", "--silver-eva=false",
              "--silver-jobs=1", "--verdicts-out=" + str(report), str(examples / "mixed.cpp"), str(caller),
              "--", "-std=c++23", "-I" + str(root / "include")],
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as work:
             continue
         report = Path(work) / (prover + ".jsonl")
         run = subprocess.run(
-            [sys.argv[1], "--silver", "--silver-prover=" + prover, "--local-owners", "--color=never",
+            [sys.argv[1], "--silver", "--silver-prover=" + prover, "--color=never",
              "--verdict=word", "--trust", str(examples / "scalar.trust"), "--no-silver-cache",
              "--silver-jobs=1", "--verdicts-out=" + str(report), str(examples / "counted.cpp"),
              *("--silver-function=" + name for name in expected), "--", "-std=c++23"],

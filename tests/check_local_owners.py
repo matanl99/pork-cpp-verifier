@@ -29,10 +29,10 @@ reject = "not-stone: local ownership: "
 # A form STN-244 does not cover keeps the ordinary reason first.
 form = "not-stone: new-expression outside the initializer of an owning field (STN-106); local ownership: "
 cform = "not-stone: unsupported cast: BitCast; local ownership: "
-# STN-244 is part of Stone: --local-owners is accepted and changes nothing.
-plain, flagged = run("scalar.cpp"), run("scalar.cpp", "--local-owners")
-if plain.returncode or plain.stdout != flagged.stdout:
-    sys.exit("--local-owners changed the output\n" + plain.stdout + flagged.stdout)
+# STN-244 is part of Stone: the earlier experimental option is unknown.
+removed = run("scalar.cpp", "--local-owners")
+if not removed.returncode or "local-owners" not in removed.stderr:
+    sys.exit("expected --local-owners to be rejected\n" + removed.stdout + removed.stderr)
 check("scalar.cpp", {
     "pair_ok": "stone",
     "missing": reject + "live owner",
@@ -41,14 +41,14 @@ check("scalar.cpp", {
     "parameter": "not-stone: delete-expression",
     "array_form": "stone",
     "wrong_delete": reject + "delete requires",
-}, "--local-owners")
+})
 check("loans.cpp", {
     "copy_read": "stone",
     "reference_read": "stone",
     "copy_expired": reject + "released at line 20, used at line 21",
     "reference_expired": reject + "released at line 26, used at line 27",
     "delete_alias": reject + "delete requires",
-}, "--local-owners")
+})
 check("branches.cpp", {
     "early_return": "stone",
     "missing_return": reject + "live owner at return on line 13",
@@ -56,11 +56,11 @@ check("branches.cpp", {
     "both": "stone",
     "mixed_read": reject + "released at line 30, used at line 31",
     "mixed_exit": reject + "live owner at end",
-}, "--local-owners")
+})
 
 # Local ownership does not replace the ordinary cross-unit allocation checks.
 replacement = subprocess.run(
-    [sys.argv[1], "--local-owners", "--jobs=1", "--color=never",
+    [sys.argv[1], "--jobs=1", "--color=never",
      str(root / "scalar.cpp"), str(root.parents[1] / "corpus/439_replaced_operator_new.cpp"),
      "--", "-std=c++23", "-Wno-mismatched-new-delete"],
     text=True, capture_output=True, timeout=30)
@@ -69,78 +69,74 @@ if replacement.returncode or not re.search(
     sys.exit(replacement.stdout + replacement.stderr)
 
 # A caller can request a summary before the visitor reaches its definition.
-check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "live owner"},
-      "--local-owners")
+check("order.cpp", {"first": "stone", "later": "stone", "separate": reject + "live owner"})
 
-check("local.cpp", {"iterations": "stone", "skipped_cleanup": reject + "live owner"}, "--local-owners")
+check("local.cpp", {"iterations": "stone", "skipped_cleanup": reject + "live owner"})
 check("loops.cpp", {"zero": "stone", "paths": "stone", "broken": reject + "live owner",
                     "loop_ret": "stone", "loop_sum": "stone", "loop_break": reject + "live owner",
                     "loop_released": reject + "released", "loop_extra": form + "expected scalar",
-                    "retained": "not-stone"}, "--local-owners")
-check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"}, "--local-owners")
+                    "retained": "not-stone"})
+check("local.cpp", {"cleaned_exit": "stone", "exceptional_exit": reject + "live owner"})
 check("unwind.cpp", {"released_throw": "stone", "handler_missing": form,
-                     "handler_both": reject + "live owner"}, "--local-owners")
+                     "handler_both": reject + "live owner"})
 dtor_error = form + "requires a nonthrowing destructor"
 check("objects.cpp", {"a7": "stone", "a7c": "stone", "aggregate": "stone",
-                      "default_throw": dtor_error, "nested_throw": dtor_error}, "--local-owners")
+                      "default_throw": dtor_error, "nested_throw": dtor_error})
 check("objects.cpp", {"object_read": "stone", "object_expired": reject + "released",
-                      "unsafe_destructor": dtor_error, "constructor_failure": "stone"}, "--local-owners")
-check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"}, "--local-owners")
+                      "unsafe_destructor": dtor_error, "constructor_failure": "stone"})
+check("objects.cpp", {"rejected_effect": "not-stone: calls non-stone"})
 check("factory.cpp", {"create": "stone", "use_factory": "stone", "ignore_factory": "not-stone",
-                      "borrowed_delete": "not-stone", "mixed": "not-stone"}, "--local-owners")
+                      "borrowed_delete": "not-stone", "mixed": "not-stone"})
 check("consume.cpp", {"dispose": "stone", "nested": "stone", "transfer": "stone",
                       "stack": "not-stone", "observe": "not-stone",
-                      "repeated": "not-stone", "expired": reject + "released"}, "--local-owners")
+                      "repeated": "not-stone", "expired": reject + "released"})
 check("lend.cpp", {"transfer": "stone", "local": "stone",
                    "returned": reject + "released at line 28, used at line 29",
                    "late": reject + "released at line 34, used at line 35",
                    "live": reject + "live owner at return on line 40",
                    "throws": reject + "lends the owner to 'checked_read', which may throw",
                    "freed_inside": "not-stone: calls non-stone 'sneaky'",
-                   "undefined": reject + "lends the owner to 'declared_only', which may throw"}, "--local-owners")
+                   "undefined": reject + "lends the owner to 'declared_only', which may throw"})
 check("direct.cpp", {"direct": "stone", "direct_new": "stone",
                      "throwing": reject + "call to 'create' requires an owner",
                      "half": reject + "call to 'create' requires an owner",
                      "leak": reject + "call to 'create' requires an owner",
                      "uninitialized": "not-stone: new-expression",
-                     "after": reject + "call to 'create' requires an owner"}, "--local-owners")
+                     "after": reject + "call to 'create' requires an owner"})
 check("forward.cpp", {"factory": "stone", "forward": "stone", "chain": "stone",
                       "second": reject, "conditional": "not-stone",
                       "accidental": reject + "call to 'forward -> drop'",
-                      "lost": reject + "call to 'factory -> make_int'"}, "--local-owners")
+                      "lost": reject + "call to 'factory -> make_int'"})
 check("entry.cpp", {"release": "stone", "early": "not-stone: throws something",
                     "safe": "stone", "local": "stone", "unsafe": reject + "argument may throw",
-                    "before": reject + "call to"}, "--local-owners")
+                    "before": reject + "call to"})
 check("reset.cpp", {"repeat": "stone", "overwrite": "not-stone: local variable",
-                    "leaks": "not-stone: local variable"}, "--local-owners")
+                    "leaks": "not-stone: local variable"})
 check("access.cpp", {"read_before": "stone", "empty": "not-stone: loans: passes 'x.ptr'",
                      "emptied": "not-stone: loans: passes 'x.ptr'",
                      "old": "not-stone: loans: changes 'x.ptr'",
                      "replaced": "not-stone: loans: changes 'x.ptr'",
                      "escaped": "not-stone: returns a reference",
-                     "after_failure": reject + "handler may observe"}, "--local-owners")
+                     "after_failure": reject + "handler may observe"})
 check("moves.cpp", {"filled": "stone", "construct": "stone", "target": "stone",
                     "source": "not-stone: loans: passes", "moved_from": "not-stone: loans: passes",
                     "self": "not-stone: 'x' is used in the same call",
                     "from_empty": "stone", "borrowed": "not-stone: loans: changes",
-                    "lost": "not-stone: local variable", "shared": "not-stone: local variable"},
-      "--local-owners")
+                    "lost": "not-stone: local variable", "shared": "not-stone: local variable"})
 check("copies.cpp", {"copy_empty": "stone", "independent": "stone", "assign": "stone",
                      "copy_handler": reject + "handler may observe", "after_handler": reject + "handler may observe",
                      "empty_self": "not-stone: loans: passes",
                      "copy_read": "stone", "assign_read": "stone",
                      "maybe_copy": "not-stone: loans: passes", "maybe_assign": "not-stone: loans: passes",
                      "self_copy": "stone", "shallow": "not-stone: local variable",
-                     "unsafe_copy": "not-stone: local variable"}, "--local-owners")
+                     "unsafe_copy": "not-stone: local variable"})
 check("copies.cpp", {"copy_empty_read": "not-stone: loans: passes",
-                     "assign_empty_read": "not-stone: loans: passes"}, "--local-owners")
+                     "assign_empty_read": "not-stone: loans: passes"})
 check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
                      "mismatch": reject + "delete requires", "interior": reject + "delete requires",
-                     "wrong_transfer": form + "call requires", "escape_array": "not-stone: new-expression"},
-      "--local-owners")
+                     "wrong_transfer": form + "call requires", "escape_array": "not-stone: new-expression"})
 check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
-                       "inner": reject + "delete requires", "old_ref": reject + "released at line"},
-      "--local-owners")
+                       "inner": reject + "delete requires", "old_ref": reject + "released at line"})
 check("counted.cpp", {"fill": "stone", "sum": "stone", "count_up": "stone", "count_down": "stone",
                       "unchecked": "stone", "negative": "stone", "too_long": "stone", "dead_loan": "stone",
                       "live_reference": reject + "element written at line 60 while 'r' borrows",
@@ -150,15 +146,13 @@ check("counted.cpp", {"fill": "stone", "sum": "stone", "count_up": "stone", "cou
                       "nested": form + "unsupported statement in a counted loop",
                       "leaves": form + "unsupported statement in a counted loop",
                       "postfix": form + "unsupported loop", "in_outer_loop": form + "unsupported loop",
-                      "after_release": reject + "released at line 117", "scalar_owner": form + "unsupported statement"},
-      "--local-owners")
+                      "after_release": reject + "released at line 117", "scalar_owner": form + "unsupported statement"})
 check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
                      "throwing_destructor": form + "array requires", "borrowed_field": form + "array requires",
-                     "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")
+                     "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"})
 check("moves.cpp", {"repeat_constructor": "stone", "repeat_assignment": "stone",
-                    "read_empty_constructor": "not-stone: loans: passes 'y.ptr'"}, "--local-owners")
-check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone: loans: passes 'y.ptr'"},
-      "--local-owners")
+                    "read_empty_constructor": "not-stone: loans: passes 'y.ptr'"})
+check("moves.cpp", {"assign_empty": "stone", "read_empty_assignment": "not-stone: loans: passes 'y.ptr'"})
 check("metadata.cpp", {"moved": "stone", "assigned": "stone",
                        "forgotten": "not-stone: 'a' is used after std::move(a) (move does not transfer field 'size_'"},
       "--trust", str(root.parents[1] / "corpus/160_owner_move.trust"))
@@ -195,15 +189,13 @@ bad_region = "not-stone: local variable"
 check("chains.cpp", {"empty_chain": "stone", "one": "stone", "many": "stone: assuming operator delete, operator new",
                      "parameter": bad_region, "variable_argument": bad_region,
                      "two_roots": bad_region, "result": bad_region,
-                     "lost_tail": bad_region, "duplicate": bad_region, "alias": bad_region, "late": bad_region},
-      "--local-owners")
-check("drain.cpp", {"repeated_clear": "stone", "interrupted": bad_region, "expired_link": bad_region},
-      "--local-owners")
+                     "lost_tail": bad_region, "duplicate": bad_region, "alias": bad_region, "late": bad_region})
+check("drain.cpp", {"repeated_clear": "stone", "interrupted": bad_region, "expired_link": bad_region})
 check("trees.cpp", {"leaves": "stone", "transfer_tree": "stone", "shared_child": bad_region,
-                    "cycle": bad_region, "lost_child": bad_region}, "--local-owners")
+                    "cycle": bad_region, "lost_child": bad_region})
 check("linked.cpp", {"first_node": "stone", "last_node": "stone", "middle_node": "stone",
-                     "stale_prev": bad_region, "free_prev": bad_region}, "--local-owners")
-storage_flags = ("--local-owners", "--trust", str(root / "storage.trust"))
+                     "stale_prev": bad_region, "free_prev": bad_region})
+storage_flags = ("--trust", str(root / "storage.trust"))
 check("malloc.cpp", {"scalar": "stone", "free_null": "stone", "mixed": reject + "delete cannot",
                      "twice": reject + "second free", "late": reject + "use after free",
                      "uninitialized": reject + "read before", "unchecked": cform + "requires a null",

@@ -286,11 +286,6 @@ llvm::cl::opt<std::string> silverEffort(
 llvm::cl::opt<bool> silverCounterexample(
     "silver-counterexample", llvm::cl::desc("Show scalar model inputs for Silver findings (CBMC)"),
     llvm::cl::cat(category));
-// STN-244: local ownership is part of Stone. Accepted and ignored until the
-// next release.
-llvm::cl::opt<bool> localOwnersOpt(
-    "local-owners", llvm::cl::desc("Has no effect: local ownership (STN-244) is part of Stone"),
-    llvm::cl::cat(category));
 llvm::cl::opt<std::string> loansOpt(
     "loans",
     llvm::cl::desc("Loan model (always on, Stone needs both it and the rules): enforce, or report "
@@ -1186,7 +1181,6 @@ struct RunInputs {
 };
 
 bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
-  inputs.loans.localOwners = true;  // STN-244, with or without --local-owners
   inputs.loans.allReasons = !reasonsOut.empty();
   inputs.loans.dumpSummaries = dumpLoanSummary;
   if (loansOpt == "report") inputs.loans.mode = pork::LoanMode::report;

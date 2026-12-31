@@ -7320,7 +7320,8 @@ HLP-OWN-1), followed by `; local ownership: ` and the first form of this
 rule that fails. A function in its forms that breaks the lifetime rules
 (a leak, a second release, a use after release) gets the reason of this
 rule, as today.
-Until the next release --local-owners is accepted and does nothing.
+This rule has no option of its own: the earlier experimental option
+--local-owners is gone and is rejected as an unknown option.
 Silver translates a
 function with a local owner (SLV-242); for the forms SLV-242 names it
 reports a model limit, as for proofs that need such a body. Independent

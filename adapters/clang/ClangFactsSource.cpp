@@ -2057,7 +2057,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     // STN-244: a form local ownership does not cover keeps the ordinary
     // reason, with this one after it.
     std::optional<std::string> ownershipFailure;
-    if (loans_.localOwners && !f.trusted && !f.local && !declaredNoReturn(*fd)) {
+    if (!f.trusted && !f.local && !declaredNoReturn(*fd)) {
       std::vector<const FunctionDecl*> direct;
       std::string reason;
       const bool region = cStorage(*fd, direct, reason) || closedRegion(*fd, direct);
@@ -2323,7 +2323,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
   const CompilerCode& compiler_;
   std::vector<const CallExpr*> everyRequirement_;
   std::set<const CallExpr*> owned_;
-  LoanContext loanContext_{loans_.summaries, loans_.localOwners, loans_.dumpSummaries};  // Summaries for this translation unit.
+  LoanContext loanContext_{loans_.summaries, loans_.dumpSummaries};  // Summaries for this translation unit.
 };
 
 class Consumer : public SemaConsumer {
@@ -2528,7 +2528,7 @@ class Consumer : public SemaConsumer {
           }
           return true;
         }
-      } marks(names_, loans_.localOwners ? sema_ : nullptr);
+      } marks(names_, sema_);
       marks.TraverseDecl(ctx.getTranslationUnitDecl());
       if (ctx.getDiagnostics().hasErrorOccurred()) return;
     }

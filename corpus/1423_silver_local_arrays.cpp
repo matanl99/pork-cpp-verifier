@@ -1,4 +1,4 @@
-// pork-args: --silver --local-owners
+// pork-args: --silver
 //
 // SLV-242, STN-244: a local array owner of arithmetic elements. Stone
 // proves the release and that elements are written only through the
