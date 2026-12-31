@@ -139,6 +139,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   <stdexcept> handlers are: the exception is used only in `e.what()`. By
   value, by non-const reference and `e.code()` stay rejected.
 
+- **Silver: calls through an owner whose type is known** (SLV-190,
+  SLV-34). `std::unique_ptr<I> p = std::make_unique<D>(); return p->f();`
+  needed an interface contract for `I::f`, even though only `D::f` can
+  run. When the owner is a local made by `std::make_unique<D>` and only
+  called through and tested, it now keeps the D, and `p->f()` calls `D::f`
+  on it. Anything else done with the owner (a move, an assignment, a
+  reference to it, a use in a lambda) keeps the interface contract.
+
 - **Silver: base initializers and inheriting constructors** (SLV-46,
   SLV-190). A constructor with a base initializer `D(int x, int y) : B(x),
   b(y) {}`, or the one `using B::B;` declares, was "base initializer (not

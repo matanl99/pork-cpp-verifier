@@ -472,6 +472,17 @@ class Translator {
   static const CXXRecordDecl* polymorphicPointee(QualType t);
   Text polymorphicOwnerFrom(const Expr* x, const std::string& ct);
   Text polymorphicReceiver(const Expr* object);
+  // SLV-190: a local owner whose object is a D for its whole life (made by
+  // std::make_unique<D> and used only for dispatching calls and tests).
+  struct KnownDynamic {
+    const CXXRecordDecl* type = nullptr;
+    std::string object;  // the C variable that holds the D
+  };
+  const CallExpr* knownDynamicMake(const VarDecl& vd) const;
+  Text polymorphicObject(const CallExpr& c, const FunctionDecl& callee, const std::string& var);
+  std::optional<Text> knownDynamicCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object,
+                                       unsigned first);
+  std::map<const VarDecl*, KnownDynamic> knownDynamic_;
   static constexpr const char* kUniqueArray = "std::unique_ptr<T[]>";
   static const Type* uniqueArrayElement(const ClassTemplateSpecializationDecl& spec);
   Text uniqueArrayStruct(const ClassTemplateSpecializationDecl& spec);

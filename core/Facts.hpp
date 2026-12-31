@@ -400,6 +400,10 @@ struct CFunction {
   // with TranslateOptions::outsideContracts; empty when it cannot be made.
   std::string outside;
   std::set<std::string> contractCallees;  // USR för funktioner som PRE/POST/invarianter anropar
+  // SLV-190: USRs of overriders the translation calls directly, on an owner
+  // whose dynamic type the function knows. Stone sees a dispatching call;
+  // Silver takes each into the proof as a callee.
+  std::set<std::string> devirtualized;
   // SLV-203: the usrs of comparators whose strict weak order the
   // translation checks where it sorts by them (on the elements sorted), so
   // that this function needs no SLV-110 proof of their order. Only for an

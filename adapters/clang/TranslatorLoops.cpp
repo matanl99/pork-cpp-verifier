@@ -1148,6 +1148,17 @@ Text Translator::local(const VarDecl& vd) {
     }
     return fail("unsupported std::random_device construction (SLV-152)");
   }
+  // SLV-190: an owner whose object is known to be a D keeps the D in a
+  // variable of its own, for the calls through it (knownDynamicCall).
+  if (const CallExpr* make = knownDynamicMake(vd)) {
+    const auto* callee = make->getDirectCallee();
+    std::string object = name + "__dyn";
+    TRY(built, polymorphicObject(*make, *callee, object));
+    TRY(ct, cType(vd.getType().getUnqualifiedType()));
+    const CXXRecordDecl* d = uniqueSpec(make->getType())->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+    knownDynamic_[&vd] = {d->getDefinition(), object};
+    return built + "\n" + ct + " " + name + " = (" + ct + "){1};\n";
+  }
   // An STN-106 replacement first owns a fresh allocation locally.
   // Evaluate the allocation here, before any deletion or length write.
   if (const auto* n = init ? dyn_cast<CXXNewExpr>(init->IgnoreParenImpCasts()) : nullptr;

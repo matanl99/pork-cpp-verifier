@@ -1201,6 +1201,163 @@ Text Translator::polymorphicOwnerFrom(const Expr* x, const std::string& ct) {
   return "({ " + fct + " " + tmp + " = " + v + "; ((" + ct + "){" + tmp + ".has}); })";
 }
 
+// SLV-190: std::make_unique<D>(args) of a D that is not final, as statements
+// that declare the C variable var and build the D in it: D's own
+// constructor of the program, or D's value with no arguments.
+Text Translator::polymorphicObject(const CallExpr& c, const FunctionDecl& callee, const std::string& var) {
+  QualType t = uniqueSpec(c.getType())->getTemplateArgs()[0].getAsType();
+  const auto* ce = makeUniqueConstruct(callee);
+  const CXXConstructorDecl* ctor = ce == nullptr ? nullptr : ce->getConstructor();
+  TRY(vt, cType(t));
+  if (ctor != nullptr && ctor->isUserProvided() && !ctor->isCopyOrMoveConstructor() &&
+      pork::library::projectDeclaration(*ctor)) {
+    TRY(call, makeUniqueCall(*ctor, c, "&" + var));
+    return vt + " " + var + " = " + nondet(vt) + "; " + call + ";";
+  }
+  if (c.getNumArgs() == 0 && ctor != nullptr && !ctor->isUserProvided()) {
+    TRY(v, valueInit(t));
+    return vt + " " + var + " = " + v + ";";
+  }
+  return fail("std::make_unique of a class that is not final with these arguments (not translated yet)");
+}
+
+// SLV-190: the std::make_unique<D> call that makes the local owner vd, when
+// its object is a D for as long as vd lives: vd is a local std::unique_ptr
+// to a polymorphic type, made by std::make_unique<D> of a class D of the
+// program, and every use of vd is the object of `->` or `*` for a call of a
+// virtual function, or a test (`if (p)`, `p == nullptr`), none in a lambda.
+// Nothing else can give vd another object: no move from it, assignment,
+// reset, swap or reference to it.
+const CallExpr* Translator::knownDynamicMake(const VarDecl& vd) const {
+  if (!vd.isLocalVarDecl() || vd.isStaticLocal() || vd.getType()->isReferenceType() || vd.getInit() == nullptr ||
+      polymorphicPointee(vd.getType()) == nullptr || !fd_.hasBody())
+    return nullptr;
+  const Expr* e = vd.getInit();
+  const CallExpr* make = nullptr;
+  for (int depth = 0; depth < 8 && make == nullptr; ++depth) {
+    e = e->IgnoreImplicit();
+    if (const auto* ce = dyn_cast<CXXConstructExpr>(e)) {
+      if (ce->getNumArgs() != 1 || !pork::library::systemDeclaration(*ce->getConstructor())) return nullptr;
+      e = ce->getArg(0);
+      continue;
+    }
+    const auto* call = dyn_cast<CallExpr>(e);
+    const FunctionDecl* fd = call == nullptr ? nullptr : call->getDirectCallee();
+    if (fd == nullptr || fd->getQualifiedNameAsString() != "std::make_unique" || uniqueSpec(call->getType()) == nullptr)
+      return nullptr;
+    make = call;
+  }
+  if (make == nullptr) return nullptr;
+  const CXXRecordDecl* d = uniqueSpec(make->getType())->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+  if (d == nullptr || (d = d->getDefinition()) == nullptr || d->isAbstract() ||
+      !pork::library::projectDeclaration(*d))
+    return nullptr;
+  struct Uses : DynamicRecursiveASTVisitor {
+    const VarDecl* v = nullptr;
+    std::set<const DeclRefExpr*> ok;
+    bool other = false;
+    int lambdas = 0;
+    const DeclRefExpr* ref(const Expr* x) const {
+      const auto* r = x == nullptr ? nullptr : dyn_cast<DeclRefExpr>(x->IgnoreParenImpCasts());
+      return r != nullptr && r->getDecl() == v ? r : nullptr;
+    }
+    bool TraverseLambdaExpr(LambdaExpr* l) override {
+      ++lambdas;
+      bool r = DynamicRecursiveASTVisitor::TraverseLambdaExpr(l);
+      --lambdas;
+      return r;
+    }
+    bool VisitCXXMemberCallExpr(CXXMemberCallExpr* mc) override {
+      const CXXMethodDecl* md = mc->getMethodDecl();
+      if (md == nullptr) return true;
+      const Expr* o = mc->getImplicitObjectArgument();
+      if (isa<CXXConversionDecl>(md) && md->getReturnType()->isBooleanType()) {
+        if (const DeclRefExpr* r = ref(o)) ok.insert(r);
+        return true;
+      }
+      if (!md->isVirtual()) return true;
+      if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(o->IgnoreParenImpCasts());
+          oc != nullptr && oc->getNumArgs() == 1 && (oc->getOperator() == OO_Arrow || oc->getOperator() == OO_Star))
+        if (const DeclRefExpr* r = ref(oc->getArg(0))) ok.insert(r);
+      return true;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr* oc) override {
+      if ((oc->getOperator() == OO_EqualEqual || oc->getOperator() == OO_ExclaimEqual) && oc->getNumArgs() == 2)
+        for (unsigned i = 0; i < 2; ++i)
+          if (const DeclRefExpr* r = ref(oc->getArg(i));
+              r != nullptr && oc->getArg(1 - i)->IgnoreParenImpCasts()->getType()->isNullPtrType())
+            ok.insert(r);
+      return true;
+    }
+    // `p != nullptr` (C++20): only its written form is traversed.
+    bool VisitCXXRewrittenBinaryOperator(CXXRewrittenBinaryOperator* rb) override {
+      CXXRewrittenBinaryOperator::DecomposedForm f = rb->getDecomposedForm();
+      if (f.Opcode != BO_EQ && f.Opcode != BO_NE) return true;
+      if (const DeclRefExpr* r = ref(f.LHS); r != nullptr && f.RHS->IgnoreParenImpCasts()->getType()->isNullPtrType())
+        ok.insert(r);
+      if (const DeclRefExpr* r = ref(f.RHS); r != nullptr && f.LHS->IgnoreParenImpCasts()->getType()->isNullPtrType())
+        ok.insert(r);
+      return true;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr* r) override {
+      if (r->getDecl() == v && (lambdas > 0 || !ok.contains(r))) other = true;
+      return true;
+    }
+  } uses;
+  uses.v = &vd;
+  // Parents are visited before their children: the uses are known before
+  // each reference is.
+  uses.TraverseStmt(const_cast<Stmt*>(fd_.getBody()));
+  if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_))
+    for (const CXXCtorInitializer* init : ctor->inits()) uses.TraverseStmt(init->getInit());
+  return uses.other ? nullptr : make;
+}
+
+// SLV-190: a dispatching call p->f(...) or (*p).f(...) through a local owner
+// whose object is known to be a D (knownDynamic_): D's own f on that object,
+// after the check that p owns one. Only an f that D itself declares, with no
+// pointer parameter or pointer result; std::nullopt otherwise, and the call
+// uses the interface contract.
+std::optional<Text> Translator::knownDynamicCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object,
+                                                 unsigned first) {
+  if (object == nullptr) return std::nullopt;
+  const auto* oc = dyn_cast<CXXOperatorCallExpr>(object->IgnoreParenImpCasts());
+  if (oc == nullptr || oc->getNumArgs() != 1) return std::nullopt;
+  const auto* r = dyn_cast<DeclRefExpr>(oc->getArg(0)->IgnoreParenImpCasts());
+  const auto* vd = r == nullptr ? nullptr : dyn_cast<VarDecl>(r->getDecl());
+  auto it = vd == nullptr ? knownDynamic_.end() : knownDynamic_.find(vd);
+  if (it == knownDynamic_.end()) return std::nullopt;
+  const CXXMethodDecl* ov = md.getCorrespondingMethodInClass(it->second.type, /*MayBeBase=*/false);
+  if (ov == nullptr || ov->isPureVirtual() || ov->getParent() != it->second.type || isTrustedCallee(*ov) ||
+      returnsPath(*ov) || ov->getReturnType()->isPointerType() || ov->getNumParams() + first != c.getNumArgs())
+    return std::nullopt;
+  for (const ParmVarDecl* p : ov->parameters())
+    if (p->getType()->isPointerType() || p->getType()->isFunctionPointerType()) return std::nullopt;
+  TRY(owned, polymorphicReceiver(object));
+  const std::string& o = it->second.object;
+  std::string args = ov->isConst() && !constSelfPointer(*ov) ? o : "&" + o;
+  for (unsigned i = first; i < c.getNumArgs(); ++i) {
+    QualType pt = ov->getParamDecl(i - first)->getType();
+    if (const StringLiteral* lit = stringLiteralArg(c.getArg(i), pt)) {
+      args += ", " + cStringLiteral(*lit);
+    } else if (viaPointer(pt, ov)) {
+      TRY(a, pointerArgument(pt, c.getArg(i)));
+      args += ", " + a;
+    } else {
+      TRY(a, expr(c.getArg(i)));
+      args += ", " + a;
+    }
+  }
+  std::string name = cFunctionName(*ov);
+  if (inContract_) out_.contractCallees.insert(usrOf(*ov));
+  if (!ov->isDefined()) {
+    externalCall(*ov, name);
+    out_.contractUsrs.emplace(name, usrOf(*ov));
+  }
+  out_.devirtualized.insert(usrOf(*ov));
+  return Text("(" + owned + name + "(" + args + "))");
+}
+
 // SLV-190: the receiver p->f() or (*p).f() of a dispatching call through a
 // std::unique_ptr<T> that may own a derived object: the check that p owns
 // one, as for operator-> and operator*; "" for any other receiver.
@@ -1471,23 +1628,9 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
     // SLV-190: the owner keeps only that it owns an object, so the object
     // is built (its constructor runs, with its precondition) and dropped.
     if (polymorphicPointee(c.getType()) != nullptr) {
-      const auto* ce = makeUniqueConstruct(callee);
-      const CXXConstructorDecl* ctor = ce == nullptr ? nullptr : ce->getConstructor();
-      auto vt = cType(t);
-      if (!vt) return Text(std::unexpected(vt.error()));
-      if (ctor != nullptr && ctor->isUserProvided() && !ctor->isCopyOrMoveConstructor() &&
-          pork::library::projectDeclaration(*ctor)) {
-        std::string tmp = "pork_mu" + std::to_string(++loops_);
-        auto call = makeUniqueCall(*ctor, c, "&" + tmp);
-        if (!call) return call;
-        return Text("({ " + *vt + " " + tmp + " = " + nondet(*vt) + "; " + *call + "; ((" + *ct + "){1}); })");
-      }
-      if (c.getNumArgs() == 0 && ctor != nullptr && !ctor->isUserProvided()) {
-        auto v = valueInit(t);
-        if (!v) return v;
-        return Text("({ " + *vt + " pork_mu" + std::to_string(++loops_) + " = " + *v + "; ((" + *ct + "){1}); })");
-      }
-      return Text(fail("std::make_unique of a class that is not final with these arguments (not translated yet)"));
+      auto built = polymorphicObject(c, callee, "pork_mu" + std::to_string(++loops_));
+      if (!built) return built;
+      return Text("({ " + *built + " ((" + *ct + "){1}); })");
     }
     // SLV-77: en egen konstruktor av T med argumenten.
     if (const auto* ce = makeUniqueConstruct(callee); ce != nullptr && ce->getConstructor()->isUserProvided() &&

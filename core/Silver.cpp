@@ -170,8 +170,10 @@ std::vector<const FunctionFacts*> closure(const FactsMap& facts, const ContractM
       }
       visit(usr);
     }
-    if (order[i]->c && *order[i]->c)  // typinvarianter som villkoren anropar (oöversatt: fel nedan)
+    if (order[i]->c && *order[i]->c) {  // typinvarianter som villkoren anropar (oöversatt: fel nedan)
       for (const std::string& usr : (*order[i]->c)->contractCallees) visit(usr);
+      for (const std::string& usr : (*order[i]->c)->devirtualized) visit(usr);  // SLV-190
+    }
   }
   return order;
 }
@@ -1033,7 +1035,9 @@ std::vector<ContractProbe> silver(
       if (job.asContract.contains(p)) continue;
       auto pf = factsOf.find(p);
       if (pf == factsOf.end()) return false;
-      if (!pf->second->callees.contains(xf->second->usr) && !p->contractCallees.contains(xf->second->usr)) continue;
+      if (!pf->second->callees.contains(xf->second->usr) && !p->contractCallees.contains(xf->second->usr) &&
+          !p->devirtualized.contains(xf->second->usr))
+        continue;
       if (p == job.parts.front()) return false;
       auto j = jobOfUsr.find(pf->second->usr);
       if (j == jobOfUsr.end()) return false;

@@ -1282,6 +1282,7 @@ Text Translator::call(const CallExpr& c) {
   // Ett dispatchande anrop får aldrig bindas till en av implementationerna
   // (t.ex. basens kropp om den råkar finnas i programmet).
   if (const auto* md = dyn_cast<CXXMethodDecl>(callee); md != nullptr && isDispatch(c, *md, object)) {
+    if (auto known = knownDynamicCall(c, *md, object, first)) return *known;  // SLV-190
     TRY(owned, polymorphicReceiver(object));  // SLV-190: p->f() checks that p owns an object
     TRY(call, dispatchCall(c, *md, first));
     return owned.empty() ? call : "(" + owned + call + ")";

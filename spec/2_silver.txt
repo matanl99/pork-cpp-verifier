@@ -684,8 +684,10 @@ and fuzz keeps the `?:`.
 
 SLV-34  Dispatching calls are never bound to an implementation  [rejects]
 A dispatching call (STN-52) shall never be translated as a call of one of
-the implementations (not even a base body in the program). Without an
-interface contract (SLV-37): `no contract for 'I::f (interface contract)'`.
+the implementations (not even a base body in the program), except through
+an owner whose object the function knows to be a D (SLV-190): there D's
+own function is the one that runs. Without an interface contract
+(SLV-37): `no contract for 'I::f (interface contract)'`.
 
 SLV-37  Interface contracts
 Where a method has an interface contract (STN-56), a dispatching call shall
@@ -3953,8 +3955,16 @@ access to the object (a member, a non-dispatching call, `get()`,
 precondition and its writes through the arguments) on an object that is
 then dropped, and give an owner that owns one; with other than a
 user-provided constructor of the program or no arguments it is not
-translated yet. A call through the owner then uses the interface
-contract, not D's own function, even where D is known. A std::unique_ptr<T> with T final is an
+translated yet. A call through the owner uses the interface contract,
+except where the function knows the type of the object for as long as the
+owner lives. That is a local `std::unique_ptr<T> p` initialized by
+`std::make_unique<D>(args)`, with D a class of the program, whose every use
+is the object of `->` or `*` for a virtual call, or a test (`if (p)`,
+`!p`, `p == nullptr`), none in a lambda. Then the D is kept in a variable
+of its own, and a dispatching call `p->f(x)` whose final overrider D
+itself declares shall check that p owns an object and call D's f on that
+D, with f in the proof as a callee. An overrider that D inherits, a
+pointer parameter or a pointer result keeps the interface contract. A std::unique_ptr<T> with T final is an
 ordinary std::unique_ptr (SLV-77): it owns a T.
 
 SLV-191  Proving again (--no-silver-cache)  [test: CachingProverTest.ProveAgainReadsNothingAndSavesAnAnswer, CachingProverTest.ProveAgainReplacesASavedTimeoutWithAnAnswer, CachingProverTest.ProveAgainDoesNotSaveATimeout, CachingProverTest.ProveAgainKeepsASavedAnswerOnATimeout]

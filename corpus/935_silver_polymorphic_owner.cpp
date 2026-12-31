@@ -57,9 +57,11 @@ int through_star() {
   return (*s).area(3);
 }
 
-// The interface contract's precondition is checked at the call.
+// The interface contract's precondition is checked at the call. The owner
+// is known to own a Square, so the call is Square::area, which inherits
+// the contract's precondition (SLV-38).
 // rules: SLV-190, SLV-37
-// expect: stone: not silver: precondition of 'Shape::area'
+// expect: stone: not silver (error): precondition of the contract of 'Shape::area'
 int scale_zero() {
   std::unique_ptr<Shape> s = std::make_unique<Square>();
   return s->area(0);
