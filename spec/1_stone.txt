@@ -6872,7 +6872,9 @@ names it defines as a function with external linkage (data of the same
 name is none) (a definition the analysis read but
 the library does not link in, such as a reference for Diamond) is left out
 with a note, so that a program calling it does not take its verdict from
-the receipt. The receipt names the library file by its SHA-256 and
+the receipt. A function whose verdict uses local ownership (STN-244) is
+in it as not-stone, with the reason `local ownership (STN-244) is not
+recorded in a receipt`. The receipt names the library file by its SHA-256 and
 the version of pork that wrote it. With Silver, comments record the file
 name and SHA-256 of std.c and each --contracts file in order. Reading a
 receipt neither requires nor checks these comments.
@@ -7288,7 +7290,7 @@ same element type): an extra form of STN-191. Otherwise the decay stays
 rejected. Whether an index is within the extents is Silver's.
 
 STN-244  Local ownership  [allows] [test: local_owners]
-Only with --local-owners, a free function returning void or a non-volatile
+A free function returning void or a non-volatile
 arithmetic value may declare one automatic pointer initialized by ordinary
 global new of an initialized non-volatile arithmetic scalar. The declaration
 must be the first statement. This excludes PORK_PRE and PORK_POST on the
@@ -7303,8 +7305,23 @@ At a join take the union of live and released states from arms that fall
 through. Check each return before removing that path. Assume no correlation
 between tests. Further forms are listed below. Reject all other statements.
 STN-106 covers fields with the extension below. The usual checks on allocation
-functions (including STN-185), initializers and loans still apply. The
-option is incompatible with receipt generation. Silver translates a
+functions (including STN-185), initializers and loans still apply. A
+receipt (STN-228) gives an exported function whose verdict uses this rule
+the level not-stone with the reason `local ownership (STN-244) is not
+recorded in a receipt`. That covers a function with a local owner, one
+that consumes or returns an owner, and a member or client of a class
+under Exclusive chains or Exclusive binary trees. What such a function
+requires of its callers (exclusive ownership of an argument, taking the
+returned owner, the client grammar) is not part of a receipt, so a
+caller in a program that links the library could not meet it. A
+function whose form this rule does not cover keeps the reason Stone
+gives without it (for a new-expression STN-106's, with its help
+HLP-OWN-1), followed by `; local ownership: ` and the first form of this
+rule that fails. A function in its forms that breaks the lifetime rules
+(a leak, a second release, a use after release) gets the reason of this
+rule, as today.
+Until the next release --local-owners is accepted and does nothing.
+Silver translates a
 function with a local owner (SLV-242); for the forms SLV-242 names it
 reports a model limit, as for proofs that need such a body. Independent
 proofs remain eligible for Silver and Gold.
@@ -7442,7 +7459,7 @@ be nonthrowing and checked even if no element completes. Stored loans
 are excluded. Bronze declines unsupported local ownership effects.
 
 Exclusive chains [test: local_owners]
-With --local-owners a closed noncopyable class may own a private root
+A closed noncopyable class may own a private root
 and trivial nested nodes with a successor and an int. Prepending creates
 a fresh node containing the old root and the argument before publication.
 A guarded removal saves the head, publishes its successor and deletes the
@@ -7474,7 +7491,7 @@ saving it, splicing its successor into the owning edge and repairing that
 successor's predecessor when present. Delete only the detached node.
 
 C storage [test: local_owners]
-With --local-owners in C++20 or later, a closed void function may
+In C++20 or later, a closed void function may
 initialize int* by static_cast from the system malloc(sizeof(int)).
 The allocation provides suitable alignment and starts the lifetime of
 an implicit-lifetime int. Check for null and return before any access.
