@@ -292,6 +292,13 @@ struct Check {
 };
 }  // namespace
 
+bool integerRangeFits(ASTContext& ctx, QualType from, QualType to) {
+  // isIntegerType also includes unscoped enums. Only built-in integers
+  // participate here, with the same target widths and sign checks as STN-19.
+  return from->isBuiltinType() && from->isIntegerType() && to->isBuiltinType() && to->isIntegerType() &&
+         fitsType(ctx, from, to);
+}
+
 std::optional<std::string> strictConversionProblem(const FunctionDecl& fd) {
   Check check{fd.getASTContext()};
   if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd))

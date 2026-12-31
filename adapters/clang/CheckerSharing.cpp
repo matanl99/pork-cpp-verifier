@@ -6,6 +6,7 @@
 #include "LiteralSuffix.hpp"
 #include "PlainChar.hpp"
 #include "StdFunctionParameters.hpp"
+#include "StrictConversions.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -750,7 +751,9 @@ bool Checker::readOnlyUse(const Expr* e) const {
             f->getQualifiedNameAsString() != "std::make_unique" || !isUniquePtrType(f->getReturnType()))
           return false;
         QualType element = sharedElement(f->getReturnType());
-        return !element.isNull() && ctx.hasSameUnqualifiedType(source, element) && paramMode(*f, 0) == Mode::constRef;
+        if (element.isNull() || (!ctx.hasSameUnqualifiedType(source, element) && !integerRangeFits(ctx, source, element)))
+          return false;
+        return paramMode(*f, 0) == Mode::constRef;
       }
       return false;
     }
