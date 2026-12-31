@@ -384,7 +384,7 @@ Reason Checker::effectAllowed(const Expr* e, bool assignValue) {
 // STN-21: kan anropet ändra något eller nå en port? Syntaktiskt och
 // försiktigt: en icke-const eller virtuell metod, en parameter T&, T&& eller
 // pekare till icke-const, variadiskt, eller ingen känd funktion.
-bool Checker::mayHaveEffect(const FunctionDecl* fd) {
+bool Checker::mayHaveEffect(const FunctionDecl* fd) const {
   if (fd == nullptr || fd->isVariadic()) return true;
   if (const auto* md = dyn_cast<CXXMethodDecl>(fd); md != nullptr && objectMember(md) &&
                                                      (!md->isConst() || md->isVirtual()))
@@ -398,7 +398,138 @@ bool Checker::mayHaveEffect(const FunctionDecl* fd) {
     if (t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified()) return true;
     if (t->isPointerType() && !t->getPointeeType().isConstQualified()) return true;
   }
+  // STN-109: a parameter of the program's function taken by value that gives
+  // write access to what it borrows (std::span<int>, an iterator, a class
+  // with an `int&` or `int*` field), when the body may write through it.
+  return !pork::library::systemDeclaration(*fd) && writesThroughByValue(*fd);
+}
+
+namespace {
+// Whether the lvalue or value e is only read where it is used: its value
+// read, an element or field read through it, a comparison, a size or a
+// test, or its own copy stepped or reassigned (`++it`, `it = b`). Anything
+// else (an assignment through it, a non-const call, a copy handed on) may
+// write what it gives access to.
+bool onlyRead(ASTContext& ctx, const Expr* e, int depth) {
+  if (depth > 12) return false;
+  auto parents = ctx.getParents(*e);
+  if (parents.size() != 1) return false;
+  // `for (int x : s)`: the range of a range-for whose variable is a copy or
+  // a const reference.
+  if (const auto* range = parents[0].get<VarDecl>()) {
+    auto dp = ctx.getParents(*range);
+    const auto* ds = dp.size() == 1 ? dp[0].get<DeclStmt>() : nullptr;
+    auto fp = ds != nullptr ? ctx.getParents(*ds) : DynTypedNodeList(DynTypedNode());
+    const auto* loop = ds != nullptr && fp.size() == 1 ? fp[0].get<CXXForRangeStmt>() : nullptr;
+    if (loop == nullptr || loop->getRangeStmt() != ds) return false;
+    QualType v = loop->getLoopVariable()->getType();
+    return !v->isReferenceType() || v.getNonReferenceType().isConstQualified();
+  }
+  const Stmt* p = parents[0].get<Stmt>();
+  if (p == nullptr) return false;
+  if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
+    switch (ic->getCastKind()) {
+      case CK_LValueToRValue:
+        return !ic->getType()->isRecordType() && !ic->getType()->isPointerType() ? true
+                                                                                   : onlyRead(ctx, ic, depth + 1);
+      case CK_PointerToBoolean: case CK_IntegralCast: case CK_IntegralToBoolean: case CK_FloatingCast:
+      case CK_IntegralToFloating: case CK_FloatingToIntegral:
+        return true;
+      case CK_NoOp: case CK_ArrayToPointerDecay: case CK_UncheckedDerivedToBase: case CK_DerivedToBase:
+        return onlyRead(ctx, ic, depth + 1);
+      default:
+        return false;
+    }
+  }
+  if (isa<ParenExpr>(p)) return onlyRead(ctx, cast<Expr>(p), depth + 1);
+  if (const auto* m = dyn_cast<MemberExpr>(p)) {
+    if (!isa<FieldDecl>(m->getMemberDecl())) {
+      // A member call on it: a const one whose result is only read.
+      const auto* md = dyn_cast<CXXMethodDecl>(m->getMemberDecl());
+      auto cp = ctx.getParents(*m);
+      const auto* call = cp.size() == 1 ? cp[0].get<CXXMemberCallExpr>() : nullptr;
+      if (md == nullptr || call == nullptr || !md->isConst()) return false;
+      QualType r = call->getType();
+      if (!call->isGLValue() && !r->isPointerType() && !r->isRecordType()) return true;
+      return onlyRead(ctx, call, depth + 1);
+    }
+    return onlyRead(ctx, m, depth + 1);
+  }
+  // a[k]: the element through a, or k as an index.
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(p))
+    return a->getBase()->IgnoreParenImpCasts() == e->IgnoreParenImpCasts() ? onlyRead(ctx, a, depth + 1) : true;
+  if (const auto* u = dyn_cast<UnaryOperator>(p)) {
+    if (u->getOpcode() == UO_Deref) return onlyRead(ctx, u, depth + 1);
+    return u->getOpcode() == UO_LNot;
+  }
+  if (const auto* b = dyn_cast<BinaryOperator>(p)) {
+    if (b->isComparisonOp() || b->isLogicalOp()) return true;
+    if (b->isAdditiveOp()) return !b->getType()->isPointerType() || onlyRead(ctx, b, depth + 1);
+    return b->isAssignmentOp() ? b->getLHS()->IgnoreParens() == e && !e->getType()->isRecordType() &&
+                                     isa<DeclRefExpr>(e->IgnoreParenImpCasts())
+                               : b->isMultiplicativeOp() || b->isBitwiseOp() || b->isShiftOp();
+  }
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p)) {
+    const auto* md = dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    bool object = oc->getNumArgs() > 0 && oc->getArg(0)->IgnoreParenImpCasts() == e->IgnoreParenImpCasts();
+    switch (oc->getOperator()) {
+      case OO_EqualEqual: case OO_ExclaimEqual: case OO_Less: case OO_Greater: case OO_LessEqual:
+      case OO_GreaterEqual: case OO_Spaceship:
+        return true;
+      case OO_PlusPlus: case OO_MinusMinus: case OO_PlusEqual: case OO_MinusEqual: case OO_Equal:
+        // Its own copy, when it is a variable: what it points to is not written.
+        return object && isa<DeclRefExpr>(e->IgnoreParenImpCasts());
+      case OO_Subscript: case OO_Star: case OO_Arrow:
+        if (!object || md == nullptr || !md->isConst()) return false;
+        if (!oc->isGLValue() && !oc->getType()->isPointerType()) return true;
+        return onlyRead(ctx, oc, depth + 1);
+      case OO_Plus: case OO_Minus:
+        return onlyRead(ctx, oc, depth + 1);
+      default:
+        return false;
+    }
+  }
   return false;
+}
+}  // namespace
+
+// A std view or iterator made from its arguments (std::span<int>(v), the
+// conversion of v to std::span<int>): it changes nothing, it only borrows,
+// and the call it is given to answers for what is written through it.
+bool Checker::stdViewConstruction(const CXXConstructExpr& c) {
+  const CXXRecordDecl* rd = c.getConstructor()->getParent();
+  return rd != nullptr && pork::library::systemDeclaration(*rd) && TypeRules::isGslPointerRecord(*rd);
+}
+
+bool Checker::writesThroughByValue(const FunctionDecl& fd) const {
+  if (auto it = writesThroughByValue_.find(&fd); it != writesThroughByValue_.end()) return it->second;
+  writesThroughByValue_[&fd] = true;  // recursion: assume it writes
+  std::vector<const ParmVarDecl*> views;
+  for (const ParmVarDecl* p : fd.parameters()) {
+    QualType t = p->getType();
+    if (t->isReferenceType() || t->isPointerType() || !types_.borrowsWritable(t)) continue;
+    views.push_back(p);
+  }
+  bool out = false;
+  if (!views.empty()) {
+    const FunctionDecl* def = nullptr;
+    const Stmt* body = fd.getBody(def);
+    if (body == nullptr) {
+      out = true;
+    } else {
+      ASTContext& ctx = def->getASTContext();
+      std::function<void(const Stmt*)> walk = [&](const Stmt* s) {
+        if (s == nullptr || out) return;
+        if (const auto* d = dyn_cast<DeclRefExpr>(s))
+          for (const ParmVarDecl* p : views)
+            if (def->getParamDecl(p->getFunctionScopeIndex()) == d->getDecl() && !onlyRead(ctx, d, 0)) out = true;
+        for (const Stmt* k : s->children()) walk(k);
+      };
+      walk(body);
+    }
+  }
+  writesThroughByValue_[&fd] = out;
+  return out;
 }
 
 // STN-21: a call that mayHaveEffect counts only for its pointer parameters,
@@ -942,7 +1073,8 @@ Checker::OneCall Checker::oneEffectCall(const Expr* e) {
       return;
     if (const auto* c = dyn_cast<CXXConstructExpr>(s); c != nullptr && mayHaveEffect(c->getConstructor()) &&
                                                        !readsThroughPointersOnly(c->getConstructor()) &&
-                                                       !iteratorConversion(*c) && !plainCopy(c->getConstructor()))
+                                                       !iteratorConversion(*c) && !plainCopy(c->getConstructor()) &&
+                                                       !stdViewConstruction(*c))
       calls.push_back(c);
     for (const Stmt* k : s->children()) find(k);
   };

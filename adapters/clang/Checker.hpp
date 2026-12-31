@@ -558,7 +558,10 @@ class Checker {
   static const BinaryOperator* valueAssignment(const Expr* e);
   static const Expr* sequencedTop(const Expr* e);
   Reason effectAllowed(const Expr* e, bool assignValue = true);
-  static bool mayHaveEffect(const FunctionDecl* fd);
+  bool mayHaveEffect(const FunctionDecl* fd) const;
+  bool writesThroughByValue(const FunctionDecl& fd) const;
+  static bool stdViewConstruction(const CXXConstructExpr& c);
+  mutable std::map<const FunctionDecl*, bool> writesThroughByValue_;
   bool readsThroughPointersOnly(const FunctionDecl* fd) const;
   bool feedsReadOnlyCall(const CallExpr& c) const;
   bool writesOnlyUnreached(const Stmt* s, const std::set<const VarDecl*>& named) const;

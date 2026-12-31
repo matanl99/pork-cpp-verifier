@@ -2701,6 +2701,22 @@ there. Inside an expression that call shall be a side effect:
 `v[1] + (std::ranges::fill(std::span<int>(v), 7) - std::span<int>(v).begin())`.
 A std call that only reads it (`std::ranges::count(std::span<int>(v), 7)`)
 is not.
+A parameter taken by value of a function of the program whose type gives
+write access to what it borrows (a std::span<T> with T not const, a view
+or iterator whose element access is not const, a class with a field
+`T&`, `T*` or such a view) lets the function write there: `s[1] = 9` in
+`int put(std::span<int> s)` writes the caller's object, not the copy.
+When the body may write through such a parameter (anything but reading
+an element or field through it, its size or a test of it, a range-for
+by copy or const reference, and stepping or reassigning its own copy),
+a call of the function has an effect as with a `T&` parameter (STN-20):
+as the one call with an effect in an expression it is granted, and
+otherwise it is a side effect: `v[1] + put(v)` (`call to 'put' may write
+through what a std::span argument passed by value borrows`). The same
+holds for a function without a definition. Making a std view (the
+conversion of v to std::span<int>) changes nothing by itself. A function
+that only reads through the view, std::span<const T> and std::string_view
+are no effect.
 
 STN-54  Calls that reach a port
 A call reaches a port if it is dispatching (STN-52) or an argument (or the

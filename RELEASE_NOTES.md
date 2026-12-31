@@ -107,6 +107,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `system_clock::now()` are any time point. Calendar types, `floor`,
   `ceil`, `round` and floating-point `<=>` are not translated yet.
 
+- **Stone: a view passed by value to a function that writes through it**
+  (STN-109). `v[1] + put(v)` with `int put(std::span<int> s) { s[1] = 9;
+  ... }` was accepted: a function with a by-value span parameter was taken
+  to have no effect. A function of the program whose body may write
+  through a by-value span, iterator, or class with a reference, pointer or
+  span field now has an effect, as with a `T&` parameter. So
+  `v[1] + put(v)` is rejected, and `return put(v) + 1` and `if (!put(v))`
+  stay accepted. A function that only reads through the view, and
+  std::span<const T>, have no effect.
+
 - **Stone: a global object with no state is no use of static storage**
   (STN-22). A captureless lambda at namespace scope, const or not
   (`auto show = [](int x) { ... };`), `std::placeholders::_1` and any

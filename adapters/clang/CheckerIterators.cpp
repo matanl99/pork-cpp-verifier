@@ -706,6 +706,20 @@ Reason Checker::checkUses(const std::vector<Use>& uses, bool effectHere, const s
   }
   if (modifies && !effectHere)
     return "side effect inside expression: call to " + callee + " modifies its arguments" + oneCallSuffix();
+  // STN-109: an argument passed by value that gives write access to what it
+  // borrows (std::span<int>, a class with an `int&` or `int*` field), to a
+  // function of the program whose body may write through it
+  // (writesThroughByValue): it writes what the argument borrows.
+  if (!effectHere && direct != nullptr && !pork::library::systemDeclaration(*direct) && writesThroughByValue(*direct))
+    for (const Use& u : uses) {
+      if (u.mode != Mode::value || u.e == nullptr || u.pointer) continue;
+      QualType t = useType(u);
+      if (t->isPointerType() || t->isReferenceType() || !types_.borrowsWritable(t)) continue;
+      const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+      std::string kind = rd != nullptr ? "a " + rd->getQualifiedNameAsString() : t.getAsString();
+      return "side effect inside expression: call to " + callee + " may write through what " + kind +
+             " argument passed by value borrows" + oneCallSuffix();
+    }
   // STN-109: a call on a temporary of the program's own class
   // (`v[0] + Ctx{v}.add(1)`) changes the temporary, a fresh object, and
   // what the temporary borrows (a reference, pointer or view field): inside

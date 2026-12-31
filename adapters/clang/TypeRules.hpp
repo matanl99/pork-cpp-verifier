@@ -535,6 +535,52 @@ class TypeRules {
     open.erase(rd);
     return out;
   }
+  // STN-109: whether a value of t may give write access to what it borrows:
+  // a pointer or reference to non-const, a view whose element access is not
+  // const (std::span<int>, an iterator), or a class with such a field or
+  // base. std::span<const T>, std::string_view, a `const T&` field and a
+  // const_iterator give only reads.
+  bool borrowsWritable(QualType t, int depth = 0) {
+    std::set<const CXXRecordDecl*> open;
+    return borrowsWritable(t, depth, open);
+  }
+  bool borrowsWritable(QualType t, int depth, std::set<const CXXRecordDecl*>& open) {
+    t = t.getCanonicalType();
+    if (depth > 8 || t->isMemberPointerType()) return true;
+    if (t->isPointerType() || t->isReferenceType()) return !t->getPointeeType().isConstQualified();
+    if (const auto* a = t->getAsArrayTypeUnsafe()) return borrowsWritable(a->getElementType(), depth + 1, open);
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return false;
+    rd = rd->getDefinition();
+    if (isGslPointerRecord(*rd)) return !pork::library::systemDeclaration(*rd) || !constElementAccess(*rd);
+    if (!open.insert(rd).second) return false;
+    bool out = false;
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+      for (QualType a : typeArguments(*s)) out = out || borrowsWritable(a, depth + 1, open);
+    if (!out && pork::library::projectDeclaration(*rd)) {
+      for (const FieldDecl* f : rd->fields()) {
+        QualType ft = f->getType();
+        if (ft->isPointerType() && owning_.owning(f)) ft = ft->getPointeeType();
+        out = out || borrowsWritable(ft, depth + 1, open);
+      }
+      for (const CXXBaseSpecifier& b : rd->bases()) out = out || borrowsWritable(b.getType(), depth + 1, open);
+    }
+    open.erase(rd);
+    return out;
+  }
+  // A std view or iterator whose element access (operator*, or operator[]
+  // when it has no operator*) gives a const reference or a value.
+  static bool constElementAccess(const CXXRecordDecl& rd) {
+    const CXXMethodDecl* access = nullptr;
+    for (OverloadedOperatorKind k : {OO_Star, OO_Subscript}) {
+      for (const CXXMethodDecl* m : rd.methods())
+        if (m->getOverloadedOperator() == k && (k != OO_Star || m->getNumParams() == 0)) access = m;
+      if (access != nullptr) break;
+    }
+    if (access == nullptr) return false;
+    QualType r = access->getReturnType();
+    return !r->isReferenceType() || r->getPointeeType().isConstQualified();
+  }
   static bool isFutureType(QualType t) { return isFutureRecord(t.getCanonicalType()->getAsCXXRecordDecl()); }
   // STN-211: std::stop_token, which a std::jthread hands its function.
   static bool isStopToken(QualType t) {

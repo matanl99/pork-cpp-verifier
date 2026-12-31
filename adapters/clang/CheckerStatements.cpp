@@ -1814,12 +1814,24 @@ void Checker::noteUnknownWrite() const {
 // något genom en kontextreferens.
 bool Checker::visibleWrite(const Path& p, int depth) const {
   if (depth > 8) return false;
-  for (const FieldDecl* f : p.fields)  // ett ägande fält (STN-106) är en del av värdet
+  // An element of a std view with writable element access (std::span<int>,
+  // `s[1] = 7`) is an object the view borrows, not part of its value: the
+  // caller does not see that write as one to its argument.
+  auto writableView = [](QualType t) {
+    const CXXRecordDecl* rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+    return rd != nullptr && rd->hasDefinition() && TypeRules::isGslPointerRecord(*rd->getDefinition()) &&
+           pork::library::systemDeclaration(*rd) && !TypeRules::constElementAccess(*rd->getDefinition());
+  };
+  for (std::size_t i = 0; i < p.fields.size(); ++i) {  // ett ägande fält (STN-106) är en del av värdet
+    const FieldDecl* f = p.fields[i];
     if (f->getType()->isReferenceType() || (f->getType()->isPointerType() && !types_.owning().owning(f)))
       return false;
+    if ((p.open || i + 1 < p.fields.size()) && writableView(f->getType())) return false;
+  }
   if (p.root == nullptr) return true;  // *this
   const auto* vd = dyn_cast<VarDecl>(p.root);
   if (vd == nullptr) return false;
+  if (p.open && p.fields.empty() && writableView(vd->getType())) return false;
   if (isa<ParmVarDecl>(vd)) return !vd->getType()->isPointerType();
   if (!vd->hasLocalStorage() || vd->getType()->isPointerType()) return false;
   if (!vd->getType()->isReferenceType()) return true;
