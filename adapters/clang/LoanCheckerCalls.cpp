@@ -13,17 +13,19 @@ using namespace clang;
 namespace pork::loancheck {
 
 namespace {
-// A class whose fields (also those of its value fields and bases) include a
-// reference or pointer to a non-const class object: a call given the class
-// can change such an object, and with it what lies in its storage. The
-// whole class is followed, however deeply its value fields nest: a class
-// already seen adds nothing.
+// A class whose fields (also those of its value fields, its array fields'
+// elements and its bases) include a reference or pointer to a non-const
+// class object: a call given the class can change such an object, and with
+// it what lies in its storage. The whole class is followed, however deeply
+// its value fields nest: a class already seen adds nothing.
 bool changesClassThrough(const CXXRecordDecl* rd, std::vector<const CXXRecordDecl*>& seen) {
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
   if (std::find(seen.begin(), seen.end(), rd) != seen.end()) return false;
   seen.push_back(rd);
   for (const FieldDecl* f : rd->fields()) {
     QualType t = f->getType();
+    // `P a[2][3]`: the elements are P.
+    if (t->isArrayType()) t = rd->getASTContext().getBaseElementType(t);
     if (t->isReferenceType() || t->isPointerType()) {
       QualType p = t->getPointeeType();
       if (!p.isConstQualified() && p->isRecordType()) return true;
@@ -34,6 +36,12 @@ bool changesClassThrough(const CXXRecordDecl* rd, std::vector<const CXXRecordDec
   for (const CXXBaseSpecifier& b : rd->bases())
     if (changesClassThrough(b.getType()->getAsCXXRecordDecl(), seen)) return true;
   return false;
+}
+// std::array<T, N>: a plain aggregate of its elements, which keeps nothing
+// in step itself (unlike std::insert_iterator).
+bool stdArrayClass(const CXXRecordDecl& rd) {
+  const auto* a = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  return a != nullptr && inStd(rd) && a->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
 }
 bool changesClassThrough(const CXXRecordDecl* rd) {
   std::vector<const CXXRecordDecl*> seen;
@@ -746,10 +754,10 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // nothing.
       const auto* ctor = dyn_cast_or_null<CXXConstructorDecl>(fd);
       bool copiesValue = ctor != nullptr && ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided();
-      // Only a class of the program's own: a std class that holds a
-      // container and a position in it (std::insert_iterator) keeps them
-      // in step itself.
-      if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object && !inStd(*rd) &&
+      // Only a class of the program's own, or a std::array of them: a std
+      // class that holds a container and a position in it
+      // (std::insert_iterator) keeps them in step itself.
+      if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object && (!inStd(*rd) || stdArrayClass(*rd)) &&
           changesClassThrough(rd))
         heldLoans.push_back({k, held});
       // A comparison requires the same object only for positions (iterators,

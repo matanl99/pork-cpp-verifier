@@ -21,6 +21,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   more than four value fields or bases deep, this was not seen, so a call
   that appends to `w` and then writes the element was accepted. The whole
   class is now followed, and the call is rejected as at one level.
+  The same is true when the pointers lie in an array field (`P a[1]`, also
+  `P a[1][1]`) or in a `std::array<P, N>`, whether as the argument or as a
+  field.
 
 - **Silver: the time limit per proof is CPU time** (SLV-240).
   `--silver-timeout` counted the seconds on the clock, so on a loaded

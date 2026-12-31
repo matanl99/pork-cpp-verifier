@@ -3814,7 +3814,8 @@ separately). The loan model shall reject a function
     exclusive loan of an object and a loan into that object's storage, the
     class has a field through
     which a non-const class object can be changed (also a field of a value
-    field or a base, however deeply nested), and the call may write
+    field, of an array field's element or of a base, however deeply
+    nested; a std::array of such a class too), and the call may write
     through the operand's loans (G3 inside one argument: `f(H{w, w[0]})`
     with `struct H { std::vector<int>& a; int& e; }`, where f can append to
     w and then use the element); an implicit copy or move of the value is
