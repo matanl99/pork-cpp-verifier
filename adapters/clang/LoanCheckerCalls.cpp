@@ -4,6 +4,7 @@
 #include "OwnerAssignment.hpp"
 #include "Move.hpp"
 #include "StdFunction.hpp"
+#include "TemplateArgs.hpp"
 #include "LoanChecker.hpp"
 #include <algorithm>
 #include <vector>
@@ -13,39 +14,49 @@ using namespace clang;
 namespace pork::loancheck {
 
 namespace {
-// A class whose fields (also those of its value fields, its array fields'
-// elements and its bases) include a reference or pointer to a non-const
-// class object: a call given the class can change such an object, and with
-// it what lies in its storage. The whole class is followed, however deeply
-// its value fields nest: a class already seen adds nothing.
-bool changesClassThrough(const CXXRecordDecl* rd, std::vector<const CXXRecordDecl*>& seen) {
+// These standard wrappers hold their values directly. Follow their element
+// types because the implementation may store an alternative in a raw buffer.
+const ClassTemplateSpecializationDecl* stdValueWrapper(const CXXRecordDecl& rd) {
+  const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
+  if (spec == nullptr || !inStd(rd)) return nullptr;
+  const auto* primary = spec->getSpecializedTemplate();
+  const auto* context = primary->getDeclContext();
+  while (context->isInlineNamespace()) context = context->getParent();
+  if (!library::stdContext(*context)) return nullptr;
+  const auto name = primary->getName();
+  return name == "optional" || name == "pair" || name == "tuple" || name == "variant" || name == "expected"
+             ? spec : nullptr;
+}
+
+// Count reference and pointer fields that let a call change a class object.
+// Follow value fields, bases, array elements and the values in std wrappers.
+bool changesClassThrough(QualType t, std::vector<const CXXRecordDecl*>& seen) {
+  while (const auto* a = t->getAsArrayTypeUnsafe()) t = a->getElementType();
+  if (t->isReferenceType() || t->isPointerType()) {
+    QualType p = t->getPointeeType();
+    return !p.isConstQualified() && p->isRecordType();
+  }
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
   if (std::find(seen.begin(), seen.end(), rd) != seen.end()) return false;
   seen.push_back(rd);
-  for (const FieldDecl* f : rd->fields()) {
-    QualType t = f->getType();
-    // `P a[2][3]`: the elements are P.
-    if (t->isArrayType()) t = rd->getASTContext().getBaseElementType(t);
-    if (t->isReferenceType() || t->isPointerType()) {
-      QualType p = t->getPointeeType();
-      if (!p.isConstQualified() && p->isRecordType()) return true;
-    } else if (changesClassThrough(t->getAsCXXRecordDecl(), seen)) {
-      return true;
-    }
-  }
+  if (const auto* spec = stdValueWrapper(*rd))
+    return std::ranges::any_of(typeArguments(*spec), [&](QualType arg) { return changesClassThrough(arg, seen); });
+  for (const FieldDecl* f : rd->fields())
+    if (changesClassThrough(f->getType(), seen)) return true;
   for (const CXXBaseSpecifier& b : rd->bases())
-    if (changesClassThrough(b.getType()->getAsCXXRecordDecl(), seen)) return true;
+    if (changesClassThrough(b.getType(), seen)) return true;
   return false;
 }
-// std::array<T, N>: a plain aggregate of its elements, which keeps nothing
-// in step itself (unlike std::insert_iterator).
-bool stdArrayClass(const CXXRecordDecl& rd) {
+bool changesClassThrough(QualType type, const CXXRecordDecl& rd) {
+  // Library types such as std::insert_iterator keep the container and its
+  // position in step. Arrays and value wrappers just hold their elements.
   const auto* a = dyn_cast<ClassTemplateSpecializationDecl>(&rd);
-  return a != nullptr && inStd(rd) && a->getSpecializedTemplate()->getQualifiedNameAsString() == "std::array";
-}
-bool changesClassThrough(const CXXRecordDecl* rd) {
+  if (inStd(rd) && !stdValueWrapper(rd) &&
+      (a == nullptr || a->getSpecializedTemplate()->getQualifiedNameAsString() != "std::array"))
+    return false;
   std::vector<const CXXRecordDecl*> seen;
-  return changesClassThrough(rd, seen);
+  return changesClassThrough(type, seen);
 }
 }  // namespace
 
@@ -754,11 +765,8 @@ void LoanChecker::callEffects(const Expr* call, const FunctionDecl* fd, const st
       // nothing.
       const auto* ctor = dyn_cast_or_null<CXXConstructorDecl>(fd);
       bool copiesValue = ctor != nullptr && ctor->isCopyOrMoveConstructor() && !ctor->isUserProvided();
-      // Only a class of the program's own, or a std::array of them: a std
-      // class that holds a container and a position in it
-      // (std::insert_iterator) keeps them in step itself.
-      if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object && (!inStd(*rd) || stdArrayClass(*rd)) &&
-          changesClassThrough(rd))
+      if (writesThrough && !excl.empty() && rd != nullptr && !positions && !copiesValue && !o.object &&
+          changesClassThrough(type, *rd))
         heldLoans.push_back({k, held});
       // A comparison requires the same object only for positions (iterators,
       // pointers). A view (string_view, span) is itself a range, with begin():

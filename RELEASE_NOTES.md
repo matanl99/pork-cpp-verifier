@@ -29,7 +29,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   class is now followed, and the call is rejected as at one level.
   The same is true when the pointers lie in an array field (`P a[1]`, also
   `P a[1][1]`) or in a `std::array<P, N>`, whether as the argument or as a
-  field.
+  field. Stone also includes the values in std::optional, std::pair,
+  std::tuple, std::variant and std::expected, including when the loans
+  were stored after construction.
 
 - **Silver: the time limit per proof is CPU time** (SLV-240).
   `--silver-timeout` counted the seconds on the clock, so on a loaded
