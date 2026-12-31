@@ -1904,13 +1904,22 @@ void LoanChecker::setObservingArrays(const std::vector<std::pair<Place, bool>>& 
 }
 
 // STN-260: a struct of C, or a C++ aggregate that is one, with a field
-// `const T *p[N]`, also in a struct field.
-bool LoanChecker::holdsObservingArray(QualType t, int depth) {
+// `const T *p[N]`, also in a struct field at any depth. A struct cannot
+// hold itself, and each struct is looked at once (a type made of many
+// copies of one struct would otherwise be walked once per copy).
+bool LoanChecker::holdsObservingArray(QualType t) {
+  std::map<const RecordDecl*, bool> done;
+  return holdsObservingArray(t, done);
+}
+
+bool LoanChecker::holdsObservingArray(QualType t, std::map<const RecordDecl*, bool>& done) {
   const RecordDecl* rd = t.getCanonicalType()->getAsRecordDecl();
-  if (rd == nullptr || depth > 8 || (rd = rd->getDefinition()) == nullptr) return false;
-  for (const FieldDecl* f : rd->fields())
-    if (cObservingArray(*f) || holdsObservingArray(f->getType(), depth + 1)) return true;
-  return false;
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+  if (auto it = done.find(rd); it != done.end()) return it->second;
+  bool holds = std::ranges::any_of(
+      rd->fields(), [&](const FieldDecl* f) { return cObservingArray(*f) || holdsObservingArray(f->getType(), done); });
+  done.emplace(rd, holds);
+  return holds;
 }
 
 // STN-260: `r.p[k]` for a field `const T *p[N]` of a struct of C.
@@ -1958,7 +1967,10 @@ bool LoanChecker::neverNullField(const FieldDecl& f) {
 }
 
 // The paths to the observing pointer fields in an object of the type (fields and
-// bases; not through elements or references).
+// bases; not through elements or references). Up to eight levels: there is
+// one path per field in the object, which grows exponentially with the
+// depth of a type made of copies of one struct. The paths add the fields
+// a write may leave null to a place the write empties as a whole.
 void LoanChecker::observingPaths(QualType t, std::vector<const FieldDecl*>& path, std::vector<std::vector<const FieldDecl*>>& out,
                     int depth) {
   // A struct of C as well (STN-260), which has no bases.

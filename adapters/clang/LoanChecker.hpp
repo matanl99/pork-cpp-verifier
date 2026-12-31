@@ -588,7 +588,8 @@ class LoanChecker {
   void requireNonNull(const Expr* arg, const Expr* call, const std::string& callee, const State& s);
   const FieldDecl* observingField(const FieldDecl* f);
   bool observingElement(const Expr* e);
-  static bool holdsObservingArray(QualType t, int depth = 0);
+  static bool holdsObservingArray(QualType t);
+  static bool holdsObservingArray(QualType t, std::map<const RecordDecl*, bool>& done);
   static bool observingArrayPlace(const Place& p);
   bool entryOrNonNull(const Place& m, const State& s);
   void copyObservingArrays(const Place& dst, const Place* src, QualType t, State& s);
