@@ -151,13 +151,20 @@ after the call, each of those depends on what the call reads, the port
 included, and may keep its old value. A call of a function that (perhaps
 through others) calls through a port counts the same.
 
-Planned (SLV-249). When a try block handles a declared exit under
-SLV-247, Bronze shall follow the normal and exceptional paths through
-their respective continuations. It shall include the inputs that decide
-whether the call throws, including in the dependencies of outputs
-selected by a handler. The guard alone cannot summarize that decision.
-This also applies to a locally handled exit in a noexcept caller.
-An exit across the noexcept boundary remains subject to SLV-247.
+When a try block handles a declared exit under SLV-247, Bronze shall
+follow the normal and exceptional paths through their respective
+continuations. It shall include the inputs that decide whether the call
+throws, including in the dependencies of outputs selected by a handler.
+The guard alone cannot summarize that decision. This also applies to a
+locally handled exit in a noexcept caller. An exit across the noexcept
+boundary remains subject to SLV-247. The flow follows such a try block
+in one form: its first statement calls a free function that declares an
+exit (as a statement, a return or the initializer of one scalar
+variable), with scalar parameters by value and arguments that call and
+write nothing; the rest of the block calls, constructs and throws
+nothing; and no handler names its exception object. The handlers then
+see the outputs as they were before the call. Any other try block is
+not computed (BRZ-3, `not computed: try, catch or goto`).
 
 For example, let check(bool fail) declare
 `PORK_THROWS_IF(std::runtime_error, true)` and throw that type only

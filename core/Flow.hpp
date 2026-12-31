@@ -32,6 +32,11 @@ struct FlowValue {
 };
 using FlowValues = std::vector<FlowValue>;
 
+// SLV-249, BRZ-2: the place prefix of a value that is what decides whether
+// call n throws ("!raised#n"): the condition of a try dispatch whose
+// handlers run when the call throws.
+inline constexpr const char* kRaisedPrefix = "!raised#";
+
 // Ett anrop. Argumenten står i den anropade funktionens parameterordning;
 // för en metod är argument 0 objektet (`this`).
 struct FlowCall {

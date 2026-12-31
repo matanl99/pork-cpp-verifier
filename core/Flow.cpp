@@ -108,6 +108,7 @@ class Analysis {
       out.assign(n, State{});
       throwStates_.clear();
       throwDecides_.clear();
+      raisedDeps_.clear();
       std::deque<unsigned> work{g_.entry};
       std::vector<State> in(n);
       in[g_.entry].reached = true;
@@ -252,6 +253,13 @@ class Analysis {
   Deps resolve(const State& s, const FlowValues& vs) const {
     Deps d;
     for (const FlowValue& v : vs) {
+      if (v.kind == FlowValue::Kind::place && v.place.starts_with(kRaisedPrefix)) {
+        // SLV-249: what decided, at the call, whether it throws.
+        if (auto it = raisedDeps_.find(static_cast<unsigned>(std::stoul(v.place.substr(std::string_view(kRaisedPrefix).size()))));
+            it != raisedDeps_.end())
+          d.insert(it->second);
+        continue;
+      }
       d.insert(read(s, v.kind == FlowValue::Kind::place ? v.place : "#" + std::to_string(v.call)));
     }
     return d;
@@ -409,6 +417,7 @@ class Analysis {
             }
             Deps thrown = decides;
             thrown.insert(s.passed);
+            raisedDeps_[st.call.id].insert(thrown);
             call(s, st.call, ctl);
             throwStates_.push_back(s);
             throwDecides_.push_back(std::move(thrown));
@@ -740,6 +749,8 @@ class Analysis {
   std::set<std::string> outputRoots_;
   Deps visibleOnThrow_;
   std::vector<State> throwStates_;
+  // SLV-249: per call that may throw, what decided that it throws
+  std::map<unsigned, Deps> raisedDeps_;
   std::vector<Deps> throwDecides_;  // what decided each call in throwStates_ to throw  // the state after each call that may throw
 };
 

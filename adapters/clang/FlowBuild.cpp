@@ -24,6 +24,7 @@
 #include "StdFunctionLocals.hpp"
 #include "StdThrows.hpp"
 #include "LocalCheck.hpp"
+#include "HandledExit.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
 
@@ -233,6 +234,7 @@ class Builder {
       for (const CXXCtorInitializer* init : ctor->inits())
         if (init->getInit() != nullptr) pm_->addStmt(init->getInit());
 
+    collectHandledExits(fd_.getBody());
     std::map<unsigned, unsigned> index;  // CFG-blockets id -> index i grafen
     for (const CFGBlock* b : *cfg) index.emplace(b->getBlockID(), static_cast<unsigned>(index.size()));
     g_.blocks.resize(index.size());
@@ -273,6 +275,11 @@ class Builder {
           block_->condChoosesNothing = !anyCase;
         }
       }
+      // SLV-249: the try dispatch of a handled declared exit chooses between
+      // the block and the handlers by whether the call throws.
+      if (const auto* t = dyn_cast_or_null<CXXTryStmt>(b->getTerminatorStmt()))
+        if (auto it = handled_.find(t); it != handled_.end())
+          raisedAt_.emplace_back(index.at(b->getBlockID()), it->second);
       // Ett kast (STN-83) är ingen normal retur: blocket leder ingenstans.
       if (!throws_)
         for (const CFGBlock::AdjacentBlock& s : b->succs())
@@ -280,10 +287,70 @@ class Builder {
             block_->succs.push_back(index.at(sb->getBlockID()));
       if (!g_.unsupported.empty()) return g_;
     }
+    // SLV-249: without exception edges the CFG never reaches the try
+    // dispatch. A block of its own right before the call decides, by what
+    // decides that the call throws, between the call and the dispatch; the
+    // handlers then see the state before the call, as at the throw. The
+    // statements before the call in its block (those before the try) stay
+    // in front of the decision.
+    for (const auto& [dispatch, call] : raisedAt_) {
+      auto id = callIds_.find(call);
+      auto at = callAt_.find(call);
+      if (id == callIds_.end() || at == callAt_.end()) return fail("try, catch or goto");
+      const auto [block, pos] = at->second;
+      const auto decide = static_cast<unsigned>(g_.blocks.size());
+      unsigned callee = block;
+      if (pos == 0) {
+        for (FlowBlock& b : g_.blocks) std::ranges::replace(b.succs, block, decide);
+        if (g_.entry == block) g_.entry = decide;
+      } else {
+        // Split: the call and what follows it move to a block of their own.
+        FlowBlock& before = g_.blocks[block];
+        FlowBlock rest;
+        rest.stmts.assign(before.stmts.begin() + static_cast<std::ptrdiff_t>(pos), before.stmts.end());
+        before.stmts.resize(pos);
+        rest.cond = std::move(before.cond);
+        rest.succs = std::move(before.succs);
+        rest.condNote = std::move(before.condNote);
+        rest.condChoosesNothing = before.condChoosesNothing;
+        for (std::size_t k : before.unwindAfter)
+          if (k > pos) rest.unwindAfter.insert(k - pos);
+        std::erase_if(before.unwindAfter, [&](std::size_t k) { return k > pos; });
+        before.cond.clear();
+        before.condNote = {};
+        before.condChoosesNothing = false;
+        before.succs = {decide};
+        callee = decide + 1;
+        g_.blocks.push_back({});
+        g_.blocks.push_back(std::move(rest));
+      }
+      if (pos == 0) g_.blocks.push_back({});
+      FlowBlock& d = g_.blocks[decide];
+      d.cond = {FlowValue::read(std::string(kRaisedPrefix) + std::to_string(id->second))};
+      d.succs = {callee, dispatch};
+    }
     return g_;
   }
 
  private:
+  // SLV-249: the try blocks that handle a declared exit (HandledExit.hpp),
+  // with the call whose exit they handle, and their handlers.
+  void collectHandledExits(const Stmt* s) {
+    if (s == nullptr) return;
+    if (const auto* t = dyn_cast<CXXTryStmt>(s))
+      if (const CallExpr* c = handledExitCall(*t)) {
+        handled_.emplace(t, c);
+        for (unsigned i = 0; i < t->getNumHandlers(); ++i) handlers_.insert(t->getHandler(i));
+      }
+    for (const Stmt* c : s->children()) collectHandledExits(c);
+  }
+  std::map<const CXXTryStmt*, const CallExpr*> handled_;
+  std::set<const Stmt*> handlers_;
+  std::vector<std::pair<unsigned, const CallExpr*>> raisedAt_;
+  std::map<const CallExpr*, unsigned> callIds_;
+  // a handled call: its block, and the number of statements before it there
+  std::map<const CallExpr*, std::pair<unsigned, std::size_t>> callAt_;
+
   // The failure branch (the call that ends the program) of each assert
   // among the leading statements (the contract prologue of BRZ-1, SLV-32).
   std::set<const Stmt*> leadingAssertFailures() const {
@@ -2697,6 +2764,9 @@ class Builder {
     }
     if (fc.throws || !fc.library || mayNeedStorage(*callee)) noteUnwind(*callee);
     unsigned id = fc.id;
+    callIds_[c] = id;
+    if (std::ranges::any_of(handled_, [&](const auto& h) { return h.second == c; }))
+      callAt_[c] = {static_cast<unsigned>(block_ - g_.blocks.data()), block_->stmts.size()};
     FlowValues all;
     for (const FlowValues& a : fc.args) all.insert(all.end(), a.begin(), a.end());
     all.push_back(FlowValue::result(id));
@@ -3233,6 +3303,8 @@ class Builder {
       return;
     }
     if (isa<CXXTryStmt, CXXCatchStmt, GotoStmt>(s)) {
+      if (const auto* t = dyn_cast<CXXTryStmt>(s); t != nullptr && handled_.contains(t)) return;
+      if (handlers_.contains(s)) return;  // SLV-249
       fail("try, catch or goto");
       return;
     }

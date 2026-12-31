@@ -98,6 +98,26 @@ TEST(FlowTest, CallMapsParametersToArguments) {
   EXPECT_EQ(s.at("re").deps.at("return"), (Deps{"right"}));
 }
 
+// void check(bool fail) { if (fail) throw E(); }
+// int handled(bool flag, int detail) {
+//   try { check(flag); return 0; } catch (...) { return 1; } }
+// The block before the call chooses the handler by what decides that call
+// 1 throws (SLV-249): the result depends on flag, not on detail.
+TEST(FlowTest, HandledExitDependsOnWhatDecidesTheThrow) {
+  std::map<std::string, FlowGraph> graphs;
+  graphs["check"] = graph({{{}, {V::read("fail")}, {1, 2}}, {{}, {}, {}}, {{}, {}, {3}}, {}}, {"fail"}, {false},
+                          false);
+  FlowCall c{1, "check", "check", {{V::read("flag")}}, {""}};
+  graphs["handled"] = graph({{{}, {V::read(std::string(kRaisedPrefix) + "1")}, {1, 2}},
+                             {{call(c), ret({})}, {}, {3}},
+                             {{ret({})}, {}, {3}},
+                             {}},
+                            {"flag", "detail"}, {false, false}, true);
+  auto s = computeFlows(graphs);
+  ASSERT_TRUE(s.at("check").mayThrow);
+  EXPECT_EQ(s.at("handled").deps.at("return"), (Deps{"flag"}));
+}
+
 // void set_value(int& out, int value) { out = value; }
 // void forward_write(int value, int& out) { set_value(out, value); }
 TEST(FlowTest, WriteThroughCallIsAlwaysWhenTheCalleeAlwaysWrites) {
