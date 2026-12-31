@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: an element's operator< is checked however deeply it is nested**
+  (STN-177). The search for the class whose own operator< sorts or keys
+  stopped after four levels of std::pair, std::tuple, std::optional and
+  std::variant (counting the range's value_type). So `std::sort` over
+  `std::vector<std::pair<int, std::optional<std::tuple<std::optional<S>>>>>`
+  was stone, even when `S::operator<` is `a <= b`. The whole type is now
+  followed, so that call is rejected like `std::vector<S>`.
+
 - **Silver: the time limit per proof is CPU time** (SLV-240).
   `--silver-timeout` counted the seconds on the clock, so on a loaded
   machine a proof near the limit could time out where it finishes on an

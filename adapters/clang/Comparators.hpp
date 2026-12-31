@@ -202,13 +202,17 @@ inline std::vector<const clang::FunctionDecl*> comparingFunctions(const clang::C
 // the type itself (std::min(a, b)), the pointee of a pointer, the value_type
 // of an iterator or a range, the element of a C array (a range too), and the
 // members of std::pair, std::tuple, std::optional and std::variant (compared
-// member by member). Only classes of the program, not std's.
-inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecordDecl*>& out, int depth = 0) {
-  if (t.isNull() || depth > 4) return;
+// member by member). Only classes of the program, not std's. The whole type
+// is followed, however deeply nested: a type already seen adds nothing.
+inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecordDecl*>& out,
+                           std::vector<const clang::Type*>& seen) {
+  if (t.isNull()) return;
   t = t.getNonReferenceType().getCanonicalType();
-  if (t->isPointerType()) return orderedClasses(t->getPointeeType(), out, depth + 1);
+  if (std::find(seen.begin(), seen.end(), t.getTypePtr()) != seen.end()) return;
+  seen.push_back(t.getTypePtr());
+  if (t->isPointerType()) return orderedClasses(t->getPointeeType(), out, seen);
   if (const clang::ArrayType* at = t->getAsArrayTypeUnsafe())
-    return orderedClasses(at->getElementType(), out, depth + 1);
+    return orderedClasses(at->getElementType(), out, seen);
   const clang::CXXRecordDecl* rd = t->getAsCXXRecordDecl();
   if (rd == nullptr || !rd->hasDefinition()) return;
   rd = rd->getDefinition();
@@ -220,16 +224,20 @@ inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecord
   if (name == "std::pair" || name == "std::tuple" || name == "std::optional" || name == "std::variant") {
     if (const auto* spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(rd))
       for (const clang::TemplateArgument& a : spec->getTemplateArgs().asArray()) {
-        if (a.getKind() == clang::TemplateArgument::Type) orderedClasses(a.getAsType(), out, depth + 1);
+        if (a.getKind() == clang::TemplateArgument::Type) orderedClasses(a.getAsType(), out, seen);
         else if (a.getKind() == clang::TemplateArgument::Pack)
           for (const clang::TemplateArgument& p : a.pack_elements())
-            if (p.getKind() == clang::TemplateArgument::Type) orderedClasses(p.getAsType(), out, depth + 1);
+            if (p.getKind() == clang::TemplateArgument::Type) orderedClasses(p.getAsType(), out, seen);
       }
     return;
   }
   clang::IdentifierInfo& vt = rd->getASTContext().Idents.get("value_type");
   for (const clang::NamedDecl* d : rd->lookup(&vt))
-    if (const auto* td = llvm::dyn_cast<clang::TypedefNameDecl>(d)) return orderedClasses(td->getUnderlyingType(), out, depth + 1);
+    if (const auto* td = llvm::dyn_cast<clang::TypedefNameDecl>(d)) return orderedClasses(td->getUnderlyingType(), out, seen);
+}
+inline void orderedClasses(clang::QualType t, std::vector<const clang::CXXRecordDecl*>& out) {
+  std::vector<const clang::Type*> seen;
+  orderedClasses(t, out, seen);
 }
 
 // the operator< (or, for std::greater, operator>) that compares two
