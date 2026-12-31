@@ -336,6 +336,20 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   same way, and an error without text that is not about memory gives cbmc's exit
   code.
 
+### Development tools
+
+- **`tools/verdict_diff.py BASE [CASE ...]`**. For a change that must
+  not move a verdict, such as a refactoring, it compares pork's verdicts
+  at a base commit with those of the current build. It builds the base's
+  pork once per commit, from `git archive` into `build/verdict-base/`,
+  with ccache, nice and a memory cap. Then it runs both binaries on each
+  case as the corpus tests do (`// pork-args:`, `.trust`, `-std`) and
+  prints a unified diff of each case that differs. A run that fails
+  (timeout, signal, or exit 2 in a case that expects no error) is listed
+  as FAILED and is never counted as agreeing. Proving cases are skipped
+  unless `--silver` is given. The exit status is 0 when every case
+  agrees, 1 when one differs, and 2 when a case failed or none ran.
+
 ## 0.21.0
 
 Changes since 0.20.0.
