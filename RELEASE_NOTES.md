@@ -3,15 +3,265 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.22.0
 
-### Containers
+Changes since 0.21.0.
 
-- [Rootless Podman](container/README.md#rootless-podman) uses the same
-  build instructions as Docker through `container/Containerfile`. The guide
-  covers source mounts, file ownership, memory limits and SELinux labels.
+### Changes that may change a verdict or stop a run
+
+This release closes eleven holes. Stone now follows a position made from
+an accessor to its use, sees writes through a view passed by value or a
+temporary std view inside an expression, follows the loans inside one
+argument to any depth (also through arrays, std value wrappers, std
+containers and fields passed to helpers), checks an element's operator<
+however deeply it is nested, rejects a range bound with more positions
+than it follows, and no longer gives up three other checks past a fixed
+depth. Silver no longer proves long double values in the x87 format or
+builds whose layout or rounding the model does not follow, no longer
+misses that two reference fields of one input may share an object, and a
+random reachability run stops at a broken model limit. A function that
+relied on one of these may lose its level.
+
+Local ownership is now part of Stone, and Stone proves array cursor
+loops by intervals. The experimental options `--local-owners` and
+`--position-intervals` are gone: pork rejects them as unknown options,
+so drop them from scripts.
+
+- **Stone: a position made from an accessor is followed to its use**
+  (STN-21). `v[1] + (std::fill_n(std::next(v.begin()), 1, 7) - v.begin())`
+  was accepted: v.begin() counted as a read because std::next only
+  reads, but fill_n wrote v[1] through the result while the expression
+  read v[1]. A position made from an accessor's result (std::next,
+  std::prev, std::find, `it + n`, `it - n`) is now followed to its own
+  use. `std::fill(std::next(v.begin()), std::prev(v.end()), 7)` as a
+  statement stays accepted.
+
+- **Stone: a view passed by value to a function that writes through it**
+  (STN-109). `v[1] + put(v)` with `int put(std::span<int> s) { s[1] = 9;
+  ... }` was accepted: a function with a by-value span parameter was taken
+  to have no effect. A function of the program whose body may write
+  through a by-value span, iterator, or class with a reference, pointer or
+  span field now has an effect, as with a `T&` parameter. So
+  `v[1] + put(v)` is rejected, and `return put(v) + 1` and `if (!put(v))`
+  stay accepted. A function that only reads through the view, and
+  `std::span<const T>`, have no effect.
+
+- **Stone: a write through a temporary std view is a side effect**
+  (STN-109). `v[1] + (std::ranges::fill(std::ranges::subrange(v.begin(),
+  v.end()), 7) - v.begin())` and the same with `std::span<int>(v)` were
+  accepted: a temporary of a std class was taken to change only itself.
+  A std view borrows what it was made from, so a std call that writes it
+  writes there. It is now a side effect inside an expression. Reading
+  calls (`std::ranges::count(std::span<int>(v), 7)`) and the write as a
+  statement stay accepted.
+
+- **Stone: loans inside one argument** (STN-62). An argument holds a loan
+  of a container and a loan into its elements, as in
+  `f(L5{L4{L3{L2{L1{P{&w, &w[0]}}}}}})`. When the pointer field lay more
+  than four value fields or bases deep, this was not seen, so a call that
+  appends to `w` and then writes the element was accepted. The whole
+  class is now followed, and the call is rejected as at one level. The
+  same is true when the pointers lie in an array field (`P a[1]`, also
+  `P a[1][1]`) or in a `std::array<P, N>`, whether as the argument or as
+  a field. Stone also includes the values in std::optional, std::pair,
+  std::tuple, std::variant and std::expected, including when the loans
+  were stored after construction. A std container given by value is
+  checked through its elements too (`std::vector<P>`, `std::list<P>`,
+  `std::vector<std::pair<int, P>>`), and other std classes, such as a
+  `std::reference_wrapper` field, through what they hold; only the insert
+  iterators, which keep their container in step, stay exempt. Copying
+  such a container is no such call. A function that passes a value field
+  of its parameter, or the whole parameter, to a helper that writes
+  through the pointers now has the helper's effect as well: `forward(box)`,
+  where `forward` gives `box.edit` to a function that appends to
+  `*edit.target` and writes `*edit.item`, was accepted with both pointers
+  into one vector, and is now rejected as the direct call is.
+
+- **Stone: an element's operator< is checked however deeply it is
+  nested** (STN-177). The search for the class whose own operator< sorts
+  or keys stopped after four levels of std::pair, std::tuple,
+  std::optional and std::variant (counting the range's value_type). So
+  `std::sort` over
+  `std::vector<std::pair<int, std::optional<std::tuple<std::optional<S>>>>>`
+  was stone, even when `S::operator<` is `a <= b`. The whole type is now
+  followed, so that call is rejected like `std::vector<S>`.
+
+- **Stone: a bound with more than 64 positions is rejected** (STN-191).
+  The range check kept the first 64 positions of a bound and dropped the
+  rest without a trace. So a reversed range among the dropped ones was
+  accepted: `std::find(c == 0 ? &a[0] : ... : c == 63 ? &a[63] : &a[70],
+  &a[65], 1)` was stone, although `[70, 65)` is reversed. The range is
+  now rejected, as past the node budget: "a range whose bounds have more
+  positions than Stone follows".
+
+- **Stone: checks that gave up past a depth** (STN-112, STN-177,
+  STN-205). A few searches stopped after a fixed number of levels and
+  then accepted:
+  - a `dynamic_cast` nested more than 256 levels deep in a constructor
+    escaped the [class.cdtor]/6 check;
+  - a comparator whose `operator()` or `operator<` was more than eight
+    bases up was not checked for a strict weak order;
+  - two tasks could get overlapping parts of an array named through more
+    than 64 local references.
+
+  These searches, and several others with the same kind of limit (the
+  special members of what a task gets, the views, joining threads and
+  handler liveness of the flow, arrays of observing pointers in structs),
+  now go to any depth.
+
+- **Silver: x87 long double values are unsupported** (SLV-2). The target
+  rounds long double to the x87 80-bit format. The C provers used a
+  different format and could miss errors when rounding changed a branch.
+  `long double half(long double x) { return x / 2; }` was silver; Silver
+  now reports `not silver (not supported yet): Silver does not handle
+  long double values in the target's x87 80-bit format yet`, also for
+  `std::complex<long double>` and for the callers that need such a body.
+
+- **Silver: builds that do not fit the model** (SLV-2). A unit compiled
+  with `-fpack-struct` or `-fshort-enums` changes the layout the model
+  assumes, and was proved as if it did not. Every function of such a unit,
+  and the callers that depend on it, now get `not silver (model limit):
+  target ABI does not fit the model with -fshort-enums`. Dynamic rounding
+  (`-frounding-math`), fast-math modes that change the arithmetic and
+  contraction on a target that can fuse operations limit the proofs that
+  use floating-point values (`floating-point arithmetic does not fit the
+  model with dynamic rounding (-frounding-math)`); a function with only
+  integers is still proved. Receipts record explicit packing, short enums
+  and dynamic rounding in their target fingerprint (STN-228).
+
+- **Silver: reference fields that may share an object** (SLV-36).
+  `int two_fields(const Double& d) { d.first.value = 2; d.second.value =
+  0; return 10 / d.first.value; }`, where `Double` holds two `Part&`, was
+  silver, although a caller may bind both references to one Part and the
+  division is then by zero. The same held for a reference field that may
+  refer into its own object. Silver now declines such an input when the
+  function writes through it: `Silver does not handle the reference field
+  'first' of 'd' when it may share storage with 'second' yet`. An input
+  whose reference is only read is still proved. The reference fields of
+  the elements of an array, span or vector input may now refer to one
+  object or to separate ones, and each target stays alive for the whole
+  proof, so these functions no longer get false `dereference failure: dead
+  object` errors.
+
+- **Silver: a broken model limit ends a random reachability run**
+  (SLV-88). The provers check a limit of the model and then assume it, so
+  a statement after a broken limit is not reachable within the model. The
+  random runs only checked it and went on, so they could record a
+  statement as reached that the provers would find unreachable, and answer
+  that every statement is reached. A broken limit now ends the run as a
+  broken assumption does; the statements reached before it stay reached.
+
+- **Stone: a class with a std::atomic field is not a value type**
+  (STN-169, STN-265). `struct Counter { std::atomic<unsigned> value; };`
+  and a class that holds a `Counter` were value types, so a function that
+  took such an object by reference or read one of its other fields was
+  Stone. A std::atomic anywhere in a class's fields now makes the class a
+  threads type, and those functions are "not-stone: threads are not
+  supported (STN-169); an atomic counter is, on its own". An atomic
+  counter on its own (a local, a reference parameter, behind a
+  std::shared_ptr) is Stone under STN-265, below.
+
+- **Local ownership is part of Stone, and Silver proves it** (STN-244,
+  STN-228, SLV-242). Local owners, factories, consumers, local arrays, C
+  storage, exclusive chains and trees were checked only with
+  `--local-owners`. Stone now checks them in every run, so `int* p = new
+  int(x); ... delete p;` in one function is Stone without an option. The
+  option is gone.
+  - A function whose form the rule does not cover keeps the reason it
+    had before, with the local ownership failure after it
+    (`new-expression outside the initializer of an owning field
+    (STN-106); local ownership: unsupported loop at line 9`); a leak, a
+    second release or a use after release in a covered form keeps the
+    local ownership reason alone.
+  - Receipt output, which the option refused, works: a receipt does not
+    record what local ownership requires of the callers, so an exported
+    function whose verdict uses it is `not-stone` in the receipt with the
+    reason `local ownership (STN-244) is not recorded in a receipt`.
+  - A local `int* p = new int[n]{};` could only be read and released.
+    Stone now accepts `p[i] = v;` and `p[i] += v;` through the original
+    owner, assignments to arithmetic locals, and counted `for` loops
+    between the allocation and `delete[]`. It rejects an element write
+    while a reference or pointer into the array is still used, and
+    indexing through a copy or through `&p[i]`.
+  - With the option, Silver reported the model limit `local ownership
+    does not fit the model` for every function with a local owner and for
+    every proof that needed its body. Silver now translates them: the
+    allocation is an object on the heap, the owner and its copies and
+    references are pointers to it, and delete runs the destructor and
+    frees it. So `int* p = new int(x); set_five(p); int r = divide(p);
+    delete p;` is proved with what `set_five` wrote, and a factory, a
+    consumer and their callers are proved too. Stone still proves the
+    release; Silver checks the run-time errors.
+  - A local array of arithmetic elements is proved with bounded storage
+    (`silver (up to 16 elements)` for a length that is not a constant).
+    Silver reports `array new length out of range` for a negative or too
+    large length and `array index out of bounds` for an index outside the
+    array. A resettable field and a local array of objects still report
+    the model limit.
+
+- **Stone: array cursor loops are proved by intervals** (STN-191). Stone
+  accepted one cursor loop over an array, `for (const T* p = a; p != a +
+  N; ++p)` reading through p; the other forms needed
+  `--position-intervals`. Stone now proves the cursor positions by
+  intervals in every run: each cursor stays in [0, N] and each read in
+  [0, N). So `p < a + 6`, `a + 6 > p`, `p <= a + 5`, a constant step that
+  lands on the end (`p += 2`), a backward loop (`p = a + 5; p > a; --p`),
+  two cursors that meet (`p < q; ++p, --q`), a bound named by a constant,
+  and `p < v.data() + v.size()` over a vector are accepted. A step that
+  may skip the end or leave the array, a read before the first element
+  and a cursor changed in the body are rejected; a failed interval check
+  rejects the loop. Receipts may be written. Silver translates the
+  forward `!=` loop with a unit step; for the others it reports `not
+  silver (not supported yet): Silver does not handle interval position
+  loop yet`. The option is gone.
+
+- **Silver: the time limit per proof is CPU time** (SLV-240).
+  `--silver-timeout` counted the seconds on the clock, so on a loaded
+  machine a proof near the limit could time out where it finishes on an
+  idle one, and the verdict depended on the load. The limit now counts
+  the CPU time of the prover and the solvers it starts, read from /proc.
+  A run that stays below the limit in CPU time is still stopped after
+  four times the limit on the clock. `--silver-budget` stays clock time.
 
 ### Stone and Silver
+
+- **Declared exceptional exits: PORK_THROWS_IF** (SLV-244 to SLV-249,
+  BRZ-2, STN-83). `PORK_THROWS_IF(E, guard)` in the contract prologue
+  declares that a function may leave by the exception E where the guard
+  holds at entry. The declaration has no run-time effect.
+  - E is one of the `<stdexcept>` classes of STN-83, and the guard is a pure
+    boolean expression over the integer and bool parameters by value and
+    constants. The function is a free or static member function that takes
+    integer or bool values and returns an integer, bool or void, or a const
+    member function that is not virtual, a special member, an operator or
+    a template, of a class without bases, unions, bit-fields and mutable,
+    volatile or reference fields. A method's guard may also read the
+    receiver's integer and bool fields. Stone rejects a second
+    declaration, a declaration on main, on a non-throwing function, on a
+    non-const method or outside the prologue, and a guard that calls,
+    writes or reads anything else, each with a reason that names
+    PORK_THROWS_IF. An accepted function is Stone with `assuming throws E`
+    when it throws.
+  - Bronze follows a try block whose first statement calls such a
+    function, when the call is a free function with scalar parameters by
+    value, as a statement, a return or the initializer of one scalar
+    variable, its arguments call and write nothing, the rest of the block
+    calls, constructs and throws nothing, and no handler names its
+    exception object. What decides the throw decides between the call and
+    the handlers: with `check(bool fail)` declaring
+    `PORK_THROWS_IF(std::runtime_error, true)`, a caller that returns 0
+    after `check(flag)` and 1 from a handler meets
+    `PORK_DEPENDS_RESULT(flag)`, also when check is defined in another
+    unit. Any other try block is still `flow not computed: try, catch or
+    goto`.
+  - Silver does not prove declared exits yet. A function with the
+    declaration is `not silver (not supported yet): Silver does not handle
+    declared exceptional exits (PORK_THROWS_IF) yet`, and a caller that
+    would rely on its exit says that the exceptional contract is missing.
+    The proof of both exits, the calls and handlers, the receipt line, the
+    question Gold asks of the normal exit (GLD-8), Diamond's comparison by
+    outcome (DIA-9) and the clause in the product assessment (SHD-18) are
+    specified, and take effect once Silver proves a declared exit.
 
 - **Stone: waiting on a condition variable** (STN-266, STN-238). A
   self-locking class may hold a `std::condition_variable` field, notify it
@@ -24,115 +274,82 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   helper and `std::condition_variable_any` are still rejected. Silver
   does not translate condition variables yet.
 
-- **Stone: local ownership is on by default** (STN-244, STN-228). Local
-  owners, factories, consumers, local arrays, C storage, exclusive chains
-  and trees were checked only with `--local-owners`. Stone now checks them
-  in every run, so `int* p = new int(x); ... delete p;` in one function is
-  Stone without an option. The experimental option `--local-owners` is
-  gone: pork rejects it as an unknown option, so drop it from scripts.
-  Receipt output, which the option refused, works with local ownership:
-  a receipt does not record what local ownership requires of the
-  callers, so an exported function whose verdict uses it is `not-stone`
-  in the receipt with the reason `local ownership (STN-244) is not
-  recorded in a receipt`. A function whose
-  form the rule does not cover keeps the reason it had before, with the
-  local ownership failure after it (`new-expression outside the
-  initializer of an owning field (STN-106); local ownership: unsupported
-  loop at line 9`); a leak, a second release or a use after release in a
-  covered form keeps the local ownership reason alone.
-
 - **Stone: atomic counters and flags** (STN-265). A `std::atomic<int>`
   (or another integer type, or `bool`) as a local, a reference parameter
   or behind a `std::shared_ptr` is Stone when it is used only through
   `load()`, `store(v)`, `fetch_add(v)` and `fetch_sub(v)` with the
   default order. A task that borrows the counter no longer keeps the
-  caller from using it. Other operations, an explicit memory order,
-  other atomics and an atomic inside another type are still rejected.
-  Silver does not translate atomics yet.
+  caller from using it. Other operations, an explicit memory order and
+  other atomics are still rejected, and an atomic inside another type is
+  now rejected (see "A class with a std::atomic field" above). Silver does
+  not translate atomics yet.
 
-- **Silver: local owners** (STN-244, SLV-242). With `--local-owners`,
-  Silver reported the model limit `local ownership does not fit the
-  model` for every function with a local owner and for every proof that
-  needed its body. Silver now translates them: the allocation is an
-  object on the heap, the owner and its copies and references are
-  pointers to it, and delete runs the destructor and frees it. So
-  `int* p = new int(x); set_five(p); int r = divide(p); delete p;` is
-  proved with what `set_five` wrote, and a factory, a consumer and their
-  callers are proved too. Stone still proves the release; Silver checks
-  the run-time errors. A resettable field and a local array of objects
-  still report the model limit.
+- **Stone and Silver: std::function parameters with the unit's targets**
+  (STN-264, STN-199, SLV-241, SLV-173). A call through a std::function
+  parameter was a dispatching call: Stone followed every conversion to a
+  std::function of its signature in the program (`known: not-stone:
+  dispatches to non-stone 'unrelated'`), and Silver did not translate the
+  parameter ("type `std::function<int (int)>` (trusted type) is not
+  supported yet"). When the function has internal linkage, and every call
+  in its file gives it a lambda, a function name, a local std::function
+  or such a parameter passed on, its targets are known.
+  - Stone then checks those callees only (a lambda through the function
+    that builds it), and assumes `throws std::bad_function_call` only if a
+    caller can give the parameter an empty wrapper.
+  - Silver translates the parameter like a local std::function: the
+    function is proved for each target, with any value of the lambdas'
+    captures, and a caller's proof passes its real captures. So `static
+    int apply(const std::function<int(int)>& f, int a) { return f(a); }`
+    and its callers can be Silver.
+  - With external linkage, or with any other argument, Stone keeps the
+    dispatch, and Silver says that the targets are not known, why, and
+    which forms are proved: such a parameter, a local std::function given
+    its lambdas, or a function pointer parameter of a function with
+    internal linkage. A function pointer parameter whose targets are not
+    known now points to that last form too.
+  - The library's own pointers inside a std::function are no loans of the
+    program, so passing one on by value or calling it twice is no longer
+    rejected (`changes '_M_object' while 'f' borrows 'f[*]'`).
 
-- **Local arrays: element writes and counted loops** (STN-244, SLV-242).
-  With `--local-owners`, a local `int* p = new int[n]{};` could only be
-  read and released, and Silver reported the model limit. Stone now
-  accepts `p[i] = v;` and `p[i] += v;` through the original owner,
-  assignments to arithmetic locals, and counted `for` loops between the
-  allocation and `delete[]`. It rejects an element write while a
-  reference or pointer into the array is still used, and indexing through
-  a copy or through `&p[i]`. Silver proves these functions with bounded
-  storage (`silver (up to 16 elements)` for a length that is not a
-  constant), and reports `array new length out of range` for a negative
-  or too large length and `array index out of bounds` for an index outside
-  the array.
+- **Stone: range-for over views::zip and views::enumerate** (STN-35).
+  `for (auto [x, y] : std::views::zip(a, b))` and
+  `for (auto [i, x] : std::views::enumerate(v))` (also
+  `v | std::views::enumerate`) are accepted when every range is a named
+  const std sequence container. The iterators borrow the elements of each
+  range while the loop runs, so a change that would invalidate one of
+  them, also through an alias, is rejected; an unrelated container may be
+  changed. A scalar held by value in the loop's own tuple, such as the
+  index of enumerate, belongs to that copy and may be written. Silver does
+  not translate these loops yet.
 
-- **Silver: x87 long double values are unsupported** (SLV-2). The
-  target rounds long double to the x87 80-bit format. The C provers
-  used a different format and could miss errors when rounding changed
-  a branch. Silver now reports the format limit, including for
-  std::complex<long double>.
+- **Stone: range-for over a view adaptor with an output** (STN-35). `for
+  (int k : src | std::views::filter(pred)) out.push_back(k);` was rejected
+  with "changes 'out' while the range-for iterator borrows '_M_r[*]'",
+  as was any change in the body of a loop over std::views::reverse, take,
+  drop, filter or transform. Each adaptor now keeps the loans of its input,
+  also through a chain of views, so an unrelated output may change, and
+  invalidating the input through another name is still rejected.
 
-- **Silver: std::function parameters with the unit's targets** (STN-264,
-  SLV-241). A call through a std::function parameter was a dispatching
-  call, so `static int apply(const std::function<int(int)>& f, int a)
-  { return f(a); }` and every function that called it were not Silver.
-  When the function has internal linkage, and every call in its file
-  gives it a lambda, a function name, a local std::function or such a
-  parameter passed on, its targets are known. The parameter is then
-  translated like a local std::function: the function is proved for each
-  target, with any value of the lambdas' captures, and a caller's proof
-  passes its real captures. With external linkage, or with any other
-  argument, the reason says why the targets are not known.
+- **Stone: std::ranges::size and ssize** (STN-35). `std::ranges::size(v)`
+  and `std::ranges::ssize(v)` on a std container were "calls
+  '`std::ranges::__access::_Size::operator()<const std::vector<int> &>`'
+  with no definition". They are now trusted as the container's size().
+  On the program's own class they call its size(), which is checked as
+  such. `std::ranges::data` and `cdata` of a const std::vector are
+  trusted as its const data().
 
-- **Stone: an element's operator< is checked however deeply it is nested**
-  (STN-177). The search for the class whose own operator< sorts or keys
-  stopped after four levels of std::pair, std::tuple, std::optional and
-  std::variant (counting the range's value_type). So `std::sort` over
-  `std::vector<std::pair<int, std::optional<std::tuple<std::optional<S>>>>>`
-  was stone, even when `S::operator<` is `a <= b`. The whole type is now
-  followed, so that call is rejected like `std::vector<S>`.
-
-- **Stone: loans inside one deeply nested argument** (STN-62). An
-  argument holds a loan of a container and a loan into its elements, as
-  in `f(L5{L4{L3{L2{L1{P{&w, &w[0]}}}}}})`. When the pointer field lay
-  more than four value fields or bases deep, this was not seen, so a call
-  that appends to `w` and then writes the element was accepted. The whole
-  class is now followed, and the call is rejected as at one level.
-  The same is true when the pointers lie in an array field (`P a[1]`, also
-  `P a[1][1]`) or in a `std::array<P, N>`, whether as the argument or as a
-  field. Stone also includes the values in std::optional, std::pair,
-  std::tuple, std::variant and std::expected, including when the loans
-  were stored after construction. A std container given by value is
-  checked through its elements too (`std::vector<P>`, `std::list<P>`,
-  `std::vector<std::pair<int, P>>`), and other std classes, such as a
-  `std::reference_wrapper` field, through what they hold; only the insert
-  iterators, which keep their container in step, stay exempt. Copying such
-  a container is no such call.
-
-- **Silver: the time limit per proof is CPU time** (SLV-240).
-  `--silver-timeout` counted the seconds on the clock, so on a loaded
-  machine a proof near the limit could time out where it finishes on an
-  idle one, and the verdict depended on the load. The limit now counts
-  the CPU time of the prover and the solvers it starts, read from /proc.
-  A run that stays below the limit in CPU time is still stopped after
-  four times the limit on the clock. `--silver-budget` stays clock time.
-
-- **Stone: a bound with more than 64 positions is rejected** (STN-191).
-  The range check kept the first 64 positions of a bound and dropped the
-  rest without a trace. So a reversed range among the dropped ones was
-  accepted: `std::find(c == 0 ? &a[0] : ... : c == 63 ? &a[63] : &a[70],
-  &a[65], 1)` was stone, although `[70, 65)` is reversed. The range is
-  now rejected, as past the node budget: "a range whose bounds have more
-  positions than Stone follows".
+- **Stone: a copy into std::make_unique through a const owner** (STN-70,
+  STN-25). `auto b = std::make_unique<int>(*a);` with `a` a `const
+  std::unique_ptr<int>&` was "writable access through a const
+  `std::unique_ptr<int>` (its const is shallow; only reads are allowed)".
+  A single argument to `std::make_unique<T>` now counts as a read when
+  STN-25 treats it as one and its arithmetic type is T, or both are
+  built-in integers and T holds every value of the source type
+  (`std::make_unique<long>(*a)` from an int, `std::make_unique<long long>`
+  from an unsigned). A target that cannot hold every value of the source
+  (`std::make_unique<short>` or `std::make_unique<unsigned>` from an int),
+  a conversion from int to double and a forwarding that can keep a writable reference
+  stay rejected.
 
 - **Stone: std::ranges::iota_view of integers in a variable** (STN-35).
   `auto i = std::ranges::iota_view(1, 5); i.front()` was "no definition"
@@ -144,28 +361,40 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   iota_view over iterators, stay rejected. So do `begin` and `end` of an
   iota_view in a variable, and `std::views::iota` in a variable.
 
-- **Silver: std::mdspan** (SLV-239). `std::mdspan m(s.data(), 2, 2);
-  m[1, 1]` was "type std::mdspan<...> (trusted type) is not supported
-  yet". A local mdspan with layout_right or layout_left over `data()` of
-  a std::span, std::vector or std::array, or over a C array, is now its
-  pointer and extents. The constructor checks that the extents fit in
-  the elements from the pointer on, and `m[i, j]` checks each index
-  against its extent. An mdspan made before the size is checked is an
-  error if the data may be too short. Parameters, layout_stride and
-  other accessors are not translated yet.
+- **Stone: more accessor results count as reads** (STN-21). On a
+  non-const object, `std::cout << std::string_view{b.data(), n}`,
+  `std::string_view{a.data()}.size() + a.size()` and
+  `std::copy(std::make_reverse_iterator(v.end()),
+  std::make_reverse_iterator(v.begin()), out)` are accepted: a std
+  constructor taking the result as a pointer to const only reads through
+  it, and std::make_reverse_iterator gives a position followed to its use
+  as std::next is. A write through that position (std::fill_n) is still
+  rejected.
 
-- **Stone: checks that gave up past a depth** (STN-112, STN-177,
-  STN-205). A few searches stopped after a fixed number of levels and then
-  accepted:
-  - a `dynamic_cast` nested more than 256 levels deep in a constructor
-    escaped the [class.cdtor]/6 check;
-  - a comparator whose `operator()` or `operator<` was more than eight
-    bases up was not checked for a strict weak order;
-  - two tasks could get overlapping parts of an array named through more
-    than 64 local references.
+- **Stone: read-only accessors in an assert's condition** (STN-21). A
+  std accessor on a non-const object whose result is only read
+  (`assert(std::ranges::distance(v.begin(), v.end()) > 2)`,
+  `assert(std::accumulate(v.begin(), m, 0) < 10)`) is no side effect in
+  the condition of an assert or an assumption, as it is not in a
+  statement. std::lexicographical_compare,
+  lexicographical_compare_three_way and includes only read their ranges,
+  so `!std::lexicographical_compare(a.begin(), a.end(), b.begin(),
+  b.end())` is accepted. std::ranges::begin and end on the program's own
+  class are no longer taken as reads: they call its own begin() and end().
 
-  These searches, and several others with the same kind of limit, now go
-  to any depth.
+- **Stone: a global object with no state is no use of static storage**
+  (STN-22). A captureless lambda at namespace scope, const or not
+  (`auto show = [](int x) { ... };`), `std::placeholders::_1` and any
+  other object of a class with no data members, no static data members
+  and no virtual functions, with constant initialization, can now be used
+  in a Stone function. Its member functions are still checked where they
+  are called. Before, only a const captureless lambda was accepted.
+
+- **Stone: handlers for std::system_error and filesystem_error**
+  (STN-175). `catch (const std::system_error&)` and
+  `catch (const std::filesystem::filesystem_error&)` are accepted as the
+  `<stdexcept>` handlers are: the exception is used only in `e.what()`. By
+  value, by non-const reference and `e.code()` stay rejected.
 
 - **Stone: deeply nested values may change thread** (STN-250). A task
   argument whose type held values nested more than eight levels deep (a
@@ -188,143 +417,50 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   dependencies (`return <- x, y` where it is `return <- x`) and reported
   no unused writes. The check now goes to any depth.
 
-- **Silver: <random> engines and uniform distributions** (SLV-238).
-  `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
-  d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is
-  not supported yet". An engine is now opaque state whose calls give any
-  value in `[min(), max()]`. `uniform_int_distribution`,
-  `uniform_real_distribution` and `bernoulli_distribution` check their
-  preconditions (`a <= b`, `0 <= p <= 1`) and give any value within
-  their parameters. Other distributions and `random_device` are not
-  translated yet.
-
-- **Silver: std::error_code and the path operations** (SLV-237). The
-  std::filesystem queries in their `std::error_code&` overload set the
-  code, which is now modelled by its value. On an error they return false,
-  or `(uintmax_t)-1` for `file_size`. A path's `empty()` and `string()`
-  are exact. `filename()`, `extension()`, `stem()`, `parent_path()` and
-  `p / q` give a path of the length the standard allows, but not its
-  text.
-
-- **Silver: range-for over a class that forwards begin() and end()**
-  (SLV-234). `for (int x : bag)`, where `Bag::begin()` is
-  `return v.begin();`, was "range-for over this expression". The loop now
-  goes over the field, as a range-for over a std::vector or std::array
-  does, and proves its body. A temporary (`for (int x : make_bag())`) is
-  evaluated once and goes over the field of the begin() its call
-  selects. `Bag::begin` itself stays unproved, because it returns a
-  container iterator.
-
-- **Silver: why a callback parameter is not proved** (SLV-173). A
-  `std::function` parameter was "type std::function<int (int)> (trusted
-  type) is not supported yet". It now says that its targets are not
-  known, because a call through it dispatches, and names the forms that
-  are proved: a local std::function given its lambdas, or a function
-  pointer parameter of a function with internal linkage. A function
-  pointer parameter whose targets are not known now points to that last
-  form too.
-
-- **Silver: std::any** (SLV-235). A function with a `std::any` was "type
-  std::any (trusted type) is not supported yet". `has_value()` and
-  `std::any_cast<T>(a)` by value to an arithmetic or enumeration type are
-  now translated. A cast that may throw `std::bad_any_cast` with no
-  handler is a finding. A cast that succeeds gives any value of `T`.
-  Constructing or changing an any, and the pointer form of any_cast, are
-  not translated yet.
-
-- **Silver: std::complex** (SLV-236). A function with a
-  `std::complex<double>` was "type std::complex<double> (trusted type) is
-  not supported yet". Complex values of float, double and long double are
-  now two parts. Construction, `real`/`imag`, `+ - *` with complex or
-  scalar operands, the compound assignments, `==`, `conj` and `norm` are
-  translated, with floating-point overflow and NaN checked on each part.
-  So `a * a` for an unknown `a` is an overflow finding. Division, `abs`,
-  `arg` and the transcendental functions are not translated yet.
-
-- **Silver: std::filesystem queries** (SLV-233). `exists`,
-  `is_regular_file`, `is_directory`, `is_symlink` and `file_size` of a
-  path were "no contract for 'std::filesystem::exists'". They now give any
-  value, or throw `std::filesystem::filesystem_error`. A throw that no
-  handler catches is a finding whose text points to the `std::error_code`
-  overload. A `catch (const std::exception&)` or
-  `catch (const std::runtime_error&)` catches it, and so do
-  `catch (const std::system_error&)` and
-  `catch (const std::filesystem::filesystem_error&)`.
-
-- **Silver: std::transform and std::copy into std::back_inserter**
-  (SLV-230). `std::transform(v.begin(), v.end(), std::back_inserter(r),
-  f)` was "std::transform: iterator expression (not translated yet)". It
-  is now translated as `std::copy_if` into a back_inserter already was:
-  one push_back per element, with the callable proved for each. The same
-  holds for the binary form, for `std::copy` and for `std::move`.
-  `std::ranges::copy` and `std::ranges::transform` into a back_inserter
-  are not translated yet.
-
-- **Stone: handlers for std::system_error and filesystem_error**
-  (STN-175). `catch (const std::system_error&)` and
-  `catch (const std::filesystem::filesystem_error&)` are accepted as the
-  <stdexcept> handlers are: the exception is used only in `e.what()`. By
-  value, by non-const reference and `e.code()` stay rejected.
+- **Silver: local std::shared_ptr and std::weak_ptr** (SLV-118). A
+  function with a local shared owner was "local variable 'p' of type
+  holding a std::shared_ptr (not translated yet)". A local
+  `std::shared_ptr<T>` from `std::make_shared` is now a C pointer to the
+  object, so copies share it and a write through one owner is read
+  through the others. A move empties its source. `reset()`, `swap`, `*p`,
+  `p->`, `==` and a test are translated. `w.lock()` and `w.expired()` on a
+  local `std::weak_ptr` follow whether a local owner in scope still holds
+  the object. A shared owner as a parameter, return value or field, or
+  inside a container, is still not translated. T may not run a
+  user-provided destructor.
 
 - **Silver: calls through an owner whose type is known** (SLV-190,
-  SLV-34). `std::unique_ptr<I> p = std::make_unique<D>(); return p->f();`
-  needed an interface contract for `I::f`, even though only `D::f` can
-  run. When the owner is a local made by `std::make_unique<D>` and only
-  called through and tested, it now keeps the D, and `p->f()` calls `D::f`
-  on it. Anything else done with the owner (a move, an assignment, a
-  reference to it, a use in a lambda) keeps the interface contract.
+  SLV-34, SLV-74). `std::unique_ptr<I> p = std::make_unique<D>(); return
+  p->f();` needed an interface contract for `I::f`, even though only
+  `D::f` can run. When the owner is a local made by `std::make_unique<D>`
+  and only called through and tested, it now keeps the D, and `p->f()`
+  calls `D::f` on it. At the end of its scope the proof destroys that D:
+  D's own destructor, or its fields in reverse order. Anything else done
+  with the owner (a move, an assignment, a reference to it, a use in a
+  lambda) keeps the interface contract and the general destructor check.
 
 - **Silver: base initializers and inheriting constructors** (SLV-46,
-  SLV-190). A constructor with a base initializer `D(int x, int y) : B(x),
-  b(y) {}`, or the one `using B::B;` declares, was "base initializer (not
-  translated yet)", and so was every function that made such an object. The
-  base part is now built as a B of its own, by B's constructor or B's
-  value, and copied into the derived object; a virtual call in B's
-  constructor goes to B's own function, as in C++. A base without fields
-  whose constructor is user-provided runs that constructor too, so its
-  precondition is checked. `std::make_unique<D>()` of a class that is not
-  final now runs D's constructor and gives an owner of a polymorphic type
-  (SLV-190), whose calls use the interface contract.
-
-- **Silver: std::chrono durations and time points** (SLV-232). A
-  function with a `std::chrono::duration` or `time_point` was "type
-  std::chrono::duration<long> (trusted type) is not supported yet". The
-  count is now translated, and conversions and arithmetic compute as
-  libstdc++ does: `duration_cast`, `time_point_cast`, converting
-  constructors, `+ - * / %`, comparisons (also `<=>` over integer counts),
-  `count()`, `time_since_epoch()`, the compound assignments and the
-  literals (`2s + 500ms`). So `duration_cast<milliseconds>(s)` with an
-  unknown `s` is an overflow finding. `steady_clock::now()` and
-  `system_clock::now()` are any time point. Calendar types, `floor`,
-  `ceil`, `round` and floating-point `<=>` are not translated yet.
-
-- **Stone: a view passed by value to a function that writes through it**
-  (STN-109). `v[1] + put(v)` with `int put(std::span<int> s) { s[1] = 9;
-  ... }` was accepted: a function with a by-value span parameter was taken
-  to have no effect. A function of the program whose body may write
-  through a by-value span, iterator, or class with a reference, pointer or
-  span field now has an effect, as with a `T&` parameter. So
-  `v[1] + put(v)` is rejected, and `return put(v) + 1` and `if (!put(v))`
-  stay accepted. A function that only reads through the view, and
-  std::span<const T>, have no effect.
-
-- **Stone: a global object with no state is no use of static storage**
-  (STN-22). A captureless lambda at namespace scope, const or not
-  (`auto show = [](int x) { ... };`), `std::placeholders::_1` and any
-  other object of a class with no data members, no static data members
-  and no virtual functions, with constant initialization, can now be used
-  in a Stone function. Its member functions are still checked where they
-  are called. Before, only a const captureless lambda was accepted.
+  SLV-190). A constructor with a base initializer `D(int x, int y) :
+  B(x), b(y) {}`, or the one `using B::B;` declares, was "base
+  initializer (not translated yet)", and so was every function that made
+  such an object. The base part is now built as a B of its own, by B's
+  constructor or B's value, and copied into the derived object; a
+  virtual call in B's constructor goes to B's own function, as in C++. A
+  base without fields whose constructor is user-provided runs that
+  constructor too, so its precondition is checked.
+  `std::make_unique<D>()` of a class that is not final now runs D's
+  constructor and gives an owner of a polymorphic type (SLV-190), whose
+  calls use the interface contract.
 
 - **Silver: writable pointer members** (SLV-201). A class with an
   observer pointer `int* p` (STN-172) was "not translated yet" in Silver
-  as soon as a function used the member. Such a member is now a pointer in
-  C, as `const int*` already was. A write through it is checked as any
+  as soon as a function used the member. Such a member is now a pointer
+  in C, as `const int*` already was. A write through it is checked as any
   write, and an object made in the function (`Slot s{&a}; *s.p = 3;`) is
   exact. An input is not translated when one of its writable pointer
   members may point to the same object as another pointer or reference
-  member of that input, or into the input itself. Stone lets a caller lend
-  one object twice there, and the model would miss the aliasing.
+  member of that input, or into the input itself. Stone lets a caller
+  lend one object twice there, and the model would miss the aliasing.
 
 - **Silver: a class with a std::function member** (SLV-118). A class with
   a `std::function` field could not be translated at all ("type
@@ -333,42 +469,40 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::shared_ptr` field is: functions that only read the other members
   are proved. Every use of the field, and every function that creates,
   copies, assigns or destroys such an object (its constructor too), stays
-  untranslated: "of type holding a std::function member (not translated
-  yet)".
+  untranslated: "Silver does not handle a use of the std::function member
+  'hook_' yet".
 
-- **Stone: range-for over views::zip and views::enumerate** (STN-35).
-  `for (auto [x, y] : std::views::zip(a, b))` and
-  `for (auto [i, x] : std::views::enumerate(v))` (also
-  `v | std::views::enumerate`) are accepted when every range is a named
-  const std sequence container. The view borrows every range while the
-  loop runs. Silver does not translate these loops yet.
+- **Silver: a const method with an unread array of reference wrappers**
+  (SLV-98). A class with a `std::array<std::reference_wrapper<T>, N>`
+  field was "type `std::reference_wrapper<T>` (trusted type) is not
+  supported yet" in every method. A const method that does not read the
+  array is now proved; reading it, also through a helper, still needs a
+  translation of the wrappers and is declined.
+
+- **Silver: nested invariants that read through a context reference**
+  (SLV-19, SLV-36, SLV-98). The checks of a field's own PORK_INVARIANT read the
+  fields on the path to it. When the enclosing class's predicate never
+  named a reference or pointer field on that path, it was not bound, and
+  Silver reported a false `dereference failure: pointer NULL in
+  *self.part`. These fields are now bound as the function's own reads
+  are.
+
+- **Silver: v.size() in a loop invariant** (SLV-125).
+  `PORK_LOOP_INVARIANT(i <= v.size())` was "PORK_LOOP_INVARIANT with a
+  side effect". In a condition built from integer variables, literals,
+  arithmetic, comparisons, logic and integer conversions, Silver now
+  reads `v.size()` of a std::vector variable, or of a path of fields from
+  one variable, as its current size. A computed receiver, a size function
+  of the program and other side effects are still rejected.
 
 - **Silver: printf, fprintf, puts and putchar statements** (SLV-108). A
   C output call that Stone accepts (STN-170: a literal format whose
   conversions match the arguments, `fprintf` to stdout or stderr) was
-  "variadic call" or "no contract for 'std::puts'" in Silver. As a
-  statement of its own it is now translated like `std::println`: each
-  argument is evaluated and proved, and `%s` with `s.c_str()` reads `s`.
-  A call whose result is used is still not translated, and says so.
-
-- **Stone: a position made from an accessor is followed to its use**
-  (STN-21). `v[1] + (std::fill_n(std::next(v.begin()), 1, 7) - v.begin())`
-  was accepted: v.begin() counted as a read because std::next only
-  reads, but fill_n wrote v[1] through the result while the expression
-  read v[1]. A position made from an accessor's result (std::next,
-  std::prev, std::find, `it + n`, `it - n`) is now followed to its own
-  use. `std::fill(std::next(v.begin()), std::prev(v.end()), 7)` as a
-  statement stays accepted.
-
-- **Stone: more accessor results count as reads** (STN-21). On a
-  non-const object, `std::cout << std::string_view{b.data(), n}`,
-  `std::string_view{a.data()}.size() + a.size()` and
-  `std::copy(std::make_reverse_iterator(v.end()),
-  std::make_reverse_iterator(v.begin()), out)` are accepted: a std
-  constructor taking the result as a pointer to const only reads through
-  it, and std::make_reverse_iterator gives a position followed to its use
-  as std::next is. A write through that position (std::fill_n) is still
-  rejected.
+  "variadic call", "type struct _IO_FILE * is not supported" or "no
+  contract for 'std::puts'" in Silver. As a statement of its own it is
+  now translated like `std::println`: each argument is evaluated and
+  proved, and `%s` with `s.c_str()` reads `s`. A call whose result is
+  used is still not translated, and says so.
 
 - **Silver: std::stoi and the other string-to-number functions**
   (SLV-169). `std::stoi(s)` was "type unsigned long * is not supported"
@@ -379,90 +513,197 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `std::from_chars`. `&n` as pos gets 1 to `s.size()`, and a base other
   than 0 or 2 to 36 is a finding.
 
-- **Stone: a write through a temporary std view is a side effect**
-  (STN-109). `v[1] + (std::ranges::fill(std::ranges::subrange(v.begin(),
-  v.end()), 7) - v.begin())` and the same with `std::span<int>(v)` were
-  accepted: a temporary of a std class was taken to change only itself.
-  A std view borrows what it was made from, so a std call that writes it
-  writes there. It is now a side effect inside an expression. Reading
-  calls (`std::ranges::count(std::span<int>(v), 7)`) and the write as a
-  statement stay accepted.
+- **Silver: std::chrono durations and time points** (SLV-232). A
+  function with a `std::chrono::duration` or `time_point` was "type
+  `std::chrono::duration<long>` (trusted type) is not supported yet". The
+  count is now translated, and conversions and arithmetic compute as
+  libstdc++ does: `duration_cast`, `time_point_cast`, converting
+  constructors, `+ - * / %`, comparisons (also `<=>` over integer
+  counts), `count()`, `time_since_epoch()`, the compound assignments and
+  the literals (`2s + 500ms`). So `duration_cast<milliseconds>(s)` with
+  an unknown `s` is an overflow finding. `steady_clock::now()` and
+  `system_clock::now()` are any time point. Calendar types, `floor`,
+  `ceil`, `round` and floating-point `<=>` are not translated yet.
 
-- **Stone: read-only accessors in an assert's condition** (STN-21). A
-  std accessor on a non-const object whose result is only read
-  (`assert(std::ranges::distance(v.begin(), v.end()) > 2)`,
-  `assert(std::accumulate(v.begin(), m, 0) < 10)`) is no side effect in
-  the condition of an assert or an assumption, as it is not in a
-  statement. std::lexicographical_compare,
-  lexicographical_compare_three_way and includes only read their ranges,
-  so `!std::lexicographical_compare(a.begin(), a.end(), b.begin(),
-  b.end())` is accepted. std::ranges::begin and end on the program's own
-  class are no longer taken as reads: they call its own begin() and end().
+- **Silver: std::transform and std::copy into std::back_inserter**
+  (SLV-230). `std::transform(v.begin(), v.end(), std::back_inserter(r),
+  f)` was "std::transform: iterator expression (not translated yet)". It
+  is now translated as `std::copy_if` into a back_inserter already was:
+  one push_back per element, with the callable proved for each. The same
+  holds for the binary form, for `std::copy` and for `std::move`.
+  `std::ranges::copy` and `std::ranges::transform` into a back_inserter
+  are not translated yet.
 
-- **Silver: local std::shared_ptr and std::weak_ptr** (SLV-118). A function
-  with a local shared owner was "local variable 'p' of type holding a
-  std::shared_ptr (not translated yet)". A local `std::shared_ptr<T>` from
-  `std::make_shared` is now a C pointer to the object, so copies share it
-  and a write through one owner is read through the others. A move empties
-  its source. `reset()`, `swap`, `*p`, `p->`, `==` and a test are
-  translated. `w.lock()` and `w.expired()` on a local `std::weak_ptr` follow
-  whether a local owner in scope still holds the object. A shared owner as
-  a parameter, return value or field, or inside a container, is still not
-  translated. T may not run a user-provided destructor.
+- **Silver: std::filesystem queries and std::error_code** (SLV-233,
+  SLV-237). `exists`, `is_regular_file`, `is_directory`, `is_symlink` and
+  `file_size` of a path were "no contract for 'std::filesystem::exists'".
+  They now give any value, or throw `std::filesystem::filesystem_error`.
+  A throw that no handler catches is a finding whose text points to the
+  `std::error_code` overload. A `catch (const std::exception&)` or
+  `catch (const std::runtime_error&)` catches it, and so do
+  `catch (const std::system_error&)` and
+  `catch (const std::filesystem::filesystem_error&)`. The overloads with
+  a `std::error_code&` set the code, which is modelled by its value; on
+  an error they return false, or `(uintmax_t)-1` for `file_size`. A
+  path's `empty()` and `string()` are exact. `filename()`,
+  `extension()`, `stem()`, `parent_path()` and `p / q` give a path of the
+  length the standard allows, but not its text.
+
+- **Silver: `<random>` engines, uniform distributions and std::shuffle**
+  (SLV-238, SLV-243). `std::mt19937 g(42);
+  std::uniform_int_distribution<int> d(1, 6); d(g)` was "type
+  std::mersenne_twister_engine<...> (trusted type) is not supported yet".
+  An engine is now opaque state whose calls give any value in `[min(),
+  max()]`. `uniform_int_distribution`, `uniform_real_distribution` and
+  `bernoulli_distribution` check their preconditions (`a <= b`, `0 <= p
+  <= 1`) and give any value within their parameters.
+  `std::shuffle(first, last, g)` with such an engine, over the ranges and
+  element types std::sort takes, gives any permutation of the range: the
+  elements stay the elements. Other distributions, `random_device`, a
+  generator of the program, `std::ranges::shuffle` and
+  `std::random_shuffle` are not translated yet.
+
+- **Silver: range-for over a class that forwards begin() and end()**
+  (SLV-234). `for (int x : bag)`, where `Bag::begin()` is
+  `return v.begin();`, was "range-for over this expression". The loop now
+  goes over the field, as a range-for over a std::vector or std::array
+  does, and proves its body. A temporary (`for (int x : make_bag())`) is
+  evaluated once and goes over the field of the begin() its call
+  selects. `Bag::begin` itself stays unproved, because it returns a
+  container iterator.
+
+- **Silver: std::mdspan** (SLV-239). `std::mdspan m(s.data(), 2, 2);
+  m[1, 1]` was "type std::mdspan<...> (trusted type) is not supported
+  yet". A local mdspan with layout_right or layout_left over `data()` of
+  a std::span, std::vector or std::array, or over a C array, is now its
+  pointer and extents. The constructor checks that the extents fit in
+  the elements from the pointer on, and `m[i, j]` checks each index
+  against its extent. An mdspan made before the size is checked is an
+  error if the data may be too short. Parameters, layout_stride and
+  other accessors are not translated yet.
+
+- **Silver: std::any** (SLV-235). A function with a `std::any` was "type
+  std::any (trusted type) is not supported yet". `has_value()` and
+  `std::any_cast<T>(a)` by value to an arithmetic or enumeration type are
+  now translated. A cast that may throw `std::bad_any_cast` with no
+  handler is a finding. A cast that succeeds gives any value of `T`.
+  Constructing or changing an any, and the pointer form of any_cast, are
+  not translated yet.
+
+- **Silver: std::complex** (SLV-236). A function with a
+  `std::complex<double>` was "type `std::complex<double>` (trusted type) is
+  not supported yet". Complex values of float and double are now two
+  parts. Construction, `real`/`imag`, `+ - *` with complex or scalar
+  operands, the compound assignments, `==`, `conj` and `norm` are
+  translated, with floating-point overflow and NaN checked on each part.
+  So `a * a` for an unknown `a` is an overflow finding. Division, `abs`,
+  `arg` and the transcendental functions are not translated yet, and
+  `std::complex<long double>` is unsupported with long double (SLV-2).
 
 ### Changes to the output
 
-- **Silver: a caught throw in a callee is not an error** (SLV-43). Silver
-  does not follow a throw out of a called function, so a caller whose
-  handler catches it got `not silver (error): throw std::out_of_range is
-  reachable`, as if the caller had a run-time error. When every call that
-  can reach the throw, directly or through further calls, is in a try
-  block with a handler that catches its class, the reason is now `not
-  silver (not supported yet): Silver does not handle a throw in 'f' that a
-  handler in this function catches yet`. A throw that some call reaches
-  without such a handler, or that would leave a `noexcept` function on
-  the way (std::terminate), is still an error. Neither is Silver. The
-  proof event in `--verdicts-out` for such a caller is `no answer`, like
-  its verdict, not `error`. The proofs Silver tries again (with a container
-  of any size, with inputs above `--vector-bound`, in the search for a
-  bound, for an overridden method's contract and a comparator's order)
-  count such a throw the same way: never an error, and never proved.
-- Silver: a throw that the translation models for `at` of `std::vector`
-  and `std::array`, or `value()` of `std::optional`, in a called function
-  is treated as an explicit throw is (SLV-43): caught by a handler around
-  every call that reaches it, the caller gets `not supported yet` instead
-  of an error. An unmatched handler, a second route without one, a
-  `noexcept` function on the way and another check on the same line stay
-  errors. Such a call without a handler now ends its path, as a throw
-  statement does, so a finding no longer lists the out-of-bounds read
-  that would follow it.
+- **Silver: a caught throw in a callee is not an error** (SLV-43).
+  Silver does not follow a throw out of a called function, so a caller
+  whose handler catches it got `not silver (error): throw
+  std::out_of_range is reachable`, as if the caller had a run-time error.
+  When every call that can reach the throw, directly or through further
+  calls, is in a try block with a handler that catches its class, the
+  reason is now `not silver (not supported yet): Silver does not handle a
+  throw in 'f' that a handler in this function catches yet`.
+  - The same holds for the throws the translation models: `at` of
+    `std::vector` and `std::array`, and `value()` of `std::optional`, in
+    a called function (`precondition of 'std::vector::at': index <
+    size()` before).
+  - A throw that some call reaches without such a handler, that would
+    leave a `noexcept` function on the way (std::terminate), or that meets
+    an unmatched handler, and another check on the same line, are still
+    errors. Neither is Silver.
+  - The proof event in `--verdicts-out` for such a caller is `no answer`,
+    like its verdict, not `error`. The proofs Silver tries again (with a
+    container of any size, with inputs above `--vector-bound`, in the
+    search for a bound, for an overridden method's contract and a
+    comparator's order) count such a throw the same way: never an error,
+    and never proved; an order or contract proof that finds only such
+    throws leaves the function's own finding as it is.
+  - A modeled std throw with no handler now ends its path, as a throw
+    statement does, so a finding no longer lists the out-of-bounds read
+    that would follow it (`(+1 more)`).
 
 - **--verdicts-out: proof events as the proofs finish.** With `--silver`,
   the file now gets a line as soon as each function's first safety proof
   finishes (`{"event": "proof", "name": ..., "loc": ..., "result": "no
   error"}`, also `error` or `no answer`), in the order the proofs finish
   and flushed at once, so the file can be followed while a long run goes
-  on. The verdict lines are unchanged and still come at the end, in the
-  report's order. With `--silver-racers` there is one event per function,
+  on. The final verdict lines still come at the end in report order. They
+  now include `exit_type` and `exit_guard`, both empty when there is no
+  proved exit. With `--silver-racers` there is one event per function,
   when the race has decided it. A script that reads verdicts skips lines
   with `event` (docs/verdicts.md).
 
-- **Silver distinguishes missing support from exclusions** (SLV-2, SLV-149).
-  The former `not silver (not supported): cannot translate to C: ...`
-  becomes `not silver (not supported yet): Silver does not handle ... yet`
-  or `not silver (outside Silver)` with a reason and rule number.
-  Proof levels stay the same. A call whose receipt records Silver without
-  a contract names the contract requirement in SLV-21.
+- **Silver distinguishes missing support from exclusions** (SLV-2,
+  SLV-149). The former `not silver (not supported): cannot translate to
+  C: ...` becomes `not silver (not supported yet): Silver does not handle
+  ... yet` or `not silver (outside Silver)` with a reason and rule
+  number. Proof levels stay the same. A call whose receipt records Silver
+  without a contract names the contract requirement in SLV-21.
+
+- **Silver: what a timed-out proof may spend its time on** (SLV-192). A
+  safety proof that times out now also names, with their locations,
+  floating-point division and multiplication with two operands that are
+  not constants (`possible proof cost from the floating-point ...`,
+  HLP-TIMEOUT-4: move the arithmetic to a helper with a contract), and
+  the model's work for a local string stream, string concatenation and
+  appends, and push_back or emplace_back in a loop (`possible model cost
+  from ...`, HLP-TIMEOUT-5: check what the model copies before splitting
+  the code). With `--silver-loop-generator`, a timed-out function whose
+  loops matched no form and for which no candidate was asked says `no
+  loop generator was tried for this function`. Verdicts do not change.
+
+- **Gold: the summary counts what Gold does not fix** (GLD-5). `gold`
+  says that the postcondition excludes some result, not that it fixes
+  one. The summary's gold line now counts the Gold functions, Diamond
+  included, whose return values per input are not shown at-most-one
+  (multiple, unknown, unsupported or not asked): `3 gold (2 of them not
+  shown at-most-one)`. No level, verdict or `--verdicts-out` field
+  changes.
 
 - **Silver: the memory limit is named when cbmc's first error has no
-  text** (SLV-99). At the memory limit cbmc can write an error without text
-  before its "Out of memory", and the verdict was "prover failed: cbmc: "
-  with an empty message, called a tool error. It is now "cbmc ran out of
-  memory at N MB (raise --silver-memory)", a memory limit. A SAT solver
-  that stops with std::bad_alloc under the same limit, and a retry with
-  minisat after a crashed solver that runs out of memory, are reported the
-  same way, and an error without text that is not about memory gives cbmc's exit
-  code.
+  text** (SLV-99). At the memory limit cbmc can write an error without
+  text before its "Out of memory", and the verdict was "prover failed:
+  cbmc: " with an empty message, called a tool error. It is now "cbmc ran
+  out of memory at N MB (raise --silver-memory)", a memory limit. A SAT
+  solver that stops with std::bad_alloc under the same limit, and a retry
+  with minisat after a crashed solver that runs out of memory, are
+  reported the same way, and an error without text that is not about
+  memory gives cbmc's exit code.
+
+### Documentation
+
+- **docs/provable_code.md: prove one function at a time.** A workflow for
+  Silver: save a whole-project run, use `--silver-function` after each
+  edit, and a table of the verdict reasons (an unproven callee, a timeout
+  with or without a hint, a model limit, missing support, a new
+  precondition) with the next step for each. It also says to re-prove
+  the callers after a contract change and how to count levels from
+  `--verdicts-out`. The README points to it.
+- **A constant iteration limit with the original exit test**:
+  HLP-TIMEOUT-2 and docs/provable_code.md show a loop whose header holds a
+  fixed maximum of rounds and whose original stop condition is a `break`
+  (Euclid's algorithm, a binary search), and that the bound itself must
+  be justified separately.
+- **New help entries** HLP-TIMEOUT-4 (floating-point arithmetic in a
+  timed-out proof) and HLP-TIMEOUT-5 (the model's work for text and
+  growing sequences).
+- **docs/quick_start.md**: reading individual command-line arguments
+  under a proved index, keeping `main` thin, and a table of file tasks
+  (reading and writing text, querying a path, binary data) with what
+  Stone accepts.
+- **README**: which results Gold excludes, and how Shield combines the
+  levels of a product.
+- **Rootless Podman** ([guide](container/README.md#rootless-podman)) uses
+  the same build instructions as Docker through `container/Containerfile`.
+  The guide covers source mounts, file ownership, memory limits and
+  SELinux labels.
 
 ### Development tools
 
@@ -477,6 +718,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   as FAILED and is never counted as agreeing. Proving cases are skipped
   unless `--silver` is given. The exit status is 0 when every case
   agrees, 1 when one differs, and 2 when a case failed or none ran.
+- **`tools/corpus_oracle.py snapshot OUT` and `compare BASE PATCH`** save
+  the verdicts of the corpus cases that do not prove, from separate
+  checkouts, and show the cases whose verdicts changed, were added or
+  were removed.
 
 ## 0.21.0
 
