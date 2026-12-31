@@ -256,7 +256,8 @@ const Expr* Translator::elidedTemporary(const Expr* init, QualType target) {
 // STN-83: the functions this one calls only in the operand of a
 // throw. The operand is never translated (a check that the throw is not
 // reached, or a jump to a handler after quietConstruction), so Silver
-// does not need them in the proof.
+// does not need them in the proof. The same holds for the begin() and
+// end() of a range-for over a forwarding class (SLV-234).
 void Translator::throwOnlyCallees(const Stmt* body) {
   std::set<std::string> inside, outside;
   std::function<void(const Stmt*, bool)> walk = [&](const Stmt* x, bool inThrow) {
@@ -273,6 +274,13 @@ void Translator::throwOnlyCallees(const Stmt* body) {
     if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(x)) add(b->getTemporary()->getDestructor());
     if (const auto* le = dyn_cast<LambdaExpr>(x)) {
       walk(le->getBody(), inThrow);
+      return;
+    }
+    // SLV-234: a range-for over a forwarding class goes over its field and
+    // never calls its begin() and end().
+    if (const auto* rf = dyn_cast<CXXForRangeStmt>(x); rf != nullptr && forwardedRange(*rf) != nullptr) {
+      for (const Stmt* c : x->children())
+        walk(c, inThrow || c == rf->getBeginStmt() || c == rf->getEndStmt());
       return;
     }
     for (const Stmt* c : x->children()) walk(c, inThrow);

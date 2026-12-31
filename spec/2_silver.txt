@@ -4595,6 +4595,19 @@ STN-175 allows for it, each taken by const reference. Otherwise it is
 a run-time error whose text names the overload with a std::error_code. That overload, the other
 operations and the path operations are not translated yet.
 
+SLV-234  Range-for over a forwarding class
+A range-for over a class of the program whose begin() and end() return
+begin() and end() of the same field (STN-222's form) shall be translated
+as a range-for over that field of the range, with the range's constness,
+when the range is a path: a variable, a parameter or a field of one.
+The loop is then translated as a range-for over the field itself would be, so a field whose container Silver does not
+translate stays untranslated. A range-for over a temporary of such a class
+(`for (int x : make_bag())`) is not translated yet.
+The begin() and end() it selects are not called in the C program, and
+Silver does not need them in the proof (STN-222 allows no other call of
+them). Those member functions return a container iterator, which is not
+translated yet, so they are not silver themselves.
+
 SLV-235  std::any
 A std::any shall be translated as whether it holds a value and a tag for
 the type of the value. The tag is a hash of the type's canonical name, so

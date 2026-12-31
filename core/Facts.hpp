@@ -410,7 +410,9 @@ struct CFunction {
   // contract; it holds only if each is silver for every size.
   std::map<std::string, std::uint64_t> largeSpanCallees;
   // STN-83: USRs of functions called only in the operand of a throw,
-  // which the C code never contains; Silver leaves them out of the proof.
+  // or as the begin()/end() of a range-for over a forwarding class
+  // (SLV-234), which the C code never contains; Silver leaves them out of
+  // the proof.
   std::set<std::string> throwOnly;
   // Gränssnittskontrakt (kontraktsfilen): `_Bool <name>__pre(...)` och
   // `_Bool <name>__post([resultat,] ...)` för Liskov-bevisen. Tomt annars.

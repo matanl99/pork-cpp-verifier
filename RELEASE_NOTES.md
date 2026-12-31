@@ -7,6 +7,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: range-for over a class that forwards begin() and end()**
+  (SLV-234). `for (int x : bag)`, where `Bag::begin()` is
+  `return v.begin();`, was "range-for over this expression". The loop now
+  goes over the field, as a range-for over a std::vector or std::array
+  does, and proves its body. `Bag::begin` itself stays unproved, because
+  it returns a container iterator.
+
 - **Silver: std::any** (SLV-235). A function with a `std::any` was "type
   std::any (trusted type) is not supported yet". `has_value()` and
   `std::any_cast<T>(a)` by value to an arithmetic or enumeration type are

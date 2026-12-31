@@ -7,6 +7,7 @@
 #include "StdFunction.hpp"
 #include "PureExchange.hpp"
 #include "Lookup.hpp"
+#include "TypeRules.hpp"
 
 using namespace clang;
 
@@ -560,9 +561,39 @@ Text Translator::positionLoop(const ForStmt& f, const array_positions::Loop& loo
          "; " + i + "++)\n{\n" + c.check + decl + b + "}\n}\n";
 }
 
+// SLV-234: a range-for over a class of the program whose begin() and end()
+// only return begin() and end() of the same field (STN-222's form,
+// `return v.begin();`) goes over that field: the member expression
+// `range.field`, built here with the constness of the range. Otherwise
+// nullptr.
+const Expr* Translator::forwardedRange(const CXXForRangeStmt& rf) {
+  const Expr* range = rf.getRangeInit();
+  QualType rt = range->getType().getNonReferenceType();
+  const CXXRecordDecl* rd = rt->getAsCXXRecordDecl();
+  if (rd == nullptr || !pork::library::projectDeclaration(*rd) || !isPath(range)) return nullptr;
+  auto field = [](const Stmt* s) -> const FieldDecl* {
+    const auto* ds = dyn_cast_or_null<DeclStmt>(s);
+    const auto* v = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+    const auto* mc = v != nullptr && v->getInit() != nullptr
+                         ? dyn_cast<CXXMemberCallExpr>(v->getInit()->IgnoreImplicit())
+                         : nullptr;
+    const CXXMethodDecl* md = mc != nullptr ? mc->getMethodDecl() : nullptr;
+    return md != nullptr && md->hasBody() ? localcheck::TypeRules::forwardingIterator(*md) : nullptr;
+  };
+  const FieldDecl* f = field(rf.getBeginStmt());
+  if (f == nullptr || f != field(rf.getEndStmt()) || f->getParent()->getCanonicalDecl() != rd->getCanonicalDecl())
+    return nullptr;
+  QualType ft = f->getType();
+  if (rt.isConstQualified()) ft.addConst();
+  return MemberExpr::CreateImplicit(ctx_, const_cast<Expr*>(range), false, const_cast<FieldDecl*>(f), ft, VK_LValue,
+                                    OK_Ordinary);
+}
+
 Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
   if (auto v = viewRangeFor(rf, at)) return *v;  // SLV-166
-  const Expr* range = rf.getRangeInit();
+  const Expr* range = forwardedRange(rf);  // SLV-234
+  const bool forwarded = range != nullptr;
+  if (!forwarded) range = rf.getRangeInit();
   if (QualType lt = rf.getLoopVariable()->getType(); !lt->isReferenceType() && destroys(lt))  // SLV-74
     return fail("range-for variable whose destruction runs a user-provided destructor (not translated yet)");
   // SLV-44: en ägd array (variabel, parameter, fält, konstant tabell, rad i
@@ -585,7 +616,7 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
       decl = ct + " " + x + " = " + element + ";\n";
     }
     std::string n = llvm::toString(arr->getSize(), 10, false) + "ul";
-    if (!unrolling_) {
+    if (!unrolling_ && !forwarded) {
       if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
         TRY(proof, inductionRange(rf, *ind, at, i, decl, n));
         return orUnrolled(proof, rf);
@@ -755,7 +786,7 @@ Text Translator::rangeFor(const CXXForRangeStmt& rf, const std::string& at) {
   if (taskElements_.contains(&var) &&
       var.getType().getNonReferenceType()->getAsCXXRecordDecl()->getName() == "future")
     decl += "_Bool " + x + "__valid = 1;\n";
-  if (!unrolling_ && !derefRange) {
+  if (!unrolling_ && !derefRange && !forwarded) {
     if (std::optional<Induction> ind = induction(rf)) {  // SLV-125
       TRY(proof, inductionRange(rf, *ind, at, i, decl, v + ".size"));
       return orUnrolled(inBlock(proof), rf);
