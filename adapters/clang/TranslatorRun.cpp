@@ -486,6 +486,48 @@ Text Translator::translateBody(RunState& s) {
   return rest;
 }
 
+// The function with its preconditions checked (the definition), or
+// assumed (the entry of its own proof).
+std::string Translator::defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name,
+                                       bool assume) {
+  std::string text = s.where + frame.ret + " " + name + "(" + frame.params + ")\n{\n";
+  for (const Cond& c : s.pre) {
+    // SLV-52: a second reachability run leaves these out, to tell a line
+    // that they rule out from one beyond the model's bounds.
+    const bool optional = assume && c.inside;
+    if (optional) text += "#ifndef PORK_FREE_INSIDE\n";
+    text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
+                             : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
+    if (optional) text += "#endif\n";
+  }
+  if (assume) text += s.gated;
+  // SLV-133: a precondition that Silver tries for a tip.
+  if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
+  for (const auto& [shadow, decl] : shadows_) text += linesAt(decl, s.where);
+  return text + s.body + "}\n";
+}
+
+// The prototype and the definition, with the precondition as a predicate
+// (SLV-125) when there is a postcondition.
+void Translator::buildDefinition(RunState& s, const TranslationHarness& frame) {
+  out_.prototype = frame.ret + " " + out_.name + "(" + frame.params + ");\n";
+  // SLV-125: the precondition as a predicate, for loops that have it as
+  // their invariant. Both the definition and the contract carry it.
+  // A method too (SLV-125: a step called on *this), not a special member.
+  if (!s.posts.empty() && contractOf_ == nullptr &&
+      !isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(fd_)) {
+    std::string all;
+    for (const Cond& c : s.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
+    std::string guard = "PORK_HOLDS_" + out_.name;
+    s.holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + frame.params + ")\n{\n  return " +
+            (all.empty() ? "1" : all) + ";\n}\n#endif\n";
+    // Declared with the prototype: a loop calls it before the definition
+    // or contract (ESBMC refuses an implicit declaration).
+    out_.prototype += "_Bool " + out_.name + "__holds(" + frame.params + ");\n";
+  }
+  out_.definition = lambdaDefs_ + s.holds + defineFunction(s, frame, out_.name, false);
+}
+
 std::expected<CFunction, std::string> Translator::run() {
   if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
@@ -518,48 +560,15 @@ std::expected<CFunction, std::string> Translator::run() {
   if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
 
   if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
-  TRY(rest, translateBody(state));
+  TRY(body, translateBody(state));
+  state.body = std::move(body);
 
-  std::string where = lineOf(fd_.getLocation());
+  state.where = lineOf(fd_.getLocation());
   // Only a root proof or a probe can activate the domain. In particular
   // it is absent from both the ordinary definition and the call contract.
-  std::string gated;
   if (!state.proofConditionText.empty())
-    gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
-  auto define = [&](const std::string& name, bool assume) {
-    std::string text = where + ret + " " + name + "(" + params + ")\n{\n";
-    for (const Cond& c : state.pre) {
-      // SLV-52: a second reachability run leaves these out, to tell a line
-      // that they rule out from one beyond the model's bounds.
-      const bool optional = assume && c.inside;
-      if (optional) text += "#ifndef PORK_FREE_INSIDE\n";
-      text += c.line + (assume ? "__CPROVER_assume(" + c.text + ");\n"
-                               : "__CPROVER_assert(" + c.text + ", " + quoted(c.what) + ");\n");
-      if (optional) text += "#endif\n";
-    }
-    if (assume) text += gated;
-    // SLV-133: a precondition that Silver tries for a tip.
-    if (assume) text += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
-    for (const auto& [name, decl] : shadows_) text += linesAt(decl, where);
-    return text + rest + "}\n";
-  };
-  out_.prototype = ret + " " + out_.name + "(" + params + ");\n";
-  // SLV-125: the precondition as a predicate, for loops that have it as
-  // their invariant. Both the definition and the contract carry it.
-  std::string holds;
-  // A method too (SLV-125: a step called on *this), not a special member.
-  if (!state.posts.empty() && contractOf_ == nullptr &&
-      !isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(fd_)) {
-    std::string all;
-    for (const Cond& c : state.pre) all += (all.empty() ? "" : " && ") + std::string("(") + c.text + ")";
-    std::string guard = "PORK_HOLDS_" + out_.name;
-    holds = "#ifndef " + guard + "\n#define " + guard + "\n_Bool " + out_.name + "__holds(" + params + ")\n{\n  return " +
-            (all.empty() ? "1" : all) + ";\n}\n#endif\n";
-    // Declared with the prototype: a loop calls it before the definition
-    // or contract (ESBMC refuses an implicit declaration).
-    out_.prototype += "_Bool " + out_.name + "__holds(" + params + ");\n";
-  }
-  out_.definition = lambdaDefs_ + holds + define(out_.name, false);
+    state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
+  buildDefinition(state, frame);
 
   // Kontraktsversionen (modulärt bevis): förvillkoret kontrolleras, sedan
   // godtyckliga nya värden för T&-parametrar och *this, och ett godtyckligt
@@ -571,7 +580,7 @@ std::expected<CFunction, std::string> Translator::run() {
     return fail("a contract of a function that returns a non-const reference (not translated yet)");
   std::string goldQuery, candidate, equalResults;
   auto contractText = [&]() -> std::expected<std::string, std::string> {
-    std::string head = where + ret + " " + out_.name + "(" + params + ")\n{\n";
+    std::string head = state.where + ret + " " + out_.name + "(" + params + ")\n{\n";
     for (const Cond& p : state.pre) head += p.line + "__CPROVER_assert(" + p.text + ", " + quoted(p.what) + ");\n";
     for (unsigned i : nonNullParams_)
       head += "  __CPROVER_assert(" + varName(*fd_.getParamDecl(i), i) + " != 0, " +
@@ -645,8 +654,8 @@ std::expected<CFunction, std::string> Translator::run() {
         for (const Cond& p : state.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
         for (unsigned i : nonNullParams_)
           assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
-        assumptions += gated;
-        goldQuery = where + "void " + out_.name + "__gold(" + params + ")\n{\n" + assumptions;
+        assumptions += state.gated;
+        goldQuery = state.where + "void " + out_.name + "__gold(" + params + ")\n{\n" + assumptions;
         // A separate question about the return value. Reuse one input
         // only if choosing an output cannot change the caller's storage.
         QualType result = fd_.getReturnType().getCanonicalType();
@@ -657,16 +666,16 @@ std::expected<CFunction, std::string> Translator::run() {
             equalResults = *same;
             std::string choices = c;
             if (exactFloat) choices.erase(resultAt, resultConstraints.size());
-            candidate = where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + choices +
+            candidate = state.where + ret + " " + out_.name + "__candidate(" + params + ")\n{\n" + assumptions + choices +
                         "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
           }
         }
-        goldQuery += c + where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
+        goldQuery += c + state.where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
       }
       c += "  __CPROVER_assume(" + condition + ");\n";
     }
     c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
-    return holds + head + c;
+    return state.holds + head + c;
   };
   if (contracted) {
     TRY(c, contractText());
@@ -783,7 +792,7 @@ std::expected<CFunction, std::string> Translator::run() {
     const auto& peer = frame.inputs[1].a.argument;
     entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
   }
-  out_.entry = define(out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
+  out_.entry = defineFunction(state, frame, out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + harness +
                frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   buildOracle(signature, frame);
@@ -815,7 +824,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // Självtestet behövs inte när de enda förvillkoren är ärvda (kärnan avgör
   // om kontraktet finns: CFunction::inheritsOnly).
   out_.inheritsOnly = std::ranges::all_of(state.pre, [](const Cond& c) { return c.text.find("__inh(") != std::string::npos; });
-  if (options_.findBound && gated.empty() && !contractOf_ && !fd_.isTemplated() &&
+  if (options_.findBound && state.gated.empty() && !contractOf_ && !fd_.isTemplated() &&
       !fd_.isTemplateInstantiation() && !ctor && !isa<CXXDestructorDecl>(fd_)) {
     // Use only named integer values whose spelling survives translation.
     // Avoid templates, packs, references and expressions involving locals.
@@ -909,25 +918,25 @@ std::expected<CFunction, std::string> Translator::run() {
     }
   }
   if (options_.findBound && out_.boundCandidates.empty()) {
-    if (!gated.empty()) out_.boundSkip = "explicit proof range";
+    if (!state.gated.empty()) out_.boundSkip = "explicit proof range";
     else if (contractOf_) out_.boundSkip = "contract definition";
     else if (fd_.isTemplated() || fd_.isTemplateInstantiation()) out_.boundSkip = "function template";
     else if (ctor || isa<CXXDestructorDecl>(fd_)) out_.boundSkip = "object construction or destruction";
     else out_.boundSkip = "no eligible integer expression";
   }
-  if (!state.pre.empty() || !gated.empty() || !out_.boundCandidates.empty()) {
-    std::string sat = where + "void " + out_.name + "__sat(" + params + ")\n{\n";
+  if (!state.pre.empty() || !state.gated.empty() || !out_.boundCandidates.empty()) {
+    std::string sat = state.where + "void " + out_.name + "__sat(" + params + ")\n{\n";
     for (const Cond& c : state.pre) sat += c.line + "__CPROVER_assume(" + c.text + ");\n";
-    sat += gated;
+    sat += state.gated;
     // SLV-133: a tip's precondition shall be satisfiable with these.
     sat += "#ifdef PORK_TRY_PRE\n__CPROVER_assume(PORK_TRY_PRE);\n#endif\n";
-    sat += where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
-    auto& witness = state.pre.empty() && gated.empty() ? out_.boundWitness : out_.satisfiable;
+    sat += state.where + "__CPROVER_assert(0, " + quoted(kSatisfiableMarker) + ");\n}\n";
+    auto& witness = state.pre.empty() && state.gated.empty() ? out_.boundWitness : out_.satisfiable;
     witness = sat + "void pork_harness(void)\n{\n" + harness + "  " + out_.name + "__sat(" + args + ");\n}\n";
   }
   // SLV-125: for loops in other units that have this function as their
   // step, and the steps of loops here that other units define.
-  if (!holds.empty()) out_.step = ownStepContract(fd_);
+  if (!state.holds.empty()) out_.step = ownStepContract(fd_);
   out_.stepsWanted = stepsWanted_;
   return out_;
 }

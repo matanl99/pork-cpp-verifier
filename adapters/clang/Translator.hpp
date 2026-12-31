@@ -331,6 +331,10 @@ class Translator {
       std::string type, name, text, what;
     };
     std::vector<Kept> kept;
+    std::string body;   // the translated body
+    std::string where;  // the function's line
+    std::string gated;  // PORK_PROVED_FOR, for a root proof or a probe
+    std::string holds;  // the precondition as a predicate (SLV-125)
   };
   std::expected<void, std::string> prepareRun();
   std::expected<void, std::string> readContractPrologue(RunState& s);
@@ -338,6 +342,8 @@ class Translator {
   std::expected<void, std::string> addInheritedPreconditions(RunState& s);
   std::expected<void, std::string> addSavedValues(RunState& s);
   Text translateBody(RunState& s);
+  std::string defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name, bool assume);
+  void buildDefinition(RunState& s, const TranslationHarness& frame);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
