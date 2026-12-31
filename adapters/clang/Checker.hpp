@@ -626,6 +626,40 @@ class Checker {
 
   // In CheckerExpressions.cpp: expressions, this, uninitialized values, casts, statics, narrow std contracts.
   Reason expr(const Expr* e);
+  // The parts of expr(), in its order. A part that may leave the expression to
+  // the parts after it returns an ExprPart: engaged when it decided (its
+  // reason, none when accepted), empty when expr() goes on.
+  struct Decided {
+    Reason reason;
+  };
+  using ExprPart = std::optional<Decided>;
+  // pass in expr(): the sub-expression keeps the right to a side effect.
+  Reason passOn(const Expr* sub, bool effectHere) {
+    effectOk_ = effectHere;
+    return expr(sub);
+  }
+  ExprPart exprEarlyForm(const Expr* e);
+  ExprPart exprStream(const Expr* e, bool effectHere);
+  ExprPart exprMemberCallForm(const Expr* e);
+  ExprPart exprLambda(const Expr* e);
+  ExprPart exprNamedForm(const Expr* e);
+  ExprPart exprSourceInfo(const Expr* e);
+  ExprPart exprLibraryForm(const Expr* e);
+  Reason exprNotValue(const Expr* e);
+  ExprPart exprPolymorphic(const Expr* e);
+  ExprPart exprConstant(const Expr* e);
+  ExprPart exprWrapper(const Expr* e, bool effectHere);
+  Reason exprMember(const MemberExpr* m, bool effectHere);
+  ExprPart exprSubscript(const Expr* e);
+  ExprPart exprInitializer(const Expr* e);
+  Reason exprConstruct(const CXXConstructExpr* ce, bool effectHere);
+  Reason exprUnary(const UnaryOperator* u);
+  Reason exprBinary(const BinaryOperator* b);
+  ExprPart exprPorkMacro(const Expr* e);
+  ExprPart exprClosureCall(const CXXOperatorCallExpr* oc, bool effectHere);
+  ExprPart exprCall(const Expr* e, bool effectHere);
+  Reason exprNew(const CXXNewExpr* n);
+  Reason exprDelete(const CXXDeleteExpr* d);
   static bool usesThis(const Stmt* s);
   static std::set<const FieldDecl*> earlierFields(const FieldDecl& f);
   static bool usesThisExceptInitialized(const Stmt* s, const CXXRecordDecl& rd,
