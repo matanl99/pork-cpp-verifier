@@ -419,9 +419,14 @@ Text Translator::ownedDestruction(QualType t, const std::string& o) {
 // a finding when it may fail. An expression of type void.
 std::string Translator::check(const std::string& cond, const std::string& msg, const std::string& thrown,
                   const CXXRecordDecl* thrownClass) {
-  if (!thrown.empty() || thrownClass != nullptr)
+  if (!thrown.empty() || thrownClass != nullptr) {
     if (std::optional<std::string> jump = catchJump(thrown, thrownClass))
       return "({ if (!(" + cond + ")) { " + *jump + " } })";
+    // SLV-43: without a handler here the exception leaves the function,
+    // as an explicit throw does: the path ends, and nothing after the
+    // call runs on it (a caller's handler may catch it).
+    return "({ if (!(" + cond + ")) { __CPROVER_assert(0, " + quoted(msg) + "); __CPROVER_assume(0); } })";
+  }
   return "__CPROVER_assert(" + cond + ", " + quoted(msg) + ")";
 }
 
