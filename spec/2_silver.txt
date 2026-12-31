@@ -873,7 +873,9 @@ std::variant: std::bad_variant_access, [variant.get]; value() of
 std::expected: std::bad_expected_access), shall leave for
 the innermost enclosing handler that catches the exception (its class, a
 base of it in [std.exceptions], or `catch (...)`), after the try block's
-locals are destroyed; with no such handler it stays a check as above. A
+locals are destroyed; with no such handler it stays a check as above,
+and the path ends there as at a throw statement (the exception leaves
+the function: nothing after the call runs on that path). A
 throw in a function the body calls, or in a lambda, stays a check (the
 call is not followed out of the callee). When such a check fails in the
 caller, and every call of the caller that can reach the throw, directly
@@ -884,7 +886,14 @@ yet`), not an error: the handler would run, so the throw is no run-time
 error of the caller. A throw that some call reaches without such a
 handler stays an error, and so does one that would leave a function with
 a non-throwing exception specification, or a destructor, on its way to
-the caller (std::terminate is called, [except.spec]). The proofs that
+the caller (std::terminate is called, [except.spec]). The same holds for
+the std calls above whose throw is modeled, where a called function
+makes them: `at` of std::vector and std::array, and value() of
+std::optional, by the check's own message and line (the call's or its
+statement's), so that another check on the same line stays an error.
+The other modeled std throws (`at` of string, string_view and map,
+std::get, value() of std::expected, the bitset members,
+std::cyl_bessel_j) in a called function stay errors for now. The proofs that
 are tried again count it the same way, and never as proved: in model B
 (SLV-130) and above --vector-bound (SLV-119) only such throws leave the
 first verdict, with a note above --vector-bound; in the search for a
