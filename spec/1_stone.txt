@@ -7383,13 +7383,36 @@ leaves that object unchanged.
 Local arrays [test: local_owners]
 A local new T[n]{} of arithmetic elements uses the array form. The length must
 be a simple scalar expression. Even zero-length allocations require delete[]
-on the original base. The array form cannot cross a scalar transfer contract.
+on the original owner. Scalar delete of an array owner, delete[] of a scalar
+owner and delete[] of anything but the original owner (also of a copy that
+holds the same pointer) are rejected. The array form cannot cross a scalar
+transfer contract: it is not returned, consumed or lent to a call.
 
 A reference to p[i] or pointer formed by &p[i] borrows the allocation through
 the existing array place model. Copies keep that origin. Only the original
-base may be released. Stone checks lifetime only. Proving 0 <= i < n for an
-element read requires value analysis. Silver and Gold currently report a model
-limit for these bodies.
+owner may be released. Stone checks lifetime only. Proving 0 <= i < n for an
+element access is Silver's (SLV-242).
+
+An element p[i] of the original owner, with i a checked scalar expression, is
+the place p[*], as for STN-106's array form. Only the original owner names
+element places: q[i] through a pointer copy (`int* q = p;`) and b[k]
+through a pointer formed by &p[i] are rejected. An element place may be
+read wherever the grammar reads a checked scalar value (an initializer, an
+operand, a condition, a returned value). As a statement, p[i] may be
+assigned with = or a compound assignment from a checked scalar expression.
+A write to p[*] while a loan of an element is live is rejected, as for any
+write to a borrowed place. In a function whose owner is an array, and only
+there, an arithmetic local declared before the statement may be assigned
+the same way.
+
+Between the allocation and the release, a counted for of the form
+`for (T i = a; i < b; ++i)` (also with <=, or counting down with > and >=
+and --i), with an arithmetic counter declared in it and not written in the
+body, may hold these assignments, scalar declarations and ordinary if/else
+with simple scalar conditions. It may not hold delete, delete[], return,
+break, continue, throw or a nested loop, and no loan made in its body
+outlives an iteration. It does not combine with the loop extension: a
+function with this loop has no loop around its owner block.
 
 Object arrays [test: local_owner_prefix]
 Ordinary new T[n] may repeat a user-provided zero-argument constructor.

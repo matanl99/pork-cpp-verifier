@@ -4872,9 +4872,21 @@ proved for an object on the heap of any valid value, as its callers give
 it. Allocation failure (std::bad_alloc) is not modelled, as for SLV-75.
 Stone proves that each object is released exactly once and that nothing
 uses it after that; the provers' pointer checks still apply to every
-access. A resettable field and the array form of STN-244 report the model
-limit `local ownership does not fit the model`, as does a proof that needs
-such a body.
+access.
+
+A local array owner (STN-244, local arrays) is translated as SLV-75's array
+field: storage of n value-initialized elements with its count. The length
+is checked first, as its own obligation: n shall be at least 0 and
+n * sizeof(T) at most PTRDIFF_MAX, so that the new-expression cannot throw
+std::bad_array_new_length ([expr.new]/8); a length outside it is an error
+(`array new length out of range`), not one of SLV-128's bounded inputs. A
+length within it but above --vector-bound is a bounded input of SLV-128.
+p[i] and &p[i] require 0 <= i < n; an index outside it is an error (`array
+index out of bounds`) in the function that indexes, as for an owning array
+field.
+delete[] releases the storage. A resettable field and an array of objects
+(STN-244, object arrays) report the model limit `local ownership does not
+fit the model`, as does a proof that needs such a body.
 
 SLV-243  std::shuffle
 std::shuffle(first, last, g) over the ranges std::sort takes, with the
