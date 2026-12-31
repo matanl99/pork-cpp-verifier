@@ -99,8 +99,10 @@ double floating(int x) {
 }
 
 struct Member {
+  // A const method may declare an exit (SLV-244); Silver declines it as
+  // it does a free function's.
   // rules: SLV-244
-  // expect: not-stone: PORK_THROWS_IF requires a free function
+  // expect: stone: not silver (not supported yet): Silver does not handle declared exceptional exits (PORK_THROWS_IF) yet
   int f(int n) const {
     PORK_THROWS_IF(Error, n < 0);
     return n;
@@ -141,7 +143,7 @@ int nested(int x) {
 }
 
 // rules: SLV-244
-// expect: not-stone: PORK_THROWS_IF requires a free function
+// expect: not-stone: PORK_THROWS_IF requires a function other than main
 int main() {
   PORK_THROWS_IF(Error, true);
   return 0;
