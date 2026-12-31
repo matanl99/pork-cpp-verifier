@@ -296,3 +296,45 @@ ends; equality with R is not needed for that, and is used only for the
 named verdict. S1 and S2 check the rounds on every accumulator, also on
 ones a run never reaches, so they may refuse a safe I: then its own proof
 decides.
+
+DIA-9  Declared exits
+A pair under DIA-1 where either function declares an exit
+(PORK_THROWS_IF, SLV-244) shall be compared by outcome instead of being
+declined. Both bodies run as in DIA-4, each with its exceptional path
+translated as for its own Silver proof (SLV-245 to SLV-248). For every
+input in the compared domain the two runs shall either both return
+normally with equal observations (DIA-4), or both leave by an exception
+of the same exact type. The exception's message is not compared, and
+neither are the guards: two declarations whose guards differ in text
+but whose bodies throw on the same inputs are equal. A function that
+declares no exit and has no throw never leaves this way, so a pair
+where only one side declares an exit differs at each input where that
+side throws.
+A difference names the input and both outcomes (`I throws
+std::invalid_argument, R returns 3`, or the two exception types). An
+abnormal exit other than a declared one (a throw outside the
+permission, a trap, a failed check) is still DIA-4's abnormal exit, and
+the declared exit counts only where the side's own Silver proof holds
+its guard (SLV-245). Outputs other than the result are compared only on
+normal returns: SLV-248 already keeps a function with a declared exit
+free of caller-visible writes.
+DIA-5 applies with GLD-8: a relation that holds supplies Gold through
+the normal exit only with a witness, an allowed input where an otherwise
+valid normal output violates the relation; equal void functions with no
+observable output have none (DIA-6). The verdict keeps each side's
+clause. --silver-via-equivalent (DIA-8) does not apply to a function
+with a declared exit: DIA-8's forms take a span, which SLV-244 does
+not admit, so no such pair exists yet. I's own Silver proof, including
+its guard evaluated at entry on every input of PRE_I (SLV-244) and its
+SLV-245 obligations, is the only route; extending DIA-8 is separate
+work.
+For example, `int ref(int n)` with `PORK_PRE(n < 1000)` and
+`PORK_THROWS_IF(std::invalid_argument, n < 0)` that throws
+std::invalid_argument for negative n and returns n + 1 otherwise, and
+`PORK_EQUIVALENT(ref) int fast(int n)` with the same precondition and
+declaration that also throws std::invalid_argument for negative n and
+returns 1 + n otherwise, are equal. The declaration alone would permit
+fast a normal return for negative n; only the bodies decide. A fast without the declaration that returns
+0 for negative n differs at n = -1 (`I returns 0, R throws
+std::invalid_argument`); a fast that throws std::out_of_range differs by
+type.

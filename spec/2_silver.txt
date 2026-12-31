@@ -5066,10 +5066,9 @@ rechecking any dependent exported contract before reuse. A consumer
 that cannot preserve both alternatives shall decline the affected
 operation. In particular do not export or import a normal-only receipt
 or interface summary for a declared exit. Gold asks its question of
-the normal exit (GLD-8). The first version shall decline Diamond and
-equivalence proofs for functions with declared escaping exits. A
-product assessment shall keep the exceptional clause visible or decline
-the assessment.
+the normal exit (GLD-8); equivalence and Diamond compare outcomes
+(DIA-9). A product assessment shall keep the exceptional clause
+visible or decline the assessment.
 
 A callee with a declared exit that the caller's unit does not define
 keeps both alternatives as follows. A receipt written with --silver
