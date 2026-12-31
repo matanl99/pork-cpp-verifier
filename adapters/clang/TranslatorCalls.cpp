@@ -1090,8 +1090,7 @@ std::optional<Text> Translator::callForm(const CallExpr& c) {
   if (preCondition(&c) != nullptr) return fail("PORK_PRE inside the body");
   if (const Expr* inv = loopInvariant(&c)) {  // SLV-125: checked at the start of each round
     if (!firstInLoopBody(c)) return fail("PORK_LOOP_INVARIANT other than as the first statement of a loop body");
-    if (inv->HasSideEffects(ctx_)) return fail("PORK_LOOP_INVARIANT with a side effect");
-    auto t = contractExpr(inv);
+    auto t = checkedLoopInvariant(inv);
     if (!t) return t;
     return "__CPROVER_assert(" + *t + ", " + quoted("loop invariant: PORK_LOOP_INVARIANT holds at the start of every round") + ")";
   }

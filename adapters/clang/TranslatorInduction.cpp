@@ -1601,11 +1601,57 @@ bool Translator::firstInLoopBody(const CallExpr& c) const {
   return found;
 }
 
+namespace {
+// Clang treats even vector::size as a possible effect. Admit just the
+// library operation on a named vector or a path of fields, never an
+// arbitrary const member, a computed receiver or a user specialization.
+bool readsVectorSize(const CXXMemberCallExpr& call) {
+  const CXXMethodDecl* method = call.getMethodDecl();
+  if (!hasName(method, "size") || call.getNumArgs() != 0 || !method->isConst() ||
+      !library::systemDeclaration(*method) || library::programDefinition(*method))
+    return false;
+  const Expr* object = call.getImplicitObjectArgument();
+  if (!object || object->HasSideEffects(method->getASTContext())) return false;
+  object = object->IgnoreParenImpCasts();
+  const auto* spec = vectorSpec(object->getType());
+  if (!spec || spec != method->getParent() || !library::systemDeclaration(*spec)) return false;
+  while (const auto* field = dyn_cast<MemberExpr>(object)) {
+    if (field->isArrow() || !isa<FieldDecl>(field->getMemberDecl())) return false;
+    object = field->getBase()->IgnoreParenImpCasts();
+  }
+  const auto* ref = dyn_cast<DeclRefExpr>(object);
+  return ref && isa<VarDecl>(ref->getDecl());
+}
+
+// SLV-125: a narrow alternative to HasSideEffects for integer conditions.
+// Walk only built-in operators and conversions. In particular do not look
+// through calls, assignments, increments or temporary cleanup.
+bool sizeCondition(const Expr* e) {
+  e = e->IgnoreParens();
+  if (e->getType().isVolatileQualified() || !e->getType()->isIntegerType()) return false;
+  if (const auto* call = dyn_cast<CXXMemberCallExpr>(e)) return readsVectorSize(*call);
+  if (const auto* b = dyn_cast<BinaryOperator>(e))
+    return !b->isAssignmentOp() && b->getOpcode() != BO_Comma &&
+           sizeCondition(b->getLHS()) && sizeCondition(b->getRHS());
+  if (const auto* u = dyn_cast<UnaryOperator>(e))
+    return (u->getOpcode() == UO_LNot || u->getOpcode() == UO_Not ||
+            u->getOpcode() == UO_Plus || u->getOpcode() == UO_Minus) && sizeCondition(u->getSubExpr());
+  if (const auto* c = dyn_cast<CastExpr>(e))
+    return (c->getCastKind() == CK_LValueToRValue || c->getCastKind() == CK_IntegralCast ||
+            c->getCastKind() == CK_IntegralToBoolean || c->getCastKind() == CK_NoOp) && sizeCondition(c->getSubExpr());
+  return isa<DeclRefExpr, IntegerLiteral, CXXBoolLiteralExpr>(e);
+}
+}  // namespace
+
+Text Translator::checkedLoopInvariant(const Expr* c) {
+  if (c->HasSideEffects(ctx_) && !sizeCondition(c)) return fail("PORK_LOOP_INVARIANT with a side effect");
+  return contractExpr(c);
+}
+
 Text Translator::roundLoopInvariant(const Stmt* body) {
   const Expr* c = bodyInvariant(body);
   if (c == nullptr) return std::string();
-  if (c->HasSideEffects(ctx_)) return fail("PORK_LOOP_INVARIANT with a side effect");
-  auto t = contractExpr(c);
+  auto t = checkedLoopInvariant(c);
   if (!t) return t;
   return "(" + *t + ")";
 }

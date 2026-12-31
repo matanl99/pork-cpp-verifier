@@ -1473,6 +1473,8 @@ class Translator {
   // SLV-125: the condition of PORK_LOOP_INVARIANT when it is the first
   // statement of the loop body body; nullptr otherwise.
   static const Expr* bodyInvariant(const Stmt* body);
+  // One effect check and translation for both unrolling and induction.
+  Text checkedLoopInvariant(const Expr* c);
   // Its C condition for a generic round, with what a failed check says.
   Text roundLoopInvariant(const Stmt* body);
   // Whether call c is the first statement of the body of a loop of fd_.
