@@ -61,6 +61,19 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   error if the data may be too short. Parameters, layout_stride and
   other accessors are not translated yet.
 
+- **Stone: checks that gave up past a depth** (STN-112, STN-177,
+  STN-205). A few searches stopped after a fixed number of levels and then
+  accepted:
+  - a `dynamic_cast` nested more than 256 levels deep in a constructor
+    escaped the [class.cdtor]/6 check;
+  - a comparator whose `operator()` or `operator<` was more than eight
+    bases up was not checked for a strict weak order;
+  - two tasks could get overlapping parts of an array named through more
+    than 64 local references.
+
+  These searches, and several others with the same kind of limit, now go
+  to any depth.
+
 - **Silver: <random> engines and uniform distributions** (SLV-238).
   `std::mt19937 g(42); std::uniform_int_distribution<int> d(1, 6);
   d(g)` was "type std::mersenne_twister_engine<...> (trusted type) is

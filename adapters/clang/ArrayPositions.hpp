@@ -222,7 +222,7 @@ inline std::optional<std::int64_t> constant(const Expr* e, ASTContext& ctx) {
 // from rd towards the std::array.
 inline const ClassTemplateSpecializationDecl* stdArrayOwning(const CXXRecordDecl* rd, llvm::StringRef member,
                                                             std::vector<std::string>& path) {
-  for (int depth = 0; rd != nullptr && rd->hasDefinition() && depth < 16; ++depth) {
+  while (rd != nullptr && rd->hasDefinition()) {  // single bases, to the end of the chain
     rd = rd->getDefinition();
     if (const auto* spec = stdArrayClass(rd)) return spec;
     if (!rd->lookup(DeclarationName(&rd->getASTContext().Idents.get(member))).empty()) return nullptr;

@@ -1256,14 +1256,14 @@ std::set<const Expr*> LoanChecker::copiedIntoBuilt(const FunctionDecl* fd, QualT
   };
   std::vector<const Expr*> found;
   std::set<const FunctionDecl*> seen;
-  std::function<void(const FunctionDecl*, int)> visit;
-  std::function<void(const Stmt*, int)> walk = [&](const Stmt* x, int depth) {
+  std::function<void(const FunctionDecl*)> visit;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* x) {
     if (x == nullptr) return;
     if (const auto* ce = dyn_cast<CXXConstructExpr>(x)) {
       if (ce->getType().getCanonicalType().getUnqualifiedType() == t && ce->getNumArgs() == n &&
           allForwarded(ce->arg_begin(), ce->arg_end()))
         found.push_back(ce);
-      visit(ce->getConstructor(), depth + 1);
+      visit(ce->getConstructor());
     }
     if (const auto* pl = dyn_cast<CXXParenListInitExpr>(x)) {
       auto inits = pl->getUserSpecifiedInitExprs();
@@ -1271,18 +1271,20 @@ std::set<const Expr*> LoanChecker::copiedIntoBuilt(const FunctionDecl* fd, QualT
           allForwarded(inits.begin(), inits.end()))
         found.push_back(pl);
     }
-    if (const auto* call = dyn_cast<CallExpr>(x)) visit(call->getDirectCallee(), depth + 1);
-    for (const Stmt* k : x->children()) walk(k, depth);
+    if (const auto* call = dyn_cast<CallExpr>(x)) visit(call->getDirectCallee());
+    for (const Stmt* k : x->children()) walk(k);
   };
-  visit = [&](const FunctionDecl* f, int depth) {
-    if (f == nullptr || depth > 10 || !inStd(*f) || !f->hasBody() || !seen.insert(f).second) return;
+  // Every std function reached, each once (seen): the set of constructions
+  // is complete for the "one constructor" test below.
+  visit = [&](const FunctionDecl* f) {
+    if (f == nullptr || !inStd(*f) || !f->hasBody() || !seen.insert(f).second) return;
     if (const auto* ctor = dyn_cast<CXXConstructorDecl>(f)) {
-      if (ctor->isInheritingConstructor()) visit(ctor->getInheritedConstructor().getConstructor(), depth + 1);
-      for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit(), depth);
+      if (ctor->isInheritingConstructor()) visit(ctor->getInheritedConstructor().getConstructor());
+      for (const CXXCtorInitializer* init : ctor->inits()) walk(init->getInit());
     }
-    walk(f->getBody(), depth);
+    walk(f->getBody());
   };
-  visit(fd, 0);
+  visit(fd);
   if (found.empty()) return out;
   // One constructor (or aggregate initialization) for all of them.
   for (const Expr* e : found) {

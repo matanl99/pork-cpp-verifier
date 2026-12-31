@@ -1850,8 +1850,11 @@ std::vector<Place> LoanChecker::atCaller(const Place& m, const FunctionDecl* fd,
   return out;
 }
 
+// Through local copies to the end; a local initialized with itself
+// (`decltype(l) x = x;`) holds no known lambda.
 const LambdaExpr* LoanChecker::lambdaOf(const Expr* e) {
-  for (int depth = 0; e != nullptr && depth < 16; ++depth) {
+  std::set<const VarDecl*> seen;
+  while (e != nullptr) {
     e = e->IgnoreParenImpCasts();
     if (const auto* l = dyn_cast<LambdaExpr>(e)) return l;
     if (const auto* w = dyn_cast<ExprWithCleanups>(e)) e = w->getSubExpr();
@@ -1860,7 +1863,8 @@ const LambdaExpr* LoanChecker::lambdaOf(const Expr* e) {
     else if (const auto* c = dyn_cast<CXXConstructExpr>(e); c != nullptr && c->getNumArgs() == 1) e = c->getArg(0);
     else if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
       const auto* vd = dyn_cast<VarDecl>(dr->getDecl());
-      if (vd == nullptr || vd->getType()->isReferenceType() || !vd->hasLocalStorage()) return nullptr;
+      if (vd == nullptr || vd->getType()->isReferenceType() || !vd->hasLocalStorage() || !seen.insert(vd).second)
+        return nullptr;
       e = vd->getInit();
     } else {
       return nullptr;
