@@ -165,6 +165,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorTasks.cpp
   adapters/clang/TranslatorAlgorithms.cpp
   adapters/clang/TranslatorSequenceEdits.cpp
+  adapters/clang/TranslatorModifying.cpp
   adapters/clang/TranslatorOutput.cpp
   adapters/clang/TranslatorArrayIterators.cpp
   adapters/clang/TranslatorExpressions.cpp
