@@ -109,6 +109,7 @@ bool Translator::binaryFloat(QualType t) const {
 }
 
 std::expected<CFunction, std::string> Translator::run() {
+  out_.loopGeneratorSkipped = options_.loopGenerator != "off";
   out_.name = cFunctionName(fd_);
   if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent())) {
     // The ownership proof precedes translation. A specialization needs

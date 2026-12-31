@@ -1361,6 +1361,7 @@ Text Translator::stmt(const Stmt* s) {
         auto i = varName(*loop->index), x = varName(*loop->cursor);
         std::string inv = "1", havoc = x + " = " + nondet("int") + ";\n";
         if (loop->weight) {
+          out_.loopGeneratorSkipped = false;
           auto candidate = searchCandidate(options_.loopGenerator, *trips, i, x, varName(*loop->skip));
           if (!candidate) return plain;
           inv = *candidate;

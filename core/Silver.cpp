@@ -1258,6 +1258,8 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
                       " as often as the inputs say: a precondition that bounds them makes the proof smaller (SLV-16)";
         }
       }
+      if (v.safetyTimedOut && v.loopsSeen && v.loopsMatched == 0 && work[i].parts.front()->loopGeneratorSkipped)
+        v.reason += "; no loop generator was tried for this function";
     } else if (failures->empty()) {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;

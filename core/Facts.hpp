@@ -353,6 +353,8 @@ struct CFunction {
   // One entry per source loop in this translation. Rebuilding the
   // unrolled branch must not count the same statement twice.
   std::map<unsigned, bool> inductionForms{};
+  // A generator was selected, but no loop requested a candidate from it.
+  bool loopGeneratorSkipped = false;
   // SLV-125: the definition has induction loops, and with PORK_UNROLL defined
   // the same loops unrolled (the proof to fall back on).
   bool unrolled = false;

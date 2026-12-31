@@ -1667,6 +1667,8 @@ An unrolled retry can succeed. Check the verdict for coverage limits.
 On a safety timeout, an unmatched loop can prompt a suggestion to
 [extract a helper](provable_code.md#one-expensive-operation-per-function).
 The loop may be only one of several costs in the query.
+When a loop generator is enabled, the verdict says when no loop in the
+function matched a form and the translator never requested a candidate.
 `--summary=no` hides the counts and `--hints=no` hides the suggestion.
 
 Run the same input with the combined preset off and with it on. The

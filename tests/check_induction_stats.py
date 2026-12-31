@@ -72,3 +72,45 @@ exec "$REAL_CBMC" "$@"
     assert "induction:" not in quiet
     disabled, _ = run("--silver-accumulator-induction", stats+"=false")
     assert "induction:" not in disabled
+
+    src.write_text("""
+#include <array>
+#include <string_view>
+
+std::size_t next(std::size_t i) { return i + 1; }
+std::size_t count(std::string_view text) {
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    pos = next(pos);
+  }
+  return pos;
+}
+
+constexpr int none = -1;
+struct Weights { std::array<unsigned long long, 8> values; };
+int choose(const Weights& t, int exclude) {
+  int found = none;
+  unsigned long long score = 0;
+  for (int i = 0; i < 8; ++i) {
+    const unsigned long long x = t.values[i];
+    if (i == exclude || x == 0) continue;
+    if (found == none || x < score) {
+      found = i;
+      score = x;
+    }
+  }
+  return found;
+}
+""")
+    tool = d / "eld"
+    tool.write_text("#!/bin/sh\necho unknown\n")
+    tool.chmod(0o755)
+    skipped = "no loop generator was tried for this function"
+    for mode in ("eldarica", "off"):
+        text, _ = run(stats, "--silver-prepass=off", "--silver-loop-generator=" + mode)
+        count = next(line for line in text.splitlines() if ": count: " in line)
+        choose = next(line for line in text.splitlines() if ": choose: " in line)
+        assert "timed out" in count and "timed out" in choose, text
+        assert (skipped in count) == (mode == "eldarica"), text
+        assert skipped not in choose, text
+        assert ("eldarica supplied no usable invariant" in text) == (mode == "eldarica"), text

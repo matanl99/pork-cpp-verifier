@@ -1712,6 +1712,10 @@ limit: cbmc writes a float read out of a union, also in an element of an
 array of them, as the bits it extracts, and the SAT solvers take the same
 program.
 
+On a safety timeout, if a loop generator is enabled, the function has
+loops but no induction form matched, and no candidate was requested from
+the generator for that function, the reason shall say so.
+
 SLV-90  Conflict limit (--silver-conflicts)
 With --silver-conflicts=N, cbmc shall run cadical with at most N conflicts
 per solver call. The option shall be refused with a clear message for any
