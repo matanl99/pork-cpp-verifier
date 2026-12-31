@@ -2253,9 +2253,13 @@ The element is a std::tuple of an index and const references into the
 ranges ([range.zip.view], [range.enumerate.view]), so the loop only reads
 them; zip runs to the end of the shortest range. The loop variable is a
 structured binding, `auto [i, x]` or `const auto& [i, x]`, each part
-through std::get. The view borrows every range while the loop runs. A
-non-const range, a temporary and a loop variable that is not a structured
-binding are rejected.
+through std::get. A scalar held by value in the loop's own tuple, such
+as the index of enumerate, belongs to that copy. Writing it leaves the
+ranges unchanged. The iterators borrow the elements of each named range
+while the loop runs. A change through an alias that would invalidate
+one of them is rejected. An unrelated container may be changed.
+A non-const range, a temporary and a loop variable that is not a
+structured binding are rejected.
 
 A local std::counted_iterator may immediately follow a local std::vector
 or std::list with a known number of elements from braces. Its start is

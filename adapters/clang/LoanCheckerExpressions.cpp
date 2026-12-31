@@ -78,6 +78,24 @@ const Expr* LoanChecker::strip(const Expr* e) {
   }
 }
 
+// STN-35: std::get returns a reference even for a scalar copied into
+// the loop tuple (the index of enumerate). Check the element type in
+// the tuple itself: a reference element still borrows the input.
+static const DecompositionDecl* copiedLoopScalar(const BindingDecl& binding) {
+  const auto* dd = dyn_cast_or_null<DecompositionDecl>(binding.getDecomposedDecl());
+  if (!dd || !dd->isCXXForRangeDecl() || dd->getType()->isReferenceType()) return nullptr;
+  const auto* tuple = dyn_cast_or_null<ClassTemplateSpecializationDecl>(dd->getType()->getAsCXXRecordDecl());
+  if (!tuple || !library::systemDeclaration(*tuple) ||
+      tuple->getSpecializedTemplate()->getQualifiedNameAsString() != "std::tuple")
+    return nullptr;
+  const auto parts = typeArguments(*tuple);
+  const auto bindings = dd->bindings();
+  if (parts.size() != bindings.size()) return nullptr;
+  for (std::size_t i = 0; i < parts.size(); ++i)
+    if (bindings[i] == &binding && parts[i]->isArithmeticType()) return dd;
+  return nullptr;
+}
+
 // What a glvalue expression denotes.
 std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
   // STN-51: an element of a port array refers out of the object, like a
@@ -89,6 +107,7 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
   bool exclusive = !e->getType().isConstQualified();
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     if (const auto* b = dyn_cast<BindingDecl>(dr->getDecl())) {
+      if (const auto* copy = copiedLoopScalar(*b)) return {{{rootOf(copy, Root::object), {}}, exclusive}};
       if (const Expr* be = b->getBinding()) return places(be, s);
       unsupported(e, "a structured binding");
       return {};
@@ -244,6 +263,20 @@ std::vector<PlaceRef> LoanChecker::heldBy(const Expr* e, const State& s) {
   e = strip(e);
   if (!e->isGLValue()) return values(e, s);
   if (const auto* t = dyn_cast<MaterializeTemporaryExpr>(e)) return values(t->getSubExpr(), s);
+  // STN-35: assignOrigin keeps both the lifetime-extended view and
+  // its loans in the implicit range reference. Only the former is a
+  // view object. Reading ref_view fields from the borrowed containers
+  // as well would turn their element loans into unknown member targets.
+  if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
+    const auto* v = dyn_cast<VarDecl>(dr->getDecl());
+    if (v && v->isImplicit() && v->getName().starts_with("__range")) {
+      const auto* rd = e->getType()->getAsCXXRecordDecl();
+      if (rd && library::systemDeclaration(*rd) &&
+          (rd->getQualifiedNameAsString() == "std::ranges::zip_view" ||
+           rd->getQualifiedNameAsString() == "std::ranges::enumerate_view"))
+        if (const auto* view = extendedBy(*v)) return values(view->getSubExpr(), s);
+    }
+  }
   if (const auto* loop = literalElementLoop(e)) {
     if (auto items = literalListRange(*loop)) {
       std::vector<PlaceRef> out;
