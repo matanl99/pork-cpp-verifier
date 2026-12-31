@@ -433,6 +433,11 @@ class Translator {
   bool localOwned(const Expr* e) const;  // SLV-242
   Text localNew(const CXXNewExpr& n);
   Text localDelete(const CXXDeleteExpr& d);
+  std::string localArrayLength();  // SLV-242: local array owners
+  Text localArrayNew(const CXXNewExpr& n, QualType t);
+  Text localArrayStorage(const CXXNewExpr& n);
+  Text localArrayElement(const ArraySubscriptExpr& a);
+  bool localArrayOwned(const Expr* base) const;
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);

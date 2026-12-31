@@ -2017,7 +2017,13 @@ Text Translator::getIf(const VarDecl& vd) {
     TRY(pt, pointerCType(vd.getType()));
     TRY(x, expr(vd.getInit()));
     observing_.insert(&vd);
-    return pt + varName(vd) + " = " + x + ";\n";
+    // SLV-242: an array owner's length, set by its new-expression.
+    std::string storage;
+    if (const auto* n = dyn_cast<CXXNewExpr>(vd.getInit()->IgnoreParenImpCasts()); n && n->isArray()) {
+      TRY(s, localArrayStorage(*n));
+      storage = s;
+    }
+    return storage + pt + varName(vd) + " = " + x + ";\n";
   }
   if (const auto* call = dyn_cast<CallExpr>(vd.getInit()->IgnoreParenImpCasts());
       call != nullptr && call->getDirectCallee() != nullptr &&

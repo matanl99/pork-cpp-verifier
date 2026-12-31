@@ -1426,12 +1426,12 @@ std::string integerProof(const FunctionDecl& fd, unsigned& paths, bool& sizes) {
          "extern \"C\" int pork_cpp_probe() {\n  " + call + "  return 0;\n}\n";
 }
 
-// STN-244: a local owner of an array (the array form); Silver reports a
-// model limit for it (SLV-242).
+// STN-244: a local owner of an array of objects (object arrays); Silver
+// reports a model limit for it (SLV-242).
 bool localArrayOwner(const OwnershipFacts& owners) {
   const VarDecl* owner = owners.owner();
   const auto* n = owner != nullptr ? dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts()) : nullptr;
-  return n != nullptr && n->isArray();
+  return n != nullptr && n->isArray() && !n->getAllocatedType()->isArithmeticType();
 }
 
 // Experimental ESBMC observer. Include the source unit so internal

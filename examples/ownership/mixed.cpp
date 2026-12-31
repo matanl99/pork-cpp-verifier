@@ -14,10 +14,14 @@ int independent(int x) {
   PORK_POST(int result, result == x);
   return x;
 }
-int indexed(unsigned i) {
-  int* p = new int[4]{};
-  int x = p[i];
+struct Cell {
+  int value;
+  Cell() : value(0) {}
+  ~Cell() noexcept {}
+};
+int indexed(unsigned n) {
+  Cell* p = new Cell[n];
   delete[] p;
-  return x;
+  return 0;
 }
-int via_indexed(unsigned i) { return indexed(i); }
+int via_indexed(unsigned n) { return indexed(n); }

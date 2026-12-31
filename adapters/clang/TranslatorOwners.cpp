@@ -1,5 +1,6 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
 #include "CObservingArray.hpp"
+#include <cstdint>
 #include "LibraryOrigin.hpp"
 #include "LocalOwner.hpp"
 #include "OwnerAssignment.hpp"
@@ -629,8 +630,82 @@ bool Translator::localOwned(const Expr* e) const {
   return facts != nullptr && (facts->acquire(e) || facts->checked(e));
 }
 
+// SLV-242: the length of the local array owner, beside its pointer.
+std::string Translator::localArrayLength() {
+  return "pork_alen_" + varName(*options_.localOwnership->owner());
+}
+
+// SLV-242: the storage of the local array owner, declared before it:
+// zeroed elements, as many as a constant length says, otherwise the
+// model's capacity (SLV-75's bounded storage). Stone proved (STN-244) that
+// delete[] runs once and nothing is used after it, so the storage is
+// never freed in C.
+Text Translator::localArrayStorage(const CXXNewExpr& n) {
+  TRY(ct, cType(n.getAllocatedType().getUnqualifiedType()));
+  const Expr* size = (*n.getArraySize())->IgnoreImpCasts();
+  std::string elements = arrayCap();
+  if (auto c = size->getIntegerConstantExpr(ctx_)) {
+    const auto room = ctx_.getTypeSizeInChars(n.getAllocatedType()).getQuantity();
+    // A length out of range fails its check before the storage is used.
+    const bool fits = !c->isNegative() && c->getActiveBits() <= 63 &&
+                      c->getZExtValue() <= static_cast<std::uint64_t>(PTRDIFF_MAX) / static_cast<std::uint64_t>(room);
+    elements = fits && c->getZExtValue() > 0 ? std::to_string(c->getZExtValue()) + "ul" : "1ul";
+  }
+  return "unsigned long " + localArrayLength() + " = 0; " + ct + " pork_astore_" +
+         varName(*options_.localOwnership->owner()) + "[" + elements + "] = {0}; ";
+}
+
+// SLV-242: new T[n]{} of an arithmetic T for the local owner: the length
+// is checked first (it cannot make new throw std::bad_array_new_length),
+// then bounded as an input (SLV-128: STN-244's owner is the first
+// statement, so n is a parameter or a literal).
+Text Translator::localArrayNew(const CXXNewExpr& n, QualType t) {
+  // The length as written, before its conversion to std::size_t.
+  const Expr* size = (*n.getArraySize())->IgnoreImpCasts();
+  TRY(ct, cType(t));
+  TRY(lt, cType(size->getType()));
+  TRY(count, expr(size));
+  const std::string len = "pork_n" + std::to_string(++loops_);
+  const std::string length = "(unsigned long)" + len;
+  const std::string nonNegative = size->getType()->isSignedIntegerOrEnumerationType() ? len + " >= 0 && " : "";
+  // Assumed after its check, so that a failed check is reported once.
+  const std::string fits = nonNegative + length + " <= 9223372036854775807ul / sizeof(" + ct + ")";
+  // A constant length needs no bound.
+  std::string bounded;
+  if (!size->isIntegerConstantExpr(ctx_)) {
+    out_.assumptions.insert("local array size <= " + std::to_string(options_.vectorBound));
+    bounded = "__CPROVER_assume(" + length + " <= " + inputBound(false) + "); ";
+  }
+  return "({ " + lt + " " + len + " = " + count + "; " + check(fits, "array new length out of range") +
+         "; __CPROVER_assume(" + fits + "); " + bounded + localArrayLength() + " = " + length + "; pork_astore_" +
+         varName(*options_.localOwnership->owner()) + "; })";
+}
+
+// SLV-242: p[i] of the local array owner requires 0 <= i < n.
+Text Translator::localArrayElement(const ArraySubscriptExpr& a) {
+  TRY(o, expr(a.getBase()));
+  TRY(index, expr(a.getIdx()));
+  const std::string ix = "pork_index" + std::to_string(++loops_);
+  const std::string nonNegative = a.getIdx()->getType()->isSignedIntegerOrEnumerationType() ? ix + " >= 0 && " : "";
+  TRY(it, cType(a.getIdx()->getType()));
+  return "(*({ " + it + " " + ix + " = " + index + "; " +
+         check(nonNegative + "(unsigned long)" + ix + " < " + localArrayLength(), "array index out of bounds") +
+         "; &(" + o + ")[" + nonNegative + "(unsigned long)" + ix + " < " + localArrayLength() + " ? " + ix + " : 0]; }))";
+}
+
+bool Translator::localArrayOwned(const Expr* base) const {
+  const OwnershipFacts* facts = options_.localOwnership;
+  const auto* ref = dyn_cast<DeclRefExpr>(base->IgnoreParenImpCasts());
+  if (facts == nullptr || ref == nullptr || ref->getDecl() != facts->owner()) return false;
+  const auto* n = dyn_cast<CXXNewExpr>(facts->owner()->getInit()->IgnoreParenImpCasts());
+  return n != nullptr && n->isArray();
+}
+
 Text Translator::localNew(const CXXNewExpr& n) {
   QualType t = n.getAllocatedType().getUnqualifiedType();
+  if (n.isArray() && n.getNumPlacementArgs() == 0 && t->isArithmeticType() && n.getArraySize() &&
+      options_.localOwnership->acquire(&n) && options_.localOwnership->owner() != nullptr)
+    return localArrayNew(n, t);
   if (n.isArray() || n.getNumPlacementArgs() != 0) return fail("this new-expression of a local owner (not translated yet)");
   TRY(ct, cType(t));
   TRY(v, newValue(n, t));
@@ -641,7 +716,13 @@ Text Translator::localNew(const CXXNewExpr& n) {
 }
 
 Text Translator::localDelete(const CXXDeleteExpr& d) {
-  if (d.isArrayForm()) return fail("delete[] of a local owner (not translated yet)");
+  if (d.isArrayForm()) {
+    // SLV-242: the arithmetic elements have nothing to destroy.
+    if (!localArrayOwned(d.getArgument()) || !d.getDestroyedType()->isArithmeticType())
+      return fail("delete[] of a local owner (not translated yet)");
+    TRY(x, expr(d.getArgument()));
+    return "(void)" + x;
+  }
   QualType t = d.getDestroyedType().getUnqualifiedType();
   TRY(x, expr(d.getArgument()));
   out_.decls.emplace_back("proto:free", "void free(void *);\n");

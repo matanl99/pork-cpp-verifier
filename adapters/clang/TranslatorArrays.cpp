@@ -430,6 +430,7 @@ std::optional<array_positions::Position> Translator::readPosition(const Expr* e)
 }
 
 Text Translator::subscript(const ArraySubscriptExpr& s) {
+  if (localArrayOwned(s.getBase())) return localArrayElement(s);  // SLV-242
   const Expr* base = s.getBase()->IgnoreParens();
   const auto* decay = dyn_cast<ImplicitCastExpr>(base);
   if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay)

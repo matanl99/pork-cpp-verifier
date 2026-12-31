@@ -1,6 +1,8 @@
 """Silver proves local owners (SLV-242) and the proofs that need them; a form
-outside the model (the array form) is a model limit for its function and its
-callers, and must not prevent independent Silver or Gold proofs."""
+outside the model (an array of objects) is a model limit for its function and
+its callers, and must not prevent independent Silver or Gold proofs. A local
+array of arithmetic elements is bounded storage with checked lengths and
+indices, with each prover."""
 import json
 from pathlib import Path
 import shutil
@@ -36,3 +38,22 @@ with tempfile.TemporaryDirectory() as work:
                 sys.exit(run.stdout)
         if "'indexed'" not in rows["via_indexed"]["verdict"]:
             sys.exit(run.stdout)
+    expected = {"fill": "silver", "sum": "silver (up to 16 elements)", "count_up": "silver (up to 16 elements)",
+                "dead_loan": "silver", "count_down": "not silver (error): array index out of bounds",
+                "unchecked": "not silver (error): array index out of bounds",
+                "negative": "not silver (error): array new length out of range",
+                "too_long": "not silver (error): array new length out of range"}
+    for prover in ("cbmc", "esbmc"):
+        if not shutil.which(prover):
+            continue
+        report = Path(work) / (prover + ".jsonl")
+        run = subprocess.run(
+            [sys.argv[1], "--silver", "--silver-prover=" + prover, "--local-owners", "--color=never",
+             "--verdict=word", "--trust", str(examples / "scalar.trust"), "--no-silver-cache",
+             "--silver-jobs=1", "--verdicts-out=" + str(report), str(examples / "counted.cpp"),
+             *("--silver-function=" + name for name in expected), "--", "-std=c++23"],
+            capture_output=True, text=True, timeout=300, check=True)
+        rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines()) if "event" not in r}
+        for name, verdict in expected.items():
+            if verdict not in rows[name]["verdict"]:
+                sys.exit(f"{prover} {name}: expected {verdict}\n{run.stdout}")
