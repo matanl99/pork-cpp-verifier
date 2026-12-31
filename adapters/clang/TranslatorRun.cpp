@@ -759,28 +759,47 @@ Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
   if (!s.posts.empty()) {
     TRY(post, postText(s.posts, "pork_result", PostUse::assume));
     const std::string condition = assumedChecks(post);
-    if (options_.gold && !declaredExit_ && contractOf_ == nullptr) {
+    // GLD-8: a declared exit asks the question of its normal exit, which a
+    // [[noreturn]] function does not have; the guard question it has.
+    if (options_.gold && contractOf_ == nullptr) {
       std::string assumptions;
       for (const Cond& p : s.pre) assumptions += p.line + "__CPROVER_assume(" + p.text + ");\n";
       for (unsigned i : nonNullParams_)
         assumptions += "  __CPROVER_assume(" + varName(*fd_.getParamDecl(i), i) + " != 0);\n";
       assumptions += s.gated;
       s.goldQuery = s.where + "void " + out_.name + "__gold(" + frame.params + ")\n{\n" + assumptions;
+      // GLD-8: whether the guard holds for every allowed input, or (with
+      // PORK_EXIT_NEVER) for none.
+      if (declaredExit_)
+        s.exitGuardQuery = s.where + "void " + out_.name + "__exitq(" + frame.params + ")\n{\n" + assumptions +
+                           "#ifdef PORK_EXIT_NEVER\n  __CPROVER_assert(!(" + exitGuard_ + "), " +
+                           quoted(kExitGuardMarker) + ");\n#else\n  __CPROVER_assert(" + exitGuard_ + ", " +
+                           quoted(kExitGuardMarker) + ");\n#endif\n}\n";
+      const bool normalExit = !(declaredExit_ && declaredNoReturn(fd_));
+      if (!normalExit) s.goldQuery.clear();
       // A separate question about the return value. Reuse one input
       // only if choosing an output cannot change the caller's storage.
       QualType result = fd_.getReturnType().getCanonicalType();
       bool exactFloat = binaryFloat(result) && !unsupportedFloatingMode(fd_) &&
                         ctx_.getTargetInfo().getTriple().getArch() == llvm::Triple::x86_64;
-      if (unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
+      if (normalExit && unchangedInputs && (result->isIntegerType() || result->isEnumeralType() || exactFloat)) {
         if (auto same = sameValue(result, "pork_first", "pork_second", false)) {
           s.equalResults = *same;
           std::string choices = c;
           if (exactFloat) choices.erase(resultAt, resultConstraints.size());
-          s.candidate = s.where + frame.ret + " " + out_.name + "__candidate(" + frame.params + ")\n{\n" +
-                        assumptions + choices + "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
+          // GLD-5 over (exit kind, result): each choice may take the exit
+          // where the guard holds, before any normal result.
+          const std::string exit =
+              declaredExit_ ? "  *pork_exit = (" + exitGuard_ + ") && " + nondet("_Bool") +
+                                  ";\n  if (*pork_exit) return 0;\n"
+                            : std::string();
+          s.candidate = s.where + frame.ret + " " + out_.name + "__candidate(" +
+                        (declaredExit_ ? "_Bool *pork_exit, " : "") + frame.params + ")\n{\n" + assumptions + exit +
+                        choices + "  __CPROVER_assume(" + condition + ");\n  return pork_result;\n}\n";
         }
       }
-      s.goldQuery += c + s.where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
+      if (normalExit)
+        s.goldQuery += c + s.where + "  __CPROVER_assert(" + condition + ", " + quoted(kGoldMarker) + ");\n}\n";
     }
     c += "  __CPROVER_assume(" + condition + ");\n";
   }
@@ -894,6 +913,9 @@ std::expected<void, std::string> Translator::buildEntries(const RunState& s, Tra
   if (!s.goldQuery.empty())
     out_.goldEntry =
         s.goldQuery + "void pork_harness(void)\n{\n" + frame.setupA + "  " + out_.name + "__gold(" + frame.argsA + ");\n}\n";
+  if (!s.exitGuardQuery.empty())
+    out_.exitGuardEntry = s.exitGuardQuery + "void pork_harness(void)\n{\n" + frame.setupA + "  " + out_.name +
+                          "__exitq(" + frame.argsA + ");\n}\n";
   if (!s.candidate.empty()) {
     std::string omitted = self_ == Self::none ? "" : "this";
     for (unsigned i = 0; i < fd_.getNumParams(); ++i) {
@@ -904,11 +926,27 @@ std::expected<void, std::string> Translator::buildEntries(const RunState& s, Tra
     }
     if (!omitted.empty())
       frame.uniquenessInputs += "  __CPROVER_input(" + quoted("(inputs not shown: " + omitted + ")") + ", 0);\n";
+    if (declaredExit_) {
+      // GLD-5 over (exit kind, result): both take the exit, or both return
+      // the same result.
+      auto choose = [&](const std::string& flag) {
+        return out_.name + "__candidate(&" + flag + ", " + frame.argsA + ")";
+      };
+      out_.uniqueEntry = s.candidate + "void pork_harness(void)\n{\n" + frame.setupA + frame.uniquenessInputs +
+          "  _Bool pork_exit_1 = 0, pork_exit_2 = 0;\n" +
+          "  " + frame.ret + " pork_first = " + choose("pork_exit_1") + ";\n  " + frame.ret + " pork_second = " +
+          choose("pork_exit_2") + ";\n" +
+          "  __CPROVER_input(\"exit 1\", pork_exit_1);\n  __CPROVER_input(\"exit 2\", pork_exit_2);\n" +
+          "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
+          "  __CPROVER_assert(pork_exit_1 == pork_exit_2 && (pork_exit_1 || (" + s.equalResults + ")), " +
+          quoted(kUniqueMarker) + ");\n}\n";
+    } else {
     std::string choose = out_.name + "__candidate(" + frame.argsA + ")";
     out_.uniqueEntry = s.candidate + "void pork_harness(void)\n{\n" + frame.setupA + frame.uniquenessInputs +
         "  " + frame.ret + " pork_first = " + choose + ";\n  " + frame.ret + " pork_second = " + choose + ";\n" +
         "  __CPROVER_input(\"result 1\", pork_first);\n  __CPROVER_input(\"result 2\", pork_second);\n" +
         "  __CPROVER_assert(" + s.equalResults + ", " + quoted(kUniqueMarker) + ");\n}\n";
+    }
   }
   out_.order = orderHarness(frame);
   out_.bodyBounded = inputBounds_ > s.harnessBounds;
@@ -1146,9 +1184,10 @@ std::expected<CFunction, std::string> Translator::run() {
     out_.contract = std::move(summary);
     if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
     buildSatisfiable(state, frame);
-    // SLV-249: no Gold question for a declared exit yet. The marker tells
-    // Silver that Gold was asked, so gold() can say why; it is never run.
-    if (options_.gold) out_.goldEntry = "/* SLV-249: no Gold query for a declared exit */\n";
+    // GLD-8: a [[noreturn]] function has no normal exit to ask about. The
+    // marker tells Silver that Gold was asked, so gold() can say why; it is
+    // never run.
+    if (options_.gold && out_.goldEntry.empty() && declaredNoReturn(fd_)) out_.goldEntry = std::string(kNoNormalExit);
     return out_;
   }
   buildDefinition(state, frame);

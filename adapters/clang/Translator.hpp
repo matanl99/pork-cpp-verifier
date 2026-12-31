@@ -333,6 +333,7 @@ class Translator {
     std::string gated;  // PORK_PROVED_FOR, for a root proof or a probe
     std::string holds;  // the precondition as a predicate (SLV-125)
     std::string goldQuery, candidate, equalResults;  // Gold
+    std::string exitGuardQuery;  // GLD-8
   };
   std::expected<void, std::string> prepareRun();
   std::expected<void, std::string> readContractPrologue(RunState& s);

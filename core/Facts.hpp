@@ -174,6 +174,11 @@ inline constexpr std::string_view kModelLimit = "pork model limit: ";
 // beroendeorakel, där en FAILURE är ett svar och inte ett fel.
 inline constexpr const char* kUniqueMarker = "pork: two permitted return values";
 inline constexpr const char* kGoldMarker = "pork: alternative output violates POST";
+// GLD-8: the question whether the exit guard holds (or, with
+// PORK_EXIT_NEVER, fails) for every allowed input.
+inline constexpr const char* kExitGuardMarker = "pork: exit guard question";
+// GLD-8: the goldEntry of a [[noreturn]] declared exit, which is never run.
+inline constexpr const char* kNoNormalExit = "/* GLD-8: no normal exit */\n";
 inline constexpr const char* kOracleMarker = "pork flow oracle";
 inline bool isProofProgram(std::string_view program) {
   return !program.starts_with("#define PORK_REACH_") && program.find(kSatisfiableMarker) == std::string_view::npos &&
@@ -410,6 +415,8 @@ struct CFunction {
   Comparison comparison{};
   std::string uniqueEntry{};
   std::string goldEntry{};  // Optional witness query, with the same arbitrary outputs as contract.
+  // GLD-8: with --gold, of a declared exit: the guard question (kExitGuardMarker).
+  std::string exitGuardEntry{};
   // STN-228: the contract version for a caller outside the library, in a
   // receipt: as `contract`, also without a postcondition (the precondition
   // is checked, what the function may write gets arbitrary values). Only
@@ -974,6 +981,10 @@ struct Verdict {
   enum class Uniqueness { notRun, unsupported, unique, multiple, unknown };
   Uniqueness uniqueness = Uniqueness::notRun;
   std::string uniquenessWitness{};
+  // GLD-8: whether the guard of a proved declared exit excludes an allowed
+  // input (only asked with --gold).
+  enum class ExitGuard { notAsked, excludes, always, never, unknown };
+  ExitGuard exitGuard = ExitGuard::notAsked;
   std::optional<DiamondResult> diamond{};
 
   static Verdict stone() { return {}; }

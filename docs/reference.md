@@ -1904,6 +1904,19 @@ the level. The summary counts the Gold functions that are not shown
 `3 gold (2 of them not shown at-most-one)`. See
 [the report fields](verdicts.md) for the limits.
 
+A function with a proved declared exit (`PORK_THROWS_IF`) is asked the
+same question about its normal exit: `gold (throws std::runtime_error if
+n < 0)`. **Gold does not promise which exit is taken.** The exception
+clause permits the throw where the guard holds; it does not require it,
+and a normal return there must still meet the postcondition. Under the
+verdict, `exit guard:` (asked with the Gold question, so for a function
+with a `PORK_POST`) says whether the guard excludes some allowed input,
+holds for every one, or never holds (the exit is dead). The uniqueness
+query counts the exit as one outcome: `multiple` when one input admits
+both the exit and a normal result. A `[[noreturn]]` function has no normal
+exit, so a `PORK_POST` there restricts nothing: `not gold: POST
+constrains no normal exit`.
+
 A function without `PORK_POST`, or with only `PORK_UNCHANGED`, stays at
 Silver, as does one whose question got no answer. Gold keeps Silver's
 assumptions and size bound (`gold (up to 8 elements)`). In

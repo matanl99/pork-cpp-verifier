@@ -66,6 +66,16 @@ none.
   The optional `return_witness` string records the available scalar inputs
   and two results. When some inputs are omitted, the trace names them.
   The text report omits the unsupported and not-run statuses.
+  For a function with a proved declared exit, two outcomes are the exit
+  (where the guard holds) and each normal result: `multiple` also when one
+  input admits both the exit and a normal result (GLD-8).
+- **`exit_guard_restricts`** appears only with `--gold` and only for a
+  Silver function with a proved declared exit (`PORK_THROWS_IF`) and a
+  `PORK_POST`, which Gold asks about: `yes`
+  when the guard is false for some allowed input, `no` when it holds for
+  every allowed input, `unknown` when the question got no answer. When the
+  guard holds for no allowed input, `exit_guard_never` is also true: the
+  exit is dead. Neither changes a level (GLD-8).
 - **`diamond`** appears for a function with `PORK_EQUIVALENT`, also without
   `--diamond`: `reference` and `usr` name the reference, `location` is where
   the relation was declared, `domain` is `covered`, `uncovered`, `nonempty`,

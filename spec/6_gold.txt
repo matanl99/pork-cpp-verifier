@@ -105,15 +105,24 @@ implementation.
 The exceptional clause is a permission, not a promise: the contract does
 not say that the function throws when the guard holds. So Gold shall not
 claim that the exit kind is determined by the input. With --gold, Pork
-shall also report under the verdict whether the guard excludes an
-allowed input (`exit guard: excludes some input` or `holds for every
-input`, `exit_guard_restricts` in --verdicts-out: `yes`, `no`,
-`unknown`), which changes no level.
+shall also report under the verdict, with the question of GLD-2 (so
+for a function with explicit postconditions), whether the guard
+excludes an allowed input (`exit guard: excludes some input`, `holds for every
+input`, `never holds` when it holds for no allowed input, the exit being
+dead, or `unknown` when the question got no answer as in GLD-3), which
+changes no level. In --verdicts-out, only with --gold and only for such a
+function, `exit_guard_restricts` is `yes`, `no` or `unknown`, and
+`exit_guard_never` is true for a dead exit.
+A [[noreturn]] function with a declared exit has no normal outcome: a
+PORK_POST there constrains nothing, and Gold says `not gold: POST
+constrains no normal exit ([[noreturn]])`.
 GLD-5 asks its question over the pair (exit kind, result): two outcomes
 for one allowed input are the exceptional exit, admitted where the guard
 holds, and each normal result that meets the postconditions. The answer
 is `multiple` when some allowed input admits two of them, and the
-example names the input and both outcomes.
+example names the input and both outcomes. As for other functions, it is
+asked only for a scalar result with no other output to vary; a void
+function is not asked (GLD-7 counts it as not shown at-most-one).
 For example, `count(int n)` with `PORK_THROWS_IF(std::runtime_error, n
 < 0)` and `PORK_POST(int r, r == n && r >= 0)` is `gold (throws
 std::runtime_error if n < 0)`, `exit guard: excludes some input`, and

@@ -116,16 +116,40 @@ TEST(Gold, ReturnUniquenessNeedsACompletedQueryAndPreservesGold) {
 
 namespace {
 // SLV-249: Gold does not carry a declared exit yet, and says so.
-TEST(Gold, DeclaredExitIsNotGoldAndSaysWhy) {
+// GLD-8: a [[noreturn]] declared exit has no normal exit for its POST;
+// its guard question is still asked.
+TEST(Gold, NoReturnDeclaredExitHasNoNormalExitToConstrain) {
   ProbeProver prover;
   std::map<std::string, Verdict> verdicts;
   auto& v = verdicts["f"];
   v.kind = Verdict::Kind::silver;
   v.provedExitType = "std::runtime_error";
-  v.provedExitGuard = "n < 0";
-  gold({{"f", std::nullopt, true}}, verdicts, prover, 1);
-  EXPECT_TRUE(prover.seen.empty());
-  EXPECT_EQ(v.gold.status, Status::unknown);
-  EXPECT_TRUE(v.gold.detail.contains("does not cover a declared exceptional exit yet (SLV-249)"));
+  v.provedExitGuard = "true";
+  ContractProbe probe{"f", std::nullopt, true};
+  probe.exitGuard = "guard";
+  probe.noNormalExit = true;
+  gold({probe}, verdicts, prover, 1);
+  EXPECT_EQ(v.gold.status, Status::nonrestricting);
+  EXPECT_EQ(v.gold.detail, "POST constrains no normal exit ([[noreturn]])");
+  EXPECT_EQ(prover.seen.size(), 2u);
+  EXPECT_EQ(v.exitGuard, Verdict::ExitGuard::always);
+}
+
+// GLD-8: the guard question's answers: proved for every input, refuted
+// and proved for none, refuted for both, or anything else.
+TEST(Gold, ExitGuardAnswers) {
+  using E = Verdict::ExitGuard;
+  const ProofResult proved = std::vector<ProofFailure>{};
+  ProofFailure f;
+  f.description = kExitGuardMarker;
+  const ProofResult refuted = std::vector<ProofFailure>{f};
+  ProofFailure other;
+  other.description = "division by zero";
+  const ProofResult failed = std::vector<ProofFailure>{other};
+  EXPECT_EQ(exitGuardOf(proved, refuted), E::always);
+  EXPECT_EQ(exitGuardOf(refuted, proved), E::never);
+  EXPECT_EQ(exitGuardOf(refuted, refuted), E::excludes);
+  EXPECT_EQ(exitGuardOf(refuted, failed), E::excludes);
+  EXPECT_EQ(exitGuardOf(failed, proved), E::unknown);
 }
 }  // namespace

@@ -19,6 +19,9 @@ struct ContractProbe {
   std::optional<std::string> uniqueness{};
   std::string proofDomain{};
   unsigned line = 0, column = 0;
+  // GLD-8: the exit guard question, and a [[noreturn]] declared exit.
+  std::optional<std::string> exitGuard{};
+  bool noNormalExit = false;
 };
 
 // Only decorate actual restricted attempts, never the unrestricted query

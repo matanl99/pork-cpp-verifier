@@ -432,6 +432,17 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         out_ << '\n' << witness;
       }
     }
+    // GLD-8: what the guard of a declared exit admits; no level.
+    if (gold_ && v.kind == Verdict::Kind::silver) {
+      using E = Verdict::ExitGuard;
+      switch (v.exitGuard) {
+        case E::notAsked: break;
+        case E::excludes: out_ << "\n  exit guard: excludes some input"; break;
+        case E::always: out_ << "\n  exit guard: holds for every input"; break;
+        case E::never: out_ << "\n  exit guard: never holds (the exit is not taken for any allowed input)"; break;
+        case E::unknown: out_ << "\n  exit guard: unknown"; break;
+      }
+    }
     out_ << '\n';
     loanDetails(out_, f);
     if (!v.unchecked.empty()) {
@@ -575,6 +586,13 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       *json_ << ", \"gold\": " << jsonString(status);
       *json_ << ", \"return_uniqueness\": " << jsonString(uniqueness);
       if (!v.uniquenessWitness.empty()) *json_ << ", \"return_witness\": " << jsonString(v.uniquenessWitness);
+      // GLD-8: only with --gold, only for a proved declared exit.
+      if (v.kind == Verdict::Kind::silver && v.exitGuard != Verdict::ExitGuard::notAsked) {
+        using E = Verdict::ExitGuard;
+        const char* restricts = v.exitGuard == E::always ? "no" : v.exitGuard == E::unknown ? "unknown" : "yes";
+        *json_ << ", \"exit_guard_restricts\": " << jsonString(restricts);
+        if (v.exitGuard == E::never) *json_ << ", \"exit_guard_never\": true";
+      }
     }
     *json_ << "}\n";
   }

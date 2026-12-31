@@ -502,7 +502,7 @@ struct SilverRun {
     bool unrolled = false;
     // SLV-125: the called functions' induction loops are unrolled in the results.
     bool calleesUnrolled = false;
-    std::optional<std::string> probe{}, uniqueness{};
+    std::optional<std::string> probe{}, uniqueness{}, exitGuard{};
     std::optional<std::size_t> domainTest{};
     ProofBudget* clock = nullptr;
   };
@@ -740,7 +740,7 @@ void SilverRun::planProofs() {
     // Reuse Silver's declarations. The probe never executes the root.
     // Include only helpers reached by its contract. A modular stub can
     // invent a result, so it cannot supply an existential witness.
-    std::optional<std::string> probe, uniqueness;
+    std::optional<std::string> probe, uniqueness, exitGuard;
     if (!parts.front()->goldEntry.empty()) {
       probe = program;
       for (const auto* g : closure(facts, interfaceContracts, f, true)) {
@@ -752,7 +752,10 @@ void SilverRun::planProofs() {
         *probe += (**g->c).definition;
       }
       if (probe && !parts.front()->uniqueEntry.empty()) uniqueness = *probe + parts.front()->uniqueEntry;
-      if (probe) *probe += parts.front()->goldEntry;
+      // GLD-8: the guard question needs only the preconditions.
+      if (probe && !parts.front()->exitGuardEntry.empty()) exitGuard = *probe + parts.front()->exitGuardEntry;
+      if (probe && parts.front()->goldEntry == kNoNormalExit) probe.reset();
+      else if (probe) *probe += parts.front()->goldEntry;
     }
     for (const CFunction* c : parts) program += asContract.contains(c) ? c->contract : c->definition;
 
@@ -829,6 +832,7 @@ void SilverRun::planProofs() {
     work.back().domainTest = domainTest;
     work.back().probe = std::move(probe);
     work.back().uniqueness = std::move(uniqueness);
+    work.back().exitGuard = std::move(exitGuard);
     programs.push_back(std::move(program));
   }
 }
@@ -2343,20 +2347,16 @@ std::vector<ContractProbe> SilverRun::collectContractProbes(const std::set<std::
   std::vector<ContractProbe> probes;
   for (std::size_t i = 0; i < work.size(); ++i) {
     auto& job = work[i];
-    // SLV-249: a proved declared exit gets no probe program (its goldEntry
-    // only marks that Gold was asked); gold() says why.
-    if (job.verdict->kind == Verdict::Kind::silver && !job.parts.front()->exitType.empty() &&
-        !job.parts.front()->goldEntry.empty()) {
-      probes.push_back({job.root->usr, std::nullopt, run.empty() || run[job.proof]});
-      continue;
-    }
     if (job.verdict->kind != Verdict::Kind::silver || job.parts.front()->goldEntry.empty()) continue;
     if (job.probe && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.probe->insert(0, "#define PORK_VECTOR_B\n");
     if (job.uniqueness && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
       job.uniqueness->insert(0, "#define PORK_VECTOR_B\n");
+    if (job.exitGuard && job.verdict->sizeBound == 0 && unboundedByB.contains(i))
+      job.exitGuard->insert(0, "#define PORK_VECTOR_B\n");
     probes.push_back({job.root->usr, std::move(job.probe), run.empty() || run[job.proof], std::move(job.uniqueness),
-                      job.parts.front()->proofDomain, job.root->line, job.root->column});
+                      job.parts.front()->proofDomain, job.root->line, job.root->column, std::move(job.exitGuard),
+                      job.parts.front()->goldEntry == kNoNormalExit});
   }
   return probes;
 }
