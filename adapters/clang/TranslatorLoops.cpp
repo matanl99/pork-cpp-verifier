@@ -1154,7 +1154,7 @@ Text Translator::local(const VarDecl& vd) {
     const auto* callee = make->getDirectCallee();
     std::string object = name + "__dyn";
     TRY(built, polymorphicObject(*make, *callee, object));
-    TRY(ct, cType(vd.getType().getUnqualifiedType()));
+    TRY(ct, uniqueStruct(*uniqueSpec(vd.getType())));
     const CXXRecordDecl* d = uniqueSpec(make->getType())->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
     knownDynamic_[&vd] = {d->getDefinition(), object};
     return built + "\n" + ct + " " + name + " = (" + ct + "){1};\n";

@@ -140,7 +140,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // SLV-74: en egen destruktor översätts som en metod, om inga fält eller
   // baser kör egna destruktorer efter kroppen (det översätts inte än).
   if (const auto* d = dyn_cast<CXXDestructorDecl>(&fd_); d != nullptr && d->isUserProvided())
-    if (directDestructor(ctx_.getCanonicalTagType(d->getParent())) == nullptr)
+    if (directDestructor(ctx_.getCanonicalTagType(d->getParent()), /*exactType=*/true) == nullptr)
       return fail("destructor of a class whose members or bases run user-provided destructors (not translated yet)");
   // SLV-74: allt som förstör ett objekt med egen destruktor (STN-68) ska
   // anropa den i C. Lokaler i ett block gör det (stmt); temporärer och

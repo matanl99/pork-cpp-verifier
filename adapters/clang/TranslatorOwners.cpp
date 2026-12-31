@@ -90,12 +90,14 @@ bool Translator::userAssign(QualType t, int depth) {
 
 // SLV-74: en egen klass med egen destruktor vars baser och fält inte kör
 // egna destruktorer: destruktionen är ett anrop av den. Annars nullptr.
-const CXXDestructorDecl* Translator::directDestructor(QualType t) {
+const CXXDestructorDecl* Translator::directDestructor(QualType t, bool exactType) {
   const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || pork::library::systemDeclaration(*rd))
     return nullptr;
   const CXXDestructorDecl* d = rd->getDestructor();
-  if (d == nullptr || !d->isUserProvided() || d->isVirtual()) return nullptr;
+  // SLV-190: a virtual destructor is a direct call only for the exact
+  // class, never on a pointer to a possibly more derived object.
+  if (d == nullptr || !d->isUserProvided() || (d->isVirtual() && !exactType)) return nullptr;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (destroys(b.getType())) return nullptr;
   for (const FieldDecl* f : rd->fields())
@@ -119,13 +121,14 @@ bool Translator::calleeDestroys(QualType t) {
 // reverse order of declaration ([class.dtor]/13), by its direct destructor
 // or, for a field of such a class again, member by member. nullopt when
 // some part has no such translation (a base, an array, a std type).
-std::optional<std::string> Translator::memberDestruction(QualType t, const std::string& self, int depth) {
+std::optional<std::string> Translator::memberDestruction(QualType t, const std::string& self, int depth,
+                                                        bool exactType) {
   const CXXRecordDecl* rd = t.getCanonicalType().getNonReferenceType()->getAsCXXRecordDecl();
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr || depth > 8 || rd->isUnion() ||
       pork::library::systemDeclaration(*rd))
     return std::nullopt;
   const CXXDestructorDecl* d = rd->getDestructor();
-  if (d != nullptr && (d->isUserProvided() || d->isVirtual())) return std::nullopt;
+  if (d != nullptr && (d->isUserProvided() || (d->isVirtual() && !exactType))) return std::nullopt;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (destroys(b.getType())) return std::nullopt;
   std::vector<const FieldDecl*> fields(rd->field_begin(), rd->field_end());
@@ -135,11 +138,12 @@ std::optional<std::string> Translator::memberDestruction(QualType t, const std::
     if (ft->isReferenceType() || !destroys(ft)) continue;
     if ((*it)->getName().empty()) return std::nullopt;
     std::string path = self + "." + (*it)->getNameAsString();
-    if (const CXXDestructorDecl* fd = directDestructor(ft)) {
+    if (const CXXDestructorDecl* fd = directDestructor(ft, exactType)) {
+      if (exactType) out_.devirtualized.insert(usrOf(*fd));
       out += destructorCall(*fd, "&" + path);
       continue;
     }
-    std::optional<std::string> inner = memberDestruction(ft, path, depth + 1);
+    std::optional<std::string> inner = memberDestruction(ft, path, depth + 1, exactType);
     if (!inner) return std::nullopt;
     out += *inner;
   }
@@ -298,7 +302,11 @@ std::optional<std::string> Translator::unsupportedDestruction(const Stmt* s) {
     for (const Decl* d : ds->decls())
       if (const auto* vd = dyn_cast<VarDecl>(d)) {
         const Expr* init = vd->getInit();
-        if (const Expr* inner = elidedTemporary(init, vd->getType())) init = inner;
+        // SLV-190: the converting constructor moves the freshly made
+        // object into the local. The temporary owner is empty. Check
+        // the make_unique arguments for other temporaries as usual.
+        if (const CallExpr* make = knownDynamicMake(*vd)) init = make;
+        else if (const Expr* inner = elidedTemporary(init, vd->getType())) init = inner;
         if (auto r = unsupportedDestruction(init)) return r;
       }
     return std::nullopt;
@@ -1151,13 +1159,11 @@ Text Translator::uniqueStruct(const ClassTemplateSpecializationDecl& spec) {
                                                        rd->getDefinition()->isPolymorphic() &&
                                                        !rd->getDefinition()->isEffectivelyFinal()) {
     // SLV-190: the object may be of any class derived from T. The model
-    // keeps only whether there is one; dispatching calls use the interface
-    // contract and never read it, and destroying it runs some destructor
-    // of the program (Silver requires every user-provided one to be Silver).
+    // keeps only the presence bit here. A known local also keeps the
+    // actual object separately, including for destruction.
     const CXXDestructorDecl* d = rd->getDefinition()->getDestructor();
     if (d == nullptr || !d->isVirtual())
       return fail("std::unique_ptr to a polymorphic type without a virtual destructor");
-    out_.destroysPolymorphic = true;
     std::string name = "struct uo_" + ident(recordName(spec)) + "_" + hash8(usrOf(spec));
     if (types_.contains(name)) return name;
     types_.insert(name);
@@ -1327,12 +1333,18 @@ std::optional<Text> Translator::knownDynamicCall(const CallExpr& c, const CXXMet
   const auto* vd = r == nullptr ? nullptr : dyn_cast<VarDecl>(r->getDecl());
   auto it = vd == nullptr ? knownDynamic_.end() : knownDynamic_.find(vd);
   if (it == knownDynamic_.end()) return std::nullopt;
+  auto useContract = [&]() -> std::optional<Text> {
+    // The interface contract does not update the kept D. If the call
+    // can change what its destructor reads, keep the general check.
+    if (!md.isConst() && destroys(ctx_.getCanonicalTagType(it->second.type))) out_.destroysPolymorphic = true;
+    return std::nullopt;
+  };
   const CXXMethodDecl* ov = md.getCorrespondingMethodInClass(it->second.type, /*MayBeBase=*/false);
   if (ov == nullptr || ov->isPureVirtual() || ov->getParent() != it->second.type || isTrustedCallee(*ov) ||
       returnsPath(*ov) || ov->getReturnType()->isPointerType() || ov->getNumParams() + first != c.getNumArgs())
-    return std::nullopt;
+    return useContract();
   for (const ParmVarDecl* p : ov->parameters())
-    if (p->getType()->isPointerType() || p->getType()->isFunctionPointerType()) return std::nullopt;
+    if (p->getType()->isPointerType() || p->getType()->isFunctionPointerType()) return useContract();
   TRY(owned, polymorphicReceiver(object));
   const std::string& o = it->second.object;
   std::string args = ov->isConst() && !constSelfPointer(*ov) ? o : "&" + o;
@@ -2018,7 +2030,13 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
   if (const auto* spec = durationSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);  // SLV-232
   if (const auto* spec = timePointSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);
-  if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
+  if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) {
+    // All ordinary owner translations (including parameters, temporaries
+    // and moves) may destroy an unknown object. A local with a kept D
+    // requests just the layout and schedules its own destruction.
+    if (polymorphicPointee(ctx_.getCanonicalTagType(rd))) out_.destroysPolymorphic = true;
+    return uniqueStruct(*spec);
+  }
   if (const auto* spec = sharedOwnerSpec(ctx_.getCanonicalTagType(rd))) return sharedStruct(*spec);  // SLV-118
   if (const auto* spec = indirectSpec(ctx_.getCanonicalTagType(rd))) return indirectStruct(*spec);
   if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);

@@ -1110,6 +1110,26 @@ Text Translator::stmt(const Stmt* s) {
         const std::string n = varName(*vd);
         scopes_.back().push_back("__CPROVER_assume(" + n + "__fetched || !" + n + "__ran);\n");
       }
+      // SLV-190: the move-free local owns this exact D until the
+      // scope ends. Destroy the same object the calls have modified,
+      // including on a return, a loop exit or a jump to a handler.
+      if (auto known = knownDynamic_.find(vd); known != knownDynamic_.end()) {
+        const auto& [type, object] = known->second;
+        QualType t = ctx_.getCanonicalTagType(type);
+        if (!destroys(t)) continue;
+        if (scopes_.empty() || s != directChild_)
+          return fail("known owner with a user-provided destructor outside a block");
+        if (const auto* d = directDestructor(t, /*exactType=*/true)) {
+          out_.devirtualized.insert(usrOf(*d));
+          scopes_.back().push_back(destructorCall(*d, "&" + object));
+        } else if (auto members = memberDestruction(t, object, 0, /*exactType=*/true)) {
+          scopes_.back().push_back(*members);
+        } else {
+          // A base or a more complex member still needs the general check.
+          out_.destroysPolymorphic = true;
+        }
+        continue;
+      }
       // SLV-74: en lokal med egen destruktor förstörs vid blockets slut.
       if (!vd->getType()->isReferenceType() && destroys(vd->getType())) {
         std::string n = varName(*vd);

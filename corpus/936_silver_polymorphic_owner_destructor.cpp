@@ -1,6 +1,6 @@
 // pork-args: --silver
 //
-// SLV-190: destroying what a std::unique_ptr to a polymorphic class owns
+// SLV-190: destroying what an unknown polymorphic owner owns
 // runs a destructor the proof does not see: of a derived class, or an
 // implicit one that runs the destructors of its members. Every
 // user-provided destructor of the program must then be Silver.
@@ -50,9 +50,9 @@ struct Echo final : Task {
 // expect: stone: not silver: destroys an object of a class derived from a polymorphic type, and the destructor 'Buffer::~Buffer' is not silver
 int any_task(std::unique_ptr<Task> t) { return t ? t->run(1) : 0; }
 
-// Even an Echo: the rule does not follow which class it is.
+// The local owns exactly an Echo. No Buffer is destroyed here.
 // rules: SLV-190
-// expect: stone: not silver: destroys an object of a class derived from a polymorphic type, and the destructor 'Buffer::~Buffer' is not silver
+// expect: silver: assuming dispatch Echo::~Echo
 int an_echo() {
   std::unique_ptr<Task> t = std::make_unique<Echo>();
   return t->run(1);
