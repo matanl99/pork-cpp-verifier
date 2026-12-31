@@ -32,6 +32,9 @@ class ReceiptTypes {
     for (clang::QualType q : {ctx_.CharTy, ctx_.ShortTy, ctx_.IntTy, ctx_.LongTy, ctx_.LongLongTy,
                               ctx_.VoidPtrTy, ctx_.WCharTy, ctx_.FloatTy, ctx_.DoubleTy, ctx_.LongDoubleTy})
       model << ' ' << ctx_.getTypeSize(q) << '/' << ctx_.getTypeAlign(q);
+    // Keep the default target fingerprint compatible with existing receipts.
+    if (ctx_.getLangOpts().PackStruct) model << " pack-struct=" << ctx_.getLangOpts().PackStruct;
+    if (ctx_.getLangOpts().RoundingMath) model << " rounding-math";
     entries_["target"] = model.str();
     entries_["signature"] = fd.getType().getCanonicalType().getAsString();
     if (const auto* m = llvm::dyn_cast<clang::CXXMethodDecl>(&fd))

@@ -87,14 +87,18 @@ def main() -> int:
                         "-std=c++23", "-fsigned-char", f"-I{include}"], cwd=work, capture_output=True)
         if not receipt.exists():
             failures.append("receipt: --receipt-out wrote no receipt")
-        for case, flag, check, what in (
+        for case, flags, check, what in (
                 # the contract says 1: 12 / (1 - 1)
-                ("receipt signed", "-fsigned-char", lambda v: "division by zero" in v, "a division by zero"),
-                # the receipt's target layout records the plain char (STN-228)
-                ("receipt unsigned", "-funsigned-char",
-                 lambda v: v.startswith("not-stone:") and "receipt mismatch for 'target'" in v,
-                 "a target mismatch with the receipt")):
-            out = subprocess.run([*base, f"--receipt={receipt}", "app.cpp", "--", "-std=c++23", flag],
+                ("receipt signed", ["-fsigned-char"], lambda v: "division by zero" in v, "a division by zero"),
+                # STN-228: a client must match the receipt's target and flags.
+                *[(f"receipt {flag}", flags,
+                   lambda v: v.startswith("not-stone:") and "receipt mismatch for 'target'" in v,
+                   "a target mismatch with the receipt")
+                  for flag, flags in (("unsigned", ["-funsigned-char"]),
+                                      ("packed", ["-fsigned-char", "-fpack-struct"]),
+                                      ("short enums", ["-fsigned-char", "-fshort-enums"]),
+                                      ("rounding", ["-fsigned-char", "-frounding-math"]))]):
+            out = subprocess.run([*base, f"--receipt={receipt}", "app.cpp", "--", "-std=c++23", *flags],
                                  cwd=work, capture_output=True, text=True)
             m = re.search(r"^\S+: twelve: (.*)$", out.stdout + out.stderr, re.M)
             got = m.group(1) if m else "(no verdict)"

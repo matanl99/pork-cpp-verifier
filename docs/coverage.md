@@ -142,6 +142,13 @@ above.
   another compiler may see other code (STN-131). An attribute or pragma
   that Pork does not know (`summaries/attributes.txt`) makes the function
   not Stone, also one the compiler ignores (STN-251).
+  Silver also checks that the build fits its proof model (SLV-2).
+  An incompatible target ABI, `-fpack-struct` or `-fshort-enums`
+  limits proofs for the affected translation unit and callers that
+  depend on it. For floating-point proofs, Silver also refuses dynamic
+  rounding (`-frounding-math`), fast-math modes that change arithmetic
+  semantics, and contraction on targets that can fuse operations.
+  Local floating-point pragma overrides are unsupported.
 - **Trusted code.** Trusted functions and types (trust file,
   `pork::trusted`, the standard library) are assumed correct and are
   reported as assumptions. Silver also assumes that their C contracts are

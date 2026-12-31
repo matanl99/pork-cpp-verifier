@@ -30,6 +30,7 @@ inline const char* unsupportedFloatingMode(const clang::FunctionDecl& fd) {
   if (opts.NoSignedZero) return "-fno-signed-zeros";
   if (opts.AllowRecip) return "-freciprocal-math";
   if (opts.ApproxFunc) return "-fapprox-func";
+  if (opts.RoundingMath) return "dynamic rounding (-frounding-math)";
   if (opts.getDefaultFPContractMode() == clang::LangOptions::FPM_Fast ||
       opts.getDefaultFPContractMode() == clang::LangOptions::FPM_FastHonorPragmas)
     return "-ffp-contract=fast";

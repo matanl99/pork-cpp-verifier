@@ -50,13 +50,18 @@ contraction is enabled and the target may fuse these operations, floating
 point functions and proofs requiring their bodies have a model limit.
 On x86-64 this includes FMA and FMA4 targets. Use -ffp-contract=off for
 separate rounding. Local floating-point pragma overrides are unsupported.
+Dynamic rounding (-frounding-math) limits proofs that use floating-point
+values. Proofs of functions that use only integers may still proceed.
 
 Silver requires the target data model used by the prover (LP64 with 8-bit
 bytes, 16-bit short, 32-bit int and signed wchar_t, 64-bit long, long long
 and pointers, unsigned long size_t and long ptrdiff_t, 32-bit float,
 64-bit double and x87 extended long double in 128 bits). A mismatch in
 any translation unit containing a definition limits that proof and its
-dependents, even when the host uses the supported model.
+dependents, even when the host uses the supported model. A unit compiled
+with -fpack-struct or -fshort-enums also has a model limit. Receipts record
+explicit packing, short enums and dynamic rounding in their target
+fingerprint (STN-228).
 
 The target's long double is x87 extended, but the C provers do not model
 its value format. A translation that needs to represent a long double

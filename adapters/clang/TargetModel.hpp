@@ -4,6 +4,13 @@
 #include <clang/Basic/TargetInfo.h>
 
 namespace pork {
+// These flags change the layout represented by the generated C.
+inline const char* unsupportedProofLayout(const clang::LangOptions& opts) {
+  if (opts.PackStruct) return "-fpack-struct";
+  if (opts.ShortEnums) return "-fshort-enums";
+  return nullptr;
+}
+
 inline bool supportedProofTarget(const clang::ASTContext& ctx) {
   const auto& t = ctx.getTargetInfo();
   return t.getCharWidth() == 8 && t.getShortWidth() == 16 &&

@@ -1,8 +1,10 @@
 """Check language promises without executing the analyzed fixtures."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 data = Path(__file__).resolve().parent / "data/promises"
 
@@ -33,7 +35,7 @@ expect(packed, "direct", "stone")
 
 if shutil.which("cbmc"):
     proof = ("--silver", "--silver-eva=false", "--silver-jobs=1", "--no-silver-cache")
-    for flag in ("", "-ffinite-math-only", "-ffast-math", "-fno-signed-zeros"):
+    for flag in ("", "-ffinite-math-only", "-ffast-math", "-fno-signed-zeros", "-frounding-math"):
         output = analyze("finite.cpp", options=proof, flags=(flag,) if flag else ())
         expect(output, "only_integer", "silver")
         for name in ("from_bits", "calls_float"):
@@ -45,6 +47,29 @@ if shutil.which("cbmc"):
         output = analyze("model.cpp", options=proof, flags=(flag,) if flag else ())
         for name in ("twice", "next"):
             expect(output, name, "stone: not silver (model limit): target ABI" if flag else "silver")
+
+    for flag in ("-fpack-struct", "-fpack-struct=2", "-fshort-enums"):
+        output = analyze("model.cpp", options=proof, flags=(flag,))
+        for name in ("twice", "next"):
+            expect(output, name, "stone: not silver (model limit): target ABI does not fit the model with "
+                   + flag.split("=")[0])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        client = work / "client.cpp"
+        client.write_text("long twice(int);\nlong wrapper(int x) { return twice(x); }\n"
+                          "int unaffected(int x) { return x != 0; }\n")
+        model = data / "model.cpp"
+        commands = [{"directory": tmp, "file": str(src),
+                     "arguments": ["clang++", "-std=c++23", *flags, "-c", str(src)]}
+                    for src, flags in ((client, []), (model, ["-fshort-enums"]))]
+        (work / "compile_commands.json").write_text(json.dumps(commands))
+        output = subprocess.run([sys.argv[1], "--no-config", "--color=never", *proof,
+                                 "-p", tmp, str(client), str(model)],
+                                check=True, capture_output=True, text=True, timeout=60).stdout
+        expect(output, "wrapper", "stone: not silver (model limit): 'twice' does not fit the model")
+        expect(output, "unaffected", "silver")
+
 
 redirect = analyze("definitions.cpp", "redirect.cpp", jobs=2)
 for name in ("helper", "helper2"):

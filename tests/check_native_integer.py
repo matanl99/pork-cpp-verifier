@@ -113,6 +113,8 @@ struct S { int get(int x) const { return x; } };
     assert "-2147483648LL" in rows["quotient"]["safety"]["program"]
     assert plans("-fwrapv")["alias"]["reason"] == "language_mode"
     assert plans("-ftrapv")["alias"]["reason"] == "language_mode"
+    for flag in ("-fpack-struct", "-fshort-enums"):
+        assert plans(flag)["alias"]["reason"] == flag
     assert plans("-std=c++20")["alias"]["reason"] == "language_mode"
     assert plans("--target=aarch64-linux-gnu")["alias"]["reason"] == "target"
     assert plans("-O2")["grouped"]["id"] == rows["grouped"]["id"]

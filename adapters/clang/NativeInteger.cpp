@@ -114,6 +114,7 @@ NativeDecision nativeInteger(const clang::FunctionDecl& fd, const std::set<unsig
   const auto& target = ctx.getTargetInfo().getTriple();
   if (!lang.CPlusPlus23 || lang.CPlusPlus26 || lang.getSignedOverflowBehavior() != LangOptions::SOB_Undefined)
     return std::unexpected("language_mode");
+  if (const char* flag = unsupportedProofLayout(lang)) return std::unexpected(flag);
   if (!supportedProofTarget(ctx) || target.getArch() != llvm::Triple::x86_64 || !target.isOSLinux())
     return std::unexpected("target");
   if (!fd.getIdentifier() || fd.isMain() || fd.isVariadic() || isa<CXXMethodDecl>(fd) ||
