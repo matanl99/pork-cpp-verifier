@@ -31,7 +31,7 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 // The text, one line per fact, a function's facts indented under it:
 //
 //   pork-receipt 2
-//   pork 0.21.0
+//   pork 0.22.0
 //   library libgeo.a sha256 12c1...
 //   header geo.hpp sha256 34ab...
 //   header-bodies 1
