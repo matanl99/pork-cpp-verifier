@@ -1061,6 +1061,7 @@ class Translator {
   Text chronoConstruct(const CXXConstructExpr& c);
   std::optional<Text> chronoFunction(const CallExpr& c, const FunctionDecl& callee);
   Text chronoMember(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
+  std::optional<Text> filesystemQuery(const CallExpr& c, const FunctionDecl& callee);
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);

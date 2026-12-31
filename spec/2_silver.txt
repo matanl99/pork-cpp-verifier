@@ -4560,3 +4560,17 @@ system_clock and steady_clock is any time point; steady_clock's monotony
 is not in the model. <=> over a floating-point count (std::partial_ordering),
 floor, ceil and round, the calendar types (year_month_day and the others),
 time zones and other clocks are not translated yet.
+
+SLV-233  std::filesystem queries
+std::filesystem::exists, is_regular_file, is_directory, is_symlink and
+file_size of a std::filesystem::path, in the overload without a
+std::error_code, shall be translated as any value of their result: what
+the file system holds is not in the model, and Stone assumes no race on
+it. The path is evaluated. Each call may also throw
+std::filesystem::filesystem_error, because the system may report an
+error ([fs.err.report]). The throw goes to a handler of the function that
+catches it (SLV-43): one of std::runtime_error or std::exception, which
+are the handlers STN-175 allows for it, because Stone does not take a
+handler of std::system_error or of filesystem_error itself. Otherwise it is
+a run-time error whose text names the overload with a std::error_code. That overload, the other
+operations and the path operations are not translated yet.

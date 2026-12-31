@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::filesystem queries** (SLV-233). `exists`,
+  `is_regular_file`, `is_directory`, `is_symlink` and `file_size` of a
+  path were "no contract for 'std::filesystem::exists'". They now give any
+  value, or throw `std::filesystem::filesystem_error`. A throw that no
+  handler catches is a finding whose text points to the `std::error_code`
+  overload. A `catch (const std::exception&)` or
+  `catch (const std::runtime_error&)` catches it. A handler of
+  `std::system_error` or `filesystem_error` itself is still refused by
+  Stone.
+
 - **Silver: std::transform and std::copy into std::back_inserter**
   (SLV-230). `std::transform(v.begin(), v.end(), std::back_inserter(r),
   f)` was "std::transform: iterator expression (not translated yet)". It

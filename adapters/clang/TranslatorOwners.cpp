@@ -414,6 +414,11 @@ std::vector<std::string> Translator::stdExceptionChain(const std::string& e) {
     return {e, "std::logic_error", "std::exception"};
   if (e == "std::bad_optional_access" || e == "std::bad_variant_access") return {e, "std::exception"};
   if (e == "std::bad_function_call") return {e, "std::exception"};
+  // [syserr.syserr], [fs.class.filesystem.error]
+  if (e == "std::system_error") return {e, "std::runtime_error", "std::exception"};
+  if (e == "std::filesystem::filesystem_error" || e == "std::filesystem::__cxx11::filesystem_error")
+    return {"std::filesystem::filesystem_error", "std::filesystem::__cxx11::filesystem_error", "std::system_error",
+            "std::runtime_error", "std::exception"};
   if (e == "std::bad_expected_access") return {e, "std::exception"};
   return {e};
 }

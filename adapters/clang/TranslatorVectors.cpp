@@ -846,6 +846,39 @@ std::optional<Text> Translator::stoCall(const CallExpr& c, const FunctionDecl& c
   return Text(out);
 }
 
+// SLV-233: the queries of std::filesystem on a path ([fs.op.funcs]):
+// exists, is_regular_file, is_directory, is_symlink and file_size. What
+// the file system holds is not in the model, so the result is any value.
+// The overloads without a std::error_code throw
+// std::filesystem::filesystem_error when the system reports an error:
+// to a handler that catches it, else a run-time error.
+std::optional<Text> Translator::filesystemQuery(const CallExpr& c, const FunctionDecl& callee) {
+  if (pork::library::projectDeclaration(callee) || callee.getIdentifier() == nullptr) return std::nullopt;
+  const DeclContext* dc = callee.getDeclContext()->getRedeclContext();
+  bool fs = false;
+  for (const DeclContext* d = dc; d != nullptr; d = d->getParent())
+    if (const auto* ns = dyn_cast<NamespaceDecl>(d); ns != nullptr && ns->getName() == "filesystem") fs = true;
+  if (!fs) return std::nullopt;
+  static const std::set<std::string> queries = {"exists", "is_regular_file", "is_directory", "is_symlink",
+                                                "file_size"};
+  const std::string fn = callee.getName().str();
+  if (!queries.contains(fn) || c.getNumArgs() < 1 || pathDecl(c.getArg(0)->getType()) == nullptr)
+    return std::nullopt;
+  const std::string name = "std::filesystem::" + fn;
+  if (c.getNumArgs() != 1)
+    return Text(fail(name + " with a std::error_code (not translated yet)"));
+  TRY(px, expr(c.getArg(0)));
+  QualType rt = c.getType().getCanonicalType();
+  TRY(rct, cType(rt));
+  std::string k = std::to_string(++loops_), r = "pork_fsq" + k;
+  return Text("({ " + discarded(c.getArg(0), px) + "; " +
+              check("!" + nondet("_Bool"),
+                    name + " throws std::filesystem::filesystem_error: the file system reports an error (the "
+                           "overload with a std::error_code reports it without an exception)",
+                    "std::filesystem::filesystem_error") +
+              "; " + rct + " " + r + " = " + nondet(rct) + "; " + r + "; })");
+}
+
 // basic_string(n, c) som värde (SLV-73).
 Text Translator::stringFilled(const ClassTemplateSpecializationDecl& spec, const Expr* n, const Expr* ch) {
   if (auto big = tooLarge("std::string", n)) return fail(*big);
