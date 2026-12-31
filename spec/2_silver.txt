@@ -5049,6 +5049,68 @@ equivalence proofs for functions with declared escaping exits. A
 product assessment shall keep the exceptional clause visible or decline
 the assessment.
 
+A callee with a declared exit that the caller's unit does not define
+keeps both alternatives as follows. A receipt written with --silver
+(STN-228) gives a free function whose declared exit Silver proved, and
+whose conditions call no other function, the level silver with a line
+`throws-if <type>\t<guard>`: the exception type as a qualified name, a
+tab, and the guard as the verdict displays it (SLV-249 above), on one
+line; a guard whose display holds a tab or a line break is not exported
+this way. Its contract in C has only the exceptional signature
+`<contract>__exit(_Bool *pork_raised, ...)`: it checks the precondition,
+and on return either the flag is set and the guard held for the entry
+values, or the flag is clear and the postcondition holds. The
+normal-only name of the contract is not defined, so a caller cannot
+consume it as a plain call. A function with a declared exit whose
+contract cannot be carried (a member function, a condition that calls
+another function) stays at most Stone without a contract, as before.
+The entry keeps the `throws E` assumption where the function has one
+(STN-83: a throw in its body or a propagated exit); a function that only
+declares the permission and never throws gets none.
+
+Identity. The line belongs to the function's contract: wherever a
+receipt's contract is compared or hashed, its type and guard count with
+the C text. Two receipts that give one function contracts differing only
+in the type or only in the guard clash (STN-228), a caller's cached
+Silver answer that used the contract is not reused after either changes,
+and the contract file a receipt yields for a run differs. A test changes
+the type alone and the guard alone, each with the signature and the
+normal contract unchanged, and sees each of these.
+
+Reading. A receipt is read only by the pork version that wrote it
+(STN-228), so a reader that knows no `throws-if` line rejects the
+receipt as written by another version. A receipt entry without the line
+is read as before: an earlier Stone export of a function with a declared
+exit stays Stone without a contract. An entry whose contract defines an
+`__exit` name without a `throws-if` line, or has the line without such a
+contract, or the line on a level below silver, is rejected with the
+reason (exit 2); none of these supplies a normal contract.
+
+A program analysed with the receipt calls such a function through that
+contract as it calls a callee of the analysed sources (SLV-246 to
+SLV-248): the line's type selects the handler or the propagation, and a
+call without that continuation is declined (`call without an exceptional
+continuation for 'f'`). When the caller proves the guard false at the
+call, no handler or declaration is needed (SLV-246). Within one run, a
+call into another translation unit that defines a function with a
+declared exit gets the same: only the units that call such a function
+are translated again, with the callee's type and contract known by its
+exact identity (usr), as SLV-125 does for the steps of other units. The
+flow of such a caller (BRZ-2) depends on what decides the throw, not on
+the guard: a callee with a constant guard whose throw depends on a flag
+gives the caller's outputs a dependence on the flag's argument.
+
+For example, a library defines `count(int n)` with
+`PORK_THROWS_IF(std::runtime_error, n < 0)` and
+`PORK_POST(int r, r == n && r >= 0)`, proved silver. Its receipt
+gives `level silver`, `throws-if std::runtime_error\tn < 0` and only
+the exceptional contract of count. For unrestricted n, a program that
+returns count(n) in a try block and zero from a matching handler proves
+a nonnegative result from the receipt alone, and the same call without
+a handler is declined unless the caller declares the exit itself. A
+caller whose precondition is n >= 0 needs neither. A caller that names
+its parameter k instead of n is checked the same way.
+
 == Examples for SLV-244 to SLV-249 (planned) ==
 
 For `count(int n)` with `PORK_THROWS_IF(std::runtime_error, n < 0)`

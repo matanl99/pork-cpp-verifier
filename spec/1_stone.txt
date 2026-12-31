@@ -6929,7 +6929,9 @@ the program. A receipt written with --silver carries, for each free
 function the library proved silver whose conditions call no other
 function, its contract in C: the precondition checked, the postcondition
 assumed, and what the function may write (its result, `T&` parameters,
-the objects behind its pointers) arbitrary otherwise. Its #line lines name
+the objects behind its pointers) arbitrary otherwise. A function with a
+declared exit (PORK_THROWS_IF) has instead a `throws-if` line and an
+exceptional contract (SLV-249). Its #line lines name
 the library's source by its path relative to the receipt, as a header is
 named, so that the same library built from the same sources in two
 directories has one receipt; the client reads the path from the receipt's
