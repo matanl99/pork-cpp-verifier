@@ -4526,3 +4526,31 @@ that the two ranges of M elements do not overlap. Each range is all of a
 std::vector, std::deque or std::span that is a variable or field, or two
 iterators of one; arithmetic or enumeration elements of one type. As a
 statement; its result ({in1, in2}) is not translated yet.
+
+SLV-232  std::chrono::duration and std::chrono::time_point
+A std::chrono::duration<Rep, std::ratio<N, D>> with an arithmetic Rep shall
+be translated as its count, and a time_point as the count of its duration
+since the clock's epoch, each in a struct of its own. The operations compute
+as libstdc++ does ([time.duration], [time.point]):
+- duration_cast and time_point_cast, and the converting constructors, take
+  the count to the common type of both counts and intmax_t (the floating
+  type when either count is floating) and multiply or divide it by the
+  reduced ratio of the periods. Then they cast it to the target count: an
+  integer wraps, and a floating-point value out of range is a run-time
+  error.
+- +, - and % of two durations, and a time_point plus or minus a duration,
+  convert both counts to the result's duration first. d1 / d2, ==, <, <=,
+  >, >= and <=> compare or divide in the common duration
+  ([time.duration.common]): the common count type, with the gcd of the
+  numerators over the lcm of the denominators.
+- d * s, s * d, d / s and d % s compute in the result's count type.
+- count(), time_since_epoch(), unary + and -, ++, -- and the compound
+  assignments read or update the count.
+Overflow in any of these is a run-time error, and so is division by zero.
+A constant (std::chrono::seconds(3), 3s, milliseconds::zero()) is its
+value. A default-initialized duration has an indeterminate count and is
+not translated; duration{} is 0, and time_point() is the epoch. now() of
+system_clock and steady_clock is any time point; steady_clock's monotony
+is not in the model. <=> over a floating-point count (std::partial_ordering),
+floor, ceil and round, the calendar types (year_month_day and the others),
+time zones and other clocks are not translated yet.

@@ -1712,6 +1712,8 @@ Text Translator::record(const CXXRecordDecl& decl) {
   if (QualType c = adaptedContainer(ctx_.getCanonicalTagType(rd)); !c.isNull()) return cType(c);  // SLV-168
   if (const auto* spec = variantSpec(rd)) return variantStruct(*spec);
   if (const auto* spec = tupleSpec(rd)) return tupleStruct(*spec);
+  if (const auto* spec = durationSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);  // SLV-232
+  if (const auto* spec = timePointSpec(ctx_.getCanonicalTagType(rd))) return chronoStruct(*spec);
   if (const auto* spec = uniqueSpec(ctx_.getCanonicalTagType(rd))) return uniqueStruct(*spec);
   if (const auto* spec = indirectSpec(ctx_.getCanonicalTagType(rd))) return indirectStruct(*spec);
   if (const auto* spec = assocSpec(ctx_.getCanonicalTagType(rd))) return assocStruct(*spec);

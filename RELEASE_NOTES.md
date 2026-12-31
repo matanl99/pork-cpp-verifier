@@ -7,6 +7,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: std::chrono durations and time points** (SLV-232). A
+  function with a `std::chrono::duration` or `time_point` was "type
+  std::chrono::duration<long> (trusted type) is not supported yet". The
+  count is now translated, and conversions and arithmetic compute as
+  libstdc++ does: `duration_cast`, `time_point_cast`, converting
+  constructors, `+ - * / %`, comparisons (also `<=>` over integer counts),
+  `count()`, `time_since_epoch()`, the compound assignments and the
+  literals (`2s + 500ms`). So `duration_cast<milliseconds>(s)` with an
+  unknown `s` is an overflow finding. `steady_clock::now()` and
+  `system_clock::now()` are any time point. Calendar types, `floor`,
+  `ceil`, `round` and floating-point `<=>` are not translated yet.
+
 - **Silver: a class with a std::function member** (SLV-118). A class with
   a `std::function` field could not be translated at all ("type
   std::function<...> (trusted type) is not supported yet"), so not even

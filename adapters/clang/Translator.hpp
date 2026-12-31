@@ -270,6 +270,17 @@ class InputReads : public DynamicRecursiveASTVisitor {
 struct TranslationSignature;
 struct TranslationHarness;
 
+// SLV-232: the period of a std::chrono::duration as a reduced fraction, and
+// a duration's (or time_point's) count type with its period.
+struct ChronoRatio {
+  std::int64_t num;
+  std::int64_t den;
+};
+struct ChronoInfo {
+  QualType rep;
+  ChronoRatio period;
+};
+
 class Translator {
  public:
   Translator(const FunctionDecl& fd, const TranslateOptions& options, const std::set<unsigned>& nonNullParams)
@@ -1036,6 +1047,20 @@ class Translator {
   void externalCall(const FunctionDecl& callee, const std::string& name);
   std::optional<Text> toStringCall(const CallExpr& c, const FunctionDecl& callee);
   std::optional<Text> stoCall(const CallExpr& c, const FunctionDecl& callee);
+  static const ClassTemplateSpecializationDecl* durationSpec(QualType t);
+  static const ClassTemplateSpecializationDecl* timePointSpec(QualType t);
+  static std::optional<ChronoInfo> chronoInfo(QualType t);
+  Text chronoStruct(const ClassTemplateSpecializationDecl& spec);
+  Text chronoCast(QualType from, QualType to, const std::string& x);
+  Text chronoConvert(const std::string& x, const ChronoInfo& from, const ChronoInfo& to);
+  ChronoInfo chronoCommon(const ChronoInfo& a, const ChronoInfo& b) const;
+  Text chronoValue(QualType t, const std::string& count);
+  Text chronoCountAs(const Expr* e, const ChronoInfo& to);
+  std::optional<Text> chronoConstant(const Expr& e);
+  Text chronoConstantValue(const APValue& v, QualType t);
+  Text chronoConstruct(const CXXConstructExpr& c);
+  std::optional<Text> chronoFunction(const CallExpr& c, const FunctionDecl& callee);
+  Text chronoMember(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first);
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);

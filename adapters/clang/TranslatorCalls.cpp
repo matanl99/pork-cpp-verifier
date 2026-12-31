@@ -1200,6 +1200,7 @@ Text Translator::call(const CallExpr& c) {
     if (std::optional<std::string> why = destroysInStd(c, *callee)) return fail(*why);  // SLV-74
   if (pork::library::systemDeclaration(*callee)) {
     if (auto r = variantFunction(c, *callee)) return *r;
+    if (auto r = chronoFunction(c, *callee)) return *r;  // SLV-232
     // SLV-35: two std::allocator objects compare equal ([allocator.globals]).
     if (const OverloadedOperatorKind k = callee->getOverloadedOperator();
         (k == OO_EqualEqual || k == OO_ExclaimEqual) && c.getNumArgs() == 2) {
@@ -1636,6 +1637,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
     return unexpectedConstruct(c, *spec);
   if (const auto* spec = tupleSpec(ctor->getParent())) return tupleConstruct(c, *spec);
   if (uniqueSpec(c.getType()) != nullptr) return uniqueConstruct(c);
+  if (durationSpec(c.getType()) != nullptr || timePointSpec(c.getType()) != nullptr) return chronoConstruct(c);
   // SLV-184, [bitset.cons]: bitset() has every bit 0, bitset(val) bit k of
   // val at position k (0 past the width of unsigned long long).
   if (bitsetSpec(c.getType()) != nullptr && ownedArray(c.getType()) != nullptr && !ctor->isCopyOrMoveConstructor()) {

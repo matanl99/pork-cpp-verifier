@@ -144,6 +144,7 @@ Text Translator::constant(const APValue& v, QualType t) {
       return fail("constant of type " + t.getAsString() + " is not supported");
     return "((signed char)" + llvm::toString(v.getStructField(0).getInt(), 10) + ")";
   }
+  if (v.isStruct() && chronoInfo(t)) return chronoConstantValue(v, t);  // SLV-232
   if (v.isStruct() && stdArraySpec(t) != nullptr) {
     const ConstantArrayType* at = ownedArray(t);
     if (at == nullptr || v.getStructNumFields() != 1) return fail("constant of type " + t.getAsString() + " is not supported");

@@ -166,6 +166,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorArrayIterators.cpp
   adapters/clang/TranslatorExpressions.cpp
   adapters/clang/TranslatorCalls.cpp
+  adapters/clang/TranslatorChrono.cpp
   adapters/clang/TranslatorStatements.cpp
   adapters/clang/LoopCandidates.cpp
   adapters/clang/TranslatorInduction.cpp
