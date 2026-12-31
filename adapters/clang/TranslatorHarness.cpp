@@ -84,6 +84,15 @@ TranslationSignature Translator::describeSignature() const {
 std::expected<void, std::string> Translator::buildHarness(const TranslationSignature& signature,
                                                           TranslationHarness& frame) {
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
+  // SLV-201: inputs whose writable pointer fields may share an object.
+  if (signature.receiver != nullptr && !ctor) {
+    if (auto r = writablePointerAlias(signature.receiverType, "*this"); !r) return std::unexpected(r.error());
+  }
+  for (const ParmVarDecl* p : fd_.parameters()) {
+    QualType t = p->getType().getNonReferenceType();
+    if (t->isPointerType()) t = t->getPointeeType();
+    if (auto r = writablePointerAlias(t, "'" + p->getNameAsString() + "'"); !r) return std::unexpected(r.error());
+  }
   // Signatur.
   auto& params = frame.params;
   auto add = [&](const std::string& p) { params += (params.empty() ? "" : ", ") + p; };

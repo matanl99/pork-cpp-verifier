@@ -387,7 +387,10 @@ class Translator {
   Text ownedValue(const FieldDecl& f, const Expr* e);
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
-  bool observedPointee(QualType pointer);
+  bool observedPointee(QualType pointer, bool writable = false);
+  bool holdsPart(QualType outer, QualType inner, int depth);
+  Text writablePointerAlias(QualType root, const std::string& name);
+  std::map<const FieldDecl*, std::string> aliasedPointers_;  // SLV-201: placeholders, with why
   const FieldDecl* observedPointerRead(const Expr* e);
   const FieldDecl* observedElementRead(const Expr* e);
   Text observedElementDeref(const Expr* e);

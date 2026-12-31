@@ -78,9 +78,9 @@ int local_struct_uninitialized() {
 }
 
 // The pointer field is allowed (STN-172), and the braced initializer
-// makes q.p non-null. A field to a non-const target is not translated.
-// rules: STN-14, STN-172, SLV-117
-// expect: stone: not silver (not supported): cannot translate to C: pointer member 'p' of type int * (not translated yet)
+// makes q.p non-null. A writable pointer field is a pointer in C (SLV-201).
+// rules: STN-14, STN-172, SLV-201
+// expect: silver
 int local_struct_pointer(int v) {
   struct Q {
     int* p;

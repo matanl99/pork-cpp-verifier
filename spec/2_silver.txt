@@ -4098,8 +4098,21 @@ another object that is a copy in C (*this passed as a value) is not
 translated. Not translated either: a comparison with another pointer
 (the model's objects are separate, the caller's may be one), a value of
 another form (a std::get_if pointer, bound to its own local in C), and a
-field to a type that is incomplete (a handle, STN-181), polymorphic, or
-not const (SLV-117).
+field to a type that is incomplete (a handle, STN-181) or polymorphic.
+A writable observing pointer field `T *` (STN-172) of a class is
+translated the same way as a pointer `T *` in C. A write through it is
+the write in C, and the value it is given in the function is that
+value, so an object made in the function is exact. In an input it is
+null or an object of its own, as above. Stone keeps that object apart
+from the function's other parameters and *this, but not from the other
+pointer and reference fields of the same input, nor from the input
+itself (`s.p = &s.v`). So an input (a parameter, the object a pointer
+parameter points to, or *this) is not translated when one of its
+writable pointer fields:
+- is in an element of an array or container;
+- may point to the same object as another of its pointer or reference
+  fields (one type holds the other); or
+- may point to a part of the input's own value.
 A field `const T *p[N]` of a struct of C (STN-260) is an array of such
 pointers in C, each element of an input null or an object of its own as
 above, and indexed as any array (SLV-44: the index below N). A read

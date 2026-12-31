@@ -125,6 +125,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   in a Stone function. Its member functions are still checked where they
   are called. Before, only a const captureless lambda was accepted.
 
+- **Silver: writable pointer members** (SLV-201). A class with an
+  observer pointer `int* p` (STN-172) was "not translated yet" in Silver
+  as soon as a function used the member. Such a member is now a pointer in
+  C, as `const int*` already was. A write through it is checked as any
+  write, and an object made in the function (`Slot s{&a}; *s.p = 3;`) is
+  exact. An input is not translated when one of its writable pointer
+  members may point to the same object as another pointer or reference
+  member of that input, or into the input itself. Stone lets a caller lend
+  one object twice there, and the model would miss the aliasing.
+
 - **Silver: a class with a std::function member** (SLV-118). A class with
   a `std::function` field could not be translated at all ("type
   std::function<...> (trusted type) is not supported yet"), so not even

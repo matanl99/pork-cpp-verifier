@@ -676,15 +676,17 @@ bool Translator::observedPointer(const FieldDecl* f) {
   if (f == nullptr || !f->getType()->isPointerType() || f->getType().isVolatileQualified()) return false;
   if (sharedSpec(f->getType()) || owning_.owning(f)) return false;
   if (pork::library::systemDeclaration(*f->getParent())) return false;
-  return observedPointee(f->getType());
+  if (aliasedPointers_.contains(f)) return false;  // a placeholder (SLV-117)
+  return observedPointee(f->getType(), true);
 }
 
-// The pointer type `const T *` of an observing pointer: T complete, not
-// polymorphic, not void, a function, a pointer or an array.
-bool Translator::observedPointee(QualType pointer) {
+// The pointer type `const T *` of an observing pointer (or `T *` when
+// writable: a field, SLV-201): T complete, not polymorphic, not void, a
+// function, a pointer or an array.
+bool Translator::observedPointee(QualType pointer, bool writable) {
   if (!pointer->isPointerType() || pointer.isVolatileQualified()) return false;
   QualType p = pointer->getPointeeType();
-  if (!p.isConstQualified() || p.isVolatileQualified() || p->isIncompleteType() || p->isVoidType() ||
+  if ((!writable && !p.isConstQualified()) || p.isVolatileQualified() || p->isIncompleteType() || p->isVoidType() ||
       p->isFunctionType() || p->isPointerType() || p->isArrayType() || p->isAtomicType() || p->isMemberPointerType())
     return false;
   const CXXRecordDecl* rd = p->getAsCXXRecordDecl();
@@ -725,7 +727,122 @@ Text Translator::observedPointerType(const FieldDecl& f) { return observedPointe
 
 Text Translator::observedPointerType(QualType pointer) {
   TRY(t, cType(pointer->getPointeeType().getUnqualifiedType()));
-  return "const " + t + " *";
+  return (pointer->getPointeeType().isConstQualified() ? "const " : "") + t + " *";
+}
+
+namespace {
+QualType bare(QualType t) { return t.getNonReferenceType().getCanonicalType().getUnqualifiedType(); }
+}  // namespace
+
+// Whether an object of type outer has a part of type inner (itself, a
+// field, a base, an element; a std template's arguments count as held).
+bool Translator::holdsPart(QualType outer, QualType inner, int depth) {
+  outer = bare(outer);
+  inner = bare(inner);
+  if (outer == inner) return true;
+  if (depth > 8) return true;
+  if (const auto* a = ctx_.getAsArrayType(outer)) return holdsPart(a->getElementType(), inner, depth + 1);
+  const CXXRecordDecl* rd = outer->getAsCXXRecordDecl();
+  if (rd == nullptr || !rd->hasDefinition()) return false;
+  rd = rd->getDefinition();
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::systemDeclaration(*spec)) {
+    for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && holdsPart(a.getAsType(), inner, depth + 1)) return true;
+    return false;
+  }
+  for (const FieldDecl* f : rd->fields())
+    if (!f->getType()->isPointerType() && !f->getType()->isReferenceType() && holdsPart(f->getType(), inner, depth + 1))
+      return true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (holdsPart(b.getType(), inner, depth + 1)) return true;
+  return false;
+}
+
+// SLV-201: an input (a parameter or *this) with a writable pointer field.
+// The caller may let it point to the same object as another pointer or
+// reference field of the same input, or into the input itself (STN-172
+// keeps it apart only from the other parameters and *this). The model
+// gives each field an object of its own, so such an input is not
+// translated when the field's object may be one of those: a field in an
+// element of an array or container (there are several), another field
+// whose object may hold or be held by it, or a part of the input's own
+// value of that type.
+Text Translator::writablePointerAlias(QualType root, const std::string& name) {
+  struct Target {
+    QualType type;
+    bool writable;
+    bool many;
+    const FieldDecl* field;
+  };
+  std::vector<Target> targets;
+  // A recursive type (a field holding its own class) is not translated
+  // anyway; its second visit adds nothing here.
+  std::set<const CXXRecordDecl*> open;
+  bool recursive = false;
+  std::function<void(QualType, bool, int)> walk = [&](QualType t, bool many, int depth) {
+    t = bare(t);
+    if (depth > 8) return;
+    if (const auto* a = ctx_.getAsConstantArrayType(t)) {
+      walk(a->getElementType(), many || a->getSize().getZExtValue() > 1, depth + 1);
+      return;
+    }
+    if (const auto* a = ctx_.getAsArrayType(t)) {
+      walk(a->getElementType(), true, depth + 1);
+      return;
+    }
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr || !rd->hasDefinition()) return;
+    rd = rd->getDefinition();
+    if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::systemDeclaration(*spec)) {
+      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type) walk(a.getAsType(), true, depth + 1);
+      return;
+    }
+    if (library::systemDeclaration(*rd)) return;
+    if (!open.insert(rd).second) {
+      recursive = true;
+      return;
+    }
+    for (const FieldDecl* f : rd->fields()) {
+      QualType ft = f->getType();
+      if (ft->isReferenceType()) {
+        QualType to = ft.getNonReferenceType();
+        targets.push_back({to, !to.isConstQualified(), many, f});
+        walk(to, many, depth + 1);
+      } else if (ft->isPointerType() && observedPointer(f)) {
+        QualType to = ft->getPointeeType();
+        targets.push_back({to, !to.isConstQualified(), many, f});
+        walk(to, many, depth + 1);
+      } else if (!ft->isPointerType()) {
+        walk(ft, many, depth + 1);
+      }
+    }
+    for (const CXXBaseSpecifier& b : rd->bases()) walk(b.getType(), many, depth + 1);
+    open.erase(rd);
+  };
+  walk(root, false, 0);
+  if (recursive) return std::string();  // its own reason follows (cType)
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    const Target& w = targets[i];
+    if (!w.writable || !w.field->getType()->isPointerType()) continue;
+    std::string why = "the writable pointer member '" + w.field->getNameAsString() + "' of " + name;
+    std::string reason;
+    if (w.many) {
+      reason = why + " is in each element of an array or container, and the elements' pointers may point to the "
+                     "same object (not translated yet)";
+    } else if (holdsPart(root, w.type, 0)) {
+      reason = why + " may point into " + name + " itself (not translated yet)";
+    } else {
+      for (std::size_t j = 0; j < targets.size() && reason.empty(); ++j)
+        if (j != i && (holdsPart(targets[j].type, w.type, 0) || holdsPart(w.type, targets[j].type, 0)))
+          reason = why + " may point to the same object as '" + targets[j].field->getNameAsString() +
+                   "' (not translated yet)";
+    }
+    // A placeholder as before (SLV-117): a function that does not use the
+    // field is still translated.
+    if (!reason.empty()) aliasedPointers_.emplace(w.field, reason);
+  }
+  return std::string();
 }
 
 // SLV-201: an input's observing pointer is null or the address of an object
@@ -961,6 +1078,7 @@ bool Translator::nullConstant(const Expr* e) {
 Text Translator::unusedPointerUse(const FieldDecl& f) {
   if (functionMember(&f))  // SLV-118: not called, tested, copied or assigned
     return fail("std::function member '" + f.getNameAsString() + "' used (not translated yet)");
+  if (auto a = aliasedPointers_.find(&f); a != aliasedPointers_.end()) return fail(a->second);
   return fail("pointer member '" + f.getNameAsString() + "' of type " + f.getType().getAsString() +
               " (not translated yet)");
 }
