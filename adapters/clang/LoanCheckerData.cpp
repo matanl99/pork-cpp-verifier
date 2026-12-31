@@ -1099,6 +1099,25 @@ void LoanChecker::ownershipStep(const Stmt* st, State& s) {
   if (!checking_) return;
   if (isa<ReturnStmt>(st) && s.ownerLive)
     fail(nullptr, "local ownership: live owner at return on line " + line(st));
+  // STN-244, local arrays: no element write while a loan into the array is
+  // live (a reference or pointer to an element, or a copy of the owner).
+  if (const auto* op = dyn_cast<BinaryOperator>(st); op && op->isAssignmentOp()) {
+    const auto* a = dyn_cast<ArraySubscriptExpr>(op->getLHS()->IgnoreParenImpCasts());
+    const auto* base = a ? dyn_cast<DeclRefExpr>(a->getBase()->IgnoreParenImpCasts()) : nullptr;
+    if (base && base->getDecl() == ownership_.owner()) {
+      const Root array = rootOf(ownership_.owner(), Root::object);
+      for (const VarDecl* v : liveAt(st, s)) {
+        if (v == ownership_.owner()) continue;
+        auto held = s.find(v);
+        if (held != s.end() &&
+            std::ranges::any_of(held->second, [&](int id) { return loans_[id].place.root == array; })) {
+          fail(nullptr, "local ownership: element written at line " + line(st) + " while '" + v->getNameAsString() +
+                            "' borrows the array");
+          return;
+        }
+      }
+    }
+  }
   const auto* ref = dyn_cast<DeclRefExpr>(st);
   if (!ref) return;
   const auto* v = dyn_cast<VarDecl>(ref->getDecl());

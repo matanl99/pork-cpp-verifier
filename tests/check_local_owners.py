@@ -140,6 +140,18 @@ check("arrays.cpp", {"zero": "stone", "dynamic": "stone",
 check("elements.cpp", {"two": "stone", "stale": reject + "released at line",
                        "inner": reject + "delete requires", "old_ref": reject + "released at line"},
       "--local-owners")
+check("counted.cpp", {"fill": "not-stone: new-expression"})
+check("counted.cpp", {"fill": "stone", "sum": "stone", "count_up": "stone", "count_down": "stone",
+                      "unchecked": "stone", "negative": "stone", "too_long": "stone", "dead_loan": "stone",
+                      "live_reference": reject + "element written at line 60 while 'r' borrows",
+                      "live_pointer": reject + "element written at line 68 while 'b' borrows",
+                      "through_copy": reject + "unsupported statement", "through_address": reject + "unsupported statement",
+                      "counter_written": reject + "unsupported statement in a counted loop",
+                      "nested": reject + "unsupported statement in a counted loop",
+                      "leaves": reject + "unsupported statement in a counted loop",
+                      "postfix": reject + "unsupported loop", "in_outer_loop": reject + "unsupported loop",
+                      "after_release": reject + "released at line 117", "scalar_owner": reject + "unsupported statement"},
+      "--local-owners")
 check("prefix.cpp", {"none": "stone", "complete": "stone", "failure": "stone", "middle": "stone",
                      "throwing_destructor": reject + "array requires", "borrowed_field": reject + "array requires",
                      "global_effect": "not-stone: calls non-stone 'Effect::~Effect'"}, "--local-owners")

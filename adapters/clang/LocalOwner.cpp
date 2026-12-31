@@ -159,8 +159,62 @@ struct Check {
     return true;
   }
 
+  // STN-244, local arrays: `p[i] = v;` or `p[i] op= v;` on an element of the
+  // original owner, or, with an array owner only, on an arithmetic local;
+  // `counter` (a counted for's) is not written.
+  bool assignment(const Stmt* s, const VarDecl* counter = nullptr) const {
+    const auto* op = dyn_cast<BinaryOperator>(s);
+    if (!arrayOwner() || !op || !op->isAssignmentOp() || !value(op->getRHS())) return false;
+    if (element(op->getLHS())) return true;
+    const auto* v = variable(op->getLHS());
+    return v && v != counter && v->isLocalVarDecl() && !v->getType()->isReferenceType() && scalar(v->getType());
+  }
+
+  // STN-244, local arrays: `for (T i = a; i < b; ++i)` (<=, or > and >= with
+  // --i), the counter an integer declared in it.
+  const VarDecl* countedFor(const ForStmt* f) const {
+    if (!f->getInit() || !f->getCond() || !f->getInc() || f->getConditionVariable()) return nullptr;
+    const auto* i = declaration(f->getInit());
+    const auto* cond = dyn_cast<BinaryOperator>(f->getCond()->IgnoreParenImpCasts());
+    const auto* step = dyn_cast<UnaryOperator>(f->getInc()->IgnoreParenImpCasts());
+    if (!i || !i->getType()->isIntegerType() || !value(i->getInit()) || !cond || !step ||
+        variable(cond->getLHS()) != i || !value(cond->getRHS()) || variable(step->getSubExpr()) != i)
+      return nullptr;
+    const bool up = step->getOpcode() == UO_PreInc, down = step->getOpcode() == UO_PreDec;
+    const auto c = cond->getOpcode();
+    return (up && (c == BO_LT || c == BO_LE)) || (down && (c == BO_GT || c == BO_GE)) ? i : nullptr;
+  }
+
+  // The body of the counted for: these assignments, scalar declarations and
+  // if/else with simple scalar conditions; nothing that leaves or releases.
+  std::optional<std::string> loopBody(const Stmt* s, const VarDecl* counter) const {
+    if (const auto* block = dyn_cast<CompoundStmt>(s)) {
+      for (const auto* child : block->body())
+        if (auto why = loopBody(child, counter)) return why;
+      return {};
+    }
+    if (const auto* branch = dyn_cast<IfStmt>(s)) {
+      if (branch->isConsteval() || branch->isConstexpr() || branch->getInit() ||
+          branch->getConditionVariable() || !value(branch->getCond()))
+        return "unsupported condition at line " + line(s);
+      if (auto why = loopBody(branch->getThen(), counter)) return why;
+      if (const auto* other = branch->getElse()) return loopBody(other, counter);
+      return {};
+    }
+    if (assignment(s, counter)) return {};
+    if (const auto* local = declaration(s); local && scalar(local->getType()) && value(local->getInit())) return {};
+    return "unsupported statement in a counted loop at line " + line(s);
+  }
+
   std::optional<std::string> statement(const Stmt* s, bool& fallsThrough) {
     if (!fallsThrough) return "unreachable statement at line " + line(s);
+    if (assignment(s)) return {};
+    if (const auto* f = dyn_cast<ForStmt>(s); f && arrayOwner()) {
+      // It does not combine with the loop extension.
+      const VarDecl* counter = loop ? nullptr : countedFor(f);
+      if (!counter) return "unsupported loop at line " + line(s);
+      return loopBody(f->getBody(), counter);
+    }
     if (const auto* block = dyn_cast<CompoundStmt>(s)) {
       for (const auto* child : block->body())
         if (auto why = statement(child, fallsThrough)) return why;
