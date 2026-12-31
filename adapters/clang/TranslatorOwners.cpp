@@ -4,6 +4,7 @@
 #include "LibraryOrigin.hpp"
 #include "LocalOwner.hpp"
 #include "OwnerAssignment.hpp"
+#include "PortArray.hpp"
 #include "Translator.hpp"
 #include "TypeRules.hpp"
 #include "Lookup.hpp"
@@ -2254,6 +2255,12 @@ Text Translator::record(const CXXRecordDecl& decl) {
         TRY(pt, cType(ref->getPointeeType().getUnqualifiedType()));
         ft = pt + "*";
       }
+    } else if (const auto* method = dyn_cast<CXXMethodDecl>(&fd_);
+               method && method->isConst() && method->getParent() == rd && reads_ && !reads_->contains(f) &&
+               !portArrayTarget(f->getType()).isNull()) {
+      // SLV-98: no access to the array, including through helpers and
+      // invariants. Give it a slot in the record without inventing targets.
+      ft = "unsigned char";
     } else if (owning_.owning(f)) {
       TRY(t, ownedStruct(*f));
       ft = t;
