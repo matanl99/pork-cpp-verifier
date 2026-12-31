@@ -108,7 +108,9 @@ bool Translator::binaryFloat(QualType t) const {
           &ctx_.getFloatTypeSemantics(t) == &llvm::APFloat::IEEEdouble());
 }
 
-std::expected<CFunction, std::string> Translator::run() {
+// The function's C name, and the forms that stop the translation before
+// anything is translated.
+std::expected<void, std::string> Translator::prepareRun() {
   out_.loopGeneratorSkipped = options_.loopGenerator != "off";
   out_.name = cFunctionName(fd_);
   if (const auto* m = dyn_cast<CXXMethodDecl>(&fd_); m && owning_.inferred(m->getParent())) {
@@ -155,6 +157,44 @@ std::expected<CFunction, std::string> Translator::run() {
   if (std::optional<std::string> why = mdspanUse()) return fail(*why);  // SLV-239
   if (std::optional<std::string> why = flatUse()) return fail(*why);  // SLV-186
   if (std::optional<std::string> why = initListUse()) return fail(*why);  // SLV-187
+  return {};
+}
+
+// STN-254: a pointer to an array of variable length is translated where
+// it is `(*a)[k]`, or given to a call (memcpy, memmove and memset on a
+// position in it: Memset.hpp). Why another use is not, or nullopt.
+std::optional<std::string> Translator::variableArrayPointerUse() {
+  std::set<const DeclRefExpr*> allowed;
+  std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
+    if (st == nullptr) return;
+    auto vlaRef = [](const Expr* e) -> const DeclRefExpr* {
+      const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      return d != nullptr && !vlaPointee(d->getType()).isNull() ? d : nullptr;
+    };
+    if (const auto* a = dyn_cast<ArraySubscriptExpr>(st))
+      if (const auto* u = dyn_cast<UnaryOperator>(a->getBase()->IgnoreParenImpCasts()); u && u->getOpcode() == UO_Deref)
+        if (const auto* d = vlaRef(u->getSubExpr())) allowed.insert(d);
+    if (const auto* c = dyn_cast<CallExpr>(st)) {
+      for (const Expr* arg : c->arguments())
+        if (const auto* d = vlaRef(arg)) allowed.insert(d);
+      if (auto m = memcpyWhole(*c); m && m->fromVla) allowed.insert(m->fromVla->array);
+      if (auto w = bufferWrite(*c)) {  // STN-255
+        if (w->to.vla) allowed.insert(w->to.ref);
+        if (w->from && w->from->vla) allowed.insert(w->from->ref);
+      }
+    }
+    if (const auto* d = dyn_cast<DeclRefExpr>(st); d && !vlaPointee(d->getType()).isNull() && !allowed.contains(d))
+      return void(allowed.insert(nullptr));
+    for (const Stmt* k : st->children()) walk(k);
+  };
+  walk(fd_.getBody());
+  if (allowed.contains(nullptr))
+    return "a pointer to an array of variable length used other than as (*a)[k] or an argument (not translated yet)";
+  return std::nullopt;
+}
+
+std::expected<CFunction, std::string> Translator::run() {
+  if (auto ready = prepareRun(); !ready) return std::unexpected(ready.error());
 
   // SLV-39: en konstruktor är en metod på ett objekt som inte är giltigt än.
   const auto* ctor = dyn_cast<CXXConstructorDecl>(&fd_);
@@ -192,37 +232,7 @@ std::expected<CFunction, std::string> Translator::run() {
   const auto* fnTry = dyn_cast_or_null<CXXTryStmt>(fd_.getBody());
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd_.getBody());
   if (body == nullptr && fnTry == nullptr) return fail("a function whose body is not a block");
-  // STN-254: a pointer to an array of variable length is translated where
-  // it is `(*a)[k]`, or given to a call (memcpy, memmove and memset on a
-  // position in it: Memset.hpp).
-  {
-    std::set<const DeclRefExpr*> allowed;
-    std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
-      if (st == nullptr) return;
-      auto vlaRef = [](const Expr* e) -> const DeclRefExpr* {
-        const auto* d = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
-        return d != nullptr && !vlaPointee(d->getType()).isNull() ? d : nullptr;
-      };
-      if (const auto* a = dyn_cast<ArraySubscriptExpr>(st))
-        if (const auto* u = dyn_cast<UnaryOperator>(a->getBase()->IgnoreParenImpCasts()); u && u->getOpcode() == UO_Deref)
-          if (const auto* d = vlaRef(u->getSubExpr())) allowed.insert(d);
-      if (const auto* c = dyn_cast<CallExpr>(st)) {
-        for (const Expr* arg : c->arguments())
-          if (const auto* d = vlaRef(arg)) allowed.insert(d);
-        if (auto m = memcpyWhole(*c); m && m->fromVla) allowed.insert(m->fromVla->array);
-        if (auto w = bufferWrite(*c)) {  // STN-255
-          if (w->to.vla) allowed.insert(w->to.ref);
-          if (w->from && w->from->vla) allowed.insert(w->from->ref);
-        }
-      }
-      if (const auto* d = dyn_cast<DeclRefExpr>(st); d && !vlaPointee(d->getType()).isNull() && !allowed.contains(d))
-        return void(allowed.insert(nullptr));
-      for (const Stmt* k : st->children()) walk(k);
-    };
-    walk(fd_.getBody());
-    if (allowed.contains(nullptr))
-      return fail("a pointer to an array of variable length used other than as (*a)[k] or an argument (not translated yet)");
-  }
+  if (std::optional<std::string> why = variableArrayPointerUse()) return fail(*why);  // STN-254
   std::vector<const Stmt*> stmts;
   if (body != nullptr) stmts.assign(body->body_begin(), body->body_end());
   else stmts.push_back(fnTry);

@@ -312,6 +312,9 @@ class Translator {
   void buildComparison(const TranslationSignature&, const TranslationHarness&, const std::vector<Cond>&,
                        const std::string& proofConditionText);
   void buildRounds();  // DIA-8
+  // run() in stages (TranslatorRun.cpp).
+  std::expected<void, std::string> prepareRun();
+  std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
   const ConstantArrayType* ownedArray(QualType t) const;
   std::pair<std::string, std::string> revLength(const Expr* container, const std::string& o) const;
