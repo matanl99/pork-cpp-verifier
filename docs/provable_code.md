@@ -830,6 +830,42 @@ that the input can reach is not Silver. The cursor may move on while
   `--silver-timeout` or `--silver-memory`), and a later run at the default
   quick level reuses the result from `~/.cache/pork/silver`.
 
+## Prove one function at a time
+
+Run Silver on the project once and save the verdicts. While working, add
+`--silver-function` to focus on one function and the proofs it depends on.
+For example, run the showcase from the repository root.
+
+```sh
+pork --silver --verdicts-out=silver.jsonl examples/showcase/silver.cpp -- -std=c++23 -Iinclude
+pork --silver --silver-function=average_fixed examples/showcase/silver.cpp -- -std=c++23 -Iinclude
+```
+
+Read the reason after the verdict and any `limit:` line below it.
+
+| Reason | What it means | Next step |
+|---|---|---|
+| `relies on the unproven postcondition of 'f'` | The caller's proof relies on the guarantee from `f`. | Prove `f`, then rerun the caller. |
+| `timed out` with a loop or arithmetic hint | The hint points to a possible source of proof cost. | Follow the help ID with `pork --explain=HLP-…` and check the named location. |
+| `timed out` with only time advice | The prover gave no answer within the limit. | Try one focused run with a higher time limit or budget before rewriting. |
+| `model limit` | The proof reached a boundary of the model. | Read the `limit:` line. Use its suggested options when they cover the scope you need. |
+| `not supported` or `not supported yet` | Something the proof needs is missing, such as a contract or a translation. | Read the named reason and address that form. |
+| `precondition of 'f'` after editing a contract | The prover found a call for which the new requirement can fail. | Check whether the new requirement matches the caller's valid inputs before changing the call. |
+
+After changing a contract, re-prove its callers as well. A stronger
+precondition can reject existing calls. A weaker postcondition can remove
+a guarantee a caller needs. Rerun the whole project to find affected
+callers. The cache reuses proofs whose generated programs and prover
+settings still match. A saved timeout can appear with `(cached)` on a
+repeat run. A larger time or memory limit retries cached
+failures that reached the old limit. Use `--silver-slow` to retry them
+with the same limit. [Cache](reference.md#cache)
+
+When counting results from the text report, use lines that start with a
+source location. Progress and summary lines also contain the word
+`silver`. Use `--verdicts-out` for JSONL verdicts and proof limits, and
+`--reasons-out` for structured Stone reasons. [Verdict fields](verdicts.md)
+
 ## For a code generator
 
 The same rules, short enough to give to a language model that writes code for
@@ -848,9 +884,11 @@ Pork to prove:
    no contract can carry the bound, and say in a comment that it is there for
    the proof, since it costs run time.
 6. Contracts compare values with constants, not sums with sums.
-7. Run Silver after each function, not after the whole file. A timeout means
-   the function is too large for the prover, not that it is wrong. Split it
-   before raising the limits.
+7. Save a whole-project Silver run, then use `--silver-function` after each
+   edit. Read the reason and follow its help or limit advice. If the caller
+   relies on an unproved callee, work on the callee first. A timeout leaves the
+   proof unanswered. Re-prove callers after any contract change. Count levels
+   from the verdict records.
 8. A contract states everything a caller relies on afterwards, including what
    stays the same: `PORK_UNCHANGED(t.items.size())` for a size or count of a
    `T&` parameter or `*this`, and `PORK_OLD(e)` in `PORK_POST` for how it

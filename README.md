@@ -206,6 +206,8 @@ dependencies. For the complete data, `--verdicts-out=verdicts.jsonl` and
 `--reasons-out=reasons.jsonl` write [verdicts](docs/verdicts.md) and
 [reasons for failing Stone](docs/reasons.md) to files. They leave the
 text report unchanged.
+See [the focused proof workflow](docs/provable_code.md#prove-one-function-at-a-time)
+for the next step for each kind of reason.
 
 `PORK_STONE` and `PORK_DEPENDS` turn them into requirements: Pork exits
 with status 1 when a marked function is not Stone or breaks its declared
