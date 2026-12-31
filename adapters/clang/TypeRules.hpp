@@ -687,9 +687,48 @@ class TypeRules {
     return {rule.position, rule.range};
   }
 
+  // STN-35, [range.iota.view]: std::ranges::iota_view<I, B> with I an
+  // integer (not bool) and B an integer or std::unreachable_sentinel_t
+  // (`iota_view(4)`, no bound). Its elements are values, and stepping them
+  // runs no code of the program.
+  static bool integerIotaView(const CXXRecordDecl* rd) {
+    const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+    if (spec == nullptr || !pork::library::systemDeclaration(*spec) ||
+        spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::ranges::iota_view" ||
+        spec->getTemplateArgs().size() != 2)
+      return false;
+    auto integer = [](const TemplateArgument& a) {
+      return a.getKind() == TemplateArgument::Type && a.getAsType()->isIntegerType() &&
+             !a.getAsType()->isBooleanType();
+    };
+    const TemplateArgument& b = spec->getTemplateArgs()[1];
+    const CXXRecordDecl* unreachable = b.getKind() == TemplateArgument::Type ? b.getAsType()->getAsCXXRecordDecl() : nullptr;
+    return integer(spec->getTemplateArgs()[0]) &&
+           (integer(b) || (unreachable != nullptr && pork::library::systemDeclaration(*unreachable) &&
+                           unreachable->getQualifiedNameAsString() == "std::unreachable_sentinel_t"));
+  }
+
+  // A member of std::ranges::view_interface<D> with D such an iota_view
+  // ([view.interface]): front, back, empty, operator bool and operator[]
+  // give a value computed from the view's bounds and change nothing.
+  static bool iotaInterfaceRead(const CXXMethodDecl& md) {
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+    if (spec == nullptr || !pork::library::systemDeclaration(*spec) ||
+        spec->getSpecializedTemplate()->getQualifiedNameAsString() != "std::ranges::view_interface" ||
+        spec->getTemplateArgs().size() != 1 || spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+        !integerIotaView(spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl()))
+      return false;
+    if (isa<CXXConversionDecl>(md)) return md.getReturnType()->isBooleanType();
+    if (md.getOverloadedOperator() == OO_Subscript) return true;
+    if (md.getIdentifier() == nullptr) return false;
+    const llvm::StringRef n = md.getName();
+    return n == "front" || n == "back" || n == "empty";
+  }
+
   // STN-37/78: std.txt säger att anropet inte skriver (reads, access). En
   // saknad rad = okänt = skriver (strängare, aldrig osunt).
   bool libraryReads(const FunctionDecl& fd) const {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&fd); md != nullptr && iotaInterfaceRead(*md)) return true;
     if (summaries_ == nullptr) return false;
     LoanRule rule = libraryRule(*summaries_, &fd);
     if (rule.origin.empty()) return false;

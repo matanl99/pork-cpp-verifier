@@ -2230,7 +2230,20 @@ argument of a std call whose result is an integer or a bool
 temporary that lives for the call, nothing the call returns points into
 it, and it is checked as in a range-for; every other code-running argument
 of the call only reads (STN-156), as the loop variable. A view in a
-variable, the pipe syntax elsewhere and iota without a bound are rejected.
+variable, the pipe syntax elsewhere and iota without a bound are rejected,
+except for one form. A std::ranges::iota_view<I, B> whose I is an
+integer (not bool), and whose B is an integer or std::unreachable_sentinel_t
+(`iota_view(4)`, no bound), is a value type ([range.iota.view]): its bounds,
+with values as its elements. It may be a variable made by its constructors
+(precondition value <= bound). size() and empty() may be called on it,
+and so may the members of std::ranges::view_interface that it inherits
+([view.interface]): front() and back() (precondition !empty()),
+operator bool, and operator[] (precondition n < size()). Each gives a
+number and changes nothing, so several of them may be in one expression.
+The preconditions are assumptions for Silver. These calls on any other
+view, or on an iota_view over iterators or a class of the program (whose
+increment is code), are rejected. begin() and end() of an iota_view in a
+variable, and a range-for over one, stay rejected.
 A range-for may also be over `std::views::zip(r1, ..., rn)` or
 `std::views::enumerate(r)` (also `r | std::views::enumerate`) when every
 range is a const std sequence container (vector, array, list, deque,

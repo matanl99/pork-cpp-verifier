@@ -614,6 +614,11 @@ bool Checker::readAccess(const CallExpr& c) {
   ASTContext& ctx = c.getDirectCallee()->getASTContext();
   const auto* method = dyn_cast<CXXMethodDecl>(c.getDirectCallee());
   bool optional = method && stdOptional(method->getParent());
+  // STN-35: front, back and operator[] of an iota_view of integers give
+  // the element as a number (a prvalue), which nothing can write through.
+  if (method != nullptr && TypeRules::iotaInterfaceRead(*method) && c.isPRValue() &&
+      c.getType()->isIntegerType())
+    return true;
   // A position (a pointer, or an iterator or view marked [[gsl::Pointer]])
   // made from the accessor's result points into the same object: it is
   // followed to its own use, which must read too (`std::fill_n(

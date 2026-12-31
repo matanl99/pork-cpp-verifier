@@ -482,6 +482,24 @@ range-for:std::ranges::take_view::begin
 range-for:std::ranges::take_view::end
 range-for:std::ranges::drop_view::begin
 range-for:std::ranges::drop_view::end
+# STN-35, [range.iota.view]: an iota_view<I, B> of integers in a variable
+# is a value: its bounds. I is an integer, and B is an integer or
+# std::unreachable_sentinel_t (`iota_view(4)`, no bound, never empty).
+# Its constructors (precondition value <= bound, an assumption for
+# Silver), size() and empty(), and the view_interface members front,
+# back, empty, operator bool and operator[] ([view.interface]:
+# preconditions !empty() and n < size()). The checker trusts these for
+# such an iota_view only (narrowStdContract). begin and end stay
+# range-for only.
+type std::ranges::iota_view
+std::ranges::iota_view::iota_view
+std::ranges::iota_view::size
+std::ranges::iota_view::empty
+std::ranges::view_interface::front
+std::ranges::view_interface::back
+std::ranges::view_interface::empty
+std::ranges::view_interface::operator bool
+std::ranges::view_interface::operator[]
 # views::zip(r1, ..., rn) and views::enumerate(r) over named const
 # std sequence containers, with a structured binding (STN-35).
 range-for:std::ranges::views::_Zip::operator()

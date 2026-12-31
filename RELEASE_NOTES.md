@@ -7,6 +7,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Stone: std::ranges::iota_view of integers in a variable** (STN-35).
+  `auto i = std::ranges::iota_view(1, 5); i.front()` was "no definition"
+  or "modifies its arguments". An iota_view whose bounds are integers is
+  now a value type. Its constructors, `size`, `empty`, and the inherited
+  `front`, `back`, `operator bool` and `operator[]` are trusted, with
+  their preconditions as assumptions. They change nothing, so several
+  may be in one expression. The same members on any other view, or on an
+  iota_view over iterators, stay rejected. So do `begin` and `end` of an
+  iota_view in a variable, and `std::views::iota` in a variable.
+
 - **Silver: std::mdspan** (SLV-239). `std::mdspan m(s.data(), 2, 2);
   m[1, 1]` was "type std::mdspan<...> (trusted type) is not supported
   yet". A local mdspan with layout_right or layout_left over `data()` of

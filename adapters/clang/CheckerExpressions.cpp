@@ -2195,6 +2195,16 @@ Reason Checker::narrowStdContract(const FunctionDecl& callee) {
   const auto* m = dyn_cast<CXXMethodDecl>(&callee);
   const std::string cls = m != nullptr ? templateOfParent(*m) : "";
   const std::string shown = trustName(callee);
+  // STN-35, [range.iota.view], [view.interface]: iota_view and the
+  // view_interface members are trusted for an iota_view of integers only.
+  // begin and end keep the range-for trust of the view functions.
+  if (m != nullptr && cls == "std::ranges::iota_view" && !TypeRules::integerIotaView(m->getParent()) &&
+      m->getNameAsString() != "begin" && m->getNameAsString() != "end")
+    return "calls '" + shown + "' of a std::ranges::iota_view over a type other than an integer (only an "
+           "iota_view of integers, with an integer bound or none, is trusted outside a range-for)";
+  if (m != nullptr && cls == "std::ranges::view_interface" && !TypeRules::iotaInterfaceRead(*m))
+    return "calls '" + shown + "' of a view other than a std::ranges::iota_view of integers (front, back, "
+           "empty, operator bool and operator[] are trusted for that view only)";
   // [flat.set.cons], [flat.map.cons], [flat.map.modifiers]: with
   // sorted_unique or sorted_equivalent, and in replace(), the containers
   // must already be sorted (and unique); flat_map(keys, values) needs keys
