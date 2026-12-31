@@ -301,6 +301,15 @@ target_compile_options(pork PRIVATE ${PORK_WARNINGS})
 
 # --- Tester ---
 enable_testing()
+add_executable(exit_plans tests/clang/ExceptionalExitTest.cpp)
+target_link_libraries(exit_plans PRIVATE pork_clang)
+target_include_directories(exit_plans PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_compile_definitions(exit_plans PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}")
+add_test(NAME exit_proofs COMMAND Python3::Interpreter -I
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_exit_proofs.py $<TARGET_FILE:exit_plans>
+  ${CMAKE_CURRENT_SOURCE_DIR}/corpus/1429_exit_guards.cpp)
+set_tests_properties(exit_proofs PROPERTIES LABELS silver SKIP_RETURN_CODE 77 TIMEOUT 180)
+
 add_executable(native_integer_plans tests/native_integer_plans.cpp)
 target_link_libraries(native_integer_plans PRIVATE pork_clang)
 target_compile_definitions(native_integer_plans PRIVATE PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}")
@@ -362,6 +371,7 @@ gtest_discover_tests(pork_unit_tests)
 add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp
   tests/clang/TranslationHarnessTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
+add_dependencies(pork_clang_tests exit_plans)
 gtest_discover_tests(pork_clang_tests)
 add_test(NAME throw_tables COMMAND Python3::Interpreter -I
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_throw_tables.py)

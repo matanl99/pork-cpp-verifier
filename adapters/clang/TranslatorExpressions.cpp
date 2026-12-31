@@ -741,7 +741,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
           return fail("throw-expression in a ?: used as a place");
       }
       TRY(ct, cType(c->getType()));
-      return Text("({ __CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + "); __CPROVER_assume(0); " +
+      return Text("({ " + escapeCheck(*te, type) + " __CPROVER_assume(0); " +
                   nondet(ct) + "; })");
     };
     TRY(a, branch(c->getTrueExpr()));

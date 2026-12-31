@@ -290,6 +290,7 @@ class Translator {
 
   // Coordinates translation of one function.
   std::expected<CFunction, std::string> run();
+  bool declaresExit() const { return declaredExit_.has_value(); }
 
  private:
 
@@ -1736,6 +1737,10 @@ class Translator {
 
   // Emitted at each return, after translation of the contracts has finished.
   std::string postCheck_;
+  // SLV-244: the expression is evaluated once, after all preconditions.
+  std::optional<ExceptionalExit> declaredExit_;
+  bool exitScope(const Stmt* s) const;
+  std::string escapeCheck(const CXXThrowExpr& te, const std::string& type);
 
   std::set<std::string> types_;
 

@@ -1020,8 +1020,47 @@ Text Translator::stmt(const Stmt* s) {
               " is not supported (" + s->getStmtClassName() + ")");
 }
 
-// stmt: an expression statement (a throw, std::unreachable, output, or
-// an expression whose value is discarded).
+// SLV-248: keep the first exit proof local. Without shared inputs, a
+// write can only affect the frame. A quiet literal exception is the
+// sole nontrivial object that may cross its boundary.
+bool Translator::exitScope(const Stmt* s) const {
+  if (!s) return true;
+  if (const auto* te = dyn_cast<CXXThrowExpr>(s)) {
+    const Expr* op = te->getSubExpr();
+    if (!op || !quietConstruction(op)) return false;
+    op = op->IgnoreImplicit()->IgnoreParens();
+    if (const auto* cast = dyn_cast<CXXFunctionalCastExpr>(op))
+      op = cast->getSubExpr()->IgnoreImplicit()->IgnoreParens();
+    const auto* ctor = dyn_cast<CXXConstructExpr>(op);
+    return ctor && ctor->getNumArgs() == 1 && isa<StringLiteral>(ctor->getArg(0)->IgnoreParenImpCasts()) &&
+           library::systemDeclaration(*ctor->getConstructor());
+  }
+  if (isa<CallExpr, LambdaExpr, CXXConstructExpr, CXXNewExpr, CXXDeleteExpr, CXXBindTemporaryExpr>(s))
+    return false;
+  if (const auto* ds = dyn_cast<DeclStmt>(s))
+    for (const Decl* decl : ds->decls())
+      if (const auto* v = dyn_cast<VarDecl>(decl))
+        if (!v->hasLocalStorage() || !v->getType()->isIntegralOrEnumerationType()) return false;
+  if (const auto* ref = dyn_cast<DeclRefExpr>(s))
+    if (const auto* v = dyn_cast<VarDecl>(ref->getDecl()))
+      if (v->getType().isVolatileQualified() || (!v->hasLocalStorage() && !v->isUsableInConstantExpressions(ctx_)))
+        return false;
+  for (const Stmt* child : s->children())
+    if (!exitScope(child)) return false;
+  return true;
+}
+
+// SLV-245: a local handler takes precedence. Only an uncaught exact
+// match may leave through the declared exit. All other escapes keep
+// the ordinary SLV-43 assertion.
+std::string Translator::escapeCheck(const CXXThrowExpr& te, const std::string& type) {
+  if (declaredExit_ && te.getSubExpr() &&
+      ctx_.hasSameUnqualifiedType(declaredExit_->type, te.getSubExpr()->getType()))
+    return "__CPROVER_assert(pork_exit_allowed, " + quoted("throw " + type + " outside PORK_THROWS_IF") + ");";
+  return "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");";
+}
+
+// An expression statement such as a throw or a discarded value.
 Text Translator::exprStatement(const Expr* e, const std::string& at) {
   // SLV-43: ett kast (STN-83) är ett körtidsfel i Silver: beviset ska visa
   // att satsen inte nås under förvillkoren (som raise i SPARK). Vägen
@@ -1041,7 +1080,7 @@ Text Translator::exprStatement(const Expr* e, const std::string& at) {
       if (std::optional<std::string> jump = catchJump(thrownClass->getQualifiedNameAsString(), thrownClass))
         return "{\n" + at + *jump + "\n}\n";
     // Ett block: som ensam gren i en if gäller antagandet bara där.
-    return "{\n" + at + "__CPROVER_assert(0, " + quoted("throw " + type + " is reachable") + ");\n__CPROVER_assume(0);\n}\n";
+    return "{\n" + at + escapeCheck(*te, type) + "\n__CPROVER_assume(0);\n}\n";
   }
   // [utility.unreachable]: reaching std::unreachable() is
   // undefined; the proof shows it is not reached, as for a throw.

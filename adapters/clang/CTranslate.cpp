@@ -163,7 +163,13 @@ bool isMemberwiseAssign(const CXXOperatorCallExpr& oc) {
 
 std::expected<CFunction, std::string> translateToC(const FunctionDecl& fd, const TranslateOptions& options,
                                                    const std::set<unsigned>& nonNullParams) {
-  return Translator(fd, options, nonNullParams).run();
+  Translator translator(fd, options, nonNullParams);
+  auto result = translator.run();
+  // Until call continuations and evidence are available, keep the root
+  // proof internal. Neither the ordinary definition nor a contract may
+  // be used to discharge an exceptional dependency.
+  if (translator.declaresExit()) return fail("declared exceptional exits (PORK_THROWS_IF)");
+  return result;
 }
 
 }  // namespace pork

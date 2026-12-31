@@ -1,5 +1,6 @@
 // Coordinate inputs, body and contracts, then emit the requested queries.
 #include "OwnerAssignment.hpp"
+#include "NoReturn.hpp"
 #include "ProofCondition.hpp"
 #include "SilverOwner.hpp"
 #include "Translator.hpp"
@@ -213,8 +214,11 @@ std::expected<void, std::string> Translator::readContractPrologue(RunState& s) {
                   : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
   for (; body != nullptr && s.first < s.stmts.size(); ++s.first) {
     const Stmt* const* it = &s.stmts[s.first];
-    // A normal-only summary would lose the exceptional continuation.
-    if (exceptionalExit(*it)) return fail("declared exceptional exits (PORK_THROWS_IF)");
+    if (auto exit = exceptionalExit(*it)) {
+      if (declaredExit_ || contractOf_) return fail("unsupported exceptional declaration");
+      declaredExit_ = *exit;
+      continue;
+    }
     if (const Expr* bound = proofCondition(*it)) {
       if (sawProofCondition) return fail("only one PORK_PROVED_FOR per function");
       sawProofCondition = true;
@@ -951,6 +955,14 @@ std::expected<CFunction, std::string> Translator::run() {
   if (auto added = addInheritedPreconditions(state); !added) return std::unexpected(added.error());
 
   if (auto saved = addSavedValues(state); !saved) return std::unexpected(saved.error());
+  if (declaredExit_) {
+    for (std::size_t k = state.first; k < state.stmts.size(); ++k)
+      if (!exitScope(state.stmts[k])) return fail("effects or cleanup in a function with a declared exit");
+    TRY(guard, contractExpr(declaredExit_->guard));
+    state.old = lineOf(declaredExit_->guard->getBeginLoc()) + "_Bool pork_exit_allowed = " + guard + ";\n" + state.old;
+    if (declaredNoReturn(fd_))
+      postCheck_ = "__CPROVER_assert(0, \"normal return from a noreturn function\");\n" + postCheck_;
+  }
   TRY(body, translateBody(state));
   state.body = std::move(body);
 
@@ -959,6 +971,13 @@ std::expected<CFunction, std::string> Translator::run() {
   // it is absent from both the ordinary definition and the call contract.
   if (!state.proofConditionText.empty())
     state.gated = "#ifdef PORK_APPLY_PROOF_BOUND\n__CPROVER_assume(" + state.proofConditionText + ");\n#endif\n";
+  if (declaredExit_) {
+    // Standalone proof only. No ordinary definition, call summary,
+    // comparison or receipt can represent both alternatives yet.
+    if (auto built = buildEntries(state, frame); !built) return std::unexpected(built.error());
+    buildSatisfiable(state, frame);
+    return out_;
+  }
   buildDefinition(state, frame);
 
   if (auto built = buildContract(state, frame); !built) return std::unexpected(built.error());
