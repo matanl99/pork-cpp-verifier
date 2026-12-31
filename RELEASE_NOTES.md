@@ -427,6 +427,15 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   of any size, with inputs above `--vector-bound`, in the search for a
   bound, for an overridden method's contract and a comparator's order)
   count such a throw the same way: never an error, and never proved.
+- Silver: a throw that the translation models for `at` of `std::vector`
+  and `std::array`, or `value()` of `std::optional`, in a called function
+  is treated as an explicit throw is (SLV-43): caught by a handler around
+  every call that reaches it, the caller gets `not supported yet` instead
+  of an error. An unmatched handler, a second route without one, a
+  `noexcept` function on the way and another check on the same line stay
+  errors. Such a call without a handler now ends its path, as a throw
+  statement does, so a finding no longer lists the out-of-bounds read
+  that would follow it.
 
 - **--verdicts-out: proof events as the proofs finish.** With `--silver`,
   the file now gets a line as soon as each function's first safety proof
