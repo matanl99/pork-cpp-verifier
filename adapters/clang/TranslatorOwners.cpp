@@ -928,8 +928,15 @@ Text Translator::writablePointerAlias(QualType root, const std::string& name) {
     if (rd == nullptr || !rd->hasDefinition()) return;
     rd = rd->getDefinition();
     if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::systemDeclaration(*spec)) {
-      for (const TemplateArgument& a : spec->getTemplateArgs().asArray())
-        if (a.getKind() == TemplateArgument::Type) walk(a.getAsType(), true, depth + 1);
+      // Count the element once. The allocator and comparator can name
+      // it again without contributing another reference field.
+      if (sequenceSpec(spec)) {
+        walk(optionalValue(*spec), true, depth + 1);
+      } else if (const auto* assoc = assocSpec(t)) {
+        if (QualType value = assocValue(*assoc); !value.isNull()) walk(value, true, depth + 1);
+      } else {
+        for (QualType a : typeArguments(*spec)) walk(a, true, depth + 1);
+      }
       return;
     }
     if (library::systemDeclaration(*rd)) return;
@@ -958,6 +965,26 @@ Text Translator::writablePointerAlias(QualType root, const std::string& name) {
   if (recursive) return std::string();  // its own reason follows (cType)
   for (std::size_t i = 0; i < targets.size(); ++i) {
     const Target& w = targets[i];
+    // SLV-36: context references use their own storage, with sharing
+    // across iterations of an element loop. Neither representation can
+    // account for an alias to another field's target or to owned storage.
+    // A const reference can also observe a write to an owned part.
+    const CXXRecordDecl* target = w.type->getAsCXXRecordDecl();
+    bool port = target != nullptr && target->hasDefinition() && target->getDefinition()->isPolymorphic();
+    if (w.field->getType()->isLValueReferenceType() && !port &&
+        (reads_ == nullptr || reads_->contains(w.field))) {
+      std::string member = "the reference field '" + w.field->getNameAsString() +
+                           (w.many ? "' in elements of " : "' of ") + name;
+      if (holdsPart(root, w.type, 0))
+        return fail(member + " when it may refer into the input itself (not translated yet)");
+      for (std::size_t j = 0; j < targets.size(); ++j) {
+        const auto& other = targets[j];
+        if (j == i || (!w.writable && !other.writable)) continue;
+        if (holdsPart(other.type, w.type, 0) || holdsPart(w.type, other.type, 0))
+          return fail(member + " when it may share storage with '" + other.field->getNameAsString() +
+                      "' (not translated yet)");
+      }
+    }
     if (!w.writable || !w.field->getType()->isPointerType()) continue;
     std::string why = "the writable pointer member '" + w.field->getNameAsString() + "' of " + name;
     std::string reason;

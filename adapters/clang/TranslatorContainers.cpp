@@ -301,7 +301,8 @@ Text Translator::assocStruct(const ClassTemplateSpecializationDecl& spec) {
 
 // Indata: size <= N, size är antalet använda platser, nycklarna olika och
 // elementen giltiga.
-std::string Translator::assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path) {
+std::string Translator::assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path,
+                                   const InputStorage& storage) {
   auto name = cType(ctx_.getCanonicalTagType(&spec));
   if (!name) return "";
   QualType k = assocKey(spec);
@@ -309,7 +310,7 @@ std::string Translator::assocValid(const ClassTemplateSpecializationDecl& spec, 
               n = "pork_an" + std::to_string(loops_);
   auto eq = keyEq(k, assocKeyAt(spec, path + ".data[" + i + "]"), assocKeyAt(spec, path + ".data[" + j + "]"));
   if (!eq) return "";
-  std::string inner = assumeValid(assocValue(spec), path + ".data[" + i + "]");
+  std::string inner = assumeValid(assocValue(spec), path + ".data[" + i + "]", storage.elements(arrayCap()));
   // A multiset or multimap: equal keys may repeat; the seqs are distinct and
   // small, so an insertion's next seq never wraps.
   std::string distinct = "!" + *eq;

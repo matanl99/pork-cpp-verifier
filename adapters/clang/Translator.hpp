@@ -382,7 +382,17 @@ class Translator {
   Text keyMethodCall(const FunctionDecl& fd, const std::string& self, const std::vector<std::string>& args);
   std::optional<Text> stdHashCall(const CallExpr& c, const FunctionDecl& callee, const Expr* object, unsigned first);
   Text assocStruct(const ClassTemplateSpecializationDecl& spec);
-  std::string assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path);
+  // SLV-36: declarations outside the input loops and the maximum
+  // number of visits to a binding site inside all enclosing loops.
+  struct InputStorage {
+    std::string& declarations;
+    std::string capacity;
+    InputStorage elements(const std::string& n) const {
+      return {declarations, capacity.empty() ? n : capacity + " * " + n};
+    }
+  };
+  std::string assocValid(const ClassTemplateSpecializationDecl& spec, const std::string& path,
+                         const InputStorage& storage);
   std::string assocGrowMessage(const ClassTemplateSpecializationDecl& spec) const;
   Text assocPlace(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& key,
                   const std::function<Text(const std::string&)>& init, const std::string& insertedVar);
@@ -989,7 +999,10 @@ class Translator {
   std::optional<Text> seqRelational(const CXXRewrittenBinaryOperator& rw);
   Text visit(const CallExpr& c);
   Text zero(QualType t);
-  std::optional<std::string> viewInInput(QualType t, const std::string& path);
+  std::optional<std::string> viewInInput(QualType t, const std::string& path, const InputStorage& storage);
+  std::string assumeValid(QualType t, const std::string& path, const InputStorage& storage);
+  std::string elementReference(QualType t, const std::string& ct, const std::string& field,
+                               const InputStorage& storage);
   std::string assumeValid(QualType t, const std::string& path);
   std::string nestedInvariants(QualType t, const std::string& value, std::set<std::string>& types, unsigned depth = 0,
                                bool viaReferences = false);

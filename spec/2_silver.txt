@@ -722,8 +722,15 @@ Otherwise `does not satisfy the contract of 'I::f': <finding>`.
 SLV-36  Context references  [allows]
 A context reference (STN-53) shall be a pointer in the C struct; the proof
 shall let it point to a separate object with arbitrary (valid) content,
-distinct from every other input (STN-53 ensures this at every call). Fields
-of base classes shall be part of the struct. In an object the function
+distinct from every other input (STN-53 ensures this at every call).
+Within one input, repeated occurrences of a reference field in elements
+may refer to separate objects or share an object, as when an element is
+copied. The proof shall allow both. Each target shall remain alive after
+element initialization, including through the exit checks (SLV-19).
+If a target can share storage with another reference field or part
+of the input itself and the model cannot account for the effects of
+a write, Silver shall decline the proof.
+Fields of base classes shall be part of the struct. In an object the function
 makes itself (a local, STN-158), the constructor sets the pointer to the
 object it binds (`Counter c(t);` points to t), so a write through the field
 is a write of that object.

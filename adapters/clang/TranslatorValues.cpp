@@ -112,7 +112,8 @@ Text Translator::zero(QualType t) {
 // changes nothing as nothing is written through them. The fuzzer runs the
 // program and makes such a view empty. A span of elements that may be
 // written is left as it was. Nothing for another type.
-std::optional<std::string> Translator::viewInInput(QualType t, const std::string& path) {
+std::optional<std::string> Translator::viewInInput(QualType t, const std::string& path,
+                                                    const InputStorage& storage) {
   const auto* spanSpec = silverSpanSpec(t);
   const auto* view = viewSpec(t);
   if (spanSpec == nullptr && view == nullptr) return std::nullopt;
@@ -134,7 +135,7 @@ std::optional<std::string> Translator::viewInInput(QualType t, const std::string
                     path + ".size " + size + ");\n  " + path + ".data = (" + *ect + " *)malloc(" + room + " * sizeof(" +
                     *ect + "));\n  __CPROVER_assume(" + path + ".data != 0);\n";
   std::string k = "pork_k" + std::to_string(++loops_);
-  std::string inner = assumeValid(et, "((" + *ect + " *)" + path + ".data)[" + k + "]");
+  std::string inner = assumeValid(et, "((" + *ect + " *)" + path + ".data)[" + k + "]", storage.elements(room));
   if (!inner.empty())
     out += "  for (unsigned long " + k + " = 0; " + k + " < " + room + "; ++" + k + ") {\n" + inner + "  }\n";
   return out + "#endif\n";
@@ -268,15 +269,40 @@ std::string Translator::invariantCondition(QualType t, const std::string& value)
 
 // Antaganden om godtyckliga indata: flyttal ändliga, enums inom sitt intervall.
 std::string Translator::assumeValid(QualType t, const std::string& path) {
+  std::string declarations;
+  std::string setup = assumeValid(t, path, {declarations, {}});
+  return declarations + setup;
+}
+
+// SLV-36: a loop-local object would be dead when the program reads the
+// element. Reserve room for one fresh target per visit outside all loops.
+// Copies of an element can also share its reference. Choose an earlier
+// target or initialize a new one, without ever resetting a shared value.
+std::string Translator::elementReference(QualType t, const std::string& ct, const std::string& field,
+                                         const InputStorage& storage) {
+  std::string pool = "pork_r" + std::to_string(++loops_);
+  std::string used = pool + "_used", index = pool + "_index";
+  std::string obj = pool + "[" + index + "]";
+  const std::string& n = storage.capacity;
+  storage.declarations += "  " + ct + " " + pool + "[" + n + " == 0 ? 1ul : " + n + "];\n"
+                          "  unsigned long " + used + " = 0;\n";
+  return "  unsigned long " + index + " = " + nondet("unsigned long") + ";\n"
+         "  if (" + index + " >= " + used + ") {\n"
+         "    " + index + " = " + used + "++;\n"
+         "    " + obj + " = " + nondet(ct) + ";\n" + assumeValid(t, obj, storage) +
+         "  }\n  " + field + " = &" + obj + ";\n";
+}
+
+std::string Translator::assumeValid(QualType t, const std::string& path, const InputStorage& storage) {
   t = t.getCanonicalType();
-  if (QualType c = adaptedContainer(t); !c.isNull()) return assumeValid(c, path);  // SLV-168
+  if (QualType c = adaptedContainer(t); !c.isNull()) return assumeValid(c, path, storage);  // SLV-168
   if (isOrdering(t)) return "  __CPROVER_assume(" + path + " >= -1 && " + path + " <= 1);\n";
-  if (std::optional<std::string> view = viewInInput(t, path)) return *view;
+  if (std::optional<std::string> view = viewInInput(t, path, storage)) return *view;
   if (const auto* at = ownedArray(t)) {
     std::string k = "pork_k" + std::to_string(++loops_);
-    std::string inner = assumeValid(at->getElementType(), path + ".v[" + k + "]");
-    if (inner.empty()) return "";
     std::string n = llvm::toString(at->getSize(), 10, false) + "ul";
+    std::string inner = assumeValid(at->getElementType(), path + ".v[" + k + "]", storage.elements(n));
+    if (inner.empty()) return "";
     return "  for (unsigned long " + k + " = 0; " + k + " < " + n + "; ++" + k + ") {\n" + inner + "  }\n";
   }
   if (const auto* bt = t->getAs<BuiltinType>()) {
@@ -304,44 +330,44 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
            path + " < " + std::to_string(range->second) + "LL);\n";
   }
   if (const auto* spec = optionalSpec(dyn_cast_or_null<CXXRecordDecl>(tag)))
-    return assumeValid(optionalValue(*spec), path + ".v");
+    return assumeValid(optionalValue(*spec), path + ".v", storage);
   if (const auto* spec = complexSpec(t)) {  // SLV-236: finite parts, as a floating-point input
     QualType et = spec->getTemplateArgs()[0].getAsType();
-    return assumeValid(et, path + ".re") + assumeValid(et, path + ".im");
+    return assumeValid(et, path + ".re", storage) + assumeValid(et, path + ".im", storage);
   }
-  if (const auto* spec = assocSpec(t)) return assocValid(*spec, path);
+  if (const auto* spec = assocSpec(t)) return assocValid(*spec, path, storage);
   if (const auto* spec = uniqueSpec(t); spec != nullptr && uniqueArrayElement(*spec) != nullptr) {
     // SLV-146: an array of at most the bound elements, like a std::vector.
     QualType et(uniqueArrayElement(*spec), 0);
     std::string k = "pork_k" + std::to_string(++loops_);
-    std::string inner = assumeValid(et, path + ".data[" + k + "]");
+    std::string inner = assumeValid(et, path + ".data[" + k + "]", storage.elements(arrayCap()));
     std::string out = "  __CPROVER_assume(" + path + ".size <= " + inputBound() + ");\n";
     if (!inner.empty())
       out += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
     return out;
   }
   if (const auto* spec = indirectSpec(t)) {  // SLV-148: as std::unique_ptr
-    std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
+    std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v", storage);
     if (inner.empty()) return "";
     return "  if (" + path + ".has) {\n" + inner + "  }\n";
   }
   if (const auto* spec = uniqueSpec(t)) {
     if (polymorphicPointee(t) != nullptr) return "";  // SLV-190: only has
-    std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v");
+    std::string inner = assumeValid(spec->getTemplateArgs()[0].getAsType(), path + ".v", storage);
     if (inner.empty()) return "";
     return "  if (" + path + ".has) {\n" + inner + "  }\n";
   }
   if (const auto* spec = tupleSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
     std::string out;
     std::vector<QualType> els = tupleElements(*spec);
-    for (std::size_t i = 0; i < els.size(); ++i) out += assumeValid(els[i], path + "." + tupleField(*spec, i));
+    for (std::size_t i = 0; i < els.size(); ++i) out += assumeValid(els[i], path + "." + tupleField(*spec, i), storage);
     return out;
   }
   if (const auto* spec = variantSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
     std::vector<QualType> alts = variantAlternatives(*spec);
     std::string out = "  __CPROVER_assume(" + path + ".index < " + std::to_string(alts.size()) + "ul);\n";
     for (std::size_t k = 0; k < alts.size(); ++k) {
-      std::string inner = assumeValid(alts[k], path + ".u.a" + std::to_string(k));
+      std::string inner = assumeValid(alts[k], path + ".u.a" + std::to_string(k), storage);
       if (!inner.empty()) out += "  if (" + path + ".index == " + std::to_string(k) + "ul) {\n" + inner + "  }\n";
     }
     return out;
@@ -358,7 +384,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
   }
   if (const auto* spec = sequenceSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
     std::string k = "pork_k" + std::to_string(++loops_);
-    std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]");
+    std::string inner = assumeValid(optionalValue(*spec), path + ".data[" + k + "]", storage.elements(arrayCap()));
     // SLV-147: an inplace_vector<T, N> has at most N elements; with N <=
     // --vector-bound that is no bound of the model.
     std::string most;
@@ -395,7 +421,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
             out += observedPointerInput(at->getElementType(), field + ".v[" + std::to_string(k) + "]");
       } else if (f->getType()->isRecordType() || (f->getType()->isArrayType() &&
                                                  f->getType()->getBaseElementTypeUnsafe()->isRecordType()))
-        out += assumeValid(f->getType(), field);
+        out += assumeValid(f->getType(), field, storage);
     }
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag); rd != nullptr && rd->getDefinition())
     for (const FieldDecl* f : allFields(*rd->getDefinition())) {
@@ -414,8 +440,12 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
         QualType pt = ref->getPointeeType().getUnqualifiedType();
         auto ct = cType(pt);
         if (!ct) continue;  // felet står redan i out_ via fail
+        if (!storage.capacity.empty()) {
+          out += elementReference(pt, *ct, field, storage);
+          continue;
+        }
         std::string obj = "pork_r" + std::to_string(++loops_);
-        out += "  " + *ct + " " + obj + " = " + nondet(*ct) + ";\n" + assumeValid(pt, obj) + "  " + field + " = &" + obj +
+        out += "  " + *ct + " " + obj + " = " + nondet(*ct) + ";\n" + assumeValid(pt, obj, storage) + "  " + field + " = &" + obj +
                ";\n";
         continue;
       }
@@ -426,11 +456,11 @@ std::string Translator::assumeValid(QualType t, const std::string& path) {
                  ".size == " + n + " && (" + field + ".has || !" + n + "));\n";
           continue;
         }
-        std::string inner = assumeValid(f->getType()->getPointeeType(), field + ".v");
+        std::string inner = assumeValid(f->getType()->getPointeeType(), field + ".v", storage);
         if (!inner.empty()) out += "  if (" + field + ".has) {\n" + inner + "  }\n";
         continue;
       }
-      out += assumeValid(f->getType(), field);
+      out += assumeValid(f->getType(), field, storage);
     }
   return out;
 }

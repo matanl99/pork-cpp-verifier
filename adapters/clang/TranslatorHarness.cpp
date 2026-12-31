@@ -281,7 +281,7 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
                  ".size <= " + inputBound() + ");\n#ifdef PORK_FUZZ_H\n  " + wrap + " " + d + " = " + nondet(wrap) +
                  ";\n  " + ect + " *" + d + "p = " + d + ".v;\n#else\n  " + ect + " *" + d + "p = (" + ect + " *)malloc(" + h +
                  ".size * sizeof(" + ect + "));\n  __CPROVER_assume(" + d + "p != 0);\n#endif\n";
-      if (std::string inner = assumeValid(et, d + "p[" + k + "]"); !inner.empty())
+      if (std::string inner = assumeValid(et, d + "p[" + k + "]", {harness, arrayCap()}); !inner.empty())
         harness += "  for (unsigned long " + k + " = 0; " + k + " < " + h + ".size; ++" + k + ") {\n" + inner + "  }\n";
       harness += "  " + h + ".data = " + d + "p;\n";
       std::string size = "std::initializer_list size <= " + std::to_string(options_.vectorBound);
@@ -306,7 +306,7 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
       out_.decls.emplace_back(wrap, wrap + " {\n  " + ect + " v[" + arrayCap() + "];\n};\n");
       std::string d = h + "__data";
       std::string k = "pork_k" + std::to_string(++loops_);
-      std::string inner = assumeValid(et, d + ".v[" + k + "]");
+      std::string inner = assumeValid(et, d + ".v[" + k + "]", {harness, arrayCap()});
       harness += "  " + wrap + " " + d + " = " + nondet(wrap) + ";\n";
       if (!inner.empty())
         harness += "  for (unsigned long " + k + " = 0; " + k + " < " + bound() + "; ++" + k + ") {\n" + inner + "  }\n";
