@@ -11,6 +11,7 @@
 #include <set>
 #include <llvm/ADT/SmallString.h>
 #include <chrono>
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <mutex>
@@ -31,6 +32,73 @@ namespace pork::process {
 namespace {
 int registerFile(llvm::StringRef path);
 void unregisterFile(int slot);
+}  // namespace
+
+namespace {
+
+// The CPU seconds of a process from /proc/<pid>/stat: utime + stime, and
+// cutime + cstime of the children it has waited for (the fields after the
+// command name, which may hold spaces, start after the last ')'). Also
+// its process group. Nothing where /proc cannot be read.
+struct CpuSample {
+  double seconds = 0;
+  long group = 0;
+};
+std::optional<CpuSample> processCpu(long pid) {
+  static const long ticks = ::sysconf(_SC_CLK_TCK);
+  if (ticks <= 0) return std::nullopt;
+  const std::string path = "/proc/" + std::to_string(pid) + "/stat";
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return std::nullopt;
+  char buf[1024];
+  const ssize_t n = ::read(fd, buf, sizeof buf - 1);
+  ::close(fd);
+  if (n <= 0) return std::nullopt;
+  buf[n] = '\0';
+  const char* rest = std::strrchr(buf, ')');
+  if (rest == nullptr) return std::nullopt;
+  // rest + 2: field 3 (state); the group is field 5, the times 14 to 17
+  std::vector<long long> fields;
+  const char* p = rest + 2;
+  while (*p != '\0' && fields.size() < 16) {
+    while (*p == ' ') ++p;
+    char* end = nullptr;
+    const long long v = std::strtoll(p, &end, 10);
+    fields.push_back(end == p ? 0 : v);
+    if (end == p)
+      while (*p != '\0' && *p != ' ') ++p;
+    else
+      p = end;
+  }
+  if (fields.size() < 15) return std::nullopt;
+  // fields[0] is the state (not a number), [2] the group, [11..14] the times
+  const long long t = fields[11] + fields[12] + fields[13] + fields[14];
+  return CpuSample{static_cast<double>(t) / static_cast<double>(ticks), static_cast<long>(fields[2])};
+}
+
+// The CPU seconds a run has used: with its own group (setsid), the sum
+// over every live process of the group, which takes in the solvers the
+// prover starts; else the prover's own. Nothing where /proc cannot be read.
+std::optional<double> runCpuSeconds(long pid, bool group) {
+  if (!group) {
+    auto own = processCpu(pid);
+    return own ? std::optional<double>(own->seconds) : std::nullopt;
+  }
+  std::error_code ec;
+  double sum = 0;
+  bool any = false;
+  for (llvm::sys::fs::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+    const llvm::StringRef name = llvm::sys::path::filename(it->path());
+    long other = 0;
+    if (name.getAsInteger(10, other)) continue;
+    if (auto c = processCpu(other); c && c->group == pid) {
+      sum += c->seconds;
+      any = true;
+    }
+  }
+  return any ? std::optional<double>(sum) : std::nullopt;
+}
+
 }  // namespace
 
 TempFile::~TempFile() {
@@ -488,7 +556,17 @@ Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef
     for (int k = 0; k < 200 && ::kill(-pi.Pid, 0) == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   };
   auto started = std::chrono::steady_clock::now();
-  auto deadline = started + std::chrono::seconds(limits.timeoutSeconds);
+  // SLV-240: the limit is CPU time, the prover's and its solvers', so that
+  // a loaded machine gives the same verdict as an idle one. The wall-clock
+  // deadline, four times the limit, ends a run that waits instead of
+  // computing. Where /proc cannot be read, the limit is wall time. Whether
+  // it can be read is pork's own entry: the prover's group is empty until
+  // setsid has run in the child, so a sample may come only after a while
+  // (and is skipped until then).
+  const bool cpuClock = processCpu(::getpid()).has_value();
+  auto deadline = started + std::chrono::seconds(limits.timeoutSeconds) * (cpuClock ? 4 : 1);
+  unsigned polls = 0;
+  double cpuUsed = 0;
   // PORK_PROOF_TIMES=<file>: one line per run that ends by itself (tab
   // separated: prover, label, wall and CPU seconds of the prover and the
   // solvers it waited for, peak MB, exit code), for tests that look for
@@ -523,12 +601,25 @@ Outcome runProcess(llvm::StringRef name, llvm::StringRef program, llvm::ArrayRef
       return {Ending::cancelled, 0, name.str() + " cancelled"};
     }
     const bool exhausted = ProofBudget::expired();
-    if (exhausted || (limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline)) {
+    // /proc every fifth poll (250 ms): a scan of every process is not free.
+    bool cpuOver = false;
+    if (cpuClock && limits.timeoutSeconds != 0 && ++polls % 5 == 0)
+      if (auto c = runCpuSeconds(pi.Pid, static_cast<bool>(setsid))) {
+        cpuUsed = std::max(cpuUsed, *c);
+        cpuOver = cpuUsed >= static_cast<double>(limits.timeoutSeconds);
+      }
+    const bool wallOver = limits.timeoutSeconds != 0 && std::chrono::steady_clock::now() >= deadline;
+    if (exhausted || cpuOver || wallOver) {
       ::kill(pi.Pid, SIGKILL);
       llvm::sys::Wait(pi, std::nullopt, &err, &stats);
       logTime(stats, exhausted ? "budget" : "timeout");
       killGroup();
       if (exhausted) return {Ending::budgetExhausted, 0, ProofBudget::exhausted().message};
+      if (cpuClock && !cpuOver)
+        return {Ending::timedOut, 0,
+                name.str() + " timed out after " + std::to_string(limits.timeoutSeconds * 4) +
+                    " s of wall time without using its " + std::to_string(limits.timeoutSeconds) +
+                    " s of CPU time (raise --silver-timeout)"};
       return {Ending::timedOut, 0,
               name.str() + " timed out after " + std::to_string(limits.timeoutSeconds) + " s (raise --silver-timeout)"};
     }

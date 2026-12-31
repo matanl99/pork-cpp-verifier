@@ -4732,3 +4732,14 @@ r < rank()), size(), empty(), rank() and rank_dynamic() are translated.
 A parameter, result or field of mdspan type, layout_stride, other
 accessors, other data handles, an index given as an array or a span,
 data_handle(), mapping() and stride() are not translated yet.
+
+SLV-240  The prover's time is CPU time
+The time limit of one prover run (--silver-timeout) shall count the CPU
+time of the prover and of every solver it starts (its process group),
+not the time on the clock, so that a run on a loaded machine reaches the
+same verdict as on an idle one. A run that uses less CPU time than the
+limit but is still running after four times the limit on the clock is
+stopped too, as a timeout: "timed out after N s of wall time without
+using its T s of CPU time". Where pork cannot read the CPU time (no
+/proc), the limit is clock time. The function's budget (--silver-budget)
+is clock time.

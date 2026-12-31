@@ -131,7 +131,7 @@ llvm::cl::opt<unsigned> silverBudget(
     "silver-budget", llvm::cl::desc("Active seconds per Silver function (auto: 3 times --silver-timeout, at least 30, 0 disables)"),
     llvm::cl::init(0), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> proverTimeout(
-    "silver-timeout", llvm::cl::desc("Seconds per prover attempt (default: from --silver-effort, quick 10)"),
+    "silver-timeout", llvm::cl::desc("CPU seconds per prover attempt, the prover's and its solvers' (default: from --silver-effort, quick 10)"),
     llvm::cl::init(120), llvm::cl::cat(category));
 llvm::cl::opt<unsigned> stoneJobs(
     "jobs", llvm::cl::desc("Translation units analysed in parallel (default: cores, at most RAM / 2 GB)"),

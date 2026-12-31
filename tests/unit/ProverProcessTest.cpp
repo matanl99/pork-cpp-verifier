@@ -10,7 +10,9 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/ADT/SmallString.h>
 
+#include <chrono>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -53,6 +55,73 @@ TEST(ProverProcess, TempDirIsRemovedAfterTimeout) {
   EXPECT_TRUE(r.error().timedOut);
   ASSERT_TRUE(llvm::StringRef(dir).contains("pork-test-sh-")) << dir;
   EXPECT_FALSE(llvm::sys::fs::exists(dir)) << dir;
+}
+
+namespace {
+
+// sh -c script with the given limit; the error message on a timeout, and
+// the seconds it took on the clock.
+std::pair<std::string, double> timedShell(const std::string& script, unsigned timeout) {
+  auto sh = llvm::sys::findProgramByName("sh");
+  EXPECT_TRUE(static_cast<bool>(sh));
+  if (!sh) return {"", 0};
+  llvm::StringRef args[] = {*sh, "-c", script};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, std::nullopt, std::nullopt};
+  const auto start = std::chrono::steady_clock::now();
+  auto r = pork::process::run("test-sh", *sh, args, redirects, {timeout, 0});
+  const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  EXPECT_FALSE(r.has_value());
+  if (r.has_value()) return {"", took};
+  EXPECT_TRUE(r.error().timedOut);
+  return {r.error().message, took};
+}
+
+}  // namespace
+
+// SLV-240: the limit is the CPU time of the program and of the processes it
+// starts (a solver). Two busy processes use 2 s of CPU time in about 1 s on
+// two cores; on one core in about 2 s. Either way the CPU limit, not the
+// clock backstop at 8 s, ends the run.
+TEST(ProverProcess, TimeLimitIsTheCpuTimeOfTheGroup) {
+  if (!llvm::sys::fs::exists("/proc/self/stat")) GTEST_SKIP() << "no /proc";
+  auto [message, took] = timedShell("(while :; do :; done) & while :; do :; done", 2);
+  EXPECT_NE(message.find("timed out after 2 s"), std::string::npos) << message;
+  EXPECT_LT(took, 6.0);
+}
+
+// A run that waits a little longer than the limit, using no CPU time,
+// ends by itself: the first samples of a new group (before setsid has run
+// in the child) do not switch the limit to the clock.
+TEST(ProverProcess, WaitingJustOverTheLimitFinishes) {
+  if (!llvm::sys::fs::exists("/proc/self/stat")) GTEST_SKIP() << "no /proc";
+  auto sh = llvm::sys::findProgramByName("sh");
+  ASSERT_TRUE(static_cast<bool>(sh));
+  llvm::StringRef args[] = {*sh, "-c", "exec sleep 1.6"};
+  std::optional<llvm::StringRef> redirects[] = {std::nullopt, std::nullopt, std::nullopt};
+  auto r = pork::process::run("test-sh", *sh, args, redirects, {1, 0});
+  ASSERT_TRUE(r.has_value()) << r.error().message;
+  EXPECT_EQ(*r, 0);
+}
+
+// A parent that only waits while its child computes: the child's CPU time
+// is the group's, so the CPU limit ends the run, not the clock.
+TEST(ProverProcess, ChildAloneUsesTheLimit) {
+  if (!llvm::sys::fs::exists("/proc/self/stat")) GTEST_SKIP() << "no /proc";
+  auto [message, took] = timedShell("(while :; do :; done) & wait", 1);
+  EXPECT_NE(message.find("timed out after 1 s"), std::string::npos) << message;
+  EXPECT_EQ(message.find("wall time"), std::string::npos) << message;
+  EXPECT_LT(took, 3.5);
+}
+
+// A run that waits instead of computing is stopped after four times the
+// limit on the clock, with its own message.
+TEST(ProverProcess, WaitingRunStopsAtFourTimesTheLimit) {
+  if (!llvm::sys::fs::exists("/proc/self/stat")) GTEST_SKIP() << "no /proc";
+  auto [message, took] = timedShell("sleep 30", 1);
+  EXPECT_NE(message.find("timed out after 4 s of wall time without using its 1 s of CPU time"), std::string::npos)
+      << message;
+  EXPECT_GE(took, 3.9);
+  EXPECT_LT(took, 10.0);
 }
 
 // En bevisare (och dess lösare) får ingen core-fil: cadical avbryter med

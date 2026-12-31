@@ -7,6 +7,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Stone and Silver
 
+- **Silver: the time limit per proof is CPU time** (SLV-240).
+  `--silver-timeout` counted the seconds on the clock, so on a loaded
+  machine a proof near the limit could time out where it finishes on an
+  idle one, and the verdict depended on the load. The limit now counts
+  the CPU time of the prover and the solvers it starts, read from /proc.
+  A run that stays below the limit in CPU time is still stopped after
+  four times the limit on the clock. `--silver-budget` stays clock time.
+
 - **Stone: std::ranges::iota_view of integers in a variable** (STN-35).
   `auto i = std::ranges::iota_view(1, 5); i.front()` was "no definition"
   or "modifies its arguments". An iota_view whose bounds are integers is

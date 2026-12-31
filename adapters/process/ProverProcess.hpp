@@ -92,7 +92,7 @@ std::string proofLabel(std::string_view program);
 enum class Ending {
   exited,           // the program ended by itself; exitCode is its exit code
   crashed,          // ended by a signal, or could not be waited for
-  timedOut,         // killed at Limits::timeoutSeconds
+  timedOut,         // killed at Limits::timeoutSeconds of CPU time (or four times it of wall time)
   budgetExhausted,  // killed, or not started, at the end of the ProofBudget
   cancelled,        // killed, or not started, by a CancelScope
   notStarted,       // could not be executed
