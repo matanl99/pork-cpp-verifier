@@ -1378,15 +1378,13 @@ class BoundWalk {
   }
 
  private:
-  static constexpr std::size_t kMaxPositions = 64;
-
-  // A position past kMaxPositions is not kept: the bound is then
+  // A position past rangeBoundPositions is not kept: the bound is then
   // exhausted, as past the node budget, so a reversed pair among the
   // dropped ones is not missed (unknown is rejected).
   static void add(Bound& b, const array_positions::Position& p) {
     for (const auto& q : b.positions)
       if (q.key == p.key && q.at == p.at && q.length == p.length) return;
-    if (b.positions.size() >= kMaxPositions) {
+    if (b.positions.size() >= rangeBoundPositions) {
       b.exhausted = true;
       return;
     }

@@ -604,6 +604,10 @@ llvm::cl::opt<unsigned> rangeBoundNodesOpt(
     "range-bound-nodes",
     llvm::cl::desc("Nodes the STN-191 range check walks per bound before it rejects the range (a test hook)"),
     llvm::cl::init(4096), llvm::cl::Hidden, llvm::cl::cat(category));
+llvm::cl::opt<unsigned> rangeBoundPositionsOpt(
+    "range-bound-positions",
+    llvm::cl::desc("Positions the STN-191 range check keeps per bound before it rejects the range (a test hook)"),
+    llvm::cl::init(64), llvm::cl::Hidden, llvm::cl::cat(category));
 llvm::cl::opt<bool> flowOracleOpt(
     "flow-oracle",
     llvm::cl::desc("Try to refute --flow with two runs per output part (needs --flow --silver; a test oracle)"),
@@ -896,6 +900,11 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::rangeBoundNodes = rangeBoundNodesOpt;
   if (rangeBoundNodesOpt.getNumOccurrences() > 0 && !receiptOut.empty()) {
     llvm::errs() << "pork: --range-bound-nodes cannot be combined with receipt output\n";
+    return pork::analysisFailed;
+  }
+  pork::rangeBoundPositions = rangeBoundPositionsOpt;
+  if (rangeBoundPositionsOpt.getNumOccurrences() > 0 && !receiptOut.empty()) {
+    llvm::errs() << "pork: --range-bound-positions cannot be combined with receipt output\n";
     return pork::analysisFailed;
   }
   if (positionIntervalsOpt && !receiptOut.empty()) {
