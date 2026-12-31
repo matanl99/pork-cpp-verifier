@@ -44,6 +44,7 @@ enum class Annotation {
   // Pork's contract functions: they count only on the functions pork's
   // header declares (STN-256).
   pre,            // pork::pre, PORK_PRE
+  throwsIf,       // pork::throws_if, PORK_THROWS_IF
   provedFor,      // pork::proved_for, PORK_PROVED_FOR
   proofValue,     // pork::proof_value
   post,           // pork::post, PORK_POST

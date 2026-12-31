@@ -1949,7 +1949,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
       // a C contract. Say so, so that no one takes it for the contract.
       if (hasAnnotation(*fd, Annotation::trusted))
         for (const Stmt* st : body->body()) {
-          const char* what = preCondition(st) != nullptr ? "PORK_PRE" : postCondition(st) ? "PORK_POST" : nullptr;
+          const char* what = exceptionalExit(st) ? "PORK_THROWS_IF" :
+                             preCondition(st) ? "PORK_PRE" : postCondition(st) ? "PORK_POST" : nullptr;
           if (what == nullptr) continue;
           PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(st->getBeginLoc()));
           if (p.isValid())
@@ -1985,7 +1986,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
     if (const auto* body = dyn_cast_or_null<CompoundStmt>(fd->getBody());
         body != nullptr && (isa<CXXMethodDecl>(fd) || collectPost))
       for (const Stmt* st : body->body()) {
-        if (proofCondition(st) || flowRequirement(st) != nullptr ||
+        if (exceptionalExit(st) || proofCondition(st) || flowRequirement(st) != nullptr ||
             assertMacro(st, ctx_.getSourceManager(), ctx_.getLangOpts()) ||
             disabledAssert(st, ctx_.getSourceManager(), ctx_.getLangOpts()))
           continue;
@@ -1999,10 +2000,12 @@ class Visitor : public DynamicRecursiveASTVisitor {
         }
       }
     // BRZ-6: varje krav i funktionen, och om något står utanför inledningen.
+    bool misplacedExit = false;
     if (fd->hasBody()) {
-      f.declaresDepends = !allRequirements(*fd).empty();
+      const auto requirements = allRequirements(*fd, &misplacedExit);
+      f.declaresDepends = !requirements.empty();
       const FunctionDecl* pattern = fd->getTemplateInstantiationPattern();
-      for (const CallExpr* c : misplacedRequirements(*fd))
+      for (const CallExpr* c : misplacedRequirements(*fd, requirements))
         f.misplacedAt.insert(occurrenceOf(c, pattern != nullptr ? usrOf(*pattern) : std::string()));
       f.misplacedDepends = !f.misplacedAt.empty();
     }
@@ -2018,6 +2021,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
       if (!f.reasons.empty()) f.local = f.reasons.front();
       f.declHashes = dep.declHashes();
     }
+    if (!f.trusted && !f.local && misplacedExit)
+      f.local = "PORK_THROWS_IF must come before all other statements";
     if (!f.trusted && !f.local) f.local = alignmentProblem(*fd);
     if (notes_.stoneStrict && !f.trusted && (!f.local || loans_.allReasons)) {
       if (auto problem = strictConversionProblem(*fd)) {
@@ -2238,9 +2243,10 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
  private:
   // Kraven i kroppen som inte står i kontraktsinledningen.
-  static std::vector<const CallExpr*> misplacedRequirements(const FunctionDecl& fd) {
+  static std::vector<const CallExpr*> misplacedRequirements(const FunctionDecl& fd,
+                                                            const std::vector<const CallExpr*>& requirements) {
     std::vector<const CallExpr*> leading = leadingRequirements(fd), out;
-    for (const CallExpr* c : allRequirements(fd))
+    for (const CallExpr* c : requirements)
       if (std::ranges::find(leading, c) == leading.end()) out.push_back(c);
     return out;
   }
@@ -2259,7 +2265,7 @@ class Visitor : public DynamicRecursiveASTVisitor {
 
   void misplacedInPattern(const FunctionDecl& fd) {
     const SourceManager& sm = ctx_.getSourceManager();
-    for (const CallExpr* c : misplacedRequirements(fd)) {
+    for (const CallExpr* c : misplacedRequirements(fd, allRequirements(fd))) {
       SourceLocation loc = sm.getExpansionLoc(c->getBeginLoc());
       if (pork::library::systemLocation(sm, loc)) continue;
       PresumedLoc p = sm.getPresumedLoc(loc);

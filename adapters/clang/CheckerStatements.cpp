@@ -347,6 +347,61 @@ std::set<const FieldDecl*> Checker::bodyFills(const CXXConstructorDecl& ctor) co
   return out;
 }
 
+namespace {
+bool standardThrowName(const std::string& type) {
+  static const std::set<std::string> allowed = {
+      "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",
+      "std::out_of_range", "std::runtime_error", "std::range_error",     "std::overflow_error",
+      "std::underflow_error"};
+  return allowed.contains(type);
+}
+
+// SLV-244: the guard can observe only integral entry values and constants.
+// Check the syntax even on a short-circuited path. Constant folding could
+// otherwise hide calls or writes in a declaration that no build evaluates.
+bool entryGuard(const Expr* e, const FunctionDecl& fd) {
+  e = e->IgnoreParens();
+  if (e->getType().isVolatileQualified() || !e->getType()->isIntegralOrEnumerationType()) return false;
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e)) {
+    if (const auto* param = dyn_cast<ParmVarDecl>(ref->getDecl())) return param->getDeclContext() == &fd;
+    if (const auto* var = dyn_cast<VarDecl>(ref->getDecl()))
+      return !var->getType()->isReferenceType() && var->isUsableInConstantExpressions(fd.getASTContext());
+    return isa<EnumConstantDecl>(ref->getDecl());
+  }
+  if (const auto* c = dyn_cast<CastExpr>(e))
+    return (c->getCastKind() == CK_LValueToRValue || c->getCastKind() == CK_IntegralCast ||
+            c->getCastKind() == CK_IntegralToBoolean || c->getCastKind() == CK_NoOp) && entryGuard(c->getSubExpr(), fd);
+  if (const auto* op = dyn_cast<BinaryOperator>(e))
+    return !op->isAssignmentOp() && op->getOpcode() != BO_Comma &&
+           entryGuard(op->getLHS(), fd) && entryGuard(op->getRHS(), fd);
+  if (const auto* op = dyn_cast<UnaryOperator>(e))
+    return !op->isIncrementDecrementOp() && entryGuard(op->getSubExpr(), fd);
+  if (const auto* cond = dyn_cast<ConditionalOperator>(e))
+    return entryGuard(cond->getCond(), fd) && entryGuard(cond->getTrueExpr(), fd) &&
+           entryGuard(cond->getFalseExpr(), fd);
+  return isa<IntegerLiteral, CXXBoolLiteralExpr, CharacterLiteral>(e);
+}
+
+Reason throwsIfReason(const FunctionDecl* fd, const ExceptionalExit& exit) {
+  if (!fd || isa<CXXMethodDecl>(fd) || fd->isMain())
+    return "PORK_THROWS_IF requires a free function other than main";
+  const auto* proto = fd->getType()->getAs<FunctionProtoType>();
+  if (!proto || proto->hasDependentExceptionSpec() || proto->isNothrow())
+    return "PORK_THROWS_IF requires a potentially throwing function";
+  for (const ParmVarDecl* p : fd->parameters())
+    if (!p->getType()->isIntegerType() || p->getType().isVolatileQualified())
+      return "PORK_THROWS_IF requires integer or bool parameters by value";
+  if (!fd->getReturnType()->isIntegerType() && !fd->getReturnType()->isVoidType())
+    return "PORK_THROWS_IF requires an integer, bool or void return";
+  const auto* type = exit.type.isNull() ? nullptr : exit.type->getAsCXXRecordDecl();
+  if (!type || !library::systemDeclaration(*type) || !standardThrowName(type->getQualifiedNameAsString()))
+    return "PORK_THROWS_IF requires a standard exception type from <stdexcept>";
+  if (!exit.guard->IgnoreParenImpCasts()->getType()->isBooleanType() || !entryGuard(exit.guard, *fd))
+    return "PORK_THROWS_IF requires a pure boolean guard over entry parameters and constants";
+  return std::nullopt;
+}
+}  // namespace
+
 Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
   // A function-try-block of a function that is not a constructor or a
   // destructor is a try block around the body ([except.pre]/4,
@@ -361,8 +416,14 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
   const auto* cs = dyn_cast_or_null<CompoundStmt>(s);
   if (cs == nullptr) return stmt(s);
   auto it = cs->body_begin();
+  bool sawExit = false;
   for (; it != cs->body_end(); ++it) {
-    if (const Expr* bound = proofCondition(*it)) {
+    if (auto exit = exceptionalExit(*it)) {
+      if (sawExit) return "only one PORK_THROWS_IF per function";
+      sawExit = true;
+      if (auto r = throwsIfReason(fd, *exit)) return r;
+      if (auto r = expr(exit->guard)) return r;
+    } else if (const Expr* bound = proofCondition(*it)) {
       if (!fd) return std::string("PORK_PROVED_FOR in a lambda");
       // The runtime macro uses sizeof. An unsupported proof domain is
       // diagnosed separately and supplies no assumptions to Silver.
@@ -796,10 +857,6 @@ Reason Checker::throwStmt(const CXXThrowExpr& te) {
   // The owner grammar admits only literal throws and cleanup rethrows.
   if (ownership_ && (ownership_->owner() || ownership_->consumes()) &&
       (!te.getSubExpr() || isa<IntegerLiteral>(te.getSubExpr()->IgnoreParens()))) return {};
-  static const std::set<std::string> allowed = {
-      "std::logic_error",  "std::domain_error", "std::invalid_argument", "std::length_error",
-      "std::out_of_range", "std::runtime_error", "std::range_error",     "std::overflow_error",
-      "std::underflow_error"};
   const Expr* op = te.getSubExpr();
   if (op == nullptr) return std::string("rethrow (throw;) (STN-175: a handler may throw a <stdexcept> type, not rethrow)");
   for (;;) {
@@ -814,7 +871,7 @@ Reason Checker::throwStmt(const CXXThrowExpr& te) {
   const CXXRecordDecl* rd = ce != nullptr ? ce->getConstructor()->getParent() : nullptr;
   std::string type = rd != nullptr ? rd->getQualifiedNameAsString() : "";
   if (rd != nullptr && ownException(rd)) return throwOwn(*ce, *rd);
-  if (!allowed.contains(type))
+  if (!standardThrowName(type))
     return std::string("throws something other than a <stdexcept> type with a string literal");
   if (ce->getNumArgs() != 1) return "the argument of " + type + " must be a string literal or a std::string";
   // [std.exceptions]: the constructor from const string& copies the

@@ -213,6 +213,8 @@ std::expected<void, std::string> Translator::readContractPrologue(RunState& s) {
                   : fnTry->getHandler(fnTry->getNumHandlers() - 1)->getHandlerBlock()->getEndLoc();
   for (; body != nullptr && s.first < s.stmts.size(); ++s.first) {
     const Stmt* const* it = &s.stmts[s.first];
+    // A normal-only summary would lose the exceptional continuation.
+    if (exceptionalExit(*it)) return fail("declared exceptional exits (PORK_THROWS_IF)");
     if (const Expr* bound = proofCondition(*it)) {
       if (sawProofCondition) return fail("only one PORK_PROVED_FOR per function");
       sawProofCondition = true;

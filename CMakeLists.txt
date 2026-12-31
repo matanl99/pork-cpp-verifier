@@ -666,6 +666,8 @@ add_test(NAME invariant_unused
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_invariant_unused.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/invariant_unused)
 # PORK_POST(T r, cond) utan r i villkoret: ingen -Wunused-parameter från makrot.
+add_test(NAME throws_if
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_throws_if.py $<TARGET_FILE:pork>)
 add_test(NAME pre_bool
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_pre_bool.py
           $<TARGET_FILE:pork> ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pre_bool)

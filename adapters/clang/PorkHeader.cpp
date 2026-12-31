@@ -81,6 +81,7 @@ namespace {
 std::string_view text(Annotation a) {
   switch (a) {
     case Annotation::pre: return "pork::pre";
+    case Annotation::throwsIf: return "pork::throws_if";
     case Annotation::provedFor: return "pork::proved_for";
     case Annotation::proofValue: return "pork::proof_value";
     case Annotation::post: return "pork::post";
@@ -104,6 +105,7 @@ std::string_view text(Annotation a) {
 bool contractMarker(Annotation annotation) {
   switch (annotation) {
     case Annotation::pre:
+    case Annotation::throwsIf:
     case Annotation::provedFor:
     case Annotation::proofValue:
     case Annotation::post:
@@ -143,7 +145,7 @@ bool porkMark(const clang::Attr& a) {
 namespace {
 
 constexpr Annotation kAnnotations[] = {
-    Annotation::pre,           Annotation::provedFor, Annotation::proofValue,        Annotation::post,
+    Annotation::pre,           Annotation::throwsIf, Annotation::provedFor, Annotation::proofValue, Annotation::post,
     Annotation::unchanged,     Annotation::old,       Annotation::depends,           Annotation::dependsResult,
     Annotation::loopInvariant, Annotation::trusted,   Annotation::stone,             Annotation::invariant,
     Annotation::interfaceContract, Annotation::equivalent, Annotation::queue,        Annotation::effect};

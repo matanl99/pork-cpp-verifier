@@ -4935,14 +4935,15 @@ position, and `{0, 1, 2, 3}` can give one last. A generator of the
 program, std::ranges::shuffle and std::random_shuffle are not
 translated yet.
 
-== Declared exceptional exits (planned) ==
+== Declared exceptional exits ==
 
-The annotation and the six rules below are planned. Until implemented,
-SLV-43 applies unchanged. For programs without the annotation the
-existing rules for local handlers and escaping throws shall still apply.
+Stone checks the declaration in SLV-244. Silver currently declines the
+translation of a function with a declared exit, including when its body
+never throws. Until the planned proofs are implemented, SLV-43 applies
+unchanged to programs without the annotation.
 
 SLV-244  Declaring an exceptional exit
-Planned. Where a free function takes only integer or bool values and
+Where a free function takes only integer or bool values and
 returns an integer, bool or void, Pork shall allow a single
 `PORK_THROWS_IF(E, c)` in its contract prologue, subject to SLV-248.
 E shall name one of the standard exception classes from <stdexcept>
@@ -4954,8 +4955,10 @@ run-time effect.
 
 The condition c shall be a pure boolean expression over by-value entry
 parameters and constants. Reject calls, writes, reads of a result,
-nested contracts and any other inputs. Silver shall prove that evaluating
-c is defined for every input satisfying the preconditions, even on paths
+nested contracts and any other inputs.
+
+Planned. Silver shall prove that evaluating c is defined for every
+input satisfying the preconditions, even on paths
 that never throw. Save its value at entry. For example, `1 / n > 0`
 shall fail when the preconditions admit n = 0.
 

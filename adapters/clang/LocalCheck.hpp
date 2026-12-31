@@ -118,7 +118,8 @@ std::vector<const clang::CallExpr*> leadingRequirements(const clang::FunctionDec
 // BRZ-6: alla PORK_DEPENDS i funktionen (kropp, konstruktorinitierare,
 // lambdor, ej utvärderade uttryck), också de som inte står på tillåten plats.
 // Ett defaultargument räknas inte: det står utanför kroppen (requirementsIn).
-std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& fd);
+// The same traversal can detect SLV-244 declarations hidden in unevaluated operands.
+std::vector<const clang::CallExpr*> allRequirements(const clang::FunctionDecl& fd, bool* misplacedExit = nullptr);
 
 // STN-51: a port accessor, a private, non-virtual member function that
 // returns `I&` or `const I&` and whose body is `return ports_[i];` (or
@@ -133,6 +134,15 @@ const clang::CXXMethodDecl* portAccessorCall(const clang::Expr* e);
 
 // Villkoret i en PORK_PRE-sats (anrop till pork::pre), annars nullptr.
 const clang::Expr* preCondition(const clang::Stmt* s);
+
+// SLV-244: keep the guard separate from the preconditions. Its value
+// cannot be assumed on entry or used to exclude a normal return.
+struct ExceptionalExit {
+  clang::QualType type;
+  const clang::Expr* guard;
+};
+std::optional<ExceptionalExit> exceptionalExit(const clang::Stmt* s);
+
 const clang::Expr* proofCondition(const clang::Stmt* s);
 
 // A PORK_POST statement, read once: the result variable r (nullptr for a

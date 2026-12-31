@@ -127,8 +127,8 @@ std::string displayName(const FunctionDecl& fd) {
 }
 
 bool isContractHelper(const FunctionDecl& fd) {
-  for (Annotation a : {Annotation::pre, Annotation::provedFor, Annotation::post, Annotation::unchanged, Annotation::old, Annotation::depends, Annotation::dependsResult,
-                        Annotation::loopInvariant})
+  for (Annotation a : {Annotation::pre, Annotation::throwsIf, Annotation::provedFor, Annotation::post, Annotation::unchanged,
+                       Annotation::old, Annotation::depends, Annotation::dependsResult, Annotation::loopInvariant})
     if (hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -235,7 +235,7 @@ const CallExpr* statementCall(const Stmt* s) {
 
 bool isRequirementCall(const CallExpr& c) { return calls(c, {Annotation::depends, Annotation::dependsResult}); }
 
-std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
+static std::vector<const CallExpr*> leadingContracts(const FunctionDecl& fd, bool exits) {
   std::vector<const CallExpr*> out;
   const auto* body = dyn_cast_or_null<CompoundStmt>(fd.getBody());
   if (body == nullptr) return out;
@@ -244,7 +244,11 @@ std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
   for (const Stmt* s : body->body()) {
     const CallExpr* c = statementCall(s);
     if (c != nullptr && isRequirementCall(*c)) {
-      out.push_back(c);
+      if (!exits) out.push_back(c);
+      continue;
+    }
+    if (c != nullptr && calls(*c, {Annotation::throwsIf})) {
+      if (exits) out.push_back(c);
       continue;
     }
     if ((c != nullptr && calls(*c, {Annotation::pre, Annotation::provedFor, Annotation::post, Annotation::unchanged})) ||
@@ -314,8 +318,10 @@ class RequirementFinder : public DynamicRecursiveASTVisitor {
  public:
   RequirementFinder() { ShouldVisitLambdaBody = true; ShouldVisitImplicitCode = true; }
   std::vector<const CallExpr*> found;
+  std::vector<const CallExpr*> exits;
   bool VisitCallExpr(CallExpr* c) override {
     if (isRequirementCall(*c)) found.push_back(c);
+    if (exceptionalExit(c)) exits.push_back(c);
     return true;
   }
   // En lokal klass är egna funktioner med egna krav (analyseras för sig).
@@ -332,9 +338,20 @@ class RequirementFinder : public DynamicRecursiveASTVisitor {
 };
 }  // namespace
 
-std::vector<const CallExpr*> allRequirements(const FunctionDecl& fd) {
+std::vector<const CallExpr*> leadingRequirements(const FunctionDecl& fd) {
+  return leadingContracts(fd, false);
+}
+
+std::vector<const CallExpr*> allRequirements(const FunctionDecl& fd, bool* misplacedExit) {
   RequirementFinder finder;
   finder.TraverseDecl(const_cast<FunctionDecl*>(&fd));
+  if (misplacedExit) *misplacedExit = false;
+  if (misplacedExit && !finder.exits.empty()) {
+    const auto leading = leadingContracts(fd, true);
+    *misplacedExit = std::ranges::any_of(finder.exits, [&](const CallExpr* c) {
+      return std::ranges::find(leading, c) == leading.end();
+    });
+  }
   return finder.found;
 }
 
@@ -352,6 +369,20 @@ static const Expr* leadingCondition(const Stmt* s, Annotation annotation) {
 }
 
 const Expr* preCondition(const Stmt* s) { return leadingCondition(s, Annotation::pre); }
+
+// Resolve aliases using the instantiated marker, never the macro spelling.
+std::optional<ExceptionalExit> exceptionalExit(const Stmt* s) {
+  const CallExpr* call = statementCall(s);
+  if (!call || call->getNumArgs() != 1) return std::nullopt;
+  const auto* fd = call->getDirectCallee();
+  if (!fd || !hasAnnotation(*fd, Annotation::throwsIf)) return std::nullopt;
+  const auto* args = fd->getTemplateSpecializationArgs();
+  QualType type;
+  if (args && args->size() == 1 && args->get(0).getKind() == TemplateArgument::Type)
+    type = args->get(0).getAsType().getCanonicalType().getUnqualifiedType();
+  return ExceptionalExit{type, call->getArg(0)};
+}
+
 const Expr* proofCondition(const Stmt* s) {
   const Expr* arg = leadingCondition(s, Annotation::provedFor);
   const auto* size = dyn_cast_or_null<UnaryExprOrTypeTraitExpr>(arg);

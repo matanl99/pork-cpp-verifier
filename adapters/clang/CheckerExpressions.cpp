@@ -924,6 +924,7 @@ Reason Checker::exprBinary(const BinaryOperator* b) {
 }
 
 Checker::ExprPart Checker::exprPorkMacro(const Expr* e) {
+  if (exceptionalExit(e)) return Decided{"PORK_THROWS_IF must come before all other statements"};
   if (proofCondition(e)) return Decided{"PORK_PROVED_FOR must come before all other statements"};
   if (preCondition(e) != nullptr) return Decided{"PORK_PRE must come before all other statements"};
   if (postCondition(e)) return Decided{"PORK_POST must come before all other statements"};

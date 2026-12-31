@@ -146,6 +146,10 @@
 
 #if defined(PORK_ANALYSIS)
 namespace pork {
+// SLV-244: the guard permits an exceptional exit. It is not a precondition.
+// Stone checks the declaration. Silver does not yet prove declared exits.
+template <typename E>
+[[clang::annotate("pork::throws_if")]] constexpr void throws_if(bool) noexcept {}
 [[clang::annotate("pork::pre")]] constexpr void pre(bool) noexcept {}
 [[clang::annotate("pork::proved_for")]] constexpr void proved_for(decltype(sizeof(0))) noexcept {}
 [[clang::annotate("pork::proof_value")]] int proof_value(bool);
@@ -161,6 +165,7 @@ template <typename... T>
 [[clang::annotate("pork::depends_result")]] constexpr void depends_result(const T&...) noexcept {}
 [[clang::annotate("pork::loop_invariant")]] constexpr void loop_invariant(bool) noexcept {}
 }  // namespace pork
+#define PORK_THROWS_IF(E, ...) ::pork::throws_if<E>(__VA_ARGS__)
 #define PORK_PRE(...) ::pork::pre(__VA_ARGS__)
 // Only a fallback proof domain. It never restricts an ordinary call.
 // Keep the operand unevaluated in the analysis CFG as in the runtime header.
@@ -182,8 +187,11 @@ template <typename... T>
 // The condition converts to bool implicitly, as in the analysis (and as a
 // PORK_POST's): an explicit operator bool needs static_cast<bool> in both.
 #define PORK_PROVED_FOR(...) PORK_PRE(__VA_ARGS__)
+#define PORK_THROWS_IF(E, ...) static_cast<void>(sizeof(::pork::detail::throws_if<E>(__VA_ARGS__)))
 #define PORK_PRE(...) static_cast<void>(sizeof(::pork::detail::pre(__VA_ARGS__)))
 namespace pork::detail {
+template <typename E>
+int throws_if(bool);  // only inside sizeof
 int pre(bool);  // only inside sizeof
 // A condition that does not convert to bool implicitly (an explicit
 // operator bool: std::optional, std::unique_ptr, std::function) is a

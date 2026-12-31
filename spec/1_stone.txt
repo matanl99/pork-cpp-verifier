@@ -2582,8 +2582,8 @@ the result denotes the receiver, including in an address comparison
 with this. A value parameter cannot express this identity.
 
 STN-256  Contract functions are pork's  [rejects]
-The contract functions (pork::pre, proved_for, proof_value, post,
-unchanged, old, depends, depends_result, loop_invariant, and the C header's
+The contract functions (pork::pre, throws_if, proved_for, proof_value,
+post, unchanged, old, depends, depends_result, loop_invariant, and the C header's
 pork_detail_pre and pork_detail_loop_invariant) are known by their
 annotation. The annotation shall count only for a function that pork's
 own annotation header, known by its text (STN-128), declares and defines:
