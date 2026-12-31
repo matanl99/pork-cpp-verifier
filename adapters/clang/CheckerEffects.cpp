@@ -504,6 +504,20 @@ bool Checker::readAccess(const CallExpr& c) {
       // A trivial copy from *opt or opt.value() reads the stored value.
       if (optional && ce->getConstructor()->isTrivial() && plainCopy(ce->getConstructor()))
         return true;
+      // A std constructor that gets the result as a pointer to const
+      // (`std::string_view{b.data(), n}`, a std::string from it): it can
+      // only read through it.
+      if (pork::library::systemDeclaration(*ce->getConstructor()) &&
+          pork::library::inStdNamespace(*ce->getConstructor()->getParent())) {
+        const CXXConstructorDecl* ctor = ce->getConstructor();
+        for (unsigned i = 0; i < ce->getNumArgs() && i < ctor->getNumParams(); ++i)
+          if (ce->getArg(i) == child) {
+            QualType t = ctor->getParamDecl(i)->getType();
+            if (t->isPointerType() && t->getPointeeType().isConstQualified() &&
+                !t->getPointeeType()->isPointerType())
+              return true;
+          }
+      }
       // A copy of the iterator into a by-value parameter.
       if (!ce->getConstructor()->isCopyOrMoveConstructor()) return false;
     } else if (const auto* member = dyn_cast<MemberExpr>(p); optional && member) {

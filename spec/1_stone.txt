@@ -1748,7 +1748,11 @@ made from the result (std::next, std::prev, std::find and other reading
 std functions that give a position, `it + n`, `it - n`, `*it`) points
 into the same object and is followed to its own use, which must read in
 the same way: `std::fill_n(std::next(v.begin()), 1, 7)` writes through
-it. The
+it. std::make_reverse_iterator gives such a position too. A constructor
+of a class in namespace std that takes the result as a pointer to const
+(`std::string_view{b.data(), n}`, `std::string(a.data(), n)`) only reads
+through it: one pointer level, `const T*` with T not itself a pointer.
+The
 customization point objects std::ranges::begin, end, cbegin and cend are
 such accessors, as std::begin, when their range is a built-in array or a
 std class whose own member says so: on the program's own class they call

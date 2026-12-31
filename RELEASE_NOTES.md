@@ -103,6 +103,16 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   use. `std::fill(std::next(v.begin()), std::prev(v.end()), 7)` as a
   statement stays accepted.
 
+- **Stone: more accessor results count as reads** (STN-21). On a
+  non-const object, `std::cout << std::string_view{b.data(), n}`,
+  `std::string_view{a.data()}.size() + a.size()` and
+  `std::copy(std::make_reverse_iterator(v.end()),
+  std::make_reverse_iterator(v.begin()), out)` are accepted: a std
+  constructor taking the result as a pointer to const only reads through
+  it, and std::make_reverse_iterator gives a position followed to its use
+  as std::next is. A write through that position (std::fill_n) is still
+  rejected.
+
 - **Silver: std::stoi and the other string-to-number functions**
   (SLV-169). `std::stoi(s)` was "type unsigned long * is not supported"
   because of its default `pos` argument. stoi, stol, stoll, stoul,
