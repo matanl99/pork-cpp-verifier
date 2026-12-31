@@ -2,8 +2,10 @@
 // same as near the top.
 
 // std-trust: builtin
+#include <algorithm>
 #include <future>
 #include <span>
+#include <vector>
 //
 // STN-112, [class.cdtor]/6: a dynamic_cast in a constructor of a class whose
 // operand is of an unrelated type, however deeply it is nested in the
@@ -127,3 +129,46 @@ int overlap_through_70_references() {
   g.get();
   return a[0];
 }
+
+// STN-177: a comparator's operator() and an element's operator< are
+// found through any number of bases.
+struct Tie0 {
+  // rules: STN-177
+  // expect: stone
+  bool operator()(int a, int b) const { return a <= b; }
+};
+struct Tie1 : Tie0 {};
+struct Tie2 : Tie1 {};
+struct Tie3 : Tie2 {};
+struct Tie4 : Tie3 {};
+struct Tie5 : Tie4 {};
+struct Tie6 : Tie5 {};
+struct Tie7 : Tie6 {};
+struct Tie8 : Tie7 {};
+struct Tie9 : Tie8 {};
+struct Tie10 : Tie9 {};
+
+// rules: STN-177
+// expect: not-stone: calls std::sort with the comparator 'Tie0::operator()' (a <= b), which is not a strict weak ordering
+void sort_by_tenth_base(std::vector<int>& v) { std::sort(v.begin(), v.end(), Tie10{}); }
+
+struct Rank0 {
+  int k = 0;
+  // rules: STN-177
+  // expect: stone
+  bool operator<(const Rank0& o) const { return k <= o.k; }
+};
+struct Rank1 : Rank0 {};
+struct Rank2 : Rank1 {};
+struct Rank3 : Rank2 {};
+struct Rank4 : Rank3 {};
+struct Rank5 : Rank4 {};
+struct Rank6 : Rank5 {};
+struct Rank7 : Rank6 {};
+struct Rank8 : Rank7 {};
+struct Rank9 : Rank8 {};
+struct Rank10 : Rank9 {};
+
+// rules: STN-177
+// expect: not-stone: calls std::sort, which compares by 'Rank0::operator<' (a <= b), which is not a strict weak ordering
+void sort_tenth_base(std::vector<Rank10>& v) { std::sort(v.begin(), v.end()); }

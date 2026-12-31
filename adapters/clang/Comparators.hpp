@@ -164,9 +164,12 @@ inline std::optional<std::string> writingParameter(const clang::FunctionDecl& f)
 // the call operators of a function object class as name lookup
 // finds them: in the class (a `using Base::operator()` included), else in its
 // bases; every instance of a template operator().
-inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clang::FunctionDecl*>& out, int depth = 0) {
-  if (rd == nullptr || !rd->hasDefinition() || depth > 8) return;
+// Every base at any depth, each once.
+inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clang::FunctionDecl*>& out,
+                          std::set<const clang::CXXRecordDecl*>& seen) {
+  if (rd == nullptr || !rd->hasDefinition()) return;
   rd = rd->getDefinition();
+  if (!seen.insert(rd).second) return;
   clang::DeclarationName name = rd->getASTContext().DeclarationNames.getCXXOperatorName(clang::OO_Call);
   bool found = false;
   for (const clang::NamedDecl* d : rd->lookup(name)) {
@@ -177,8 +180,11 @@ inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clan
       for (const clang::FunctionDecl* spec : t->specializations()) out.push_back(spec);
   }
   if (found) return;
-  for (const clang::CXXBaseSpecifier& b : rd->bases())
-    callOperators(b.getType()->getAsCXXRecordDecl(), out, depth + 1);
+  for (const clang::CXXBaseSpecifier& b : rd->bases()) callOperators(b.getType()->getAsCXXRecordDecl(), out, seen);
+}
+inline void callOperators(const clang::CXXRecordDecl* rd, std::vector<const clang::FunctionDecl*>& out) {
+  std::set<const clang::CXXRecordDecl*> seen;
+  callOperators(rd, out, seen);
 }
 
 // the comparing functions of a class: a lambda's call operator (every
@@ -274,7 +280,7 @@ inline std::vector<const clang::FunctionDecl*> userOrdering(const clang::CXXReco
   auto collect = [&](clang::OverloadedOperatorKind op) {
     clang::DeclarationName name = ctx.DeclarationNames.getCXXOperatorName(op);
     const clang::CXXRecordDecl* cls = rd;
-    for (int depth = 0; cls != nullptr && depth < 8; ++depth) {
+    while (cls != nullptr) {  // a chain of single bases, to its end
       bool found = false;
       for (const clang::NamedDecl* d : cls->lookup(name)) found = true, take(d);
       if (found || cls->getNumBases() != 1) break;

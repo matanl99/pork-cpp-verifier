@@ -2620,7 +2620,7 @@ Reason Checker::boundaryUse(const Expr* e, const std::string& what) {
 // its own: `std::ranges::sort(v, le);`).
 const CallExpr* Checker::currentCall(const FunctionDecl& callee) const {
   const Expr* e = currentExpr_;
-  for (int depth = 0; e != nullptr && depth < 8; ++depth) {
+  while (e != nullptr) {  // each step goes into a child
     e = e->IgnoreParenImpCasts();
     if (const auto* c = dyn_cast<CallExpr>(e))
       return c->getDirectCallee() != nullptr &&
