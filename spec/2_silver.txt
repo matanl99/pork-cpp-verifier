@@ -2255,7 +2255,7 @@ to null (default member initializer, member initializer, initializer list).
 Every other use is not translated: initialization from another pointer,
 assignment, comparison of two pointers, and reading through the pointer.
 
-SLV-118  std::shared_ptr members as placeholders
+SLV-118  std::shared_ptr and std::function members as placeholders
 A std::shared_ptr field shall be translated as a placeholder (SLV-117),
 and every use of the field shall not be translated, null tests included.
 Dropping the last reference runs the target's destructor or a deleter that
@@ -2267,6 +2267,13 @@ class, or calls a library function that may change one (a non-const member
 function other than an accessor such as operator[], at, front or begin, or
 a function taking it by non-const reference). A function of the program
 that does so is found when it is translated itself.
+A std::function field (not a reference, and not a local std::function,
+SLV-174) shall be treated the same way, because copying one may allocate
+and throw, and destroying one runs its target's destructor. Every use of
+the field is not translated: a call, a test (operator bool), a copy and an
+assignment. So a call through it is never given a result. An object
+holding such a field (in a field, a base, or a standard container) is not
+created, copied, assigned or destroyed by a translated function.
 
 SLV-119  A second proof above the bound
 A proof whose model is bounded (SLV-85: inputs of at most --vector-bound

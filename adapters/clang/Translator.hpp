@@ -387,6 +387,8 @@ class Translator {
   bool addressOfCopy(const Expr* e);
   static bool sharedSpec(QualType t);
   bool holdsShared(QualType t);
+  static bool functionMember(const FieldDecl* f);
+  bool holdsFunctionMember(QualType t);
   std::optional<std::string> sharedLifetime();
   // SLV-185: std::valarray, only as local variables used through members.
   std::optional<std::string> valarrayUse();
@@ -1621,6 +1623,7 @@ class Translator {
   // A statement's reach marker, kept when the statement is translated again.
   std::map<const Stmt*, unsigned> reachIds_;
   std::map<const CXXRecordDecl*, bool> holdsShared_;
+  std::map<const CXXRecordDecl*, bool> holdsFunctionMember_;
 
   // SLV-118
   bool allowUnusedPointer_ = false;

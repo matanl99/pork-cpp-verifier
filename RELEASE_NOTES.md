@@ -5,6 +5,18 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Stone and Silver
+
+- **Silver: a class with a std::function member** (SLV-118). A class with
+  a `std::function` field could not be translated at all ("type
+  std::function<...> (trusted type) is not supported yet"), so not even
+  its accessors were Silver. The field is now a placeholder, as a
+  `std::shared_ptr` field is: functions that only read the other members
+  are proved. Every use of the field, and every function that creates,
+  copies, assigns or destroys such an object (its constructor too), stays
+  untranslated: "of type holding a std::function member (not translated
+  yet)".
+
 ### Changes to the output
 
 - **Silver: the memory limit is named when cbmc's first error has no

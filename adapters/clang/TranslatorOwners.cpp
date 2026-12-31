@@ -3,6 +3,7 @@
 #include "LibraryOrigin.hpp"
 #include "OwnerAssignment.hpp"
 #include "Translator.hpp"
+#include "TypeRules.hpp"
 #include "Lookup.hpp"
 
 using namespace clang;
@@ -648,7 +649,7 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
 // the field (read, write, initialization, comparison) is not translated.
 bool Translator::unusedPointer(const FieldDecl* f) {
   if (f == nullptr) return false;
-  if (sharedSpec(f->getType())) return true;  // SLV-118
+  if (sharedSpec(f->getType()) || functionMember(f)) return true;  // SLV-118
   // std::from_chars_result::ptr has its own model.
   if (fromCharsResult(ctx_.getCanonicalTagType(f->getParent()))) return false;
   return f->getType()->isPointerType() && !owning_.owning(f) && !observedPointer(f);
@@ -729,6 +730,19 @@ std::string Translator::observedPointerInput(QualType pointer, const std::string
          nondet("_Bool") + " ? " + o + " : 0;\n  }\n";
 }
 
+namespace {
+// A std template may hold its arguments' objects through pointers the
+// fields do not show (std::vector<T>): its type arguments count, except
+// for templates that only refer to objects.
+bool holdsArguments(const ClassTemplateSpecializationDecl& spec) {
+  if (!library::inStdNamespace(spec)) return false;
+  static const std::set<std::string> refers{"span", "basic_string_view", "reference_wrapper", "less",
+                                            "greater", "equal_to", "hash", "allocator", "default_delete"};
+  const std::string n = spec.getName().str();
+  return !refers.contains(n) && n.find("iterator") == std::string::npos;
+}
+}  // namespace
+
 // SLV-118: std::shared_ptr<T>.
 bool Translator::sharedSpec(QualType t) {
   if (t.isNull()) return false;
@@ -748,18 +762,10 @@ bool Translator::holdsShared(QualType t) {
   if (auto it = holdsShared_.find(rd); it != holdsShared_.end()) return it->second;
   holdsShared_[rd] = false;  // a recursive type is found through its other parts
   bool r = false;
-  // A std template may hold its arguments' objects through pointers the
-  // fields do not show (std::vector<T>): its type arguments count, except
-  // for templates that only refer to objects. The fields of any other
-  // template show what it holds.
-  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && library::inStdNamespace(*rd)) {
-    static const std::set<std::string> refers{"span", "basic_string_view", "reference_wrapper", "less",
-                                              "greater", "equal_to", "hash", "allocator", "default_delete"};
-    const std::string n = spec->getName().str();
-    if (!refers.contains(n) && n.find("iterator") == std::string::npos)
-      for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::shared_ptr<T>>
-        if (holdsShared(a)) r = true;
-  }
+  // The fields of a template that is not std's show what it holds.
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && holdsArguments(*spec))
+    for (QualType a : typeArguments(*spec))  // a pack too: std::tuple<std::shared_ptr<T>>
+      if (holdsShared(a)) r = true;
   for (const CXXBaseSpecifier& b : rd->bases())
     if (holdsShared(b.getType())) r = true;
   for (const FieldDecl* f : rd->fields())
@@ -768,19 +774,53 @@ bool Translator::holdsShared(QualType t) {
   return r;
 }
 
+// SLV-118: a std::function member (not a local std::function, SLV-174).
+bool Translator::functionMember(const FieldDecl* f) {
+  return f != nullptr && localcheck::TypeRules::stdFunction(f->getType()) && !f->getType()->isReferenceType();
+}
+
+// A type whose objects hold a std::function member: in a field, of a
+// field's or base's type, or of a std template's argument (holdsShared).
+bool Translator::holdsFunctionMember(QualType t) {
+  t = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  if (const auto* at = ctx_.getAsArrayType(t)) return holdsFunctionMember(at->getElementType());
+  const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return false;
+  if (auto it = holdsFunctionMember_.find(rd); it != holdsFunctionMember_.end()) return it->second;
+  holdsFunctionMember_[rd] = false;  // a recursive type is found through its other parts
+  bool r = false;
+  if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd); spec != nullptr && holdsArguments(*spec))
+    for (QualType a : typeArguments(*spec))
+      if (holdsFunctionMember(a)) r = true;
+  for (const CXXBaseSpecifier& b : rd->bases())
+    if (holdsFunctionMember(b.getType())) r = true;
+  for (const FieldDecl* f : rd->fields())
+    if (functionMember(f) || holdsFunctionMember(f->getType())) r = true;
+  holdsFunctionMember_[rd] = r;
+  return r;
+}
+
 // SLV-118: a std::shared_ptr member is a placeholder, and nothing may drop
 // a reference: the last one runs the target's destructor or a deleter the
 // type does not show. So no object that holds a shared_ptr is created,
 // copied, assigned or destroyed by the function.
 std::optional<std::string> Translator::sharedLifetime() {
-  const std::string why = " of type holding a std::shared_ptr (not translated yet)";
+  // A std::function member is a placeholder too: copying it may allocate
+  // and throw, and destroying it runs the target's destructor.
+  std::string why;
+  auto held = [&](QualType t) {
+    if (holdsShared(t)) why = " of type holding a std::shared_ptr (not translated yet)";
+    else if (holdsFunctionMember(t)) why = " of type holding a std::function member (not translated yet)";
+    else return false;
+    return true;
+  };
   if (const auto* md = dyn_cast<CXXMethodDecl>(&fd_);
       md != nullptr && (isa<CXXConstructorDecl>(md) || isa<CXXDestructorDecl>(md)) &&
-      holdsShared(ctx_.getCanonicalTagType(md->getParent())))
+      held(ctx_.getCanonicalTagType(md->getParent())))
     return std::string(isa<CXXConstructorDecl>(md) ? "constructor" : "destructor") + why;
   for (const ParmVarDecl* p : fd_.parameters())
-    if (!p->getType()->isReferenceType() && holdsShared(p->getType())) return "parameter by value" + why;
-  if (holdsShared(fd_.getReturnType())) return "return value" + why;
+    if (!p->getType()->isReferenceType() && held(p->getType())) return "parameter by value" + why;
+  if (held(fd_.getReturnType())) return "return value" + why;
   if (!fd_.hasBody()) return std::nullopt;
   std::optional<std::string> out;
   std::function<void(const Stmt*)> walk = [&](const Stmt* st) {
@@ -809,22 +849,22 @@ std::optional<std::string> Translator::sharedLifetime() {
       for (const Decl* d : ds->decls())
         if (const auto* vd = dyn_cast<VarDecl>(d); vd != nullptr && !tasks_.contains(vd) && !taskVectors_.contains(vd) &&
                                                      !vd->getType()->isReferenceType() &&
-                                                     holdsShared(vd->getType()))
+                                                     held(vd->getType()))
           out = "local variable '" + vd->getNameAsString() + "'" + why;
     if (const auto* e = dyn_cast<Expr>(st)) {
       if ((isa<CXXConstructExpr>(e) || isa<MaterializeTemporaryExpr>(e) || isa<CXXBindTemporaryExpr>(e) ||
            isa<InitListExpr>(e) || isa<CXXNewExpr>(e) || isa<CXXDeleteExpr>(e)) &&
-          holdsShared(e->getType()))
+          held(e->getType()))
         out = "object" + why;
       if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(e);
-          oc != nullptr && oc->isAssignmentOp() && holdsShared(oc->getArg(0)->getType()))
+          oc != nullptr && oc->isAssignmentOp() && held(oc->getArg(0)->getType()))
         out = "assignment to an object" + why;
       if (const auto* b = dyn_cast<BinaryOperator>(e); b != nullptr && b->isAssignmentOp() &&
-                                                       holdsShared(b->getLHS()->getType()))
+                                                       held(b->getLHS()->getType()))
         out = "assignment to an object" + why;
       if (const auto* mc = dyn_cast<CXXMemberCallExpr>(e))
         if (const CXXMethodDecl* m = mc->getMethodDecl();
-            m != nullptr && isa<CXXDestructorDecl>(m) && holdsShared(mc->getImplicitObjectArgument()->getType()))
+            m != nullptr && isa<CXXDestructorDecl>(m) && held(mc->getImplicitObjectArgument()->getType()))
           out = "destructor call" + why;
       // A library function that may change such an object (pop_back,
       // clear, erase, std::swap, sorting) may drop a reference. A function
@@ -841,11 +881,11 @@ std::optional<std::string> Translator::sharedLifetime() {
           const auto* m = dyn_cast<CXXMethodDecl>(callee);
           unsigned first = 0;
           if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) {
-            if (m != nullptr && !m->isConst() && holdsShared(mc->getImplicitObjectArgument()->getType()))
+            if (m != nullptr && !m->isConst() && held(mc->getImplicitObjectArgument()->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
           } else if (isa<CXXOperatorCallExpr>(c) && m != nullptr && objectMember(m)) {
             first = 1;
-            if (!m->isConst() && holdsShared(c->getArg(0)->getType()))
+            if (!m->isConst() && held(c->getArg(0)->getType()))
               out = "call to '" + callee->getQualifiedNameAsString() + "' on an object" + why;
           }
           for (unsigned i = first; i < c->getNumArgs(); ++i) {
@@ -853,7 +893,7 @@ std::optional<std::string> Translator::sharedLifetime() {
             QualType pt = i - first < callee->getNumParams() ? callee->getParamDecl(i - first)->getType() : QualType();
             bool mutRef = !pt.isNull() && (pt->isReferenceType() || pt->isPointerType()) &&
                           !pt->getPointeeType().isConstQualified();
-            if ((mutRef || pt.isNull()) && holdsShared(at))
+            if ((mutRef || pt.isNull()) && held(at))
               out = "call to '" + callee->getQualifiedNameAsString() + "' with an object" + why;
           }
         }
@@ -897,6 +937,8 @@ bool Translator::nullConstant(const Expr* e) {
 }
 
 Text Translator::unusedPointerUse(const FieldDecl& f) {
+  if (functionMember(&f))  // SLV-118: not called, tested, copied or assigned
+    return fail("std::function member '" + f.getNameAsString() + "' used (not translated yet)");
   return fail("pointer member '" + f.getNameAsString() + "' of type " + f.getType().getAsString() +
               " (not translated yet)");
 }
