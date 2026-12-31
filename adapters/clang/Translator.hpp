@@ -430,6 +430,9 @@ class Translator {
   std::string ownedDeref(const std::string& o, const FieldDecl& f);
   Text ownedValue(const FieldDecl& f, const Expr* e);
   Text newValue(const CXXNewExpr& n, QualType t);
+  bool localOwned(const Expr* e) const;  // SLV-242
+  Text localNew(const CXXNewExpr& n);
+  Text localDelete(const CXXDeleteExpr& d);
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);

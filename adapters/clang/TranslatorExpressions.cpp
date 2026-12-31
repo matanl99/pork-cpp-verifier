@@ -448,6 +448,9 @@ Text Translator::unmarkedExpr(const Expr* e) {
     TRY(x, expr(p->getSubExpr()));
     return "(" + x + ")";
   }
+  // SLV-242: an allocation or release Stone accepted for a local owner.
+  if (const auto* n = dyn_cast<CXXNewExpr>(e); n && localOwned(n)) return localNew(*n);
+  if (const auto* d = dyn_cast<CXXDeleteExpr>(e); d && localOwned(d)) return localDelete(*d);
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e)) {  // SLV-75: delete f (T utan egen destruktor)
     // SLV-75: `delete o.release();` destroys the value o handed over.
     if (const auto* mc = dyn_cast<CXXMemberCallExpr>(d->getArgument()->IgnoreParenImpCasts());

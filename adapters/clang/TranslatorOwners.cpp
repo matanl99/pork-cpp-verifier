@@ -1,6 +1,7 @@
 // The translation to C: std::unique_ptr, owning pointer fields, shared owners, pair and tuple, records, optional and expected.
 #include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
+#include "LocalOwner.hpp"
 #include "OwnerAssignment.hpp"
 #include "Translator.hpp"
 #include "TypeRules.hpp"
@@ -617,6 +618,42 @@ Text Translator::newValue(const CXXNewExpr& n, QualType t) {
     v = x;
   }
   return v;
+}
+
+// SLV-242: Stone proved (STN-244) that a local owner's allocation is
+// released exactly once, and that nothing uses it after that. In C it is
+// an object on the heap that the pointer points to, so its loans are
+// ordinary pointers and the provers check every read through them.
+bool Translator::localOwned(const Expr* e) const {
+  const OwnershipFacts* facts = options_.localOwnership;
+  return facts != nullptr && (facts->acquire(e) || facts->checked(e));
+}
+
+Text Translator::localNew(const CXXNewExpr& n) {
+  QualType t = n.getAllocatedType().getUnqualifiedType();
+  if (n.isArray() || n.getNumPlacementArgs() != 0) return fail("this new-expression of a local owner (not translated yet)");
+  TRY(ct, cType(t));
+  TRY(v, newValue(n, t));
+  out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+  std::string k = "pork_new" + std::to_string(++loops_);
+  return "({ " + ct + " *" + k + " = (" + ct + " *)malloc(sizeof(" + ct + ")); __CPROVER_assume(" + k + " != 0); *" +
+         k + " = " + v + "; " + k + "; })";
+}
+
+Text Translator::localDelete(const CXXDeleteExpr& d) {
+  if (d.isArrayForm()) return fail("delete[] of a local owner (not translated yet)");
+  QualType t = d.getDestroyedType().getUnqualifiedType();
+  TRY(x, expr(d.getArgument()));
+  out_.decls.emplace_back("proto:free", "void free(void *);\n");
+  std::string k = "pork_del" + std::to_string(++loops_);
+  std::string destroy;
+  if (destroys(t)) {
+    const CXXDestructorDecl* dd = directDestructor(t);
+    if (dd == nullptr) return fail("delete of a local owner whose members or bases run user-provided destructors (not translated yet)");
+    destroy = destructorCall(*dd, k) + " ";
+  }
+  TRY(pt, cType(t));
+  return "({ " + pt + " *" + k + " = " + x + "; " + destroy + "free(" + k + "); (void)0; })";
 }
 
 // Värdet som ett ägande fält får: new T(...), en nollpekare.

@@ -1,5 +1,6 @@
 // The translation to C: search rounds, loops, range for, element addresses, copies, locals, havoc, dispatch, returned values.
 #include "LibraryOrigin.hpp"
+#include "LocalOwner.hpp"
 #include "StaticExtrema.hpp"
 #include "Translator.hpp"
 #include "PlainChar.hpp"
@@ -1884,6 +1885,11 @@ Text Translator::returnCType() {
     if (const FieldDecl* f = releasedField(fd_)) return ownedStruct(*f);
   // SLV-41: `T*` (not const) is a loan the caller writes through (STN-11);
   // a copy of the value, as for `const T*`, would not be the same program.
+  // SLV-242: a factory (STN-244) returns the owner it allocated.
+  if (returnOf_ == &fd_ && options_.localOwnership != nullptr && options_.localOwnership->produces()) {
+    TRY(ct, cType(rt->getPointeeType().getUnqualifiedType()));
+    return ct + " *";
+  }
   if (rt->isPointerType() && !rt->getPointeeType().isConstant(ctx_))
     return fail("return type " + rt.getAsString() + " (a writable pointer, not translated yet)");
   if (rt->isPointerType() && returnOf_ == &fd_ && returnsLiteral(fd_)) return std::string("const char *");  // SLV-28
@@ -1927,6 +1933,8 @@ Text Translator::returnValue(const Expr* e) {
   }
   if (!rt->isPointerType()) return expr(e);
   if (returnOf_ != &fd_) return fail("pointer returned from a lambda (not translated yet)");
+  // SLV-242: a factory (STN-244) returns its fresh owner.
+  if (options_.localOwnership != nullptr && options_.localOwnership->produces()) return expr(e);
   if (returnsLiteral(fd_)) return expr(e);  // SLV-28: the literal's array, or a call of such a function
   TRY(st, nullableStruct(rt->getPointeeType()));
   std::string none = "((" + st + "){0})";
@@ -2000,6 +2008,14 @@ Text Translator::getIf(const VarDecl& vd) {
     // SLV-28: a pointer to a literal's static array, as `const char* p = "abc";`.
     TRY(pt, pointerCType(vd.getType()));
     TRY(x, expr(call));
+    observing_.insert(&vd);
+    return pt + varName(vd) + " = " + x + ";\n";
+  }
+  // SLV-242: a local owner taken from a factory (STN-244) is the pointer
+  // the factory returns.
+  if (localOwned(vd.getInit()->IgnoreParenImpCasts())) {
+    TRY(pt, pointerCType(vd.getType()));
+    TRY(x, expr(vd.getInit()));
     observing_.insert(&vd);
     return pt + varName(vd) + " = " + x + ";\n";
   }

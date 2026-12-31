@@ -20,3 +20,4 @@ int indexed(unsigned i) {
   delete[] p;
   return x;
 }
+int via_indexed(unsigned i) { return indexed(i); }

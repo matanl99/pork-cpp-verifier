@@ -10,6 +10,8 @@
 
 namespace pork {
 
+class OwnershipFacts;
+
 // Översätter en (lokalt Stone-godkänd) funktion till C för CBMC.
 //
 // Delmängden är Stones: skalärer, enums (som heltal), värdestructar, metoder
@@ -64,6 +66,9 @@ struct TranslateOptions {
   // esbmc, which checks a branch's operations outside the condition's
   // guard. The other provers and the prepasses read the plain `?:`.
   bool choiceAsIf = false;
+  // SLV-242: what Stone proved about the function's local owner (STN-244):
+  // the new- and delete-expressions it accepted. Null: none.
+  const OwnershipFacts* localOwnership = nullptr;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

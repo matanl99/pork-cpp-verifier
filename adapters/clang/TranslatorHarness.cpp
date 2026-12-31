@@ -7,6 +7,7 @@
 #include "StdFunction.hpp"
 #include "StdFunctionParameters.hpp"
 #include "MainArgs.hpp"
+#include "LocalOwner.hpp"
 #include "OwnerAssignment.hpp"
 
 using namespace clang;
@@ -234,6 +235,13 @@ std::expected<void, std::string> Translator::buildHarness(const TranslationSigna
                                 std::to_string(std::min<unsigned>(options_.vectorBound, capacity() - 1)));
         out_.bounded = true;
         otherBound_ = true;
+      } else if (param.index == 0 && options_.localOwnership != nullptr && options_.localOwnership->consumes()) {
+        // SLV-242: a consumer releases what its caller allocated with new
+        // (STN-244): an object on the heap.
+        out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
+        harness += input(pointee, ot, object) + assumeValid(pointee, object) + "  " + ot + " *" + object +
+                   "p = (" + ot + " *)malloc(sizeof(" + ot + "));\n  __CPROVER_assume(" + object + "p != 0);\n  *" +
+                   object + "p = " + object + ";\n  " + pt + h + " = " + object + "p;\n";
       } else {
         harness += input(pointee, ot, object) + assumeValid(pointee, object) + "  " +
                    pt + h + " = &" + object + ";\n";

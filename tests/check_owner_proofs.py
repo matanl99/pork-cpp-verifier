@@ -1,4 +1,6 @@
-"""One unsupported allocation must not prevent independent Silver or Gold proofs."""
+"""Silver proves local owners (SLV-242) and the proofs that need them; a form
+outside the model (the array form) is a model limit for its function and its
+callers, and must not prevent independent Silver or Gold proofs."""
 import json
 from pathlib import Path
 import shutil
@@ -25,9 +27,12 @@ with tempfile.TemporaryDirectory() as work:
         rows = {r["name"]: r for r in map(json.loads, report.read_text().splitlines())}
         if rows["independent"]["level"] != mode:
             sys.exit(run.stdout)
-        for name in ("owned", "direct", "indirect", "across", "indexed"):
+        for name in ("owned", "direct", "indirect", "across"):
+            if rows[name]["level"] != "silver":
+                sys.exit(run.stdout)
+        for name in ("indexed", "via_indexed"):
             row = rows[name]
             if row["level"] != "stone" or "not silver (model limit)" not in row["verdict"]:
                 sys.exit(run.stdout)
-            if name not in ("owned", "indexed") and "'owned'" not in row["verdict"]:
-                sys.exit(run.stdout)
+        if "'indexed'" not in rows["via_indexed"]["verdict"]:
+            sys.exit(run.stdout)

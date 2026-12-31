@@ -1426,6 +1426,14 @@ std::string integerProof(const FunctionDecl& fd, unsigned& paths, bool& sizes) {
          "extern \"C\" int pork_cpp_probe() {\n  " + call + "  return 0;\n}\n";
 }
 
+// STN-244: a local owner of an array (the array form); Silver reports a
+// model limit for it (SLV-242).
+bool localArrayOwner(const OwnershipFacts& owners) {
+  const VarDecl* owner = owners.owner();
+  const auto* n = owner != nullptr ? dyn_cast<CXXNewExpr>(owner->getInit()->IgnoreParenImpCasts()) : nullptr;
+  return n != nullptr && n->isArray();
+}
+
 // Experimental ESBMC observer. Include the source unit so internal
 // linkage and overloads are resolved in their original context.
 bool probeScope(const DeclContext* dc) {
@@ -2174,13 +2182,15 @@ class Visitor : public DynamicRecursiveASTVisitor {
         auto reason = std::string(kModelLimit) + "floating-point arithmetic does not fit the model with " + flag;
         notes_.proofLimits.emplace(usr, reason);
         f.c = std::unexpected(reason);
-      } else if (owners.transfers())
+      } else if (owners.reset() || localArrayOwner(owners))  // STN-244: Silver translates the others (SLV-242)
         f.c = std::unexpected(std::string(kModelLimit) + "local ownership does not fit the model");
       else {
         const auto params = loanContext_.nonNullParams(*fd);
-        f.c = translateToC(*fd, *translate_, params);
+        auto options = *translate_;
+        if (owners.transfers()) options.localOwnership = &owners;  // SLV-242
+        f.c = translateToC(*fd, options, params);
         if (translate_->retryGrowth) {
-          auto retry = *translate_;
+          auto retry = options;
           retry.vectorGrowth = retry.retryGrowth;
           // Cross-unit step summaries were translated for the first capacity.
           retry.steps = translate_->retrySteps;
