@@ -878,6 +878,8 @@ class Translator {
                       const LambdaExpr* projection = nullptr, bool descending = false);
   Text heapAlgorithm(const AlgoRange& r, const std::string& n, bool greater, const std::string& head,
                      const std::string& middle = "");
+  std::string arbitraryPermutation(const AlgoRange& r, const std::string& end, const std::string& q,
+                                   const std::string& s, const std::string& t);
   std::expected<std::string, std::string> middleIndex(const AlgoRange& r, const std::string& n, const Expr* first,
                                                       const Expr* middle);
   std::expected<AlgoRange, std::string> inputRange(const std::string& n, const Expr* x, const Expr* y);

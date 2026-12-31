@@ -354,6 +354,14 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
     first = c.getArg(0);
     if (base == 3) middle = c.getArg(1);
     last = c.getArg(base - 1);
+  } else if (n == "std::shuffle") {
+    // SLV-243: std::shuffle(first, last, g) with an engine of <random>
+    // (SLV-238).
+    if (c.getNumArgs() != 3) return Text(fail(n + " with these arguments (not translated yet)"));
+    if (randomEngineSpec(c.getArg(2)->getType()) == nullptr)
+      return Text(fail(n + " with a generator that is not an engine of <random> (not translated yet)"));
+    first = c.getArg(0);
+    last = c.getArg(1);
   } else if (n == "std::inplace_merge") {
     // SLV-205: inplace_merge(first, middle, last[, comp]) is the stable
     // sort of [first, last) once both halves are sorted: the merge keeps
@@ -376,7 +384,8 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   if (base.empty()) base = n;
   const bool sorting = n == "std::sort" || n == "std::stable_sort" ||
                        n == "std::ranges::sort" || n == "std::ranges::stable_sort";
-  const bool records = sorting || comp != nullptr || key != nullptr;
+  // SLV-243: shuffle exchanges elements as std::sort moves them.
+  const bool records = sorting || comp != nullptr || key != nullptr || n == "std::shuffle";
   AlgoRange r;
   if (const auto length = whole != nullptr ? fixedArrayLength(whole->getType()) : std::nullopt) {
     // SLV-131: all of a std::array or a C array, as std::sort over its two
@@ -425,6 +434,15 @@ std::optional<Text> Translator::algoCall(const CallExpr& c) {
   std::string k = std::to_string(loops_);
   std::string i = "pork_ai" + k, j = "pork_aj" + k, t = "pork_at" + k;
   std::string head = rangeHead(r, n);
+  // SLV-243: [alg.random.shuffle] leaves the permutation to the engine,
+  // whose state the model does not hold: any permutation of the range,
+  // after the engine is evaluated once. It may be a temporary
+  // (`std::minstd_rand{17}`), so its value is evaluated, not its address.
+  if (n == "std::shuffle") {
+    TRY(g, expr(c.getArg(2)));
+    return Text("({ " + head + "(void)(" + g + "); " + arbitraryPermutation(r, r.l, "pork_pq" + k, "pork_ps" + k,
+                                                                         "pork_pt" + k) + "})");
+  }
   if (n == "std::make_heap" || n == "std::push_heap" || n == "std::pop_heap" || n == "std::sort_heap" ||
       n == "std::is_heap" || n == "std::is_sorted" || n == "std::partial_sort" || n == "std::nth_element") {
     QualType et = elementOf(r).getCanonicalType();

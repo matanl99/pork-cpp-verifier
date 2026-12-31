@@ -4872,3 +4872,16 @@ uses it after that; the provers' pointer checks still apply to every
 access. A resettable field and the array form of STN-244 report the model
 limit `local ownership does not fit the model`, as does a proof that needs
 such a body.
+
+SLV-243  std::shuffle
+std::shuffle(first, last, g) over the ranges std::sort takes, with the
+same element types, and g an engine of <random> (SLV-238), shall be
+translated by what [alg.random.shuffle] says: each permutation of the
+range has an equal chance, so the range becomes an arbitrary permutation
+of its elements, as for the heap operations (SLV-206). Which permutation
+is left to the engine, whose state the model does not hold: g is
+evaluated and opaque, and a later call of it gives any value as before.
+The elements stay the elements: `{1, 2, 3, 4}` gives no 0 at any
+position, and `{0, 1, 2, 3}` can give one last. A generator of the
+program, std::ranges::shuffle and std::random_shuffle are not
+translated yet.

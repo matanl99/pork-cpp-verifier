@@ -411,6 +411,19 @@ Text Translator::comparatorSort(const AlgoRange& r, const std::string& n, const 
               " - 1; } " + el(j) + " = " + t + "; } })");
 }
 
+// SLV-206, SLV-243: [r.f, end) becomes an arbitrary permutation of
+// itself, as an inside-out shuffle whose choices are free, so that any
+// permutation can result. q, s and t name the loop index, the chosen
+// position and the element held while two are exchanged.
+std::string Translator::arbitraryPermutation(const AlgoRange& r, const std::string& end, const std::string& q,
+                                             const std::string& s, const std::string& t) {
+  auto el = [&](const std::string& index) { return r.o + r.data + "[" + index + "]"; };
+  return "for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) + " && " + q + " < " + end + "; ++" +
+         q + ") { unsigned long " + s + " = " + r.f + " + " + nondet("unsigned long") + " % (" + q + " - " + r.f +
+         " + 1); " + r.et + " " + t + " = " + el(q) + "; " + el(q) + " = " + el(s) + "; " + el(s) + " = " + t +
+         "; } ";
+}
+
 // SLV-206: the heap operations ([alg.heap.operations]) over scalar
 // elements, ordered by operator< (or std::greater: greater). A heap with
 // respect to comp: no parent p and child x with comp(p, x). The layout the standard leaves open is not fixed: an
@@ -437,12 +450,7 @@ Text Translator::heapAlgorithm(const AlgoRange& r, const std::string& n, bool gr
            name + " = 0; ";
   };
   // [f, e) becomes an arbitrary permutation of itself
-  auto shuffle = [&](const std::string& e) {
-    return "for (unsigned long " + q + " = " + r.f + " + 1; " + inRange(r, q) + " && " + q + " < " + e + "; ++" + q +
-           ") { unsigned long " + s + " = " + r.f + " + " + nondet("unsigned long") + " % (" + q + " - " + r.f +
-           " + 1); " + r.et + " " + t + " = " + el(q) + "; " + el(q) + " = " + el(s) + "; " + el(s) + " = " + t +
-           "; } ";
-  };
+  auto shuffle = [&](const std::string& e) { return arbitraryPermutation(r, e, q, s, t); };
   std::string nan;
   if (elementOf(r)->isRealFloatingType())
     nan = "for (unsigned long " + q + " = " + r.f + "; " + inRange(r, q) + "; ++" + q + ") __CPROVER_assert(" +
