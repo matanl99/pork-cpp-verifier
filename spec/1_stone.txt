@@ -8318,10 +8318,16 @@ allocate when it reaches, by name and not by path:
    stub, or a function defined in a unit outside the run;
 8. an indirect call whose targets are not all known: a function pointer
    parameter with targets not known (STN-234), a call through a
-   std::function, or a port with an interface contract
-   (PORK_INTERFACE_CONTRACT) whose implementations are not in the run.
-   An indirect call whose targets Stone knows follows every one of them:
-   each override in the sources of a virtual function, and the unit's
+   std::function, a port with an interface contract
+   (PORK_INTERFACE_CONTRACT), or a dispatching call (STN-52), which
+   Stone accepts with the assumption `dispatch I::f` for
+   implementations outside the run that may allocate. A dispatching
+   call has all its targets known only when the class whose function it
+   calls has internal linkage (in an anonymous namespace, or local to a
+   function): no other unit can derive from it, so every override is in
+   that unit. Such a call follows every override. A call that is not
+   dispatching (qualified, or on a final class or function) is a direct
+   call and is followed. An indirect call follows each of the unit's
    targets of a function pointer parameter (STN-223). A callable
    parameter of a function template is a direct call in each
    instantiation, of the lambda or function object it is given;
