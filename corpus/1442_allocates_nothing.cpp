@@ -455,3 +455,18 @@ PORK_NO_ALLOC bool constructs_without_throwing() {
 std::size_t length_of_string() {
   return std::string("abc").size();
 }
+
+// A generic lambda's body is looked at as a template too, where the operand
+// of a delete-expression has a type-dependent type: its destructor is not
+// known. The delete makes the function not-stone (STN-106), so it gets no
+// answer; pork says so without failing.
+struct Counted {
+  int id;
+};
+// rules: STN-106, STN-270
+// expect: not-stone: in lambda 'del': delete-expression outside the destructor of an owning field
+int deletes_through_a_generic_lambda() {
+  auto del = [](auto p) { delete p; };
+  del(new Counted{1});
+  return 0;
+}

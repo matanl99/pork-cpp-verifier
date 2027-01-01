@@ -8378,7 +8378,10 @@ defined elsewhere, which the library's other forms call. An operand
 that is not evaluated (sizeof, alignof, noexcept, decltype, a
 requires-expression, the typeid of a type that is not polymorphic; STN-18,
 STN-176) calls nothing: `sizeof(std::string("abc"))` allocates nothing,
-`std::string("abc").size()` does. Pork's contract macros (PORK_PRE,
+`std::string("abc").size()` does. A delete-expression whose operand has a
+type-dependent type (a generic lambda's body is also a template) destroys
+a type it does not name, and may allocate as such a destructor may.
+Pork's contract macros (PORK_PRE,
 PORK_POST, ...) expand to nothing in a build and call nothing. By name
 means that a call counts wherever it is: `push_back` after `reserve` may
 allocate, as for any other input. A function that is not Stone gets no

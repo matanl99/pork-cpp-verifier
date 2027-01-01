@@ -102,6 +102,12 @@ class Collector : public DynamicRecursiveASTVisitor {
     return true;
   }
   bool VisitCXXDeleteExpr(CXXDeleteExpr* e) override {
+    // In a template pattern (a generic lambda's body) the operand may be
+    // type-dependent: the destructor is not known, and may allocate.
+    if (e->getDestroyedType().isNull()) {
+      own("delete of a type-dependent operand", e->getBeginLoc());
+      return true;
+    }
     destroy(e->getDestroyedType(), e->getBeginLoc());
     // A program's own operator delete (STN-185) is followed.
     // So is a global one from <new> when the unit declares its own (call()).
@@ -183,6 +189,7 @@ class Collector : public DynamicRecursiveASTVisitor {
 
  private:
   bool needsDestruction(QualType t) const {
+    if (t.isNull()) return false;
     t = ctx_.getBaseElementType(t.getNonReferenceType());
     const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
     return rd != nullptr && rd->hasDefinition() && !rd->hasTrivialDestructor();
