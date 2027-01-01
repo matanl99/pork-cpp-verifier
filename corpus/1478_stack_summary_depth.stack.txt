@@ -1,0 +1,7 @@
+# The routines the compiler inserts, and the library functions without a
+# body, for this case, as tools/stack_summary.py writes them with
+# --depth libc.so.6+0xa7b20 1.
+depth libc.so.6+0xa7b20 1
+inserted 0
+stack-nonfatal-depth _ZN4heap4growEi 4528
+stack _ZN4heap6shrinkEi 64

@@ -773,6 +773,37 @@ printerr:
     ret
     end calls_sometimes
 
+    # malloc's shape: an allocator and a set-up routine that call each
+    # other (the set-up allocates with the allocator, which may set up).
+    fn cyc_alloc
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    call cyc_setup@PLT
+1:  pop %rbx
+    ret
+    end cyc_alloc
+
+    fn cyc_setup
+    sub $32, %rsp
+    call cyc_alloc@PLT
+    add $32, %rsp
+    ret
+    end cyc_setup
+
+    # A cycle that does not pass through the bounded routine.
+    fn other_a
+    push %rbx
+    call other_b@PLT
+    pop %rbx
+    ret
+    end other_a
+
+    fn other_b
+    call other_a@PLT
+    ret
+    end other_b
+
     # operator new's shape: allocate, else call the new handler and retry,
     # else end the program.
     fn _ZSt15get_new_handlerv
@@ -823,6 +854,10 @@ FATAL_EXPECT = {"alloc": (8 + 16 + 128, "stack-nonfatal"), "calls_spinner": (8 +
                 "opnew": (8 + 8 + 128, "stack-nonfatal-nohandler"), "not_handler": None,
                 "uses_work": (8 + 4096 + 128, "stack"), "calls_reports": (8 + 128, "stack-nonfatal"),
                 "calls_sometimes": (8 + 8 + 128, "stack-nonfatal")}
+# --depth cyc_setup 1: cyc_alloc -> cyc_setup -> cyc_alloc, whose call of
+# cyc_setup is not taken: 8 + max(128, 8 + 32 + max(128, 8 + (8 + max(128, 8 + 0)))).
+DEPTH_EXPECT = {"cyc_alloc": (8 + 8 + 32 + 8 + 8 + 128, "stack-depth"),
+                "cyc_setup": (32 + 8 + 8 + 128, "stack-depth")}
 
 VERSIONS = "V1 { global: thing; local: *; };\nV2 { global: thing; } V1;\n"
 USER = r"""
@@ -965,6 +1000,15 @@ def main():
                         str(tmp / "f.s")], check=True)
         fatal = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"),
                                 "--inserted", "alloc", *FATAL_EXPECT], capture_output=True, text=True)
+        nm = subprocess.run(["nm", "-D", "--defined-only", str(tmp / "libf.so")], capture_output=True,
+                            text=True, check=True).stdout
+        setup = next(int(w[0], 16) for w in (ln.split() for ln in nm.splitlines()) if w[-1] == "cyc_setup")
+        depth_runs = [subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"),
+                                      "--depth", routine, "1", *DEPTH_EXPECT, "other_a"],
+                                     capture_output=True, text=True)
+                      for routine in ("cyc_setup", f"libf.so+{setup:#x}")]
+        no_depth = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"), "cyc_alloc"],
+                                  capture_output=True, text=True)
         counted = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"),
                                   "--count-fatal-paths", "--inserted", "spin_step", "alloc"],
                                  capture_output=True, text=True)
@@ -1014,6 +1058,20 @@ def main():
         for w in want:
             if w not in broken[aug].stdout + broken[aug].stderr:
                 failures.append(f"augmentation {aug.decode()}: no '{w}': {broken[aug].stdout + broken[aug].stderr}")
+    for routine, run_d in zip(("cyc_setup", "address form"), depth_runs):
+        seen = {}
+        for line in run_d.stdout.splitlines():
+            f = line.split()
+            if len(f) == 3 and f[0].startswith("stack"):
+                seen[f[1]] = (int(f[2]), f[0])
+        if seen != DEPTH_EXPECT:
+            failures.append(f"--depth {routine} 1: expected {DEPTH_EXPECT}, got {seen}")
+        if not any(ln.startswith("depth ") and ln.endswith(" 1") for ln in run_d.stdout.splitlines()):
+            failures.append(f"--depth {routine} 1: no depth line")
+        if "other_a: unknown: " not in run_d.stderr or "recursive" not in run_d.stderr:
+            failures.append(f"--depth {routine} 1: other_a's cycle should stay recursive")
+    if "cyc_alloc: unknown: " not in no_depth.stderr or "recursive" not in no_depth.stderr:
+        failures.append("without --depth, cyc_alloc should be unknown (recursive)")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:
@@ -1026,7 +1084,7 @@ def main():
         print(run.stdout + run.stderr + versioned.stdout + versioned.stderr + fatal.stdout + fatal.stderr +
               counted.stdout + counted.stderr)
         return 1
-    print(f"check_stack_summary: {len(EXPECT) + len(VERSIONED_EXPECT) + len(FATAL_EXPECT)} functions as expected")
+    print(f"check_stack_summary: {len(EXPECT) + len(VERSIONED_EXPECT) + len(FATAL_EXPECT) + len(DEPTH_EXPECT)} functions as expected")
     return 0
 
 

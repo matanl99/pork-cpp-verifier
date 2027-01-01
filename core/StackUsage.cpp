@@ -27,6 +27,28 @@ bool linkName(std::string_view s) {
 // A qualified name as Pork prints it (std::__throw_logic_error, operator
 // new, operator delete[], ns::C::f): no signature, so no parentheses
 // other than those of `operator()`.
+// The routine of a `depth` line: a linker name, with an optional
+// @version, or tools/stack_summary.py's <library>+0x<address>.
+bool depthRoutine(std::string_view s) {
+  if (std::size_t plus = s.rfind("+0x"); plus != std::string_view::npos) {
+    std::string_view hex = s.substr(plus + 3);
+    return linkName(s.substr(0, plus)) && !hex.empty() &&
+           std::ranges::all_of(hex, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+  }
+  std::size_t at = s.find('@');
+  return linkName(s.substr(0, at)) &&
+         (at == std::string_view::npos || std::ranges::all_of(s.substr(at), [](char c) {
+           return c == '@' || linkName(std::string_view(&c, 1));
+         }));
+}
+
+// The words between `depth` and the number, with single spaces.
+std::string depthName(const std::vector<std::string_view>& words) {
+  std::string name;
+  for (std::size_t w = 1; w + 1 < words.size(); ++w) name += (w == 1 ? "" : " ") + std::string(words[w]);
+  return name;
+}
+
 bool qualifiedName(std::string_view s) {
   if (s.empty() || s.front() == ' ' || s.back() == ' ') return false;
   std::string rest(s);
@@ -154,10 +176,10 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     }
     if (words.empty()) continue;
     std::uint64_t bytes = 0;
-    // `stack`, `inserted`: with `-nonfatal`, `-nohandler` or both (in that
-    // order) when tools/stack_summary.py left those calls out.
+    // `stack`, `inserted`: with `-nonfatal`, `-nohandler` (stack only) and
+    // `-depth`, in that order, for what tools/stack_summary.py left out.
     std::string_view keyword = words[0];
-    bool nonfatal = false, nohandler = false;
+    bool nonfatal = false, nohandler = false, depth = false;
     if (keyword.starts_with("stack") || keyword.starts_with("inserted")) {
       std::string_view rest = keyword.substr(keyword.starts_with("stack") ? 5 : 8);
       keyword = keyword.substr(0, keyword.size() - rest.size());
@@ -168,6 +190,10 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       if (keyword == "stack" && rest.starts_with("-nohandler")) {
         nohandler = true;
         rest.remove_prefix(10);
+      }
+      if (rest.starts_with("-depth")) {
+        depth = true;
+        rest.remove_prefix(6);
       }
       if (!rest.empty()) keyword = words[0];
     }
@@ -180,6 +206,8 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       else summary.nonfatal.erase(name);
       if (nohandler) summary.nohandler.insert(name);
       else summary.nohandler.erase(name);
+      if (depth) summary.depthBound.insert(name);
+      else summary.depthBound.erase(name);
     };
     if (words.size() == 3 && keyword == "stack" && linkName(words[1]) && size(words[2], bytes)) {
       summary.sizes[name] = bytes;
@@ -192,6 +220,12 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     } else if (words.size() == 2 && keyword == "inserted" && size(words[1], bytes)) {
       summary.inserted = bytes;
       summary.insertedNonfatal = nonfatal;
+      summary.insertedDepth = depth;
+    } else if (words.size() >= 3 && words[0] == "depth" && size(words.back(), bytes) && bytes >= 1 &&
+               ((words.size() == 3 && depthRoutine(words[1])) ||
+                (qualifiedName(depthName(words)) && depthName(words).find("+0x") == std::string::npos))) {
+      // The routine is every word between, as for a `stack` line.
+      summary.depths[depthName(words)] = bytes;
     } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
       summary.thread = bytes;
     } else if (words.size() == 2 && words[0] == "async" && size(words[1], bytes)) {
@@ -200,11 +234,16 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.asyncCaller = bytes;
     } else {
       return StackUsageError{file, number,
-                             "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal; stack also with "
-                             "-nohandler), `thread <bytes>`, `async <bytes>` or `async-caller <bytes>`"};
+                             "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal, -depth; stack "
+                             "also with -nohandler), `depth <routine> <n>` (n >= 1), `thread <bytes>`, `async <bytes>` "
+                             "or `async-caller <bytes>`"};
     }
   }
   return std::nullopt;
+}
+
+std::string callCycleAssumption(std::string_view routine, std::uint64_t depth) {
+  return "the call cycle through " + std::string(routine) + " is at most " + std::to_string(depth) + " deep";
 }
 
 std::vector<std::string> unusedStackSummaryLines(const StackGraph& graph, const StackSummary& summary,
@@ -367,6 +406,14 @@ class Bounds {
     if (!bytes) return Value{std::nullopt, "bound too large", {}};
     Value v{bytes, "", {"stack of " + name + " <= " + std::to_string(size)}};
     if (summary_.nonfatal.contains(name)) v.assumptions.insert(std::string(kFatalPathNotTaken));
+    if (summary_.depthBound.contains(name)) {
+      if (summary_.depths.empty())
+        return Value{std::nullopt,
+                     "the stack of " + name + " counts a call cycle a bounded number of times, and no depth line "
+                     "gives the bound",
+                     {}};
+      for (const auto& [routine, n] : summary_.depths) v.assumptions.insert(callCycleAssumption(routine, n));
+    }
     return v;
   }
 
@@ -426,6 +473,8 @@ class Bounds {
     };
     walk(walk, start);
     if (found.empty() && !summary_.inserted) found = "no bound for compiler-inserted calls";
+    if (found.empty() && summary_.insertedDepth && summary_.depths.empty())
+      found = "the inserted line counts a call cycle a bounded number of times, and no depth line gives the bound";
     return found;
   }
 
@@ -471,6 +520,9 @@ class Bounds {
     if (summary_.inserted) {
       assumptions.insert("compiler-inserted calls use <= " + std::to_string(*summary_.inserted));
       if (summary_.insertedNonfatal) assumptions.insert(std::string(kFatalPathNotTaken));
+      if (summary_.insertedDepth && summary_.depths.empty()) known = false;
+      if (summary_.insertedDepth)
+        for (const auto& [routine, n] : summary_.depths) assumptions.insert(callCycleAssumption(routine, n));
       if (auto i = add(*summary_.inserted, target_.returnAddress)) deepest = std::max(deepest, *i);
       else total = std::nullopt;
     }

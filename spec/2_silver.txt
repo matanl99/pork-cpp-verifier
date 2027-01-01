@@ -5241,7 +5241,7 @@ optimisation. Pork does not check that they match the analysed
 configuration, or that DIR holds the files of every unit: a missing frame
 is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
 
-SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackUsage.SummaryConditions, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
+SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackUsage.SummaryConditions, StackUsage.SummaryCallCycleDepth, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
 The bound of F is the stack that a call of F uses from F's entry
 until it returns: F's frame and everything below it, but not the return
 address of the call into F, which belongs to the caller. With R the size of
@@ -5290,6 +5290,16 @@ its bytes leave out operator new's call of the new handler, and pork uses
 it only when no unit of the program names std::set_new_handler (a call or
 its address); otherwise bound(G) is unknown (`the stack of <name> is known
 only without a new handler, and the program uses std::set_new_handler`).
+A line may end its keyword with `-depth` (after the others): its bytes
+count call cycles that tools/stack_summary.py walked a bounded number of
+times; the verdict then has, for each line `depth <routine> <n>` of the
+stack summary data (n >= 1; routine every word before n: a linker name,
+with an optional @version, a qualified name as on a `stack` line, or the
+tool's `<library>+0x<address>`), the assumption
+`assuming the call cycle through <routine> is at most <n> deep`. Without a
+`depth` line bound(G) is unknown (`the stack of <name> counts a call cycle
+a bounded number of times, and no depth line gives the bound`); no
+`depth` line is built in.
 A later plain line for the same name drops these conditions.
 (d) An indirect or virtual call, also inside a library body: unknown.
 I is the bound for the routines the compiler inserts on its own and that
@@ -5298,7 +5308,11 @@ the line `inserted <bytes>` of the stack summary data, with the assumption
 `assuming compiler-inserted calls use <= <bytes>`. One value covers every
 inserted routine; entries for named functions do not supply it. The line
 `inserted-nonfatal <bytes>` adds the assumption `assuming the fatal-error
-path is not taken`, as a `stack-nonfatal` line does. Without
+path is not taken`, as a `stack-nonfatal` line does, and `-depth` (also
+after `-nonfatal`) the assumptions of the `depth` lines, as for a `stack`
+line; without a `depth` line every bound is unknown (`the inserted line
+counts a call cycle a bounded number of times, and no depth line gives the
+bound`). Without
 an `inserted` line every bound is unknown (`no bound for compiler-inserted
 calls`). The built-in data has no line: the sizes belong to one build of
 the libraries, and a user gives them for their libc and flags with
@@ -5315,7 +5329,8 @@ paths of each function: the stack taken at each instruction a path
 reaches, with paths that meet at different offsets unknown), and the
 reason on its standard error for every other one; it adds no line it
 cannot compute. It writes the `-nonfatal` and `-nohandler` forms when its
-walk left those calls out.
+walk left those calls out, and with --depth <routine> <n> the line
+`depth <routine> <n>` and `-depth` on the lines that rely on it.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's

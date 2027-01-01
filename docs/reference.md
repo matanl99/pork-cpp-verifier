@@ -185,11 +185,24 @@ line then reads `stack-nonfatal` or `inserted-nonfatal`, and pork adds
 the assumption `the fatal-error path is not taken` to the verdict
 (`--count-fatal-paths` walks them instead). In `operator new`, the call of
 the new handler is left out too, and the line reads `stack-...-nohandler`:
-pork uses it only when the program never names `std::set_new_handler`. On
-a current glibc the walk still leaves out malloc, free, `operator new` and
-`delete` (two of malloc's internal routines call each other), and the
-throw and assert helpers (the unwinder and stdio call through pointers);
-give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
+pork uses it only when the program never names `std::set_new_handler`.
+`--depth ROUTINE N` bounds the call cycles through one routine (an
+exported name, or `libc.so.6+0x...` as the reasons print it) to N
+activations of it at once: the file gets `depth ROUTINE N`, the lines
+that rely on it get `-depth`, and pork names the assumption `the call
+cycle through ROUTINE is at most N deep`. Nothing is assumed without it.
+A `depth` line written by hand may name the routine as a `stack` line
+does: a linker name, `name@VERSION`, a qualified name such as
+`tally::bump` or `operator delete[]`, or `libc.so.6+0x...`.
+On a current glibc, malloc, free, `operator new` and `delete` need it:
+`_int_malloc` and the per-thread cache set-up call each other (the
+reasons name the set-up by its address). In glibc's source the set-up
+marks the thread's cache as being set up before it allocates the cache,
+so the allocation inside it does not set up again; that is one level
+(`--depth <set-up> 1`). That reading of the source is help for choosing N,
+not a promise: check it for the glibc you ship with. The throw and assert
+helpers (the unwinder and stdio call through pointers) stay unknown; give
+those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
 file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.

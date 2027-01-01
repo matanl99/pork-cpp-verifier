@@ -72,12 +72,19 @@ when the analysed program never names std::set_new_handler.
 
 A bound is unknown when the walk reaches an indirect call or jump other
 than through the GOT, a register known to hold functions or such a
-computed jump, a function it cannot find, recursion, an IFUNC resolver that calls or jumps out, a
+computed jump, a function it cannot find, recursion (but see --depth), an IFUNC resolver that calls or jumps out, a
 write of %rsp other than push, pop, leave and constant adjustments, a
 push or decrease of %rsp that a backward jump can repeat (a loop), or
 code that runs on past the end of its function. A trap (ud0, ud1, ud2,
 hlt) ends its path: it faults, and a handler that returns runs it again. The
 function is then left out of the file and the reason goes to stderr.
+
+--depth ROUTINE N bounds the call cycles through ROUTINE: as many as N
+activations of it at once, and a call that would make one more is
+assumed not taken. The file gets the line `depth ROUTINE N`, and a line
+whose bound relies on it gets `-depth`, which pork reads with the
+assumption that the cycle through ROUTINE is at most N deep. A cycle that
+does not pass through such a routine is still recursion.
 
 The numbers belong to the libraries read, with their build: compute the
 file again for another libc or libstdc++.
@@ -501,6 +508,9 @@ class Walker:
         # of the new handler).
         self.skipped = set()
         self.skips = {}  # memo key -> what its walk left out
+        # Call cycles the user bounds: (path, address) of a routine -> its
+        # most activations at once (--depth).
+        self.depths = {}
         self.stack = []  # (key, entered by a jump) of the functions being walked
         self.open_heads = set()  # heads of jump cycles that are still being walked
         self.returning = {}  # (path, addr, entry) -> whether it can return
@@ -767,12 +777,23 @@ class Walker:
         frozen = frozenset((r, frozenset(w if isinstance(w, int) else (w[0], w[1].path, w[2]) for w in ws))
                            for r, ws in (args or {}).items())
         key = (lib.path, addr, entry)
-        if (key, frozen) in self.memo:
-            self.skipped |= self.skips.get((key, frozen), frozenset())
-            return self.memo[(key, frozen)]
+        # How often each routine of --depth is active: a walk's result
+        # depends on it.
+        active = tuple(sum(1 for k, _, _ in self.stack if k[:2] == d) for d in sorted(self.depths))
+        if (lib.path, addr) in self.depths and \
+                sum(1 for k, _, _ in self.stack if k[:2] == (lib.path, addr)) >= self.depths[(lib.path, addr)]:
+            # One more activation than the user's depth: assumed not taken.
+            self.skipped.add("depth")
+            return 0
+        memo_key = (key, frozen, active)
+        if memo_key in self.memo:
+            self.skipped |= self.skips.get(memo_key, frozenset())
+            return self.memo[memo_key]
         name = lib.name(addr) if entry == addr else f"{lib.name(addr)}+{entry - addr:#x}"
         keys = [k for k, _, _ in self.stack]
-        if key in keys:
+        if key in keys and any(k[:2] in self.depths for k in keys[keys.index(key):] + [key]):
+            pass  # a cycle through a routine of --depth: walked again, up to its depth
+        elif key in keys:
             # Hand-written routines jump into each other's code, and a
             # helper may pop its frame and jump back (a tail call). A cycle
             # of jumps each taken with %rsp at its entry value adds nothing:
@@ -797,8 +818,8 @@ class Walker:
         self.open_heads.discard(key)
         # A result that leaned on an open cycle is complete only at its head.
         if not (self.open_heads - heads_before):
-            self.memo[(key, frozen)] = result
-            self.skips[(key, frozen)] = left_out
+            self.memo[memo_key] = result
+            self.skips[memo_key] = left_out
         return result
 
     def walk(self, lib, addr, entry, name, args, departure):
@@ -1227,8 +1248,23 @@ class Walker:
 
 
 def keyword(base, left_out):
-    """`stack`, `stack-nonfatal`, `stack-nohandler` or `stack-nonfatal-nohandler`."""
-    return base + "".join("-" + f for f in ("nonfatal", "nohandler") if f in left_out)
+    """`stack` or `inserted` with `-nonfatal`, `-nohandler`, `-depth` (in that order) for what was left out."""
+    return base + "".join("-" + f for f in ("nonfatal", "nohandler", "depth") if f in left_out)
+
+
+def depth_key(libs, routine):
+    """The (path, address) of a --depth routine: an exported name, or the
+    tool's address form <library>+0x<address> for a function without one."""
+    m = re.fullmatch(r"(.+)\+0x([0-9a-f]+)", routine)
+    if m:
+        for lib in libs:
+            if lib.short == m.group(1) and int(m.group(2), 16) in lib.functions:
+                return lib.path, int(m.group(2), 16)
+        raise Unknown(f"--depth: {routine} is no function start of the libraries read")
+    for lib in libs:
+        if routine in lib.exports:
+            return lib.path, lib.exports[routine]
+    raise Unknown(f"--depth: {routine} is in none of the libraries read")
 
 
 def default_libs():
@@ -1254,12 +1290,25 @@ def main():
     ap.add_argument("--count-fatal-paths", action="store_true",
                     help="walk the routines that only end the program, too, instead of assuming they "
                          "are not called (lines then have the plain `stack` and `inserted` keywords)")
+    ap.add_argument("--depth", nargs=2, action="append", default=[], metavar=("ROUTINE", "N"),
+                    help="bound the call cycles through ROUTINE (an exported name, or <library>+0x<address> "
+                         "as the reasons print it) to N activations of it at once; the lines this changes "
+                         "get `-depth`, and a `depth ROUTINE N` line is written")
     a = ap.parse_args()
     libs = [Library(p) for p in (a.lib or default_libs())]
     walker = Walker(libs, fatal=not a.count_fatal_paths)
+    for routine, n in a.depth:
+        if not n.isdigit() or int(n) < 1:
+            ap.error(f"--depth {routine} {n}: N is a whole number of at least 1")
+        try:
+            walker.depths[depth_key(libs, routine)] = int(n)
+        except Unknown as e:
+            ap.error(str(e))
     print("# Computed by tools/stack_summary.py from:")
     for lib in libs:
         print(f"#   {lib.path}")
+    for routine, n in a.depth:
+        print(f"depth {routine} {int(n)}")
     unknown = 0
     for name in a.names or DEFAULT_NAMES:
         try:

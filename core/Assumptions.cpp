@@ -144,6 +144,7 @@ AssumptionKind assumptionKind(std::string_view a) {
   // SLV-251: what the stack summary data and the frames of a build give.
   if (a.starts_with("stack of ") || a.starts_with("compiler-inserted calls use <= ") ||
       a == "the fatal-error path is not taken" ||
+      (a.starts_with("the call cycle through ") && a.ends_with(" deep")) ||
       a.starts_with("the thread start routine uses <= ") ||
       (a.starts_with("thread stacks of ") && a.ends_with(" bytes")) ||
       (a.find(" has every frame (no frame for ") != std::string_view::npos && a.ends_with(")")))

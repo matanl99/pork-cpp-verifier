@@ -1,3 +1,4 @@
+#include "Assumptions.hpp"
 #include "StackUsage.hpp"
 
 #include <gtest/gtest.h>
@@ -304,6 +305,65 @@ TEST(StackUsage, SummaryConditions) {
   EXPECT_TRUE(pork::addStackSummary(summary, "inserted-nohandler 8\n", "stack.txt"));
   EXPECT_TRUE(pork::addStackSummary(summary, "stack-fast malloc 8\n", "stack.txt"));
   EXPECT_TRUE(pork::addStackSummary(summary, "stacks malloc 8\n", "stack.txt"));
+}
+
+// SLV-251: a `-depth` line adds the assumption of every `depth` line, and
+// is unknown without one; `depth` takes a linker name, name@version or the
+// tool's <library>+0x<address>, and n >= 1.
+TEST(StackUsage, SummaryCallCycleDepth) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("malloc", 1)});
+  g["malloc"] = pork::StackNode{"malloc", {"malloc"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z3topv\t16\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 0\nstack-nonfatal-depth malloc 300\n", "stack.txt"));
+  EXPECT_TRUE(summary.depthBound.contains("malloc"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  EXPECT_FALSE(b.at("top").bytes);
+  EXPECT_NE(b.at("top").unknown.find("no depth line gives the bound"), std::string::npos);
+
+  ASSERT_FALSE(pork::addStackSummary(summary, "depth libc.so.6+0xa7b20 1\n", "stack.txt"));
+  b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  // 16 + max(128, 8 + 0, 8 + 300).
+  EXPECT_EQ(b.at("top").bytes, 324U);
+  EXPECT_TRUE(b.at("top").assumptions.contains("the call cycle through libc.so.6+0xa7b20 is at most 1 deep"));
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kFatalPathNotTaken)));
+  EXPECT_EQ(pork::assumptionKind("the call cycle through libc.so.6+0xa7b20 is at most 1 deep"),
+            pork::AssumptionKind::trusted);
+
+  // The inserted line too.
+  pork::StackSummary ins;
+  ASSERT_FALSE(pork::addStackSummary(ins, "inserted-nonfatal-depth 64\n", "stack.txt"));
+  b = pork::stackBounds(g, frames, {}, ins, {}, {"top"}, "DIR");
+  EXPECT_FALSE(b.at("top").bytes);
+  ASSERT_FALSE(pork::addStackSummary(ins, "depth tcache_init@GLIBC_2.2.5 2\nstack malloc 8\n", "stack.txt"));
+  b = pork::stackBounds(g, frames, {}, ins, {}, {"top"}, "DIR");
+  EXPECT_EQ(b.at("top").bytes, 16U + 128U);
+  EXPECT_TRUE(b.at("top").assumptions.contains("the call cycle through tcache_init@GLIBC_2.2.5 is at most 2 deep"));
+
+  // A routine named as on a stack line: qualified, also with spaces.
+  pork::StackSummary named;
+  ASSERT_FALSE(pork::addStackSummary(named,
+                                     "inserted 0\nstack-depth malloc 8\ndepth tally::bump 2\n"
+                                     "depth operator new 2\ndepth operator delete[] 3\n",
+                                     "stack.txt"));
+  EXPECT_EQ(named.depths.at("operator new"), 2U);
+  b = pork::stackBounds(g, frames, {}, named, {}, {"top"}, "DIR");
+  EXPECT_EQ(b.at("top").bytes, 16U + 128U);
+  EXPECT_TRUE(b.at("top").assumptions.contains("the call cycle through tally::bump is at most 2 deep"));
+  EXPECT_TRUE(b.at("top").assumptions.contains("the call cycle through operator new is at most 2 deep"));
+  EXPECT_TRUE(b.at("top").assumptions.contains("the call cycle through operator delete[] is at most 3 deep"));
+
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth malloc 0\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth tally::bump 0\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth tally::bump(int) 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth libc.so.6+0x 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth lib c+0x10 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth malloc\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth f(int) 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "depth libc+0x 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack-depth-nonfatal malloc 8\n", "stack.txt"));
 }
 
 // SLV-251: a line of the user's file whose name no callee without a body
