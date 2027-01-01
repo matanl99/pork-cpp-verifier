@@ -1436,19 +1436,47 @@ class TypeRules {
         if (reaches(refs[i].type, refs[j].type) || reaches(refs[j].type, refs[i].type))
           return name + " has reference fields '" + refs[i].field->getNameAsString() + "' and '" +
                  refs[j].field->getNameAsString() + "' that may refer to the same object";
-    if (auto what = userProvidedSpecialMember(*rd)) return name + " has a user-provided " + *what;
+    if (!specialMembersIgnored_.contains(rd->getCanonicalDecl()))
+      if (auto what = userProvidedSpecialMember(*rd)) return name + " has a user-provided " + *what;
     return std::nullopt;
   }
 
   // STN-179: the fields that keep a class from being an object type, when
   // they are all that does: every field (of the class and of its bases) that
   // is not a value type or an object type's port or context reference, and
-  // every mutable field. nullopt when something else keeps it from being one
-  // (a virtual base, a union class, a base twice, two reference fields that
-  // may be one object), or when there are no such fields.
+  // every mutable field. A user-provided copy or move constructor or
+  // assignment operator of the class or a base counts as such a thing too:
+  // a method that meets STN-179 never copies, moves or assigns the object.
+  // nullopt when something else keeps it from being one (a virtual base, a
+  // union class, a base twice, two reference fields that may be one
+  // object), or when nothing does.
   std::optional<std::set<const FieldDecl*>> badFieldsOnly(const CXXRecordDecl& decl) {
     std::set<const FieldDecl*> bad;
-    if (!collectBadFields(decl, bad) || bad.empty()) return std::nullopt;
+    if (!collectBadFields(decl, bad)) return std::nullopt;
+    if (!bad.empty()) return bad;
+    // No bad field: the class qualifies when it is an object type with the
+    // special members of itself and its bases left out. (A field whose type
+    // has such members is no object type, so it is a bad field.)
+    const CXXRecordDecl* rd = decl.getDefinition();
+    std::set<const CXXRecordDecl*> classes;
+    std::vector<const CXXRecordDecl*> todo{rd};
+    while (!todo.empty()) {
+      const CXXRecordDecl* k = todo.back()->getDefinition();
+      todo.pop_back();
+      if (k == nullptr || !classes.insert(k->getCanonicalDecl()).second) continue;
+      for (const CXXBaseSpecifier& b : k->bases())
+        if (const CXXRecordDecl* bd = b.getType()->getAsCXXRecordDecl()) todo.push_back(bd);
+    }
+    if (!userProvidedSpecialMemberIn(classes)) return std::nullopt;
+    // Answers worked out with the members left out are not kept.
+    auto savedCache = std::exchange(reasonCache_, {});
+    const bool savedCut = reasonCut_;
+    specialMembersIgnored_.insert(classes.begin(), classes.end());
+    const bool object = !objectReason(*rd);
+    specialMembersIgnored_.clear();
+    reasonCache_ = std::move(savedCache);
+    reasonCut_ = savedCut;
+    if (!object) return std::nullopt;
     return bad;
   }
 
@@ -2449,6 +2477,12 @@ class TypeRules {
            pork::library::projectDeclaration(*d);
   }
 
+  static bool userProvidedSpecialMemberIn(const std::set<const CXXRecordDecl*>& classes) {
+    for (const CXXRecordDecl* k : classes)
+      if (const CXXRecordDecl* d = k->getDefinition(); d != nullptr && userProvidedSpecialMember(*d)) return true;
+    return false;
+  }
+
   static std::optional<std::string> userProvidedSpecialMember(const CXXRecordDecl& rd) {
     for (const CXXConstructorDecl* c : rd.ctors()) {
       if (c->isCopyConstructor() && c->isUserProvided()) return "copy constructor";
@@ -2473,6 +2507,9 @@ class TypeRules {
   std::set<const CXXRecordDecl*> inProgress_;  // recordReason på väg ner (STN-63)
   std::map<std::pair<const CXXRecordDecl*, bool>, std::optional<std::string>> reasonCache_;  // recordReason
   bool reasonCut_ = false;  // an answer under way took the STN-63 assumption
+  // STN-179: classes whose user-provided copy and move members objectReason
+  // leaves out (badFieldsOnly).
+  std::set<const CXXRecordDecl*> specialMembersIgnored_;
   std::set<const CXXRecordDecl*> objectInProgress_;  // objectReason on the way down
   OwningFields owning_;                         // STN-106
 };

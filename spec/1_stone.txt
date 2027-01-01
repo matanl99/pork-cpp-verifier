@@ -175,9 +175,13 @@ says that it does not.
 STN-179  Methods that read around bad fields  [allows]
 A bad field of a class C is a field, of C or of one of its bases, that
 keeps C from being an object type: a field whose type is not allowed there,
-or a mutable field. When only bad fields keep C from being an object type, a
-non-static member function of C shall be checked as if they were not there
-when all of these hold:
+or a mutable field. A user-provided copy or move constructor or copy or
+move assignment operator of C or of one of its bases counts here as a bad
+field does, though it is no field: by item 2 the function never copies,
+moves or assigns the object. When
+only bad fields keep C from being an object type, a non-static member
+function of C shall be checked as if they were not there when all of these
+hold:
 1. It does not touch a bad field: no access to one, also through a member
    pointer (`&C::g`), in a lambda or from a macro.
 2. It does not use the object as a whole: `this` appears only as the object
@@ -201,7 +205,9 @@ be invalid and changes nothing cannot break an invariant of C (STN-178).
 STN-180  Methods that write around bad fields  [allows]
 With the line `fields C` in a trust file, a member function of C that meets
 STN-179 except that it writes in *this shall be checked as STN-179 says,
-when all of these hold:
+when C has a bad field that is a field (a class kept from being an object
+type only by its copy or move members gets no such methods) and all of
+these hold:
 1. It hands out no way to write in *this: no non-const loan of a part of
    *this is returned or stored (a write the caller would do).
 2. Every bad field is private: a bad field that a derived class or other

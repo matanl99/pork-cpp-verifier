@@ -2130,7 +2130,10 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       if (auto bad = readsAroundBadFields(*md, types)) {
         if (selfUse == SelfUse::readsOnly) {
           mr.reset();  // STN-179
-        } else if (auto assumed = fieldsAssumptions(*bad, trust)) {
+        } else if (auto assumed = bad->empty() ? std::optional<std::set<std::string>>()
+                                               : fieldsAssumptions(*bad, trust)) {
+          // STN-180 needs a bad field to write around: a class kept from
+          // being an object type only by its copy or move members has none.
           mr.reset();  // STN-180
           assumedTypes.insert(assumed->begin(), assumed->end());
         }
