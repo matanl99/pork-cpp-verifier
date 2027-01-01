@@ -9,7 +9,7 @@ struct At { _Atomic int a; };
 struct Vol { volatile int a; };
 struct Ptr { int *p; };
 struct Deep { struct Ptr inner; };
-union U { int i; float f; };
+union U { int i; int *p; };
 struct HasU { union U u; };
 
 // rules: STN-260
@@ -44,23 +44,23 @@ int pointer_field(struct Ptr p) { return p.p != 0; }
 // expect: not-stone: parameter 'd' has type struct Deep (field 'inner' of Deep has type struct Ptr (field 'p' of Ptr is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C, an observing pointer; one the struct may write through or free is ownership, not yet)))
 int nested_pointer(struct Deep d) { return d.inner.p != 0; }
 
-// rules: STN-260
-// expect: not-stone: parameter 'h' has type struct HasU (field 'u' of HasU is a union (STN-260))
+// rules: STN-260, STN-268
+// expect: not-stone: parameter 'h' has type struct HasU (field 'u' of HasU is a union: member 'p' of U is a pointer (STN-268))
 int union_field(struct HasU h) { return h.u.i; }
 
-// rules: STN-260
-// expect: not-stone: parameter 'u' has type union U (U is a union)
+// rules: STN-260, STN-268
+// expect: not-stone: parameter 'u' has type union U (member 'p' of U is a pointer (STN-268))
 int union_itself(union U u) { return u.i; }
 
 // A struct without a tag or a typedef is named as the unnamed struct, once
 // its type has been given with its place.
 struct Nested { struct { int *p; } in; };
-struct NestedUnion { struct { union { int i; float x; } u; } in; };
+struct NestedUnion { struct { union { int i; int *x; } u; } in; };
 
 // rules: STN-260
 // expect: not-stone: (field 'p' of the unnamed struct is a pointer to non-const int (STN-260: only `const T *` is a pointer field of a struct of C, an observing pointer; one the struct may write through or free is ownership, not yet)))
 int unnamed_pointer(struct Nested s) { return s.in.p != 0; }
 
-// rules: STN-260
-// expect: not-stone: (field 'u' of the unnamed struct is a union (STN-260)))
+// rules: STN-260, STN-268
+// expect: not-stone: (field 'u' of the unnamed struct is a union: member 'x' of the unnamed union is a pointer (STN-268)))
 int unnamed_union(struct NestedUnion s) { return s.in.u.i; }

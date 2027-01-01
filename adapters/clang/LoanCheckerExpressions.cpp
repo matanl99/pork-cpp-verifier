@@ -179,7 +179,10 @@ std::vector<PlaceRef> LoanChecker::places(const Expr* e, const State& s) {
       return {{{rootOf(f, Root::referent), {}}, exclusive}};
     }
     std::vector<PlaceRef> base = m->isArrow() ? values(m->getBase(), s) : places(m->getBase(), s);
-    const FieldDecl* step = f->getParent()->isUnion() ? nullptr : f;
+    // STN-268: a member of the program's union is a step of its own, which
+    // overlaps the union's other members (unionMember); one of the
+    // library's is any part ([*]).
+    const FieldDecl* step = f->getParent()->isUnion() && library::systemDeclaration(*f->getParent()) ? nullptr : f;
     for (PlaceRef& r : base) {
       r.place.path.push_back(step);
       widen(r.place);

@@ -2151,6 +2151,10 @@ Text Translator::tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
 Text Translator::record(const CXXRecordDecl& decl) {
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr) return fail("incomplete type " + recordName(decl));
+  // STN-268: Stone takes scalar unions; Silver does not check the active
+  // member yet (SLV-254), so no union is translated.
+  if (rd->isUnion() && !pork::library::systemDeclaration(*rd))
+    return fail("union " + recordName(*rd) + " is not supported yet");
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && pork::library::systemDeclaration(*rd))  // SLV-76
     for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)

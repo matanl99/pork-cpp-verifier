@@ -7,7 +7,8 @@
 #include <mutex>
 #include <vector>
 
-// A tagged union: the tag may be written, the union still not touched.
+// A tagged union with a pointer member (not a value, STN-268): the tag may
+// be written, the union still not touched.
 class Tagged {
  public:
   // rules: STN-180
@@ -21,7 +22,7 @@ class Tagged {
   int kind_ = 0;
   union {
     int i;
-    double d;
+    int* p;
   } u_{};
 };
 
@@ -207,7 +208,7 @@ class NestedTrust {
   int kind_ = 0;
   union {
     int i;
-    float f;
+    int* p;
   } u_{};
 };
 
@@ -240,7 +241,7 @@ class LocalTrust {
   int kind_ = 0;
   union {
     int i;
-    float f;
+    int* p;
   } u_{};
 };
 // rules: STN-180

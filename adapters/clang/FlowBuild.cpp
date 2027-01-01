@@ -653,7 +653,10 @@ class Builder {
       if (refLike(vd->getType()) && !scalarOwner(vd->getType()) && !(isa<ParmVarDecl>(vd) && stringViewParameter(vd->getType())))
         return std::nullopt;  // pekar någon annanstans: inget mål
       if (vd->getType()->isReferenceType() && !isa<ParmVarDecl>(vd)) {
-        if (auto a = aliases_.find(vd); a != aliases_.end()) return a->second;
+        if (auto a = aliases_.find(vd); a != aliases_.end()) {
+          weak = weak || weakAliases_.contains(vd);  // STN-268
+          return a->second;
+        }
         return std::nullopt;
       }
       return localName(vd);
@@ -693,6 +696,13 @@ class Builder {
         }
       }
       if (!base) return std::nullopt;
+      // STN-268: the members of a union share its bytes. A member is the
+      // union as a whole, and a store to it keeps the rest (C: the bytes
+      // past the member, the bytes read as another member).
+      if (field->getParent()->isUnion()) {
+        weak = true;
+        return base;
+      }
       return *base + "." + fieldId(*field);
     }
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
@@ -3607,9 +3617,14 @@ class Builder {
         aliasIndex_.erase(vd);
         return;
       }
+      bool weakInit = false;
       if (init != nullptr)
-        if (auto p = place(init)) {
+        if (auto p = place(init, weakInit)) {
           aliases_[vd] = *p;
+          // STN-268: a reference to a member of a union names the union, and
+          // a store through it keeps the union's other bytes.
+          if (weakInit) weakAliases_.insert(vd);
+          else weakAliases_.erase(vd);
           // const int& e = v[i]: indexet vid bindningen väljer elementet. En
           // dold lokal håller värdet, så att en senare ändring av i inte räknas.
           if (FlowValues ix = indexOf(init); !ix.empty()) {
@@ -3807,6 +3822,7 @@ class Builder {
   FlowBlock* block_ = nullptr;
   std::map<const VarDecl*, std::string> locals_;
   std::map<const VarDecl*, std::string> aliases_;
+  std::set<const VarDecl*> weakAliases_;
   std::set<const MemberExpr*> timeFields_;
   // BRZ-14: local std::span variables bound once to a whole local container.
   std::map<const VarDecl*, std::string> spanAliases_;

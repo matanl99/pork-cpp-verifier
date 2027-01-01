@@ -177,15 +177,26 @@ struct ReadsGlobal {
 // expect: not-stone: calls non-stone 'Partial::Partial'
 int use_partial(int a) { return Partial(a).x; }
 
-// (e) Anonym union.
+// (e) An anonymous union: a scalar one is a field (STN-268), one with a
+// pointer is not.
 struct Variant {
   union {
     int i;
     float f;
   };
-  // rules: STN-66
-  // expect: not-stone: member of non-object type Variant
+  // rules: STN-66, STN-268
+  // expect: stone
   explicit Variant(int a) : i(a) {}
+};
+
+struct PointerVariant {
+  union {
+    int i;
+    int* p;
+  };
+  // rules: STN-66, STN-268
+  // expect: not-stone: member of non-object type PointerVariant
+  explicit PointerVariant(int a) : i(a) {}
 };
 
 // --- objekttyper (STN-50) ---

@@ -117,8 +117,8 @@ int owner_copy(const Owner& o) { Owner c = o; return c.n; }
 // expect: stone
 int derived(Derived d) { return d.b; }
 
-// rules: STN-2
-// expect: not-stone: (U is a union)
+// rules: STN-2, STN-268
+// expect: stone
 int uni(U u) { return u.i; }
 
 // rules: STN-2

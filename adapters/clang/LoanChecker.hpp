@@ -264,6 +264,7 @@ class LoanChecker {
   bool pointerFieldsDistinct() const;
   static bool owned(const Place& p);
   bool mayInvalidate(const Place& changed, const Place& loan);
+  bool holdsUnion(QualType t, unsigned depth);
   // STN-236: the place as part of the object behind a std::shared_ptr<T>
   // (root Root::shared, the path from that object), when the place may lie
   // there; a place whose types are not followed is all of an unknown T.

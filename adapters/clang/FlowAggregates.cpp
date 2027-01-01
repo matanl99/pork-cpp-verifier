@@ -17,6 +17,8 @@ auto copyLeaves(QualType type) {
     const auto* rd = t->getAsCXXRecordDecl();
     if (!rd || !rd->isAggregate() || !rd->isTriviallyCopyable() ||
         pork::library::systemDeclaration(*rd)) return FieldVisit::reject;
+    // STN-268: a union is one place, its members share it.
+    if (rd->isUnion()) return FieldVisit::leaf;
     return FieldVisit::descend;
   });
 }

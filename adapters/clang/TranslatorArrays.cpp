@@ -74,6 +74,9 @@ Text Translator::cType(QualType t) {
   if (isOrdering(t)) return std::string("signed char");  // SLV-60
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag)) return record(*rd);
   if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag); rd != nullptr && !rd->isUnion()) return cRecord(*rd);
+  // STN-268, SLV-254: as a union of C++.
+  if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag); rd != nullptr && rd->isUnion())
+    return fail("union " + t.getUnqualifiedType().getAsString() + " is not supported yet");
   return fail("type " + t.getAsString() + " is not supported");
 }
 

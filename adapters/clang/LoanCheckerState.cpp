@@ -473,7 +473,10 @@ std::string LoanChecker::text(const Place& p) const {
           (p.root.type != nullptr ? QualType(p.root.type, 0).getAsString(fd_.getASTContext().getPrintingPolicy()) : std::string("T")) + ">)";
       break;
   }
-  for (const FieldDecl* f : p.path) s += f ? "." + fieldName(*f) : "[*]";
+  // An anonymous struct or union member is no step of the spelling (`s.i`).
+  for (const FieldDecl* f : p.path)
+    if (f == nullptr) s += "[*]";
+    else if (!f->isAnonymousStructOrUnion()) s += "." + fieldName(*f);
   // Saturated: unknown how many more levels.
   if (p.extra >= kMaxExtra) s += "[*]...";
   else
@@ -1610,18 +1613,24 @@ void LoanChecker::changeKeeping(const Place& p, const Stmt* at, const State& s, 
     if (std::optional<Place> sf = sharedForm(p))
       return fail(at, "changes '" + text(*sf) + "' in a lambda: only a function writes through shared ownership (STN-236)");
   for (const auto& [id, holder] : s.heldOutside)
-    if (endsLoans && mayInvalidate(p, loans_[id].place) &&
-        !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)) &&
-        // scalars an object holds are not its own fields.
-        !(heldScalars(loans_[id].place.root, p.root) && !p.root.held))
+    if (((endsLoans && mayInvalidate(p, loans_[id].place) &&
+          !(keepsPointees && loans_[id].place.root == p.root && belowElement(p, loans_[id].place)) &&
+          // scalars an object holds are not its own fields.
+          !(heldScalars(loans_[id].place.root, p.root) && !p.root.held)) ||
+         endsUnionMember(p, loans_[id].place)))
       return fail(at, "changes '" + text(p) + "' while '" + text(holder) + "' holds a loan of '" +
                           text(loans_[id].place) + "', which outlives the function");
   std::set<const VarDecl*, SrcLess> live = liveAt(at, s);
   for (const VarDecl* v : live) {
     if (v == consumed_) continue;  // overwritten by the call's result
-    if (keepsAddresses && holdsAddress(v)) continue;
     auto st = s.find(v);
     if (st == s.end()) continue;
+    // STN-268: the store ends a borrowed member of a union, whatever it keeps.
+    for (int id : st->second)
+      if (endsUnionMember(p, loans_[id].place) && !deadSlot(v, id, at, s, live))
+        return failChange(at, "changes '" + text(p) + "' while " + name(v) + " borrows '" +
+                                  text(loans_[id].place) + "' and is used later", v);
+    if (keepsAddresses && holdsAddress(v)) continue;
     // STN-192: the task of a future reads what it borrows in another
     // thread: any write to it races, not only one that invalidates.
     // STN-265: not an atomic counter, whose operations do not race.

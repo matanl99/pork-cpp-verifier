@@ -49,7 +49,7 @@ class Leak {
   Leak* up_ = nullptr;
 };
 
-// A tagged union: reading the tag is accepted, writing it is not (the union's
+// A tagged union with a pointer member (not a value, STN-268): reading the tag is accepted, writing it is not (the union's
 // users rely on it), nor is touching the union.
 class Tagged {
  public:
@@ -67,7 +67,7 @@ class Tagged {
   int kind_ = 0;
   union {
     int i;
-    double d;
+    int* p;
   } u_{};
 };
 
@@ -111,7 +111,7 @@ class Hidden {
  private:
   union U {
     int i;
-    float f;
+    int* p;
   } u_{};
   int n_ = 0;
 };

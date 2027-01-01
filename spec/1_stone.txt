@@ -27,7 +27,7 @@ value types. So shall std::nullptr_t: it has one value and points at nothing
 STN-2  Struct value types
 A struct shall be a value type if it has no virtual base classes, no
 virtual functions, no mutable fields and no unions other than scalar
-unions (STN-268, planned), its bases and all its
+unions (STN-268), its bases and all its
 fields are value types or fixed scalar array fields (STN-75), no base
 class with fields occurs more than once among its base subobjects (`D : L, R` with `L : B` and `R : B`: the paths of
 the loan model do not tell the two B apart), and every user-provided copy,
@@ -40,8 +40,8 @@ object for aliasing, and a field hidden by one of the same name is another
 field. Silver translates a class with bases as a flat C struct, the base
 fields first; a base initializer or a braced list with the base as an
 element is not translated (SLV-2). A struct of C is judged by STN-260
-instead; a union of C is no value type (`(U is a union)`), unless it is a
-scalar union (STN-268, planned).
+instead; a union of C is a value type when it is a scalar union
+(STN-268).
 
 STN-3  Non-value types  [rejects]
 Pointers, references, arrays and volatile-qualified types shall not be
@@ -1428,7 +1428,7 @@ member functions, bases or default member initialisers is also allowed:
 it cannot use the function's automatic variables ([class.local]),
 so it is an ordinary class, and its member functions are checked as any
 other where they are called. A local union other than a scalar union
-(STN-268, planned) and a declaration without definition shall be rejected.
+(STN-268) and a declaration without definition shall be rejected.
 
 STN-15  Initialisation of structs
 A struct local shall be fully initialised in its declaration (`Vec2 v{}`,
@@ -7848,11 +7848,11 @@ anonymous struct or union member, a packed struct
 (`__attribute__((packed))`, `#pragma pack`), an `_Atomic` field, a
 `volatile` field, a pointer field other than the two below (`T *` without
 const, `void *`, a pointer to a pointer, a function pointer, an array of
-pointers other than the one below), a union field. A union of C is no value type (`U is a union`),
-as in C++. Planned (STN-268): a union field and an anonymous union member
-are allowed when the union is a scalar union, and are then not in this
-list; an anonymous struct member, and a union field or anonymous union
-member that is not a scalar union, stay rejected.
+pointers other than the one below), an anonymous struct member, and a
+union field or anonymous union member that is not a scalar union. A union
+of C is a value type when it is a scalar union (STN-268), as in C++; a
+union field and an anonymous union member are allowed when the union is
+one.
 An observing pointer field is a field `const T *` (also `const T * const`;
 not volatile, `_Atomic` or `restrict`) where T is a value type, as STN-172
 says for a class: the struct is then a value type that bears loans
@@ -8117,7 +8117,7 @@ Silver does not translate a member function that waits yet (`not
 supported yet`).
 
 STN-268  Scalar unions
-Planned. A union, in C++ or in C (c11, c23), shall be a value type when it
+A union, in C++ or in C (c11, c23), shall be a value type when it
 is a scalar union: complete, without bases, without member functions, and
 without user-provided special members (implicit or `= default` ones are
 allowed), where every member is a scalar member. A scalar member is an
@@ -8141,6 +8141,9 @@ and `U u = v` (copy) the member active in v. `U u;` is rejected as for a
 struct. Every case initialises the whole active member; in C a later store
 to a part of another member can leave the active member partly written
 (SLV-254 (g)).
+A member initializer of a constructor may initialise a member of an
+anonymous scalar union of its class (`Variant(int a) : i(a) {}`): that
+initialises the union, a field, with that member active.
 The accesses to a member m are Stone, and Silver checks them (SLV-254):
 (a) a simple store to the whole member (`u.m = e`), which evaluates e
 first and then makes m the active member;
@@ -8162,6 +8165,9 @@ standard-layout structs ([class.mem]); that exception is not taken in this
 step: such a read is a Silver finding although it is defined (a known
 limit). In C it is a reinterpretation of the bytes (C11 6.5.2.3, footnote
 95); SLV-254 says what Silver checks there.
+To the flow (Bronze) a union is one place: a member names the union, a
+store to a member, also through a reference bound to it, keeps what the
+union held (its other bytes), and a read of any member reads all of it.
 Rejected: a union with a pointer, reference, bit-field, volatile, atomic,
 library-type or non-trivial member, with a base or a member function, or
 with a user-provided constructor, destructor, copy or move (a defaulted

@@ -316,11 +316,90 @@ class TypeRules {
     }
     // A struct or union of C is a RecordDecl but not a CXXRecordDecl.
     if (const RecordDecl* rd = c->getAsRecordDecl()) {
-      if (rd->isUnion()) return " (" + typeName(c) + " is a union)";
+      if (rd->isUnion()) {  // STN-268
+        if (auto r = scalarUnionReason(*rd)) return " (" + *r + ")";
+        return std::nullopt;
+      }
       if (auto r = cStructReason(*rd)) return " (" + *r + ")";
       return std::nullopt;
     }
     return "";
+  }
+
+  // STN-268: why a union of the program is not a scalar union, or nullopt.
+  // Its members are scalars (integer, bool, character, enum, floating), or
+  // structs and classes without bases whose special members are trivial
+  // and whose fields are all such members, or arrays T[N] of those; its own
+  // special members are implicit or defaulted, and it has no other member
+  // function. A union of the library is judged as before (" is a union").
+  std::optional<std::string> scalarUnionReason(const RecordDecl& decl) {
+    const RecordDecl* rd = decl.getDefinition();
+    auto nameOf = [](const RecordDecl& r) {
+      if (const TypedefNameDecl* td = r.getTypedefNameForAnonDecl()) return td->getNameAsString();
+      std::string tag = r.getNameAsString();
+      return tag.empty() ? std::string("the unnamed union") : tag;
+    };
+    std::string name = nameOf(rd != nullptr ? *rd : decl);
+    if (rd == nullptr) return name + " is incomplete";
+    const bool cxx = isa<CXXRecordDecl>(rd);
+    const std::string rule = cxx ? " (STN-268; std::variant holds such alternatives)" : " (STN-268)";
+    if (const auto* c = dyn_cast<CXXRecordDecl>(rd)) {
+      for (const CXXMethodDecl* m : c->methods()) {
+        if (m->isImplicit()) continue;
+        const bool special = isa<CXXConstructorDecl>(m) || isa<CXXDestructorDecl>(m) ||
+                             m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator();
+        if (!special) return name + " has the member function '" + m->getNameAsString() + "'" + rule;
+        if (m->isUserProvided())
+          return name + " has a user-provided " +
+                 (isa<CXXConstructorDecl>(m) ? std::string("constructor")
+                  : isa<CXXDestructorDecl>(m) ? std::string("destructor")
+                                              : std::string("assignment operator")) +
+                 rule;
+      }
+      if (c->getDescribedClassTemplate() != nullptr || c->isDependentContext()) return name + " is a template" + rule;
+    }
+    for (const FieldDecl* f : rd->fields()) {
+      std::string member = f->getNameAsString().empty() ? std::string("an unnamed member") : "member '" + f->getNameAsString() + "'";
+      if (f->isBitField()) return member + " of " + name + " is a bit-field" + rule;
+      if (auto w = scalarMemberReason(f->getType(), 0)) return member + " of " + name + " " + *w + rule;
+    }
+    return std::nullopt;
+  }
+
+  // STN-268: why t is no scalar member of a union ("is a pointer"), or
+  // nullopt.
+  std::optional<std::string> scalarMemberReason(QualType t, unsigned depth) {
+    if (depth > 8) return std::string("is nested too deeply");
+    if (t->isReferenceType()) return std::string("is a reference");
+    QualType c = t.getCanonicalType();
+    if (c.isVolatileQualified()) return std::string("is volatile");
+    if (c->isAtomicType()) return std::string("is _Atomic");
+    if (const auto* a = ctx_.getAsConstantArrayType(c)) {
+      if (a->getSize().isZero()) return std::string("is an array of length 0");
+      if (auto w = scalarMemberReason(a->getElementType(), depth + 1)) return "is an array whose element " + *w;
+      return std::nullopt;
+    }
+    if (c->isArrayType()) return std::string("is an array without a constant length");
+    if (c->isAnyPointerType() || c->isMemberPointerType()) return std::string("is a pointer");
+    if (const auto* b = dyn_cast<BuiltinType>(c.getTypePtr()))
+      return b->isInteger() || b->isFloatingPoint() ? std::nullopt
+                                                    : std::optional<std::string>("has type " + typeName(t));
+    if (c->isEnumeralType()) return std::nullopt;
+    const RecordDecl* rd = c->getAsRecordDecl();
+    if (rd == nullptr) return "has type " + typeName(t);
+    if (rd->isUnion()) return "is a union";
+    if (pork::library::systemDeclaration(*rd)) return "has the library type " + typeName(t);
+    if ((rd = rd->getDefinition()) == nullptr) return "has the incomplete type " + typeName(t);
+    if (const auto* cx = dyn_cast<CXXRecordDecl>(rd)) {
+      if (cx->getNumBases() != 0) return "has type " + typeName(t) + ", which has a base";
+      if (!cx->isTrivial()) return "has type " + typeName(t) + ", whose special members are not all trivial";
+    }
+    for (const FieldDecl* f : rd->fields()) {
+      if (f->isBitField()) return "has type " + typeName(t) + ", whose field '" + f->getNameAsString() + "' is a bit-field";
+      if (auto w = scalarMemberReason(f->getType(), depth + 1))
+        return "has type " + typeName(t) + ", whose field '" + f->getNameAsString() + "' " + *w;
+    }
+    return std::nullopt;
   }
 
   // STN-260: a complete struct of C is a value type when every field is a
@@ -347,8 +426,13 @@ class TypeRules {
       return name + " is packed (STN-260)";
     for (const FieldDecl* f : rd->fields()) {
       QualType t = f->getType();
-      if (f->isAnonymousStructOrUnion()) return name + " has an anonymous " +
-                                                (t->isUnionType() ? "union" : "struct") + " member (STN-260)";
+      // STN-268: an anonymous scalar union's members are fields of the
+      // struct.
+      if (f->isAnonymousStructOrUnion() && t->isUnionType()) {
+        if (auto w = scalarUnionReason(*t->getAsRecordDecl())) return name + " has an anonymous union member: " + *w;
+        continue;
+      }
+      if (f->isAnonymousStructOrUnion()) return name + " has an anonymous struct member (STN-260)";
       std::string field = "field '" + f->getNameAsString() + "' of " + name;
       if (f->isBitField()) return field + " is a bit-field (STN-260)";
       if (t->isIncompleteArrayType()) return field + " is a flexible array member (STN-260)";
@@ -370,7 +454,10 @@ class TypeRules {
         if (auto w = whyNotCObservingField(t, *rd)) return field + *w;
         continue;
       }
-      if (inner->isUnionType()) return field + " is a union (STN-260)";
+      if (inner->isUnionType()) {  // STN-268
+        if (auto w = scalarUnionReason(*inner->getAsRecordDecl())) return field + " is a union: " + *w;
+        continue;
+      }
       auto w = t->isConstantArrayType() ? whyNotOwnedArray(t) : whyNotValue(t);
       if (w) return field + " has type " + typeName(t) + *w;
     }
@@ -1267,7 +1354,10 @@ class TypeRules {
     const CXXRecordDecl* rd = decl.getDefinition();
     if (rd == nullptr) return name + " is incomplete";
     if (rd->isLambda()) return "lambda closure type";
-    if (rd->isUnion()) return name + " is a union";
+    if (rd->isUnion()) {  // STN-268
+      if (pork::library::systemDeclaration(*rd)) return name + " is a union";
+      return scalarUnionReason(*rd);
+    }
     if (rd->getNumVBases() != 0) return name + " has virtual base classes";
     // Samma bas med fält två gånger (D : L, R med L : B och R : B): två
     // B-delobjekt som lånemodellens vägar inte skiljer åt (d.L::v och d.R::v
@@ -1805,7 +1895,10 @@ class TypeRules {
       if (valueClosure(*rd)) return std::nullopt;
       return "lambda closure type";
     }
-    if (rd->isUnion()) return name + " is a union";
+    if (rd->isUnion()) {  // STN-268
+      if (pork::library::systemDeclaration(*rd)) return name + " is a union";
+      return scalarUnionReason(*rd);
+    }
     if (rd->isPolymorphic()) {
       // STN-216: a final class is never a base, so a copy of it is never a
       // slice and its dynamic type is its static type: a value, when its

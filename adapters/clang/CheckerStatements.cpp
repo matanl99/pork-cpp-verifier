@@ -192,6 +192,21 @@ Reason Checker::ctorInits(const CXXConstructorDecl& ctor) {
       if (init->isDelegatingInitializer()) return std::nullopt;  // målet initierar alla fält
       continue;
     }
+    // STN-268: `: i(a)` with i a member of an anonymous scalar union of the
+    // class initialises that union, a field of the class, with i active.
+    if (const IndirectFieldDecl* ind = init->getIndirectMember();
+        ind != nullptr && ind->getChainingSize() == 2) {
+      const auto* anon = dyn_cast<FieldDecl>(*ind->chain_begin());
+      if (anon != nullptr && anon->getType()->isUnionType() && anon->getParent() == &rd &&
+          !types_.whyNotValue(anon->getType())) {
+        if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e)) e = d->getExpr();
+        if (usesThisExceptInitialized(e, rd, done))
+          return "initializer of '" + ind->getNameAsString() + "' uses *this";
+        if (auto r = effectAllowed(e)) return r;
+        done.insert(anon);
+        continue;
+      }
+    }
     const FieldDecl* f = init->getMember();
     if (f == nullptr || init->isIndirectMemberInitializer())
       return std::string("member initializer of an anonymous struct or union");

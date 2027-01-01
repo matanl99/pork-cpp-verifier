@@ -28,13 +28,13 @@ int state() {
   return 0;
 }
 
-// The program's own union keeps its own reason.
+// The program's own union is judged by STN-268, with its own reason.
 union Bits {
   int i;
-  float f;
+  int* p;
 };
 
-// rules: STN-2
-// expect: not-stone: (Bits is a union)
+// rules: STN-2, STN-268
+// expect: not-stone: (member 'p' of Bits is a pointer (STN-268; std::variant holds such alternatives))
 int bits(Bits b) { return b.i; }
 

@@ -164,11 +164,19 @@ inline const VarDecl* rootVar(const Place& p) {
   return p.root.kind == Root::object ? dyn_cast_or_null<VarDecl>(p.root.decl) : nullptr;
 }
 
+// STN-268: a member of a union of the program (a step of its own in a
+// path); the members of one union share its storage.
+inline bool unionMember(const FieldDecl* f) { return f != nullptr && f->getParent()->isUnion(); }
+inline bool sameStorage(const FieldDecl* a, const FieldDecl* b) {
+  return a == nullptr || b == nullptr || a == b ||
+         (unionMember(a) && unionMember(b) && a->getParent() == b->getParent());
+}
+
 inline bool overlap(const Place& a, const Place& b) {
   if (a.root != b.root) return false;
   std::size_t n = std::min(a.path.size(), b.path.size());
   for (std::size_t i = 0; i < n; ++i)
-    if (a.path[i] != nullptr && b.path[i] != nullptr && a.path[i] != b.path[i]) return false;
+    if (!sameStorage(a.path[i], b.path[i])) return false;
   return true;
 }
 
@@ -181,8 +189,22 @@ constexpr unsigned char kMaxExtra = 3;
 // v[*].value extra 1, i.e. v[*][*].value). Here they are counted as deep as
 // possible, so that uncertainty gives an invalidation; a saturated extra
 // (kMaxExtra) can be any number.
+// STN-268: a store to another member of a union, or to the union or what
+// holds it, ends the lifetime of the borrowed member ([class.union]),
+// whatever else the change keeps.
+inline bool endsUnionMember(const Place& changed, const Place& loan) {
+  if (!overlap(changed, loan)) return false;
+  for (std::size_t i = 0; i < loan.path.size(); ++i) {
+    if (!unionMember(loan.path[i])) continue;
+    if (i >= changed.path.size()) return true;
+    if (changed.path[i] != nullptr && changed.path[i] != loan.path[i]) return true;
+  }
+  return false;
+}
+
 inline bool invalidates(const Place& changed, const Place& loan) {
   if (!overlap(changed, loan)) return false;
+  if (endsUnionMember(changed, loan)) return true;
   auto last = std::find(loan.path.rbegin(), loan.path.rend(), nullptr);
   if (last == loan.path.rend()) return false;
   std::size_t lastNull = static_cast<std::size_t>(loan.path.rend() - last) - 1;

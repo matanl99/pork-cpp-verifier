@@ -18,7 +18,11 @@ inline std::string flowFieldId(const clang::FieldDecl& f) {
   std::string cls = f.getParent()->getQualifiedNameAsString();
   for (char& ch : cls)
     if (ch == '.' || ch == '[' || ch == ']' || ch == '@' || ch == '~') ch = '_';
-  return f.getNameAsString() + "@" + cls;
+  // An anonymous struct or union member has no name: `n.i` with i in an
+  // anonymous union of n is the place n.(anonymous).
+  std::string name = f.getNameAsString();
+  if (name.empty()) name = "(anonymous)";
+  return name + "@" + cls;
 }
 
 }  // namespace pork

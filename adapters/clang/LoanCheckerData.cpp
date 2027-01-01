@@ -1439,6 +1439,17 @@ void LoanChecker::stmtAssign(const BinaryOperator* b, const Stmt* st, State& s) 
 }
 
 // A call (stmt).
+// STN-268: whether t is a union of the program or a class with one in its
+// fields (also in arrays and nested classes).
+bool LoanChecker::holdsUnion(QualType t, unsigned depth) {
+  if (depth > 8) return false;
+  t = fd_.getASTContext().getBaseElementType(t.getNonReferenceType());
+  const RecordDecl* rd = t->getAsRecordDecl();
+  if (rd == nullptr || pork::library::systemDeclaration(*rd) || (rd = rd->getDefinition()) == nullptr) return false;
+  if (rd->isUnion()) return true;
+  return std::ranges::any_of(rd->fields(), [&](const FieldDecl* f) { return holdsUnion(f->getType(), depth + 1); });
+}
+
 void LoanChecker::stmtCall(const CallExpr* c, const Stmt* st, State& s) {
   // STN-210: emplace_back on a local vector of std::jthread starts a
   // thread (above), which copies its arguments as the constructor of a
@@ -1457,6 +1468,12 @@ void LoanChecker::stmtCall(const CallExpr* c, const Stmt* st, State& s) {
                                                        asyncInit(mc->getArg(0)) != nullptr)
     if (const auto* d = dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts()))
       if (futureVector(dyn_cast<VarDecl>(d->getDecl()))) return;
+  // STN-268: an assignment of a union of the program, or of an object that
+  // holds one, makes the source's member active: it ends a borrowed
+  // member's lifetime, however trivial the operator= is.
+  if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c);
+      oc != nullptr && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && holdsUnion(oc->getArg(0)->getType(), 0))
+    change(places(oc->getArg(0), s), c, s);
   const FunctionDecl* fd = c->getDirectCallee();
   // The verified self guard skips every write in a direct x = x.
   // Keep normal alias checks for references and indirect operands.
