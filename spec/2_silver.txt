@@ -252,6 +252,10 @@ contract assumes the invariants it assumes on entry, as every call holds
 them.
 
 SLV-20  Satisfiable preconditions
+If the precondition self-test finds no witness and reaches a loop's
+unrolling limit (SLV-81), Silver shall report the limit in either model.
+Unrolling may have stopped before a satisfying input reached the end of
+the self-test.
 If no input satisfies the preconditions and invariants together, the
 function shall not be Silver: `preconditions can never hold`. When the model
 has a bound (SLV-70: a std::vector, std::string or std::span of at most N

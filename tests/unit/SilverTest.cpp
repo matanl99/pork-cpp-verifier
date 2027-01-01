@@ -584,6 +584,18 @@ TEST(Silver, SelfTestThatHoldsMeansThePreconditionsContradict) {
   EXPECT_NE(v.reason.find("preconditions can never hold"), std::string::npos);
 }
 
+TEST(Silver, UnwindingCanHideAPreconditionWitness) {
+  const ProofFailure limit{pork::loopBoundFailure(64), "x.cpp", 1, ""};
+  Verdict v = withSelfTest({limit});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, pork::loopBoundFailure(64) + " at x.cpp:1");
+
+  // A witness on another path still leaves the verdict to the safety proof.
+  v = withSelfTest({limit, {pork::kSatisfiableMarker, "x.cpp", 1, ""}}, {{"division by zero", "x.cpp", 2, ""}});
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, "division by zero at x.cpp:2");
+}
+
 TEST(Silver, ProofFailuresAreReportedWhenThePreconditionsCanHold) {
   Verdict v = withSelfTest({{pork::kSatisfiableMarker, "x.cpp", 1, ""}}, {{"division by zero", "x.cpp", 2, ""}});
   EXPECT_EQ(v.kind, Verdict::Kind::stone);
@@ -1509,17 +1521,14 @@ namespace {
 // (s.size() >= 54): the self-test fails to find them satisfiable there.
 class UnsatisfiableInAProver : public pork::IProver {
  public:
-  bool satisfiableInB = true;
+  std::vector<ProofFailure> selfB{{pork::kSatisfiableMarker, "x.cpp", 1, ""}};
   pork::ProofResult modelB = std::vector<ProofFailure>{};
   unsigned modelBRuns = 0;
   std::string configuration() const override { return "unsatisfiable in a"; }
   pork::ProofResult prove(const std::string& p) override {
     bool b = p.find("#define PORK_VECTOR_B\n") != std::string::npos;
     modelBRuns += b ? 1 : 0;
-    if (p.find("<sat>") != std::string::npos) {
-      if (!b || !satisfiableInB) return std::vector<ProofFailure>{};
-      return std::vector<ProofFailure>{{pork::kSatisfiableMarker, "x.cpp", 1, ""}};
-    }
+    if (p.find("<sat>") != std::string::npos) return b ? selfB : std::vector<ProofFailure>{};
     if (p.starts_with("#define PORK_REACH_") || p.find("\n#define PORK_REACH_") != std::string::npos)
       return UnreachedInAProver::markers({0, 1});
     return b ? modelB : std::vector<ProofFailure>{};
@@ -1559,10 +1568,16 @@ TEST(Silver, ModelBDecidesPreconditionsModelACannotHold) {
   EXPECT_EQ(v.reason, "division by zero in 7 / zero at x.cpp:3 (with a std::vector of any size)");
   // not satisfiable in model B either: they contradict each other
   UnsatisfiableInAProver r;
-  r.satisfiableInB = false;
+  r.selfB.clear();
   v = runUnsatisfiableInA(r);
   EXPECT_EQ(v.kind, Verdict::Kind::stone);
   EXPECT_TRUE(v.reason.starts_with("preconditions can never hold")) << v.reason;
+  // model B ran out of iterations before it could decide
+  UnsatisfiableInAProver cut;
+  cut.selfB = {{pork::loopBoundFailure(32), "x.cpp", 2, ""}};
+  v = runUnsatisfiableInA(cut);
+  EXPECT_EQ(v.kind, Verdict::Kind::stone);
+  EXPECT_EQ(v.reason, pork::loopBoundFailure(32) + " at x.cpp:2");
   // model B does not fit: the reason names the bound
   UnsatisfiableInAProver n;
   v = runUnsatisfiableInA(n, false);

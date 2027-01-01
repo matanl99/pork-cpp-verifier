@@ -465,6 +465,19 @@ bool hasWitness(const ProofResult& sat) {
          sat->front().missingFunction.empty();
 }
 
+// SLV-20: without a witness, a loop cut short in the self-test can hide
+// satisfying inputs in either model. Only a completed search rules them out.
+std::string noWitnessReason(const std::vector<ProofFailure>& sat, unsigned bound) {
+  std::vector<ProofFailure> limits;
+  for (const auto& f : sat)
+    if (f.description.starts_with(kLoopBoundFailure)) limits.push_back(f);
+  if (!limits.empty()) return reasonFor(limits, {});
+  if (bound)
+    return "preconditions cannot hold within the model's bounds (--vector-bound " + std::to_string(bound) +
+           "): they need larger inputs (raise --vector-bound), or contradict each other";
+  return "preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each other)";
+}
+
 void recoverSelfTest(ProofResult& self, const ProofResult& domain) {
   if (!self && !self.error().notRun && !self.error().outOfMemoryAt &&
       (self.error().timedOut || self.error().gaveUpAt) && hasWitness(domain))
@@ -1249,12 +1262,9 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       return named != v.assumptions.end() && named->text.starts_with(a.text + " for '");
     });
   };
-  const std::string neverHold =
-      "preconditions can never hold (PORK_PRE, leading asserts and invariants contradict each other)";
   for (std::size_t i = 0; i < work.size(); ++i) {
     Verdict& v = *work[i].verdict;
     if (work[i].selfTest) {
-      // Självtestet ska misslyckas; gör det inte kan förvillkoren aldrig gälla.
       const ProofResult& sat = results[*work[i].selfTest];
       if (!sat) {
         v.reason = failedText(sat.error(), " (precondition self-test)");
@@ -1263,13 +1273,8 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
         continue;
       }
       if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
-        // With a bound in the model, the preconditions may only ask for more
-        // than it holds (s.size() >= 54 with --vector-bound 16).
         unsigned bound = boundOf(work[i]);
-        v.reason = bound == 0 ? neverHold
-                              : "preconditions cannot hold within the model's bounds (--vector-bound " +
-                                    std::to_string(bound) +
-                                    "): they need larger inputs (raise --vector-bound), or contradict each other";
+        v.reason = noWitnessReason(*sat, bound);
         if (bound > 0 && work[i].lsp.empty() && fitsModelB(work[i])) unsatisfiableInA.insert(i);
         continue;
       }
@@ -1637,7 +1642,7 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
         const ProofResult& sat = proved[*b.self];
         if (!sat) continue;
         if (std::ranges::none_of(*sat, [](const ProofFailure& f) { return f.description == kSatisfiableMarker; })) {
-          v.reason = neverHold;
+          v.reason = noWitnessReason(*sat, 0);
           continue;
         }
       }
