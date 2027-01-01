@@ -3050,7 +3050,9 @@ reason is, in parentheses after `not silver`, the same words on every line:
   neither contract nor body
 - `callee`: the proof holds on another function's contract that is not
   proved (relies on its postcondition, an interface contract, a
-  comparator's order).
+  comparator's order);
+- `stack limit`: with --stack-limit, the stack bound exceeds the limit or
+  is unknown (SLV-256, SLV-257).
 The proof of a contract or a comparator (`does not satisfy the contract of
 'f': ...`) has the kind of what that proof found. After the summary of
 levels, stderr shall count them, in that order, those with none left out:
@@ -5330,14 +5332,15 @@ With --stack-usage, each Silver, Gold and Diamond verdict in the
 text report shall have a line `stack <= B bytes (frames from DIR)`, with
 the assumptions of SLV-251 and SLV-252 among the verdict's assumptions, or
 `stack unknown (<reason>)` with the reason of SLV-251. A verdict below
-Silver shall have no stack line. With --stack-usage, every JSON verdict
+Silver shall have no stack line, except one that only the limit of
+SLV-256 or SLV-257 made not silver. With --stack-usage, every JSON verdict
 shall have `stack_bound` (a number, or null) and `stack_unknown` (the
-reason, or null): both null below Silver; for Silver and above exactly one
+reason, or null): both null below Silver, except after such a limit; for Silver and above exactly one
 is null. Without --stack-usage neither field is present.
 The bound covers the call itself, not the caller or the return address of
 the call into F, signal handlers, the unwinder's own use during a throw,
-or a thread's start routine, and not whether the stack is large enough;
-comparing with a limit (--stack-limit) is a later rule.
+or a thread's start routine (SLV-257), and not whether the stack is large
+enough: comparing with a limit is SLV-256.
 
 Examples. All on x86-64 (R = 8, Z = 128) with the summary data line
 `inserted 64` (so R + I = 72 < Z), every frame present, and these frames:
@@ -5353,3 +5356,91 @@ recursion into a loop, with a static frame of 0, gives 13 * (0 + 8) + 128
 calls memchr without a stack line for it has `stack unknown (memchr has no
 frame size)`; the line `stack memchr 64` gives a number and the assumption
 `assuming stack of memchr <= 64`.
+
+SLV-256  A stack limit (--stack-limit)
+Planned. --stack-limit=N, with N a number of bytes or a number followed by
+K or M (times 1024 or 1024 * 1024), needs --stack-usage; without it, or
+with an N of another form, 0 or one that does not fit in 64 bits, the
+analysis stops with exit code 2.
+Every bound of SLV-251 to SLV-253 and SLV-257 is computed first, from the
+verdicts before this rule; then the levels change. A bound never depends
+on another function's level after this rule, nor on the order of the
+report.
+With --stack-limit, a Silver, Gold or Diamond verdict fails the limit when
+its own bound is larger than N or unknown; a bound equal to N is within
+it. Each function is checked by its own bound, as the first call on a
+stack of N bytes; a thread entry (SLV-257) is checked so too, since it may
+also be called directly. A caller is not over the limit because a callee
+is: it is checked by its own bound, in which a callee without a frame of
+its own counts 0 (SLV-251 (b)) while that callee alone has none.
+A verdict that fails the limit, or a thread limit (SLV-257), shall be
+`stone: not silver (stack limit)` with every failure, its own first, then
+its threads in source order, joined by `; `:
+    stack bound B bytes exceeds --stack-limit N
+    no stack bound with --stack-limit N: <the reason of SLV-251>
+It keeps its assumptions and loses the level, as any not silver verdict;
+Gold and Diamond are not reported for it. Unlike other verdicts below
+Silver (SLV-253), it keeps its stack line and thread lines, and in JSON
+its `stack_bound`, `stack_unknown` and `threads` as computed: a reader sees
+the number that failed. Any other verdict below Silver has no stack or
+thread line, both stack fields null and `threads` empty.
+A receipt (--receipt-out) records the verdicts after this rule and neither
+the bounds nor their assumptions.
+The bound is an upper bound: a function over the limit may never use that
+much, and the finding says only that Pork cannot show it stays within N.
+
+SLV-257  Thread stacks
+Planned. With --stack-usage, each place in a Silver function that starts
+a thread in a form that already reaches Silver gets a thread bound: a
+local std::thread joined right after (STN-249, SLV-159), a local
+std::jthread (STN-206) and the vector of std::jthread filled with
+emplace_back (SLV-159), with the callable STN-190 (a) allows: a function
+named directly or a lambda expression. The entry G is that function or the
+lambda's call operator. One line per place in the source: an emplace_back
+in a loop is one line, for every thread started there. std::async
+(STN-190) starts no thread line; since a deferred task may run on the
+calling stack, at get() or wait(), a bound that reaches std::async or a
+std::future's get() or wait() is unknown (`a deferred task may run on
+this stack`).
+The thread bound is bound(G) + T, where T is the start routine's use, the
+line `thread <bytes>` of the stack summary data (with the assumption
+`assuming the thread start routine uses <= <bytes>`): unknown without that
+line (`no bound for the thread start routine`), unknown with G's reason
+when bound(G) is unknown, and `bound too large` when the sum does not fit.
+The constructing function's own bound does not include G, which runs on
+the other stack; the constructor's own calls into the library (in
+libstdc++ std::thread::_M_start_thread, which has no body) need stack lines
+as any function without a body (SLV-251 (c)).
+Under the constructing function's verdict, after its stack line, there
+shall be one line per place, in source order:
+    thread at <file>:<line>: stack <= B bytes (frames from DIR)
+    thread at <file>:<line>: stack unknown (<reason>)
+and in JSON `threads`, a list of objects with `location`, `stack_bound`
+and `stack_unknown` (one of them null), present with --stack-usage.
+--thread-stack=N, in the forms of SLV-256, is the size of a thread's
+stack, by default 8M (glibc's usual default for a new thread, which
+follows the stack limit of the process); it needs --stack-limit (exit
+code 2 otherwise). With --stack-limit, a place whose thread bound is larger
+than the thread stack or unknown is a failure of its constructing function
+(SLV-256), with the assumption `assuming thread stacks of <bytes> bytes`:
+    thread at <file>:<line>: stack bound B bytes exceeds the thread stack S
+    thread at <file>:<line>: no stack bound for the thread: <reason>
+Without --stack-limit the thread lines are shown and nothing is checked.
+Thread pools and other ways to start a thread are not covered: they do
+not reach Silver.
+
+Examples (frames as in SLV-253's examples, every frame present, summary
+data `inserted 64` and `thread 1024`). With --stack-limit=512, leaf (392)
+stays Silver and mid (664) is `stone: not silver (stack limit): stack
+bound 664 bytes exceeds --stack-limit 512`, still with `stack <= 664
+bytes` under it and `"stack_bound": 664, "stack_unknown": null` in JSON;
+a function that is Stone for another reason has neither line and both
+fields null. With --stack-limit=1K both stay Silver. A function
+    void run() { std::thread t([] { mid(1); }); t.join(); }
+has under its verdict `thread at a.cpp:9: stack <= 1832 bytes`: the
+lambda's bound, its frame 136 plus R + 664 (136 + 672 = 808), plus 1024.
+With --stack-limit=1M and --thread-stack=1K, run is `stone: not silver
+(stack limit): thread at a.cpp:9: stack bound 1832 bytes exceeds the
+thread stack 1024`; with run's own bound also unknown, the reason starts
+with `no stack bound with --stack-limit 1048576: ...` and the thread's
+failure follows after `; `.
