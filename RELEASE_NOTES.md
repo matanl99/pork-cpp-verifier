@@ -3,6 +3,21 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
+## Unreleased
+
+### Stone and Silver
+
+- **Stone: free functions that read around bad fields** (STN-267, STN-12).
+  A non-member function may take a `const C&` to a class that only bad
+  fields (a union, a `mutable` field) keep from being an object type,
+  when it touches none of them, uses the object only for member accesses
+  or passes it on to another such function, and writes nothing through
+  it: `int length(const Packet& p) { return p.len; }` is Stone, and
+  Silver proves it. As for methods (STN-179), no assumption is reported.
+  A copy, capture or other use of the whole object, a member function of
+  another class, and a class with a thread or lock type stay rejected,
+  with the reason followed by `STN-267: ...`.
+
 ## 0.22.0
 
 Changes since 0.21.0.
