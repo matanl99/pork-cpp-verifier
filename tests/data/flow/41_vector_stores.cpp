@@ -35,3 +35,15 @@ void into_span(std::span<std::uint8_t> s, __m128i v) {
   PORK_PRE(s.size() >= 16);
   _mm_storeu_si128((__m128i*)s.data(), v);
 }
+
+struct Kernel {
+  std::array<std::uint8_t, 16> bytes{};
+  int count = 0;
+
+  // A field of *this is a buffer too.
+  // flow: this.bytes[*] <- this.bytes[*], v (maybe written)
+  void fill(__m128i v) { _mm_storeu_si128((__m128i*)bytes.data(), v); }
+
+  // flow: return <- this.bytes[*]
+  int first() const { return _mm_cvtsi128_si32(_mm_loadu_si128((const __m128i*)this->bytes.data())); }
+};

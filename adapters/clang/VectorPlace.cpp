@@ -25,8 +25,8 @@ namespace {
 
 constexpr const char* forms =
     "is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or "
-    "std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one (a pointer "
-    "parameter is no buffer: take a std::span)";
+    "std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one or of *this (a "
+    "pointer parameter is no buffer: take a std::span)";
 
 // The buffer b a position names: base is `b.data()` or an array b, or,
 // under a subscript `&b[k]`, b itself.
@@ -38,19 +38,25 @@ std::expected<VectorPlace, std::string> buffer(const Expr* base, const ASTContex
       object = mc->object->IgnoreParenImpCasts();
       data = true;
     }
-  // A field of b through `.`, at any depth: not a reference, not a member
-  // of a union (reading another member than the last one written is no
+  // A field of b through `.`, at any depth, or of *this in a member
+  // function (`this->f`, also implicit): not a reference, not a member of
+  // a union (reading another member than the last one written is no
   // value).
   const Expr* root = object;
   while (const auto* m = dyn_cast<MemberExpr>(root)) {
     const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
-    if (m->isArrow() || f == nullptr || f->getType()->isReferenceType() || f->getParent()->isUnion())
+    if (f == nullptr || f->getType()->isReferenceType() || f->getParent()->isUnion())
       return std::unexpected(std::string(forms));
     root = m->getBase()->IgnoreParenImpCasts();
+    if (m->isArrow() && !isa<CXXThisExpr>(root)) return std::unexpected(std::string(forms));
   }
-  const auto* dr = dyn_cast<DeclRefExpr>(root);
-  const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
-  if (v == nullptr || !(v->hasLocalStorage() || isa<ParmVarDecl>(v))) return std::unexpected(std::string(forms));
+  // The root: a local or a parameter, or *this under a field (as `m.f` for
+  // a parameter m).
+  if (!(isa<CXXThisExpr>(root) && root != object)) {
+    const auto* dr = dyn_cast<DeclRefExpr>(root);
+    const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    if (v == nullptr || !(v->hasLocalStorage() || isa<ParmVarDecl>(v))) return std::unexpected(std::string(forms));
+  }
   // The type of the expression: const from a const reference or a const
   // object above the field.
   QualType t = object->getType().getNonReferenceType();

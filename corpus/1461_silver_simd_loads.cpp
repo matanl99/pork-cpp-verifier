@@ -139,7 +139,7 @@ int aligned_load(std::span<const std::uint8_t> s) {
 }
 
 // rules: STN-273
-// expect: not-stone: the pointer argument of '_mm_loadu_ps' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one (a pointer parameter is no buffer: take a std::span) (STN-273)
+// expect: not-stone: the pointer argument of '_mm_loadu_ps' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one or of *this (a pointer parameter is no buffer: take a std::span) (STN-273)
 float from_pointer(const float* p) { return _mm_cvtss_f32(_mm_loadu_ps(p)); }
 
 // rules: STN-273
