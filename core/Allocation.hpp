@@ -1,0 +1,18 @@
+#pragma once
+
+#include <map>
+#include <string>
+
+#include "Facts.hpp"
+
+namespace pork {
+
+// STN-270: for each function of `facts`, "" when it and everything it
+// calls allocate nothing, otherwise the first allocation, followed into
+// callees in the order the function makes its calls:
+// "std::vector::push_back at a.cpp:12 (in fill)". A trusted function
+// allocates unless it is marked PORK_NO_ALLOC (STN-272); a call of a
+// function without facts (no body in the run) allocates (item 7).
+std::map<std::string, std::string> allocationAnswers(const FactsMap& facts);
+
+}  // namespace pork

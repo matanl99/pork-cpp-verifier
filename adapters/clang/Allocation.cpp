@@ -1,0 +1,325 @@
+#include "Allocation.hpp"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DynamicRecursiveASTVisitor.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/StmtCXX.h>
+
+#include <set>
+
+#include "Dispatch.hpp"
+#include "LibraryOrigin.hpp"
+#include "LocalCheck.hpp"
+#include "PorkHeader.hpp"
+#include "StdAlloc.hpp"
+#include "StdThrows.hpp"
+
+namespace pork {
+
+using namespace clang;
+
+namespace {
+
+// The std class a declaration's record is, by the list's names
+// ("std::vector", "__gnu_cxx::__normal_iterator"), or "".
+std::string stdClassName(const CXXRecordDecl& rd) {
+  const CXXRecordDecl* r = &rd;
+  if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(r))
+    return s->getSpecializedTemplate()->getQualifiedNameAsString();
+  return r->getQualifiedNameAsString();
+}
+
+// A member's name as the list writes it: `operator bool`, and a conversion
+// to a class by the class's name without std:: (`operator basic_string_view`).
+std::string memberName(const CXXMethodDecl& md) {
+  const auto* conv = dyn_cast<CXXConversionDecl>(&md);
+  if (conv == nullptr) return md.getNameAsString();
+  QualType to = conv->getConversionType().getNonReferenceType().getCanonicalType();
+  if (const CXXRecordDecl* rd = to->getAsCXXRecordDecl()) {
+    std::string cls = stdClassName(*rd);
+    return "operator " + cls.substr(cls.rfind("::") + 2);
+  }
+  return "operator " + to.getUnqualifiedType().getAsString(md.getASTContext().getPrintingPolicy());
+}
+
+bool scalarParameter(QualType t) {
+  t = t.getNonReferenceType().getCanonicalType();
+  return t->isScalarType();
+}
+
+class Collector : public DynamicRecursiveASTVisitor {
+ public:
+  Collector(const FunctionDecl& fd, const TrustList& trust)
+      : fd_(fd), ctx_(fd.getASTContext()), trust_(trust), throws_(fd.getASTContext()) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitTemplateInstantiations = true;
+  }
+
+  std::vector<AllocEvent> run() {
+    if (!fd_.hasBody()) return {};
+    expanded_.insert(fd_.getCanonicalDecl());
+    body(fd_, fd_.getLocation());
+    return std::move(events_);
+  }
+
+  bool VisitCoroutineBodyStmt(CoroutineBodyStmt* s) override {  // item 4
+    own("coroutine frame", s->getBeginLoc());
+    return true;
+  }
+  bool VisitCXXNewExpr(CXXNewExpr* e) override {  // item 1
+    const FunctionDecl* op = e->getOperatorNew();
+    if (e->getNumPlacementArgs() > 0 && op != nullptr && op->isReservedGlobalPlacementOperator()) return true;
+    own("new " + e->getAllocatedType().getAsString(ctx_.getPrintingPolicy()), e->getBeginLoc());
+    return true;
+  }
+  bool VisitCXXDeleteExpr(CXXDeleteExpr* e) override {
+    destroy(e->getDestroyedType(), e->getBeginLoc());
+    // A program's own operator delete (STN-185) is followed.
+    if (const FunctionDecl* op = e->getOperatorDelete(); op != nullptr && !library::systemDeclaration(*op))
+      call(*op, e->getBeginLoc(), true, {});
+    return true;
+  }
+  bool VisitCXXThrowExpr(CXXThrowExpr* e) override {  // item 3
+    own("throw", e->getBeginLoc());
+    return true;
+  }
+  bool VisitCallExpr(CallExpr* c) override {
+    const FunctionDecl* callee = c->getDirectCallee();
+    if (callee == nullptr) {
+      if (isa<CXXPseudoDestructorExpr>(c->getCallee()->IgnoreParens())) return true;
+      own("a call through a pointer", c->getBeginLoc());  // item 8
+      return true;
+    }
+    std::vector<const Expr*> args;
+    const Expr* object = nullptr;
+    if (const auto* mc = dyn_cast<CXXMemberCallExpr>(c)) object = mc->getImplicitObjectArgument();
+    if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(c); oc != nullptr && isa<CXXMethodDecl>(callee))
+      object = oc->getArg(0);
+    if (object != nullptr && !isa<CXXOperatorCallExpr>(c)) args.push_back(object);
+    for (const Expr* a : c->arguments()) args.push_back(a);
+    if (const auto* md = dyn_cast<CXXMethodDecl>(callee);
+        md != nullptr && !library::usesThrowTables(*md) && isDispatch(*c, *md, object)) {
+      dispatch(*md, c->getBeginLoc());
+      return true;
+    }
+    call(*callee, c->getBeginLoc(), false, args);
+    return true;
+  }
+  bool VisitCXXConstructExpr(CXXConstructExpr* e) override {
+    const CXXConstructorDecl* ctor = e->getConstructor();
+    if (ctor == nullptr || ctor->isTrivial()) return true;
+    std::vector<const Expr*> args(e->arg_begin(), e->arg_end());
+    call(*ctor, e->getBeginLoc(), !isa<CXXTemporaryObjectExpr>(e) && e->getParenOrBraceRange().isInvalid(), args);
+    return true;
+  }
+  bool VisitCXXInheritedCtorInitExpr(CXXInheritedCtorInitExpr* e) override {
+    if (const CXXConstructorDecl* ctor = e->getConstructor()) call(*ctor, e->getBeginLoc(), true, {});
+    return true;
+  }
+  bool VisitCXXBindTemporaryExpr(CXXBindTemporaryExpr* e) override {
+    destroy(e->getType(), e->getBeginLoc());
+    return true;
+  }
+  bool VisitVarDecl(VarDecl* v) override {
+    if (isa<ParmVarDecl>(v) || v->getType()->isReferenceType()) return true;
+    if (v->hasLocalStorage()) {
+      destroy(v->getType(), v->getLocation());
+      return true;
+    }
+    // Item 9: a static or thread_local local whose destructor is not
+    // trivial: the runtime registers it.
+    if (v->isLocalVarDecl() && needsDestruction(v->getType()))
+      own(std::string(v->getTLSKind() != VarDecl::TLS_None ? "thread_local" : "static") + " local '" +
+              v->getNameAsString() + "' (its destructor is registered)",
+          v->getLocation());
+    return true;
+  }
+  bool TraverseCXXDefaultArgExpr(CXXDefaultArgExpr* e) override {
+    if (Expr* x = e->getExpr()) TraverseStmt(x);
+    return true;
+  }
+  bool TraverseCXXDefaultInitExpr(CXXDefaultInitExpr* e) override {
+    if (Expr* x = e->getExpr()) TraverseStmt(x);
+    return true;
+  }
+
+ private:
+  bool needsDestruction(QualType t) const {
+    t = ctx_.getBaseElementType(t.getNonReferenceType());
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    return rd != nullptr && rd->hasDefinition() && !rd->hasTrivialDestructor();
+  }
+
+  // The body of `f` (written or implicit) as part of the function: its
+  // constructor initializers, its statements, and for a destructor the
+  // destruction of its bases and fields after them.
+  void body(const FunctionDecl& f, SourceLocation at) {
+    if (const auto* ctor = dyn_cast<CXXConstructorDecl>(&f))
+      for (const CXXCtorInitializer* init : ctor->inits())
+        if (Expr* e = init->getInit()) TraverseStmt(e);
+    if (Stmt* b = f.getBody()) TraverseStmt(b);
+    // The function's own by-value parameters end here.
+    for (const ParmVarDecl* p : f.parameters()) destroy(p->getType(), p->getLocation(), true);
+    if (const auto* dtor = dyn_cast<CXXDestructorDecl>(&f)) members(*dtor->getParent(), at);
+  }
+
+  void members(const CXXRecordDecl& rd, SourceLocation at) {
+    for (const FieldDecl* f : rd.fields()) destroy(f->getType(), at);
+    for (const CXXBaseSpecifier& b : rd.bases()) destroy(b.getType(), at);
+  }
+
+  // STN-270: destroying an object of type t, implicit at `at`.
+  void destroy(QualType t, SourceLocation at, bool implicit = true) {
+    if (!needsDestruction(t)) return;
+    const CXXRecordDecl* rd = ctx_.getBaseElementType(t.getNonReferenceType())->getAsCXXRecordDecl()->getDefinition();
+    if (library::systemDeclaration(*rd)) {
+      const std::string cls = stdClassName(*rd);
+      if (stdAllocList().erased.contains(cls)) {
+        own(cls + "::~" + cls.substr(cls.rfind("::") + 2) + " (destroys a type it does not name)", at, implicit);
+        return;
+      }
+      // The destructor of a std type is listed (STN-271); its elements'
+      // destructors are followed.
+      elements(*rd, at);
+      return;
+    }
+    const CXXDestructorDecl* dtor = rd->getDestructor();
+    if (dtor == nullptr) return;
+    call(*dtor, at, implicit, {});
+  }
+
+  void elements(const CXXRecordDecl& rd, SourceLocation at) {
+    if (!seenTypes_.insert(&rd).second) return;
+    if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(&rd))
+      for (const TemplateArgument& a : s->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type) destroy(a.getAsType(), at);
+  }
+
+  void dispatch(const CXXMethodDecl& md, SourceLocation at) {
+    // Item 8: only a class with internal linkage has every override in
+    // its unit; the call then follows each of them (core).
+    const CXXRecordDecl* rd = md.getParent();
+    if (rd != nullptr && !rd->isExternallyVisible()) {
+      AllocEvent e = event(AllocEvent::Kind::closed, md.getQualifiedNameAsString(), at, false);
+      e.usr = usrOf(md);
+      events_.push_back(std::move(e));
+      return;
+    }
+    own("dispatch " + md.getQualifiedNameAsString(), at);
+  }
+
+  bool trusted(const FunctionDecl& f) const {
+    for (const FunctionDecl* r : f.redecls())
+      if (hasAnnotation(*r, Annotation::trusted)) return true;
+    return trust_.trustsFunction(f.getQualifiedNameAsString()) || trust_.trustsFunction(trustName(f));
+  }
+
+  // A library function: allocates unless listed (STN-271), and a listed
+  // one that may throw allocates its exception.
+  void library(const FunctionDecl& f, SourceLocation at, bool implicit, llvm::ArrayRef<const Expr*> args) {
+    const std::string name = trustName(f);
+    const StdAllocLine* line = nullptr;
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
+      const std::string cls = stdClassName(*md->getParent());
+      const std::string member = isa<CXXConstructorDecl>(md) ? cls.substr(cls.rfind("::") + 2) : memberName(*md);
+      line = stdAllocList().member(cls, member, md->getNumParams(), isa<CXXConstructorDecl>(md));
+    } else {
+      for (const StdAllocLine* l : stdAllocList().function(name))
+        if (fits(*l, f)) {
+          line = l;
+          break;
+        }
+    }
+    if (line == nullptr) {
+      own(name, at, implicit);
+      return;
+    }
+    if (stdCallMayThrow(f, args, throws_)) {
+      own(name + " (may throw)", at, implicit);
+      return;
+    }
+    if (line->destroys)
+      if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) elements(*md->getParent(), at);
+  }
+
+  // The parameter conditions of a `function` line.
+  bool fits(const StdAllocLine& l, const FunctionDecl& f) const {
+    if (!l.scalars && l.on.empty()) return true;
+    for (const ParmVarDecl* p : f.parameters()) {
+      if (scalarParameter(p->getType())) continue;
+      if (l.scalars) return false;
+      const CXXRecordDecl* rd = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
+      if (rd == nullptr || !l.on.contains(stdClassName(*rd))) return false;
+    }
+    return true;
+  }
+
+  void call(const FunctionDecl& f, SourceLocation at, bool implicit, llvm::ArrayRef<const Expr*> args) {
+    if (unsigned id = f.getBuiltinID()) {
+      llvm::StringRef n = ctx_.BuiltinInfo.getName(id);
+      if (n.contains("alloc") || n.contains("operator_new")) own(n.str(), at, implicit);
+      return;
+    }
+    if (library::usesThrowTables(f) && !library::programDefinition(f)) {
+      library(f, at, implicit, args);
+      return;
+    }
+    if (hasAnnotation(f, Annotation::noAlloc) && trusted(f)) return;  // STN-272: believed
+    if (trusted(f) && !f.hasBody()) {
+      own(f.getQualifiedNameAsString() + " (trusted)", at, implicit);
+      return;
+    }
+    // A lambda's call operator, a member of a local class, and a special
+    // member the compiler writes have no facts of their own: their bodies
+    // are part of this function.
+    const auto* md = dyn_cast<CXXMethodDecl>(&f);
+    const FunctionDecl* def = f.getDefinition();
+    if (md != nullptr && def != nullptr &&
+        (md->getParent()->isLambda() || md->getParent()->isLocalClass() || !def->isUserProvided())) {
+      if (expanded_.insert(def->getCanonicalDecl()).second) body(*def, at);
+      return;
+    }
+    if (md != nullptr && def == nullptr && !md->isUserProvided()) {
+      // An implicit member not defined in this unit: its parts are.
+      if (const auto* dtor = dyn_cast<CXXDestructorDecl>(md)) members(*dtor->getParent(), at);
+      return;
+    }
+    AllocEvent e = event(AllocEvent::Kind::call, f.getQualifiedNameAsString(), at, implicit);
+    e.usr = usrOf(f);
+    events_.push_back(std::move(e));
+  }
+
+  void own(std::string what, SourceLocation at, bool implicit = false) {
+    events_.push_back(event(AllocEvent::Kind::own, std::move(what), at, implicit));
+  }
+
+  AllocEvent event(AllocEvent::Kind kind, std::string what, SourceLocation at, bool implicit) const {
+    AllocEvent e;
+    e.kind = kind;
+    e.what = std::move(what);
+    e.implicit = implicit;
+    PresumedLoc p = ctx_.getSourceManager().getPresumedLoc(ctx_.getSourceManager().getExpansionLoc(at));
+    if (p.isValid()) {
+      e.file = p.getFilename();
+      e.line = p.getLine();
+    }
+    return e;
+  }
+
+  const FunctionDecl& fd_;
+  ASTContext& ctx_;
+  const TrustList& trust_;
+  ProgramThrows throws_;
+  std::vector<AllocEvent> events_;
+  std::set<const FunctionDecl*> expanded_;
+  std::set<const CXXRecordDecl*> seenTypes_;
+};
+
+}  // namespace
+
+std::vector<AllocEvent> allocationEvents(const FunctionDecl& fd, const TrustList& trust) {
+  return Collector(fd, trust).run();
+}
+
+}  // namespace pork

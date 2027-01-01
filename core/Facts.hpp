@@ -153,6 +153,23 @@ struct DispatchCall {
   std::vector<ArgShape> args;
 };
 
+// STN-270: what a function does that may allocate, or a call to follow, in
+// source order. `own`: the function itself may allocate here (`what` names
+// it: "new Widget", "throw", "std::vector::push_back"). `call`: a call of
+// the function `usr` (named `what`), whose own answer counts. `closed`: a
+// dispatching call of `usr` on a class with internal linkage: `usr` and
+// every override of it in the run count.
+struct AllocEvent {
+  enum class Kind { own, call, closed };
+  Kind kind = Kind::own;
+  std::string what;
+  std::string usr{};
+  std::string file{};
+  unsigned line = 0;
+  bool implicit = false;  // a call the source does not write (a destructor, a copy)
+  bool operator==(const AllocEvent&) const = default;
+};
+
 // Silver: en funktion översatt till C (för CBMC). Varje funktion översätts för
 // sig; kärnan sätter ihop programmet för en funktion och allt den anropar.
 // Självtest av förvillkoren: ett eget program som antar dem och sedan har
@@ -628,6 +645,10 @@ struct FunctionFacts {
   // definition in this translation unit, compared across units.
   std::map<std::string, std::pair<std::string, unsigned>> declHashes;
   bool required = false;                 // märkt pork::stone: måste bli Stone
+  // STN-270: the function's own allocation events in source order, and
+  // whether it is marked PORK_NO_ALLOC (STN-272), on any declaration.
+  std::vector<AllocEvent> allocEvents;
+  bool noAlloc = false;
   std::string patternUsr;                // STN-45: the function template of a specialization
   bool declaresPost = false;             // Explicit PORK_POST in the contract prologue.
   bool declaresExit = false;             // PORK_THROWS_IF in the body (SLV-244, SLV-249)
@@ -1001,6 +1022,11 @@ struct Verdict {
   // proof, by the name "no contract for" gives it ("" when the name is that
   // of several, overloads), so that a receipt can say why it has none.
   std::map<std::string, std::string> contractUsrs{};
+
+  // STN-270: for a verdict of Stone or above, "" when the function and its
+  // callees allocate nothing, otherwise the first allocation ("std::vector::
+  // push_back at a.cpp:12 (in fill)"). nullopt below Stone.
+  std::optional<std::string> allocates{};
 
   GoldResult gold{};
   enum class Uniqueness { notRun, unsupported, unique, multiple, unknown };

@@ -27,6 +27,10 @@ endif()
 configure_file(summaries/std.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/std.txt COPYONLY)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std.txt PORK_STD_SUMMARIES)
 configure_file(core/StdSummaries.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp @ONLY)
+# summaries/std-alloc.txt is built into the binary (STN-271).
+configure_file(summaries/std-alloc.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/std-alloc.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std-alloc.txt PORK_STD_ALLOC)
+configure_file(core/StdAllocText.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StdAllocText.cpp @ONLY)
 
 # summaries/stack.txt is built into the binary (SLV-251, the stack summary data).
 configure_file(summaries/stack.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/stack.txt COPYONLY)
@@ -49,8 +53,11 @@ add_library(pork_core STATIC
   core/Assumptions.cpp
   core/Receipt.cpp
   core/StackUsage.cpp
+  core/StdAlloc.cpp
+  core/Allocation.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StackSummary.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/StdAllocText.cpp)
 target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE ${PORK_WARNINGS})
 
@@ -144,6 +151,7 @@ add_library(pork_clang STATIC
   adapters/clang/CheckerExpressions.cpp
   adapters/clang/LocalOwner.cpp
   adapters/clang/CaughtThrows.cpp
+  adapters/clang/Allocation.cpp
   adapters/clang/ResetOwner.cpp
   adapters/clang/OwnerMethods.cpp
   adapters/clang/OwningField.cpp
@@ -343,6 +351,7 @@ add_test(NAME native_integer_domain COMMAND Python3::Interpreter -I
 
 find_package(GTest REQUIRED)
 add_executable(pork_unit_tests
+  tests/unit/AllocationTest.cpp
   tests/unit/ClassifyTest.cpp
   tests/unit/StoneTest.cpp
   tests/unit/OwnerSlotTest.cpp

@@ -1,5 +1,6 @@
 #include "Analyse.hpp"
 
+#include "Allocation.hpp"
 #include "Bronze.hpp"
 #include "Gold.hpp"
 #include "Levels.hpp"
@@ -368,6 +369,14 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   std::ranges::sort(order, {}, [](const FunctionFacts* f) {
     return std::tie(f->file, f->line, f->column, f->name);
   });
+
+  // STN-270: whether a function of Stone or above allocates.
+  {
+    const auto answers = allocationAnswers(*facts);
+    for (auto& [usr, v] : verdict)
+      if (v.isStone())
+        if (auto a = answers.find(usr); a != answers.end()) v.allocates = a->second;
+  }
 
   int rc = ok;
   for (const FunctionFacts* f : order) {

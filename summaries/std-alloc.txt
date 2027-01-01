@@ -1,0 +1,217 @@
+# STN-271: library functions known to allocate nothing. Every library
+# function without a line here is taken to allocate (STN-270 item 5), so a
+# missing line is never unsound. Each line names the paragraph of the C++
+# draft that specifies the operation without storage that could grow.
+#
+# class C [section]           every member, constructor and conversion of std::C
+# member C::m [section]       every overload of the member m of std::C
+# member C::C(n) [section]    the constructors of std::C with n parameters
+# function f [section]        the free function std::f, or the C function f
+# erased C [section]          a class whose destructor destroys an object of a
+#                             type it does not name: its destructor allocates
+#
+# The destructors of std types are listed (STN-271) apart from erased
+# classes; destroying a std::C<T> destroys its T, which is followed.
+#
+# After the section, a line may say what else the operation needs:
+#   destroys      it destroys elements: the destructors of the class's type
+#                 arguments are followed
+#   scalars       only when every parameter has a scalar type
+#   on C1,C2      only when every parameter has a scalar type or is one of
+#                 these classes (by the same names)
+# A listed function that may throw (BRZ-2's data) allocates its exception
+# all the same (STN-271).
+# A name starting with __gnu_cxx:: is libstdc++'s [implementation] name.
+
+# --- Views and iterators --------------------------------------------------
+class basic_string_view [string.view]
+class span [views.span]
+class __gnu_cxx::__normal_iterator [implementation]
+class reverse_iterator [reverse.iterators]
+function operator== [iterators.common] on __gnu_cxx::__normal_iterator,reverse_iterator
+function operator!= [iterators.common] on __gnu_cxx::__normal_iterator,reverse_iterator
+function operator< [iterators.common] on __gnu_cxx::__normal_iterator,reverse_iterator
+function operator- [iterators.common] on __gnu_cxx::__normal_iterator,reverse_iterator
+function operator<=> [iterators.common] on __gnu_cxx::__normal_iterator,reverse_iterator
+function operator== [string.view.comparison] on basic_string_view
+function operator!= [string.view.comparison] on basic_string_view
+function operator< [string.view.comparison] on basic_string_view
+function operator<=> [string.view.comparison] on basic_string_view
+
+# --- std::array -----------------------------------------------------------
+member array::size [array.members]
+member array::max_size [array.members]
+member array::empty [array.members]
+member array::operator[] [array.overview]
+member array::at [array.overview]
+member array::front [array.overview]
+member array::back [array.overview]
+member array::data [array.members]
+member array::begin [array.overview]
+member array::end [array.overview]
+member array::cbegin [array.overview]
+member array::cend [array.overview]
+member array::rbegin [array.overview]
+member array::rend [array.overview]
+
+# --- std::vector ----------------------------------------------------------
+member vector::vector(0) [vector.cons]
+member vector::size [vector.capacity]
+member vector::max_size [vector.capacity]
+member vector::capacity [vector.capacity]
+member vector::empty [vector.capacity]
+member vector::operator[] [vector.overview]
+member vector::at [vector.overview]
+member vector::front [vector.overview]
+member vector::back [vector.overview]
+member vector::data [vector.data]
+member vector::begin [vector.overview]
+member vector::end [vector.overview]
+member vector::cbegin [vector.overview]
+member vector::cend [vector.overview]
+member vector::rbegin [vector.overview]
+member vector::rend [vector.overview]
+member vector::swap [vector.special]
+member vector::clear [sequence.reqmts] destroys
+member vector::pop_back [sequence.reqmts] destroys
+
+# --- std::basic_string ----------------------------------------------------
+member basic_string::basic_string(0) [string.cons]
+member basic_string::size [string.capacity]
+member basic_string::length [string.capacity]
+member basic_string::max_size [string.capacity]
+member basic_string::capacity [string.capacity]
+member basic_string::empty [string.capacity]
+member basic_string::operator[] [string.access]
+member basic_string::at [string.access]
+member basic_string::front [string.access]
+member basic_string::back [string.access]
+member basic_string::data [string.accessors]
+member basic_string::c_str [string.accessors]
+member basic_string::begin [string.iterators]
+member basic_string::end [string.iterators]
+member basic_string::cbegin [string.iterators]
+member basic_string::cend [string.iterators]
+member basic_string::rbegin [string.iterators]
+member basic_string::rend [string.iterators]
+member basic_string::find [string.find]
+member basic_string::rfind [string.find]
+member basic_string::find_first_of [string.find]
+member basic_string::find_last_of [string.find]
+member basic_string::find_first_not_of [string.find]
+member basic_string::find_last_not_of [string.find]
+member basic_string::compare [string.compare]
+member basic_string::starts_with [string.starts.with]
+member basic_string::ends_with [string.ends.with]
+member basic_string::contains [string.contains]
+member basic_string::clear [string.modifiers]
+member basic_string::pop_back [string.modifiers]
+member basic_string::swap [string.swap]
+member basic_string::operator basic_string_view [string.accessors]
+function operator== [string.cmp] on basic_string,basic_string_view
+function operator!= [string.cmp] on basic_string,basic_string_view
+function operator< [string.cmp] on basic_string,basic_string_view
+function operator<=> [string.cmp] on basic_string,basic_string_view
+
+# --- std::optional --------------------------------------------------------
+member optional::optional(0) [optional.ctor]
+member optional::has_value [optional.observe]
+member optional::operator bool [optional.observe]
+member optional::operator* [optional.observe]
+member optional::operator-> [optional.observe]
+member optional::value [optional.observe]
+member optional::reset [optional.mod] destroys
+
+# --- std::unique_ptr ------------------------------------------------------
+member unique_ptr::unique_ptr(0) [unique.ptr.single.ctor]
+member unique_ptr::get [unique.ptr.single.observers]
+member unique_ptr::operator* [unique.ptr.single.observers]
+member unique_ptr::operator-> [unique.ptr.single.observers]
+member unique_ptr::operator bool [unique.ptr.single.observers]
+member unique_ptr::release [unique.ptr.single.modifiers]
+member unique_ptr::swap [unique.ptr.single.modifiers]
+member unique_ptr::reset [unique.ptr.single.modifiers] destroys
+member default_delete::operator() [unique.ptr.dltr.dflt] destroys
+
+# --- std::variant ---------------------------------------------------------
+member variant::index [variant.status]
+member variant::valueless_by_exception [variant.status]
+function holds_alternative [variant.get]
+function get [tuple.elem]
+function get_if [variant.get]
+
+# --- Utilities --------------------------------------------------------------
+function move [forward]
+function forward [forward]
+function move_if_noexcept [forward]
+function as_const [utility.as.const]
+function addressof [specialized.addressof]
+function to_underlying [utility.underlying]
+function size [iterator.range]
+function ssize [iterator.range]
+function empty [iterator.range]
+function data [iterator.range]
+function begin [iterator.range]
+function end [iterator.range]
+function cbegin [iterator.range]
+function cend [iterator.range]
+function min [alg.min.max] scalars
+function max [alg.min.max] scalars
+function clamp [alg.clamp] scalars
+function swap [utility.swap] scalars
+function exchange [utility.exchange] scalars
+function cmp_equal [utility.intcmp] scalars
+function cmp_less [utility.intcmp] scalars
+function cmp_less_equal [utility.intcmp] scalars
+function cmp_greater [utility.intcmp] scalars
+function cmp_greater_equal [utility.intcmp] scalars
+function in_range [utility.intcmp] scalars
+function bit_cast [bit.cast] scalars
+function popcount [bit.count] scalars
+function countl_zero [bit.count] scalars
+function countr_zero [bit.count] scalars
+function bit_width [bit.pow.two] scalars
+function has_single_bit [bit.pow.two] scalars
+function rotl [bit.rotate] scalars
+function rotr [bit.rotate] scalars
+
+# --- C library ----------------------------------------------------------------
+function memcpy [cstring.syn]
+function memmove [cstring.syn]
+function memset [cstring.syn]
+function memcmp [cstring.syn]
+function memchr [cstring.syn]
+function strlen [cstring.syn]
+function strcmp [cstring.syn]
+function strncmp [cstring.syn]
+function strchr [cstring.syn]
+function strrchr [cstring.syn]
+function abs [c.math.abs] scalars
+function labs [c.math.abs] scalars
+function llabs [c.math.abs] scalars
+function fabs [c.math.abs] scalars
+function sqrt [cmath.syn] scalars
+function floor [cmath.syn] scalars
+function ceil [cmath.syn] scalars
+function round [cmath.syn] scalars
+function trunc [cmath.syn] scalars
+function fmod [cmath.syn] scalars
+function fmin [cmath.syn] scalars
+function fmax [cmath.syn] scalars
+function isnan [cmath.syn] scalars
+function isinf [cmath.syn] scalars
+function isfinite [cmath.syn] scalars
+function signbit [cmath.syn] scalars
+function copysign [cmath.syn] scalars
+function free [c.malloc]
+function operator delete [new.delete]
+function operator delete[] [new.delete]
+
+# --- Type erasure: the destructor runs a destructor it does not name ----------
+erased function [func.wrap.func]
+erased move_only_function [func.wrap.move]
+erased copyable_function [func.wrap.copy]
+erased any [any.class]
+erased shared_ptr [util.smartptr.shared]
+erased weak_ptr [util.smartptr.weak]
+erased exception_ptr [propagation]

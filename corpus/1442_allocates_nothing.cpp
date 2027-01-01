@@ -1,0 +1,308 @@
+// STN-270, STN-271: with --allocation, each function of Stone or above says
+// whether it or anything it calls may allocate, and names the first
+// allocation, followed into callees.
+// pork-args: --allocation
+// std-trust: builtin
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <pork/annotations.hpp>
+
+// Reading a vector, by index and by a range-for, allocates nothing.
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+int sum(const std::vector<int>& v) {
+  int s = 0;
+  for (int x : v) s += x;
+  return s;
+}
+
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+void fill(std::vector<int>& v, int n) {
+  for (int i = 0; i < n; ++i) v.push_back(i);
+}
+
+// The callee's first allocation, with the function it is in.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+int caller(std::vector<int>& v) {
+  fill(v, 3);
+  return sum(v);
+}
+
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+std::size_t length(std::string_view s) {
+  return s.size();
+}
+
+// A copy the source does not write as a call is named as implicit.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+std::size_t copy_length(const std::string& s) {
+  std::string t = s;
+  return t.size();
+}
+
+// A listed function that may throw allocates its exception.
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: std::vector::at (may throw)
+int first_checked(const std::vector<int>& v) {
+  return v.at(0);
+}
+
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+int first_or_zero(const std::vector<int>& v) {
+  return v.empty() ? 0 : v[0];
+}
+
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+int value_or_zero(const std::optional<int>& o) {
+  return o ? *o : 0;
+}
+
+// A recursion that allocates nothing allocates nothing.
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int factorial(int n) {
+  return n <= 1 ? 1 : n * factorial(n - 1);
+}
+
+// clear destroys the strings; their destructor is listed.
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+int clear_strings(std::vector<std::string>& v) {
+  v.clear();
+  return 0;
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: throw at
+int checked(int x) {
+  if (x < 0) throw std::out_of_range("negative");
+  return x;
+}
+
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+int smaller(int a, int b) {
+  return std::min(a, b);
+}
+
+// std::min on strings is not listed (only scalars are).
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: std::min at
+std::size_t shorter(const std::string& a, const std::string& b) {
+  return std::min(a, b).size();
+}
+
+// --- Destructors are followed --------------------------------------------
+
+struct Logger {
+  int n = 0;
+  // rules: STN-270
+  // expect: stone: assuming
+  // expect-allocates: std::vector::push_back at
+  ~Logger() {
+    std::vector<int> v;
+    v.push_back(n);
+  }
+};
+
+struct Plain {
+  int n = 0;
+};
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: (in Logger::~Logger)
+int with_logger(int x) {
+  Logger l;
+  l.n = x;
+  return x;
+}
+
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int with_plain(int x) {
+  Plain p;
+  p.n += x;
+  return p.n;
+}
+
+// Destroying the elements runs Logger's destructor.
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: (in Logger::~Logger)
+int clear_loggers(std::vector<Logger>& v) {
+  v.clear();
+  return 0;
+}
+
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: (in Logger::~Logger)
+int reset_box(std::unique_ptr<Logger>& b) {
+  b.reset();
+  return 0;
+}
+
+// The implicit copy constructor copies the string.
+struct Named {
+  std::string name;
+  int id = 0;
+};
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+int copy_named(const Named& a) {
+  Named b = a;
+  return b.id;
+}
+
+// --- Indirect calls -------------------------------------------------------
+
+struct Shape {
+  virtual ~Shape() = default;
+  virtual int area() const = 0;
+};
+
+// An implementation outside the run may allocate.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: dispatch Shape::area at
+int area_of(const Shape& s) {
+  return s.area();
+}
+
+namespace {
+// A class with internal linkage: every override is in this unit.
+struct Inner {
+  // expect: stone
+  // expect-allocates: nothing
+  virtual ~Inner() = default;
+  // expect: stone
+  // expect-allocates: nothing
+  virtual int get() const { return 1; }
+};
+struct Quiet : Inner {
+  // expect: stone
+  // expect-allocates: nothing
+  int get() const override { return 2; }
+};
+struct Loud : Inner {
+  // expect: stone: assuming
+  // expect-allocates: std::basic_string::basic_string at
+  int get() const override {
+    std::string s(16, 'x');
+    return static_cast<int>(s.size());
+  }
+};
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: (in (anonymous namespace)::Loud::get)
+int inner_get(const Inner& i) {
+  return i.get();
+}
+}  // namespace
+
+// rules: STN-270
+// expect: stone: requires
+// expect-allocates: a call through a pointer at
+int via_pointer(int (*f)(int), int x) {
+  return f(x);
+}
+
+// A lambda's body is part of the function that writes it.
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int plus_one(int x) {
+  auto f = [](int y) { return y + 1; };
+  return f(x);
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+int plus_length(int x) {
+  auto f = [](int y) {
+    std::string s(10, 'a');
+    return y + static_cast<int>(s.size());
+  };
+  return f(x);
+}
+
+// --- Trusted functions ----------------------------------------------------
+
+PORK_TRUSTED int outside(int x);
+PORK_TRUSTED PORK_NO_ALLOC int outside_quiet(int x);
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: outside (trusted) at
+int call_outside(int x) {
+  return outside(x);
+}
+
+// The mark on a trusted function is believed (STN-272).
+// rules: STN-272
+// expect: stone: assuming
+// expect-allocates: nothing
+int call_outside_quiet(int x) {
+  return outside_quiet(x);
+}
+
+// --- Default arguments ----------------------------------------------------
+
+// rules: STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+std::size_t name_length(const std::string& s) {
+  return s.size();
+}
+
+// The default argument's std::string is built in the caller.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: nothing
+std::size_t explicit_argument(const std::string& s) {
+  return name_length(s);
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: nothing
+std::size_t with_default(const std::string& s = "default name") {
+  return s.size();
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+std::size_t default_argument() {
+  return with_default();
+}

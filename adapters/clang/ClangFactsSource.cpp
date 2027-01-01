@@ -11,6 +11,7 @@
 #include "ArrayOwnerCache.hpp"
 #include "QueuePorts.hpp"
 #include "LocalOwner.hpp"
+#include "Allocation.hpp"
 #include "CaughtThrows.hpp"
 #include "StdFunction.hpp"
 #include "ClangFactsSource.hpp"
@@ -1921,6 +1922,8 @@ class Visitor : public DynamicRecursiveASTVisitor {
     f.required = hasAnnotation(*fd, Annotation::stone);
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
     f.trusted = hasAnnotation(*fd, Annotation::trusted);
+    f.noAlloc = hasAnnotation(*fd, Annotation::noAlloc);
+    if (!f.trusted) f.allocEvents = allocationEvents(*fd, trust_);  // STN-270
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
     // STN-188: what the whole program checks about composition roots.

@@ -6,6 +6,8 @@
 //   PORK_STONE int f(int a);    // f must be Stone (otherwise an error, exit 1)
 //   PORK_TRUSTED int g(int a);  // g counts as Stone without analysis; callers
 //                               // get "stone: assuming g"
+//   PORK_NO_ALLOC int h(int a); // h and its callees must allocate nothing
+//                               // (otherwise an error, exit 1, STN-272)
 //   PORK_TRUSTED PORK_EFFECT(self) int send(std::string_view text);
 //                               // a member of a class with a trusted field:
 //                               // changes only *this, reads its arguments,
@@ -123,12 +125,14 @@
 #define PORK_INTERFACE_CONTRACT PORK_DETAIL_ANNOTATE("pork::interface_contract")
 #define PORK_QUEUE PORK_DETAIL_ANNOTATE("pork::queue")
 #define PORK_EFFECT(word) PORK_DETAIL_ANNOTATE("pork::effect", #word)
+#define PORK_NO_ALLOC PORK_DETAIL_ANNOTATE("pork::no_alloc")
 #else
 #define PORK_STONE
 #define PORK_TRUSTED
 #define PORK_INTERFACE_CONTRACT
 #define PORK_QUEUE
 #define PORK_EFFECT(word)
+#define PORK_NO_ALLOC
 #endif
 
 // PORK_POST(T r, cond) becomes a lambda with the parameter r. When the

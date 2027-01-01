@@ -98,6 +98,7 @@ std::string_view text(Annotation a) {
     case Annotation::equivalent: return "pork::equivalent";
     case Annotation::queue: return "pork::queue";
     case Annotation::effect: return "pork::effect";
+    case Annotation::noAlloc: return "pork::no_alloc";
   }
   return {};
 }
@@ -150,8 +151,9 @@ constexpr Annotation kAnnotations[] = {
     Annotation::pre,           Annotation::throwsIf, Annotation::provedFor, Annotation::proofValue, Annotation::post,
     Annotation::unchanged,     Annotation::old,       Annotation::depends,           Annotation::dependsResult,
     Annotation::loopInvariant, Annotation::active,    Annotation::trusted,   Annotation::stone,     Annotation::invariant,
-    Annotation::interfaceContract, Annotation::equivalent, Annotation::queue,        Annotation::effect};
-static_assert(std::size(kAnnotations) == static_cast<std::size_t>(Annotation::effect) + 1,
+    Annotation::interfaceContract, Annotation::equivalent, Annotation::queue,        Annotation::effect,
+    Annotation::noAlloc};
+static_assert(std::size(kAnnotations) == static_cast<std::size_t>(Annotation::noAlloc) + 1,
               "every Annotation in kAnnotations");
 
 // The macro a mark is written with.
@@ -164,6 +166,7 @@ const char* macroName(Annotation a) {
     case Annotation::equivalent: return "PORK_EQUIVALENT";
     case Annotation::queue: return "PORK_QUEUE";
     case Annotation::effect: return "PORK_EFFECT";
+    case Annotation::noAlloc: return "PORK_NO_ALLOC";
     default: return "a contract marker";
   }
 }
@@ -216,7 +219,8 @@ std::optional<std::string> markWithoutEffect(const clang::Decl& d, const clang::
     case Annotation::invariant:
     case Annotation::interfaceContract:
     case Annotation::equivalent:
-    case Annotation::effect: here = function; break;
+    case Annotation::effect:
+    case Annotation::noAlloc: here = function; break;
     case Annotation::queue:
       here = isa<CXXRecordDecl>(d) && !cast<CXXRecordDecl>(d).isUnion();
       where = "a class";

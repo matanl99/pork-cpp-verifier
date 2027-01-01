@@ -62,6 +62,7 @@ enum class Annotation {
   equivalent,         // PORK_EQUIVALENT(reference)
   queue,              // PORK_QUEUE (a class)
   effect,             // PORK_EFFECT(word) (a trusted function, STN-258)
+  noAlloc,            // PORK_NO_ALLOC (STN-272)
 };
 
 // One of pork's contract functions (STN-256).

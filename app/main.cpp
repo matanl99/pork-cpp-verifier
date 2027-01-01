@@ -224,6 +224,9 @@ llvm::cl::opt<bool> silverViaEquivalentOpt(
 llvm::cl::opt<bool> silverSliceInduction(
     "silver-slice-induction", llvm::cl::desc("Try root-only slice induction and arbitrary byte reads in vector model B"),
     llvm::cl::cat(category));
+llvm::cl::opt<bool> allocationOpt(
+    "allocation", llvm::cl::desc("Say for each Stone function whether it or its callees may allocate (STN-270)"),
+    llvm::cl::cat(category));
 llvm::cl::opt<bool> silverInductionStats(
     "silver-induction-stats", llvm::cl::desc("Show source loop matches and unrolled retries "
                                             "(automatic with experimental induction options)"),
@@ -1978,6 +1981,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                            : !options.aiOutput && (silverSliceInduction || silverAccumulatorInduction || silverLoopGenerator != "off" ||
                                           silverPrepass == "interval" || silverPrepass == "quick"));
   report.setProver(silverProver);
+  report.setAllocation(allocationOpt);
   report.setGold(goldOpt);
   report.setDiamond(diamondOpt);
   {

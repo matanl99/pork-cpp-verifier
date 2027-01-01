@@ -40,6 +40,8 @@ fel men beskriver det olika:
                                       för ett krav utanför en funktionskropp: raden före kravet
     // expect-warning: <meddelande>      varning på raden under (BRZ-7, t.ex. "the condition has no effect"; SLV-70);
                                       också inuti en funktionskropp
+    // expect-allocates: <delsträng>     raden `  allocates: ...` under funktionen på raden under
+                                      (--allocation, STN-270); `nothing` är hela svaret
     // expect-note: <delsträng>          porks not (en hjälppost, `note: ... [HLP-…]` på stderr) på raden under;
                                       en not som inget expect-note väntar fäller fallet
 
@@ -124,6 +126,7 @@ EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
 EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
 EXPECT_STACK = re.compile(r"//\s*expect-stack:\s*(.+?)\s*$")
 EXPECT_THREAD = re.compile(r"//\s*expect-thread:\s*(.+?)\s*$")
+EXPECT_ALLOCATES = re.compile(r"//\s*expect-allocates:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
@@ -221,6 +224,23 @@ def note_expectations(files):
     return out
 
 
+def allocation_expectations(files):
+    """(fil, rad) -> delsträng för `// expect-allocates:` (STN-270): the
+    `  allocates: ...` line under the verdict of the function on the line
+    below (as expect-note). `nothing` is the whole answer."""
+    out = {}
+    for f in files:
+        pending = None
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_ALLOCATES.search(line):
+                pending = m.group(1)
+                continue
+            if pending is not None and not line.strip().startswith("//"):
+                out[(f.resolve(), n)] = pending
+                pending = None
+    return out
+
+
 def expectations(files, prover="cbmc"):
     """Returnerar (exp, violations, warnings).
     exp: (fil, rad, namn eller None) -> (besked, detalj).
@@ -240,6 +260,8 @@ def expectations(files, prover="cbmc"):
             if m := EXPECT_WARNING.search(line):
                 pending_w.append(m)
                 continue
+            if EXPECT_ALLOCATES.search(line):
+                continue  # allocation_expectations
             if LOANS.search(line):
                 continue  # lånemodellens förväntan, se check_loans.py
             # vanliga förväntningar först, så att den för bevisaren skriver över
@@ -573,6 +595,9 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"no error at {e[0]}:{e[1]}: {e[2]}")
         return errors
     exp, violations, warnings = expectations([*files, *header_files(case)], prover)
+    want_alloc = allocation_expectations([*files, *header_files(case)])
+    seen_alloc = set()
+    last_where = None
     want_rc = 1 if violations else 0
     if proc.returncode != want_rc:
         return [f"pork exited {proc.returncode}, expected {want_rc}:\n{proc.stderr}"]
@@ -606,6 +631,17 @@ def run_case(pork, case, files, extra, prover):
             continue
         # SLV-188: what stopped Silver, under the verdict line: no verdict.
         if line.startswith("  limit: "):
+            continue
+        # STN-270: whether the function above allocates (--allocation).
+        if line.startswith("  allocates: "):
+            got = line[len("  allocates: "):]
+            want = want_alloc.get(last_where)
+            if want is None:
+                errors.append(f"no expect-allocates for: {line} (under {last_where})")
+            elif (want == "nothing") != (got == "nothing") or want not in got:
+                errors.append(f"expected allocates containing '{want}': {line} (under {last_where})")
+            else:
+                seen_alloc.add(last_where)
             continue
         # What the induction did not match after a timeout, under the verdict
         # line: no verdict.
@@ -694,6 +730,8 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"no thread line '{w}' at {where[0]}:{where[1]}")
     for where in want_stack.keys() - seen_stack:
         errors.append(f"no stack line at {where[0]}:{where[1]}")
+    for key in want_alloc.keys() - seen_alloc:
+        errors.append(f"no allocates line for expectation at {key[0]}:{key[1]}")
 
     seen_v = set()
     for line in proc.stderr.splitlines():

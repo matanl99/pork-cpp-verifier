@@ -504,6 +504,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       }
     }
     out_ << '\n';
+    if (allocation_ && v.allocates) out_ << "  allocates: " << (v.allocates->empty() ? "nothing" : *v.allocates) << '\n';
     loanDetails(out_, f);
     if (!v.unchecked.empty()) {
       // SLV-150: what Silver did not check, beyond the model or at all.
@@ -563,7 +564,9 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
                                          (stackShown(v) && !v.stackBound ? jsonString(v.stackUnknown)
                                                                          : std::string("null")) +
                                          ", \"threads\": " + threadsJson(v, [&](const std::string& at) { return shownPaths(" " + at).substr(1); }))
-           << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
+           << ", \"no_answer\": " << (plain.unanswered ? "true" : "false");
+    if (allocation_ && v.allocates) *json_ << ", \"allocates\": " << jsonString(v.allocates->empty() ? "nothing" : *v.allocates);
+    *json_ << ", \"assuming\": [";
     const char* sep = "";
     // Each text once, as the full form shows it; the kind from the text,
     // not from what a trusted function declares after it.
