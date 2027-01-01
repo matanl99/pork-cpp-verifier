@@ -1925,6 +1925,20 @@ std::vector<Checker::Use> Checker::usesOf(const CallParts& c) const {
     // data, cdata) of a std class whose member of that name is only const
     // (std::string_view, std::span) read s, as `s.begin()` does.
     if (m == Mode::mutRef && i == 0 && freeForm && constAccessOfStdClass(*c.callee)) m = Mode::constRef;
+    // STN-156: the range overload binds a non-const span object to R&&.
+    // Only the library's span of const elements, with a reading predicate
+    // and projection. The call's captures are still checked separately.
+    if (const auto* op = dyn_cast_or_null<CXXOperatorCallExpr>(c.call);
+        op && m == Mode::mutRef && i == 0 && c.args.size() == 3) {
+      const auto* span = silverSpanSpec(c.args[i]->getType());
+      if (span && !writableSpan(*span) && span->getSpecializationKind() == TSK_ImplicitInstantiation &&
+          library::systemDeclaration(*span)) {
+        const std::string name = niebloid(*c.callee);
+        if ((name == "all_of" || name == "any_of" || name == "none_of") &&
+            readingStdCall(*op, *c.callee))
+          m = Mode::constRef;
+      }
+    }
     // STN-170: std::format and the print functions take their arguments as
     // Args&&, but format a value that std's own formatter handles (a scalar,
     // a string) by reading it: `std::cout << std::format("{}", x) << '\n'`.

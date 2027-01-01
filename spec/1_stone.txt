@@ -5019,6 +5019,10 @@ every instance of the call operator compares scalars. Their bodies are
 checked as callees. Any other code-running argument (a member function
 pointer, a callable taking `T&`, including one whose call operator is
 inherited) still makes the call writing.
+For std::ranges::all_of, std::ranges::any_of and std::ranges::none_of
+over a std::span of const elements, the range argument is read even
+when a forwarding reference binds to a non-const span object, provided
+the predicate and projection only read under this rule.
 
 STN-157  Overlapping copy with the result before or after the source
 When std::copy or std::move (the algorithm) is called with a result that
