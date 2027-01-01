@@ -362,6 +362,8 @@ class Translator {
   // SLV-255 (TranslatorSimd.cpp): vector values as structs of lanes.
   Text simdType(const VectorType& v);
   std::optional<Text> simdExpr(const Expr* e);
+  Text intrinsicInline(const CallExpr& c);
+  std::vector<std::string> intrinsicStack_;  // the intrinsics being inlined, outermost first
   void simdWrap64();
   Text simdWrap(BinaryOperatorKind op, QualType et, const std::string& a, const std::string& b);
   Text simdLane(BinaryOperatorKind op, QualType et, QualType rt, const std::string& a, const std::string& b,

@@ -122,6 +122,10 @@ list(TRANSFORM pork_intrinsic_lines PREPEND "    \"")
 list(TRANSFORM pork_intrinsic_lines APPEND "\",")
 list(JOIN pork_intrinsic_lines "\n" PORK_VALUE_INTRINSICS)
 configure_file(adapters/clang/ValueIntrinsics.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/ValueIntrinsics.cpp @ONLY)
+# summaries/x86_builtins.txt is built into the binary (SLV-255, the models of x86 builtins).
+configure_file(summaries/x86_builtins.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/x86_builtins.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/x86_builtins.txt PORK_X86_BUILTINS)
+configure_file(adapters/clang/X86Builtins.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/X86Builtins.cpp @ONLY)
 add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
@@ -132,6 +136,7 @@ add_library(pork_clang STATIC
   ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp
   adapters/clang/Intrinsics.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/ValueIntrinsics.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/X86Builtins.cpp
   adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp

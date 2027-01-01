@@ -5,6 +5,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <clang/Lex/Lexer.h>
 
+#include <map>
 #include <unordered_set>
 
 namespace pork {
@@ -47,6 +48,33 @@ bool takesPointer(const FunctionDecl& fd) {
 }  // namespace
 
 bool valueIntrinsic(std::string_view name) { return intrinsics().contains(name); }
+
+std::optional<std::string> builtinModel(std::string_view builtin) {
+  static const std::map<std::string, std::string, std::less<>> models = [] {
+    std::map<std::string, std::string, std::less<>> out;
+    std::string_view text = builtinModelsText();
+    std::string name, body;
+    while (!text.empty()) {
+      auto end = text.find('\n');
+      std::string_view line = text.substr(0, end);
+      text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+      if (name.empty()) {
+        if (line.starts_with("model ")) name = std::string(line.substr(6));
+        continue;
+      }
+      if (line == "end") {
+        out.emplace(std::move(name), std::move(body));
+        name.clear();
+        body.clear();
+        continue;
+      }
+      (body += line) += '\n';
+    }
+    return out;
+  }();
+  if (auto it = models.find(builtin); it != models.end()) return it->second;
+  return std::nullopt;
+}
 
 std::optional<std::optional<std::string>> intrinsicCall(const CallExpr& c, const ASTContext& ctx) {
   const FunctionDecl* fd = c.getDirectCallee();

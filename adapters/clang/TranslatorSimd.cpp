@@ -5,6 +5,9 @@
 // are checked per lane.
 #include "Translator.hpp"
 #include "VectorTypes.hpp"
+#include "Intrinsics.hpp"
+
+#include <clang/Lex/Lexer.h>
 
 using namespace clang;
 
@@ -171,7 +174,7 @@ std::optional<Text> Translator::simdExpr(const Expr* e) {
     QualType et = v->getElementType();
     TRY(t, cType(et));
     switch (u->getOpcode()) {
-      case UO_Plus: return x;
+      case UO_Plus: case UO_Extension: return x;
       case UO_Minus:
         return simdMap(*v, *v, x, [&](const std::string& l) -> Text {
           if (et->isIntegerType()) return simdWrap(BO_Sub, et, "0", l);
@@ -271,11 +274,124 @@ std::optional<Text> Translator::simdExpr(const Expr* e) {
     }
     return "(" + vt + "){ { " + (lanes.empty() ? std::string("0") : lanes) + " } }";
   }
+  if (const auto* cl = dyn_cast<CompoundLiteralExpr>(e)) return expr(cl->getInitializer());
   if (isa<ImplicitValueInitExpr, CXXScalarValueInitExpr>(e)) {
     TRY(vt, simdType(*v));
     return "(" + vt + "){ { 0 } }";
   }
   return std::nullopt;
+}
+
+// A call of an intrinsic of clang's headers (STN-269 lists it): its body,
+// `{ return E; }`, with the parameters bound to the arguments where the
+// call stands. A builtin of the body has no model yet.
+Text Translator::intrinsicInline(const CallExpr& c) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  std::string name = fd->getNameAsString();
+  if (fd->getBuiltinID() != 0) {
+    // A macro intrinsic (`_mm_shuffle_epi32`) names its builtin.
+    std::string macro;
+    if (SourceLocation loc = c.getBeginLoc(); loc.isMacroID())
+      macro = Lexer::getImmediateMacroName(loc, sm_, ctx_.getLangOpts()).str();
+    std::string of = !macro.empty() ? macro : intrinsicStack_.empty() ? std::string() : intrinsicStack_.back();
+    if (std::optional<std::string> model = builtinModel(name)) {
+      // The model's C function, with the types of this call.
+      std::vector<std::string> args, types;
+      for (unsigned i = 0; i < c.getNumArgs(); ++i) {
+        TRY(a, expr(c.getArg(i)));
+        TRY(t, cType(c.getArg(i)->getType()));
+        args.push_back(a);
+        types.push_back(t);
+      }
+      TRY(rt, cType(c.getType()));
+      std::string key = rt;
+      for (const std::string& t : types) key += "," + t;
+      std::string fn = "pork_model_" + name.substr(std::string("__builtin_").size()) + "_" + hash8(key);
+      std::string text = *model;
+      auto put = [&](const std::string& from, const std::string& to) {
+        for (std::size_t at; (at = text.find(from)) != std::string::npos;) text.replace(at, from.size(), to);
+      };
+      put("@NAME@", fn);
+      put("@R@", rt);
+      for (std::size_t i = 0; i < types.size(); ++i) put("@P" + std::to_string(i) + "@", types[i]);
+      if (text.find('@') != std::string::npos) return fail("the model of '" + name + "' with other arguments");
+      out_.decls.emplace_back("model:" + fn, text);
+      out_.assumptions.insert("the model of " + name);
+      std::string call = fn + "(";
+      for (std::size_t i = 0; i < args.size(); ++i) call += (i == 0 ? "" : ", ") + args[i];
+      return call + ")";
+    }
+    return fail("the x86 builtin '" + name + "'" + (of.empty() ? "" : " of the intrinsic '" + of + "'") +
+                " (not translated yet)");
+  }
+  const FunctionDecl* def = nullptr;
+  const auto* body = fd->hasBody(def) ? dyn_cast_or_null<CompoundStmt>(def->getBody()) : nullptr;
+  // The body: locals with initialisers, then one return.
+  const ReturnStmt* ret = nullptr;
+  std::vector<const VarDecl*> locals;
+  if (body != nullptr)
+    for (const Stmt* st : body->body()) {
+      if (ret != nullptr) {
+        ret = nullptr;
+        break;
+      }
+      if (const auto* r = dyn_cast<ReturnStmt>(st)) {
+        ret = r;
+        continue;
+      }
+      const auto* ds = dyn_cast<DeclStmt>(st);
+      const auto* v = ds != nullptr && ds->isSingleDecl() ? dyn_cast<VarDecl>(ds->getSingleDecl()) : nullptr;
+      if (v == nullptr || v->getInit() == nullptr) break;
+      locals.push_back(v);
+    }
+  if (ret == nullptr || ret->getRetValue() == nullptr)
+    return fail("the intrinsic '" + name + "', whose body is not locals and one return (not translated yet)");
+  std::string binds;
+  std::vector<std::pair<const ValueDecl*, std::optional<std::string>>> saved;
+  struct Restore {
+    std::map<const ValueDecl*, std::string>& map;
+    std::vector<std::pair<const ValueDecl*, std::optional<std::string>>>& saved;
+    ~Restore() {
+      for (auto& [d, old] : saved) {
+        if (old) map[d] = *old;
+        else map.erase(d);
+      }
+    }
+  } restore{overrides_, saved};
+  std::string id = std::to_string(++loops_);
+  auto bind = [&](const ValueDecl* d, const std::string& local) {
+    auto it = overrides_.find(d);
+    saved.emplace_back(d, it != overrides_.end() ? std::optional<std::string>(it->second) : std::nullopt);
+    overrides_[d] = local;
+  };
+  // The arguments are the caller's: translated before the body's names.
+  std::vector<std::string> args;
+  for (unsigned i = 0; i < c.getNumArgs(); ++i) {
+    TRY(a, expr(c.getArg(i)));
+    args.push_back(a);
+  }
+  if (args.size() != def->getNumParams()) return fail("the intrinsic '" + name + "' with default arguments");
+  for (unsigned i = 0; i < def->getNumParams(); ++i) {
+    const ParmVarDecl* p = def->getParamDecl(i);
+    TRY(t, cType(p->getType()));
+    std::string local = "pork_in" + id + "_" + std::to_string(i);
+    binds += t + " " + local + " = " + args[i] + "; ";
+    bind(p, local);
+  }
+  intrinsicStack_.push_back(name);
+  struct Pop {
+    std::vector<std::string>& stack;
+    ~Pop() { stack.pop_back(); }
+  } pop{intrinsicStack_};
+  for (std::size_t i = 0; i < locals.size(); ++i) {
+    TRY(t, cType(locals[i]->getType()));
+    TRY(x, expr(locals[i]->getInit()));
+    std::string local = "pork_in" + id + "_l" + std::to_string(i);
+    binds += t + " " + local + " = " + x + "; ";
+    bind(locals[i], local);
+  }
+  TRY(r, expr(ret->getRetValue()));
+  return "({ " + binds + r + "; })";
 }
 
 }  // namespace pork::ctranslate

@@ -5578,19 +5578,21 @@ The conditional operator on a mask selects lane by lane as clang does: for
 a `vector_size` mask where the lane is not 0, for an `ext_vector_type`
 mask where its high bit is set (also for unsigned lanes, so a lane of 1
 selects the second operand).
-Planned (a later step): an intrinsic is translated from its header body;
-until then a call of one is `not silver (not supported yet): Silver does
-not handle the intrinsic '_mm_add_epi32' yet`. Vector expressions and
+An intrinsic is translated from its header body where it is called: its
+parameters are bound to the arguments, and a body of locals with
+initialisers and one return is supported (another body is `not silver
+(not supported yet)`, naming the intrinsic). Vector expressions and
 casts in the body are translated as above (`_mm_add_epi32` and
 `_mm_cmpeq_epi8` are plain vector operations in clang's headers). A builtin
 the body calls (`__builtin_ia32_*`) shall be translated only when Pork has
 a model for it: a C function with the instruction's documented semantics,
-written per lane, shipped as data with the std contracts. Saturating,
+written per lane, shipped as data (summaries/x86_builtins.txt), and total,
+so that a finding comes only from the code that calls it. Saturating,
 averaging and packing builtins saturate as the instruction does;
 mask-producing ones give 0 and -1 per lane; `pmovmskb` gives the sign bits
 as an integer. An intrinsic whose body needs a builtin without a model is
-`not silver (not supported yet): Silver does not handle <builtin> yet`,
-naming the builtin and the intrinsic, and its callers that need its result
+`not silver (not supported yet): Silver does not handle the x86 builtin
+'<builtin>' of the intrinsic '<intrinsic>' yet`, and its callers that need its result
 are not Silver. Each model a proof actually uses is an assumption of the
 verdict (`assuming the model of __builtin_ia32_pmovmskb128`), as std
 contracts are; an intrinsic translated from vector expressions alone

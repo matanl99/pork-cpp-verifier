@@ -1,6 +1,5 @@
 // pork-args: --silver
-// STN-269 and SLV-255 in C: vector values and value intrinsics. Silver
-// does not translate the intrinsics yet.
+// STN-269 and SLV-255 in C: vector values and value intrinsics.
 #include <emmintrin.h>
 
 typedef int v4i __attribute__((vector_size(16)));
@@ -14,7 +13,7 @@ v4i add(v4i a, v4i b) { return a + b; }
 int lane(v4i a, int k) { return a[k]; }
 
 // rules: STN-269, SLV-255
-// expect: stone: not silver (not supported yet): Silver does not handle the intrinsic '_mm_movemask_epi8' yet
+// expect: silver: assuming the model of __builtin_ia32_pmovmskb128
 int find_byte(__m128i x, char c) { return _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8(c))); }
 
 // rules: STN-269

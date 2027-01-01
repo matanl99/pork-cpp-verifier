@@ -1,0 +1,52 @@
+# Models of the x86 builtins that clang's intrinsic headers call (SLV-255).
+#
+# Each model is the instruction's documented semantics as a C function,
+# lane by lane. A proof that uses a model assumes it: the verdict says
+# `assuming the model of <builtin>`. A builtin without a model makes the
+# intrinsic that calls it `not silver (not supported yet)`.
+#
+#   model <builtin>     starts a model; `end` ends it
+#   @NAME@              the C function's name
+#   @R@, @P0@, @P1@ ... the C types of the result and the arguments, as the
+#                       call gives them (a vector is a struct of lanes `l`)
+#
+# A model shall be total: every argument value gives a result, so a
+# finding comes only from the code that calls it.
+
+# PMOVMSKB: the sign bit of each byte, byte k in bit k.
+model __builtin_ia32_pmovmskb128
+static @R@ @NAME@(@P0@ a)
+{
+  @R@ r = 0;
+  for (int k = 0; k < 16; ++k) r |= (@R@)(((unsigned char)a.l[k] >> 7) & 1u) << k;
+  return r;
+}
+end
+
+# PSHUFD: lane k of the result is the lane of a that bits 2k+1:2k of imm name.
+model __builtin_ia32_pshufd
+static @R@ @NAME@(@P0@ a, @P1@ imm)
+{
+  @R@ r;
+  for (int k = 0; k < 4; ++k) r.l[k] = a.l[((unsigned)imm >> (2 * k)) & 3u];
+  return r;
+}
+end
+
+# PBLENDVB: byte k from b where bit 7 of byte k of the mask is set, else from a.
+model __builtin_ia32_pblendvb128
+static @R@ @NAME@(@P0@ a, @P1@ b, @P2@ m)
+{
+  @R@ r;
+  for (int k = 0; k < 16; ++k) r.l[k] = ((unsigned char)m.l[k] & 0x80u) != 0 ? b.l[k] : a.l[k];
+  return r;
+}
+end
+
+# PEXTRW: the 16-bit lane imm (a constant 0 to 7 the compiler checks).
+model __builtin_ia32_vec_ext_v8hi
+static @R@ @NAME@(@P0@ a, @P1@ imm)
+{
+  return a.l[(unsigned)imm & 7u];
+}
+end

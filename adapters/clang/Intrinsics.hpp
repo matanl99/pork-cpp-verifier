@@ -22,4 +22,9 @@ std::optional<std::optional<std::string>> intrinsicCall(const clang::CallExpr& c
 // The generated list (summaries/intrinsics.txt, one name per line).
 std::string_view builtinIntrinsicsText();
 
+// SLV-255: the model of an x86 builtin (summaries/x86_builtins.txt), with
+// @NAME@, @R@ and @P0@... still in it, or nothing.
+std::optional<std::string> builtinModel(std::string_view builtin);
+std::string_view builtinModelsText();
+
 }  // namespace pork
