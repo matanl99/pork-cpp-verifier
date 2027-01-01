@@ -5488,7 +5488,9 @@ SLV-259  What the model counts
 The heap queries of SLV-260 translate F as Silver does (SLV-4: F with
 every callee). They keep two signed 64-bit ghost counters, the live
 requested bytes and their peak. Each request adds to the live count and
-then raises the peak to it, and each release subtracts. The products
+then sets peak = max(peak, live), and each release subtracts. A release
+is of storage actually held: a reset or destruction of an empty owner, or
+of a vector or string without a buffer, releases nothing. The products
 (n * sizeof(T)) and sums are checked: a value outside 64 bits makes the
 bound unknown (`heap arithmetic overflows`), and does not change the
 level. The counters follow [basic.stc.dynamic], the Itanium C++ ABI for
@@ -5500,7 +5502,8 @@ The library operations that are counted, and the constants they use
 summaries/heap.txt. Each line is one of:
 - `member C::m <rule> [section]`, where rule is `grow` (an insertion,
   by the growth rule below), `exact` (requests exactly the new size),
-  `none` (requests and releases nothing) or `shrink`;
+  `none` (makes no new request; what it releases or carries over is
+  given per operation below) or `shrink`;
 - `constant <name> <value> [section]`.
 A library operation without a line makes the bound unknown (`heap of
 std::vector::emplace is not counted yet`). A line of another form stops
@@ -5527,18 +5530,20 @@ the analysis with exit code 2.
     nothing. The constructors from a count or a range of n elements and
     a copy of a vector of size n request exactly n (nothing for 0), and
     then c = n.
-  - **none**: a move construction takes the source's c and leaves the
-    source at 0. A move assignment releases the target's old c and then
-    takes the source's. swap exchanges the two capacities. clear,
-    pop_back and erase release nothing, since the capacity stays.
-  - **shrink**: shrink_to_fit with c > s requests s and then releases c.
+  - **none**: no new request. A move construction takes the source's c
+    and leaves the source at 0, releasing nothing. A move assignment
+    releases the target's old c and then takes the source's, leaving the
+    source at 0. swap exchanges the two capacities. clear, pop_back and
+    erase release nothing, since the capacity stays.
+  - **shrink**: shrink_to_fit with c > s requests s, then releases c,
+    and then c = s.
   - Destruction releases c.
 - A std::string (SLV-35) that F builds has a ghost capacity c, which is
   15 while it is held in place (libstdc++'s small string). Growing it to
   a length l > c (append, +=, insert, resize, reserve(l), a copy
   assignment) requests max(l, 2c) + 1 bytes, then releases the old c + 1
   if c > 15, and then c = max(l, 2c). A string built or copied with a
-  length l > 15 requests l + 1 bytes. Destruction releases c + 1 if
+  length l > 15 requests l + 1 bytes, and then c = l. Destruction releases c + 1 if
   c > 15. An input string's capacity is not bounded by its size (a string
   reserved to 199 grows to 398), and libstdc++'s growth depends on it, so
   an operation that may grow an input string makes the bound unknown
@@ -5620,8 +5625,11 @@ fall short of the peak:
   input capacity of any value. With c >= 1 nothing is requested; with
   c = 0 it requests 4, so the least bound is 4.
 - `void own(std::unique_ptr<int>& p) { p.reset(); p =
-  std::make_unique<int>(1); }` releases 4 bytes it did not request (count
-  -4), then requests 4 (count 0): the least bound is 0.
+  std::make_unique<int>(1); }`: an input p may be empty (SLV-57). Empty,
+  the reset releases nothing (count 0) and make_unique requests 4 (count
+  4), so the least bound is 4. With `PORK_PRE(p != nullptr)` the reset
+  releases 4 bytes F did not request (count -4) and make_unique requests
+  4 (count 0), so the least bound is 0.
 - `std::size_t names(std::vector<std::string>& v) { v.push_back("x");
   return v.size(); }` is `heap unknown (the elements of
   std::vector<std::string> are not counted yet)`.
