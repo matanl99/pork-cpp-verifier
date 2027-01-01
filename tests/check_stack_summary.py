@@ -41,6 +41,27 @@ SOURCE = r"""
     ret
     end framed
 
+    # A stack aligned down to 16: up to 15 bytes, the frame pointer
+    # restores it; another mask is not known.
+    fn aligned
+    push %rbp
+    mov %rsp,%rbp
+    and $-16,%rsp
+    call leaf@PLT
+    mov %rbp,%rsp
+    pop %rbp
+    ret
+    end aligned
+
+    fn misaligned
+    push %rbp
+    mov %rsp,%rbp
+    and $-12,%rsp
+    mov %rbp,%rsp
+    pop %rbp
+    ret
+    end misaligned
+
     fn tail
     jmp framed@PLT
     end tail
@@ -876,6 +897,8 @@ calls_thing:
 EXPECT = {
     "leaf": 128,
     "framed": 8 + 32 + 8 + 128,
+    "aligned": 8 + 15 + 8 + 128,
+    "misaligned": None,
     "tail": 8 + 32 + 8 + 128,
     "via_static": 8 + 8 + 8 + 128,
     "pick": 8 + 32 + 8 + 128,

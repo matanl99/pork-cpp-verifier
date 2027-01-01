@@ -13,7 +13,8 @@ with R = 8, the return address a call pushes, and Z = 128, the System V
 red zone. off(i) is the stack f has taken when it reaches i: the walk
 follows f's control flow from its entry (0) and applies each push, pop
 and constant change of %rsp, and %rsp restored from %rbp at the offset
-the function's own `mov %rsp,%rbp` gave %rbp. Paths that meet with
+the function's own `mov %rsp,%rbp` gave %rbp. An alignment of %rsp down
+to 2^k (`and $-2^k,%rsp`) counts as 2^k - 1 more bytes. Paths that meet with
 different offsets make the bound unknown; so does a ret with stack still
 taken (a return to a pushed address). The paths start at the entry and
 at every landing pad (the function's exception table, .gcc_except_table)
@@ -73,7 +74,8 @@ when the analysed program never names std::set_new_handler.
 A bound is unknown when the walk reaches an indirect call or jump other
 than through the GOT, a register known to hold functions or such a
 computed jump, a function it cannot find, recursion (but see --depth), an IFUNC resolver that calls or jumps out, a
-write of %rsp other than push, pop, leave and constant adjustments, a
+write of %rsp other than push, pop, leave, constant adjustments and an
+alignment to a power of two, a
 push or decrease of %rsp that a backward jump can repeat (a loop), or
 code that runs on past the end of its function. A trap (ud0, ud1, ud2,
 hlt) ends its path: it faults, and a handler that returns runs it again. The
@@ -1244,6 +1246,14 @@ class Walker:
         m = re.match(r"(-?0x[0-9a-f]+)?\(%rsp\),%rsp$", args)
         if m and op.startswith("lea"):
             return max(-int(m.group(1) or "0", 0), 0)
+        # Aligning down to 2^k takes at most 2^k - 1 bytes: counted as that
+        # many, a bound above the true one (the frame pointer's restore
+        # makes the offset exact again).
+        m = re.match(r"\$(0x[0-9a-f]+|-?\d+),%rsp$", args)
+        if m and op.startswith("and"):
+            mask = signed(int(m.group(1), 0))
+            if mask < 0 and (-mask & (-mask - 1)) == 0:
+                return -mask - 1
         raise Unknown(f"%rsp written by '{op} {args}' at {lib.short}+{at:#x}")
 
 
