@@ -233,11 +233,56 @@ int inner_get(const Inner& i) {
 }
 }  // namespace
 
+// A pointer whose targets are not known.
 // rules: STN-270
 // expect: stone: requires
 // expect-allocates: a call through a pointer at
 int via_pointer(int (*f)(int), int x) {
   return f(x);
+}
+
+namespace {
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int twice(int x) {
+  return 2 * x;
+}
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+std::size_t grown(int x) {
+  std::vector<int> v;
+  v.push_back(x);
+  return v.size();
+}
+// A parameter whose targets the unit knows (STN-223) follows each one.
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int apply(int (*op)(int), int x) {
+  return op(x);
+}
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+std::size_t apply_size(std::size_t (*op)(int), int x) {
+  return op(x);
+}
+}  // namespace
+
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int doubled(int x) {
+  return apply(twice, x);
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+std::size_t grown_size(int x) {
+  return apply_size(grown, x);
 }
 
 // A lambda's body is part of the function that writes it.

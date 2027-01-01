@@ -9,6 +9,7 @@
 #include <set>
 
 #include "Dispatch.hpp"
+#include "FunctionPointer.hpp"
 #include "LibraryOrigin.hpp"
 #include "LocalCheck.hpp"
 #include "PorkHeader.hpp"
@@ -88,7 +89,14 @@ class Collector : public DynamicRecursiveASTVisitor {
     const FunctionDecl* callee = c->getDirectCallee();
     if (callee == nullptr) {
       if (isa<CXXPseudoDestructorExpr>(c->getCallee()->IgnoreParens())) return true;
-      own("a call through a pointer", c->getBeginLoc());  // item 8
+      // Item 8: a local function pointer or parameter whose targets are
+      // known (STN-203, STN-223) follows each of them.
+      if (const VarDecl* p = pointerCalleeOf(*c))
+        if (auto targets = pointerTargets(*p)) {
+          for (const FunctionDecl* target : *targets) call(*target, c->getBeginLoc(), false, {});
+          return true;
+        }
+      own("a call through a pointer", c->getBeginLoc());
       return true;
     }
     std::vector<const Expr*> args;
