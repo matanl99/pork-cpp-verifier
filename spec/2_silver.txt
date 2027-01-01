@@ -5289,13 +5289,19 @@ the line `inserted <bytes>` of the stack summary data, with the assumption
 `assuming compiler-inserted calls use <= <bytes>`. One value covers every
 inserted routine; entries for named functions do not supply it. Without
 an `inserted` line every bound is unknown (`no bound for compiler-inserted
-calls`). The built-in data has no line yet: a user gives the sizes for
-their libc and flags with --stack-summary=FILE, in the same form, whose
+calls`). The built-in data has no line: the sizes belong to one build of
+the libraries, and a user gives them for their libc and flags with
+--stack-summary=FILE, in the same form, whose
 lines add to the built-in ones and replace a line for the same name or an
 `inserted` line. `#` starts a comment to the end of the line, and a line
 with nothing else is skipped. A line of another form stops the
 analysis with exit code 2 and a message naming the file and line;
 --stack-summary without --stack-usage stops it the same way.
+tools/stack_summary.py writes such a file from the shared libraries of a
+toolchain: a line only for a function whose bound its walk of the machine
+code can compute, by the same formula with R = 8 and Z = 128, and the
+reason on its standard error for every other one; it adds no line it
+cannot compute.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's

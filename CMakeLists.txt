@@ -443,6 +443,9 @@ add_test(NAME corpus_rules
           --rules ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${CMAKE_CURRENT_SOURCE_DIR}/spec)
 add_test(NAME corpus_oracle
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpus_oracle.py)
+add_test(NAME stack_summary_tool
+  COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_stack_summary.py)
+set_tests_properties(stack_summary_tool PROPERTIES SKIP_RETURN_CODE 77)
 # STN-256: the adapter knows pork's annotations only as the enum Annotation;
 # their texts and the reading of attributes stay in PorkHeader.cpp.
 add_test(NAME annotation_queries
