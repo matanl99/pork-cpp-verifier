@@ -166,7 +166,7 @@ Text Translator::arrayCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
   if (out_.comparison.buffer == Comparison::Buffer::fixed && pork::library::systemDeclaration(md) &&
       (member == "operator[]" || member == "at" || member == "front" || member == "back" ||
        member == "size" || member == "max_size" || member == "empty"))
-    out_.comparison.arrayAccesses.insert(usrOf(md));
+    out_.comparison.libraryModels.insert(usrOf(md));
   std::string n = llvm::toString(at->getSize(), 10, false);
   unsigned nargs = c.getNumArgs() - first;
   TRY(o, objectExpr(object));

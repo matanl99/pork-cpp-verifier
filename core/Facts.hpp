@@ -347,7 +347,10 @@ struct Comparison {
   // requires non-null ("0,2"). Both functions of a pair shall require the same.
   std::string nonNullPlaces{};
   std::optional<unsigned> spanBound{};  // reference domain may exceed the model
-  std::set<std::string> arrayAccesses{};  // system calls translated directly into array operations
+  // DIA-2: the library functions (system declarations) whose calls the
+  // translation wrote out in the C body as its own model (std::array's
+  // operator[], a std::string constructor), not as a call to a contract.
+  std::set<std::string> libraryModels{};
   enum class Buffer { none, span, pointer, fixed };
   Buffer buffer = Buffer::none;
   bool variableArithmetic = false;  // auto solver hint for Diamond equality

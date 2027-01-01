@@ -1276,6 +1276,8 @@ class Translator {
   bool largeSpanArgument(const CXXConstructExpr& c, const FunctionDecl*& withoutPost);
   static bool everyBitPatternIsAValue(QualType t);
   Text call(const CallExpr& c);
+  Text callTranslation(const CallExpr& c);
+  std::set<const CallExpr*> contractCalls_;  // calls of a callee's contract
   // call's forms before the callee (TranslatorCalls.cpp).
   std::optional<Text> callForm(const CallExpr& c);
   std::optional<Text> gcdLcmCall(const CallExpr& c);
@@ -1291,6 +1293,7 @@ class Translator {
   Text ctorInits(const CXXConstructorDecl& ctor);
   Text baseInit(const CXXCtorInitializer& init, const CXXConstructorDecl& ctor);
   Text construct(const CXXConstructExpr& c);
+  Text constructTranslation(const CXXConstructExpr& c);
   Text defaultValue(const CXXRecordDecl& rd);
   // STN-104: an in-class initializer may read earlier fields of the object
   // being built. Such an object is built field by field in a statement

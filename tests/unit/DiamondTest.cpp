@@ -178,9 +178,26 @@ TEST(Diamond, InlinedArrayAccessCannotHideAProjectCall) {
   auto& r = (**f.facts["r"].c).comparison;
   i.buffer = r.buffer = Comparison::Buffer::fixed;
   i.sharedInputs = r.sharedInputs = "input";
-  i.arrayAccesses.insert("helper");
+  i.libraryModels.insert("helper");
   f.facts["i"].callees["helper"].inProject = true;
   EXPECT_EQ(f.run().diamond->detail, "missing executable body for helper");
+  EXPECT_EQ(f.prover.calls, 0u);
+}
+
+// DIA-2: a library call the translation wrote out as its model needs no
+// body, also without a shared buffer; one translated as a contract does.
+TEST(Diamond, LibraryModelNeedsNoBody) {
+  Fixture f;
+  (**f.facts["i"].c).comparison.libraryModels.insert("lib");
+  f.facts["i"].callees["lib"].inProject = false;
+  EXPECT_NE(f.run().diamond->detail, "missing executable body for lib");
+  EXPECT_GT(f.prover.calls, 0u);
+}
+
+TEST(Diamond, LibraryContractNeedsABody) {
+  Fixture f;
+  f.facts["i"].callees["lib"].inProject = false;
+  EXPECT_EQ(f.run().diamond->detail, "missing executable body for lib");
   EXPECT_EQ(f.prover.calls, 0u);
 }
 

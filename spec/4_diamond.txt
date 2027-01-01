@@ -33,6 +33,12 @@ The signature rules of DIA-1 and DIA-7 apply to I and R. A function
 they only call contributes its translated body and may take any parameter
 Silver translates (a step taking std::span<const T, C>); its body shall
 still return normally without an assumption (DIA-4).
+A library call that the translation writes out in the C body as its own
+model (std::array's operator[], a std::string built from a literal and
+the allocator it takes as a default argument, std::gcd) is part of that
+body, the same model the Silver proof used, and needs no body of its own.
+A library call translated as its contract (std::abs) needs one, as any
+other callee: `PORK_EQUIVALENT: missing executable body for c:@F@abs`.
 An I whose Silver proof holds except that a line of its own is never
 reached (dead code, or a path beyond the model's bounds) is still
 compared, for a counterexample only: a difference makes I's verdict

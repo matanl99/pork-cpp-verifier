@@ -1282,7 +1282,18 @@ std::optional<Text> Translator::stdLibraryCall(const CallExpr& c, const Function
 }
 
 
+// DIA-2: a library function whose call the translation wrote out as a
+// model, not as a call of its contract (callTranslation's contract
+// branch notes those in contractCalls_).
 Text Translator::call(const CallExpr& c) {
+  Text r = callTranslation(c);
+  const FunctionDecl* callee = c.getDirectCallee();
+  if (r && callee != nullptr && pork::library::systemDeclaration(*callee) && !contractCalls_.contains(&c))
+    out_.comparison.libraryModels.insert(usrOf(*callee));
+  return r;
+}
+
+Text Translator::callTranslation(const CallExpr& c) {
   if (calleeExit(c.getDirectCallee())) return fail("exceptional call outside a supported statement");
   // SLV-255: an x86 intrinsic, from its header body.
   if (intrinsicCall(c, ctx_)) {
@@ -1396,6 +1407,7 @@ Text Translator::call(const CallExpr& c) {
   if (isTrustedCallee(*callee)) {
     TRY(n, contractFor(*callee));
     name = n;
+    contractCalls_.insert(&c);
   } else {
     name = cFunctionName(*callee);
     if (inContract_) out_.contractCallees.insert(usrOf(*callee));
@@ -1767,7 +1779,23 @@ Text Translator::baseInit(const CXXCtorInitializer& init, const CXXConstructorDe
   return "{ " + build + back + " }";
 }
 
+// DIA-2: a library constructor is always written out as a model, and so
+// is a library object it takes as a default argument (the allocator of
+// std::string s = "abc"), which the model does not keep.
 Text Translator::construct(const CXXConstructExpr& c) {
+  Text r = constructTranslation(c);
+  if (!r || c.getConstructor() == nullptr || !pork::library::systemDeclaration(*c.getConstructor())) return r;
+  out_.comparison.libraryModels.insert(usrOf(*c.getConstructor()));
+  for (const Expr* a : c.arguments())
+    if (const auto* d = dyn_cast<CXXDefaultArgExpr>(a))
+      if (const auto* inner = dyn_cast<CXXConstructExpr>(d->getExpr()->IgnoreImplicit());
+          inner != nullptr && inner->getConstructor() != nullptr &&
+          pork::library::systemDeclaration(*inner->getConstructor()))
+        out_.comparison.libraryModels.insert(usrOf(*inner->getConstructor()));
+  return r;
+}
+
+Text Translator::constructTranslation(const CXXConstructExpr& c) {
   const CXXConstructorDecl* ctor = c.getConstructor();
   if (const ConstantArrayType* at = ctx_.getAsConstantArrayType(c.getType())) {
     // `D d[3];` med implicit standardkonstruktor: fältinitierarna i varje

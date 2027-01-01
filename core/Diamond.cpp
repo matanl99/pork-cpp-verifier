@@ -92,9 +92,10 @@ std::expected<Pair, std::string> independent(const FactsMap& facts, const Eviden
                     (!spanInput && (c.bounded || c.harnessBounded));
     active.insert(id);
     for (const auto& [target, callee] : f.callees) {
-      // The C body already contains the operation and its index check.
-      if (sameBuffer && !callee.inProject && !facts.contains(target) && c.comparison.arrayAccesses.contains(target))
-        continue;
+      // DIA-2: the C body already contains the library operation, as the
+      // same model the Silver proof used (with its checks). A library call
+      // translated as a contract is not in libraryModels and needs a body.
+      if (!callee.inProject && !facts.contains(target) && c.comparison.libraryModels.contains(target)) continue;
       // DIA-9: the declared exception's constructor; the throw is not
       // translated as a call (its argument is a literal, SLV-245).
       if (!callee.inProject && !facts.contains(target) && !c.exitType.empty() && exitConstructor(target, c.exitType))

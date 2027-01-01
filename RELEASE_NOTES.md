@@ -5,6 +5,14 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Diamond
+
+- **Library calls that Silver models inline need no body** (DIA-2). A
+  replacement that reads a local std::array, or builds a std::string from
+  a literal, reaches the equivalence query instead of `missing executable
+  body for ...std::array...operator[]`; a library call translated as a
+  contract still needs a body.
+
 ### Silver
 
 - **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
