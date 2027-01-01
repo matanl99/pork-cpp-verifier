@@ -1609,6 +1609,89 @@ std::optional<std::set<const FieldDecl*>> readsAroundBadFields(const CXXMethodDe
   return bad;
 }
 
+// STN-267: how a non-member function uses a `const C&` parameter p: a
+// bad field touched through p, or p used as more than the object of a member
+// access or the argument of a `const C&` parameter of a non-member function
+// in the sources (not trusted, not std).
+struct ParamUse : DynamicRecursiveASTVisitor {
+  const ParmVarDecl& p;
+  const std::set<const FieldDecl*>& bad;
+  const TrustList& trust;
+  std::string touched;  // the bad field
+  std::set<const DeclRefExpr*> allowed;
+  std::vector<const DeclRefExpr*> uses;
+  ParamUse(const ParmVarDecl& param, const std::set<const FieldDecl*>& b, const TrustList& t)
+      : p(param), bad(b), trust(t) {
+    ShouldVisitImplicitCode = true;
+    ShouldVisitTemplateInstantiations = true;
+  }
+  const DeclRefExpr* ofParam(const Expr* e) const {
+    const auto* d = dyn_cast_or_null<DeclRefExpr>(e != nullptr ? e->IgnoreParenImpCasts() : nullptr);
+    return d != nullptr && d->getDecl() == &p ? d : nullptr;
+  }
+  bool isBad(const ValueDecl* d) const {
+    const auto* f = dyn_cast_or_null<FieldDecl>(d);
+    return f != nullptr && bad.contains(f);
+  }
+  bool VisitMemberExpr(MemberExpr* m) override {
+    if (const DeclRefExpr* d = ofParam(m->getBase())) {
+      allowed.insert(d);
+      if (isBad(m->getMemberDecl()) && touched.empty()) touched = m->getMemberDecl()->getNameAsString();
+    }
+    return true;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr* d) override {
+    if (d->getDecl() == &p) uses.push_back(d);
+    if (isBad(d->getDecl()) && touched.empty()) touched = d->getDecl()->getNameAsString();  // &C::g
+    return true;
+  }
+  bool VisitCallExpr(CallExpr* c) override {
+    const FunctionDecl* callee = c->getDirectCallee();
+    if (callee == nullptr || isa<CXXMethodDecl>(callee) || isa<CXXOperatorCallExpr>(c)) return true;
+    const FunctionDecl* def = callee->getDefinition();
+    if (def == nullptr || !def->hasBody() || library::systemDeclaration(*def) || trusted(*def)) return true;
+    for (unsigned i = 0; i < c->getNumArgs() && i < callee->getNumParams(); ++i)
+      if (const DeclRefExpr* d = ofParam(c->getArg(i));
+          d != nullptr && callee->getASTContext().hasSameType(callee->getParamDecl(i)->getType(), p.getType()))
+        allowed.insert(d);
+    return true;
+  }
+  bool trusted(const FunctionDecl& fd) const {
+    for (const FunctionDecl* r : fd.redecls())
+      if (hasAnnotation(*r, Annotation::trusted)) return true;
+    return trust.trustsFunction(fd.getQualifiedNameAsString()) || trust.trustsFunction(trustName(fd));
+  }
+  bool whole() const {
+    for (const DeclRefExpr* d : uses)
+      if (!allowed.contains(d)) return true;
+    return false;
+  }
+};
+
+// STN-267: for a `const C&` parameter of a non-member function, where only
+// bad fields keep C from being an object type: "" when the function reads
+// around them, the item that fails otherwise; nullopt when the rule does not
+// apply (a member function, another parameter type, other obstacles).
+std::optional<std::string> readsAroundBadFieldsParam(const FunctionDecl& fd, const ParmVarDecl& p,
+                                                     TypeRules& types, const TrustList& trust) {
+  if (isa<CXXMethodDecl>(fd) || !fd.hasBody()) return std::nullopt;
+  const auto* ref = p.getType()->getAs<LValueReferenceType>();
+  if (ref == nullptr) return std::nullopt;
+  QualType c = ref->getPointeeType();
+  if (!c.isConstQualified() || c.isVolatileQualified()) return std::nullopt;
+  const CXXRecordDecl* rd = c->getAsCXXRecordDecl();
+  if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return std::nullopt;
+  std::optional<std::set<const FieldDecl*>> bad = types.badFieldsOnly(*rd);
+  if (!bad) return std::nullopt;
+  if (types.reachesConcurrency(fd.getASTContext().getCanonicalTagType(rd)))
+    return rd->getNameAsString() + " contains a thread or lock type";
+  ParamUse use(p, *bad, trust);
+  use.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
+  if (!use.touched.empty()) return "reads field '" + use.touched + "'";
+  if (use.whole()) return "uses '" + p.getNameAsString() + "' as a whole";
+  return std::string();
+}
+
 // STN-180 (condition 3): a trusted function with access to the private
 // fields of `rd`: a member (also a member template), a friend function, or a
 // function of a nested class or of a local class in a member function, at
@@ -2149,12 +2232,23 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
       roots = std::move(*r);
     }
   }
+  std::vector<const ParmVarDecl*> aroundParams;  // STN-267
   for (const ParmVarDecl* p : fd.parameters()) {
     if (argvCopy != nullptr || argvReads) break;  // STN-187: both parameters are the command line
     if (isOutputStreamRef(p->getType())) continue;  // STN-170: en utström
     if (isInputStreamRef(p->getType())) continue;   // STN-171: en inström
     if (isIOStreamRef(p->getType())) continue;      // STN-171 del 3: båda hållen
-    if (stop(types.paramReason(*p))) return first;
+    Reason pr = types.paramReason(*p);
+    if (pr)
+      if (auto around = readsAroundBadFieldsParam(fd, *p, types, trust)) {  // STN-267
+        if (around->empty()) {
+          aroundParams.push_back(p);
+          continue;
+        }
+        if (pr->ends_with(")")) pr->insert(pr->size() - 1, "; STN-267: " + *around);
+        else *pr += " (STN-267: " + *around + ")";
+      }
+    if (stop(pr)) return first;
   }
 
   Checker checker(types, callees, &ownership);
@@ -2170,6 +2264,7 @@ Reason checkFunction(const FunctionDecl& fd, const TrustList& trust,
   if (streamReturn != nullptr) checker.allowStreamReturn(streamReturn);
   if (thisReturn) checker.allowThisReturn();
   if (memberRef) checker.allowMemberRef();
+  for (const ParmVarDecl* p : aroundParams) checker.allowAroundParameter(p);
   if (argvCopy != nullptr) checker.allowArgvCopy(argvCopy);
   if (argvReads) checker.allowArgvReads(argvReads->reads);
   checker.allowArrayPositions(arrayPositions(  // STN-191

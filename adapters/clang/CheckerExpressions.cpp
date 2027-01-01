@@ -557,6 +557,11 @@ Checker::ExprPart Checker::exprLibraryForm(const Expr* e) {
 
 // The reason for an expression that is not of a value type (expr's general check).
 Reason Checker::exprNotValue(const Expr* e) {
+  // STN-267: a `const C&` parameter used only as the object of a member
+  // access or passed on to a `const C&` parameter of a non-member function.
+  if (const auto* dr = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()))
+    if (const auto* p = dyn_cast<ParmVarDecl>(dr->getDecl()); p != nullptr && aroundParams_.contains(p))
+      return std::nullopt;
   // STN-171: a member call on an input stream under a conversion (`if
   // (std::cin.get(c))` converts its std::istream& result to bool): the
   // reason of the call, as when it is a statement.

@@ -89,7 +89,7 @@ int rvalue_ref(Vec2&& v) { return v.x; }
 int holder(Holder h) { return h.p != nullptr; }
 
 // rules: STN-2
-// expect: not-stone: (field 'h' of Nested has type Holder (field 'p' of Holder has type void *))
+// expect: not-stone: (field 'h' of Nested has type Holder (field 'p' of Holder has type void *); STN-267: reads field 'h')
 int nested(const Nested& n) { return n.h.p != nullptr; }
 
 // En polymorf klass är ingen värdetyp, men en objekttyp: bakom en referens går bra.

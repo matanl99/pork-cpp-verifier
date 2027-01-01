@@ -245,7 +245,7 @@ struct CycB {
   const CycA* a;
 };
 // rules: STN-172
-// expect: not-stone: parameter 'x' has type const CycA & (field 'b' of CycA has type const CycB * (CycB reaches CycA: a link in a graph, not a loan, STN-172))
+// expect: not-stone: parameter 'x' has type const CycA & (field 'b' of CycA has type const CycB * (CycB reaches CycA: a link in a graph, not a loan, STN-172); STN-267: reads field 'b')
 int cycle(const CycA& x) { return x.b != nullptr ? 1 : 0; }
 
 struct Node {
@@ -253,7 +253,7 @@ struct Node {
   int v;
 };
 // rules: STN-172
-// expect: not-stone: parameter 'n' has type const Node & (field 'parent' of Node has type const Node * (Node reaches Node: a link in a graph, not a loan, STN-172))
+// expect: not-stone: parameter 'n' has type const Node & (field 'parent' of Node has type const Node * (Node reaches Node: a link in a graph, not a loan, STN-172); STN-267: reads field 'parent')
 int parent_value(const Node& n) { return n.parent != nullptr ? n.parent->v : n.v; }
 
 // Muterbart mål: observerande också, läsning genom const går bra.
@@ -268,7 +268,7 @@ struct Raw {
   const void* p;
 };
 // rules: STN-172
-// expect: not-stone: parameter 'r' has type const Raw & (field 'p' of Raw has type const void *)
+// expect: not-stone: parameter 'r' has type const Raw & (field 'p' of Raw has type const void *; STN-267: reads field 'p')
 bool raw_set(const Raw& r) { return r.p != nullptr; }
 
 // Ett delete av fältet i klassen.

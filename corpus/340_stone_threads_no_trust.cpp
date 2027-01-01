@@ -45,7 +45,7 @@ struct Worker {
   int id;
 };
 // rules: STN-169
-// expect: not-stone: parameter 'w' has type const Worker & (field 't' of Worker has type std::thread (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206)))
+// expect: not-stone: parameter 'w' has type const Worker & (field 't' of Worker has type std::thread (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206)); STN-267: Worker contains a thread or lock type)
 int worker_id(const Worker& w) { return w.id; }
 // rules: STN-169
 // expect: not-stone: parameter 't' has type std::thread & (threads are not supported (STN-169); a local std::jthread, whose destructor joins, is (STN-206))

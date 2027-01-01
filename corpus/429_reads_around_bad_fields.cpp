@@ -241,9 +241,10 @@ class PointerInTuple {
   long v_ = 0;
 };
 
-// Callers still see the bad field (STN-179 is about the method only).
-// rules: STN-179
-// expect: not-stone: parameter 'n' has type const Named & (field 'up_' of Named has type Named * (Named reaches Named: a link in a graph, not a loan, STN-172))
+// A free function that only calls such a method through a const reference
+// reads around the bad field too (STN-267); STN-179 is about the method.
+// rules: STN-179, STN-267
+// expect: stone
 int by_ref(const Named& n) { return n.number(); }
 
 #ifdef PORK_RUN

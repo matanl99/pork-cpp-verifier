@@ -68,7 +68,7 @@ class Owner {
 // expect: not-stone: member of non-object type Owner (field 'c_' of Owner has type const Color * (the class deletes it))
 Owner::~Owner() { delete c_; }
 // rules: STN-181
-// expect: not-stone: parameter 'o' has type const Owner & (field 'c_' of Owner has type const Color * (the class deletes it))
+// expect: not-stone: parameter 'o' has type const Owner & (field 'c_' of Owner has type const Color * (the class deletes it); STN-267: reads field 'c_')
 int peek(const Owner& o) { return o.c_ != nullptr ? 1 : 0; }
 
 #ifdef PORK_RUN

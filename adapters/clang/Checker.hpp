@@ -294,6 +294,9 @@ class Checker {
   // STN-238: guard initializers are checked by the region walk.
   void allowSelfLock(const VarDecl* v) { selfLocks_.insert(v); }
   void allowMemberRef() { memberRef_ = true; }
+  // STN-267: `const C&` parameters that the function only reads around C's
+  // bad fields with (LocalCheck checked every use).
+  void allowAroundParameter(const clang::ParmVarDecl* p) { aroundParams_.insert(p); }
 
   // STN-187: the one declaration in main that copies the command line.
   void allowArgvCopy(const VarDecl* v) { argvCopy_ = v; }
@@ -1195,6 +1198,7 @@ class Checker {
 
                 // STN-73: return *this som C&
   bool memberRef_ = false;
+  std::set<const clang::ParmVarDecl*> aroundParams_;
 
                  // STN-76: T& in i *this
   const VarDecl* argvCopy_ = nullptr;
