@@ -3,6 +3,9 @@
 #include "ArrayMethods.hpp"
 #include "LocalCheck.hpp"
 
+#include <expected>
+#include <functional>
+
 using namespace clang;
 
 namespace pork {
@@ -42,16 +45,20 @@ bool arrayAccessor(const CXXMethodDecl& method, const FieldDecl& pointer, const 
   return body && accessor(body, &method, pointer, length);
 }
 
-static const FieldDecl* arrayShape(const FieldDecl& f) {
+// The length field of the array form, or why f's class is not in it.
+static std::expected<const FieldDecl*, std::string> arrayShape(const FieldDecl& f) {
   using namespace owning_detail;
-  if (!f.getType()->isPointerType() || f.getAccess() != AS_private || f.isMutable() ||
-      f.hasInClassInitializer() || f.getType().isVolatileQualified() ||
-      !f.getType()->getPointeeType()->isArithmeticType() ||
-      f.getType()->getPointeeType().isVolatileQualified()) return nullptr;
+  auto no = [](const char* why) { return std::unexpected(std::string(why)); };
+  if (!f.getType()->isPointerType() || !f.getType()->getPointeeType()->isArithmeticType() ||
+      f.getType()->getPointeeType().isVolatileQualified())
+    return no("the elements are not of an arithmetic type");
+  if (f.getAccess() != AS_private || f.isMutable() || f.hasInClassInitializer() || f.getType().isVolatileQualified())
+    return no("the pointer field is not private, or is mutable, volatile or has a default member initializer");
   const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
   if (!rd || !rd->isCompleteDefinition() || rd->isDependentContext() || rd->isUnion() ||
       rd->getNumBases() || rd->isPolymorphic() || !rd->friends().empty() ||
-      isa<ClassTemplateSpecializationDecl>(rd)) return nullptr;
+      isa<ClassTemplateSpecializationDecl>(rd))
+    return no("the class is not closed (it has bases, virtual functions or friends, or is a union or a template)");
   ASTContext& ctx = rd->getASTContext();
   const FieldDecl* size = nullptr;
   for (const Decl* d : rd->decls()) {
@@ -59,9 +66,11 @@ static const FieldDecl* arrayShape(const FieldDecl& f) {
     if (const auto* c = dyn_cast<CXXRecordDecl>(d); c && c->isInjectedClassName()) continue;
     const auto* length = dyn_cast<FieldDecl>(d);
     if (!length || size || length->getAccess() != AS_private || length->isMutable() || length->isBitField() ||
-        length->hasInClassInitializer() || !ctx.hasSameType(length->getType(), ctx.getSizeType())) return nullptr;
+        length->hasInClassInitializer() || !ctx.hasSameType(length->getType(), ctx.getSizeType()))
+      return no("the class has members other than the pointer and one private std::size_t length field");
     size = length;
   }
+  if (!size) return no("the class has no private std::size_t length field");
   return size;
 }
 
@@ -93,8 +102,9 @@ static OwnerProof callerProof(const FieldDecl& f, const FieldDecl& length, const
 
 static const FieldDecl* checkArray(const FieldDecl& f, OwningUses* accepted, std::optional<OwnerProof>* proofOut,
                                    bool* allowsEmpty = nullptr) {
-  const auto* size = arrayShape(f);
-  if (!size) return nullptr;
+  const auto shape = arrayShape(f);
+  if (!shape) return nullptr;
+  const FieldDecl* size = *shape;
   const auto proof = proveArrayMethods(f, *size);
   if (!proof.failure.empty()) return nullptr;
   // STN-108: a transfer-only owner requires a live source. An owner
@@ -124,6 +134,50 @@ const FieldDecl* arrayLength(const FieldDecl& f, OwningUses* accepted, std::opti
   if (accepted && result.length)
     accepted->sanctioned.insert(result.uses.sanctioned.begin(), result.uses.sanctioned.end());
   return result.length;
+}
+
+namespace {
+// A new[] of the field's element type that the class's own code stores in
+// f: a constructor's initializer of f or an assignment to it.
+bool allocatesArray(const FieldDecl& f) {
+  const auto* rd = dyn_cast<CXXRecordDecl>(f.getParent());
+  if (!rd || !rd->isCompleteDefinition() || !f.getType()->isPointerType()) return false;
+  // `new T[n]...`, also braced as the one initializer (`f{new T[n]}`).
+  auto arrayNew = [](const Expr* e) {
+    if (e == nullptr) return false;
+    e = e->IgnoreImplicit()->IgnoreParenImpCasts();
+    if (const auto* list = dyn_cast<InitListExpr>(e); list && list->getNumInits() == 1)
+      e = list->getInit(0)->IgnoreImplicit()->IgnoreParenImpCasts();
+    const auto* n = dyn_cast<CXXNewExpr>(e);
+    return n && n->isArray();
+  };
+  if (f.hasInClassInitializer() && arrayNew(f.getInClassInitializer())) return true;
+  std::function<bool(const Stmt*)> stored = [&](const Stmt* s) {
+    if (!s) return false;
+    if (const auto* b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign && arrayNew(b->getRHS()))
+      if (const auto* m = dyn_cast<MemberExpr>(b->getLHS()->IgnoreParenImpCasts()); m && m->getMemberDecl() == &f)
+        return true;
+    for (const Stmt* k : s->children())
+      if (stored(k)) return true;
+    return false;
+  };
+  for (const CXXMethodDecl* m : rd->methods()) {
+    if (const auto* c = dyn_cast<CXXConstructorDecl>(m))
+      for (const CXXCtorInitializer* init : c->inits())
+        if (init->getMember() == &f && arrayNew(init->getInit())) return true;
+    if (m->hasBody() && stored(m->getBody())) return true;
+  }
+  return false;
+}
+}  // namespace
+
+std::optional<std::string> arrayOwnerProblem(const FieldDecl& f) {
+  if (!allocatesArray(f) || arrayLength(f)) return std::nullopt;
+  const auto shape = arrayShape(f);
+  if (!shape) return shape.error();
+  const auto proof = proveArrayMethods(f, **shape);
+  if (!proof.failure.empty()) return proof.failure;
+  return std::nullopt;
 }
 
 bool arrayAllowsEmptyTransfer(const FieldDecl& f) {

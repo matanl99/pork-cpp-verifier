@@ -370,10 +370,10 @@ class AssignedInBody {
 class ArrayNew {
  public:
   // rules: STN-106
-  // expect: not-stone: untracked ownership transfer into possibly uninitialized
+  // expect: not-stone: not an array owner, STN-106: the elements are not of an arithmetic type
   ArrayNew() : p_(new Resource[2]{}) {}
   // rules: STN-106
-  // expect: not-stone: untracked ownership transfer into possibly uninitialized
+  // expect: not-stone: not an array owner, STN-106: the elements are not of an arithmetic type
   ~ArrayNew() { delete[] p_; }
   ArrayNew(ArrayNew&&) = delete;
 

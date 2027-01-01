@@ -513,6 +513,10 @@ under the current caller rules. Normal and exceptional exits are
 checked separately for each input occupancy and for distinct and
 identical objects. An unsupported operation or failed proof disqualifies
 the field as an array owner.
+For a field that its class allocates with new[] and that is no array
+owner, the reason says why (the class is not in the form, it has no
+length field, or the first failure of the proof) and names the form and
+std::unique_ptr<T[]> and std::vector<T>, not the scalar owner's check.
 
 For array methods the caller uses the receiver and peer
 occupancies at entry to select the applicable normal exits. It may rely

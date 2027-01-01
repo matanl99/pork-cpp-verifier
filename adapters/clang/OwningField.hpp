@@ -163,6 +163,10 @@ std::optional<std::string> ownerStructureProblem(const clang::FieldDecl& f);
 // A successful proof ties the allocation site to its length field.
 const clang::FieldDecl* arrayLength(const clang::FieldDecl&, OwningUses* = nullptr,
                                     std::optional<OwnerProof>* = nullptr);
+// STN-106: for a field that the class allocates with new[] and that is no
+// array owner, why it is not one; nullopt for an array owner or a field
+// that no new[] allocates.
+std::optional<std::string> arrayOwnerProblem(const clang::FieldDecl& f);
 bool resetField(const clang::FieldDecl&, OwningUses&);
 bool resetFunction(const clang::FunctionDecl&, std::optional<std::string>&);
 

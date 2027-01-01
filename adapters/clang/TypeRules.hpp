@@ -2173,6 +2173,13 @@ class TypeRules {
   std::optional<std::string> whyNotOwningField(const FieldDecl& f, const CXXRecordDecl& rd) {
     if (auto p = owning_.problem(f)) {
       const CXXDestructorDecl* d = rd.getDestructor();
+      // A field the class allocates with new[]: why it is not an array
+      // owner, rather than the scalar owner's check.
+      if (d != nullptr && d->isUserProvided())
+        if (auto a = arrayOwnerProblem(f))
+          return " (not an array owner, STN-106: " + *a +
+                 "; an array owner is a closed class with one private pointer to arithmetic elements and one "
+                 "private std::size_t length, or use std::unique_ptr<T[]> or std::vector<T>)";
       if (d != nullptr && d->isUserProvided()) return " (not an owning field, STN-106: " + *p + ")";
       return "";
     }
