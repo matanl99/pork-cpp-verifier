@@ -8342,7 +8342,12 @@ local calls its constructor, and the end of an object's life calls its
 destructor. The destructor of a program type and a program's own
 operator delete (STN-185) are functions with bodies and are followed
 like any other; only the release of storage itself (operator delete and
-free, the library's deallocation functions) is not allocation. By name
+free, the library's deallocation functions) is not allocation. An operand
+that is not evaluated (sizeof, alignof, noexcept, decltype, a
+requires-expression, the typeid of a type that is not polymorphic; STN-18,
+STN-176) calls nothing: `sizeof(std::string("abc"))` allocates nothing,
+`std::string("abc").size()` does. Pork's contract macros (PORK_PRE,
+PORK_POST, ...) expand to nothing in a build and call nothing. By name
 means that a call counts wherever it is: `push_back` after `reserve` may
 allocate, as for any other input. A function that is not Stone gets no
 answer: its call graph may be incomplete.
@@ -8362,12 +8367,21 @@ STN-271  Standard library functions that allocate nothing  [test: StdAlloc.Parse
 The file summaries/std-alloc.txt shall list the library functions known
 to allocate nothing; every other library function is taken to allocate.
 A line is `class C [section]` (no member, constructor or conversion of
-std::C allocates storage of its own: std::array, std::span,
-std::string_view, std::optional), `member C::m [section]` (every
-overload of member m), `member C::C(n) [section]` (the constructors with n
-parameters: `vector::vector(0)`, the default constructor) or `function f
-[section]` (a free function in std, or a C library function such as
-memcpy, strlen). Each line names the paragraph that says no allocation
+std::C allocates storage of its own: std::span, std::string_view),
+`member C::m [section]` (every overload of member m), `member C::C(n)
+[section]` (the constructors with n parameters: `vector::vector(0)`, the
+default constructor), `function f [section]` (a free function in std, or
+a C library function such as memcpy, strlen) or `erased C [section]` (a
+class whose destructor destroys an object of a type it does not name,
+std::function, std::any, std::shared_ptr: its destructor allocates, as
+the destructor of an unknown type may). After the section a line may make
+itself conditional: `destroys` (the operation destroys elements, so the
+destructors of the class's type arguments are followed, as for
+`vector::clear`), `scalars` (the line holds only when every parameter has
+a scalar type: `std::min` on two ints, not on two strings) or `on
+C1,C2` (only when every parameter is a scalar or one of these classes:
+`operator==` on two string_views). A call that a conditional line does
+not cover is not listed. Each line names the paragraph that says no allocation
 is needed: either it says so, or the operation is specified without
 storage that could grow (`size`, `operator[]`, `swap` of two vectors).
 A line covers what the operation does, not its exception: a listed
@@ -8376,7 +8390,7 @@ say it does not) allocates the exception object as a throw-expression
 does (STN-270 item 3), so `vector::at`, `optional::value` and
 `string_view::substr` allocate although they are listed, and `size` and
 `operator[]` do not. The deallocation functions (operator delete, free)
-and the destructors of std types are listed.
+and the destructors of std types are listed, apart from erased classes.
 The operations a library function performs on the types it is
 instantiated with count as calls of their own: copying a
 std::optional<std::string> calls the string's copy constructor, which
@@ -8392,7 +8406,11 @@ PORK_NO_ALLOC but allocates: std::vector::push_back at file.cpp:12 (in
 fill)`. A function below Stone with the mark is such an error too
 (`f is marked PORK_NO_ALLOC but is not Stone`). On a trusted function the
 mark is not checked but believed: callers then count the call as
-allocating nothing, with the assumption `no allocation in f`. A receipt
+allocating nothing, with the assumption `no allocation in f`: the line
+reads `allocates: nothing (assuming no allocation in f)` and
+--verdicts-out gives the assumptions as `allocates_assuming`. A receipt
 (STN-228) records `allocates nothing` for each function of the library
-that STN-270 found so, and only those; a receipt written before this
+that STN-270 found so without such an assumption, and only those: an
+answer that rests on a believed mark is not recorded, so a program that
+links the library does not inherit the library's trust; a receipt written before this
 rule records nothing, so its functions allocate (STN-270 item 7).

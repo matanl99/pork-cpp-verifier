@@ -429,7 +429,11 @@ a.cpp:7:5: sum: stone: assuming std::vector
 
 The line names the first allocation in source order, followed into the
 functions called, and says which function it is in. A call the source does
-not write as a call, such as a copy or a destructor, is marked `implicit`.
+not write as a call, such as a copy or a destructor, is named with its
+signature and marked `implicit` (`std::basic_string::basic_string(const
+std::basic_string<char> &) at a.cpp:4 (implicit, in f)`). An operand that
+is not evaluated, as in `sizeof(std::string("abc"))`, and pork's contract
+macros call nothing.
 The answer goes by name, not by path: `push_back` after `reserve` still
 counts. These may allocate:
 - `new` (not placement `new`), `operator new` and the C allocators;

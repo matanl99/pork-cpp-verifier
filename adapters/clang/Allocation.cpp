@@ -79,6 +79,17 @@ class Collector : public DynamicRecursiveASTVisitor {
     if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && contractFunction(*f)) return true;
     return DynamicRecursiveASTVisitor::TraverseCallExpr(c);
   }
+  // Unevaluated operands run nothing (STN-18, STN-176): sizeof, alignof,
+  // noexcept, a typeid of a type that is not polymorphic, decltype and a
+  // requires-expression.
+  bool TraverseUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr*) override { return true; }
+  bool TraverseCXXNoexceptExpr(CXXNoexceptExpr*) override { return true; }
+  bool TraverseRequiresExpr(RequiresExpr*) override { return true; }
+  bool TraverseCXXTypeidExpr(CXXTypeidExpr* e) override {
+    return e->isPotentiallyEvaluated() ? DynamicRecursiveASTVisitor::TraverseCXXTypeidExpr(e) : true;
+  }
+  bool TraverseDecltypeTypeLoc(DecltypeTypeLoc, bool) override { return true; }
+  bool TraverseTypeOfExprTypeLoc(TypeOfExprTypeLoc, bool) override { return true; }
   bool VisitCoroutineBodyStmt(CoroutineBodyStmt* s) override {  // item 4
     own("coroutine frame", s->getBeginLoc());
     return true;
@@ -255,11 +266,11 @@ class Collector : public DynamicRecursiveASTVisitor {
         }
     }
     if (line == nullptr) {
-      own(name, at, implicit);
+      own(named(f, name, implicit), at, implicit);
       return;
     }
     if (stdCallMayThrow(f, args, throws_)) {
-      own(name + " (may throw)", at, implicit);
+      own(named(f, name, implicit) + " (may throw)", at, implicit);
       return;
     }
     if (line->destroys)
@@ -305,7 +316,7 @@ class Collector : public DynamicRecursiveASTVisitor {
       return;
     }
     if (trusted(f) && !f.hasBody()) {
-      own(f.getQualifiedNameAsString() + " (trusted)", at, implicit);
+      own(named(f, f.getQualifiedNameAsString(), implicit) + " (trusted)", at, implicit);
       return;
     }
     // A lambda's call operator, a member of a local class, and a special
@@ -323,9 +334,21 @@ class Collector : public DynamicRecursiveASTVisitor {
       if (const auto* dtor = dyn_cast<CXXDestructorDecl>(md)) members(*dtor->getParent(), at);
       return;
     }
-    AllocEvent e = event(AllocEvent::Kind::call, f.getQualifiedNameAsString(), at, implicit);
+    AllocEvent e = event(AllocEvent::Kind::call, named(f, f.getQualifiedNameAsString(), implicit), at, implicit);
     e.usr = usrOf(f);
     events_.push_back(std::move(e));
+  }
+
+  // STN-270: an implicit call is named with its signature.
+  std::string named(const FunctionDecl& f, std::string name, bool implicit) const {
+    if (!implicit) return name;
+    std::string sig = "(";
+    PrintingPolicy pp = ctx_.getPrintingPolicy();
+    pp.FullyQualifiedName = true;
+    pp.SuppressScope = false;
+    for (unsigned i = 0; i < f.getNumParams(); ++i)
+      sig += (i == 0 ? "" : ", ") + f.getParamDecl(i)->getType().getAsString(pp);
+    return name + sig + ")";
   }
 
   void own(std::string what, SourceLocation at, bool implicit = false) {

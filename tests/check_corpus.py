@@ -40,8 +40,8 @@ fel men beskriver det olika:
                                       för ett krav utanför en funktionskropp: raden före kravet
     // expect-warning: <meddelande>      varning på raden under (BRZ-7, t.ex. "the condition has no effect"; SLV-70);
                                       också inuti en funktionskropp
-    // expect-allocates: <delsträng>     raden `  allocates: ...` under funktionen på raden under
-                                      (--allocation, STN-270); `nothing` är hela svaret
+    // expect-allocates: <substring>     the line `  allocates: ...` under the function on the next line
+                                      (--allocation, STN-270); `nothing` is the whole answer
     // expect-note: <delsträng>          porks not (en hjälppost, `note: ... [HLP-…]` på stderr) på raden under;
                                       en not som inget expect-note väntar fäller fallet
 
@@ -225,7 +225,7 @@ def note_expectations(files):
 
 
 def allocation_expectations(files):
-    """(fil, rad) -> delsträng för `// expect-allocates:` (STN-270): the
+    """(file, line) -> substring of `// expect-allocates:` (STN-270): the
     `  allocates: ...` line under the verdict of the function on the line
     below (as expect-note). `nothing` is the whole answer."""
     out = {}

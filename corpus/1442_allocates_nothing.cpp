@@ -50,7 +50,7 @@ std::size_t length(std::string_view s) {
 // A copy the source does not write as a call is named as implicit.
 // rules: STN-270
 // expect: stone: assuming
-// expect-allocates: std::basic_string::basic_string at
+// expect-allocates: std::basic_string::basic_string(const std::basic_string<char> &) at
 std::size_t copy_length(const std::string& s) {
   std::string t = s;
   return t.size();
@@ -178,7 +178,7 @@ struct Named {
 
 // rules: STN-270
 // expect: stone: assuming
-// expect-allocates: std::basic_string::basic_string at
+// expect-allocates: std::basic_string::basic_string(const std::basic_string<char> &) at
 int copy_named(const Named& a) {
   Named b = a;
   return b.id;
@@ -352,7 +352,7 @@ std::size_t with_default(const std::string& s = "default name") {
 
 // rules: STN-270
 // expect: stone: assuming
-// expect-allocates: std::basic_string::basic_string at
+// expect-allocates: std::basic_string::basic_string(const char *, const std::allocator<char> &) at
 std::size_t default_argument() {
   return with_default();
 }
@@ -420,4 +420,37 @@ int copy_array(std::array<int, 4>& to, const std::array<int, 4>& from) {
 int copy_names(std::array<std::string, 2>& to, const std::array<std::string, 2>& from) {
   to = from;
   return 0;
+}
+
+// --- Unevaluated operands ---------------------------------------------------
+
+// The operand of sizeof or noexcept is not evaluated (STN-18, STN-176): it
+// constructs nothing.
+// rules: STN-270, STN-272
+// expect: stone
+// expect-allocates: nothing
+PORK_NO_ALLOC std::size_t size_of_string() {
+  return sizeof(std::string("abc"));
+}
+
+// rules: STN-270, STN-272
+// expect: stone
+// expect-allocates: nothing
+PORK_NO_ALLOC std::size_t size_of_string_type() {
+  return sizeof(std::string);
+}
+
+// rules: STN-270, STN-272
+// expect: stone
+// expect-allocates: nothing
+PORK_NO_ALLOC bool constructs_without_throwing() {
+  return noexcept(std::string("abc"));
+}
+
+// The same construction, evaluated, allocates.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+std::size_t length_of_string() {
+  return std::string("abc").size();
 }
