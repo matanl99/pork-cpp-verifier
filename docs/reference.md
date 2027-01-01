@@ -205,11 +205,13 @@ also meet a cycle in libstdc++ (`__cxa_allocate_exception`, whose
 emergency pool throws when its lock fails), and then the slow path of
 `__tls_get_addr` in the dynamic loader, which calls through a pointer;
 the assert helper calls through pointers in stdio. The tool follows the
-loader's allocator pointer, `__rtld_malloc`, to the two values rtld
-stores there (its minimal malloc and libc's malloc): such lines get
-`-rtldmalloc`, and pork names the assumption `__rtld_malloc holds only
-what rtld stores into it by name: its minimal malloc or libc's malloc`.
-The tool checks that nothing else in the loader names the slot's address,
+loader's allocator pointers (`__rtld_malloc`, `__rtld_calloc`,
+`__rtld_realloc`, `__rtld_free`) to the two values rtld stores into each
+(its minimal allocator and libc's function of that name): such lines get
+`-rtldmalloc`, and pork names the assumption `rtld's allocator hooks hold
+only what rtld stores into them by name: its minimal allocator or libc's
+malloc, calloc, realloc and free`. The tool checks that nothing else in
+the loader names a hook's address,
 but a store through a pointer to a neighbouring object is not seen: that
 is part of the assumption. The same slow path calls rtld's
 mutex lock and unlock through pointers; the tool follows them to the

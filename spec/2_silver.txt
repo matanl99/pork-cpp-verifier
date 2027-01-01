@@ -5301,10 +5301,12 @@ tool's `<library>+0x<address>`), the assumption
 a bounded number of times, and no depth line gives the bound`); no
 `depth` line is built in.
 A line may end its keyword with `-rtldmalloc` (after `-depth`): its bytes
-count calls through glibc's __rtld_malloc as the larger of the values
+count calls through glibc's allocator hooks in the loader (__rtld_malloc,
+__rtld_calloc, __rtld_realloc, __rtld_free) as the larger of the values
 the dynamic loader itself stores there; the verdict then has the
-assumption `assuming __rtld_malloc holds only what rtld stores into it
-by name: its minimal malloc or libc's malloc`. `inserted-...-rtldmalloc` adds the same assumption.
+assumption `assuming rtld's allocator hooks hold only what rtld stores
+into them by name: its minimal allocator or libc's malloc, calloc,
+realloc and free`. `inserted-...-rtldmalloc` adds the same assumption.
 Likewise `-rtldmutex` (after `-rtldmalloc`): calls through glibc's
 __rtld_mutex_lock and __rtld_mutex_unlock, with the assumption
 `assuming rtld's mutex hooks hold only what rtld stores into them by
@@ -5376,13 +5378,18 @@ of one counts R, the path after it goes on except after _Unwind_Resume,
 and a function whose walk reaches one gets a line `throws <name>` (e)
 next to its `stack` line; an `inserted` routine that reaches one makes
 the `inserted` line unknown, since it has no room for U.
-A call through glibc's __rtld_malloc in the dynamic loader (the slot into
-which rtld stores the result of looking up "malloc" by name) counts the
-larger bound of the values rtld stores there: its minimal malloc in the
-loader, an lea of one of its functions, and libc's malloc@GLIBC_2.2.5
-(with that malloc's own keywords); the line gets `-rtldmalloc`. The
-lookup is a direct call with the string "malloc" in %rsi, of the routine
-rtld also calls with "free". A rip-relative store into the slot that is
+A call through one of glibc's allocator hooks in the dynamic loader
+(__rtld_malloc, __rtld_calloc, __rtld_realloc, __rtld_free: the slot into
+which rtld stores the result of looking up "malloc", "calloc", "realloc"
+or "free" by name) counts the larger bound of the values rtld stores
+there: its minimal allocator in the loader, an lea of one of its
+functions, and libc's function of that name @GLIBC_2.2.5 (with that
+function's own keywords); the line gets `-rtldmalloc`. Each lookup is a
+direct call with the name's string in %rsi, and all of them call one
+routine, which rtld also calls with "free"; each name goes into one
+slot; and the function that stores each lookup's result names one symbol
+version, GLIBC_2.2.5 (libc's base version on x86-64, which rtld asks
+for), by an lea of the string. A rip-relative store into the slot that is
 neither, a use of the slot's address (an lea of it, an immediate equal to
 it, a relocation that writes it or holds its address) or a slot that does
 not start as zero makes such a line unknown. A store through a pointer
@@ -5399,7 +5406,7 @@ of one of its functions, and that pthread routine of libc (the link
 map's l_addr, or zero, plus the symbol's value, on every path to the
 store); the line gets `-rtldmutex`. Another store into the slot, any
 other rip-relative use of it than a load, a call or jump through it or a
-compare, or a use of its address as for __rtld_malloc makes such a line
+compare, or a use of its address as for the allocator hooks makes such a line
 unknown; a store through a pointer to a neighbouring object is again
 named by the assumption.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only

@@ -124,8 +124,10 @@ struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> depths{};
   std::set<std::string, std::less<>> depthBound{};
   bool insertedDepth = false;
-  // SLV-251: lines whose walk called through glibc's __rtld_malloc slot,
-  // bounded by the values rtld itself stores there (`-rtldmalloc`).
+  // SLV-251: lines whose walk called through glibc's allocator hooks in
+  // the loader (__rtld_malloc, __rtld_calloc, __rtld_realloc,
+  // __rtld_free), bounded by the values rtld itself stores there
+  // (`-rtldmalloc`).
   std::set<std::string, std::less<>> rtldMalloc{};
   bool insertedRtldMalloc = false;
   // SLV-251: lines whose walk called through glibc's __rtld_mutex_lock or
@@ -142,7 +144,7 @@ struct StackSummary {
 // SLV-251: the assumption a `-nonfatal` line adds to the verdict.
 inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";
 // SLV-251: the assumption of a `-rtldmalloc` line.
-inline constexpr std::string_view kRtldMalloc = "__rtld_malloc holds only what rtld stores into it by name: its minimal malloc or libc's malloc";
+inline constexpr std::string_view kRtldMalloc = "rtld's allocator hooks hold only what rtld stores into them by name: its minimal allocator or libc's malloc, calloc, realloc and free";
 inline constexpr std::string_view kRtldMutex =
     "rtld's mutex hooks hold only what rtld stores into them by name: its no-op stub or libc's "
     "pthread_mutex_lock and pthread_mutex_unlock";

@@ -1056,7 +1056,8 @@ REASONS = {
 # JOIN, a store reached by a jump with another value; TAKEN, a store
 # through the slot's address; RELOC, its address in data; INIT, a slot
 # that does not start as zero; OTHER, free looked up by another routine
-# than malloc (so the malloc lookup is no lookup by name we know).
+# than malloc (so the malloc lookup is no lookup by name we know);
+# VERSION, the lookups name another symbol version than GLIBC_2.2.5.
 RTLD = r"""
     .text
     .globl __tls_get_addr
@@ -1069,6 +1070,27 @@ __tls_get_addr:
     ret
     .cfi_endproc
     .size __tls_get_addr, .-__tls_get_addr
+
+    # A caller of another hook: realloc.
+    .globl resize
+    .type resize, @function
+resize:
+    .cfi_startproc
+    push %rbx
+    call *realloc_slot(%rip)
+    pop %rbx
+    ret
+    .cfi_endproc
+    .size resize, .-resize
+
+    .type minimal_realloc, @function
+minimal_realloc:
+    .cfi_startproc
+    sub $32, %rsp
+    add $32, %rsp
+    ret
+    .cfi_endproc
+    .size minimal_realloc, .-minimal_realloc
 
     .type minimal, @function
 minimal:
@@ -1100,6 +1122,8 @@ init_stubs:
     .cfi_startproc
     lea minimal(%rip), %rax
     mov %rax, rtld_slot(%rip)
+    lea minimal_realloc(%rip), %rax
+    mov %rax, realloc_slot(%rip)
     ret
     .cfi_endproc
     .size init_stubs, .-init_stubs
@@ -1108,6 +1132,7 @@ init_stubs:
 init_real:
     .cfi_startproc
     push %r12
+    lea version(%rip), %rdx
     lea name_malloc(%rip), %rsi
     call lookup
     mov %rax, %r12
@@ -1115,6 +1140,9 @@ init_real:
     lea name_calloc(%rip), %rsi
     call lookup
     mov %rax, calloc_slot(%rip)
+    lea name_realloc(%rip), %rsi
+    call lookup
+    mov %rax, realloc_slot(%rip)
     lea name_free(%rip), %rsi
 .ifdef OTHER
     call other_lookup
@@ -1142,12 +1170,20 @@ init_real:
     .size init_real, .-init_real
 
     .section .rodata
+version:
+.ifdef VERSION
+    .asciz "GLIBC_2.99"
+.else
+    .asciz "GLIBC_2.2.5"
+.endif
 name_malloc:
     .asciz "malloc"
 name_calloc:
     .asciz "calloc"
 name_free:
     .asciz "free"
+name_realloc:
+    .asciz "realloc"
     .data
 rtld_slot:
 .ifdef INIT
@@ -1158,6 +1194,8 @@ rtld_slot:
 calloc_slot:
     .quad 0
 free_slot:
+    .quad 0
+realloc_slot:
     .quad 0
 .ifdef RELOC
     .quad rtld_slot
@@ -1172,8 +1210,16 @@ malloc:
     add $200, %rsp
     ret
     .size malloc, .-malloc
+
+    .globl realloc
+    .type realloc, @function
+realloc:
+    sub $300, %rsp
+    add $300, %rsp
+    ret
+    .size realloc, .-realloc
 """
-MALLOC_VERSION = "GLIBC_2.2.5 { global: malloc; local: *; };\n"
+MALLOC_VERSION = "GLIBC_2.2.5 { global: malloc; realloc; local: *; };\n"
 
 # A dynamic loader's mutex hooks (SLV-251): rtld stores its no-op stub
 # into both at start-up, then libc's pthread_mutex_lock and _unlock, which
@@ -1328,12 +1374,12 @@ def main():
         subprocess.run([cc, "-shared", "-nostdlib", f"-Wl,--version-script={tmp / 'm.map'}", "-o",
                         str(tmp / "libm.so"), str(tmp / "m.s")], check=True)
         rtld = {}
-        for bad in (False, "BAD", "JOIN", "TAKEN", "RELOC", "INIT", "OTHER"):
+        for bad in (False, "BAD", "JOIN", "TAKEN", "RELOC", "INIT", "OTHER", "VERSION"):
             subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "ld.so")] +
                            ([f"-Wa,--defsym,{bad}=1"] if bad else []) + [str(tmp / "r.s")], check=True)
             rtld[bad] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "ld.so"),
                                         "--lib", str(tmp / "libm.so"), "--inserted", "__tls_get_addr",
-                                        "__tls_get_addr"], capture_output=True, text=True)
+                                        "__tls_get_addr", "resize"], capture_output=True, text=True)
         (tmp / "mx.s").write_text(RTLD_MUTEX)
         (tmp / "pt.s").write_text(PTHREAD)
         (tmp / "pt.map").write_text(PTHREAD_VERSION)
@@ -1440,7 +1486,8 @@ def main():
     if "inserted: unknown: thrower: it may throw" not in thrown.stderr:
         failures.append(f"an inserted routine that throws should make `inserted` unknown: {thrown.stderr}")
     # 8 + 8 + max(64 + 128, 200 + 128), with the -rtldmalloc keyword.
-    for want in ("stack-rtldmalloc __tls_get_addr 344", "inserted-rtldmalloc 344"):
+    # resize: 8 + 8 + max(32 + 128, 300 + 128), through the realloc hook.
+    for want in ("stack-rtldmalloc __tls_get_addr 344", "inserted-rtldmalloc 344", "stack-rtldmalloc resize 444"):
         if want not in rtld[False].stdout.splitlines():
             failures.append(f"__rtld_malloc: no '{want}': {rtld[False].stdout}{rtld[False].stderr}")
     for bad, why in (("BAD", "the store into __rtld_malloc at ld.so+"),
@@ -1448,7 +1495,8 @@ def main():
                      ("TAKEN", "the address of __rtld_malloc is taken at ld.so+"),
                      ("RELOC", "a relocation holds the address of __rtld_malloc"),
                      ("INIT", "__rtld_malloc does not start as zero"),
-                     ("OTHER", "is not one routine that also looks up free")):
+                     ("OTHER", "not one routine that also looks up free"),
+                     ("VERSION", "names the symbol versions ['GLIBC_2.99'], not GLIBC_2.2.5 alone")):
         if why not in rtld[bad].stderr or \
                 any(l.startswith(("stack", "inserted")) for l in rtld[bad].stdout.splitlines()):
             failures.append(f"__rtld_malloc ({bad}): should be unknown: {rtld[bad].stdout}{rtld[bad].stderr}")

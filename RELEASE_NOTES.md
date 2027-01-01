@@ -37,8 +37,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `tools/stack_summary.py` writes `throws <name>` for a function whose
   walk reaches the unwinder (it no longer walks into it), and a stack
   realigned with `and $-16,%rsp` is no longer unknown.
-  A call through glibc's `__rtld_malloc` counts the larger of the two
-  values the loader stores there (lines get `-rtldmalloc`, an assumption
+  A call through one of glibc's allocator hooks in the loader
+  (`__rtld_malloc`, `__rtld_calloc`, `__rtld_realloc`, `__rtld_free`)
+  counts the larger of the two values the loader stores there (lines get
+  `-rtldmalloc`, an assumption
   pork names), and the loader's `_dl_fatal_printf` is a fatal-error exit.
   Calls through the loader's mutex hooks (`__rtld_mutex_lock`,
   `__rtld_mutex_unlock`) count the values the loader stores there, its

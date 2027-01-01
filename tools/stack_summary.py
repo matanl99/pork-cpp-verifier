@@ -71,22 +71,26 @@ walks those routines too. In operator new, the call of the new handler
 is left out, and the keyword gets `-nohandler`: pork uses such a line only
 when the analysed program never names std::set_new_handler.
 
-A call through glibc's __rtld_malloc (the dynamic loader's pointer to the
-allocator, called on the slow path of __tls_get_addr) counts the larger
-bound of the values rtld itself stores into it: the minimal malloc of
-the loader, stored at start-up as an lea of one of its functions, and
-libc's malloc@GLIBC_2.2.5, which rtld looks up by name once libc is
-loaded. The slot is the one rtld stores the result of looking up
-"malloc" into, by the routine rtld also calls with "free"; every
+A call through one of glibc's allocator hooks (__rtld_malloc,
+__rtld_calloc, __rtld_realloc, __rtld_free: the dynamic loader's pointers
+to the allocator, called on the slow path of __tls_get_addr) counts the
+larger bound of the values rtld itself stores into it: the minimal
+allocator of the loader, stored at start-up as an lea of one of its
+functions, and libc's function of that name @GLIBC_2.2.5, which rtld
+looks up by name once libc is loaded. A hook's slot is the one rtld
+stores the result of looking up its name into; all the lookups call one
+routine, which rtld also calls with "free", from a function that names
+the one symbol version GLIBC_2.2.5 (libc's base version, which rtld
+asks for); every
 rip-relative write into it in the loader's code shall be one of those
 two, read from the straight-line code before it, the slot's address
 shall not be used otherwise (an lea, an immediate, a relocation that
 writes it or holds its address) and it shall start as zero, or the line
 is unknown. A store through a pointer to a neighbouring object plus a
 displacement is not seen: the assumption covers it. The line's keyword
-gets `-rtldmalloc`, which pork names as the assumption `__rtld_malloc
-holds only what rtld stores into it by name: its minimal malloc or
-libc's malloc`. Every other call through a pointer stays unknown.
+gets `-rtldmalloc`, which pork names as the assumption `rtld's allocator
+hooks hold only what rtld stores into them by name: its minimal
+allocator or libc's malloc, calloc, realloc and free`. Every other call through a pointer stays unknown.
 
 Calls through glibc's __rtld_mutex_lock and __rtld_mutex_unlock (the
 loader's mutex hooks, also called through a register loaded from the
@@ -208,6 +212,8 @@ DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6", "ld
 RTLD_MUTEX = ("pthread_mutex_lock", "pthread_mutex_unlock")
 # Routines that only end the program: glibc's abort and fatal-error exits
 # (_dl_fatal_printf: the dynamic loader's, which prints and calls _exit).
+# rtld's allocator hooks, by the name it looks each one up with (-rtldmalloc).
+RTLD_ALLOC = ("malloc", "calloc", "realloc", "free")
 FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail", "_dl_fatal_printf")
 # The unwinder's entry points (libgcc_s): a call of one counts its return
 # address, and the function gets a `throws` line; pork adds the unwinder's
@@ -620,9 +626,9 @@ class Walker:
         if m:
             slot = lib.slots.get(int(m.group(1), 16))
             if slot is None and "__tls_get_addr" in lib.exports:
-                rtld = self.rtld_malloc(lib)
-                if rtld is not None and rtld[0] == int(m.group(1), 16):
-                    return ("rtldmalloc", lib, rtld[1])
+                hook = self.rtld_alloc(lib).get(int(m.group(1), 16))
+                if hook is not None:
+                    return ("rtldmalloc", lib, hook)
                 mutex = self.rtld_mutex(lib).get(int(m.group(1), 16))
                 if mutex is not None:
                     return ("rtldmutex", lib, mutex)
@@ -660,7 +666,7 @@ class Walker:
         """args: the argument registers that hold a known set of functions
         at the call or jump ({"%rdx": {("fn", lib, addr), ...}})."""
         if where[0] == "rtldmalloc":
-            # The values rtld stores into __rtld_malloc (-rtldmalloc).
+            # The values rtld stores into an allocator hook (-rtldmalloc).
             self.skipped.add("rtldmalloc")
             return max(self.bound_of(c, jump, args) for c in where[2])
         if where[0] == "rtldmutex":
@@ -701,25 +707,25 @@ class Walker:
             return None
         return next((n for n in UNWINDER if lib.exports.get(n) == addr), None)
 
-    def rtld_malloc(self, lib):
-        """glibc's __rtld_malloc in the dynamic loader lib: (slot, the values
-        rtld stores there), or None when lib has no such slot. The slot is
-        the one rtld stores the result of looking up "malloc" by name into.
-        Every store into it (a rip-relative write in lib's code) shall be
-        an lea of a function of lib (the minimal malloc of start-up) or
-        that lookup's result (libc's malloc@GLIBC_2.2.5); otherwise Unknown."""
-        if hasattr(lib, "rtld_malloc"):
-            if isinstance(lib.rtld_malloc, Unknown):
-                raise lib.rtld_malloc
-            return lib.rtld_malloc
-        try:
-            lib.rtld_malloc = self.read_rtld_malloc(lib)
-        except Unknown as e:
-            lib.rtld_malloc = e
-            raise
-        return lib.rtld_malloc
+    def rtld_alloc(self, lib):
+        """glibc's allocator hooks in the dynamic loader lib (__rtld_malloc,
+        __rtld_calloc, __rtld_realloc, __rtld_free): {slot: the values rtld
+        stores there}; empty when lib has none. A hook's slot is the one rtld
+        stores the result of looking up its name ("malloc", ...) into. Every
+        store into it (a rip-relative write in lib's code) shall be an lea
+        of a function of lib (the minimal allocator of start-up) or that
+        lookup's result (libc's function of that name @GLIBC_2.2.5);
+        otherwise Unknown."""
+        if not hasattr(lib, "rtld_alloc"):
+            try:
+                lib.rtld_alloc = self.read_rtld_alloc(lib)
+            except Unknown as e:
+                lib.rtld_alloc = e
+        if isinstance(lib.rtld_alloc, Unknown):
+            raise lib.rtld_alloc
+        return lib.rtld_alloc
 
-    def read_rtld_malloc(self, lib):
+    def read_rtld_alloc(self, lib):
         code = lib.all_code()
         targets = lib.branch_targets()
         stores = {}
@@ -734,29 +740,39 @@ class Walker:
                 stores.setdefault(int(m.group(1), 16), []).append(i)
         values = {slot: [self.stored(lib, code, targets, i) for i in idx] for slot, idx in stores.items()}
         looked_up = lambda v, name: v is not None and v[0] == "lookup" and v[1] == name
-        slots = [s for s, vs in values.items() if any(looked_up(v, "malloc") for v in vs)]
-        if not slots:
-            return None
-        if len(slots) > 1:
-            raise Unknown(f"{lib.short}: rtld stores the malloc it looks up into more than one place")
-        slot = slots[0]
-        # The lookup by name: one routine, which rtld also calls for free.
-        callees = {v[2] for v in values[slot] if looked_up(v, "malloc")}
-        everything = [v for vs in values.values() for v in vs]
-        if len(callees) != 1 or not any(looked_up(v, "free") and v[2] in callees for v in everything):
-            raise Unknown(f"{lib.short}: the call that gives __rtld_malloc libc's malloc is not one routine "
-                          "that also looks up free")
-        self.slot_alone(lib, slot)
-        found = []
-        for i, v in zip(stores[slot], values[slot]):
-            if looked_up(v, "malloc"):
-                found.append(("import", "malloc@GLIBC_2.2.5"))
-            elif v is not None and v[0] == "fn":
-                found.append(("fn", lib, v[1]))
-            else:
-                raise Unknown(f"the store into __rtld_malloc at {lib.short}+{code[i][0]:#x} is neither a "
-                              f"function of {lib.short} nor the malloc it looks up")
-        return slot, tuple(dict.fromkeys(found))
+        hooks = {}  # name -> slot
+        for name in RTLD_ALLOC:
+            slots = [s for s, vs in values.items() if any(looked_up(v, name) for v in vs)]
+            if len(slots) > 1:
+                raise Unknown(f"{lib.short}: rtld stores the {name} it looks up into more than one place")
+            if slots:
+                hooks[name] = slots[0]
+        if "malloc" not in hooks:
+            return {}
+        # The lookup by name: one routine for every hook, which rtld also
+        # calls for free.
+        callees = {v[2] for name, slot in hooks.items() for v in values[slot] if looked_up(v, name)}
+        if len(callees) != 1 or "free" not in hooks:
+            raise Unknown(f"{lib.short}: the calls that give rtld's allocator hooks libc's functions are not "
+                          "one routine that also looks up free")
+        for name, slot in hooks.items():
+            for i, v in zip(stores[slot], values[slot]):
+                if looked_up(v, name):
+                    self.base_version(lib, code, code[i][0], name)
+        out = {}
+        for name, slot in hooks.items():
+            self.slot_alone(lib, slot, f"__rtld_{name}")
+            found = []
+            for i, v in zip(stores[slot], values[slot]):
+                if looked_up(v, name):
+                    found.append(("import", f"{name}@GLIBC_2.2.5"))
+                elif v is not None and v[0] == "fn":
+                    found.append(("fn", lib, v[1]))
+                else:
+                    raise Unknown(f"the store into __rtld_{name} at {lib.short}+{code[i][0]:#x} is neither a "
+                                  f"function of {lib.short} nor the {name} it looks up")
+            out[slot] = tuple(dict.fromkeys(found))
+        return out
 
     def rtld_mutex(self, lib):
         """glibc's __rtld_mutex_lock and __rtld_mutex_unlock in the dynamic
@@ -939,6 +955,27 @@ class Walker:
             return None
         value = state.get(FAMILY.get(reg))
         return set(value) if value and FAMILY.get(reg) == reg else None
+
+    @staticmethod
+    def base_version(lib, code, at, name):
+        """Unknown unless the function of lib that stores the looked-up
+        name at at names one symbol version, GLIBC_2.2.5 (libc's base
+        version on x86-64, which rtld asks for: glibc's GLIBC_2_0), by an
+        lea of the string."""
+        start = max((f for f in lib.functions if f <= at), default=None)
+        end = min((f for f in lib.functions if f > at), default=None)
+        if start is None:
+            raise Unknown(f"the store of {name} at {lib.short}+{at:#x} is in no function")
+        named = set()
+        for a, op, args in code:
+            if start <= a and (end is None or a < end) and op.startswith("lea"):
+                m = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args)
+                s = lib.cstring(int(m.group(1), 16)) if m else None
+                if s is not None and s.startswith("GLIBC_"):
+                    named.add(s)
+        if named != {"GLIBC_2.2.5"}:
+            raise Unknown(f"the function that looks up {name} in {lib.short} names the symbol versions "
+                          f"{sorted(named)}, not GLIBC_2.2.5 alone")
 
     @staticmethod
     def slot_alone(lib, slot, what="__rtld_malloc"):
