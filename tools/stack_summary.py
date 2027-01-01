@@ -59,7 +59,7 @@ caller-saved registers; an instruction that may write a register it
 does not name forgets them all.
 
 A call or jump into a routine that only ends the program (glibc's abort
-and fatal-error exits, and code from which every instruction reached can
+and fatal-error exits, also the dynamic loader's _dl_fatal_printf, and code from which every instruction reached can
 reach a call or jump into one of them, with no ret, indirect jump, other
 outward jump or end without one, such as glibc's message routine and
 malloc's error printer) is
@@ -70,6 +70,18 @@ walks those routines too. In operator new, the call of the new handler
 (`call *%rax` right after `std::get_new_handler()`, a test and a branch)
 is left out, and the keyword gets `-nohandler`: pork uses such a line only
 when the analysed program never names std::set_new_handler.
+
+A call through glibc's __rtld_malloc (the dynamic loader's pointer to the
+allocator, called on the slow path of __tls_get_addr) counts the larger
+bound of the values rtld itself stores into it: the minimal malloc of
+the loader, stored at start-up as an lea of one of its functions, and
+libc's malloc@GLIBC_2.2.5, which rtld looks up by name once libc is
+loaded. The slot is the one rtld stores the result of looking up
+"malloc" into; every rip-relative write into it in the loader's code
+shall be one of those two, read from the straight-line code before it,
+or the line is unknown. The line's keyword gets `-rtldmalloc`, which pork
+names as the assumption `__rtld_malloc holds rtld's minimal malloc or
+libc's malloc`. Every other call through a pointer stays unknown.
 
 The unwinder is not walked: a call of _Unwind_RaiseException,
 _Unwind_Resume, _Unwind_Resume_or_Rethrow or _Unwind_ForcedUnwind counts
@@ -169,8 +181,9 @@ NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "te
                      "bt", "btl", "btq", "nop", "nopw", "nopl", "endbr64", "endbr32", "ud2", "hlt",
                      "pause", "lfence", "mfence", "sfence")
 DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6", "ld-linux-x86-64.so.2")
-# Routines that only end the program: glibc's abort and fatal-error exits.
-FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail")
+# Routines that only end the program: glibc's abort and fatal-error exits
+# (_dl_fatal_printf: the dynamic loader's, which prints and calls _exit).
+FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail", "_dl_fatal_printf")
 # The unwinder's entry points (libgcc_s): a call of one counts its return
 # address, and the function gets a `throws` line; pork adds the unwinder's
 # own use, the user's `unwind` line. _Unwind_Resume does not return.
@@ -493,23 +506,47 @@ class Library:
             raise Unknown(f"{self.name(addr)} has no known size")
         out = run("objdump", "-d", "--no-show-raw-insn", "-M", "att", "--wide",
                   f"--start-address={addr:#x}", f"--stop-address={addr + size:#x}", self.path)
-        ins = []
-        for line in out.splitlines():
-            m = re.match(r"\s*([0-9a-f]+):\s+(.*)$", line)
-            if not m:
-                continue
-            words = m.group(2).split(None, 1)
-            while words and words[0] in REPEATS and len(words) > 1:
-                inner = words[1].split(None, 1)
-                # `repz ret` and the like: the prefix does nothing there.
-                keep = not inner[0].startswith(("ret", "j", "call"))
-                words = [(words[0] + "-" if keep else "") + inner[0]] + inner[1:]
-            while words and words[0] in PREFIXES:
-                words = words[1].split(None, 1) if len(words) > 1 else []
-            if words:
-                ins.append((int(m.group(1), 16), words[0], words[1].strip() if len(words) > 1 else ""))
-        self.code[addr] = ins
-        return ins
+        self.code[addr] = instructions(out)
+        return self.code[addr]
+
+    def all_code(self):
+        """Every instruction of the library's code."""
+        if not hasattr(self, "whole"):
+            self.whole = instructions(run("objdump", "-d", "--no-show-raw-insn", "-M", "att", "--wide", self.path))
+        return self.whole
+
+    def cstring(self, vaddr):
+        """The NUL-terminated string at vaddr in a section with file contents, or None."""
+        with open(self.path, "rb") as f:
+            elf = f.read()
+        shoff, = struct.unpack_from("<Q", elf, 0x28)
+        shentsize, shnum = struct.unpack_from("<HH", elf, 0x3a)
+        for k in range(shnum):
+            _, kind, _, addr, offset, size = struct.unpack_from("<IIQQQQ", elf, shoff + k * shentsize)
+            if kind != 8 and addr and addr <= vaddr < addr + size:  # not NOBITS
+                end = elf.find(b"\0", offset + vaddr - addr, offset + size)
+                return None if end < 0 else elf[offset + vaddr - addr:end].decode("latin-1")
+        return None
+
+
+def instructions(out):
+    """objdump's lines as (address, mnemonic, operands), prefixes dropped."""
+    ins = []
+    for line in out.splitlines():
+        m = re.match(r"\s*([0-9a-f]+):\s+(.*)$", line)
+        if not m:
+            continue
+        words = m.group(2).split(None, 1)
+        while words and words[0] in REPEATS and len(words) > 1:
+            inner = words[1].split(None, 1)
+            # `repz ret` and the like: the prefix does nothing there.
+            keep = not inner[0].startswith(("ret", "j", "call"))
+            words = [(words[0] + "-" if keep else "") + inner[0]] + inner[1:]
+        while words and words[0] in PREFIXES:
+            words = words[1].split(None, 1) if len(words) > 1 else []
+        if words:
+            ins.append((int(m.group(1), 16), words[0], words[1].strip() if len(words) > 1 else ""))
+    return ins
 
 
 class Walker:
@@ -544,6 +581,10 @@ class Walker:
         m = re.match(r"\*-?0x[0-9a-f]+\(%rip\)\s+#\s*([0-9a-f]+)", args)
         if m:
             slot = lib.slots.get(int(m.group(1), 16))
+            if slot is None and "__tls_get_addr" in lib.exports:
+                rtld = self.rtld_malloc(lib)
+                if rtld is not None and rtld[0] == int(m.group(1), 16):
+                    return ("rtldmalloc", lib, rtld[1])
             if slot is None:
                 raise Unknown(f"indirect {op} through a slot that is no import, at {lib.short}+{addr:#x}")
             return ("import", slot[1]) if slot[0] == "import" else ("ifunc", lib, slot[1])
@@ -577,6 +618,10 @@ class Walker:
     def bound_of(self, where, jump=False, args=None):
         """args: the argument registers that hold a known set of functions
         at the call or jump ({"%rdx": {("fn", lib, addr), ...}})."""
+        if where[0] == "rtldmalloc":
+            # The values rtld stores into __rtld_malloc (-rtldmalloc).
+            self.skipped.add("rtldmalloc")
+            return max(self.bound_of(c, jump, args) for c in where[2])
         if where[0] == "import":
             lib, addr = self.export(where[1])
             return self.bound_of(("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr), jump, args)
@@ -604,10 +649,104 @@ class Walker:
                 where = self.resolve(where)
             except Unknown:
                 return None
+        if where[0] != "fn":
+            return None
         lib, addr = where[1], where[2]
         if len(where) > 3:
             return None
         return next((n for n in UNWINDER if lib.exports.get(n) == addr), None)
+
+    def rtld_malloc(self, lib):
+        """glibc's __rtld_malloc in the dynamic loader lib: (slot, the values
+        rtld stores there), or None when lib has no such slot. The slot is
+        the one rtld stores the result of looking up "malloc" by name into.
+        Every store into it (a rip-relative write in lib's code) shall be
+        an lea of a function of lib (the minimal malloc of start-up) or
+        that lookup's result (libc's malloc@GLIBC_2.2.5); otherwise Unknown."""
+        if hasattr(lib, "rtld_malloc"):
+            if isinstance(lib.rtld_malloc, Unknown):
+                raise lib.rtld_malloc
+            return lib.rtld_malloc
+        try:
+            lib.rtld_malloc = self.read_rtld_malloc(lib)
+        except Unknown as e:
+            lib.rtld_malloc = e
+            raise
+        return lib.rtld_malloc
+
+    def read_rtld_malloc(self, lib):
+        code = lib.all_code()
+        targets = lib.branch_targets()
+        stores = {}
+        for i, (at, op, args) in enumerate(code):
+            # A write: the rip-relative operand is the last one (also the
+            # only one), or any operand of an exchange.
+            m = re.match(r"(?:.*,)?-?0x[0-9a-f]+\(%rip\)\s+#\s*([0-9a-f]+)", args)
+            x = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args)
+            if op.startswith(("xchg", "xadd", "cmpxchg")) and x:
+                stores.setdefault(int(x.group(1), 16), []).append(i)
+            elif m and not op.startswith(("cmp", "test", "bt", "push", "call", "j", "nop", "prefetch")):
+                stores.setdefault(int(m.group(1), 16), []).append(i)
+        values = {slot: [self.stored(lib, code, targets, i) for i in idx] for slot, idx in stores.items()}
+        slots = [s for s, vs in values.items() if ("lookup", "malloc") in vs]
+        if not slots:
+            return None
+        if len(slots) > 1:
+            raise Unknown(f"{lib.short}: rtld stores the malloc it looks up into more than one place")
+        slot = slots[0]
+        found = []
+        for i, v in zip(stores[slot], values[slot]):
+            if v == ("lookup", "malloc"):
+                found.append(("import", "malloc@GLIBC_2.2.5"))
+            elif v is not None and v[0] == "fn":
+                found.append(("fn", lib, v[1]))
+            else:
+                raise Unknown(f"the store into __rtld_malloc at {lib.short}+{code[i][0]:#x} is neither a "
+                              f"function of {lib.short} nor the malloc it looks up")
+        return slot, tuple(dict.fromkeys(found))
+
+    @staticmethod
+    def stored(lib, code, targets, i):
+        """The value the store code[i] writes, from the straight-line code
+        before it (back to a jump target, a jump, a ret or a function's
+        start): ("fn", address) for an lea of a function of lib,
+        ("lookup", name) for the result of a direct call made with an lea
+        of the string name in %rsi, or None."""
+        src = code[i][2].split(",")[0].strip()
+        if FAMILY.get(src) != src:
+            return None  # not a whole 64-bit register
+        s = i
+        while s > 0 and code[s][0] not in targets and code[s][0] not in lib.functions and \
+                not code[s - 1][1].startswith(("j", "ret", "call*")) and not code[s - 1][2].startswith("*"):
+            s -= 1
+        regs = {}
+        for at, op, args in code[s:i]:
+            ops = operands(args)
+            dest = FAMILY.get(ops.split(",")[-1].strip())
+            m = re.match(r"-?0x[0-9a-f]+\(%rip\),(%\w+)\s+#\s*([0-9a-f]+)", args)
+            if op.startswith("lea") and m and FAMILY.get(m.group(1)) == m.group(1):
+                to = int(m.group(2), 16)
+                name = None if to in lib.functions else lib.cstring(to)
+                regs[m.group(1)] = ("fn", to) if to in lib.functions else (("str", name) if name else None)
+            elif op in ("mov", "movq") and re.fullmatch(r"%\w+,%\w+", ops) and \
+                    all(FAMILY.get(r) == r for r in ops.split(",")):
+                a, b = ops.split(",")
+                regs[b] = regs.get(a)
+            elif op.startswith("call") and re.fullmatch(r"[0-9a-f]+ <[^>]*>", args):
+                name = regs.get("%rsi")
+                for r in CALLER_SAVED:
+                    regs.pop(r, None)
+                if name is not None and name[0] == "str":
+                    regs["%rax"] = ("lookup", name[1])
+            elif op.startswith(("cmp", "test", "nop", "endbr", "push")):
+                pass
+            elif plain(op) and dest is not None:
+                regs.pop(dest, None)
+            elif plain(op) and not ops.split(",")[-1].strip().startswith("%"):
+                pass  # writes memory only
+            else:
+                regs = {}
+        return regs.get(src)
 
     def is_fatal(self, where):
         return self.fatal and self.ends_program(where)
@@ -1004,7 +1143,7 @@ class Walker:
             if where[0] == "import":
                 lib, addr = self.export(where[1])
                 where = ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
-            if where[0] == "ifunc":
+            if where[0] in ("ifunc", "rtldmalloc"):
                 return True
             if self.unwinder(where):
                 return self.unwinder(where) != "_Unwind_Resume"
@@ -1301,8 +1440,9 @@ class Walker:
 
 
 def keyword(base, left_out):
-    """`stack` or `inserted` with `-nonfatal`, `-nohandler`, `-depth` (in that order) for what was left out."""
-    return base + "".join("-" + f for f in ("nonfatal", "nohandler", "depth") if f in left_out)
+    """`stack` or `inserted` with `-nonfatal`, `-nohandler`, `-depth`, `-rtldmalloc` (in that order) for what
+    was left out or assumed."""
+    return base + "".join("-" + f for f in ("nonfatal", "nohandler", "depth", "rtldmalloc") if f in left_out)
 
 
 def depth_key(libs, routine):

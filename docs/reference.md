@@ -204,8 +204,13 @@ not a promise: check it for the glibc you ship with. The throw helpers
 also meet a cycle in libstdc++ (`__cxa_allocate_exception`, whose
 emergency pool throws when its lock fails), and then the slow path of
 `__tls_get_addr` in the dynamic loader, which calls through a pointer;
-the assert helper calls through pointers in stdio. They stay unknown;
-give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
+the assert helper calls through pointers in stdio. The tool follows the
+loader's allocator pointer, `__rtld_malloc`, to the two values rtld
+stores there (its minimal malloc and libc's malloc): such lines get
+`-rtldmalloc`, and pork names the assumption `__rtld_malloc holds rtld's
+minimal malloc or libc's malloc`. Past it, the same slow path calls
+rtld's mutex lock and unlock through pointers, so these helpers stay
+unknown; give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
 file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.

@@ -124,6 +124,10 @@ struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> depths{};
   std::set<std::string, std::less<>> depthBound{};
   bool insertedDepth = false;
+  // SLV-251: lines whose walk called through glibc's __rtld_malloc slot,
+  // bounded by the values rtld itself stores there (`-rtldmalloc`).
+  std::set<std::string, std::less<>> rtldMalloc{};
+  bool insertedRtldMalloc = false;
   // SLV-251: `unwind <bytes>`, the stack the unwinder uses from a throw
   // (_Unwind_RaiseException and the personality routines it calls), and
   // `throws <name>`: a function without a body that may throw, whose
@@ -133,6 +137,8 @@ struct StackSummary {
 };
 // SLV-251: the assumption a `-nonfatal` line adds to the verdict.
 inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";
+// SLV-251: the assumption of a `-rtldmalloc` line.
+inline constexpr std::string_view kRtldMalloc = "__rtld_malloc holds rtld's minimal malloc or libc's malloc";
 // SLV-251: the qualified name whose use in the program makes `-nohandler`
 // lines unusable.
 inline constexpr std::string_view kSetNewHandler = "std::set_new_handler";

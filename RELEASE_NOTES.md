@@ -37,6 +37,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   `tools/stack_summary.py` writes `throws <name>` for a function whose
   walk reaches the unwinder (it no longer walks into it), and a stack
   realigned with `and $-16,%rsp` is no longer unknown.
+  A call through glibc's `__rtld_malloc` counts the larger of the two
+  values the loader stores there (lines get `-rtldmalloc`, an assumption
+  pork names), and the loader's `_dl_fatal_printf` is a fatal-error exit.
 
 - **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
   `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,

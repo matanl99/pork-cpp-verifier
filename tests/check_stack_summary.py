@@ -778,6 +778,28 @@ printerr:
     ret
     end spin_step
 
+    # The dynamic loader's fatal exit, by its name (its printer recurses
+    # into it, here directly): a call of it is the fatal-error path.
+    fn _dl_fatal_printf
+    push %rbp
+    sub $512, %rsp
+    call _dl_fatal_printf@PLT
+    add $512, %rsp
+    pop %rbp
+    ret
+    end _dl_fatal_printf
+
+    fn calls_ld_fatal
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    pop %rbx
+    ret
+1:  call _dl_fatal_printf@PLT
+    pop %rbx
+    ret
+    end calls_ld_fatal
+
     # A FATAL export whose only exit is a jump to a routine that returns:
     # that routine is no fatal-error path, and its callers count it.
     fn __chk_fail
@@ -910,7 +932,8 @@ printerr:
 FATAL_EXPECT = {"alloc": (8 + 16 + 128, "stack-nonfatal"), "calls_spinner": (8 + 8 + 128, "stack"),
                 "opnew": (8 + 8 + 128, "stack-nonfatal-nohandler"), "not_handler": None,
                 "uses_work": (8 + 4096 + 128, "stack"), "calls_reports": (8 + 128, "stack-nonfatal"),
-                "calls_sometimes": (8 + 8 + 128, "stack-nonfatal")}
+                "calls_sometimes": (8 + 8 + 128, "stack-nonfatal"),
+                "calls_ld_fatal": (8 + 128, "stack-nonfatal")}
 # --depth cyc_setup 1: cyc_alloc -> cyc_setup -> cyc_alloc, whose call of
 # cyc_setup is not taken: 8 + max(128, 8 + 32 + max(128, 8 + (8 + max(128, 8 + 0)))).
 DEPTH_EXPECT = {"cyc_alloc": (8 + 8 + 32 + 8 + 8 + 128, "stack-depth"),
@@ -1027,6 +1050,98 @@ REASONS = {
 }
 
 
+# A dynamic loader's __rtld_malloc (SLV-251): rtld stores its minimal malloc
+# at start-up and the malloc it looks up by name later; a call through the
+# slot takes the larger. With BAD, a third store of another value; with
+# JOIN, a store reached by a jump with another value.
+RTLD = r"""
+    .text
+    .globl __tls_get_addr
+    .type __tls_get_addr, @function
+__tls_get_addr:
+    .cfi_startproc
+    push %rbx
+    call *rtld_slot(%rip)
+    pop %rbx
+    ret
+    .cfi_endproc
+    .size __tls_get_addr, .-__tls_get_addr
+
+    .type minimal, @function
+minimal:
+    .cfi_startproc
+    sub $64, %rsp
+    add $64, %rsp
+    ret
+    .cfi_endproc
+    .size minimal, .-minimal
+
+    .type lookup, @function
+lookup:
+    .cfi_startproc
+    xor %eax, %eax
+    ret
+    .cfi_endproc
+    .size lookup, .-lookup
+
+    .type init_stubs, @function
+init_stubs:
+    .cfi_startproc
+    lea minimal(%rip), %rax
+    mov %rax, rtld_slot(%rip)
+    ret
+    .cfi_endproc
+    .size init_stubs, .-init_stubs
+
+    .type init_real, @function
+init_real:
+    .cfi_startproc
+    push %r12
+    lea name_malloc(%rip), %rsi
+    call lookup
+    mov %rax, %r12
+    mov %r12, rtld_slot(%rip)
+    lea name_calloc(%rip), %rsi
+    call lookup
+    mov %rax, calloc_slot(%rip)
+.ifdef BAD
+    mov %rdi, rtld_slot(%rip)
+.endif
+.ifdef JOIN
+    test %rdi, %rdi
+    jne 1f
+    lea minimal(%rip), %rax
+1:
+    mov %rax, rtld_slot(%rip)
+.endif
+    pop %r12
+    ret
+    .cfi_endproc
+    .size init_real, .-init_real
+
+    .section .rodata
+name_malloc:
+    .asciz "malloc"
+name_calloc:
+    .asciz "calloc"
+    .data
+rtld_slot:
+    .quad 0
+calloc_slot:
+    .quad 0
+"""
+MALLOC = r"""
+    .text
+    .globl malloc
+    .type malloc, @function
+malloc:
+    sub $200, %rsp
+    add $200, %rsp
+    ret
+    .size malloc, .-malloc
+"""
+MALLOC_VERSION = "GLIBC_2.2.5 { global: malloc; local: *; };\n"
+
 def main():
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     if cc is None or shutil.which("objdump") is None or shutil.which("readelf") is None:
@@ -1052,6 +1167,18 @@ def main():
                                          capture_output=True, text=True)
         thrown = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(lib), "--inserted", "thrower",
                                  "leaf"], capture_output=True, text=True)
+        (tmp / "r.s").write_text(RTLD)
+        (tmp / "m.s").write_text(MALLOC)
+        (tmp / "m.map").write_text(MALLOC_VERSION)
+        subprocess.run([cc, "-shared", "-nostdlib", f"-Wl,--version-script={tmp / 'm.map'}", "-o",
+                        str(tmp / "libm.so"), str(tmp / "m.s")], check=True)
+        rtld = {}
+        for bad in (False, "BAD", "JOIN"):
+            subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "ld.so")] +
+                           ([f"-Wa,--defsym,{bad}=1"] if bad else []) + [str(tmp / "r.s")], check=True)
+            rtld[bad] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "ld.so"),
+                                        "--lib", str(tmp / "libm.so"), "--inserted", "__tls_get_addr",
+                                        "__tls_get_addr"], capture_output=True, text=True)
         (tmp / "v.s").write_text(VERSIONED)
         (tmp / "v.map").write_text(VERSIONS)
         (tmp / "u.s").write_text(USER)
@@ -1145,6 +1272,14 @@ def main():
         failures.append(f"throws lines: expected {sorted(THROWS)}, got {sorted(throws)}")
     if "inserted: unknown: thrower: it may throw" not in thrown.stderr:
         failures.append(f"an inserted routine that throws should make `inserted` unknown: {thrown.stderr}")
+    # 8 + 8 + max(64 + 128, 200 + 128), with the -rtldmalloc keyword.
+    for want in ("stack-rtldmalloc __tls_get_addr 344", "inserted-rtldmalloc 344"):
+        if want not in rtld[False].stdout.splitlines():
+            failures.append(f"__rtld_malloc: no '{want}': {rtld[False].stdout}{rtld[False].stderr}")
+    for bad in ("BAD", "JOIN"):
+        if "the store into __rtld_malloc at ld.so+" not in rtld[bad].stderr or \
+                any(l.startswith(("stack", "inserted")) for l in rtld[bad].stdout.splitlines()):
+            failures.append(f"__rtld_malloc ({bad}): should be unknown: {rtld[bad].stdout}{rtld[bad].stderr}")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:

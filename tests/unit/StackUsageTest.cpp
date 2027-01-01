@@ -608,3 +608,34 @@ TEST(StackUsage, ThrowsAndTheUnwinder) {
   ASSERT_FALSE(pork::addStackSummary(unused, "throws nobody\n", "mine.txt"));
   EXPECT_EQ(pork::unusedStackSummaryLines(g, unused, "mine.txt").size(), 1U);
 }
+
+// SLV-251: `-rtldmalloc` (after the other suffixes) names the assumption
+// that glibc's __rtld_malloc slot holds one of the values rtld stores.
+TEST(StackUsage, RtldMallocLines) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("tls", 1)});
+  g["tls"] = pork::StackNode{"__tls_get_addr", {"__tls_get_addr"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z3topv\t16\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary,
+                                     "inserted-nonfatal-rtldmalloc 0\n"
+                                     "stack-nonfatal-rtldmalloc __tls_get_addr 300\n",
+                                     "stack.txt"));
+  EXPECT_TRUE(summary.insertedRtldMalloc);
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  // 16 + max(128, 8 + 0, 8 + 300).
+  EXPECT_EQ(b.at("top").bytes, 324U);
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kRtldMalloc)));
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kFatalPathNotTaken)));
+  EXPECT_EQ(pork::assumptionKind(pork::kRtldMalloc), pork::AssumptionKind::trusted);
+  EXPECT_EQ(pork::assumptionKind("the unwinder uses <= 2048"), pork::AssumptionKind::trusted);
+  // A later plain line drops it; the suffix comes after -depth only.
+  ASSERT_FALSE(pork::addStackSummary(summary, "stack __tls_get_addr 300\ninserted 0\n", "stack.txt"));
+  EXPECT_FALSE(summary.insertedRtldMalloc);
+  b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  EXPECT_FALSE(b.at("top").assumptions.contains(std::string(pork::kRtldMalloc)));
+  EXPECT_FALSE(pork::addStackSummary(summary, "stack-depth-rtldmalloc x 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack-rtldmalloc-depth x 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack-rtldmallocx x 1\n", "stack.txt"));
+}

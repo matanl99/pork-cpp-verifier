@@ -184,10 +184,11 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     }
     if (words.empty()) continue;
     std::uint64_t bytes = 0;
-    // `stack`, `inserted`: with `-nonfatal`, `-nohandler` (stack only) and
-    // `-depth`, in that order, for what tools/stack_summary.py left out.
+    // `stack`, `inserted`: with `-nonfatal`, `-nohandler` (stack only),
+    // `-depth` and `-rtldmalloc`, in that order, for what
+    // tools/stack_summary.py left out or assumed.
     std::string_view keyword = words[0];
-    bool nonfatal = false, nohandler = false, depth = false;
+    bool nonfatal = false, nohandler = false, depth = false, rtldMalloc = false;
     if (keyword.starts_with("stack") || keyword.starts_with("inserted")) {
       std::string_view rest = keyword.substr(keyword.starts_with("stack") ? 5 : 8);
       keyword = keyword.substr(0, keyword.size() - rest.size());
@@ -203,6 +204,10 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
         depth = true;
         rest.remove_prefix(6);
       }
+      if (rest.starts_with("-rtldmalloc")) {
+        rtldMalloc = true;
+        rest.remove_prefix(11);
+      }
       if (!rest.empty()) keyword = words[0];
     }
     // The bytes are the last field; the name is every word between.
@@ -216,6 +221,8 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       else summary.nohandler.erase(name);
       if (depth) summary.depthBound.insert(name);
       else summary.depthBound.erase(name);
+      if (rtldMalloc) summary.rtldMalloc.insert(name);
+      else summary.rtldMalloc.erase(name);
     };
     if (words.size() == 3 && keyword == "stack" && linkName(words[1]) && size(words[2], bytes)) {
       summary.sizes[name] = bytes;
@@ -229,6 +236,7 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.inserted = bytes;
       summary.insertedNonfatal = nonfatal;
       summary.insertedDepth = depth;
+      summary.insertedRtldMalloc = rtldMalloc;
     } else if (words.size() >= 3 && words[0] == "depth" && size(words.back(), bytes) && bytes >= 1 &&
                ((words.size() == 3 && depthRoutine(words[1])) ||
                 (qualifiedName(depthName(words)) && depthName(words).find("+0x") == std::string::npos))) {
@@ -248,7 +256,7 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.origins.try_emplace(thrower(words), file + ":" + std::to_string(number));
     } else {
       return StackUsageError{file, number,
-                             "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal, -depth; stack "
+                             "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal, -depth, -rtldmalloc; stack "
                              "also with -nohandler), `depth <routine> <n>` (n >= 1), `thread <bytes>`, `async <bytes>`, "
                              "`async-caller <bytes>`, `unwind <bytes>` or `throws <name>`"};
     }
@@ -420,6 +428,7 @@ class Bounds {
     if (!bytes) return Value{std::nullopt, "bound too large", {}};
     Value v{bytes, "", {"stack of " + name + " <= " + std::to_string(size)}};
     if (summary_.nonfatal.contains(name)) v.assumptions.insert(std::string(kFatalPathNotTaken));
+    if (summary_.rtldMalloc.contains(name)) v.assumptions.insert(std::string(kRtldMalloc));
     if (summary_.depthBound.contains(name)) {
       if (summary_.depths.empty())
         return Value{std::nullopt,
@@ -561,6 +570,7 @@ class Bounds {
     if (summary_.inserted) {
       assumptions.insert("compiler-inserted calls use <= " + std::to_string(*summary_.inserted));
       if (summary_.insertedNonfatal) assumptions.insert(std::string(kFatalPathNotTaken));
+      if (summary_.insertedRtldMalloc) assumptions.insert(std::string(kRtldMalloc));
       if (summary_.insertedDepth && summary_.depths.empty()) known = false;
       if (summary_.insertedDepth)
         for (const auto& [routine, n] : summary_.depths) assumptions.insert(callCycleAssumption(routine, n));
