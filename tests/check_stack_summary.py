@@ -1190,7 +1190,11 @@ REASONS = {
 # makes b > a, so 0..14; every pair is run to the jump. Entries past the
 # table point outside the function. NOCMP: no compare (0..30); WRONG: the
 # compare the other way round (16..30); ENTER: a jump enters after the
-# compare.
+# compare; CMPIMM and INCDX: a branch on flags another instruction set
+# (`cmp $3,%edx`, `dec %edx`), which could take the unswapped path with
+# b < a; PCMPI: pcmpistri, which writes %ecx without naming it; WTAB: the
+# table in writable data. NOP: a `nop` between the compare and a second
+# `je` keeps the compare's flags, so it is still bounded.
 JUMP_TABLE = r"""
     .text
     .globl cmpjt
@@ -1213,10 +1217,25 @@ cmpjt:
 .else
     ja .Lgo
 .endif
+.ifdef CMPIMM
+    cmp $3, %edx
+    je .Lgo
+.endif
+.ifdef INCDX
+    dec %edx
+    je .Lgo
+.endif
+.ifdef NOP
+    nop
+    je .Lgo
+.endif
     xchg %eax, %ecx
 .endif
 .Lgo:
     movdqa (%rdi), %xmm2
+.ifdef PCMPI
+    pcmpistri $0x1a, (%rdi), %xmm2
+.endif
 .Lenter:
     lea 0xf(%rax), %r9
     sub %rcx, %r9
@@ -1261,7 +1280,11 @@ cmpjt:
     .cfi_endproc
     .size cmpjt, .-cmpjt
 
+.ifdef WTAB
+    .data
+.else
     .section .rodata
+.endif
     .p2align 2
 .Ltab:
     .long .Lt0-.Ltab
@@ -1631,7 +1654,7 @@ def main():
                                    capture_output=True, text=True)
         (tmp / "jt.s").write_text(JUMP_TABLE)
         table = {}
-        for variant in (False, "NOCMP", "WRONG", "ENTER"):
+        for variant in (False, "NOCMP", "WRONG", "ENTER", "CMPIMM", "INCDX", "PCMPI", "WTAB", "NOP"):
             subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "libjt.so")] +
                            ([f"-Wa,--defsym,{variant}=1"] if variant else []) + [str(tmp / "jt.s")], check=True)
             table[variant] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libjt.so"),
@@ -1693,12 +1716,17 @@ def main():
     if lines.get("inserted") != (FATAL_EXPECT["alloc"][0], "inserted-nonfatal"):
         failures.append(f"inserted (fatal path): got {lines.get('inserted')}")
     # Index 14 (a = 0, b = 15) reaches the target that takes 512 bytes (+ 128).
-    if "stack cmpjt 640" not in table[False].stdout.splitlines():
-        failures.append(f"cmpjt: the table jump should be bounded: {table[False].stdout.strip()} "
-                        f"{table[False].stderr.strip()}")
+    for variant in (False, "NOP"):
+        if "stack cmpjt 640" not in table[variant].stdout.splitlines():
+            failures.append(f"cmpjt ({variant}): the table jump should be bounded: "
+                            f"{table[variant].stdout.strip()} {table[variant].stderr.strip()}")
     for variant, why in (("NOCMP", "which is no instruction of the function"),
                          ("WRONG", "which is no instruction of the function"),
-                         ("ENTER", "enters the index computation")):
+                         ("ENTER", "enters the index computation"),
+                         ("CMPIMM", "'cmp $0x3,%edx'"),
+                         ("INCDX", "'dec %edx'"),
+                         ("PCMPI", "'pcmpistri"),
+                         ("WTAB", "is in a writable section")):
         if "stack cmpjt" in table[variant].stdout or why not in table[variant].stderr:
             failures.append(f"cmpjt ({variant}): should be unknown ({why}): {table[variant].stderr.strip()}")
     if "stack-nonfatal got_throw 216" not in slot_call.stdout.splitlines() or \

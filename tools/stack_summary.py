@@ -48,9 +48,16 @@ glibc's SSE string compare: the difference of two alignments, with a
 compare and a swap on one path), every pair of masked values, at most
 256, is run from the masks to the jump through cmp, the conditional
 jumps, xchg, mov, lea, sub and a load `movslq (%T,%I,4)` from a table of
-offsets; each path that reaches the jump gives one target, which shall be
-an instruction of the function. No other jump may enter that code after
-the first mask, and the function may have no other computed jump.
+offsets, at their operand width (64 or 32 bits); each path that reaches
+the jump gives one target, which shall be an instruction of the function.
+A branch is followed only on the flags of a modelled register compare;
+only a short list of vector moves and compares may stand between (none
+that writes a general register or the flags without naming it, such as
+pcmpistri); any other instruction, or an 8- or 16-bit operand, makes the
+jump unknown. The table is read only from a section with file contents
+that is not writable and that no relocation writes. No other jump may
+enter that code after the first mask, and the function may have no other
+computed jump.
 
 A function pointer passed as an argument is followed: the walk knows
 which registers hold the address of a function (`lea f(%rip)`, a copy, a
@@ -255,6 +262,15 @@ def trap(op):
 def operands(args):
     """The operands of an instruction, without objdump's `# address <symbol>` note."""
     return args.split("#", 1)[0].strip()
+
+
+# Instructions the index computation of a table jump may pass without
+# changing a general register or the flags: moves and compares of vector
+# registers and loads into them (no pcmpistri/pcmpestri, which write %ecx
+# or %xmm0, and no ptest, which writes the flags).
+ANY_FLAGS_KEPT = ("nop", "nopl", "nopw", "movdqa", "movdqu", "movaps", "movups", "pxor", "por", "pand",
+                  "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd", "pminub", "psubb",
+                  "palignr", "pslldq", "psrldq")
 
 
 def canon(name):
@@ -579,6 +595,31 @@ class Library:
             if addr and addr <= vaddr < addr + size:
                 return None if kind == 8 else (elf, offset + vaddr - addr, offset + size)
         raise ValueError(f"no section has {vaddr:#x}")
+
+    def read_only(self, vaddr, n):
+        """The n bytes at vaddr, from a section with file contents that is
+        not writable, with no relocation that writes any of them; else
+        Unknown."""
+        with open(self.path, "rb") as f:
+            elf = f.read()
+        shoff, = struct.unpack_from("<Q", elf, 0x28)
+        shentsize, shnum = struct.unpack_from("<HH", elf, 0x3a)
+        for k in range(shnum):
+            _, kind, flags, addr, offset, size = struct.unpack_from("<IIQQQQ", elf, shoff + k * shentsize)
+            if addr and addr <= vaddr and vaddr + n <= addr + size:
+                if kind != 1 or flags & 1:  # PROGBITS, not SHF_WRITE
+                    raise Unknown(f"{self.short}: the table entry at {vaddr:#x} is in a writable section or "
+                                  "one without file contents")
+                if not hasattr(self, "relocated"):
+                    self.relocated = set()
+                    for line in run("readelf", "-W", "-r", self.path).splitlines():
+                        f = line.split()
+                        if len(f) >= 3 and re.fullmatch(r"[0-9a-f]{8,16}", f[0]):
+                            self.relocated.add(int(f[0], 16))
+                if any(vaddr - 7 <= r < vaddr + n for r in self.relocated):
+                    raise Unknown(f"{self.short}: a relocation writes the table entry at {vaddr:#x}")
+                return elf[offset + vaddr - addr:offset + vaddr - addr + n]
+        raise Unknown(f"{self.short}: no section holds the table entry at {vaddr:#x}")
 
     def cstring(self, vaddr):
         """The NUL-terminated string at vaddr in a section with file contents, or None."""
@@ -1310,106 +1351,119 @@ class Walker:
         targets = set()
         for a in range(ma + 1):
             for b in range(mb + 1):
-                regs = {ra: a, rb: b}
-                flags, k, steps = None, second + 1, 0
-                while True:
-                    steps += 1
-                    if steps > 256 or k >= len(code):
-                        raise Unknown(f"the index computation of {lib.short}+{at:#x} does not reach the jump")
-                    a2, o2, args2 = code[k]
-                    ops = operands(args2)
-                    if k == i:
-                        t = regs.get(canon(jm.group(1)))
-                        if t is None:
-                            raise Unknown(f"the jump at {lib.short}+{at:#x} uses a register not known on a path")
-                        targets.add(t)
-                        break
-                    if o2.startswith("j"):
-                        cond = o2.split()[0]
-                        if cond in ("jmp", "jmpq"):
-                            taken = True
-                        else:
-                            if flags is None:
-                                raise Unknown(f"the branch at {lib.short}+{a2:#x} tests flags not known")
-                            zf, cf = flags
-                            taken = {"je": zf, "jz": zf, "jne": not zf, "jnz": not zf, "ja": not cf and not zf,
-                                     "jnbe": not cf and not zf, "jae": not cf, "jnb": not cf, "jb": cf,
-                                     "jc": cf, "jbe": cf or zf, "jna": cf or zf}.get(cond)
-                            if taken is None:
-                                raise Unknown(f"the branch at {lib.short}+{a2:#x} ('{cond}') is not followed")
-                        if not taken:
-                            k += 1
-                            continue
-                        to = int(args2.split()[0], 16)
-                        if not (low < to <= high):
-                            break  # leaves: this path does not reach the jump
-                        k = index[to]
-                        continue
-                    rr = re.match(r"(%\w+),(%\w+)$", ops)
-                    if o2.startswith("cmp") and rr:
-                        x, y = regs.get(canon(rr.group(1))), regs.get(canon(rr.group(2)))
-                        flags = None if x is None or y is None else (x == y, x > y)  # flags of y - x
-                    elif o2.startswith("xchg") and rr:
-                        x, y = canon(rr.group(1)), canon(rr.group(2))
-                        vx, vy = regs.pop(x, None), regs.pop(y, None)
-                        if vy is not None:
-                            regs[x] = vy
-                        if vx is not None:
-                            regs[y] = vx
-                    elif o2 in ("mov", "movl", "movq") and rr:
-                        v = regs.get(canon(rr.group(1)))
-                        regs.pop(canon(rr.group(2)), None)
-                        if v is not None:
-                            regs[canon(rr.group(2))] = v
-                    elif o2.startswith("sub") and rr:
-                        x, y = regs.get(canon(rr.group(1))), regs.get(canon(rr.group(2)))
-                        regs.pop(canon(rr.group(2)), None)
-                        if x is not None and y is not None:
-                            regs[canon(rr.group(2))] = (y - x) % (1 << 64)
-                        flags = None
-                    elif o2.startswith("lea"):
-                        lr = re.match(r"(-?0x[0-9a-f]+|-?\d+)?\((%\w+)(?:,(%\w+),(\d))?\),(%\w+)$", ops)
-                        rip = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args2)
-                        dest = canon(self.written(code[k]) or "")
-                        v = None
-                        if rip:
-                            v = int(rip.group(1), 16)
-                        elif lr and lr.group(2) != "%rip":
-                            x = regs.get(canon(lr.group(2)))
-                            y = regs.get(canon(lr.group(3))) if lr.group(3) else 0
-                            if x is not None and y is not None:
-                                v = (x + int(lr.group(1) or "0", 0) + y * int(lr.group(4) or 1)) % (1 << 64)
-                        regs.pop(dest, None)
-                        if v is not None:
-                            regs[dest] = v
-                    elif o2 == "movslq":
-                        lr = re.match(r"\((%\w+),(%\w+),4\),(%\w+)$", ops)
-                        x = regs.get(canon(lr.group(1))) if lr else None
-                        y = regs.get(canon(lr.group(2))) if lr else None
-                        dest = canon(self.written(code[k]) or "")
-                        regs.pop(dest, None)
-                        if x is not None and y is not None:
-                            found = lib.section_bytes((x + 4 * y) % (1 << 64))
-                            if found is None or found[1] + 4 > found[2]:
-                                raise Unknown(f"the table entry {x + 4 * y:#x} of the jump at {lib.short}+{at:#x} "
-                                              "is not in the file")
-                            entry = int.from_bytes(found[0][found[1]:found[1] + 4], "little", signed=True)
-                            regs[dest] = entry % (1 << 64)
-                    else:
-                        dest = canon(self.written(code[k]) or "")
-                        if not plain(o2) and not o2.startswith(("test", "pcmp", "movdqa", "movdqu", "pmovmsk")):
-                            raise Unknown(f"'{o2} {args2}' at {lib.short}+{a2:#x} in the index computation of "
-                                          f"the jump at {lib.short}+{at:#x}")
-                        regs.pop(dest, None)
-                        if o2.startswith(("add", "sub", "and", "or", "xor", "test", "shl", "shr", "sar", "sal")):
-                            flags = None
-                    k += 1
+                target = self.run_pair(lib, code, index, i, second + 1, {ra: a, rb: b}, low, high, jm.group(1))
+                if target is not None:
+                    targets.add(target)
         starts = {c[0] for c in code}
         for t in sorted(targets):
             if not (start <= t < end) or t not in starts:
                 raise Unknown(f"the jump at {lib.short}+{at:#x} can reach {t:#x}, which is no instruction "
                               "of the function")
         return sorted(targets)
+
+    def run_pair(self, lib, code, index, i, k, regs, low, high, jump_reg):
+        """Runs code[k:] with the known register values regs to the jump at
+        code[i]: its target, or None when the path leaves the code from low
+        to high first. Only the instructions below are run, at their
+        operand width (64 or 32 bits, a 32-bit write clearing the upper
+        half); any other instruction, an operand of 8 or 16 bits, a flag
+        test whose flags were not set by a modelled compare, or a register
+        not known where it is needed makes it unknown."""
+        at = code[i][0]
+        flags, steps = None, 0  # flags: (ZF, CF) of the last modelled cmp
+
+        def width(name):
+            if re.fullmatch(r"%r(?:[abcd]x|si|di|bp|sp|\d+)", name):
+                return 64
+            if re.fullmatch(r"%(?:e(?:[abcd]x|si|di|bp|sp)|r\d+d)", name):
+                return 32
+            raise Unknown(f"an operand of 8 or 16 bits ({name}) in the index computation of the jump at "
+                          f"{lib.short}+{at:#x}")
+
+        def put(name, value):
+            regs.pop(canon(name), None)
+            if value is not None:
+                regs[canon(name)] = value % (1 << width(name))
+
+        def get(name):
+            v = regs.get(canon(name))
+            return None if v is None else v % (1 << width(name))
+
+        while True:
+            steps += 1
+            if steps > 256 or k >= len(code):
+                raise Unknown(f"the index computation of {lib.short}+{at:#x} does not reach the jump")
+            a2, o2, args2 = code[k]
+            ops = operands(args2)
+            if k == i:
+                target = get(jump_reg)
+                if target is None:
+                    raise Unknown(f"the jump at {lib.short}+{at:#x} uses a register not known on a path")
+                return target
+            unknown_ins = Unknown(f"'{o2} {args2}' at {lib.short}+{a2:#x} in the index computation of the "
+                                  f"jump at {lib.short}+{at:#x}")
+            rr = re.fullmatch(r"(%\w+),(%\w+)", ops)
+            if o2.startswith("j"):
+                if o2 in ("jmp", "jmpq"):
+                    taken = True
+                else:
+                    if flags is None:
+                        raise Unknown(f"the branch at {lib.short}+{a2:#x} tests flags not set by a compare "
+                                      "of known values")
+                    zf, cf = flags
+                    taken = {"je": zf, "jz": zf, "jne": not zf, "jnz": not zf, "ja": not cf and not zf,
+                             "jnbe": not cf and not zf, "jae": not cf, "jnb": not cf, "jnc": not cf, "jb": cf,
+                             "jc": cf, "jnae": cf, "jbe": cf or zf, "jna": cf or zf}.get(o2)
+                    if taken is None:
+                        raise unknown_ins
+                if not taken:
+                    k += 1
+                    continue
+                to = int(args2.split()[0], 16)
+                if not (low < to <= high):
+                    return None  # leaves: this path does not reach the jump
+                k = index[to]
+                continue
+            if o2 in ("cmp", "cmpl", "cmpq") and rr:
+                w = width(rr.group(1))
+                if width(rr.group(2)) != w:
+                    raise unknown_ins
+                x, y = get(rr.group(1)), get(rr.group(2))
+                flags = None if x is None or y is None else (x == y, x > y)  # of y - x, unsigned
+            elif o2 in ("xchg", "xchgl", "xchgq") and rr:
+                x, y = get(rr.group(1)), get(rr.group(2))
+                put(rr.group(1), y)
+                put(rr.group(2), x)
+            elif o2 in ("mov", "movl", "movq") and rr:
+                put(rr.group(2), get(rr.group(1)))
+            elif o2 in ("sub", "subl", "subq") and rr:
+                x, y = get(rr.group(1)), get(rr.group(2))
+                put(rr.group(2), None if x is None or y is None else y - x)
+                flags = None
+            elif o2 in ("lea", "leal", "leaq"):
+                lr = re.fullmatch(r"(-?0x[0-9a-f]+|-?\d+)?\((%\w+)(?:,(%\w+),(\d))?\),(%\w+)", ops)
+                rip = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args2)
+                if rip and lr:
+                    put(lr.group(5), int(rip.group(1), 16))
+                elif lr:
+                    x = get(lr.group(2))
+                    y = get(lr.group(3)) if lr.group(3) else 0
+                    put(lr.group(5), None if x is None or y is None else
+                        x + int(lr.group(1) or "0", 0) + y * int(lr.group(4) or 1))
+                else:
+                    raise unknown_ins
+            elif o2 == "movslq":
+                lr = re.fullmatch(r"\((%\w+),(%\w+),4\),(%\w+)", ops)
+                if not lr:
+                    raise unknown_ins
+                x, y = get(lr.group(1)), get(lr.group(2))
+                put(lr.group(3), None if x is None or y is None else
+                    int.from_bytes(lib.read_only(x + 4 * y, 4), "little", signed=True))
+            elif o2 in ANY_FLAGS_KEPT:
+                pass  # reads, or writes only vector registers; the flags stay
+            else:
+                raise unknown_ins
+            k += 1
 
     def computed_targets(self, lib, code, i, start, end):
         """The targets of `jmp *%R` at code[i]: R = base + (index << s), with
