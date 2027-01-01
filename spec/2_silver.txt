@@ -5800,3 +5800,24 @@ vector equality in the header). A horizontal sum through
 the model of pshufd (`_mm_shuffle_epi32` is a macro over
 `__builtin_ia32_pshufd`; the add is a vector operation). `_mm_loadu_si128(p)`,
 `_mm_getcsr()` and `_mm_undefined_ps()` are rejected by Stone in this step.
+
+SLV-262  Vector loads and stores in range
+Planned (the implementation follows STN-273). For a load or store of n
+bytes at position k of a buffer b of elements of size e (STN-273), Silver
+shall prove, in mathematical integers (no wrap of k or of the sum), that
+0 <= k and k + n / e <= b.size() (for an array, its length; for a
+std::vector, its size at the call), before the position is formed: the n
+bytes are inside the buffer, and the pointer arithmetic of the position
+stays within it. Otherwise it is a finding, `vector load out of range` or
+`vector store out of range` at the call. The bytes are those of memory on
+the target: x86 is little-endian, so lane 0 is the lowest address, as in
+clang. A load needs no other check: every bit pattern of a lane and of an
+element STN-273 allows is a value, NaNs included. A store sets the n / e
+elements from k to the vector's bytes; a merging load or a load of one
+element takes the other lanes as the instruction does (from the vector
+argument, or zero). The translation is a copy of n bytes and carries no
+assumption; the intrinsic's header body is not used for it. Examples: the
+byte scan of STN-273 is Silver when its loop runs while `i + 16 <=
+s.size()`; with `i < s.size()` the load is a finding for a size that is
+not a multiple of 16; with `i <= s.size() - 16` the subtraction wraps for
+a size below 16 and the load is a finding.

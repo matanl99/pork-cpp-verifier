@@ -8272,9 +8272,10 @@ is not one (`_mm_load_ps1` is `_mm_load1_ps`, a load). The list is narrow
 where the headers are: a masked builtin given `_mm512_undefined_ph()` for
 lanes its mask keeps is left off, though every lane is defined. Not on the list, with the reason given:
 intrinsics with a pointer parameter or result (loads, stores, gathers,
-prefetches; a later step), intrinsics that read or write processor state
+prefetches), except the unaligned loads and stores at a position in a
+buffer (STN-273), intrinsics that read or write processor state
 (`_mm_getcsr`, `_mm_setcsr`, fences, `_mm_pause`, `__rdtsc`, `_rdrand*`,
-`_rdseed*`; every intrinsic without a result), and intrinsics whose result
+`_rdseed*`; every other intrinsic without a result), and intrinsics whose result
 has undefined lanes (`_mm_undefined_ps` and the like, and the casts from
 128 to 256 or 512 bits, whose upper lanes clang leaves unspecified;
 STN-15). Floating intrinsics round as the control word says, as the float
@@ -8429,3 +8430,67 @@ that STN-270 found so without such an assumption, and only those: an
 answer that rests on a believed mark is not recorded, so a program that
 links the library does not inherit the library's trust; a receipt written before this
 rule records nothing, so its functions allocate (STN-270 item 7).
+
+STN-273  Vector loads and stores at a position in a buffer  [allows] [rejects]
+Planned (the implementation follows this rule). A buffer is a std::span,
+std::array, std::vector or array named directly (a local, a parameter, or
+a field of one), whose elements are not volatile and are an integer type
+other than bool, std::byte, float or double: types without padding, every
+bit pattern of which is a value (STN-39). Not elements of a buffer here:
+bool, an enumeration other than std::byte, a pointer, a vector, a class,
+long double (it has padding and bit patterns that are no value, STN-17),
+and _Float16 and __bf16 (a later step). A position in a buffer b is
+`b.data() + k`, `b.data()` or `&b[k]`, and for an array also `b + k` and
+`b`, where k is an integer expression. A cast of the position to the
+pointer type the intrinsic takes (`(const __m128i*)p`,
+`reinterpret_cast<const __m128i*>(p)`, the `__m128i_u*`, `__m64*`, 256-
+and 512-bit forms, `void*`) belongs to it and is allowed only as that
+argument; a cast that drops const from the elements, or adds volatile, is
+rejected.
+The loads and stores that do not require an aligned address are listed as
+data with the bytes n each one reads or writes (summaries/intrinsics.txt).
+An intrinsic is placed by the instruction's requirement, not by its name:
+`_mm_loadu_si128`, `_mm_loadu_ps`, `_mm_lddqu_si128`, `_mm_loadu_si32`,
+`_mm_loadl_epi64`, `_mm_load_ss` and `_mm_load_sd` (one element, the other
+lanes zero), `_mm_load1_ps` and the other loads of one element that
+broadcast it, the merging loads `_mm_loadh_pd`, `_mm_loadl_pd`,
+`_mm_loadh_pi` and `_mm_loadl_pi` (n = 8; the other half comes from the
+vector argument), `_mm256_loadu_si256`, `_mm512_loadu_si512` and the like,
+and the matching stores (`_mm_storeu_si128`, `_mm_store_ss`,
+`_mm_storel_epi64`, `_mm_storeh_pd`, `_mm256_storeu_si256`, ...). These
+shall be allowed with a position as their pointer argument. n shall be a
+multiple of the element size e (a 4-byte load from a buffer of double is
+rejected). The lane type and the element type need not agree: the bytes
+are reinterpreted, as memcpy does, and every bit pattern of both is a
+value (an `__m128` loaded from a buffer of std::int32_t, an `__m128i`
+stored into a buffer of float).
+A load reads n bytes of b from the position as memcpy into a local does
+(STN-253): b is read as `b[k]` is, so the loan model checks that what b
+borrows is still alive and unchanged, and the flow (BRZ) takes the
+vector's value from b and k. A store writes the vector's n bytes to the
+position, as memcpy into a buffer does (STN-255): it changes the elements
+of b as `b[k] = v` does, so a task that reads them races with it
+(STN-192, STN-206), a buffer whose elements are const is rejected, and a
+caller that passes one buffer as two arguments is rejected as for any
+write through an alias. A store changes no loans and not the size of a
+std::vector. Its flow: into a span, as for STN-255, the flow is not
+computed for the function; into a local array, std::array or std::vector,
+the buffer as a whole (not element by element) then also depends on the
+vector stored and on k, as after `b[k] = v`.
+Rejected, with the reason given: the loads and stores that require an
+aligned address (`_mm_load_si128`, `_mm_load_ps`, `_mm_loadr_ps`,
+`_mm_store_si128`, `_mm256_load_si256`, the streaming `_mm_stream_*` and
+`_mm_stream_load_si128`), which Stone cannot know for a buffer's data (the
+reason names the unaligned form where there is one); masked loads and
+stores (`_mm_maskload_epi32`, `_mm_maskmoveu_si128`), gathers and scatters
+(later steps); prefetches; and a pointer argument that is not a position
+in a buffer, such as a `const float*` parameter (the reason names
+std::span).
+Examples: a byte scan over a `std::span<const std::uint8_t>` that loads
+`_mm_loadu_si128((const __m128i*)(s.data() + i))` while `i + 16 <=
+s.size()`, with a scalar tail; a sum of a `std::span<const float>` through
+`_mm_loadu_ps(s.data() + i)`; a store into a local `std::array<std::int32_t,
+8>` through `_mm256_storeu_si256((__m256i*)a.data(), v)`; and, rejected,
+`_mm_load_si128((const __m128i*)s.data())`, `_mm_loadu_ps(p)` for a
+parameter `const float* p`, and `_mm_storeu_si128((__m128i*)c.data(), v)`
+for a `std::span<const std::uint8_t> c`.
