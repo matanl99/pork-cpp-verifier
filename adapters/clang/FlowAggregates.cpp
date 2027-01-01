@@ -106,7 +106,9 @@ bool listFields(const InitListExpr& list) {
   for (std::size_t k = 0; k < fields.size(); ++k, ++i) {
     const Expr* e = list.getInit(i);
     if (const auto* d = dyn_cast<CXXDefaultInitExpr>(e); d != nullptr && readsThis(d->getExpr())) return false;
-    if (const InitListExpr* sub = recordList(e); sub != nullptr && !listFields(*sub)) return false;
+    // STN-268: a union field's list is one value, the union one place.
+    if (const InitListExpr* sub = recordList(e); sub != nullptr && !sub->getType()->isUnionType() && !listFields(*sub))
+      return false;
   }
   return true;
 }
@@ -120,7 +122,7 @@ void collectFields(const std::string& target, const InitListExpr& list, Plan& ou
     if (f->isUnnamedBitField()) continue;
     const Expr* e = list.getInit(i++);
     std::string place = target + "." + flowFieldId(*f);
-    if (const InitListExpr* sub = recordList(e)) {
+    if (const InitListExpr* sub = recordList(e); sub != nullptr && !sub->getType()->isUnionType()) {
       out.push_back({place, nullptr, f});
       collectFields(place, *sub, out);
       continue;

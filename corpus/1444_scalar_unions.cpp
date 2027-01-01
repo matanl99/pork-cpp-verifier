@@ -283,3 +283,24 @@ int only_b(int a, int b, int& out) {
   v = Overlay{.k = {b, b}};
   return v.p.x;
 }
+
+// A braced union field is one value: the struct's other fields are their
+// own places, the union reads all of its initialiser.
+struct Labelled { int tag; Overlay v; };
+
+// rules: STN-268, BRZ-2
+// expect: bronze
+int tag_only(int a, int b) {
+  PORK_DEPENDS_RESULT(b);
+  Labelled h{b, {.k = {a, a}}};
+  return h.tag;
+}
+
+// rules: STN-268, BRZ-2, BRZ-6
+// expect: stone: not bronze: the result depends on a, which PORK_DEPENDS does not allow
+// expect-violation
+int union_part(int a, int b) {
+  PORK_DEPENDS_RESULT(b);
+  Labelled h{b, {.k = {a, b}}};
+  return h.v.k[1];
+}
