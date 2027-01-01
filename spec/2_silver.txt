@@ -5455,6 +5455,116 @@ thread stack 1024`; with run's own bound also unknown, the reason starts
 with `no stack bound with --stack-limit 1048576: ...` and the thread's
 failure follows after `; `.
 
+== Heap bound (planned) ==
+
+With --heap, a Silver, Gold or Diamond verdict carries a bound on the heap
+that one call of the function uses. The bound is reported information, not
+a condition of the level: an unknown bound keeps the verdict. Without --heap
+nothing in this section applies and every verdict and output is unchanged.
+The first version approximates: it counts the bytes requested from the
+allocator, not the allocator's own use, and it covers only the allocations
+SLV-259 lists.
+
+SLV-258  The heap use of a call
+The heap use of a call of F is the largest amount, at any point between
+F's entry and its return, of the bytes requested and not yet released by
+the call: the requests of F and of everything it calls, less what they
+released, counted from 0 at the entry. A release of storage that an input
+owned (a by-value std::vector parameter at the end of F) subtracts, so
+the use is how much the call raises the program's requested bytes. A
+request is the size asked of operator new or the C allocator. The
+allocator's headers, alignment and fragmentation are not counted. They
+are named on the line (SLV-261). Allocation failure (std::bad_alloc) is
+not modelled, as for SLV-75 and SLV-242.
+A function whose STN-270 answer is `allocates: nothing` has a heap use of
+0, with the answer's assumptions (STN-272), and needs no proof.
+
+SLV-259  What the model counts
+Silver's translation of F (SLV-4: F with every callee) shall keep two
+64-bit ghost counters, the live requested bytes and their peak, and
+shall add to them as follows ([basic.stc.dynamic], the Itanium C++ ABI
+for array cookies, and libstdc++ for the library, whose sizes the
+standard leaves to the implementation, so the verdict has the
+assumption `assuming libstdc++ allocation sizes`):
+- `new T` (SLV-75, SLV-242, std::make_unique, SLV-57) requests sizeof(T),
+  `new T[n]` (SLV-146) n * sizeof(T), plus a cookie of sizeof(std::size_t)
+  when T has a non-trivial destructor. The matching delete, reset or end of
+  the owner releases the same amount.
+- A std::vector<T> (SLV-24) has a ghost capacity c, which the C model does
+  not have otherwise. An input's c is any value from its size to N + G.
+  An operation that inserts n elements into a vector of size s with
+  s + n > c requests len = s + max(s, n) elements (libstdc++'s
+  _M_check_len), and releases the old c * sizeof(T) bytes only after
+  that, so both buffers count at the peak. That covers push_back,
+  emplace_back, insert, the growth of resize and append_range.
+  reserve(n) with n > c requests n elements. The constructors from a
+  count or a range of n elements, a copy of a vector of size n, assign
+  and a copy assignment of n > c elements request exactly n (none for
+  0). A move and swap request nothing. shrink_to_fit with c > s requests
+  s and then releases c. Destruction releases c. clear, pop_back and
+  erase release nothing, since the capacity stays.
+- A std::string (SLV-35) has a ghost capacity c, 15 while it is held in
+  place (libstdc++'s small string). Growing to a length l > c requests
+  max(l, 2c) + 1 bytes and then releases the old c + 1 if c > 15. A
+  string built or copied with a length l > 15 requests l + 1. Destruction
+  releases c + 1 if c > 15.
+- A trusted function with PORK_NO_ALLOC (STN-272) requests nothing, with
+  its assumption.
+Every other operation that STN-270 says may allocate makes the bound
+unknown, with that answer as the reason (`heap unknown (std::map::insert
+at a.cpp:7 (in add) is not modelled)`). That includes a vector or string
+whose elements allocate (std::vector<std::string>: its elements' heap is
+not counted yet), the other containers, std::function and
+std::shared_ptr, throw, and the calls STN-270 items 6 to 8 name. A callee
+whose proved PORK_POST stands for its body (SLV-17) has no heap in its
+contract. It makes the bound unknown (`heap of f is not in its
+contract`), unless its STN-270 answer is nothing.
+
+SLV-260  Finding the bound
+The bound B is a number of bytes. The proof of F under --heap checks
+`peak <= b` at F's return, and at every exit of F, for one value b at a
+time, together with F's other checks. Pork shall start with b = 0. A
+counterexample gives the peak p that it reached, and the next b is p.
+After three counterexamples, b doubles from the last p. A proof gives
+B = b. After eight proofs without one, or a b that does not fit in 63
+bits, the bound is unknown (`no heap bound found within 8 proofs`). So
+B is a bound, not always the least one. Each proof has Silver's time and
+memory per proof (SLV-99), and is cached like any other (SLV-100). An
+answer of no answer makes the bound unknown (`no answer`). The bound
+holds for the inputs the proof covers: for the preconditions, and for a
+verdict up to N elements only for those (SLV-261).
+
+SLV-261  Reporting the heap bound
+With --heap, each Silver, Gold and Diamond verdict in the text report
+shall have a line `heap <= B bytes (requested)`, with SLV-259's
+assumptions among the verdict's assumptions, or `heap unknown (<reason>)`.
+A verdict below Silver shall have no heap line. A bound that rests on
+--vector-bound says so: `heap <= 4136 bytes (requested, up to 16
+elements)`. With --heap, every JSON verdict shall have `heap_bound` (a
+number, or null) and `heap_unknown` (the reason, or null): both null
+below Silver, otherwise exactly one null. Without --heap neither field is
+present. Later steps: allocator overhead per block, the heap of elements
+that allocate, the other containers, a symbolic bound in the input sizes
+(`heap <= 8 * n + 64`), and a --heap-limit finding.
+
+Examples, with N = 16 and libstdc++:
+- `int sum(std::span<const int> s)` is `heap <= 0 bytes (requested)`
+  (STN-270: allocates nothing).
+- `std::vector<int> make(int k) PORK_PRE(k >= 0 && k <= 5)
+  { std::vector<int> v; for (int i = 0; i < k; ++i) v.push_back(i);
+  return v; }` grows the capacity through 1, 2, 4 and 8. At the last
+  growth, 4 + 8 elements are live, so B = 48 (`heap <= 48 bytes
+  (requested)`). The returned vector stays requested, which is the
+  caller's use.
+- The same with `v.reserve(5)` first requests 20 bytes and no more, so
+  B = 20.
+- `void fill(std::vector<int>& v) { v.clear(); v.push_back(1); }` has an
+  input capacity of up to N + G. With c >= 1 nothing is requested; with
+  c = 0 it requests 4, so B = 4.
+- `std::size_t names(std::vector<std::string>& v) { v.push_back("x");
+  return v.size(); }` is `heap unknown (the elements of
+  std::vector<std::string> are not counted yet)`.
+
 == Scalar unions ==
 
 SLV-254  The active member of a scalar union
