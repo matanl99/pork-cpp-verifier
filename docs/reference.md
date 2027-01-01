@@ -200,9 +200,12 @@ reasons name the set-up by its address). In glibc's source the set-up
 marks the thread's cache as being set up before it allocates the cache,
 so the allocation inside it does not set up again; that is one level
 (`--depth <set-up> 1`). That reading of the source is help for choosing N,
-not a promise: check it for the glibc you ship with. The throw and assert
-helpers (the unwinder and stdio call through pointers) stay unknown; give
-those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
+not a promise: check it for the glibc you ship with. The throw helpers
+also meet a cycle in libstdc++ (`__cxa_allocate_exception`, whose
+emergency pool throws when its lock fails), and then the slow path of
+`__tls_get_addr` in the dynamic loader, which calls through a pointer;
+the assert helper calls through pointers in stdio. They stay unknown;
+give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
 file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.
@@ -219,6 +222,12 @@ and the personality routines use. The verdict names it (`the unwinder uses
 toolchain and give it in your `--stack-summary` file. A `stack` line you
 give for a function that may throw, without a `throws` line for it, is
 taken to include the unwinder: add `throws <name>` unless it does.
+`tools/stack_summary.py` does not walk into the unwinder
+(`_Unwind_RaiseException`, `_Unwind_Resume`, `_Unwind_Resume_or_Rethrow`,
+`_Unwind_ForcedUnwind`): a call of one counts its return address, and a
+function whose walk reaches one, also through a landing pad, gets a
+`throws <name>` line next to its `stack` line. An inserted routine that
+reaches one makes the `inserted` line unknown.
 
 Inlining can make the bound conservative. Pork gets calls from Clang's
 syntax tree. A `.su` file lists frame sizes without saying which calls

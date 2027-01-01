@@ -71,6 +71,15 @@ walks those routines too. In operator new, the call of the new handler
 is left out, and the keyword gets `-nohandler`: pork uses such a line only
 when the analysed program never names std::set_new_handler.
 
+The unwinder is not walked: a call of _Unwind_RaiseException,
+_Unwind_Resume, _Unwind_Resume_or_Rethrow or _Unwind_ForcedUnwind counts
+its return address (R), and the path goes on after it, except after
+_Unwind_Resume, which does not return. A function whose walk reaches one
+(also through a landing pad) gets a line `throws <name>` next to its
+`stack` line: pork adds the unwinder's own use, the user's `unwind`
+line, on top. An --inserted routine that reaches one makes the
+`inserted` line unknown, since that line has no room for the unwinder.
+
 A bound is unknown when the walk reaches an indirect call or jump other
 than through the GOT, a register known to hold functions or such a
 computed jump, a function it cannot find, recursion (but see --depth), an IFUNC resolver that calls or jumps out, a
@@ -162,6 +171,10 @@ NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "te
 DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6", "ld-linux-x86-64.so.2")
 # Routines that only end the program: glibc's abort and fatal-error exits.
 FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail")
+# The unwinder's entry points (libgcc_s): a call of one counts its return
+# address, and the function gets a `throws` line; pork adds the unwinder's
+# own use, the user's `unwind` line. _Unwind_Resume does not return.
+UNWINDER = ("_Unwind_RaiseException", "_Unwind_Resume", "_Unwind_Resume_or_Rethrow", "_Unwind_ForcedUnwind")
 
 
 def run(*cmd, check=True):
@@ -584,6 +597,18 @@ class Walker:
     # when it has no return (glibc's message routine), and any function
     # without a return, an indirect call or jump, whose every call and
     # outward jump goes into one of them (malloc's error printer).
+    def unwinder(self, where):
+        """The name of the unwinder entry point where is, or None."""
+        if where[0] == "import":
+            try:
+                where = self.resolve(where)
+            except Unknown:
+                return None
+        lib, addr = where[1], where[2]
+        if len(where) > 3:
+            return None
+        return next((n for n in UNWINDER if lib.exports.get(n) == addr), None)
+
     def is_fatal(self, where):
         return self.fatal and self.ends_program(where)
 
@@ -925,6 +950,22 @@ class Walker:
                     # The fatal-error path is assumed not taken (-nonfatal).
                     self.skipped.add("nonfatal")
                     targets = [w for w in targets if not self.is_fatal(w)]
+                # A throw: the unwinder runs here (`throws`, its use is
+                # pork's `unwind` line); only the call's return address is
+                # counted.
+                unwinds = [self.unwinder(w) for w in targets]
+                if any(unwinds):
+                    self.skipped.add("throws")
+                    best = max(best, off + (R if op.startswith("call") else 0))
+                    targets = [w for w, u in zip(targets, unwinds) if not u]
+                    if op.startswith("call") and not targets:
+                        departure[0] = off
+                        for r in CALLER_SAVED:
+                            regs.pop(r, None)
+                        if any(u != "_Unwind_Resume" for u in unwinds if u):
+                            for k in nxt:
+                                meet(k, (off, rbp, regs), at)
+                        continue
                 departure[0] = off
                 if op.startswith("call"):
                     for w in targets:
@@ -965,6 +1006,8 @@ class Walker:
                 where = ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
             if where[0] == "ifunc":
                 return True
+            if self.unwinder(where):
+                return self.unwinder(where) != "_Unwind_Resume"
             if self.ends_program(where):
                 return False
             lib, addr = where[1], where[2]
@@ -1325,6 +1368,8 @@ def main():
             walker.skipped = set()
             bound = walker.bound_of(("import", name))
             print(f"{keyword('stack', walker.skipped)} {name} {bound}")
+            if "throws" in walker.skipped:
+                print(f"throws {name}")
         except Unknown as e:
             unknown += 1
             print(f"stack_summary: {name}: unknown: {e}", file=sys.stderr)
@@ -1333,6 +1378,8 @@ def main():
         try:
             walker.skipped = set()
             bound = walker.bound_of(("import", name))
+            if "throws" in walker.skipped:
+                raise Unknown("it may throw, and the `inserted` line has no room for the unwinder")
             left_out |= walker.skipped
             inserted = None if inserted is None else max(inserted, bound)
         except Unknown as e:

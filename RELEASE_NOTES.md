@@ -34,6 +34,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   <= <bytes>`. Pork does not compute that number. Without the line, such a
   bound is unknown (`no bound for the unwinder (a throw at <file>:<line>)`);
   before, the unwinder was left out, and the bound could be too small.
+  `tools/stack_summary.py` writes `throws <name>` for a function whose
+  walk reaches the unwinder (it no longer walks into it), and a stack
+  realigned with `and $-16,%rsp` is no longer unknown.
 
 - **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
   `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,

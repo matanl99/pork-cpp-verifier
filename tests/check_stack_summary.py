@@ -41,6 +41,37 @@ SOURCE = r"""
     ret
     end framed
 
+    # Stand-ins for the unwinder's entry points: the walk must not enter
+    # them (the indirect call would make every caller unknown).
+    fn _Unwind_RaiseException
+    call *%rax
+    ret
+    end _Unwind_RaiseException
+
+    fn _Unwind_Resume
+    call *%rax
+    ret
+    end _Unwind_Resume
+
+    # A throw: the return address of the call, and the path after it
+    # (_Unwind_RaiseException returns when no handler is found).
+    fn thrower
+    push %rbx
+    call _Unwind_RaiseException@PLT
+    call framed@PLT
+    pop %rbx
+    ret
+    end thrower
+
+    # _Unwind_Resume does not return: what follows is not its path.
+    fn resumer
+    push %rbx
+    call _Unwind_Resume@PLT
+    call framed@PLT
+    pop %rbx
+    ret
+    end resumer
+
     # A stack aligned down to 16: up to 15 bytes, the frame pointer
     # restores it; another mask is not known.
     fn aligned
@@ -61,6 +92,11 @@ SOURCE = r"""
     pop %rbp
     ret
     end misaligned
+
+    fn via_thrower
+    call thrower@PLT
+    ret
+    end via_thrower
 
     fn tail
     jmp framed@PLT
@@ -894,11 +930,17 @@ calls_thing:
     .section .note.GNU-stack,"",@progbits
 """
 
+# The functions whose walk reaches the unwinder.
+THROWS = {"thrower", "resumer", "via_thrower"}
+
 EXPECT = {
     "leaf": 128,
     "framed": 8 + 32 + 8 + 128,
+    "thrower": 8 + 8 + (8 + 32 + 8 + 128),
+    "resumer": 8 + 128,
     "aligned": 8 + 15 + 8 + 128,
     "misaligned": None,
+    "via_thrower": 8 + (8 + 8 + 8 + 32 + 8 + 128),
     "tail": 8 + 32 + 8 + 128,
     "via_static": 8 + 8 + 8 + 128,
     "pick": 8 + 32 + 8 + 128,
@@ -1008,6 +1050,8 @@ def main():
             (tmp / "libb.so").write_bytes(data.replace(b"zLR\0", aug + b"\0"))
             broken[aug] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libb.so"), *names],
                                          capture_output=True, text=True)
+        thrown = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(lib), "--inserted", "thrower",
+                                 "leaf"], capture_output=True, text=True)
         (tmp / "v.s").write_text(VERSIONED)
         (tmp / "v.map").write_text(VERSIONS)
         (tmp / "u.s").write_text(USER)
@@ -1095,6 +1139,12 @@ def main():
             failures.append(f"--depth {routine} 1: other_a's cycle should stay recursive")
     if "cyc_alloc: unknown: " not in no_depth.stderr or "recursive" not in no_depth.stderr:
         failures.append("without --depth, cyc_alloc should be unknown (recursive)")
+    # A function whose walk reaches the unwinder gets a `throws` line.
+    throws = {l.split()[1] for l in run.stdout.splitlines() if l.startswith("throws ")}
+    if throws != THROWS:
+        failures.append(f"throws lines: expected {sorted(THROWS)}, got {sorted(throws)}")
+    if "inserted: unknown: thrower: it may throw" not in thrown.stderr:
+        failures.append(f"an inserted routine that throws should make `inserted` unknown: {thrown.stderr}")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:

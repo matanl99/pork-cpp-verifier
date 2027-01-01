@@ -5359,7 +5359,13 @@ reaches, with paths that meet at different offsets unknown), and the
 reason on its standard error for every other one; it adds no line it
 cannot compute. It writes the `-nonfatal` and `-nohandler` forms when its
 walk left those calls out, and with --depth <routine> <n> the line
-`depth <routine> <n>` and `-depth` on the lines that rely on it.
+`depth <routine> <n>` and `-depth` on the lines that rely on it. It does
+not walk into the unwinder's entry points (_Unwind_RaiseException,
+_Unwind_Resume, _Unwind_Resume_or_Rethrow, _Unwind_ForcedUnwind): a call
+of one counts R, the path after it goes on except after _Unwind_Resume,
+and a function whose walk reaches one gets a line `throws <name>` (e)
+next to its `stack` line; an `inserted` routine that reaches one makes
+the `inserted` line unknown, since it has no room for U.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's
