@@ -255,3 +255,31 @@ int loan_ended(D& u) {
   u.d = 1.0;
   return u.i;
 }
+
+// To the flow a union is one place: a store to a part of one member is
+// read by a read of another (STN-268).
+struct Pair { int x; int y; };
+union Overlay { Pair p; int k[2]; };
+
+// rules: STN-268, BRZ-2, BRZ-6
+// expect: stone: not bronze: the result depends on a, which PORK_DEPENDS does not allow
+// expect-violation
+int through_other_member(int a, int b, int& out) {
+  PORK_DEPENDS_RESULT(b);
+  Overlay v{.k = {b, b}};
+  v.k[0] = a;
+  out = v.k[0];
+  return v.p.x;
+}
+
+// A store to a member keeps the union's other bytes; a store to the whole
+// union replaces them.
+// rules: STN-268, BRZ-2
+// expect: bronze
+int only_b(int a, int b, int& out) {
+  PORK_DEPENDS_RESULT(b);
+  Overlay v{.k = {a, a}};
+  out = v.p.x;
+  v = Overlay{.k = {b, b}};
+  return v.p.x;
+}

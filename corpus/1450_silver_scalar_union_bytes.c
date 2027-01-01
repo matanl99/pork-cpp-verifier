@@ -75,7 +75,6 @@ unsigned char byte_of(uint32_t v) {
 // expect: stone: not silver (error): read of union member 'b' reads bytes the active member 'b' does not write
 unsigned char other_byte(uint32_t v) {
   union B x = { .w = v };
-  // expect-warning: the assignment to 'x[0]' has no effect
   x.b[0] = 0;
   return x.b[1];
 }

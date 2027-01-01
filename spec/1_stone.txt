@@ -8165,9 +8165,10 @@ standard-layout structs ([class.mem]); that exception is not taken in this
 step: such a read is a Silver finding although it is defined (a known
 limit). In C it is a reinterpretation of the bytes (C11 6.5.2.3, footnote
 95); SLV-254 says what Silver checks there.
-To the flow (Bronze) a union is one place: a member names the union, a
-store to a member, also through a reference bound to it, keeps what the
-union held (its other bytes), and a read of any member reads all of it.
+To the flow (Bronze) a union is one place: a member, or a part of one
+(`u.p.x`, `u.k[i]`), names the union, a store to a member or a part, also
+through a reference bound to it, keeps what the union held (its other
+bytes), and a read of any member or part reads all of it.
 Rejected: a union with a pointer, reference, bit-field, volatile, atomic,
 library-type or non-trivial member, with a base or a member function, or
 with a user-provided constructor, destructor, copy or move (a defaulted

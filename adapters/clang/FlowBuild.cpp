@@ -633,10 +633,38 @@ class Builder {
     return std::to_string(v.getZExtValue());
   }
 
+  // STN-268: the union whose member a path of members and elements goes
+  // through (`v.p.x`, `v.k[i]`), or null.
+  const Expr* unionObject(const Expr* e) const {
+    while (true) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = dyn_cast<MemberExpr>(e)) {
+        if (m->isArrow()) return nullptr;
+        const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+        if (f != nullptr && f->getParent()->isUnion()) return m->getBase();
+        e = m->getBase();
+      } else if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+        e = a->getBase();
+      } else if (const auto* op = dyn_cast<CXXOperatorCallExpr>(e); elementAccess(op)) {
+        e = op->getArg(0);
+      } else {
+        return nullptr;
+      }
+    }
+  }
+
   std::optional<std::string> place(const Expr* e, bool& weak) {
     e = e->IgnoreParenImpCasts();
     if (const auto* d = dyn_cast<DeclRefExpr>(e); d != nullptr && bindingExpr(d) != nullptr)
       return place(bindingExpr(d), weak);
+    // STN-268: the members of a union share its bytes, so the union is one
+    // place: every part of a member names it, and a store to a part keeps
+    // the rest (C: the bytes past the member, the bytes read as another).
+    if (const Expr* u = unionObject(e)) {
+      auto base = place(u, weak);
+      if (base) weak = true;
+      return base;
+    }
     if (const auto* d = dyn_cast<DeclRefExpr>(e)) {
       const auto* vd = dyn_cast<VarDecl>(d->getDecl());
       if (vd == nullptr || !vd->hasLocalStorage()) return std::nullopt;
@@ -696,13 +724,6 @@ class Builder {
         }
       }
       if (!base) return std::nullopt;
-      // STN-268: the members of a union share its bytes. A member is the
-      // union as a whole, and a store to it keeps the rest (C: the bytes
-      // past the member, the bytes read as another member).
-      if (field->getParent()->isUnion()) {
-        weak = true;
-        return base;
-      }
       return *base + "." + fieldId(*field);
     }
     if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
