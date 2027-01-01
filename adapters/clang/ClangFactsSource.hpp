@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StackUsage.hpp"
 #include <map>
 #include <set>
 
@@ -105,6 +106,8 @@ struct UnitNotes {
   std::map<std::string, std::string> analysisFailures;
   bool forDelivery = false;
   bool stoneStrict = false;
+  bool linkNames = false;
+  StackGraph stackGraph;
   // SHD-2: the linker name of each delivered function -> its usrs.
   std::map<std::string, std::set<std::string>> symbols;
   DeliveryFacts delivery;
@@ -154,6 +157,11 @@ class ClangFactsSource : public IFactsSource {
   std::map<std::string, CppProbe> cppProbes;
   bool forDelivery = false;
   bool stoneStrict = false;
+  // SLV-250, SLV-251: give every function its linker names
+  // (FunctionFacts::linkNames) and collect the units' calls at the level of
+  // emitted code (stackGraph, merged over units, filled by collect()).
+  bool linkNames = false;
+  StackGraph stackGraph;
   // SHD-2, for a delivery: per source file, the linker name of each
   // delivered function -> its usrs.
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;

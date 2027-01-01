@@ -44,6 +44,7 @@ add_library(pork_core STATIC
   core/Flow.cpp
   core/Assumptions.cpp
   core/Receipt.cpp
+  core/StackUsage.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
 target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE ${PORK_WARNINGS})
@@ -191,7 +192,8 @@ add_library(pork_clang STATIC
   adapters/clang/FlowAggregates.cpp
   adapters/clang/Crtp.cpp
   adapters/clang/NativeInteger.cpp
-  adapters/clang/ClangFactsSource.cpp)
+  adapters/clang/ClangFactsSource.cpp
+  adapters/clang/StackGraph.cpp)
 target_include_directories(pork_clang PUBLIC adapters/clang)
 # contracts/pork_string.h ordagrant i pork (CTranslate, kPorkStringC): texten
 # hamnar i C-programmet och därmed i cachenyckeln.
@@ -324,6 +326,7 @@ add_executable(pork_unit_tests
   tests/unit/StoneTest.cpp
   tests/unit/OwnerSlotTest.cpp
   tests/unit/ReceiptTest.cpp
+  tests/unit/StackUsageTest.cpp
   tests/unit/ContractReadingsTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp
@@ -371,7 +374,7 @@ include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 # Exercise the adapter without pulling Clang into the core unit tests.
 add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp
-  tests/clang/TranslationHarnessTest.cpp)
+  tests/clang/TranslationHarnessTest.cpp tests/clang/StackGraphTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
 add_dependencies(pork_clang_tests exit_plans)
 gtest_discover_tests(pork_clang_tests)

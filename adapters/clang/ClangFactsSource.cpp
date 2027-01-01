@@ -35,6 +35,7 @@
 #include "WindowsCondition.hpp"
 #include "ViewType.hpp"
 #include "LibraryOrigin.hpp"
+#include "StackGraph.hpp"
 
 #include <clang/AST/DeclFriend.h>
 #include <clang/AST/ASTConsumer.h>
@@ -1910,6 +1911,13 @@ class Visitor : public DynamicRecursiveASTVisitor {
                                                                    : std::vector<std::string>{names.getName(fd)};
       }
     }
+    // SLV-250: the names its frame has in the .su files; a pattern is not
+    // emitted.
+    if (notes_.linkNames && !fd->isDependentContext()) {
+      ASTNameGenerator names(ctx_);
+      f.linkNames = isa<CXXConstructorDecl, CXXDestructorDecl>(fd) ? names.getAllManglings(fd)
+                                                                   : std::vector<std::string>{names.getName(fd)};
+    }
     f.required = hasAnnotation(*fd, Annotation::stone);
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
     f.trusted = hasAnnotation(*fd, Annotation::trusted);
@@ -2448,6 +2456,7 @@ class Consumer : public SemaConsumer {
     checkMarkPlacement(ctx);
     if (ctx.getDiagnostics().hasErrorOccurred()) return;
     collectTypeNames(ctx);
+    if (names_.linkNames) names_.stackGraph = pork::collectStackGraph(ctx);  // SLV-251
     names_.crtpBreaks = crtpBreaks(ctx);
     {  // STN-45: marks on declarations whose body this unit does not have.
       struct Marks : DynamicRecursiveASTVisitor {
@@ -3200,6 +3209,10 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
             : "the trust file entry 'type " + t + "' names no class template and no class in a system header in "
                   "the analysed sources, so it has no effect (STN-4)");
   }
+  if (linkNames) {
+    stackGraph.clear();
+    for (UnitNotes& n : namesPerFile) mergeStackGraph(stackGraph, std::move(n.stackGraph));
+  }
   if (forDelivery) {
     symbols.clear();
     delivery = {};
@@ -3233,6 +3246,7 @@ bool ClangFactsSource::runOne(const std::string& file, FactsMap& facts, std::vec
   names.cppSlice = cppSlice;
   names.forDelivery = forDelivery;
   names.stoneStrict = stoneStrict;
+  names.linkNames = linkNames;
   names.multipleUnits = files_.size() > 1;
   std::optional<TranslateOptions> translate = translate_;
   if (translate) {

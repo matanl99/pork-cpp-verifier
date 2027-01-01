@@ -547,6 +547,10 @@ struct FunctionFacts {
   // destructor has several); the receipt keeps it only where the library
   // defines one of them.
   std::vector<std::string> symbols;
+  // SLV-250: the function's linker names (a constructor or destructor has
+  // several), to find its frame in the .su files of --stack-usage; only
+  // filled when the run reads them, and empty for a template pattern.
+  std::vector<std::string> linkNames;
   std::map<std::string, std::string> receiptTypes;
   std::string file;  // visningsläget, som clang skriver det (kan vara relativt)
   // The class the function is a member of, qualified, a class template
