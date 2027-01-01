@@ -43,10 +43,10 @@ static uint64_t next(void) {
  * sig bara om nästan alla bytes är noll. */
 static unsigned zeroPermille = 900;
 
-/* Läge per körning: bytes med andelen nollor ovan, "små ord" (varje 8-byteord
- * 0..64 eller 0: storleksfält håller sina assume även i stora testramar)
- * eller bara nollor. */
-static int smallWords = 0, allZero = 0;
+/* Each run uses zeros, sparse bytes, small size fields or pairs of
+ * small signed integers in the same eight bytes (SLV-88). */
+static unsigned wordMode = 0;
+static int allZero = 0;
 
 void pork_fz_fill(void* p, unsigned long n) {
   unsigned char* b = (unsigned char*)p;
@@ -54,9 +54,17 @@ void pork_fz_fill(void* p, unsigned long n) {
     memset(b, 0, n);
     return;
   }
-  if (smallWords) {
+  if (wordMode) {
     for (unsigned long i = 0; i < n; i += 8) {
       uint64_t v = next() % 2 ? next() % 65 : 0;
+      if (wordMode == 4) {
+        /* Adjacent ints can differ in sign. A zero high half still
+         * allows small sizes in the same input. */
+        static const int32_t values[] = {0, 1, -1, 2};
+        uint32_t lo = (uint32_t)values[v % 4];
+        uint32_t hi = (uint32_t)values[v / 4 % 4];
+        v = ((uint64_t)hi << 32) | lo;
+      }
       unsigned long k = n - i < 8 ? n - i : 8;
       memcpy(b + i, &v, k);  /* little-endian: värdet i den låga delen */
     }
@@ -159,7 +167,7 @@ int main(int argc, char** argv) {
     zeroPermille = densities[next() % (sizeof densities / sizeof densities[0])];
     unsigned mode = (unsigned)(next() % 12);
     allZero = mode == 0;
-    smallWords = mode >= 1 && mode <= 4;
+    wordMode = mode <= 4 ? mode : 0;
     if (sigsetjmp(restart, 1) == 0) {
       struct itimerval t = {{0, 0}, {0, 20000}};
       setitimer(ITIMER_REAL, &t, 0);

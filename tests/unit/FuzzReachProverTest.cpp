@@ -99,6 +99,27 @@ std::string program(bool dead) {
   return p.replace(p.find("%DEAD%"), 6, d);
 }
 
+TEST(FuzzReachProver, AdjacentSignedIntsWithASmallSize) {
+  Fake other(kNoneReached);
+  auto o = options();
+  o.runs = 100000;
+  FuzzReachProver p(o, other);
+  const char* program = R"(#define PORK_REACH_f_pair 1
+struct pair { int data[2]; unsigned long size; };
+struct pair __VERIFIER_nondet_pair(void);
+void pork_harness(void) {
+  struct pair a = __VERIFIER_nondet_pair();
+  __CPROVER_assume(a.size == 2 && a.data[0] == -1 && a.data[1] == 2);
+  __CPROVER_assert(0, "pork: reached f_pair 0");
+}
+)";
+  auto r = p.prove(program);
+  ASSERT_TRUE(r);
+  ASSERT_EQ(r->size(), 1u);
+  EXPECT_EQ(r->front().description, "pork: reached f_pair 0");
+  EXPECT_EQ(other.calls, 0);
+}
+
 TEST(FuzzReachProver, AllReachedIsTheAnswer) {
   Fake cbmc(std::unexpected(ProverError{"cbmc timed out", true}));
   FuzzReachProver p(options(), cbmc);
