@@ -1195,8 +1195,19 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
       if (auto place = vectorPlace(c->getArg(mem->pointer), fd_.getASTContext())) {
         if (!mem->store) return;
         // The elements the position points into: `b.data()` of `b.data() +
-        // k`, the array of `b + k` and `&b[k]`, or the element `&b[k]`.
-        const Expr* to = place->position->IgnoreParens();
+        // k`, the array of `b + k` and `&b[k]`, or the element `&b[k]`. An
+        // array named as the position (`(__m128i*)b`) keeps its decay to a
+        // pointer: only the casts above it are skipped.
+        auto skipCasts = [](const Expr* e) {
+          e = e->IgnoreParens();
+          for (const auto* ic = dyn_cast<ImplicitCastExpr>(e);
+               ic != nullptr && (ic->getCastKind() == CK_BitCast || ic->getCastKind() == CK_NoOp);
+               ic = dyn_cast<ImplicitCastExpr>(e))
+            e = ic->getSubExpr()->IgnoreParens();
+          return e;
+        };
+        const Expr* to = skipCasts(c->getArg(mem->pointer));
+        if (const auto* cast = dyn_cast<ExplicitCastExpr>(to)) to = skipCasts(cast->getSubExpr());
         if (const auto* b = dyn_cast<BinaryOperator>(to); b != nullptr && b->isAdditiveOp())
           to = b->getLHS()->IgnoreParens();
         else if (const auto* u = dyn_cast<UnaryOperator>(to); u != nullptr && u->getOpcode() == UO_AddrOf)

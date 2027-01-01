@@ -68,6 +68,53 @@ bool store_low() {
   return f[0] == 0.0f && f[1] == 0.0f && f[2] == 2.5f;
 }
 
+// An array named as the position, decayed, with and without a cast, and
+// at b + k; also an array parameter and a field.
+// rules: STN-273, SLV-262
+// expect: silver
+int decayed_array(__m128i v) {
+  PORK_POST(int r, r == 0x01010101);
+  std::uint32_t l[4] = {0, 0, 0, 0};
+  _mm_storeu_si128((__m128i*)l, _mm_set1_epi8(1));
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(l), _mm_set1_epi8(1));
+  (void)v;
+  return static_cast<int>(l[3]);
+}
+
+// rules: STN-273, SLV-262
+// expect: silver
+bool decayed_floats() {
+  PORK_POST(bool r, r);
+  float f[8] = {};
+  _mm_storeu_ps(f + 4, _mm_set1_ps(2.0f));
+  _mm_storeu_ps(f, _mm_set1_ps(1.0f));
+  return f[0] == 1.0f && f[7] == 2.0f;
+}
+
+// rules: STN-273, SLV-262
+// expect: silver
+void into_array_parameter(std::int32_t (&a)[4], __m128i v) { _mm_storeu_si128((__m128i*)a, v); }
+
+// The store through a decayed array writes it: one array as both
+// arguments is two views of it.
+// rules: STN-273, SLV-262
+// expect: silver
+void copy_arrays(std::int32_t (&to)[4], const std::int32_t (&from)[4]) {
+  _mm_storeu_si128((__m128i*)to, _mm_loadu_si128((const __m128i*)from));
+}
+
+// rules: STN-273
+// expect: not-stone: may be the same object and one is changed
+void array_onto_itself(std::int32_t (&a)[4]) { copy_arrays(a, a); }
+
+struct Lanes {
+  std::int32_t l[4];
+};
+
+// rules: STN-273, SLV-262
+// expect: silver
+void into_array_field(Lanes& x, __m128i v) { _mm_storeu_si128((__m128i*)x.l, v); }
+
 // A std::vector is a buffer of its size at the call.
 // rules: STN-273, SLV-262
 // expect: silver: assuming std::vector size <= 16, std::vector::size, type std::allocator, type std::vector
