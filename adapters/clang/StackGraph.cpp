@@ -44,19 +44,32 @@ class Graph {
     return it->second;
   }
 
-  void call(StackNode& from, const FunctionDecl* callee, SourceLocation at) {
+  void call(StackNode& from, const FunctionDecl* callee, SourceLocation at, std::string unknown = {}) {
     StackCall c;
-    if (callee != nullptr) {
+    if (callee != nullptr && unknown.empty()) {
       node(*callee);
       c.usr = usrOf(*callee);
     }
-    PresumedLoc p = ctx_.getSourceManager().getPresumedLoc(ctx_.getSourceManager().getExpansionLoc(at));
-    if (p.isValid()) {
-      c.file = p.getFilename();
-      c.line = p.getLine();
-      c.column = p.getColumn();
-    }
+    c.unknown = std::move(unknown);
+    place(at, c.file, c.line, c.column);
     from.calls.push_back(std::move(c));
+  }
+
+  // SLV-257: a place in from's body that starts a thread running entry
+  // (nullptr: not known).
+  void thread(StackNode& from, const FunctionDecl* entry, SourceLocation at) {
+    StackThread t;
+    if (entry != nullptr) {
+      node(*entry);
+      t.entry = usrOf(*entry);
+    }
+    place(at, t.file, t.line, t.column);
+    from.threads.push_back(std::move(t));
+  }
+
+  bool inSystemHeader(SourceLocation at) const {
+    const SourceManager& sm = ctx_.getSourceManager();
+    return sm.isInSystemHeader(sm.getExpansionLoc(at));
   }
 
   void define(const FunctionDecl& fd);
@@ -64,6 +77,14 @@ class Graph {
   StackGraph take() { return std::move(graph_); }
 
  private:
+  void place(SourceLocation at, std::string& file, unsigned& line, unsigned& column) const {
+    PresumedLoc p = ctx_.getSourceManager().getPresumedLoc(ctx_.getSourceManager().getExpansionLoc(at));
+    if (!p.isValid()) return;
+    file = p.getFilename();
+    line = p.getLine();
+    column = p.getColumn();
+  }
+
   ASTContext& ctx_;
   ASTNameGenerator names_;
   StackGraph graph_;
@@ -75,6 +96,38 @@ bool contractCall(const FunctionDecl& fd) {
               A::dependsResult, A::loopInvariant})
     if (hasAnnotation(fd, a)) return true;
   return false;
+}
+
+bool threadClass(const CXXRecordDecl* rd) {
+  if (rd == nullptr || !rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+  return rd->getName() == "thread" || rd->getName() == "jthread";
+}
+
+// SLV-257: the function a thread runs, from the callable it is given: a
+// function named directly (also as &f) or a lambda expression; else nullptr.
+const FunctionDecl* threadEntry(const Expr* e) {
+  for (;;) {
+    e = e->IgnoreImplicit()->IgnoreParens();
+    if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(e)) e = m->getSubExpr();
+    else if (const auto* b = dyn_cast<CXXBindTemporaryExpr>(e)) e = b->getSubExpr();
+    else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_AddrOf) e = u->getSubExpr();
+    else break;
+  }
+  if (const auto* l = dyn_cast<LambdaExpr>(e)) return l->getCallOperator();
+  if (const auto* d = dyn_cast<DeclRefExpr>(e)) return dyn_cast<FunctionDecl>(d->getDecl());
+  return nullptr;
+}
+
+// SLV-257: std::async, and get() or wait() of a std::future or
+// std::shared_future: a deferred task may run on the calling stack.
+bool deferredCall(const FunctionDecl& fd) {
+  if (fd.getIdentifier() == nullptr) return false;
+  if (!isa<CXXMethodDecl>(fd)) return fd.isInStdNamespace() && fd.getName() == "async";
+  const CXXRecordDecl* rd = cast<CXXMethodDecl>(fd).getParent();
+  if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr ||
+      (rd->getName() != "future" && rd->getName() != "shared_future"))
+    return false;
+  return fd.getName() == "get" || fd.getName() == "wait";
 }
 
 // The calls in one body. A lambda's body is its call operator's, a node of
@@ -125,8 +178,20 @@ class Calls : public DynamicRecursiveASTVisitor {
          callee->getName() == "as_const" || callee->getName() == "addressof" || callee->getName() == "forward_like" ||
          callee->getName() == "__addressof"))
       return true;
+    if (callee != nullptr && deferredCall(*callee)) {
+      graph_.call(node_, callee, e->getBeginLoc(), "a deferred task may run on this stack");
+      return true;
+    }
     if (const auto* m = dyn_cast<CXXMemberCallExpr>(e)) {
       const CXXMethodDecl* md = m->getMethodDecl();
+      // SLV-159: `workers.emplace_back(f, args...)` on a std::vector of
+      // threads starts one where it stands.
+      if (md != nullptr && md->getIdentifier() != nullptr && md->getName() == "emplace_back" && e->getNumArgs() > 0 &&
+          !graph_.inSystemHeader(e->getBeginLoc()))
+        if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+            spec != nullptr && spec->isInStdNamespace() && spec->getName() == "vector" && spec->getTemplateArgs().size() > 0 &&
+            threadClass(spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl()))
+          graph_.thread(node_, threadEntry(e->getArg(0)), e->getBeginLoc());
       if (md != nullptr && md->isVirtual() && md->getDevirtualizedMethod(m->getImplicitObjectArgument(), false) == nullptr)
         callee = nullptr;
     }
@@ -136,6 +201,10 @@ class Calls : public DynamicRecursiveASTVisitor {
   bool VisitCXXConstructExpr(CXXConstructExpr* e) override {
     const CXXConstructorDecl* c = e->getConstructor();
     if (c != nullptr && !c->isTrivial()) graph_.call(node_, c, e->getBeginLoc());
+    // SLV-257: a std::thread or std::jthread constructed from a callable.
+    if (c != nullptr && threadClass(c->getParent()) && !c->isCopyOrMoveConstructor() && e->getNumArgs() > 0 &&
+        !graph_.inSystemHeader(e->getBeginLoc()))
+      graph_.thread(node_, threadEntry(e->getArg(0)), e->getBeginLoc());
     return true;
   }
   bool VisitCXXNewExpr(CXXNewExpr* e) override {
@@ -185,6 +254,7 @@ void Graph::define(const FunctionDecl& fd) {
   }
   // Source order, so that the first unknown on a path is the same every run.
   std::ranges::stable_sort(n.calls, {}, [](const StackCall& c) { return std::tie(c.file, c.line, c.column); });
+  std::ranges::stable_sort(n.threads, {}, [](const StackThread& t) { return std::tie(t.file, t.line, t.column); });
 }
 
 class Bodies : public DynamicRecursiveASTVisitor {

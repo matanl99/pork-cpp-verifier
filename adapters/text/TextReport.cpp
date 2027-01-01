@@ -180,13 +180,43 @@ std::vector<std::string> helpIds(const Verdict& v) {
   return ids;
 }
 
-// SLV-253: the stack line of a Silver verdict with --stack-usage, else "".
+// SLV-253, SLV-256: whether the verdict shows its stack: a Silver one, and
+// one that only the stack limit made not silver.
+bool stackShown(const Verdict& v) {
+  return !v.stackFrom.empty() && (v.kind == Verdict::Kind::silver ||
+                                  (v.kind == Verdict::Kind::stone && notSilverKind(v.reason) == "stack limit"));
+}
+
+// SLV-253: the stack line of a Silver verdict with --stack-usage, else "";
+// SLV-257: then a line per place that starts a thread.
 std::string stackLine(const Verdict& v) {
-  if (v.stackFrom.empty() || v.kind != Verdict::Kind::silver) return {};
-  if (!v.stackBound) return "stack unknown (" + v.stackUnknown + ")";
-  std::string line = "stack <= " + std::to_string(*v.stackBound) + " bytes (frames from " + v.stackFrom;
-  if (v.sizeBound != 0) line += ", up to " + std::to_string(v.sizeBound) + " elements";
-  return line + ")";
+  if (!stackShown(v)) return {};
+  std::string line;
+  if (!v.stackBound) {
+    line = "stack unknown (" + v.stackUnknown + ")";
+  } else {
+    line = "stack <= " + std::to_string(*v.stackBound) + " bytes (frames from " + v.stackFrom;
+    if (v.sizeBound != 0) line += ", up to " + std::to_string(v.sizeBound) + " elements";
+    line += ")";
+  }
+  for (const ThreadStack& t : v.threads)
+    line += "\n  thread at " + threadPlace(t) + ": " +
+            (t.bytes ? "stack <= " + std::to_string(*t.bytes) + " bytes (frames from " + v.stackFrom + ")"
+                     : "stack unknown (" + t.unknown + ")");
+  return line;
+}
+
+// SLV-257: the threads in JSON, empty unless the stack is shown.
+template <typename Shown>
+std::string threadsJson(const Verdict& v, const Shown& shown) {
+  std::string out = "[";
+  if (stackShown(v))
+    for (const ThreadStack& t : v.threads)
+      out += std::string(out.size() > 1 ? ", " : "") + "{\"location\": " + jsonString(shown(t.location)) +
+             ", \"function\": " + (t.function.empty() ? std::string("null") : jsonString(t.function)) +
+             ", \"stack_bound\": " + (t.bytes ? std::to_string(*t.bytes) : std::string("null")) +
+             ", \"stack_unknown\": " + (t.bytes ? std::string("null") : jsonString(t.unknown)) + "}";
+  return out + "]";
 }
 
 std::string helpSuffix(const Verdict& v) {
@@ -219,6 +249,20 @@ std::string TextReport::displayPath(const std::string& file) const {
   if (!cwd_.empty() && file.size() > cwd_.size() + 1 && file.starts_with(cwd_) && file[cwd_.size()] == '/')
     return file.substr(cwd_.size() + 1);
   return file;
+}
+
+// The files in text (a reason, a stack line) as displayPath shows them:
+// each file given on the command line as given, one under the working
+// directory relative to it.
+std::string TextReport::shownPaths(std::string text) const {
+  auto replaceAll = [&](const std::string& from, const std::string& to) {
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+      text.replace(at, from.size(), to);
+  };
+  for (const auto& [file, shown] : given_)
+    if (file != shown) replaceAll(file + ":", shown + ":");
+  if (!cwd_.empty()) replaceAll(" " + cwd_ + "/", " ");
+  return text;
 }
 
 std::string TextReport::displayLocation(const std::string& location) const {
@@ -342,6 +386,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   const bool gold = gold_ && v.kind == Verdict::Kind::silver && v.gold.status == GoldResult::Status::proved;
   const bool diamond = diamond_ && gold && v.diamond && v.diamond->proved;
   VerdictParts p = verdictParts(v, f.requirements, look, gold, diamond);
+  if (stackShown(v)) p.rest = shownPaths(p.rest);  // SLV-256: `thread at <file>:<line>`
   if (inductionStats_) {
     loopsSeen_ += v.loopsSeen;
     loopsMatched_ += v.loopsMatched;
@@ -419,7 +464,11 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   const std::optional<Limit> limit =
       v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit, v.stop) : std::nullopt;
   if (aiOutput_) {
-    if (std::string stack = stackLine(v); !stack.empty()) p.rest += "; " + stack;
+    if (std::string stack = shownPaths(stackLine(v)); !stack.empty()) {
+      for (std::size_t at = stack.find("\n  "); at != std::string::npos; at = stack.find("\n  ", at))
+        stack.replace(at, 3, "; ");
+      p.rest += "; " + stack;
+    }
     const bool reached = diamond_ ? diamond : gold_ ? gold : silver_ ? v.kind == Verdict::Kind::silver : v.isStone();
     std::string text = leading(look, p.mark);
     if (p.noAnswer) text += std::string(emoji(Mark::timeout)) + ' ';
@@ -442,7 +491,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         out_ << '\n' << witness;
       }
     }
-    if (std::string stack = stackLine(v); !stack.empty()) out_ << "\n  " << stack;
+    if (std::string stack = shownPaths(stackLine(v)); !stack.empty()) out_ << "\n  " << stack;
     // GLD-8: what the guard of a declared exit admits; no level.
     if (gold_ && v.kind == Verdict::Kind::silver) {
       using E = Verdict::ExitGuard;
@@ -489,6 +538,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   }
   if (json_ != nullptr) {
     VerdictParts plain = verdictParts(v, f.requirements, Look{false, style_, true}, gold, diamond);
+    if (stackShown(v)) plain.rest = shownPaths(plain.rest);
     std::ostringstream loc;
     where(loc, f.file, f.line, f.column);
     std::string at = loc.str();
@@ -510,8 +560,9 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
            << (v.stackFrom.empty() ? std::string()
                                    : ", \"stack_bound\": " + (v.stackBound ? std::to_string(*v.stackBound) : std::string("null")) +
                                          ", \"stack_unknown\": " +
-                                         (v.kind == Verdict::Kind::silver && !v.stackBound ? jsonString(v.stackUnknown)
-                                                                                         : std::string("null")))
+                                         (stackShown(v) && !v.stackBound ? jsonString(v.stackUnknown)
+                                                                         : std::string("null")) +
+                                         ", \"threads\": " + threadsJson(v, [&](const std::string& at) { return shownPaths(" " + at).substr(1); }))
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
     // Each text once, as the full form shows it; the kind from the text,

@@ -283,3 +283,52 @@ TEST(StackUsage, SummaryCommentsToTheEndOfTheLine) {
   EXPECT_EQ(summary.inserted, 64U);
   EXPECT_EQ(summary.sizes.at("memchr"), 32U);
 }
+
+// SLV-257: the places that start a thread in a root's own body: the entry's
+// bound plus the start routine's use; unknown without a `thread` line, with
+// the entry's reason, for an unknown entry, and when the sum does not fit.
+// A deferred task's call is unknown with its reason (SLV-257).
+TEST(StackUsage, ThreadBoundsAndUnknowns) {
+  pork::StackGraph g;
+  g["leaf"] = body("leaf", "_Z4leafi");
+  g["inl"] = body("inl", "_Z3inlv");
+  g["huge"] = body("huge", "_Z4hugev");
+  g["run"] = body("run", "_Z3runv");
+  g["run"].threads = {pork::StackThread{"leaf", "a.cpp", 3, 1}, pork::StackThread{"inl", "a.cpp", 4, 1},
+                      pork::StackThread{"", "a.cpp", 5, 1}, pork::StackThread{"huge", "a.cpp", 6, 1}};
+  g["fetch"] = body("fetch", "_Z5fetchv");
+  g["fetch"].calls.push_back(pork::StackCall{"", "a.cpp", 9, 1, "a deferred task may run on this stack"});
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z4leafi\t264\tstatic\na.cpp:2:_Z3runv\t40\tstatic\n"
+                                     "a.cpp:7:_Z4hugev\t18446744073709550987\tstatic\na.cpp:8:_Z5fetchv\t8\tstatic\n",
+                             "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 64\n", "stack.txt"));
+  auto noLine = pork::stackBounds(g, frames, {}, summary, {}, {"run"}, "DIR").at("run");
+  EXPECT_EQ(noLine.bytes, 168U);  // the threads are not in run's own bound
+  ASSERT_EQ(noLine.threads.size(), 4U);
+  EXPECT_EQ(noLine.threads[0], (pork::ThreadStack{"a.cpp:3", std::nullopt, "no bound for the thread start routine"}));
+
+  ASSERT_FALSE(pork::addStackSummary(summary, "thread 1024\n", "stack.txt"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"run", "fetch"}, "DIR");
+  const auto& t = b.at("run").threads;
+  EXPECT_EQ(t[0], (pork::ThreadStack{"a.cpp:3", 392U + 1024U, ""}));
+  EXPECT_EQ(t[1], (pork::ThreadStack{"a.cpp:4", std::nullopt, "no frame for inl"}));
+  EXPECT_EQ(t[2], (pork::ThreadStack{"a.cpp:5", std::nullopt, "the thread's function is not known"}));
+  EXPECT_EQ(t[3], (pork::ThreadStack{"a.cpp:6", std::nullopt, "bound too large"}));
+  EXPECT_TRUE(b.at("run").assumptions.contains("the thread start routine uses <= 1024"));
+  EXPECT_EQ(b.at("fetch").unknown, "a deferred task may run on this stack");
+
+  // A caller is charged the places of what it reaches, named by function,
+  // also those a thread's entry starts, each once; its own first.
+  g["leaf"].threads = {pork::StackThread{"huge", "b.cpp", 2, 1}};
+  g["outer"] = body("outer", "_Z5outerv", {to("run", 1), to("run", 2)});
+  g["outer"].threads = {pork::StackThread{"leaf", "a.cpp", 30, 1}};
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:29:_Z5outerv\t8\tstatic\n", "a.su"));
+  auto o = pork::stackBounds(g, frames, {}, summary, {}, {"outer"}, "DIR").at("outer").threads;
+  ASSERT_EQ(o.size(), 6U);
+  EXPECT_EQ(pork::threadPlace(o[0]), "a.cpp:30");
+  EXPECT_EQ(pork::threadPlace(o[1]), "a.cpp:3 (in run)");
+  EXPECT_EQ(pork::threadPlace(o[5]), "b.cpp:2 (in leaf)");
+  EXPECT_EQ(o[5].unknown, "bound too large");
+}

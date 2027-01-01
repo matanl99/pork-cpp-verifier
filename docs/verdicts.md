@@ -96,7 +96,14 @@ none.
 - **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.
 - **`stack_bound`** and **`stack_unknown`**, only with `--stack-usage`: the
   stack bound in bytes and null, or null and why there is none, for a
-  Silver verdict and above; both null below Silver (SLV-253).
+  Silver verdict and above and for one that only `--stack-limit` made
+  `not silver (stack limit)`; both null below Silver otherwise (SLV-253,
+  SLV-256).
+- **`threads`**, only with `--stack-usage`: one object per place in the
+  function, or in what it reaches, that starts a thread, with `location`,
+  `function` (null for the function's own places), `stack_bound` and
+  `stack_unknown` as above, for the thread's own stack; empty where the
+  stack fields are null (SLV-257).
 - **`no_answer`**: the prover gave no answer (`not silver (no answer)`).
 - **`assuming`**: every assumption in its full form, as the trust files name
   them, each with its kind:

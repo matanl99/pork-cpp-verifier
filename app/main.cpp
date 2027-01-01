@@ -56,6 +56,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 #include <array>
 #include <expected>
@@ -306,6 +307,15 @@ llvm::cl::opt<std::string> stackSummaryFile(
     llvm::cl::desc("Stack summary data added to summaries/stack.txt, overriding its lines (SLV-251); needs "
                    "--stack-usage"),
     llvm::cl::value_desc("file"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> stackLimitOpt(
+    "stack-limit",
+    llvm::cl::desc("A Silver function whose stack bound is over <bytes> (or K, M), or unknown, is not silver "
+                   "(SLV-256); needs --stack-usage"),
+    llvm::cl::value_desc("bytes"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> threadStackOpt(
+    "thread-stack",
+    llvm::cl::desc("The stack of a thread the program starts, for --stack-limit, by default 8M (SLV-257)"),
+    llvm::cl::value_desc("bytes"), llvm::cl::cat(category));
 llvm::cl::list<std::string> onlyDirs(
     "only", llvm::cl::desc("Report (and prove) only functions in files under <dir>; repeatable"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(category));
@@ -1196,10 +1206,36 @@ struct RunInputs {
 
 // SLV-250, SLV-251: the frames under --stack-usage and the stack summary
 // data. An error is a message that stops the analysis.
+// SLV-256: N, NK or NM bytes, more than 0 and within 64 bits.
+std::optional<std::uint64_t> stackBytes(std::string_view text) {
+  std::uint64_t scale = 1;
+  if (text.ends_with('K')) scale = 1024;
+  else if (text.ends_with('M')) scale = 1024 * 1024;
+  if (scale != 1) text.remove_suffix(1);
+  if (text.empty() || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
+  std::uint64_t n = 0;
+  auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), n);
+  if (ec != std::errc{} || end != text.data() + text.size() || n == 0) return std::nullopt;
+  std::uint64_t bytes = 0;
+  if (__builtin_mul_overflow(n, scale, &bytes)) return std::nullopt;
+  return bytes;
+}
+
 std::optional<std::string> loadStackInputs(pork::StackOptions& stack) {
+  if (!threadStackOpt.empty() && stackLimitOpt.empty()) return "--thread-stack needs --stack-limit";
   if (stackUsageDir.empty()) {
     if (!stackSummaryFile.empty()) return "--stack-summary needs --stack-usage";
+    if (!stackLimitOpt.empty()) return "--stack-limit needs --stack-usage";
     return std::nullopt;
+  }
+  if (!stackLimitOpt.empty()) {
+    stack.limit = stackBytes(stackLimitOpt);
+    if (!stack.limit) return "--stack-limit " + stackLimitOpt + ": not a number of bytes (N, NK or NM, more than 0)";
+  }
+  if (!threadStackOpt.empty()) {
+    auto bytes = stackBytes(threadStackOpt);
+    if (!bytes) return "--thread-stack " + threadStackOpt + ": not a number of bytes (N, NK or NM, more than 0)";
+    stack.threadStack = *bytes;
   }
   const std::string& dir = stackUsageDir;
   if (!llvm::sys::fs::is_directory(dir)) return "--stack-usage " + dir + ": not a directory";

@@ -5363,7 +5363,7 @@ frame size)`; the line `stack memchr 64` gives a number and the assumption
 `assuming stack of memchr <= 64`.
 
 SLV-256  A stack limit (--stack-limit)
-Planned. --stack-limit=N, with N a number of bytes or a number followed by
+--stack-limit=N, with N a number of bytes or a number followed by
 K or M (times 1024 or 1024 * 1024), needs --stack-usage; without it, or
 with an N of another form, 0 or one that does not fit in 64 bits, the
 analysis stops with exit code 2.
@@ -5380,7 +5380,7 @@ is: it is checked by its own bound, in which a callee without a frame of
 its own counts 0 (SLV-251 (b)) while that callee alone has none.
 A verdict that fails the limit, or a thread limit (SLV-257), shall be
 `stone: not silver (stack limit)` with every failure, its own first, then
-its threads in source order, joined by `; `:
+its threads in the order of SLV-257, joined by `; `:
     stack bound B bytes exceeds --stack-limit N
     no stack bound with --stack-limit N: <the reason of SLV-251>
 It keeps its assumptions and loses the level, as any not silver verdict;
@@ -5394,8 +5394,8 @@ the bounds nor their assumptions.
 The bound is an upper bound: a function over the limit may never use that
 much, and the finding says only that Pork cannot show it stays within N.
 
-SLV-257  Thread stacks
-Planned. With --stack-usage, each place in a Silver function that starts
+SLV-257  Thread stacks  [test: StackGraph.ThreadPlacesAndDeferredTasks, StackUsage.ThreadBoundsAndUnknowns]
+With --stack-usage, each place in a Silver function that starts
 a thread in a form that already reaches Silver gets a thread bound: a
 local std::thread joined right after (STN-249, SLV-159), a local
 std::jthread (STN-206) and the vector of std::jthread filled with
@@ -5416,18 +5416,23 @@ The constructing function's own bound does not include G, which runs on
 the other stack; the constructor's own calls into the library (in
 libstdc++ std::thread::_M_start_thread, which has no body) need stack lines
 as any function without a body (SLV-251 (c)).
-Under the constructing function's verdict, after its stack line, there
-shall be one line per place, in source order:
+Every run of F starts the threads of every place that F reaches: in its
+own body, in each function it calls (directly or not), and in the entry of
+each thread those start. Under F's verdict, after its stack line, there
+shall be one line per such place, each once, F's own places first and then
+the others, each group in source order, a place outside F's body naming
+its function:
     thread at <file>:<line>: stack <= B bytes (frames from DIR)
-    thread at <file>:<line>: stack unknown (<reason>)
-and in JSON `threads`, a list of objects with `location`, `stack_bound`
-and `stack_unknown` (one of them null), present with --stack-usage.
+    thread at <file>:<line> (in G): stack unknown (<reason>)
+and in JSON `threads`, a list of objects with `location`, `function` (null
+for F's own places), `stack_bound` and `stack_unknown` (one of them
+null), present with --stack-usage.
 --thread-stack=N, in the forms of SLV-256, is the size of a thread's
 stack, by default 8M (glibc's usual default for a new thread, which
 follows the stack limit of the process); it needs --stack-limit (exit
 code 2 otherwise). With --stack-limit, a place whose thread bound is larger
-than the thread stack or unknown is a failure of its constructing function
-(SLV-256), with the assumption `assuming thread stacks of <bytes> bytes`:
+than the thread stack or unknown is a failure of every function that
+reaches it, its constructing function and each caller (SLV-256), with the assumption `assuming thread stacks of <bytes> bytes`:
     thread at <file>:<line>: stack bound B bytes exceeds the thread stack S
     thread at <file>:<line>: no stack bound for the thread: <reason>
 Without --stack-limit the thread lines are shown and nothing is checked.

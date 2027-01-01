@@ -151,6 +151,21 @@ yet, so without an `inserted` line every bound is unknown. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.
 
+Each place in such a function that starts a thread (a local std::thread
+joined right after, a local std::jthread, `emplace_back` on a vector of
+std::jthread) gets a line `thread at <file>:<line>: stack <= B bytes`
+for the thread's own stack: the entry function's bound plus the start
+routine's use, the summary line `thread <bytes>`. A caller gets the lines
+of every place it reaches, too, as `thread at <file>:<line> (in F)`. A function that reaches
+std::async or a future's get() or wait() has no bound: a deferred task
+may run on its stack.
+
+`--stack-limit=<bytes>` (also `K` or `M`) makes a Silver, Gold or Diamond
+verdict whose bound is over the limit, or unknown, or one of whose threads
+needs more than `--thread-stack=<bytes>` (8M by default), into
+`not silver (stack limit)`, naming every failure; the stack lines stay.
+Each function is checked by its own bound (SLV-256, SLV-257).
+
 Diagnostics and broken requirements go to stderr.
 
 **Exit status:** 0 when no requirement is broken, 1 when at least one is

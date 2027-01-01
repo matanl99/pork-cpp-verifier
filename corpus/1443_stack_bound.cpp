@@ -47,7 +47,8 @@ int inl(int x) {
 // 40 + max(128, 72, 8 + (0 + 128)).
 // rules: SLV-251, SLV-253
 // expect-stack: <= 176 bytes (frames from
-// expect: silver: has every frame (no frame for inl), compiler-inserted calls use <= 64
+// The assumptions are sorted, and the frames' path comes first or not.
+// expect: silver: has every frame (no frame for inl)
 int outer(int x) {
   PORK_PRE(x < 1000);
   return inl(x);

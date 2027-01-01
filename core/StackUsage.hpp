@@ -56,13 +56,26 @@ struct StackCall {
   std::string file;       // where the call is, as clang writes it
   unsigned line = 0;
   unsigned column = 0;
+  // SLV-257: a call whose stack is unknown for a reason of its own (std::async
+  // or a future's get() or wait(): a deferred task may run there); usr empty.
+  std::string unknown{};
   auto operator<=>(const StackCall&) const = default;
+};
+// SLV-257: a place that starts a thread: the entry G (usr of the function
+// or of the lambda's call operator; empty when not known) and where.
+struct StackThread {
+  std::string entry;
+  std::string file;
+  unsigned line = 0;
+  unsigned column = 0;
+  auto operator<=>(const StackThread&) const = default;
 };
 struct StackNode {
   std::string name;                    // qualified, for messages
   std::vector<std::string> linkNames;  // as FunctionFacts::linkNames
   bool defined = false;                // some unit has its body
   std::vector<StackCall> calls;        // in source order; only when defined
+  std::vector<StackThread> threads{};  // SLV-257, in source order; only when defined
 };
 using StackGraph = std::map<std::string, StackNode>;
 
@@ -75,10 +88,12 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit);
 // without a definition (by a linker name, or the plain name of a C
 // function), `inserted <bytes>` for the routines the compiler inserts. A
 // # starts a comment to the end of the line; a line with only spaces or a
-// comment is skipped.
+// comment is skipped. SLV-257: `thread <bytes>` for the thread start
+// routine.
 struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> sizes;
   std::optional<std::uint64_t> inserted;
+  std::optional<std::uint64_t> thread{};
 };
 std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file);
 // summaries/stack.txt, built into the binary.
@@ -92,10 +107,25 @@ struct StackTarget {
 
 // SLV-253: a bound in bytes, or why there is none; the assumptions it rests
 // on (without `assuming `).
+// SLV-257: the bound of one place that starts a thread, at file:line.
+struct ThreadStack {
+  std::string location;
+  std::optional<std::uint64_t> bytes;
+  std::string unknown;
+  std::string function{};  // the function whose body has the place, when not the root's
+  bool operator==(const ThreadStack&) const = default;
+};
+// `<file>:<line>`, and ` (in F)` for a place in another function.
+inline std::string threadPlace(const ThreadStack& t) {
+  return t.function.empty() ? t.location : t.location + " (in " + t.function + ")";
+}
 struct StackBound {
   std::optional<std::uint64_t> bytes;
   std::string unknown;
   std::set<std::string> assumptions;
+  // SLV-257: the places that start a thread when the root runs, its own
+  // first; their assumptions are in `assumptions`.
+  std::vector<ThreadStack> threads{};
   bool operator==(const StackBound&) const = default;
 };
 

@@ -128,8 +128,10 @@ These are not covered by any verdict.
   clang's `-fstack-usage`, a Silver verdict reports a bound on the stack one
   call uses, or why it is unknown (SLV-250 to SLV-253). It is a number, not a
   check against a limit, and it needs the sizes of library functions and
-  compiler-inserted routines from `--stack-summary`. Planned: `--stack-limit`
-  as a finding and the stacks of std::thread entries (SLV-256, SLV-257).
+  compiler-inserted routines from `--stack-summary`. `--stack-limit=N` makes
+  a bound over N, or an unknown one, `not silver (stack limit)`, and each
+  place that starts a std::thread or std::jthread gets the bound of the
+  thread's stack, checked against `--thread-stack` (SLV-256, SLV-257).
 - **Resource exhaustion.** Allocation failure and other out-of-memory
   conditions are not modelled.
 - **I/O, the operating system, time.** These are reachable only through

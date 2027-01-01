@@ -2,6 +2,7 @@
 
 #include "Assumptions.hpp"
 #include "Flow.hpp"
+#include "StackUsage.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -981,6 +982,8 @@ struct Verdict {
   std::string stackFrom{};
   std::optional<std::uint64_t> stackBound{};
   std::string stackUnknown{};
+  // SLV-257: the places in the body that start a thread, with their bounds.
+  std::vector<ThreadStack> threads{};
   // DIA-8 (--silver-via-equivalent): Silver for every length through the
   // round comparison with this reference (its name), where the function's
   // own proof was bounded: `silver (via PORK_EQUIVALENT(ref))`.

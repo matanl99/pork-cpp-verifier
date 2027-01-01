@@ -266,6 +266,61 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
   }
 
+  // SLV-250 to SLV-253, SLV-257: the stack bound of each Silver verdict in
+  // scope and of the threads it starts, all computed from the verdicts
+  // before SLV-256 changes any level.
+  std::map<std::string, StackBound> bounds;
+  std::set<std::string> stackShown;
+  if (!stack.dir.empty()) {
+    std::map<std::string, unsigned> rounds;
+    std::vector<std::string> roots;
+    for (const auto& [usr, v] : verdict) {
+      if (v.kind != Verdict::Kind::silver) continue;
+      // SLV-252: only the function's own proof gives a depth, not an
+      // equivalence (DIA-8).
+      if (v.silverVia.empty() && v.proofRounds != 0) rounds[usr] = v.proofRounds;
+      if (auto f = facts->find(usr); f != facts->end() && inScope(f->second)) roots.push_back(usr);
+    }
+    const StackGraph* graph = source.stackGraph();
+    if (graph != nullptr) bounds = stackBounds(*graph, stack.frames, rounds, stack.summary, stack.target, roots, stack.dir);
+    for (const std::string& usr : roots) {
+      stackShown.insert(usr);
+      if (!bounds.contains(usr)) bounds[usr] = StackBound{std::nullopt, "no call graph", {}};
+    }
+    // SLV-256: a bound over the limit, or unknown, makes the verdict not
+    // silver; each function by its own bound, its own failure first, then
+    // its threads' in source order.
+    if (stack.limit) {
+      const std::string limit = std::to_string(*stack.limit);
+      const std::string threadStack = std::to_string(stack.threadStack);
+      for (const std::string& usr : roots) {
+        StackBound& b = bounds.at(usr);
+        std::vector<std::string> failures;
+        if (!b.bytes) failures.push_back("no stack bound with --stack-limit " + limit + ": " + b.unknown);
+        else if (*b.bytes > *stack.limit)
+          failures.push_back("stack bound " + std::to_string(*b.bytes) + " bytes exceeds --stack-limit " + limit);
+        for (const ThreadStack& t : b.threads) {
+          if (!t.bytes) failures.push_back("thread at " + threadPlace(t) + ": no stack bound for the thread: " + t.unknown);
+          else if (*t.bytes > stack.threadStack)
+            failures.push_back("thread at " + threadPlace(t) + ": stack bound " + std::to_string(*t.bytes) +
+                               " bytes exceeds the thread stack " + threadStack);
+        }
+        if (!b.threads.empty()) b.assumptions.insert("thread stacks of " + threadStack + " bytes");
+        if (failures.empty()) continue;
+        std::string reason;
+        for (const std::string& f : failures) reason += (reason.empty() ? "" : "; ") + f;
+        Verdict& v = verdict.at(usr);
+        v.kind = Verdict::Kind::stone;
+        v.reason = std::move(reason);
+        v.gold = {};
+        v.uniqueness = Verdict::Uniqueness::notRun;
+        v.uniquenessWitness.clear();
+        v.exitGuard = Verdict::ExitGuard::notAsked;
+        v.diamond.reset();
+      }
+    }
+  }
+
   // STN-228: the receipt, with the final verdicts (after Bronze and Silver).
   if (receipt != nullptr) {
     static const Receipts none;
@@ -290,35 +345,19 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       receipt->viaNotExported.emplace_back(nameOf(usr), nameOf(via));
   }
 
-  // SLV-250 to SLV-253: the stack bound of each Silver verdict in scope,
-  // after the receipt: the bound rests on the frames of one build.
+  // The bounds after the receipt, which records neither them nor their
+  // assumptions: they rest on the frames of one build (SLV-253, SLV-256).
   if (!stack.dir.empty()) {
-    std::map<std::string, unsigned> rounds;
-    std::vector<std::string> roots;
-    for (const auto& [usr, v] : verdict) {
-      if (v.kind != Verdict::Kind::silver) continue;
-      // SLV-252: only the function's own proof gives a depth, not an
-      // equivalence (DIA-8).
-      if (v.silverVia.empty() && v.proofRounds != 0) rounds[usr] = v.proofRounds;
-      if (auto f = facts->find(usr); f != facts->end() && inScope(f->second)) roots.push_back(usr);
-    }
-    const StackGraph* graph = source.stackGraph();
-    const std::map<std::string, StackBound> bounds =
-        graph != nullptr ? stackBounds(*graph, stack.frames, rounds, stack.summary, stack.target, roots, stack.dir)
-                         : std::map<std::string, StackBound>{};
     for (auto& [usr, v] : verdict) {
       auto f = facts->find(usr);
       if (f == facts->end() || !inScope(f->second)) continue;
       v.stackFrom = stack.dir;
-      if (v.kind != Verdict::Kind::silver) continue;
-      auto b = bounds.find(usr);
-      if (b == bounds.end()) {
-        v.stackUnknown = "no call graph";
-        continue;
-      }
-      v.stackBound = b->second.bytes;
-      v.stackUnknown = b->second.unknown;
-      for (const std::string& a : b->second.assumptions) v.assumptions.insert(Assumption(a));
+      if (!stackShown.contains(usr)) continue;
+      const StackBound& b = bounds.at(usr);
+      v.stackBound = b.bytes;
+      v.stackUnknown = b.unknown;
+      v.threads = b.threads;
+      for (const std::string& a : b.assumptions) v.assumptions.insert(Assumption(a));
     }
   }
 

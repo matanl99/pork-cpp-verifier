@@ -166,6 +166,13 @@ std::string notSilverKind(const std::string& reason) {
     if (std::size_t colon = r.find("strict weak order: "); colon != std::string_view::npos)
       return notSilverKind(std::string(r.substr(colon + 19)));
   if (r.starts_with("prover failed") || r.starts_with("not proved in this run")) return "no answer";
+  // SLV-256: the stack bound is over --stack-limit or unknown, or a
+  // thread's is over the thread stack (SLV-257).
+  if ((r.starts_with("stack bound ") && r.contains(" bytes exceeds --stack-limit ")) ||
+      r.starts_with("no stack bound with --stack-limit ") ||
+      (r.starts_with("thread at ") && (r.contains(": no stack bound for the thread: ") ||
+                                       r.contains(" bytes exceeds the thread stack "))))
+    return "stack limit";
   if (r.starts_with("preconditions can never hold")) return "contradiction";
   if (r.starts_with(kModelLimit) || r.starts_with("preconditions cannot hold within the model's bounds") ||
       r.contains(" is never reached in the proof") ||
@@ -427,7 +434,7 @@ std::string limitText(const Limit& l) {
 
 std::vector<std::string> notSilverKinds() {
   return {"error", "contradiction", "model limit", "no answer",
-          "not supported yet", "outside Silver", "not supported", "callee"};
+          "not supported yet", "outside Silver", "not supported", "callee", "stack limit"};
 }
 
 bool demotedByCallee(const std::string& reason) {

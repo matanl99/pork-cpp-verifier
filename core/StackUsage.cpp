@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <tuple>
 
 namespace pork {
 
@@ -109,6 +110,7 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit) {
     if (!have.defined && node.defined) {
       have.defined = true;
       have.calls = std::move(node.calls);
+      have.threads = std::move(node.threads);
     }
     for (std::string& n : node.linkNames)
       if (std::ranges::find(have.linkNames, n) == have.linkNames.end()) have.linkNames.push_back(std::move(n));
@@ -143,8 +145,10 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.sizes[std::string(words[1])] = bytes;
     } else if (words.size() == 2 && words[0] == "inserted" && size(words[1], bytes)) {
       summary.inserted = bytes;
+    } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
+      summary.thread = bytes;
     } else {
-      return StackUsageError{file, number, "not `stack <name> <bytes>` or `inserted <bytes>`"};
+      return StackUsageError{file, number, "not `stack <name> <bytes>`, `inserted <bytes>` or `thread <bytes>`"};
     }
   }
   return std::nullopt;
@@ -174,6 +178,55 @@ class Bounds {
     const Value& v = of(usr);
     if (!v.bytes) return StackBound{std::nullopt, v.unknown, {}};
     return StackBound{v.bytes, "", v.assumptions};
+  }
+
+  // SLV-256, SLV-257: the root's bound with the places in its own body that
+  // start a thread: bound(G) + T each; their assumptions join the root's.
+  StackBound withThreads(const std::string& usr) {
+    StackBound out = root(usr);
+    if (auto it = graph_.find(usr); it == graph_.end() || !it->second.defined) return out;
+    // Every place that runs when the root runs: in the functions it calls,
+    // and in the entries of the threads they start; each once.
+    std::vector<std::pair<const StackThread*, const StackNode*>> places;
+    std::set<std::string> seen;
+    std::vector<std::string> work{usr};
+    while (!work.empty()) {
+      std::string u = std::move(work.back());
+      work.pop_back();
+      if (!seen.insert(u).second) continue;
+      auto it = graph_.find(u);
+      if (it == graph_.end() || !it->second.defined) continue;
+      for (const StackCall& c : it->second.calls)
+        if (!c.usr.empty()) work.push_back(c.usr);
+      for (const StackThread& t : it->second.threads) {
+        places.emplace_back(&t, &it->second);
+        if (!t.entry.empty()) work.push_back(t.entry);
+      }
+    }
+    // The root's own places first, then the others; each in source order.
+    const StackNode* self = &graph_.at(usr);
+    std::ranges::stable_sort(places, {}, [&](const auto& p) {
+      return std::tuple(p.second != self, p.first->file, p.first->line, p.first->column);
+    });
+    for (const auto& [place, in] : places) {
+      const StackThread& t = *place;
+      ThreadStack ts{t.file + ":" + std::to_string(t.line), std::nullopt, ""};
+      if (in != self) ts.function = in->name;
+      StackBound g = t.entry.empty() ? StackBound{std::nullopt, "the thread's function is not known", {}} : root(t.entry);
+      if (!g.bytes) {
+        ts.unknown = g.unknown;
+      } else if (!summary_.thread) {
+        ts.unknown = "no bound for the thread start routine";
+      } else if (auto sum = add(g.bytes, *summary_.thread); !sum) {
+        ts.unknown = "bound too large";
+      } else {
+        ts.bytes = sum;
+        out.assumptions.insert(g.assumptions.begin(), g.assumptions.end());
+        out.assumptions.insert("the thread start routine uses <= " + std::to_string(*summary_.thread));
+      }
+      out.threads.push_back(std::move(ts));
+    }
+    return out;
   }
 
  private:
@@ -225,6 +278,7 @@ class Bounds {
 
   // A call leaving a component: R + the callee's value.
   Value call(const StackCall& c) {
+    if (!c.unknown.empty()) return Value{std::nullopt, c.unknown, {}};
     if (c.usr.empty()) return Value{std::nullopt, "indirect call at " + c.file + ":" + std::to_string(c.line), {}};
     const StackNode& callee = graph_.at(c.usr);
     if (!callee.defined) {
@@ -350,7 +404,7 @@ std::map<std::string, StackBound> stackBounds(const StackGraph& graph, const Sta
                                               const std::vector<std::string>& roots, const std::string& dir) {
   Bounds bounds(graph, frames, rounds, summary, target, dir);
   std::map<std::string, StackBound> out;
-  for (const std::string& r : roots) out[r] = bounds.root(r);
+  for (const std::string& r : roots) out[r] = bounds.withThreads(r);
   return out;
 }
 

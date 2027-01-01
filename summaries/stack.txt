@@ -6,6 +6,8 @@
 #                          (by linker name, or the plain name of a C function)
 #   inserted <bytes>       a bound for every routine the compiler inserts on
 #                          its own (a memcpy for a large copy, __stack_chk_fail)
+#   thread <bytes>         what the thread start routine uses on a new thread's
+#                          stack before the entry is called (SLV-257)
 #
 # Every number here is an assumption that the verdict names. None is given
 # yet: without an `inserted` line every bound is unknown. Supply a file of

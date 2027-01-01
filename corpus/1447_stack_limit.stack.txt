@@ -1,0 +1,12 @@
+# The routines the compiler inserts, the thread start routine, and the
+# library functions without a body that these threads reach, for this case.
+inserted 64
+thread 1024
+stack _ZNSt6thread15_M_start_threadESt10unique_ptrINS_6_StateESt14default_deleteIS1_EEPFvvE 32
+stack _ZNSt6thread4joinEv 32
+stack _ZNSt6thread6_StateD2Ev 32
+stack _ZSt9terminatev 32
+stack _ZdlPvm 32
+stack _Znwm 32
+stack __cxa_begin_catch 32
+stack memset 32

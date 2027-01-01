@@ -1,0 +1,10 @@
+stack_limit.cpp:15:_Z4leafi	264	static
+stack_limit.cpp:24:_Z3midi	264	static
+stack_limit.cpp:39:_Z8quotientii	8	static
+stack_limit.cpp:44:_Z3bigi	1224	static
+stack_limit.cpp:56:_Z3runv	72	static
+stack_limit.cpp:57:_ZZ3runvENK3$_0clEv	24	static
+stack_limit.cpp:67:_Z5heavyv	56	static
+stack_limit.cpp:75:_Z5laterv	40	static
+stack_limit.cpp:__clang_call_terminate	8	static
+stack_limit.cpp:90:_Z5outerv	16	static

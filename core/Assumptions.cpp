@@ -135,6 +135,8 @@ AssumptionKind assumptionKind(std::string_view a) {
   if (a.starts_with("loop at line ") && a.ends_with(" iterations")) return AssumptionKind::derived;
   // SLV-251: what the stack summary data and the frames of a build give.
   if (a.starts_with("stack of ") || a.starts_with("compiler-inserted calls use <= ") ||
+      a.starts_with("the thread start routine uses <= ") ||
+      (a.starts_with("thread stacks of ") && a.ends_with(" bytes")) ||
       (a.find(" has every frame (no frame for ") != std::string_view::npos && a.ends_with(")")))
     return AssumptionKind::trusted;
   if (std::size_t p = a.find(" size <= "); p != std::string_view::npos) {

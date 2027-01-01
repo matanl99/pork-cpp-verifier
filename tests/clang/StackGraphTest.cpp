@@ -102,5 +102,72 @@ TEST(StackGraph, BuiltinsThatAreNoLibraryFunctions) {
   EXPECT_EQ(callsOf(g, "f"), (std::vector<std::string>{"memcpy"}));
 }
 
+// SLV-257: a std::thread or std::jthread built from a function or a lambda,
+// and emplace_back on a std::vector of them, start a thread at that place;
+// std::async and a future's get() and wait() are calls with a reason.
+TEST(StackGraph, ThreadPlacesAndDeferredTasks) {
+  constexpr auto source = R"(
+    namespace std {
+    struct thread {
+      template <class F> explicit thread(F&& f) { f(); }
+      thread(thread&&) {}
+      ~thread() {}
+      void join() {}
+    };
+    struct jthread {
+      template <class F> explicit jthread(F&& f) { f(); }
+      jthread(jthread&&) {}
+      ~jthread() {}
+    };
+    template <class T> struct vector {
+      template <class F> void emplace_back(F&& f) { T t(static_cast<F&&>(f)); }
+    };
+    template <class R> struct future {
+      R get() { return R(); }
+      void wait() {}
+    };
+    template <class F> future<int> async(F) { return {}; }
+    }
+    void work() {}
+    int value() { return 1; }
+    void run() {
+      std::thread a(work);
+      a.join();
+      std::thread b([] { work(); });
+      b.join();
+      std::jthread c(&work);
+      std::vector<std::jthread> pool;
+      pool.emplace_back(work);
+    }
+    int fetch() {
+      auto f = std::async(value);
+      f.wait();
+      return f.get();
+    }
+  )";
+  auto ast = clang::tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp");
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  StackGraph g = collectStackGraph(ast->getASTContext());
+  std::vector<std::string> entries;
+  std::vector<unsigned> lines;
+  for (const auto& [usr, node] : g)
+    if (node.name == "run")
+      for (const StackThread& t : node.threads) {
+        entries.push_back(t.entry.empty() ? "<unknown>" : shown(g.at(t.entry).name));
+        lines.push_back(t.line);
+      }
+  EXPECT_EQ(entries, (std::vector<std::string>{"work", "operator()", "work", "work"}));
+  EXPECT_EQ(lines, (std::vector<unsigned>{26, 28, 30, 32}));
+  // The thread's entry is no call of run; the constructor is.
+  for (const std::string& callee : callsOf(g, "run")) EXPECT_NE(callee, "work");
+  std::vector<std::string> deferred;
+  for (const auto& [usr, node] : g)
+    if (node.name == "fetch")
+      for (const StackCall& c : node.calls)
+        if (!c.unknown.empty()) deferred.push_back(c.unknown);
+  EXPECT_EQ(deferred, (std::vector<std::string>(3, "a deferred task may run on this stack")));
+}
+
 }  // namespace
 }  // namespace pork

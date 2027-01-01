@@ -50,7 +50,9 @@ Stack bound (SLV-250 to SLV-253): a directory `NN_name.frames/` (`frames/` in a
 case directory) with .su files is passed as `--stack-usage`, and
 `NN_name.stack.txt` (`stack.txt`) as `--stack-summary`. Then every stack line
 under a verdict needs `// expect-stack: <substring>` on a line above the
-function (as expect-note), and each such line needs its stack line.
+function (as expect-note), and each such line needs its stack line; each
+`  thread at` line below it needs an `// expect-thread: <substring>`, in
+order.
 
 Standard: C++23 (C: c17), eller `// std: c++20` någonstans i filen (för regler
 som beror på språkläget, t.ex. P2718).
@@ -121,6 +123,7 @@ EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
 EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
 EXPECT_STACK = re.compile(r"//\s*expect-stack:\s*(.+?)\s*$")
+EXPECT_THREAD = re.compile(r"//\s*expect-thread:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
@@ -182,6 +185,23 @@ def stack_expectations(files):
             if pending is not None and not line.strip().startswith("//"):
                 out[(f.resolve(), n)] = pending
                 pending = None
+    return out
+
+
+def thread_expectations(files):
+    """(file, line) -> [substring] for `// expect-thread:` lines (above the
+    function, in order): the `  thread at` lines under its verdict
+    (SLV-257)."""
+    out = {}
+    for f in files:
+        pending = []
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_THREAD.search(line):
+                pending.append(m.group(1))
+                continue
+            if pending and not line.strip().startswith("//"):
+                out[(f.resolve(), n)] = pending
+                pending = []
     return out
 
 
@@ -561,6 +581,7 @@ def run_case(pork, case, files, extra, prover):
     seen = set()
     want_stack = stack_expectations([*files, *header_files(case)])
     seen_stack = set()
+    want_threads = {k: list(v) for k, v in thread_expectations([*files, *header_files(case)]).items()}
     last_where = None  # the verdict line above a stack line
     counted = {}  # domord -> antal domrader, mot sammanfattningen
     summary = None
@@ -598,6 +619,16 @@ def run_case(pork, case, files, extra, prover):
             elif want not in line:
                 errors.append(f"expected stack line containing '{want}': {line}")
             seen_stack.add(last_where)
+            continue
+        # SLV-257: a place that starts a thread, under the stack line.
+        if line.startswith("  thread at "):
+            want = want_threads.get(last_where)
+            if not want:
+                errors.append(f"no expect-thread for: {line}")
+            else:
+                w = want.pop(0)
+                if w not in line:
+                    errors.append(f"expected thread line containing '{w}': {line}")
             continue
         # GLD-5: how many results the postcondition admits, under the
         # verdict line, with an example below it: no verdict.
@@ -658,6 +689,9 @@ def run_case(pork, case, files, extra, prover):
     for key in exp.keys() - seen:
         name = f" ({key[2]})" if key[2] else ""
         errors.append(f"no output for expectation at {key[0]}:{key[1]}{name}")
+    for where, left in want_threads.items():
+        for w in left:
+            errors.append(f"no thread line '{w}' at {where[0]}:{where[1]}")
     for where in want_stack.keys() - seen_stack:
         errors.append(f"no stack line at {where[0]}:{where[1]}")
 
