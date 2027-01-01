@@ -5,6 +5,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Silver
+
+- **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
+  `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,
+  the generated C did not compile.
+
 ### Allocation
 
 - **std::vector's moves allocate nothing** (STN-271 data). The move

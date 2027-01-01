@@ -525,12 +525,16 @@ Text Translator::stringArg(const ClassTemplateSpecializationDecl& spec, const Ex
   return expr(e);
 }
 
-// o += x: längden kontrolleras vid anropet (C++-raden).
+// o += x: längden kontrolleras vid anropet (C++-raden). The result is o
+// itself, an lvalue ([string.op.append] returns *this), so that
+// `(s += x).size()` reads the appended string. o is a path (the callers
+// refuse a temporary), so taking its address again evaluates nothing.
 Text Translator::stringAppend(const ClassTemplateSpecializationDecl& spec, const std::string& o, const std::string& x) {
   TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
   std::string h = optionalHelper(name);
-  return "({ " + name + " pork_sx = " + x + "; PORK_LIMIT(" + o + ".size + pork_sx.size <= " + bound() +
-         ", " + quoted(vectorGrowMessage("std::string")) + "); " + h + "__append(&" + o + ", pork_sx); })";
+  return "(*({ " + name + " pork_sx = " + x + "; PORK_LIMIT(" + o + ".size + pork_sx.size <= " + bound() +
+         ", " + quoted(vectorGrowMessage("std::string")) + "); " + h + "__append(&" + o + ", pork_sx); &(" + o +
+         "); }))";
 }
 
 // contracts/pork_string.h (kPorkStringC) en gång i programmet: sökning och
@@ -1314,8 +1318,8 @@ Text Translator::stringCall(const CallExpr& c, const CXXMethodDecl& md, const Ex
     TRY(o, objectExpr(object));
     if (member == "operator+=" && a->getType()->isAnyCharacterType()) {  // s += 'c': push_back
       TRY(x, expr(a));
-      return "(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
-             "), " + o + ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1)";
+      return "(*(PORK_LIMIT(" + o + ".size < " + bound() + ", " + quoted(vectorGrowMessage("std::string")) +
+             "), " + o + ".data[" + o + ".size] = " + x + ", " + o + ".size = " + o + ".size + 1, &(" + o + ")))";
     }
     TRY(x, stringArg(spec, a));
     if (member == "operator=") return "(" + o + " = " + x + ")";
