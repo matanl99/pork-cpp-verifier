@@ -24,6 +24,17 @@ bool linkName(std::string_view s) {
   });
 }
 
+// A qualified name as Pork prints it (std::__throw_logic_error, operator
+// new, operator delete[], ns::C::f): no signature, so no parentheses
+// other than those of `operator()`.
+bool qualifiedName(std::string_view s) {
+  if (s.empty() || s.front() == ' ' || s.back() == ' ') return false;
+  std::string rest(s);
+  for (std::size_t at = rest.find("operator()"); at != std::string::npos; at = rest.find("operator()"))
+    rest.erase(at, 10);
+  return std::ranges::none_of(rest, [](char c) { return c == '(' || c == ')' || c == '\t'; });
+}
+
 // `<file>:<line>:<name>\t<bytes>\t<qualifier>` (or `<file>:<name>`): the reason it is not, or
 // nothing, with the name, size and whether the qualifier is `static`.
 struct Line {
@@ -143,8 +154,14 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     }
     if (words.empty()) continue;
     std::uint64_t bytes = 0;
+    // The bytes are the last field; the name is every word between.
+    std::string name;
+    if (words.size() >= 3 && words[0] == "stack")
+      for (std::size_t w = 1; w + 1 < words.size(); ++w) name += (w == 1 ? "" : " ") + std::string(words[w]);
     if (words.size() == 3 && words[0] == "stack" && linkName(words[1]) && size(words[2], bytes)) {
-      summary.sizes[std::string(words[1])] = bytes;
+      summary.sizes[name] = bytes;
+    } else if (words.size() >= 3 && words[0] == "stack" && qualifiedName(name) && size(words.back(), bytes)) {
+      summary.names[name] = bytes;
     } else if (words.size() == 2 && words[0] == "inserted" && size(words[1], bytes)) {
       summary.inserted = bytes;
     } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
@@ -303,6 +320,14 @@ class Bounds {
           auto bytes = add(it->second, target_.returnAddress);
           if (!bytes) return Value{std::nullopt, "bound too large", {}};
           return Value{bytes, "", {"stack of " + name + " <= " + std::to_string(it->second)}};
+        }
+      // A mangled name is more specific and wins; then the qualified name,
+      // for every overload (a one-word name may be in either map).
+      for (const auto* map : {&summary_.names, &summary_.sizes})
+        if (auto it = map->find(callee.name); it != map->end()) {
+          auto bytes = add(it->second, target_.returnAddress);
+          if (!bytes) return Value{std::nullopt, "bound too large", {}};
+          return Value{bytes, "", {"stack of " + callee.name + " <= " + std::to_string(it->second)}};
         }
       return Value{std::nullopt, callee.name + " has no frame size", {}};
     }

@@ -146,7 +146,11 @@ stack size, a dynamic frame, recursion without a proved depth. A
 function the build inlined everywhere counts 0, as an assumption the
 verdict names. Library functions without a body and the routines the
 compiler inserts need sizes from `--stack-summary=<file>`, with lines
-`stack <name> <bytes>` and `inserted <bytes>`; Pork has none built in
+`stack <name> <bytes>` and `inserted <bytes>`. The name is the mangled
+one (a single signature) or the qualified name Pork prints in its
+reasons, such as `std::__throw_logic_error` or `operator new`, copied as
+it is: that line covers every overload, and a mangled line for the same
+function wins over it. Pork has none built in
 yet, so without an `inserted` line every bound is unknown. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.

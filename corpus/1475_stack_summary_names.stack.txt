@@ -1,0 +1,6 @@
+# The routines the compiler inserts, and the library functions without a
+# body, named both ways, for this case.
+inserted 0
+stack tally::bump 48
+stack tally::reset 400
+stack _ZN5tally5resetEv 16

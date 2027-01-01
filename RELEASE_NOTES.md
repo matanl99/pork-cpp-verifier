@@ -15,6 +15,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Silver
 
+- **Stack summary lines take the name Pork prints** (SLV-251). In
+  `--stack-summary` and `summaries/stack.txt`, `stack std::__glibcxx_assert_fail 256`
+  and `stack operator new 32` (a name with spaces; the bytes are the last
+  field) are accepted next to mangled names, so a name can be copied from
+  a `has no frame size` reason. Such a line covers every overload; a
+  mangled line for the same function wins.
+
 - **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
   `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,
   the generated C did not compile.

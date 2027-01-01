@@ -233,6 +233,35 @@ TEST(StackUsage, AssumptionsAndUnknowns) {
   EXPECT_TRUE(pork::addStackSummary(noInserted, "stack memchr\n", "stack.txt"));
 }
 
+// SLV-251: a summary line may name a function as Pork prints it (with
+// spaces, for every overload); a mangled line for the same function wins.
+TEST(StackUsage, SummaryByQualifiedName) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("new1", 1), to("new2", 2), to("fail", 3)});
+  g["new1"] = pork::StackNode{"operator new", {"_Znwm"}, false, {}};
+  g["new2"] = pork::StackNode{"operator new", {"_ZnwmRKSt9nothrow_t"}, false, {}};
+  g["fail"] = pork::StackNode{"std::__glibcxx_assert_fail", {"_ZSt21__glibcxx_assert_failPKciS0_S0_"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z3topv\t16\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary,
+                                     "inserted 0\nstack operator new   32 # every overload\n"
+                                     "stack std::__glibcxx_assert_fail 256\n"
+                                     "stack _ZSt21__glibcxx_assert_failPKciS0_S0_ 64\n",
+                                     "stack.txt"));
+  EXPECT_EQ(summary.names.at("operator new"), 32U);
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  // 16 + max(128, 8 + 32, 8 + 32, 8 + 64): the mangled line wins for fail.
+  EXPECT_EQ(b.at("top").bytes, 144U);
+  EXPECT_TRUE(b.at("top").assumptions.contains("stack of operator new <= 32"));
+  EXPECT_TRUE(b.at("top").assumptions.contains("stack of _ZSt21__glibcxx_assert_failPKciS0_S0_ <= 64"));
+  EXPECT_FALSE(b.at("top").assumptions.contains("stack of std::__glibcxx_assert_fail <= 256"));
+  // operator() is a name; a signature is not.
+  EXPECT_FALSE(pork::addStackSummary(summary, "stack S::operator() 8\nstack operator delete[] 8\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack f(int) 8\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack operator new\n", "stack.txt"));
+}
+
 // A cycle of two functions is one component: each counts its own rounds;
 // the call leaving it is added once. Overflow is unknown.
 TEST(StackUsage, MutualRecursionAndOverflow) {

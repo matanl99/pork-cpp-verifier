@@ -3,7 +3,10 @@
 #
 #   stack <name> <bytes>   the stack a function without a definition in the
 #                          analysis uses, return addresses below it included
-#                          (by linker name, or the plain name of a C function)
+#                          (by linker name, or the plain name of a C function;
+#                          or by the qualified name Pork prints, which may have
+#                          spaces, `operator new`, for every overload; a
+#                          linker-name line wins over it)
 #   inserted <bytes>       a bound for every routine the compiler inserts on
 #                          its own (a memcpy for a large copy, __stack_chk_fail)
 #   thread <bytes>         what the thread start routine uses on a new thread's

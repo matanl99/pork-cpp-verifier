@@ -93,13 +93,16 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit);
 
 // SLV-251: the stack summary data: `stack <name> <bytes>` for a function
 // without a definition (by a linker name, or the plain name of a C
-// function), `inserted <bytes>` for the routines the compiler inserts. A
+// function, in `sizes`; or by the qualified name Pork prints, which may
+// have spaces, for every overload, in `names`), `inserted <bytes>` for the
+// routines the compiler inserts. A
 // # starts a comment to the end of the line; a line with only spaces or a
 // comment is skipped. SLV-257: `thread <bytes>` for the thread start
 // routine; `async <bytes>` for an async task's start on its thread and
 // `async-caller <bytes>` for the library's part of it on the caller's.
 struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> sizes;
+  std::map<std::string, std::uint64_t, std::less<>> names{};
   std::optional<std::uint64_t> inserted;
   std::optional<std::uint64_t> thread{};
   std::optional<std::uint64_t> async{};

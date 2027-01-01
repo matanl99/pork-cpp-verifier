@@ -5270,7 +5270,13 @@ unknown (`no frame for F`): there is no caller frame to hold it.
 `new` and `throw`): bound(G) is unknown, unless the stack summary data
 (`summaries/stack.txt`) has a line `stack <name> <bytes>` for it; then that
 size is bound(G) and the verdict has the assumption `assuming stack of
-<name> <= <bytes>`.
+<name> <= <bytes>`. The bytes are the last field; the name is every word
+before them. It is a linker name (one signature), or the qualified name
+Pork prints in its reasons (`std::__throw_logic_error`, `operator new`,
+`operator delete[]`; no signature, so no parentheses but those of
+`operator()`), which covers every overload of the function. When a
+linker-name line and a qualified-name line both cover G, the linker
+name's line is used. A line for a name that no callee has is unused.
 (d) An indirect or virtual call, also inside a library body: unknown.
 I is the bound for the routines the compiler inserts on its own and that
 are not in the source (a `memcpy` for a large copy, `__stack_chk_fail`):
