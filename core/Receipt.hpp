@@ -43,6 +43,7 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 //     level stone
 //     via <usr of the PORK_EQUIVALENT reference, DIA-8>
 //     throws-if <exception type><TAB><guard, as the verdict shows it>
+//     allocates nothing
 //     assuming dispatch geo::Sink::put
 //     assuming type std::vector
 //     dispatch c:@N@geo@S@Sink@F@put#I#
@@ -55,6 +56,9 @@ inline constexpr char kLocalOwnershipReceipt[] = "local ownership (STN-244) is n
 //     flow-always<TAB>...
 //     flow-effect<TAB>port
 //
+// `allocates nothing` (STN-272): the function and everything it calls
+// allocate nothing, with no believed mark on the way (STN-270); without
+// the line a caller counts the call as allocating.
 // `level` is diamond, gold, silver, bronze, stone, trusted or not-stone,
 // as in the report; `reason` only for not-stone. `throws-if` (SLV-249)
 // only on a silver function whose declared exit was proved: its contract
@@ -149,6 +153,9 @@ struct ReceiptEntry {
   // function that is no constructor with a body).
   bool rootBinds = false;
   std::string rootBinding;
+  // STN-270, STN-272: the library found that the function and its callees
+  // allocate nothing (`allocates nothing`).
+  bool allocatesNothing = false;
   // A level that a proof orders: stone, bronze, silver, gold or diamond.
   bool stoneOrBetter() const { return levelRow(level).rank.has_value(); }
   // Proved free of run-time errors (silver, or gold or diamond over it):

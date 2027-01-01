@@ -1,10 +1,12 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
 #include "Facts.hpp"
+#include "Receipt.hpp"
 
 namespace pork {
 
@@ -15,12 +17,14 @@ namespace pork {
 // allocates unless it is marked PORK_NO_ALLOC (STN-272); a call of a
 // function without facts (no body in the run) allocates (item 7).
 struct AllocAnswer {
-  std::string first;
+  std::optional<AllocSite> first{};
   // STN-272: "no allocation in f" for each trusted function marked
-  // PORK_NO_ALLOC that the answer believes (only when `first` is "").
+  // PORK_NO_ALLOC that the answer believes (only when `first` is empty).
   std::set<std::string> assumed{};
   bool operator==(const AllocAnswer&) const = default;
 };
-std::map<std::string, AllocAnswer> allocationAnswers(const FactsMap& facts);
+// A callee a receipt names (STN-228) allocates nothing when the receipt
+// records `allocates nothing` for it.
+std::map<std::string, AllocAnswer> allocationAnswers(const FactsMap& facts, const Receipts* receipts = nullptr);
 
 }  // namespace pork

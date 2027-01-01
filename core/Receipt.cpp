@@ -200,6 +200,9 @@ std::string writeReceipt(const FactsMap& facts, const std::map<std::string, Verd
     if (!v.provedFor.empty()) os << "  assuming proved for " << v.provedFor << "\n";
     if (!exitText.empty() && isLevel(level, LevelName::silver))
       os << "  throws-if " << v.provedExitType << "\t" << v.provedExitGuard << "\n";
+    // STN-272: only an answer that rests on no believed mark.
+    if (!isLevel(level, LevelName::notStone) && v.allocationAnswered && !v.allocation && v.allocationAssumed.empty())
+      os << "  allocates nothing\n";
     if (isLevel(level, LevelName::notStone)) {
       os << "  reason " << reason << "\n";
       continue;
@@ -389,6 +392,10 @@ std::expected<Receipt, std::string> parseReceipt(std::string_view text) {
       e->level = *level;
     }
     else if (key == "reason") e->reason = value;
+    else if (key == "allocates") {
+      if (value != "nothing" || e->allocatesNothing) return bad("expected one 'allocates nothing'");
+      e->allocatesNothing = true;
+    }
     else if (key == "throws-if") {
       auto parts = fields();
       if (parts.size() != 2 || parts[0].empty() || parts[1].empty() || !e->exitType.empty())

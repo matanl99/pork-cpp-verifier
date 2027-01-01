@@ -84,6 +84,7 @@ class TextReport : public IReport {
   }
   std::string displayPath(const std::string& file) const;
   std::string shownPaths(std::string text) const;
+  std::string allocationLine(const Verdict& v) const;  // STN-270
   // "file:line:column" with the file as displayPath shows it.
   std::string displayLocation(const std::string& location) const;
   // Antagandena namn för namn som i trust-filerna (--assumptions=full), i

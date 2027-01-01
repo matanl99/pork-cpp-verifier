@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "Allocation.hpp"
+#include "Receipt.hpp"
 #include "StdAlloc.hpp"
 
 namespace pork {
@@ -27,6 +28,9 @@ AllocEvent call(std::string usr, unsigned line, AllocEvent::Kind kind = AllocEve
   return e;
 }
 
+// The answer as text: "" for nothing.
+std::string text(const AllocAnswer& a) { return a.first ? allocationText(*a.first) : ""; }
+
 FunctionFacts function(std::string usr, std::vector<AllocEvent> events) {
   FunctionFacts f;
   f.usr = usr;
@@ -37,42 +41,42 @@ FunctionFacts function(std::string usr, std::vector<AllocEvent> events) {
 
 TEST(Allocation, NothingWithoutEvents) {
   FactsMap facts{{"f", function("f", {})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "");
 }
 
 TEST(Allocation, OwnEventNamesWhereAndWhichFunction) {
   FactsMap facts{{"f", function("f", {own("new int", 3)})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "new int at a.cpp:3 (in f)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "new int at a.cpp:3 (in f)");
 }
 
 TEST(Allocation, CalleeAnswerCounts) {
   FactsMap facts{{"f", function("f", {call("g", 2)})}, {"g", function("g", {own("throw", 9)})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "throw at a.cpp:9 (in g)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "throw at a.cpp:9 (in g)");
 }
 
 TEST(Allocation, FirstInSourceOrderFollowedIntoCallees) {
   FactsMap facts{{"f", function("f", {call("g", 2), own("new int", 3)})},
                  {"g", function("g", {own("throw", 9)})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "throw at a.cpp:9 (in g)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "throw at a.cpp:9 (in g)");
 }
 
 TEST(Allocation, RecursionThatAllocatesNothing) {
   FactsMap facts{{"f", function("f", {call("g", 2)})}, {"g", function("g", {call("f", 5)})}};
   auto a = allocationAnswers(facts);
-  EXPECT_EQ(a.at("f").first, "");
-  EXPECT_EQ(a.at("g").first, "");
+  EXPECT_EQ(text(a.at("f")), "");
+  EXPECT_EQ(text(a.at("g")), "");
 }
 
 TEST(Allocation, RecursionThatAllocates) {
   FactsMap facts{{"f", function("f", {call("g", 2)})}, {"g", function("g", {call("f", 5), own("throw", 6)})}};
   auto a = allocationAnswers(facts);
-  EXPECT_EQ(a.at("f").first, "throw at a.cpp:6 (in g)");
-  EXPECT_EQ(a.at("g").first, "throw at a.cpp:6 (in g)");
+  EXPECT_EQ(text(a.at("f")), "throw at a.cpp:6 (in g)");
+  EXPECT_EQ(text(a.at("g")), "throw at a.cpp:6 (in g)");
 }
 
 TEST(Allocation, CallWithoutFactsIsNotAnalysed) {
   FactsMap facts{{"f", function("f", {call("h", 4)})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "h at a.cpp:4 (not analysed, in f)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "h at a.cpp:4 (not analysed, in f)");
 }
 
 TEST(Allocation, TrustedCalleeAllocatesUnlessMarked) {
@@ -83,8 +87,8 @@ TEST(Allocation, TrustedCalleeAllocatesUnlessMarked) {
   q.noAlloc = true;
   FactsMap facts{{"f", function("f", {call("t", 4)})}, {"g", function("g", {call("q", 4)})}, {"t", t}, {"q", q}};
   auto a = allocationAnswers(facts);
-  EXPECT_EQ(a.at("f").first, "t at a.cpp:4 (trusted, in f)");
-  EXPECT_EQ(a.at("g").first, "");
+  EXPECT_EQ(text(a.at("f")), "t at a.cpp:4 (trusted, in f)");
+  EXPECT_EQ(text(a.at("g")), "");
 }
 
 TEST(Allocation, BelievedMarksAreAssumptions) {
@@ -95,7 +99,7 @@ TEST(Allocation, BelievedMarksAreAssumptions) {
   assumed.kind = AllocEvent::Kind::assumed;
   FactsMap facts{{"f", function("f", {call("q", 4), call("g", 6)})}, {"g", function("g", {assumed})}, {"q", q}};
   auto a = allocationAnswers(facts);
-  EXPECT_EQ(a.at("f").first, "");
+  EXPECT_EQ(text(a.at("f")), "");
   EXPECT_EQ(a.at("f").assumed, (std::set<std::string>{"no allocation in q", "no allocation in r"}));
   // An answer that allocates names no assumption.
   facts.at("g").allocEvents.push_back(own("throw", 7));
@@ -112,16 +116,16 @@ TEST(Allocation, ClosedDispatchFollowsEveryOverride) {
                  {"B::get", base},
                  {"Q::get", quiet},
                  {"L::get", loud}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "throw at a.cpp:7 (in L::get)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "throw at a.cpp:7 (in L::get)");
   facts.erase("L::get");
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "");
 }
 
 TEST(Allocation, ImplicitIsMarked) {
   AllocEvent e = own("std::basic_string::basic_string", 3);
   e.implicit = true;
   FactsMap facts{{"f", function("f", {e})}};
-  EXPECT_EQ(allocationAnswers(facts).at("f").first, "std::basic_string::basic_string at a.cpp:3 (implicit, in f)");
+  EXPECT_EQ(text(allocationAnswers(facts).at("f")), "std::basic_string::basic_string at a.cpp:3 (implicit, in f)");
 }
 
 TEST(StdAlloc, ParsesEveryKindOfLine) {
@@ -157,6 +161,34 @@ TEST(StdAlloc, RejectsWhatDoesNotParse) {
 TEST(StdAlloc, BuiltInListParses) {
   EXPECT_TRUE(stdAllocList().problems.empty());
   EXPECT_FALSE(stdAllocList().members.empty());
+}
+
+
+constexpr char kReceiptHead[] = "pork-receipt 2\nlibrary a.a sha256 00\n";
+
+TEST(AllocationReceipt, ReadsAllocatesNothingOnce) {
+  auto r = parseReceipt(std::string(kReceiptHead) + "function u\n  name f\n  level stone\n  allocates nothing\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  EXPECT_TRUE(r->entries.at("u").allocatesNothing);
+  auto without = parseReceipt(std::string(kReceiptHead) + "function u\n  name f\n  level stone\n");
+  ASSERT_TRUE(without.has_value()) << without.error();
+  EXPECT_FALSE(without->entries.at("u").allocatesNothing);
+  EXPECT_FALSE(parseReceipt(std::string(kReceiptHead) + "function u\n  name f\n  level stone\n  allocates some\n"));
+  EXPECT_FALSE(parseReceipt(std::string(kReceiptHead) +
+                            "function u\n  name f\n  level stone\n  allocates nothing\n  allocates nothing\n"));
+}
+
+TEST(AllocationReceipt, ACalleeTheReceiptClearsAllocatesNothing) {
+  auto r = parseReceipt(std::string(kReceiptHead) +
+                        "function q\n  name q\n  level stone\n  allocates nothing\n"
+                        "function n\n  name n\n  level stone\n");
+  ASSERT_TRUE(r.has_value()) << r.error();
+  Receipts receipts;
+  receipts.all.push_back(*r);
+  FactsMap facts{{"f", function("f", {call("q", 2)})}, {"g", function("g", {call("n", 3)})}};
+  auto a = allocationAnswers(facts, &receipts);
+  EXPECT_EQ(text(a.at("f")), "");
+  EXPECT_EQ(text(a.at("g")), "n at a.cpp:3 (the receipt does not say it allocates nothing, in g)");
 }
 
 }  // namespace

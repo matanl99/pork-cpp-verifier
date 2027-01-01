@@ -322,6 +322,19 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     }
   }
 
+  // STN-270: whether a function of Stone or above allocates (before the
+  // receipt, which records it).
+  {
+    const auto answers = allocationAnswers(*facts, trust.receipts);
+    for (auto& [usr, v] : verdict)
+      if (v.isStone())
+        if (auto a = answers.find(usr); a != answers.end()) {
+          v.allocationAnswered = true;
+          v.allocation = a->second.first;
+          v.allocationAssumed = a->second.assumed;
+        }
+  }
+
   // STN-228: the receipt, with the final verdicts (after Bronze and Silver).
   if (receipt != nullptr) {
     static const Receipts none;
@@ -370,17 +383,6 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     return std::tie(f->file, f->line, f->column, f->name);
   });
 
-  // STN-270: whether a function of Stone or above allocates.
-  {
-    const auto answers = allocationAnswers(*facts);
-    for (auto& [usr, v] : verdict)
-      if (v.isStone())
-        if (auto a = answers.find(usr); a != answers.end()) {
-          v.allocates = a->second.first;
-          v.allocationAssumed = a->second.assumed;
-        }
-  }
-
   int rc = ok;
   for (const FunctionFacts* f : order) {
     if (observe && (chosenNames.empty() || chosen(*f))) observe(*f);
@@ -428,7 +430,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     bool notBronze = v.bronze && !v.bronze->empty();  // BRZ-6
     // STN-272: PORK_NO_ALLOC on a function that is not Stone or that
     // allocates; a trusted function's mark is believed.
-    bool allocates = f->noAlloc && v.kind != Verdict::Kind::trusted && (!v.allocates || !v.allocates->empty());
+    bool allocates = f->noAlloc && v.kind != Verdict::Kind::trusted && (!v.allocationAnswered || v.allocation);
     if ((f->required && !v.isStone()) || notBronze || allocates) {
       report.violation(*f, v);
       rc = requirementViolated;

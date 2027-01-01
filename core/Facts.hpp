@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
 #include <memory>
@@ -170,6 +171,31 @@ struct AllocEvent {
   bool implicit = false;  // a call the source does not write (a destructor, a copy)
   bool operator==(const AllocEvent&) const = default;
 };
+
+// STN-270: the first allocation of an answer: what, where, in which
+// function, and a note ("trusted", "not analysed", ...).
+struct AllocSite {
+  std::string what;
+  std::string file{};
+  unsigned line = 0;
+  bool implicit = false;
+  std::string note{};
+  std::string in{};
+  bool operator==(const AllocSite&) const = default;
+};
+
+// "std::vector::push_back at a.cpp:12 (implicit, note, in fill)", the file
+// as `path` gives it.
+inline std::string allocationText(const AllocSite& s,
+                                  const std::function<std::string(const std::string&)>& path = {}) {
+  std::string text = s.what;
+  if (!s.file.empty()) text += " at " + (path ? path(s.file) : s.file) + ":" + std::to_string(s.line);
+  std::string inner;
+  if (s.implicit) inner = "implicit";
+  if (!s.note.empty()) inner += (inner.empty() ? "" : ", ") + s.note;
+  if (!s.in.empty()) inner += (inner.empty() ? "" : ", ") + ("in " + s.in);
+  return inner.empty() ? text : text + " (" + inner + ")";
+}
 
 // Silver: en funktion översatt till C (för CBMC). Varje funktion översätts för
 // sig; kärnan sätter ihop programmet för en funktion och allt den anropar.
@@ -1024,10 +1050,11 @@ struct Verdict {
   // of several, overloads), so that a receipt can say why it has none.
   std::map<std::string, std::string> contractUsrs{};
 
-  // STN-270: for a verdict of Stone or above, "" when the function and its
-  // callees allocate nothing, otherwise the first allocation ("std::vector::
-  // push_back at a.cpp:12 (in fill)"). nullopt below Stone.
-  std::optional<std::string> allocates{};
+  // STN-270: answered for a verdict of Stone or above; `allocation` is the
+  // first allocation, nullopt when the function and its callees allocate
+  // nothing.
+  bool allocationAnswered = false;
+  std::optional<AllocSite> allocation{};
   // STN-272: the trusted functions whose PORK_NO_ALLOC the answer believes
   // ("no allocation in f"), when it is "".
   std::set<std::string> allocationAssumed{};
