@@ -112,6 +112,13 @@ class Calls : public DynamicRecursiveASTVisitor {
     // (or a call it inserts, SLV-251's `inserted`); one with a library
     // function's name (memcpy, std::memcpy) is a call of that function.
     if (callee != nullptr && callee->getBuiltinID() != 0 && callee->getName().starts_with("__builtin")) return true;
+    // Another builtin that is no library function (`__atomic_load_n`,
+    // `__atomic_always_lock_free`) is emitted in place too, or as a call the
+    // compiler inserts (libatomic for a large object): `inserted`.
+    if (unsigned id = callee != nullptr ? callee->getBuiltinID() : 0;
+        id != 0 && !callee->isInStdNamespace() && !ctx_.BuiltinInfo.isLibFunction(id) &&
+        !ctx_.BuiltinInfo.isPredefinedLibFunction(id))
+      return true;
     // Casts clang always emits in place, as builtins of std ([utility]).
     if (callee != nullptr && callee->getBuiltinID() != 0 && callee->isInStdNamespace() &&
         (callee->getName() == "move" || callee->getName() == "forward" || callee->getName() == "move_if_noexcept" ||

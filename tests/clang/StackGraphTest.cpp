@@ -85,5 +85,22 @@ TEST(StackGraph, ContractMarkersAreNoCalls) {
   EXPECT_EQ(callsOf(g, "f"), (std::vector<std::string>{"check"}));
 }
 
+// A clang builtin that is no library function is emitted in place (or as a
+// call the compiler inserts); a library builtin such as memcpy is a call.
+TEST(StackGraph, BuiltinsThatAreNoLibraryFunctions) {
+  constexpr auto source = R"(
+    extern "C" void* memcpy(void*, const void*, unsigned long);
+    int f(int* p, int* q) {
+      memcpy(q, p, sizeof(int));
+      return __atomic_load_n(p, __ATOMIC_SEQ_CST) + (__atomic_always_lock_free(sizeof(int), 0) ? 1 : 0);
+    }
+  )";
+  auto ast = clang::tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp");
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  StackGraph g = collectStackGraph(ast->getASTContext());
+  EXPECT_EQ(callsOf(g, "f"), (std::vector<std::string>{"memcpy"}));
+}
+
 }  // namespace
 }  // namespace pork

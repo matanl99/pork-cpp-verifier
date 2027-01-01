@@ -5239,7 +5239,7 @@ optimisation. Pork does not check that they match the analysed
 configuration, or that DIR holds the files of every unit: a missing frame
 is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
 
-SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls]
+SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
 The bound of F is the stack that a call of F uses from F's entry
 until it returns: F's frame and everything below it, but not the return
 address of the call into F, which belongs to the caller. With R the size of
@@ -5287,7 +5287,10 @@ Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's
 capture initializers run in the function that builds the closure; its
-body is the call operator's own node.
+body is the call operator's own node. A clang builtin that is no library
+function (`__builtin_...`, `__atomic_load_n`, `__atomic_always_lock_free`)
+is no call: it is emitted in place or as a call the compiler inserts,
+which I covers; a library builtin (`memcpy`, `std::memcpy`) is a call.
 When any term of the maximum is unknown, bound(F) is unknown: the largest
 path cannot be chosen. The reason shall be the first unknown found in a
 depth-first walk of F's calls in source order (file, line, column), the
