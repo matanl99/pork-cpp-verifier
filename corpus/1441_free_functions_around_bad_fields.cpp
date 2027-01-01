@@ -1,8 +1,12 @@
 // STN-267: a `const C&` parameter of a non-member function, where only bad
 // fields (a union, a mutable field) keep C from being an object type, is
 // allowed when the function does not touch a bad field, does not use the
-// object as a whole and writes nothing through it. No assumption is
+// object as a whole (a member access, or passing it on to such a parameter
+// of a non-member function, by name or as an infix operator, is not a whole
+// use), writes nothing through it, and C has no thread or lock type. A
+// failure names the first item that fails, in that order. No assumption is
 // reported (STN-179, STN-178).
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -155,4 +159,55 @@ struct Locked {
 // expect: not-stone: STN-267: Locked contains a thread or lock type
 int locked_n(const Locked& l) {
   return l.n;
+}
+
+// Item 2 comes before item 4: taking the address of a class with a lock is
+// reported as a use of the whole object.
+// rules: STN-267
+// expect: not-stone: STN-267: uses 'l' as a whole
+int locked_whole(const Locked& l) {
+  const Locked* q = std::addressof(l);
+  return q == nullptr ? 0 : 1;
+}
+
+// A non-member operator is a non-member function: calling it by name or
+// infix passes the object on.
+struct Entry {
+  int number;
+  mutable int count;
+};
+
+// rules: STN-267
+// expect: stone
+bool operator==(const Entry& a, const Entry& b) {
+  return a.number == b.number;
+}
+
+// rules: STN-267
+// expect: stone
+bool entry_named(const Entry& a, const Entry& b) {
+  return operator==(a, b);
+}
+
+// rules: STN-267
+// expect: stone
+bool entry_infix(const Entry& a, const Entry& b) {
+  return a == b;
+}
+
+// A member operator is a member function: its operands are not passed on
+// to a non-member function.
+struct Ranked {
+  int rank;
+  mutable int seen;
+  // A member function of the same class, so STN-267 does not apply to `o`.
+  // rules: STN-179
+  // expect: not-stone: parameter 'o' has type const Ranked & (field 'seen' of Ranked is mutable)
+  bool operator<(const Ranked& o) const { return rank < o.rank; }
+};
+
+// rules: STN-267
+// expect: not-stone: STN-267: uses 'a' as a whole
+bool ranked_less(const Ranked& a, const Ranked& b) {
+  return a < b;
 }

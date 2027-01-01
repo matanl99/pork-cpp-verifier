@@ -1647,7 +1647,9 @@ struct ParamUse : DynamicRecursiveASTVisitor {
   }
   bool VisitCallExpr(CallExpr* c) override {
     const FunctionDecl* callee = c->getDirectCallee();
-    if (callee == nullptr || isa<CXXMethodDecl>(callee) || isa<CXXOperatorCallExpr>(c)) return true;
+    // A non-member operator called infix (`a == b`) passes its operands as
+    // its arguments in order; a member operator is a member function.
+    if (callee == nullptr || isa<CXXMethodDecl>(callee)) return true;
     const FunctionDecl* def = callee->getDefinition();
     if (def == nullptr || !def->hasBody() || library::systemDeclaration(*def) || trusted(*def)) return true;
     for (unsigned i = 0; i < c->getNumArgs() && i < callee->getNumParams(); ++i)
@@ -1683,12 +1685,14 @@ std::optional<std::string> readsAroundBadFieldsParam(const FunctionDecl& fd, con
   if (rd == nullptr || (rd = rd->getDefinition()) == nullptr) return std::nullopt;
   std::optional<std::set<const FieldDecl*>> bad = types.badFieldsOnly(*rd);
   if (!bad) return std::nullopt;
-  if (types.reachesConcurrency(fd.getASTContext().getCanonicalTagType(rd)))
-    return rd->getNameAsString() + " contains a thread or lock type";
+  // The items in the order of the rule: 1 and 2 (3 follows from 1 for a
+  // const reference), then 4.
   ParamUse use(p, *bad, trust);
   use.TraverseStmt(const_cast<Stmt*>(fd.getBody()));
   if (!use.touched.empty()) return "reads field '" + use.touched + "'";
   if (use.whole()) return "uses '" + p.getNameAsString() + "' as a whole";
+  if (types.reachesConcurrency(fd.getASTContext().getCanonicalTagType(rd)))
+    return rd->getNameAsString() + " contains a thread or lock type";
   return std::string();
 }
 
