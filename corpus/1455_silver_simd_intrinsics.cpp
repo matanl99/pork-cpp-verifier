@@ -76,5 +76,5 @@ int blended() {
 
 // A builtin without a model.
 // rules: SLV-255
-// expect: stone: not silver (not supported yet): Silver does not handle the x86 builtin '__builtin_ia32_packssdw128' of the intrinsic '_mm_packs_epi32' yet
-__m128i packed(__m128i a, __m128i b) { return _mm_packs_epi32(a, b); }
+// expect: stone: not silver (not supported yet): Silver does not handle the x86 builtin '__builtin_ia32_pmulhw128' of the intrinsic '_mm_mulhi_epi16' yet
+__m128i high_products(__m128i a, __m128i b) { return _mm_mulhi_epi16(a, b); }

@@ -9,6 +9,15 @@
 #   @NAME@              the C function's name
 #   @R@, @P0@, @P1@ ... the C types of the result and the arguments, as the
 #                       call gives them (a vector is a struct of lanes `l`)
+#   @Ek@, @Nk@          the lane type and lane count of argument k (R: the
+#                       result), for the generic `__builtin_elementwise_*`
+#   @INTk@              empty when argument k has integer lanes; a model
+#                       that names it is not used for other lanes
+#   @LOk@, @HIk@        the range of argument k's integer lanes, at most 32
+#                       bits wide
+#
+# A model with a placeholder this call cannot fill is not used: the
+# intrinsic is `not silver (not supported yet)`.
 #
 # A model shall be total: every argument value gives a result, so a
 # finding comes only from the code that calls it.
@@ -48,5 +57,186 @@ model __builtin_ia32_vec_ext_v8hi
 static @R@ @NAME@(@P0@ a, @P1@ imm)
 {
   return a.l[(unsigned)imm & 7u];
+}
+end
+
+# PMOVMSKB (256 bits): the sign bit of each byte, byte k in bit k.
+model __builtin_ia32_pmovmskb256
+static @R@ @NAME@(@P0@ a)
+{
+  unsigned r = 0;
+  for (int k = 0; k < 32; ++k) r |= (((unsigned)(unsigned char)a.l[k] >> 7) & 1u) << k;
+  return (@R@)r;
+}
+end
+
+# PACKSSDW: the 32-bit lanes of a, then of b, saturated to 16 bits.
+model __builtin_ia32_packssdw128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int k = 0; k < 8; ++k) {
+    long long x = k < 4 ? a.l[k] : b.l[k - 4];
+    r.l[k] = (@ER@)(x < @LOR@ ? @LOR@ : x > @HIR@ ? @HIR@ : x);
+  }
+  return r;
+}
+end
+
+# PACKSSWB: the 16-bit lanes of a, then of b, saturated to signed 8 bits.
+model __builtin_ia32_packsswb128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int k = 0; k < 16; ++k) {
+    long long x = k < 8 ? a.l[k] : b.l[k - 8];
+    r.l[k] = (@ER@)(signed char)(x < -128 ? -128 : x > 127 ? 127 : x);
+  }
+  return r;
+}
+end
+
+# PACKUSWB: the signed 16-bit lanes of a, then of b, saturated to 0..255.
+model __builtin_ia32_packuswb128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int k = 0; k < 16; ++k) {
+    long long x = k < 8 ? a.l[k] : b.l[k - 8];
+    r.l[k] = (@ER@)(unsigned char)(x < 0 ? 0 : x > 255 ? 255 : x);
+  }
+  return r;
+}
+end
+
+# Saturating add and subtract of integer lanes (PADDS/PADDUS, PSUBS/PSUBUS).
+model __builtin_elementwise_add_sat
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{@INT0@
+  @R@ r;
+  for (int k = 0; k < @N0@; ++k) {
+    long long x = (long long)a.l[k] + (long long)b.l[k];
+    r.l[k] = (@E0@)(x < @LO0@ ? @LO0@ : x > @HI0@ ? @HI0@ : x);
+  }
+  return r;
+}
+end
+
+model __builtin_elementwise_sub_sat
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{@INT0@
+  @R@ r;
+  for (int k = 0; k < @N0@; ++k) {
+    long long x = (long long)a.l[k] - (long long)b.l[k];
+    r.l[k] = (@E0@)(x < @LO0@ ? @LO0@ : x > @HI0@ ? @HI0@ : x);
+  }
+  return r;
+}
+end
+
+# Minimum and maximum of integer lanes (PMINS/PMINU, PMAXS/PMAXU).
+model __builtin_elementwise_min
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{@INT0@
+  @R@ r;
+  for (int k = 0; k < @N0@; ++k) r.l[k] = a.l[k] < b.l[k] ? a.l[k] : b.l[k];
+  return r;
+}
+end
+
+model __builtin_elementwise_max
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{@INT0@
+  @R@ r;
+  for (int k = 0; k < @N0@; ++k) r.l[k] = a.l[k] > b.l[k] ? a.l[k] : b.l[k];
+  return r;
+}
+end
+
+# PMADDWD: products of the signed 16-bit lanes, pairs added into 32 bits
+# (wrapping, as the instruction does for -32768 * -32768 twice).
+model __builtin_ia32_pmaddwd128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int k = 0; k < 4; ++k) {
+    long long x = (long long)a.l[2 * k] * b.l[2 * k] + (long long)a.l[2 * k + 1] * b.l[2 * k + 1];
+    r.l[k] = (@ER@)(unsigned)(unsigned long long)x;
+  }
+  return r;
+}
+end
+
+# PSADBW: per 8 bytes the sum of the absolute differences of the unsigned
+# bytes, in the 64-bit lane.
+model __builtin_ia32_psadbw128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int j = 0; j < 2; ++j) {
+    unsigned s = 0;
+    for (int k = 8 * j; k < 8 * j + 8; ++k) {
+      unsigned x = (unsigned char)a.l[k], y = (unsigned char)b.l[k];
+      s += x > y ? x - y : y - x;
+    }
+    r.l[j] = (@ER@)s;
+  }
+  return r;
+}
+end
+
+# PSHUFB: byte k is 0 where bit 7 of b's byte k is set, else a's byte
+# that b's low four bits name.
+model __builtin_ia32_pshufb128
+static @R@ @NAME@(@P0@ a, @P1@ b)
+{
+  @R@ r;
+  for (int k = 0; k < 16; ++k)
+    r.l[k] = ((unsigned char)b.l[k] & 0x80u) != 0 ? (@ER@)0 : a.l[(unsigned char)b.l[k] & 15u];
+  return r;
+}
+end
+
+# PALIGNR: a above b, 32 bytes, shifted down by imm bytes; the low 16.
+model __builtin_ia32_palignr128
+static @R@ @NAME@(@P0@ a, @P1@ b, @P2@ imm)
+{
+  @R@ r;
+  unsigned n = (unsigned)imm & 255u;
+  for (unsigned k = 0; k < 16; ++k) {
+    unsigned i = k + n;
+    r.l[k] = i < 16 ? b.l[i] : i < 32 ? a.l[i - 16] : (@ER@)0;
+  }
+  return r;
+}
+end
+
+# VPERM2I128: each 128-bit half of the result is a half of a or b that
+# its 4 bits of imm name (bits 0-1: a.lo, a.hi, b.lo, b.hi), or 0 when
+# bit 3 is set.
+model __builtin_ia32_permti256
+static @R@ @NAME@(@P0@ a, @P1@ b, @P2@ imm)
+{
+  @R@ r;
+  for (int h = 0; h < 2; ++h) {
+    unsigned c = ((unsigned)imm >> (4 * h)) & 15u;
+    for (int k = 0; k < 2; ++k) {
+      unsigned s = c & 3u;
+      @ER@ x = s == 0 ? a.l[k] : s == 1 ? a.l[2 + k] : s == 2 ? b.l[k] : b.l[2 + k];
+      r.l[2 * h + k] = (c & 8u) != 0 ? (@ER@)0 : x;
+    }
+  }
+  return r;
+}
+end
+
+# VEXTRACTI128: the 128-bit half of a that bit 0 of imm names.
+model __builtin_ia32_extract128i256
+static @R@ @NAME@(@P0@ a, @P1@ imm)
+{
+  @R@ r;
+  unsigned h = (unsigned)imm & 1u;
+  for (unsigned k = 0; k < 2; ++k) r.l[k] = a.l[2 * h + k];
+  return r;
 }
 end

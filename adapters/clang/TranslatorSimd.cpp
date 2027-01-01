@@ -314,6 +314,32 @@ Text Translator::intrinsicInline(const CallExpr& c) {
       put("@NAME@", fn);
       put("@R@", rt);
       for (std::size_t i = 0; i < types.size(); ++i) put("@P" + std::to_string(i) + "@", types[i]);
+      // A generic builtin (`__builtin_elementwise_add_sat`) works on the
+      // lanes of its argument: @Nk@ lanes of @Ek@; for integer lanes also
+      // @INTk@ (empty), which a model for integer lanes only names, and for
+      // those of at most 32 bits @LOk@ and @HIk@ (the range).
+      auto lanes = [&](QualType t, const std::string& k) -> Text {
+        const VectorType* v = pork::vectorType(t);
+        if (v == nullptr) return std::string();
+        QualType et = v->getElementType();
+        TRY(e, cType(et));
+        put("@N" + k + "@", std::to_string(v->getNumElements()));
+        put("@E" + k + "@", e);
+        if (et->isIntegerType()) put("@INT" + k + "@", "");
+        if (et->isIntegerType() && ctx_.getIntWidth(et) <= 32) {
+          unsigned w = ctx_.getIntWidth(et);
+          bool sign = et->isSignedIntegerType();
+          std::int64_t lo = sign ? llvm::APSInt::getMinValue(w, false).getExtValue() : 0;
+          std::uint64_t hi = sign ? llvm::APInt::getSignedMaxValue(w).getZExtValue() : llvm::APInt::getMaxValue(w).getZExtValue();
+          put("@LO" + k + "@", "(" + std::to_string(lo) + "LL)");
+          put("@HI" + k + "@", "(" + std::to_string(hi) + "LL)");
+        }
+        return std::string();
+      };
+      for (unsigned i = 0; i < c.getNumArgs(); ++i) {
+        TRY(ignored, lanes(c.getArg(i)->getType(), std::to_string(i)));
+      }
+      TRY(ignoredResult, lanes(c.getType(), "R"));
       if (text.find('@') != std::string::npos) return fail("the model of '" + name + "' with other arguments");
       out_.decls.emplace_back("model:" + fn, text);
       out_.assumptions.insert("the model of " + name);

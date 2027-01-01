@@ -5772,7 +5772,10 @@ mask-producing ones give 0 and -1 per lane; `pmovmskb` gives the sign bits
 as an integer. An intrinsic whose body needs a builtin without a model is
 `not silver (not supported yet): Silver does not handle the x86 builtin
 '<builtin>' of the intrinsic '<intrinsic>' yet`, and its callers that need its result
-are not Silver. Each model a proof actually uses is an assumption of the
+are not Silver. A generic builtin (`__builtin_elementwise_add_sat`,
+`__builtin_elementwise_min`) has one model for the lane types it is written
+for (integer lanes for these); called on other lanes it is not supported
+yet in the same way. Each model a proof actually uses is an assumption of the
 verdict (`assuming the model of __builtin_ia32_pmovmskb128`), as std
 contracts are; an intrinsic translated from vector expressions alone
 carries no assumption.
