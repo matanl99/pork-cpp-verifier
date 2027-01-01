@@ -5545,3 +5545,65 @@ part of b, which is not active, makes b active with only its first byte
 written, so a read of x.w has the same finding, and so does a read of y.w
 after `union U y = x;` (the copy carries b active with one byte written,
 (l)); after `x.w = 7; x.w += 1;` the read of x.w is Silver.
+
+== Vectors ==
+
+SLV-255  Vector values and intrinsics
+Planned. Silver shall translate the vector values of STN-269 to C vectors
+with the semantics clang gives them, and check each lane as a scalar of
+its type where clang's semantics leave a runtime error:
+(a) integer operations wrap: `+`, `-`, `*` and unary `-` on integer lanes,
+and conversions from an integer lane to another integer type
+(`__builtin_convertvector` of int to short truncates), since clang defines
+them so (`add` without `nsw`): no overflow finding, also not with
+--silver-strict;
+(b) a division or remainder by a lane that is 0 is a finding per lane, and
+for signed lanes so is the minimum divided by -1, as for a scalar;
+(c) a shift whose count in any lane is negative or at least the lane's
+width is a finding (`shift count out of range in lane`);
+(d) floating lanes follow the float rules of Silver for each lane
+(SLV-10 and the other float rules; inputs as SLV-22 says);
+(e) a conversion from a floating lane to an integer type
+(`__builtin_convertvector` of float to int) follows SLV-11 per lane: a
+value that does not fit is a finding;
+(f) an element index outside 0..n-1, for reading or writing, is the finding
+`vector element index out of range`;
+(g) a cast between vector types of the same size reinterprets the bytes,
+as a bit_cast between scalars does; it is not a conversion, and the float
+rules apply to lanes read as floats afterwards, which may be NaN or
+infinite.
+An intrinsic is translated from its header body. Vector expressions and
+casts in the body are translated as above (`_mm_add_epi32` and
+`_mm_cmpeq_epi8` are plain vector operations in clang's headers). A builtin
+the body calls (`__builtin_ia32_*`) shall be translated only when Pork has
+a model for it: a C function with the instruction's documented semantics,
+written per lane, shipped as data with the std contracts. Saturating,
+averaging and packing builtins saturate as the instruction does;
+mask-producing ones give 0 and -1 per lane; `pmovmskb` gives the sign bits
+as an integer. An intrinsic whose body needs a builtin without a model is
+`not silver (not supported yet): Silver does not handle <builtin> yet`,
+naming the builtin and the intrinsic, and its callers that need its result
+are not Silver. Each model a proof actually uses is an assumption of the
+verdict (`assuming the model of __builtin_ia32_pmovmskb128`), as std
+contracts are; an intrinsic translated from vector expressions alone
+carries no assumption.
+cbmc proves vector programs. With --silver-prover=esbmc, a program with a
+vector is `not silver (not supported yet)` until ESBMC's vector arithmetic
+is checked (a false overflow finding was seen on 8.6.0).
+Gold and Diamond are outside this step: a function whose compared inputs
+or outputs include a vector is declined as DIA-4 says for unsupported
+outputs.
+
+Examples. The corpus of the implementation shall cover four families:
+arithmetic, compares and masks, shuffles, and reductions. For `v4i add(v4i
+a, v4i b) { return a + b; }` (v4i an int vector of 4 lanes) Silver has no
+finding, since lanes wrap. `v4i dv(v4i a, v4i b) { return a / b; }` has the
+finding for a lane of b that is 0, and for a lane where a is INT_MIN and b
+is -1. `int at(v4i a, int k) { return a[k]; }` has the index finding for
+k = 4. A byte scan `_mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8(c)))`
+is Silver with one assumption, the model of pmovmskb (the compare is a
+vector equality in the header). A horizontal sum through
+`_mm_shuffle_epi32` and `_mm_add_epi32` is Silver with the assumption of
+the model of pshufd (`_mm_shuffle_epi32` is a macro over
+`__builtin_ia32_pshufd`; the add is a vector operation). `_mm_loadu_si128(p)`,
+`_mm_getcsr()` and `_mm_undefined_ps()` are rejected by Stone in this step.
