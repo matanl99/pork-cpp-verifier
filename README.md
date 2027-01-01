@@ -4,7 +4,7 @@ Verify memory safety, absence of runtime errors, data dependencies,
 functional contracts, implementation equivalence and resource bounds.
 Function by function, with every assumption named.
 
-**Version 0.22.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
+**Version 0.23.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
 
 Pork uses Clang to find the functions written in an analyzable subset of
 C++ and checks each of them in levels. Each function gets one verdict
