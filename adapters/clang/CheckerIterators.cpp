@@ -922,6 +922,7 @@ Reason Checker::postReason(const FunctionDecl& fd, const Postcondition& post) {
   // vid ingången) eller en destruktor.
   postFunction_ = &fd;
   postResult_ = post.result;
+  markReadAccessors(cond);
   Reason r = expr(cond);
   postFunction_ = nullptr;
   postResult_ = nullptr;

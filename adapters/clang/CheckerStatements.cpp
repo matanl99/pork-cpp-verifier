@@ -499,6 +499,7 @@ Reason Checker::body(const Stmt* s, const FunctionDecl* fd) {
       if (r) return r;
     } else if (const Expr* cond = preCondition(*it)) {
       if (fd == nullptr) return std::string("PORK_PRE in a lambda");
+      markReadAccessors(cond);
       if (auto r = expr(cond)) return r;
     } else if (auto a = fd == nullptr ? std::nullopt
                                       : assertMacro(*it, types_.context().getSourceManager(),
