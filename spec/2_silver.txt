@@ -5334,7 +5334,7 @@ The depth holds for the inputs the proof covers (the preconditions,
 --vector-bound): a verdict `silver (up to N elements)` carries a bound for
 those inputs only, and its stack line says so.
 
-SLV-253  Reporting the bound
+SLV-253  Reporting the bound  [test: StackUsage.ShortLibraryFrames, StackGraph.LibraryFrameOrigin]
 With --stack-usage, each Silver, Gold and Diamond verdict in the
 text report shall have a line `stack <= B bytes (frames from DIR)`, with
 the assumptions of SLV-251 and SLV-252 among the verdict's assumptions, or
@@ -5344,6 +5344,13 @@ SLV-256 or SLV-257 made not silver. With --stack-usage, every JSON verdict
 shall have `stack_bound` (a number, or null) and `stack_unknown` (the
 reason, or null): both null below Silver, except after such a limit; for Silver and above exactly one
 is null. Without --stack-usage neither field is present.
+In the short text form, the missing frames of SLV-251 (b) for functions
+defined by the standard library shall appear once per DIR as
+`DIR has every frame (N missing std frames counted as 0)`, counting distinct
+names. Project definitions, including specializations in std, keep their
+individual assumptions. --assumptions=full and the JSON assumptions shall
+keep every name. These build-specific assumptions stay out of receipts
+(SLV-256).
 The bound covers the call itself, not the caller or the return address of
 the call into F, signal handlers, the unwinder's own use during a throw,
 or a thread's start routine (SLV-257), and not whether the stack is large

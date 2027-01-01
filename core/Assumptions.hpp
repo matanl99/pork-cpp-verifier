@@ -36,6 +36,8 @@ namespace pork {
 enum class AssumptionKind { trusted, io, bound, derived, contract, unknown };
 // SLV-21: the assumption that a proof used the contract of `function`.
 inline constexpr std::string_view kContractOf = "the contract of ";
+// SLV-253: the short form groups missing library frames by this assumption.
+inline constexpr char kEveryFrame[] = " has every frame";
 AssumptionKind assumptionKind(std::string_view assumption);
 
 // Where an assumption comes from: who vouches for it.
@@ -55,7 +57,7 @@ std::string_view sourceName(AssumptionSource source);
 // when it is made; every reader asks `kind`, not the text.
 struct Assumption {
   std::string text;   // the full form, as the trust files name it
-  std::string group;  // the class in the short form (`std::string`), or empty
+  std::string group;  // short form class or stack completeness assumption (SLV-253), or empty
   std::string claim;  // STN-258: what a trusted function declares, or empty
   AssumptionKind kind = AssumptionKind::unknown;
   AssumptionSource source = AssumptionSource::analysis;

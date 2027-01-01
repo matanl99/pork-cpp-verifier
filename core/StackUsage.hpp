@@ -1,10 +1,11 @@
 #pragma once
 
+#include "Assumptions.hpp"
+
 #include <compare>
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,7 @@ struct StackNode {
   bool defined = false;                // some unit has its body
   std::vector<StackCall> calls;        // in source order; only when defined
   std::vector<StackThread> threads{};  // SLV-257, in source order; only when defined
+  bool standardLibrary = false;        // origin of the definition, even for a name in std
 };
 using StackGraph = std::map<std::string, StackNode>;
 
@@ -130,7 +132,7 @@ inline std::string threadPlace(const ThreadStack& t) {
 struct StackBound {
   std::optional<std::uint64_t> bytes;
   std::string unknown;
-  std::set<std::string> assumptions;
+  Assumptions assumptions;
   // SLV-257: the places that start a thread when the root runs, its own
   // first; their assumptions are in `assumptions`.
   std::vector<ThreadStack> threads{};

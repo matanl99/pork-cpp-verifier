@@ -371,7 +371,7 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       v.stackBound = b.bytes;
       v.stackUnknown = b.unknown;
       v.threads = b.threads;
-      for (const std::string& a : b.assumptions) v.assumptions.insert(Assumption(a));
+      v.assumptions.insert(b.assumptions.begin(), b.assumptions.end());
     }
   }
 

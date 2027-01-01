@@ -354,6 +354,7 @@ void Graph::define(const FunctionDecl& fd) {
   StackNode& n = node(fd);
   if (n.defined) return;
   n.defined = true;
+  n.standardLibrary = library::origin(fd).origin == library::Origin::std;
   Calls calls(*this, n, fd, ctx_);
   // Constructors: the initializers are part of the body; destructors: the
   // members' and bases' destructors run after it.

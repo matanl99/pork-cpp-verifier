@@ -139,6 +139,36 @@ pork::StackCall to(std::string usr, unsigned line = 1) { return pork::StackCall{
 
 }  // namespace
 
+TEST(StackUsage, ShortLibraryFrames) {
+  pork::StackGraph g;
+  g["root"] = body("root", "root", {to("a"), to("b"), to("a"), to("mine")});
+  g["a"] = pork::StackNode{"std::a", {"a"}, false, {}};
+  pork::StackGraph unit;
+  unit["a"] = body("std::a", "a");
+  unit["a"].standardLibrary = true;
+  pork::mergeStackGraph(g, std::move(unit));
+  g["b"] = body("std::b<int, int>::get", "b");
+  g["b"].standardLibrary = true;
+  g["mine"] = body("std::hash<Key>::operator()", "mine");
+  StackFrames frames{{"root", {32, true}}};
+  pork::StackSummary summary;
+  summary.inserted = 0;
+  auto bound = pork::stackBounds(g, frames, {}, summary, {}, {"root"}, "my dir").at("root");
+  EXPECT_EQ(bound.bytes, 168U);
+  EXPECT_EQ(pork::shortAssumptions(bound.assumptions),
+            (std::vector<std::string>{"compiler-inserted calls use <= 0",
+                                      "my dir has every frame (2 missing std frames counted as 0)",
+                                      "my dir has every frame (no frame for std::hash<Key>::operator())"}));
+  EXPECT_EQ(pork::fullAssumptions(bound.assumptions),
+            (std::vector<std::string>{"compiler-inserted calls use <= 0", "my dir has every frame (no frame for std::a)",
+                                      "my dir has every frame (no frame for std::b<int, int>::get)",
+                                      "my dir has every frame (no frame for std::hash<Key>::operator())"}));
+  frames["a"] = {16, true};
+  bound = pork::stackBounds(g, frames, {}, summary, {}, {"root"}, "my dir").at("root");
+  EXPECT_EQ(bound.bytes, 184U);
+  EXPECT_EQ(pork::shortAssumptions(bound.assumptions).at(1), "my dir has every frame (1 missing std frame counted as 0)");
+}
+
 // SLV-251, SLV-252: the examples of the spec (R = 8, Z = 128, inserted 64).
 TEST(StackUsage, BoundsOfTheSpecExamples) {
   pork::StackGraph g;

@@ -308,6 +308,14 @@ assumption, such as `output std::cout` or `throws E`, come first.
 `--assumptions=full` lists every trusted name as it stands in the trust files
 (`std::basic_string::size, type std::allocator`).
 
+With `--stack-usage`, the short form groups missing standard library
+frames by count. For example, `su has every frame (16 missing std frames
+counted as 0)` assumes the build's files are complete. A callee may
+have been inlined everywhere. Only its own frame counts as zero, and
+its calls still contribute to the bound. Project functions, including
+specializations in `std`, keep their names. Use `--assumptions=full` or
+`--verdicts-out` for the individual library names.
+
 ### Generated files
 
 | When | Files | How they are used |

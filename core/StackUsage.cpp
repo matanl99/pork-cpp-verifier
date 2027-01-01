@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 #include <tuple>
 
 namespace pork {
@@ -109,6 +110,7 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit) {
     StackNode& have = it->second;
     if (!have.defined && node.defined) {
       have.defined = true;
+      have.standardLibrary = node.standardLibrary;
       have.calls = std::move(node.calls);
       have.threads = std::move(node.threads);
     }
@@ -166,7 +168,7 @@ namespace {
 struct Value {
   std::optional<std::uint64_t> bytes;
   std::string unknown;
-  std::set<std::string> assumptions;
+  Assumptions assumptions;
 };
 
 class Bounds {
@@ -352,13 +354,16 @@ class Bounds {
     // false when a term is unknown, total empty when the sum overflows.
     bool known = summary_.inserted.has_value();
     std::optional<std::uint64_t> total = std::uint64_t{0};
-    std::set<std::string> assumptions;
+    Assumptions assumptions;
     std::uint64_t deepest = target_.redZone;  // max(Z, R + I, the calls leaving)
     for (const std::string& usr : component) {
       const StackNode& n = graph_.at(usr);
       FunctionFrame frame = frameOf(frames_, n.linkNames);
       if (frame.state == FrameState::unknown) known = false;
-      if (frame.state == FrameState::missing) assumptions.insert(dir_ + " has every frame (no frame for " + n.name + ")");
+      if (frame.state == FrameState::missing) {
+        const std::string prefix = dir_ + kEveryFrame;
+        assumptions.emplace(prefix + " (no frame for " + n.name + ")", n.standardLibrary ? prefix : "");
+      }
       if (recursive) {
         auto r = rounds_.find(usr);
         if (r == rounds_.end() || r->second == 0) {

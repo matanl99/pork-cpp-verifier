@@ -30,6 +30,23 @@ std::vector<std::string> callsOf(const StackGraph& g, const std::string& name) {
   return {"<no node " + name + ">"};
 }
 
+TEST(StackGraph, LibraryFrameOrigin) {
+  const clang::tooling::FileContentMappings files{
+      {"/virtual/helper.hpp", "namespace std { inline int helper() { return 1; } template<class> int value(); }"}};
+  auto ast = clang::tooling::buildASTFromCodeWithArgs(
+      "#include <helper.hpp>\nstruct Key {}; namespace std { template<> int value<Key>() { return helper(); } }",
+      {"-std=c++23", "-isystem", "/virtual"}, "input.cpp", "clang-tool", std::make_shared<clang::PCHContainerOperations>(),
+      clang::tooling::getClangStripDependencyFileAdjuster(), files);
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  StackGraph g = collectStackGraph(ast->getASTContext());
+  std::vector<std::string> library, project;
+  for (const auto& [usr, node] : g)
+    if (node.defined) (node.standardLibrary ? library : project).push_back(node.name);
+  EXPECT_EQ(library, (std::vector<std::string>{"std::helper"}));
+  EXPECT_EQ(project, (std::vector<std::string>{"std::value"}));
+}
+
 // SLV-251: a capture's initializer runs in the function that builds the
 // closure; the lambda's body is its call operator's.
 TEST(StackGraph, CaptureInitializersRunWhereTheLambdaStands) {

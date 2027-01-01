@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 
 namespace pork {
 
@@ -107,14 +108,21 @@ std::vector<std::string> fullAssumptions(const Assumptions& assumptions) {
 
 std::vector<std::string> shortAssumptions(const Assumptions& assumptions) {
   std::set<std::string> others, names;
+  std::map<std::string, std::size_t> libraryFrames;
   for (const Assumption& a : assumptions) {
     // A declared claim stays with its own name, not under a class.
     if (!a.claim.empty()) names.insert(a.shown());
+    // SLV-253: only definitions from the standard library carry this
+    // group. A project's specialization in std keeps its own name.
+    else if (a.group.ends_with(kEveryFrame)) ++libraryFrames[a.group];
     else if (!a.group.empty()) names.insert(a.group);
     else if (a.text.starts_with("type ")) names.emplace(a.text.substr(5));
     else if (isName(a.text)) names.emplace(a.text);
     else others.emplace(a.text);
   }
+  for (const auto& [prefix, count] : libraryFrames)
+    others.insert(prefix + " (" + std::to_string(count) +
+                  (count == 1 ? " missing std frame counted as 0)" : " missing std frames counted as 0)"));
   bool allocatorOwner = false, traitsOwner = false;
   for (const std::string& n : names) {
     const Family* f = familyOf(n);
