@@ -4,6 +4,7 @@
 // pork-args: --allocation
 // std-trust: builtin
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -389,4 +390,34 @@ int calls_made = 0;
 // expect-violation
 PORK_NO_ALLOC int marked_not_stone() {
   return ++calls_made;
+}
+
+// --- Contracts ----------------------------------------------------------------
+
+// Pork's contract macros expand to nothing in a build: they allocate nothing.
+// rules: STN-270
+// expect: stone
+// expect-allocates: nothing
+int halved(int x) {
+  PORK_PRE(x >= 0);
+  PORK_POST(int r, r <= x);
+  return x / 2;
+}
+
+// std::array's copy assignment is written by the compiler: it copies the
+// elements.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: nothing
+int copy_array(std::array<int, 4>& to, const std::array<int, 4>& from) {
+  to = from;
+  return to[0];
+}
+
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::operator= at
+int copy_names(std::array<std::string, 2>& to, const std::array<std::string, 2>& from) {
+  to = from;
+  return 0;
 }

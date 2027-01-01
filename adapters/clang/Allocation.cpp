@@ -44,6 +44,14 @@ std::string memberName(const CXXMethodDecl& md) {
   return "operator " + to.getUnqualifiedType().getAsString(md.getASTContext().getPrintingPolicy());
 }
 
+bool contractFunction(const FunctionDecl& f) {
+  for (Annotation a : {Annotation::pre, Annotation::throwsIf, Annotation::provedFor, Annotation::proofValue,
+                       Annotation::post, Annotation::unchanged, Annotation::old, Annotation::depends,
+                       Annotation::dependsResult, Annotation::loopInvariant})
+    if (hasAnnotation(f, a)) return true;
+  return false;
+}
+
 bool scalarParameter(QualType t) {
   t = t.getNonReferenceType().getCanonicalType();
   return t->isScalarType();
@@ -64,6 +72,13 @@ class Collector : public DynamicRecursiveASTVisitor {
     return std::move(events_);
   }
 
+  // Pork's contract functions (PORK_PRE, PORK_POST, ...) exist only for
+  // the analysis: the macros expand to nothing in a build, so neither the
+  // call nor its conditions run.
+  bool TraverseCallExpr(CallExpr* c) override {
+    if (const FunctionDecl* f = c->getDirectCallee(); f != nullptr && contractFunction(*f)) return true;
+    return DynamicRecursiveASTVisitor::TraverseCallExpr(c);
+  }
   bool VisitCoroutineBodyStmt(CoroutineBodyStmt* s) override {  // item 4
     own("coroutine frame", s->getBeginLoc());
     return true;
@@ -268,6 +283,18 @@ class Collector : public DynamicRecursiveASTVisitor {
       llvm::StringRef n = ctx_.BuiltinInfo.getName(id);
       if (n.contains("alloc") || n.contains("operator_new")) own(n.str(), at, implicit);
       return;
+    }
+    // A special member the compiler writes (also of a std class, such as
+    // std::array's copy assignment) is its members' operations: followed.
+    // In the library only a member the compiler declares itself counts: one
+    // the library writes `= default` goes by the list.
+    if (const auto* sm = dyn_cast<CXXMethodDecl>(&f);
+        sm != nullptr && !sm->isUserProvided() && (sm->isImplicit() || !library::usesThrowTables(f))) {
+      const FunctionDecl* def = f.getDefinition();
+      if (def != nullptr && expanded_.insert(def->getCanonicalDecl()).second) body(*def, at);
+      if (def == nullptr)
+        if (const auto* dtor = dyn_cast<CXXDestructorDecl>(sm)) members(*dtor->getParent(), at);
+      if (def != nullptr || isa<CXXDestructorDecl>(sm)) return;
     }
     if (library::usesThrowTables(f) && !library::programDefinition(f)) {
       library(f, at, implicit, args);
