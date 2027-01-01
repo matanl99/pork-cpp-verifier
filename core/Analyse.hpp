@@ -53,6 +53,7 @@ struct StackOptions {
   std::string dir;
   StackFrames frames;
   StackSummary summary;
+  std::string summaryFile{};  // --stack-summary, whose unused lines are noticed
   StackTarget target;
   std::optional<std::uint64_t> limit{};             // SLV-256: --stack-limit
   std::uint64_t threadStack = 8 * 1024 * 1024;     // SLV-257: --thread-stack

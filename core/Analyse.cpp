@@ -283,7 +283,12 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       if (auto f = facts->find(usr); f != facts->end() && inScope(f->second)) roots.push_back(usr);
     }
     const StackGraph* graph = source.stackGraph();
-    if (graph != nullptr) bounds = stackBounds(*graph, stack.frames, rounds, stack.summary, stack.target, roots, stack.dir);
+    if (graph != nullptr) {
+      bounds = stackBounds(*graph, stack.frames, rounds, stack.summary, stack.target, roots, stack.dir);
+      // SLV-251: a line of the user's file that names no callee is unused.
+      if (!stack.summaryFile.empty())
+        for (const std::string& n : unusedStackSummaryLines(*graph, stack.summary, stack.summaryFile)) report.notice(n);
+    }
     for (const std::string& usr : roots) {
       stackShown.insert(usr);
       if (!bounds.contains(usr)) bounds[usr] = StackBound{std::nullopt, "no call graph", {}};

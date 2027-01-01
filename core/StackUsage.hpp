@@ -103,12 +103,19 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit);
 struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> sizes;
   std::map<std::string, std::uint64_t, std::less<>> names{};
+  // `<file>:<line>` of the line that gave each name (in sizes or names).
+  std::map<std::string, std::string, std::less<>> origins{};
   std::optional<std::uint64_t> inserted;
   std::optional<std::uint64_t> thread{};
   std::optional<std::uint64_t> async{};
   std::optional<std::uint64_t> asyncCaller{};
 };
 std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file);
+// SLV-251: the `<file>:<line>: ...` notice for each `stack` line of file
+// whose name no function without a body in graph has (as a linker name or
+// its qualified name): the line is harmless and unused.
+std::vector<std::string> unusedStackSummaryLines(const StackGraph& graph, const StackSummary& summary,
+                                                 std::string_view file);
 // summaries/stack.txt, built into the binary.
 std::string_view builtinStackSummaryText();
 

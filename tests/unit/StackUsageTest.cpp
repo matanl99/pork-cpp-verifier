@@ -262,6 +262,30 @@ TEST(StackUsage, SummaryByQualifiedName) {
   EXPECT_TRUE(pork::addStackSummary(summary, "stack operator new\n", "stack.txt"));
 }
 
+// SLV-251: a line of the user's file whose name no callee without a body
+// has is noticed, in line order; a general line is known even when a
+// mangled line wins; the built-in file's lines are not noticed.
+TEST(StackUsage, UnusedSummaryLines) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("new1", 1), to("def", 2)});
+  g["new1"] = pork::StackNode{"operator new", {"_Znwm"}, false, {}};
+  g["def"] = body("def", "_Z3defv");
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "stack nobody::builtin 8\n", "summaries/stack.txt"));
+  ASSERT_FALSE(pork::addStackSummary(summary,
+                                     "inserted 0\nstack operator new 32\nstack _Znwm 16\n"
+                                     "stack _Z8unlinkedv 77\nstack def 8\nstack nobody::unused 91\n",
+                                     "mine.txt"));
+  EXPECT_EQ(pork::unusedStackSummaryLines(g, summary, "mine.txt"),
+            (std::vector<std::string>{
+                "mine.txt:4: stack summary name '_Z8unlinkedv' matches no called function without a body; the line "
+                "is unused",
+                "mine.txt:5: stack summary name 'def' matches no called function without a body; the line is unused",
+                "mine.txt:6: stack summary name 'nobody::unused' matches no called function without a body; the "
+                "line is unused"}));
+  EXPECT_TRUE(pork::unusedStackSummaryLines(g, summary, "other.txt").empty());
+}
+
 // A cycle of two functions is one component: each counts its own rounds;
 // the call leaving it is added once. Overflow is unknown.
 TEST(StackUsage, MutualRecursionAndOverflow) {

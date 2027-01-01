@@ -160,8 +160,10 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       for (std::size_t w = 1; w + 1 < words.size(); ++w) name += (w == 1 ? "" : " ") + std::string(words[w]);
     if (words.size() == 3 && words[0] == "stack" && linkName(words[1]) && size(words[2], bytes)) {
       summary.sizes[name] = bytes;
+      summary.origins[name] = file + ":" + std::to_string(number);
     } else if (words.size() >= 3 && words[0] == "stack" && qualifiedName(name) && size(words.back(), bytes)) {
       summary.names[name] = bytes;
+      summary.origins[name] = file + ":" + std::to_string(number);
     } else if (words.size() == 2 && words[0] == "inserted" && size(words[1], bytes)) {
       summary.inserted = bytes;
     } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
@@ -177,6 +179,29 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     }
   }
   return std::nullopt;
+}
+
+std::vector<std::string> unusedStackSummaryLines(const StackGraph& graph, const StackSummary& summary,
+                                                 std::string_view file) {
+  std::set<std::string, std::less<>> known;
+  for (const auto& [usr, node] : graph) {
+    if (node.defined) continue;
+    known.insert(node.name);
+    known.insert(node.linkNames.begin(), node.linkNames.end());
+  }
+  std::vector<std::pair<std::string, std::string>> unused;  // origin, name
+  for (const auto& [name, origin] : summary.origins)
+    if (origin.starts_with(file) && origin.size() > file.size() && origin[file.size()] == ':' &&
+        !known.contains(name))
+      unused.emplace_back(origin, name);
+  std::ranges::sort(unused, {}, [&](const auto& u) {
+    return std::stoul(u.first.substr(file.size() + 1));
+  });
+  std::vector<std::string> out;
+  for (const auto& [origin, name] : unused)
+    out.push_back(origin + ": stack summary name '" + name +
+                  "' matches no called function without a body; the line is unused");
+  return out;
 }
 
 namespace {

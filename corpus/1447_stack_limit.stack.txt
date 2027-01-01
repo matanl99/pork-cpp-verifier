@@ -8,5 +8,3 @@ stack _ZNSt6thread6_StateD2Ev 32
 stack _ZSt9terminatev 32
 stack _ZdlPvm 32
 stack _Znwm 32
-stack __cxa_begin_catch 32
-stack memset 32

@@ -5276,7 +5276,12 @@ Pork prints in its reasons (`std::__throw_logic_error`, `operator new`,
 `operator delete[]`; no signature, so no parentheses but those of
 `operator()`), which covers every overload of the function. When a
 linker-name line and a qualified-name line both cover G, the linker
-name's line is used. A line for a name that no callee has is unused.
+name's line is used. A line of the --stack-summary file whose name no
+called function without a body has is unused and changes no bound;
+pork notices it on stderr, `pork: warning: <file>:<line>: stack summary
+name '<name>' matches no called function without a body; the line is
+unused`. A qualified-name line is used when it names such a function,
+also when a linker-name line wins for that function.
 (d) An indirect or virtual call, also inside a library body: unknown.
 I is the bound for the routines the compiler inserts on its own and that
 are not in the source (a `memcpy` for a large copy, `__stack_chk_fail`):

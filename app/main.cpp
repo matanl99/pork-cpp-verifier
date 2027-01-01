@@ -1275,6 +1275,7 @@ std::optional<std::string> loadStackInputs(pork::StackOptions& stack) {
     if (!text) return "--stack-summary " + stackSummaryFile + ": cannot read the file";
     if (auto e = pork::addStackSummary(stack.summary, *text, stackSummaryFile))
       return e->file + ":" + std::to_string(e->line) + ": " + e->message;
+    stack.summaryFile = stackSummaryFile;
   }
   stack.dir = dir;
   return std::nullopt;

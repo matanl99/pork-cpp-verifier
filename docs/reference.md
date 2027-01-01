@@ -150,7 +150,10 @@ compiler inserts need sizes from `--stack-summary=<file>`, with lines
 one (a single signature) or the qualified name Pork prints in its
 reasons, such as `std::__throw_logic_error` or `operator new`, copied as
 it is: that line covers every overload, and a mangled line for the same
-function wins over it. Pork has none built in
+function wins over it. A line whose name no called function without a
+body has changes nothing, and Pork warns about it on stderr
+(`stack summary name '...' matches no called function without a body`).
+Pork has none built in
 yet, so without an `inserted` line every bound is unknown. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.
