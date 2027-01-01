@@ -62,13 +62,25 @@ int elements(int n) {
   return n;
 }
 
-// An operation STN-270 says may allocate, which the model does not count.
-// rules: SLV-259
-// expect-heap: heap unknown (std::unique_ptr::operator[] at
-// expect: silver: assuming
+// Reading an element allocates nothing (STN-271), so the bound is that of
+// the elements.
+// rules: SLV-259, SLV-260
+// expect-heap: heap <= 12 bytes (requested, up to 16 elements)
+// expect-heap[esbmc]: heap <= 16 bytes (requested, up to 16 elements)
+// expect: silver: assuming libstdc++ allocation sizes
 int indexed(int n) {
   PORK_PRE(n >= 1 && n <= 3);
   auto p = std::make_unique<int[]>(static_cast<std::size_t>(n));
   p[0] = n;
   return p[0];
+}
+
+// An operation STN-270 says may allocate, which the model does not count.
+// rules: SLV-259
+// expect-heap: heap unknown (std::shared_ptr::~shared_ptr (destroys a type it does not name) at
+// expect: silver: assuming
+int shared_once(int n) {
+  PORK_PRE(n >= 1 && n <= 3);
+  std::shared_ptr<int> p = std::make_shared<int>(n);
+  return *p;
 }
