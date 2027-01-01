@@ -48,6 +48,7 @@ StdAllocList parseStdAlloc(std::string_view text) {
     while (rest >> word) {
       if (word == "destroys") l.destroys = true;
       else if (word == "scalars") l.scalars = true;
+      else if (word == "elements") l.elements = true;
       else if (word == "on" && rest >> word) l.on = splitList(word);
       else bad = true;
     }

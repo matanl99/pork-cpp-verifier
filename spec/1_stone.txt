@@ -8378,10 +8378,22 @@ the destructor of an unknown type may). After the section a line may make
 itself conditional: `destroys` (the operation destroys elements, so the
 destructors of the class's type arguments are followed, as for
 `vector::clear`), `scalars` (the line holds only when every parameter has
-a scalar type: `std::min` on two ints, not on two strings) or `on
-C1,C2` (only when every parameter is a scalar or one of these classes:
-`operator==` on two string_views). A call that a conditional line does
-not cover is not listed. Each line names the paragraph that says no allocation
+a scalar type: `fmin`), `on C1,C2` (only when every parameter is a
+scalar or one of these classes: `operator==` on two string_views) or
+`elements` (the operation copies, moves, constructs, compares, assigns
+or calls values of the types it is instantiated with, and those
+operations are followed: for a member, of the class's type arguments,
+for a function, of its template arguments and parameter types. A scalar
+has none; a pointer stands for what it points to and a pointer to
+function is a call through a pointer; a class listed whole by a `class`
+line, a view or an iterator, stands for its first type argument; another
+std class allocates; a program class, a lambda included, has its
+constructors, assignments, comparisons (members, friends and the
+operators of its namespace that take it), call operators and destructor
+followed, and its fields and bases, which stand for the members the
+compiler writes: `std::sort` with a lambda that builds a string
+allocates, `std::optional<int>`'s constructor does not). A call that a
+conditional line does not cover is not listed. Each line names the paragraph that says no allocation
 is needed: either it says so, or the operation is specified without
 storage that could grow (`size`, `operator[]`, `swap` of two vectors).
 A line covers what the operation does, not its exception: a listed

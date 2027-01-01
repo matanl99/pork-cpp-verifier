@@ -136,6 +136,8 @@ TEST(StdAlloc, ParsesEveryKindOfLine) {
       "member vector::vector(0) [vector.cons]\n"
       "member vector::clear [sequence.reqmts] destroys\n"
       "function min [alg.min.max] scalars\n"
+      "function sort [alg.sort] elements\n"
+      "member optional::value_or [optional.observe] elements\n"
       "function operator== [string.cmp] on basic_string,basic_string_view\n"
       "function operator== [iterators.common] on __gnu_cxx::__normal_iterator\n"
       "erased function [func.wrap.func]\n");
@@ -148,6 +150,9 @@ TEST(StdAlloc, ParsesEveryKindOfLine) {
   EXPECT_TRUE(l.member("std::vector", "clear", 0, false)->destroys);
   ASSERT_EQ(l.function("std::min").size(), 1u);
   EXPECT_TRUE(l.function("std::min")[0]->scalars);
+  EXPECT_TRUE(l.function("std::sort")[0]->elements);
+  EXPECT_FALSE(l.function("std::sort")[0]->scalars);
+  EXPECT_TRUE(l.member("std::optional", "value_or", 1, false)->elements);
   EXPECT_EQ(l.function("std::operator==").size(), 2u);
   EXPECT_TRUE(l.function("std::ranges::min").empty());
   EXPECT_TRUE(l.erased.contains("std::function"));

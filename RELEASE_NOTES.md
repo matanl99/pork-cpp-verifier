@@ -17,8 +17,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   copies and lambda bodies are followed. `PORK_NO_ALLOC` on a function
   makes allocating, or not being Stone, an error with exit status 1. On a
   trusted function it is believed and named as an assumption. Receipts
-  record `allocates nothing`. How much a function allocates is not
-  reported.
+  record `allocates nothing`. Library operations on elements
+  (`std::optional`'s constructors, `std::min`, `find`, `sort`) allocate
+  only when the element operations or the comparator they are given do.
+  How much a function allocates is not reported.
 
 ### Stone and Silver
 

@@ -441,7 +441,12 @@ counts. These may allocate:
 - calling a coroutine;
 - a library function that is not listed as allocating nothing in
   `summaries/std-alloc.txt`. A listed function that may throw, such as
-  `std::vector::at`, still allocates its exception;
+  `std::vector::at`, still allocates its exception. A listed operation
+  on values of other types (`std::optional`'s constructors, `std::min`,
+  `std::find`, `std::sort`) allocates when what it does to them does: a
+  comparator or an element's copy constructor that allocates is
+  followed, and an element of a std class that is not listed (such as
+  `std::string`) allocates;
 - a trusted function, a function whose body is not in the run, and a
   call whose targets are not all known: a dispatching call, unless the
   class is in an unnamed namespace (then every override is followed), or

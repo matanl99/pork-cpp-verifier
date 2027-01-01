@@ -17,6 +17,7 @@ struct StdAllocLine {
   std::string section;
   bool destroys = false;       // the operation destroys elements
   bool scalars = false;        // only when every parameter is scalar
+  bool elements = false;       // the element operations are followed
   std::set<std::string> on{};  // only on scalars and these classes
   bool operator==(const StdAllocLine&) const = default;
 };

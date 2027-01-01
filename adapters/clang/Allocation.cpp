@@ -275,6 +275,120 @@ class Collector : public DynamicRecursiveASTVisitor {
     }
     if (line->destroys)
       if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) elements(*md->getParent(), at);
+    if (line->elements) elementOperations(f, at);
+  }
+
+  // STN-271 `elements`: the operation copies, moves, constructs, compares,
+  // assigns, destroys or calls values of the types it is instantiated
+  // with. Each such type's operations are followed: for a member, the
+  // class's type arguments; for a function, its template arguments and
+  // its parameters' types.
+  void elementOperations(const FunctionDecl& f, SourceLocation at) {
+    if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
+      if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()))
+        for (const TemplateArgument& a : s->getTemplateArgs().asArray())
+          if (a.getKind() == TemplateArgument::Type) operations(a.getAsType(), at);
+      return;
+    }
+    if (const TemplateArgumentList* args = f.getTemplateSpecializationArgs())
+      for (const TemplateArgument& a : args->asArray())
+        if (a.getKind() == TemplateArgument::Type) operations(a.getAsType(), at);
+    for (const ParmVarDecl* p : f.parameters()) operations(p->getType(), at);
+  }
+
+  // Every operation of a value of type t that a library operation may
+  // perform. A scalar has none that allocate. A pointer stands for what
+  // it points to (an algorithm compares *it), a pointer to function is
+  // a call through a pointer. A view or iterator class listed whole
+  // (STN-271 `class`) stands for its first type argument, its value
+  // type; any other std class may allocate. A program class (also a
+  // lambda) has its constructors, assignments, comparisons, call
+  // operators and destructor followed, and its fields and bases, which
+  // stand for the members the compiler writes.
+  void operations(QualType t, SourceLocation at) {
+    t = ctx_.getBaseElementType(t.getNonReferenceType()).getUnqualifiedType();
+    if (t->isFunctionPointerType() || t->isFunctionType() || t->isMemberFunctionPointerType()) {
+      own("a call through a pointer", at, true);
+      return;
+    }
+    if (const PointerType* p = t->getAs<PointerType>()) {
+      operations(p->getPointeeType(), at);
+      return;
+    }
+    const CXXRecordDecl* rd = t->getAsCXXRecordDecl();
+    if (rd == nullptr) return;
+    rd = rd->getDefinition();
+    if (rd == nullptr || !operated_.insert(rd).second) return;
+    if (library::systemDeclaration(*rd)) {
+      const std::string cls = stdClassName(*rd);
+      if (!stdAllocList().classes.contains(cls)) {
+        own(cls + " (operations on its values)", at, true);
+        return;
+      }
+      if (const auto* s = dyn_cast<ClassTemplateSpecializationDecl>(rd))
+        for (const TemplateArgument& a : s->getTemplateArgs().asArray())
+          if (a.getKind() == TemplateArgument::Type) {
+            operations(a.getAsType(), at);
+            break;
+          }
+      return;
+    }
+    for (const CXXMethodDecl* m : rd->methods()) {
+      if (m->isDeleted() || isa<CXXDestructorDecl>(m)) continue;
+      const bool special = isa<CXXConstructorDecl>(m) || m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator();
+      if (special || comparison(*m) || m->getOverloadedOperator() == OO_Call) call(*m, at, true, {});
+    }
+    for (const FunctionTemplateDecl* ft : memberTemplates(*rd))
+      for (const FunctionDecl* s : ft->specializations()) call(*s, at, true, {});
+    for (const FriendDecl* fr : rd->friends())
+      if (const auto* fd = dyn_cast_or_null<FunctionDecl>(fr->getFriendDecl())) call(*fd, at, true, {});
+    freeComparisons(*rd, at);
+    destroy(t, at);
+    for (const FieldDecl* fd : rd->fields()) operations(fd->getType(), at);
+    for (const CXXBaseSpecifier& b : rd->bases()) operations(b.getType(), at);
+  }
+
+  static bool comparison(const FunctionDecl& f) {
+    switch (f.getOverloadedOperator()) {
+      case OO_EqualEqual:
+      case OO_ExclaimEqual:
+      case OO_Less:
+      case OO_Greater:
+      case OO_LessEqual:
+      case OO_GreaterEqual:
+      case OO_Spaceship:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  static std::vector<const FunctionTemplateDecl*> memberTemplates(const CXXRecordDecl& rd) {
+    std::vector<const FunctionTemplateDecl*> out;
+    for (const Decl* d : rd.decls())
+      if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d)) out.push_back(ft);
+    return out;
+  }
+
+  // The comparison operators of the class's namespace that take it, and
+  // the instances of such operator templates.
+  void freeComparisons(const CXXRecordDecl& rd, SourceLocation at) {
+    const DeclContext* ns = rd.getEnclosingNamespaceContext()->getRedeclContext();
+    auto takes = [&](const FunctionDecl& f) {
+      for (const ParmVarDecl* p : f.parameters())
+        if (const CXXRecordDecl* r = p->getType().getNonReferenceType()->getAsCXXRecordDecl();
+            r != nullptr && r->getCanonicalDecl() == rd.getCanonicalDecl())
+          return true;
+      return false;
+    };
+    for (OverloadedOperatorKind op : {OO_EqualEqual, OO_ExclaimEqual, OO_Less, OO_Greater, OO_LessEqual,
+                                      OO_GreaterEqual, OO_Spaceship})
+      for (const NamedDecl* d : ns->lookup(ctx_.DeclarationNames.getCXXOperatorName(op))) {
+        if (const auto* fd = dyn_cast<FunctionDecl>(d); fd != nullptr && takes(*fd)) call(*fd, at, true, {});
+        if (const auto* ft = dyn_cast<FunctionTemplateDecl>(d))
+          for (const FunctionDecl* s : ft->specializations())
+            if (takes(*s)) call(*s, at, true, {});
+      }
   }
 
   // The parameter conditions of a `function` line.
@@ -375,6 +489,7 @@ class Collector : public DynamicRecursiveASTVisitor {
   std::vector<AllocEvent> events_;
   std::set<const FunctionDecl*> expanded_;
   std::set<const CXXRecordDecl*> seenTypes_;
+  std::set<const CXXRecordDecl*> operated_;
 };
 
 }  // namespace

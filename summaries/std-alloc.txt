@@ -19,6 +19,11 @@
 #   scalars       only when every parameter has a scalar type
 #   on C1,C2      only when every parameter has a scalar type or is one of
 #                 these classes (by the same names)
+#   elements      it copies, moves, constructs, compares, assigns or calls
+#                 values of the types it is instantiated with: their
+#                 operations are followed (a scalar has none; a listed view
+#                 or iterator class stands for its value type; another std
+#                 class allocates)
 # A listed function that may throw (BRZ-2's data) allocates its exception
 # all the same (STN-271).
 # A name starting with __gnu_cxx:: is libstdc++'s [implementation] name.
@@ -115,6 +120,12 @@ function operator<=> [string.cmp] on basic_string,basic_string_view
 
 # --- std::optional --------------------------------------------------------
 member optional::optional(0) [optional.ctor]
+member optional::optional(1) [optional.ctor] elements
+member optional::optional(2) [optional.ctor] elements
+member optional::operator= [optional.assign] elements
+member optional::emplace [optional.assign] elements
+member optional::value_or [optional.observe] elements
+member optional::swap [optional.swap] elements
 member optional::has_value [optional.observe]
 member optional::operator bool [optional.observe]
 member optional::operator* [optional.observe]
@@ -155,10 +166,23 @@ function begin [iterator.range]
 function end [iterator.range]
 function cbegin [iterator.range]
 function cend [iterator.range]
-function min [alg.min.max] scalars
-function max [alg.min.max] scalars
-function clamp [alg.clamp] scalars
-function swap [utility.swap] scalars
+function min [alg.min.max] elements
+function max [alg.min.max] elements
+function clamp [alg.clamp] elements
+function swap [utility.swap] elements
+function find [alg.find] elements
+function find_if [alg.find] elements
+function find_if_not [alg.find] elements
+function count [alg.count] elements
+function count_if [alg.count] elements
+function all_of [alg.all.of] elements
+function any_of [alg.any.of] elements
+function none_of [alg.none.of] elements
+function equal [alg.equal] elements
+function min_element [alg.min.max] elements
+function max_element [alg.min.max] elements
+function fill [alg.fill] elements
+function sort [alg.sort] elements
 function exchange [utility.exchange] scalars
 function cmp_equal [utility.intcmp] scalars
 function cmp_less [utility.intcmp] scalars

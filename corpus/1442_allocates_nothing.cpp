@@ -110,10 +110,11 @@ int smaller(int a, int b) {
   return std::min(a, b);
 }
 
-// std::min on strings is not listed (only scalars are).
+// std::min compares the strings: operations on a std class that is not
+// listed allocate (STN-271 `elements`).
 // rules: STN-271
 // expect: stone: assuming
-// expect-allocates: std::min at
+// expect-allocates: std::basic_string (operations on its values) at
 std::size_t shorter(const std::string& a, const std::string& b) {
   return std::min(a, b).size();
 }
