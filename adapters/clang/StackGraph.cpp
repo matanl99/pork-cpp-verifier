@@ -390,6 +390,14 @@ class Bodies : public DynamicRecursiveASTVisitor {
       graph_.define(*op);
     return true;
   }
+  // SLV-251: any use of std::set_new_handler (a call, or its address taken)
+  // puts it in the graph, so `-nohandler` summary lines are not used.
+  bool VisitDeclRefExpr(DeclRefExpr* d) override {
+    if (const auto* fd = dyn_cast<FunctionDecl>(d->getDecl());
+        fd != nullptr && fd->getQualifiedNameAsString() == kSetNewHandler)
+      graph_.node(*fd);
+    return true;
+  }
 
  private:
   Graph& graph_;

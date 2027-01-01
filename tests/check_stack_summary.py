@@ -638,6 +638,167 @@ new_impl:
     .symver new_impl, thing@@V2
     .section .note.GNU-stack,"",@progbits
 """
+# glibc's shape of the fatal-error path: __libc_fatal and an error printer
+# call a message routine that never returns and recurses; an allocator
+# calls the printer on one path. Also a function that never returns but is
+# no fatal exit (it ends in a routine that returns to it in a loop).
+FATAL_SRC = r"""
+    .text
+    .macro fn name
+    .globl \name
+    .type \name, @function
+\name:
+    .cfi_startproc
+    .endm
+    .macro end name
+    .cfi_endproc
+    .size \name, .-\name
+    .endm
+
+    fn abort
+    ud2
+    end abort
+
+message:
+    .cfi_startproc
+    push %rbp
+    sub $256, %rsp
+    call message
+    call abort@PLT
+    .cfi_endproc
+    .size message, .-message
+
+    fn __libc_fatal
+    push %rbp
+    call message
+    .cfi_endproc
+    .size __libc_fatal, .-__libc_fatal
+
+printerr:
+    .cfi_startproc
+    push %rbp
+    call message
+    .cfi_endproc
+    .size printerr, .-printerr
+
+    fn alloc
+    push %rbx
+    sub $16, %rsp
+    test %rdi, %rdi
+    je 1f
+    add $16, %rsp
+    pop %rbx
+    ret
+1:  call printerr
+    end alloc
+
+    fn spin_step
+    ret
+    end spin_step
+
+    # A FATAL export whose only exit is a jump to a routine that returns:
+    # that routine is no fatal-error path, and its callers count it.
+    fn __chk_fail
+    jmp work@PLT
+    end __chk_fail
+
+    # It returns through a tail jump (it has no ret of its own).
+    fn work
+    sub $4096, %rsp
+    add $4096, %rsp
+    jmp spin_step@PLT
+    end work
+
+    fn uses_work
+    call work@PLT
+    ret
+    end uses_work
+
+    # Every path ends in abort, but one only after a call that returns:
+    # still a fatal-error path.
+    fn reports
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    call spin_step@PLT
+1:  call abort@PLT
+    end reports
+
+    fn calls_reports
+    sub $8, %rsp
+    test %rdi, %rdi
+    je 1f
+    call reports@PLT
+1:  add $8, %rsp
+    ret
+    end calls_reports
+
+    # One path ends in abort, the other falls through to a ret: not fatal.
+    fn sometimes
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    call abort@PLT
+1:  pop %rbx
+    ret
+    end sometimes
+
+    fn calls_sometimes
+    call sometimes@PLT
+    ret
+    end calls_sometimes
+
+    # operator new's shape: allocate, else call the new handler and retry,
+    # else end the program.
+    fn _ZSt15get_new_handlerv
+    xor %eax, %eax
+    ret
+    end _ZSt15get_new_handlerv
+
+    fn opnew
+    push %rbx
+1:  call spin_step@PLT
+    test %rax, %rax
+    jne 2f
+    call _ZSt15get_new_handlerv@PLT
+    test %rax, %rax
+    je 3f
+    call *%rax
+    jmp 1b
+2:  pop %rbx
+    ret
+3:  call abort@PLT
+    end opnew
+
+    # An indirect call that is not the new handler stays unknown.
+    fn not_handler
+    call spin_step@PLT
+    test %rax, %rax
+    je 1f
+    call *%rax
+1:  ret
+    end not_handler
+
+    # Never returns, but is no fatal exit: it keeps calling a routine
+    # that returns.
+    fn spinner
+1:  call spin_step@PLT
+    jmp 1b
+    end spinner
+
+    fn calls_spinner
+    call spinner@PLT
+    ret
+    end calls_spinner
+
+    .section .note.GNU-stack,"",@progbits
+"""
+# bound and the line's keyword
+FATAL_EXPECT = {"alloc": (8 + 16 + 128, "stack-nonfatal"), "calls_spinner": (8 + 8 + 128, "stack"),
+                "opnew": (8 + 8 + 128, "stack-nonfatal-nohandler"), "not_handler": None,
+                "uses_work": (8 + 4096 + 128, "stack"), "calls_reports": (8 + 128, "stack-nonfatal"),
+                "calls_sometimes": (8 + 8 + 128, "stack-nonfatal")}
+
 VERSIONS = "V1 { global: thing; local: *; };\nV2 { global: thing; } V1;\n"
 USER = r"""
     .text
@@ -759,6 +920,21 @@ def main():
         versioned = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libu.so"),
                                     "--lib", str(tmp / "libv.so"), "--inserted", "thing", *VERSIONED_EXPECT],
                                    capture_output=True, text=True)
+        (tmp / "f.s").write_text(FATAL_SRC)
+        subprocess.run([cc, "-shared", "-nostdlib", "-Wl,-Bsymbolic", "-o", str(tmp / "libf.so"),
+                        str(tmp / "f.s")], check=True)
+        fatal = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"),
+                                "--inserted", "alloc", *FATAL_EXPECT], capture_output=True, text=True)
+        counted = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libf.so"),
+                                  "--count-fatal-paths", "--inserted", "spin_step", "alloc"],
+                                 capture_output=True, text=True)
+    lines = {}
+    for line in fatal.stdout.splitlines():
+        f = line.split()
+        if len(f) == 3 and f[0].startswith("stack"):
+            lines[f[1]] = (int(f[2]), f[0])
+        elif len(f) == 2 and f[0].startswith("inserted"):
+            lines["inserted"] = (int(f[1]), f[0])
     got = {}
     for line in run.stdout.splitlines() + ["v" + l for l in versioned.stdout.splitlines()]:
         f = line.split()
@@ -782,6 +958,16 @@ def main():
     for name, want in VERSIONED_EXPECT.items():
         if got.get("v:" + name) != want:
             failures.append(f"{name} (two versions, the default one): expected {want}, got {got.get('v:' + name)}")
+    for name, want in FATAL_EXPECT.items():
+        if lines.get(name) != want:
+            failures.append(f"{name} (fatal path): expected {want}, got {lines.get(name)}")
+    if lines.get("inserted") != (FATAL_EXPECT["alloc"][0], "inserted-nonfatal"):
+        failures.append(f"inserted (fatal path): got {lines.get('inserted')}")
+    if "not_handler: unknown: indirect call" not in fatal.stderr:
+        failures.append("not_handler: an indirect call that is not the new handler should be unknown")
+    if "stack-nonfatal" in counted.stdout or "alloc: unknown: " not in counted.stderr or \
+            "recursive" not in counted.stderr:
+        failures.append("--count-fatal-paths: alloc should be unknown (the message routine recurses)")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:
@@ -791,9 +977,10 @@ def main():
     for f in failures:
         print("FAIL", f)
     if failures:
-        print(run.stdout + run.stderr + versioned.stdout + versioned.stderr)
+        print(run.stdout + run.stderr + versioned.stdout + versioned.stderr + fatal.stdout + fatal.stderr +
+              counted.stdout + counted.stderr)
         return 1
-    print(f"check_stack_summary: {len(EXPECT) + len(VERSIONED_EXPECT)} functions as expected")
+    print(f"check_stack_summary: {len(EXPECT) + len(VERSIONED_EXPECT) + len(FATAL_EXPECT)} functions as expected")
     return 0
 
 

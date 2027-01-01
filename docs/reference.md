@@ -169,8 +169,7 @@ function the walk cannot bound (an indirect call or jump, other than a
 jump to `base + (index & m) << s` built in straight-line code, or through
 a register whose values the walk knows on every path to it (functions,
 or addresses computed from a mask, shifts, `lea` and `add`, each an
-instruction of the function), recursion, also
-on a path that only ends the program, a dynamic frame, a write of `%rsp`
+instruction of the function), recursion, a dynamic frame, a write of `%rsp`
 it does not know, `%rsp` restored from an `%rbp` that is not the
 function's frame pointer, paths that meet with different stack offsets,
 a stack that grows in a loop, a ret with stack still taken, an IFUNC resolver
@@ -178,12 +177,19 @@ that reads a table or other data than glibc's CPU features) is left out,
 with the reason on stderr, and the exit code is 1. A helper that pops its
 frame and jumps back is a loop, not recursion, and the code after a call
 that cannot return is not that call's path. A landing pad (from the
-function's exception table) is a path too, from the call that throws. On a current glibc that
-leaves out malloc, free, `operator new` and `delete` (the fatal-error path
-recurses, and two of malloc's internal routines call each other), the throw and assert helpers (the unwinder and stdio call
-through pointers), memcpy and memmove (a computed jump in one variant whose
-index is bounded in another block), and so the `inserted` line; give those by hand if you have
-better knowledge. The numbers are those of the libraries read: compute the
+function's exception table) is a path too, from the call that throws. Calls into the routines
+that only end the program (abort, glibc's fatal-error exits and the
+functions that cannot return and whose every path leads into one of
+them) are left out: the
+line then reads `stack-nonfatal` or `inserted-nonfatal`, and pork adds
+the assumption `the fatal-error path is not taken` to the verdict
+(`--count-fatal-paths` walks them instead). In `operator new`, the call of
+the new handler is left out too, and the line reads `stack-...-nohandler`:
+pork uses it only when the program never names `std::set_new_handler`. On
+a current glibc the walk still leaves out malloc, free, `operator new` and
+`delete` (two of malloc's internal routines call each other), and the
+throw and assert helpers (the unwinder and stdio call through pointers);
+give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
 file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.

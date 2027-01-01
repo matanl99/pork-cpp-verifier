@@ -5,6 +5,7 @@
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -109,7 +110,18 @@ struct StackSummary {
   std::optional<std::uint64_t> thread{};
   std::optional<std::uint64_t> async{};
   std::optional<std::uint64_t> asyncCaller{};
+  // SLV-251: names whose line was computed without the fatal-error path
+  // (`stack-nonfatal`), or without operator new's call of the new handler
+  // (`stack-nohandler`); both for `stack-nonfatal-nohandler`.
+  std::set<std::string, std::less<>> nonfatal{};
+  std::set<std::string, std::less<>> nohandler{};
+  bool insertedNonfatal = false;
 };
+// SLV-251: the assumption a `-nonfatal` line adds to the verdict.
+inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";
+// SLV-251: the qualified name whose use in the program makes `-nohandler`
+// lines unusable.
+inline constexpr std::string_view kSetNewHandler = "std::set_new_handler";
 std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file);
 // SLV-251: the `<file>:<line>: ...` notice for each `stack` line of file
 // whose name no function without a body in graph has (as a linker name or

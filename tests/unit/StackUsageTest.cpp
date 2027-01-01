@@ -262,6 +262,50 @@ TEST(StackUsage, SummaryByQualifiedName) {
   EXPECT_TRUE(pork::addStackSummary(summary, "stack operator new\n", "stack.txt"));
 }
 
+// SLV-251: a `-nonfatal` line adds the assumption that the fatal-error path
+// is not taken; a `-nohandler` line is used only when the program does not
+// name std::set_new_handler; unknown keyword suffixes are refused.
+TEST(StackUsage, SummaryConditions) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("malloc", 1), to("new", 2)});
+  g["malloc"] = pork::StackNode{"malloc", {"malloc"}, false, {}};
+  g["new"] = pork::StackNode{"operator new", {"_Znwm"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z3topv\t16\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary,
+                                     "inserted-nonfatal 0\nstack-nonfatal malloc 200\n"
+                                     "stack-nonfatal-nohandler _Znwm 240\n",
+                                     "stack.txt"));
+  EXPECT_TRUE(summary.insertedNonfatal);
+  EXPECT_TRUE(summary.nonfatal.contains("malloc"));
+  EXPECT_TRUE(summary.nohandler.contains("_Znwm"));
+  EXPECT_FALSE(summary.nohandler.contains("malloc"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  // 16 + max(128, 8 + 0, 8 + 200, 8 + 240).
+  EXPECT_EQ(b.at("top").bytes, 264U);
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kFatalPathNotTaken)));
+  EXPECT_TRUE(b.at("top").assumptions.contains("stack of _Znwm <= 240"));
+
+  // The program names std::set_new_handler: the -nohandler line is unusable.
+  g["set"] = pork::StackNode{"std::set_new_handler", {"_ZSt15set_new_handlerPFvvE"}, false, {}};
+  b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  EXPECT_FALSE(b.at("top").bytes);
+  EXPECT_NE(b.at("top").unknown.find("known only without a new handler"), std::string::npos);
+
+  // A later plain line for the same name drops the condition.
+  ASSERT_FALSE(pork::addStackSummary(summary, "stack _Znwm 300\nstack malloc 200\n", "user.txt"));
+  EXPECT_FALSE(summary.nohandler.contains("_Znwm"));
+  EXPECT_FALSE(summary.nonfatal.contains("malloc"));
+  b = pork::stackBounds(g, frames, {}, summary, {}, {"top"}, "DIR");
+  EXPECT_EQ(b.at("top").bytes, 16U + 8U + 300U);
+
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack-nohandler-nonfatal _Znwm 8\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "inserted-nohandler 8\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stack-fast malloc 8\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(summary, "stacks malloc 8\n", "stack.txt"));
+}
+
 // SLV-251: a line of the user's file whose name no callee without a body
 // has is noticed, in line order; a general line is known even when a
 // mangled line wins; the built-in file's lines are not noticed.

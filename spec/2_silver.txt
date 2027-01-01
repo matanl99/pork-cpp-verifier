@@ -5241,7 +5241,7 @@ optimisation. Pork does not check that they match the analysed
 configuration, or that DIR holds the files of every unit: a missing frame
 is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
 
-SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
+SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackUsage.SummaryConditions, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
 The bound of F is the stack that a call of F uses from F's entry
 until it returns: F's frame and everything below it, but not the return
 address of the call into F, which belongs to the caller. With R the size of
@@ -5281,13 +5281,24 @@ called function without a body has is unused and changes no bound;
 pork notices it on stderr, `pork: warning: <file>:<line>: stack summary
 name '<name>' matches no called function without a body; the line is
 unused`. A qualified-name line is used when it names such a function,
-also when a linker-name line wins for that function.
+also when a linker-name line wins for that function. A line may begin
+`stack-nonfatal`: its bytes leave out the calls into the routines that
+only end the program (abort and the C library's fatal-error exits); the
+verdict then also has the assumption `assuming the fatal-error path is not
+taken`. A line may begin `stack-nohandler` or `stack-nonfatal-nohandler`:
+its bytes leave out operator new's call of the new handler, and pork uses
+it only when no unit of the program names std::set_new_handler (a call or
+its address); otherwise bound(G) is unknown (`the stack of <name> is known
+only without a new handler, and the program uses std::set_new_handler`).
+A later plain line for the same name drops these conditions.
 (d) An indirect or virtual call, also inside a library body: unknown.
 I is the bound for the routines the compiler inserts on its own and that
 are not in the source (a `memcpy` for a large copy, `__stack_chk_fail`):
 the line `inserted <bytes>` of the stack summary data, with the assumption
 `assuming compiler-inserted calls use <= <bytes>`. One value covers every
-inserted routine; entries for named functions do not supply it. Without
+inserted routine; entries for named functions do not supply it. The line
+`inserted-nonfatal <bytes>` adds the assumption `assuming the fatal-error
+path is not taken`, as a `stack-nonfatal` line does. Without
 an `inserted` line every bound is unknown (`no bound for compiler-inserted
 calls`). The built-in data has no line: the sizes belong to one build of
 the libraries, and a user gives them for their libc and flags with
@@ -5303,7 +5314,8 @@ code can compute, by the same formula with R = 8 and Z = 128 (over the
 paths of each function: the stack taken at each instruction a path
 reaches, with paths that meet at different offsets unknown), and the
 reason on its standard error for every other one; it adds no line it
-cannot compute.
+cannot compute. It writes the `-nonfatal` and `-nohandler` forms when its
+walk left those calls out.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's

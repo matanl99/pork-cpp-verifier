@@ -1,0 +1,5 @@
+# The routines the compiler inserts, and the library functions without a
+# body, for this case, as tools/stack_summary.py writes them.
+inserted-nonfatal 0
+stack-nonfatal _ZN4pool4takeEi 200
+stack-nonfatal-nohandler _ZN4pool4grabEi 240

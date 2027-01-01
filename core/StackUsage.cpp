@@ -154,18 +154,44 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
     }
     if (words.empty()) continue;
     std::uint64_t bytes = 0;
+    // `stack`, `inserted`: with `-nonfatal`, `-nohandler` or both (in that
+    // order) when tools/stack_summary.py left those calls out.
+    std::string_view keyword = words[0];
+    bool nonfatal = false, nohandler = false;
+    if (keyword.starts_with("stack") || keyword.starts_with("inserted")) {
+      std::string_view rest = keyword.substr(keyword.starts_with("stack") ? 5 : 8);
+      keyword = keyword.substr(0, keyword.size() - rest.size());
+      if (rest.starts_with("-nonfatal")) {
+        nonfatal = true;
+        rest.remove_prefix(9);
+      }
+      if (keyword == "stack" && rest.starts_with("-nohandler")) {
+        nohandler = true;
+        rest.remove_prefix(10);
+      }
+      if (!rest.empty()) keyword = words[0];
+    }
     // The bytes are the last field; the name is every word between.
     std::string name;
-    if (words.size() >= 3 && words[0] == "stack")
+    if (words.size() >= 3 && keyword == "stack")
       for (std::size_t w = 1; w + 1 < words.size(); ++w) name += (w == 1 ? "" : " ") + std::string(words[w]);
-    if (words.size() == 3 && words[0] == "stack" && linkName(words[1]) && size(words[2], bytes)) {
+    auto conditions = [&] {
+      if (nonfatal) summary.nonfatal.insert(name);
+      else summary.nonfatal.erase(name);
+      if (nohandler) summary.nohandler.insert(name);
+      else summary.nohandler.erase(name);
+    };
+    if (words.size() == 3 && keyword == "stack" && linkName(words[1]) && size(words[2], bytes)) {
       summary.sizes[name] = bytes;
       summary.origins[name] = file + ":" + std::to_string(number);
-    } else if (words.size() >= 3 && words[0] == "stack" && qualifiedName(name) && size(words.back(), bytes)) {
+      conditions();
+    } else if (words.size() >= 3 && keyword == "stack" && qualifiedName(name) && size(words.back(), bytes)) {
       summary.names[name] = bytes;
       summary.origins[name] = file + ":" + std::to_string(number);
-    } else if (words.size() == 2 && words[0] == "inserted" && size(words[1], bytes)) {
+      conditions();
+    } else if (words.size() == 2 && keyword == "inserted" && size(words[1], bytes)) {
       summary.inserted = bytes;
+      summary.insertedNonfatal = nonfatal;
     } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
       summary.thread = bytes;
     } else if (words.size() == 2 && words[0] == "async" && size(words[1], bytes)) {
@@ -174,8 +200,8 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.asyncCaller = bytes;
     } else {
       return StackUsageError{file, number,
-                             "not `stack <name> <bytes>`, `inserted <bytes>`, `thread <bytes>`, `async <bytes>` or "
-                             "`async-caller <bytes>`"};
+                             "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal; stack also with "
+                             "-nohandler), `thread <bytes>`, `async <bytes>` or `async-caller <bytes>`"};
     }
   }
   return std::nullopt;
@@ -217,7 +243,8 @@ class Bounds {
  public:
   Bounds(const StackGraph& g, const StackFrames& f, const std::map<std::string, unsigned>& r, const StackSummary& s,
          StackTarget t, const std::string& dir)
-      : graph_(g), frames_(f), rounds_(r), summary_(s), target_(t), dir_(dir) {}
+      : graph_(g), frames_(f), rounds_(r), summary_(s), target_(t), dir_(dir),
+        handlerInstalled_(std::ranges::any_of(g, [](const auto& n) { return n.second.name == kSetNewHandler; })) {}
 
   // The bound of a root: its own frame must be there (SLV-251 (b)).
   StackBound root(const std::string& usr) {
@@ -328,6 +355,21 @@ class Bounds {
     return values_.at(usr);
   }
 
+  // A summary line used for a callee without a body: R + its bytes, with
+  // the conditions the line was computed under.
+  Value line(const std::string& name, std::uint64_t size) {
+    if (summary_.nohandler.contains(name) && handlerInstalled_)
+      return Value{std::nullopt,
+                   "the stack of " + name + " is known only without a new handler, and the program uses " +
+                       std::string(kSetNewHandler),
+                   {}};
+    auto bytes = add(size, target_.returnAddress);
+    if (!bytes) return Value{std::nullopt, "bound too large", {}};
+    Value v{bytes, "", {"stack of " + name + " <= " + std::to_string(size)}};
+    if (summary_.nonfatal.contains(name)) v.assumptions.insert(std::string(kFatalPathNotTaken));
+    return v;
+  }
+
   // A call leaving a component: R + the callee's value.
   Value call(const StackCall& c) {
     if (!c.unknown.empty()) return Value{std::nullopt, c.unknown, {}};
@@ -341,19 +383,11 @@ class Bounds {
     const StackNode& callee = graph_.at(c.usr);
     if (!callee.defined) {
       for (const std::string& name : callee.linkNames)
-        if (auto it = summary_.sizes.find(name); it != summary_.sizes.end()) {
-          auto bytes = add(it->second, target_.returnAddress);
-          if (!bytes) return Value{std::nullopt, "bound too large", {}};
-          return Value{bytes, "", {"stack of " + name + " <= " + std::to_string(it->second)}};
-        }
+        if (auto it = summary_.sizes.find(name); it != summary_.sizes.end()) return line(name, it->second);
       // A mangled name is more specific and wins; then the qualified name,
       // for every overload (a one-word name may be in either map).
       for (const auto* map : {&summary_.names, &summary_.sizes})
-        if (auto it = map->find(callee.name); it != map->end()) {
-          auto bytes = add(it->second, target_.returnAddress);
-          if (!bytes) return Value{std::nullopt, "bound too large", {}};
-          return Value{bytes, "", {"stack of " + callee.name + " <= " + std::to_string(it->second)}};
-        }
+        if (auto it = map->find(callee.name); it != map->end()) return line(callee.name, it->second);
       return Value{std::nullopt, callee.name + " has no frame size", {}};
     }
     Value v = values_.at(c.usr);
@@ -436,6 +470,7 @@ class Bounds {
     }
     if (summary_.inserted) {
       assumptions.insert("compiler-inserted calls use <= " + std::to_string(*summary_.inserted));
+      if (summary_.insertedNonfatal) assumptions.insert(std::string(kFatalPathNotTaken));
       if (auto i = add(*summary_.inserted, target_.returnAddress)) deepest = std::max(deepest, *i);
       else total = std::nullopt;
     }
@@ -458,6 +493,8 @@ class Bounds {
   const StackSummary& summary_;
   StackTarget target_;
   std::string dir_;
+  // SLV-251: the program names std::set_new_handler (-nohandler lines are unusable).
+  bool handlerInstalled_;
   std::map<std::string, unsigned> index_, low_;
   unsigned next_ = 0;
   std::vector<std::string> stack_;

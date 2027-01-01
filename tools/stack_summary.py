@@ -55,10 +55,22 @@ shall be an instruction of the function or a function (glibc's
 caller-saved registers; an instruction that may write a register it
 does not name forgets them all.
 
+A call or jump into a routine that only ends the program (glibc's abort
+and fatal-error exits, and code from which every instruction reached can
+reach a call or jump into one of them, with no ret, indirect jump, other
+outward jump or end without one, such as glibc's message routine and
+malloc's error printer) is
+assumed not taken: it adds nothing, and the line's keyword becomes
+`stack-nonfatal` or `inserted-nonfatal`, which pork reads as the same
+bound with that assumption named in the verdict. --count-fatal-paths
+walks those routines too. In operator new, the call of the new handler
+(`call *%rax` right after `std::get_new_handler()`, a test and a branch)
+is left out, and the keyword gets `-nohandler`: pork uses such a line only
+when the analysed program never names std::set_new_handler.
+
 A bound is unknown when the walk reaches an indirect call or jump other
 than through the GOT, a register known to hold functions or such a
-computed jump, a function it cannot find, recursion (also on a path
-that only ends the program, such as glibc's fatal error message), an IFUNC resolver that calls or jumps out, a
+computed jump, a function it cannot find, recursion, an IFUNC resolver that calls or jumps out, a
 write of %rsp other than push, pop, leave and constant adjustments, a
 push or decrease of %rsp that a backward jump can repeat (a loop), or
 code that runs on past the end of its function. The
@@ -131,7 +143,9 @@ CALLER_SAVED = ("%rax", "%rcx", "%rdx", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%
 NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "testw", "testl", "testq",
                      "bt", "btl", "btq", "nop", "nopw", "nopl", "endbr64", "endbr32", "ud2", "hlt",
                      "pause", "lfence", "mfence", "sfence")
-DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6")
+DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6", "ld-linux-x86-64.so.2")
+# Routines that only end the program: glibc's abort and fatal-error exits.
+FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail")
 
 
 def run(*cmd, check=True):
@@ -439,9 +453,16 @@ class Library:
 
 
 class Walker:
-    def __init__(self, libs):
+    def __init__(self, libs, fatal=True):
         self.libs = libs
         self.memo = {}
+        self.fatal = fatal
+        self.fatal_memo = {}
+        # What the walk left out, as the line's keyword says: "nonfatal" (a
+        # call into the fatal-error path), "nohandler" (operator new's call
+        # of the new handler).
+        self.skipped = set()
+        self.skips = {}  # memo key -> what its walk left out
         self.stack = []  # (key, entered by a jump) of the functions being walked
         self.open_heads = set()  # heads of jump cycles that are still being walked
         self.returning = {}  # (path, addr, entry) -> whether it can return
@@ -499,6 +520,108 @@ class Walker:
         if where[0] == "ifunc":
             return max(self.bound_of(c, jump, args) for c in self.candidates(where[1], where[2]))
         return self.bound(where[1], where[2], jump, args, where[3] if len(where) > 3 else None)
+
+    def resolve(self, where):
+        """An import as ("fn" | "ifunc", lib, addr)."""
+        if where[0] == "import":
+            lib, addr = self.export(where[1])
+            return ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
+        return where
+
+    # The fatal-error path (assumption, unless --count-fatal-paths): a call or
+    # jump into a routine that only ends the program is not taken. Those
+    # routines are the FATAL exports, the one routine such an export calls
+    # when it has no return (glibc's message routine), and any function
+    # without a return, an indirect call or jump, whose every call and
+    # outward jump goes into one of them (malloc's error printer).
+    def is_fatal(self, where):
+        return self.fatal and self.ends_program(where)
+
+    def ends_program(self, where):
+        """Whether where is one of those routines (a fact, whatever the
+        assumption: none of them returns)."""
+        where = self.resolve(where)
+        if where[0] != "fn":
+            return False
+        entry = where[3] if len(where) > 3 else where[2]
+        key = (where[1].path, where[2], entry)
+        if key not in self.fatal_memo:
+            self.fatal_memo[key] = False  # while it is being decided
+            self.fatal_memo[key] = self.decide_fatal(where[1], where[2], entry)
+        return self.fatal_memo[key]
+
+    def decide_fatal(self, lib, addr, entry):
+        """A FATAL export, or code in which a call or jump into one of those
+        routines can be reached from every instruction reached from entry:
+        no ret, no indirect jump, no outward jump to anything else, no
+        running on past the end, and no loop without a way to such a call
+        (a loop that only spins is no fatal-error path). A call to anything
+        else continues the path after it (a call of a routine being decided
+        counts as returning). A trap or a call that cannot return for
+        another reason (exit) does not make the code fatal."""
+        try:
+            if entry == addr and any(lib.exports.get(n) == addr for n in FATAL):
+                return True
+            code = lib.disassemble(addr)
+            start, end = addr, addr + lib.size_at[addr]
+            index = {ins[0]: k for k, ins in enumerate(code)}
+            succ, ends, work = {}, set(), [index[entry]]
+            while work:
+                k = work.pop()
+                if k >= len(code):
+                    return False  # runs on past its end
+                if k in succ:
+                    continue
+                at, op, args = code[k]
+                nxt = []
+                if op.startswith(("ret", "iret", "sysret")):
+                    return False
+                if not op.startswith(("call", "j")):
+                    nxt.append(k + 1)
+                else:
+                    where = self.target(lib, code[k], start, end)  # Unknown for an indirect one
+                    if where is None:
+                        nxt.append(index[int(args.split()[0], 16)])
+                    elif self.ends_program(where):
+                        ends.add(k)  # this path ends in the fatal-error path
+                    elif op.startswith("call"):
+                        nxt.append(k + 1)
+                    else:
+                        return False  # a jump out to code that may return
+                    if op.startswith("j") and op not in ("jmp", "jmpq"):
+                        nxt.append(k + 1)
+                succ[k] = nxt
+                work.extend(nxt)
+            # Every instruction reached shall reach a fatal end.
+            pred = {}
+            for k, ns in succ.items():
+                for n in ns:
+                    pred.setdefault(n, []).append(k)
+            live, work = set(ends), list(ends)
+            while work:
+                for p in pred.get(work.pop(), []):
+                    if p not in live:
+                        live.add(p)
+                        work.append(p)
+            return live == set(succ)
+        except (Unknown, KeyError, ValueError):
+            return False
+
+    def new_handler_call(self, lib, code, i):
+        """operator new's call of the new handler: `call *%rax` right after
+        `call std::get_new_handler()`, `test %rax,%rax` and a conditional jump."""
+        if code[i][2] != "*%rax" or i < 3:
+            return False
+        get, test, branch = code[i - 3], code[i - 2], code[i - 1]
+        if not get[1].startswith("call") or operands(test[2]) != "%rax,%rax" or not test[1].startswith("test") \
+                or not branch[1].startswith("j") or branch[1].startswith("jmp"):
+            return False
+        try:
+            where = self.target(lib, get, 0, 0)
+        except Unknown:
+            return False
+        name = where[1] if where[0] == "import" else lib.name(where[2])
+        return name.split("@")[0] == "_ZSt15get_new_handlerv"
 
     def candidates(self, lib, resolver):
         found = []
@@ -607,6 +730,7 @@ class Walker:
                            for r, ws in (args or {}).items())
         key = (lib.path, addr, entry)
         if (key, frozen) in self.memo:
+            self.skipped |= self.skips.get((key, frozen), frozenset())
             return self.memo[(key, frozen)]
         name = lib.name(addr) if entry == addr else f"{lib.name(addr)}+{entry - addr:#x}"
         keys = [k for k, _, _ in self.stack]
@@ -625,14 +749,18 @@ class Walker:
         heads_before = set(self.open_heads)
         departure = [0]  # the offset of the call or jump being followed
         self.stack.append((key, jump, departure))
+        skipped_before, self.skipped = self.skipped, set()
         try:
             result = self.walk(lib, addr, entry, name, args or {}, departure)
+            left_out = frozenset(self.skipped)
         finally:
             self.stack.pop()
+            self.skipped |= skipped_before
         self.open_heads.discard(key)
         # A result that leaned on an open cycle is complete only at its head.
         if not (self.open_heads - heads_before):
             self.memo[(key, frozen)] = result
+            self.skips[(key, frozen)] = left_out
         return result
 
     def walk(self, lib, addr, entry, name, args, departure):
@@ -701,6 +829,15 @@ class Walker:
                     raise Unknown(f"{name}: ret with {off} bytes on the stack (a return to a pushed "
                                   f"address), at {lib.short}+{at:#x}")
                 continue
+            if op.startswith("call") and self.new_handler_call(lib, code, i):
+                # Left out (-nohandler): pork uses the line only when the
+                # program installs no handler. Then the allocation is retried.
+                self.skipped.add("nohandler")
+                for r in CALLER_SAVED:
+                    regs.pop(r, None)
+                for k in nxt:
+                    meet(k, (off, rbp, regs), at)
+                continue
             if op.startswith("call") or op.startswith("j"):
                 targets = self.indirect(lib, code[i], regs, name, start, end)
                 computed = []
@@ -721,6 +858,10 @@ class Walker:
                 else:
                     local = False
                 passed = {r: ws for r, ws in regs.items() if r in ARGUMENT_REGISTERS}
+                if any(self.is_fatal(w) for w in targets):
+                    # The fatal-error path is assumed not taken (-nonfatal).
+                    self.skipped.add("nonfatal")
+                    targets = [w for w in targets if not self.is_fatal(w)]
                 departure[0] = off
                 if op.startswith("call"):
                     for w in targets:
@@ -761,6 +902,8 @@ class Walker:
                 where = ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
             if where[0] == "ifunc":
                 return True
+            if self.ends_program(where):
+                return False
             lib, addr = where[1], where[2]
             entry = where[3] if len(where) > 3 else addr
             key = (lib.path, addr, entry)
@@ -1041,6 +1184,11 @@ class Walker:
         raise Unknown(f"%rsp written by '{op} {args}' at {lib.short}+{at:#x}")
 
 
+def keyword(base, left_out):
+    """`stack`, `stack-nonfatal`, `stack-nohandler` or `stack-nonfatal-nohandler`."""
+    return base + "".join("-" + f for f in ("nonfatal", "nohandler") if f in left_out)
+
+
 def default_libs():
     libs = []
     for name in DEFAULT_LIBS:
@@ -1061,23 +1209,30 @@ def main():
     ap.add_argument("names", nargs="*", help="exported functions to bound, by their symbol names "
                     "(default: operator new and delete, the std throw and assert helpers, malloc, free, "
                     "and the string routines)")
+    ap.add_argument("--count-fatal-paths", action="store_true",
+                    help="walk the routines that only end the program, too, instead of assuming they "
+                         "are not called (lines then have the plain `stack` and `inserted` keywords)")
     a = ap.parse_args()
     libs = [Library(p) for p in (a.lib or default_libs())]
-    walker = Walker(libs)
+    walker = Walker(libs, fatal=not a.count_fatal_paths)
     print("# Computed by tools/stack_summary.py from:")
     for lib in libs:
         print(f"#   {lib.path}")
     unknown = 0
     for name in a.names or DEFAULT_NAMES:
         try:
-            print(f"stack {name} {walker.bound_of(('import', name))}")
+            walker.skipped = set()
+            bound = walker.bound_of(("import", name))
+            print(f"{keyword('stack', walker.skipped)} {name} {bound}")
         except Unknown as e:
             unknown += 1
             print(f"stack_summary: {name}: unknown: {e}", file=sys.stderr)
-    inserted = 0
+    inserted, left_out = 0, set()
     for name in a.inserted or DEFAULT_INSERTED:
         try:
+            walker.skipped = set()
             bound = walker.bound_of(("import", name))
+            left_out |= walker.skipped
             inserted = None if inserted is None else max(inserted, bound)
         except Unknown as e:
             print(f"stack_summary: inserted: unknown: {name}: {e}", file=sys.stderr)
@@ -1085,7 +1240,7 @@ def main():
                 unknown += 1
             inserted = None
     if inserted is not None:
-        print(f"inserted {inserted}")
+        print(f"{keyword('inserted', left_out)} {inserted}")
     return 1 if unknown else 0
 
 
