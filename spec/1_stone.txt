@@ -7636,8 +7636,8 @@ or a type it uses (the type, its fields, its bases, an alias or enum on
 the way, a template argument; also a type only named in `sizeof` or
 `alignof`), on an enumerator it uses, or on its class. A vector type counts
 as the attribute that makes it (`gnu::vector_size`,
-`clang::ext_vector_type`), except, when planned STN-269 is in place, a
-vector type that STN-269 supports. The list names the
+`clang::ext_vector_type`), except a vector type that STN-269 supports.
+The list names the
 attributes that do not change what the build computes (`nodiscard`,
 `maybe_unused`, `likely`, `fallthrough`, `deprecated`, `gnu::cold`,
 `gnu::noinline`, `override`, `final`, `constinit`, the attributes of
