@@ -88,6 +88,23 @@ gets `-rtldmalloc`, which pork names as the assumption `__rtld_malloc
 holds only what rtld stores into it by name: its minimal malloc or
 libc's malloc`. Every other call through a pointer stays unknown.
 
+Calls through glibc's __rtld_mutex_lock and __rtld_mutex_unlock (the
+loader's mutex hooks, also called through a register loaded from the
+slot) count the larger bound of the values rtld stores there: its no-op
+stub, an lea of one of its functions, and libc's pthread_mutex_lock or
+pthread_mutex_unlock, whose address rtld computes as the link map's
+l_addr (or zero) plus the value of the symbol it looks up by name and
+version, read by a walk of every path to the store. The slots are those
+into which rtld stores such an address. Another store, the slot's
+address taken anywhere in the loader (an lea, an immediate, a
+relocation), or a slot that does not start as zero makes the line
+unknown. A store through a pointer to a neighbouring object plus a
+displacement is not seen (the loader has no object sizes to check it
+against); that the hooks get no other writes is part of the assumption.
+The keyword gets `-rtldmutex`, which pork names as the assumption
+`rtld's mutex hooks hold only what rtld stores into them by name: its
+no-op stub or libc's pthread_mutex_lock and pthread_mutex_unlock`.
+
 The unwinder is not walked: a call of _Unwind_RaiseException,
 _Unwind_Resume, _Unwind_Resume_or_Rethrow or _Unwind_ForcedUnwind counts
 its return address (R), and the path goes on after it, except after
@@ -186,6 +203,9 @@ NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "te
                      "bt", "btl", "btq", "nop", "nopw", "nopl", "endbr64", "endbr32", "ud2", "hlt",
                      "pause", "lfence", "mfence", "sfence")
 DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6", "ld-linux-x86-64.so.2")
+# The pthread mutex routines rtld looks up by name and stores into its
+# mutex hooks (__rtld_mutex_lock, __rtld_mutex_unlock).
+RTLD_MUTEX = ("pthread_mutex_lock", "pthread_mutex_unlock")
 # Routines that only end the program: glibc's abort and fatal-error exits
 # (_dl_fatal_printf: the dynamic loader's, which prints and calls _exit).
 FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail", "_dl_fatal_printf")
@@ -603,6 +623,9 @@ class Walker:
                 rtld = self.rtld_malloc(lib)
                 if rtld is not None and rtld[0] == int(m.group(1), 16):
                     return ("rtldmalloc", lib, rtld[1])
+                mutex = self.rtld_mutex(lib).get(int(m.group(1), 16))
+                if mutex is not None:
+                    return ("rtldmutex", lib, mutex)
             if slot is None:
                 raise Unknown(f"indirect {op} through a slot that is no import, at {lib.short}+{addr:#x}")
             return ("import", slot[1]) if slot[0] == "import" else ("ifunc", lib, slot[1])
@@ -639,6 +662,10 @@ class Walker:
         if where[0] == "rtldmalloc":
             # The values rtld stores into __rtld_malloc (-rtldmalloc).
             self.skipped.add("rtldmalloc")
+            return max(self.bound_of(c, jump, args) for c in where[2])
+        if where[0] == "rtldmutex":
+            # The values rtld stores into its mutex hooks (-rtldmutex).
+            self.skipped.add("rtldmutex")
             return max(self.bound_of(c, jump, args) for c in where[2])
         if where[0] == "import":
             lib, addr = self.export(where[1])
@@ -731,8 +758,190 @@ class Walker:
                               f"function of {lib.short} nor the malloc it looks up")
         return slot, tuple(dict.fromkeys(found))
 
+    def rtld_mutex(self, lib):
+        """glibc's __rtld_mutex_lock and __rtld_mutex_unlock in the dynamic
+        loader lib: {slot: the values rtld stores there}, for the slots rtld
+        stores the address of a pthread_mutex_lock or pthread_mutex_unlock
+        it looks up by name into. Every store into such a slot (a
+        rip-relative write in lib's code) shall be an lea of a function of
+        lib (the no-op stub of start-up) or such an address, read by
+        rtld_values; nothing else in lib may take the slot's address (an
+        lea, an immediate, a relocation), and its initial value shall be
+        zero. Otherwise Unknown."""
+        if not hasattr(lib, "rtld_mutex"):
+            try:
+                lib.rtld_mutex = self.read_rtld_mutex(lib)
+            except Unknown as e:
+                lib.rtld_mutex = e
+        if isinstance(lib.rtld_mutex, Unknown):
+            raise lib.rtld_mutex
+        return lib.rtld_mutex
+
+    def read_rtld_mutex(self, lib):
+        code = lib.all_code()
+        stores = {}
+        for i, (at, op, args) in enumerate(code):
+            m = re.fullmatch(r"(%\w+),-?0x[0-9a-f]+\(%rip\)\s+#\s*([0-9a-f]+)\s*(?:<.*>)?", args.strip())
+            if op in ("mov", "movq") and m:
+                stores.setdefault(int(m.group(2), 16), []).append(i)
+        found = {}
+        for slot, idx in stores.items():
+            values = [self.rtld_values(lib, code[i][0], code[i][2].split(",")[0].strip()) for i in idx]
+            if not any(v is not None and any(t[0] == "addr" and t[1] in RTLD_MUTEX for t in v) for v in values):
+                continue
+            out = []
+            for i, v in zip(idx, values):
+                for t in v or [None]:
+                    if t is not None and t[0] == "fn":
+                        out.append(("fn", lib, t[1]))
+                    elif t is not None and t[0] == "addr" and t[1] in RTLD_MUTEX and t[2] is not None:
+                        out.append(("import", f"{t[1]}@{t[2]}"))
+                    else:
+                        raise Unknown(f"the store into rtld's mutex hook at {lib.short}+{code[i][0]:#x} is "
+                                      f"neither a function of {lib.short} nor a pthread mutex routine it looks up")
+            self.slot_untouched(lib, code, slot, idx)
+            found[slot] = tuple(dict.fromkeys(out))
+        return found
+
+    @classmethod
+    def slot_untouched(cls, lib, code, slot, store_idx):
+        """Unknown unless the only writes of slot are the stores at
+        store_idx: every other rip-relative use of it is a load into a
+        register, a call or jump through it or a compare, and slot_alone
+        holds (no lea, immediate or relocation of its address, zero at
+        start)."""
+        rip = re.compile(r"\(%rip\)[^#]*#\s*([0-9a-f]+)")
+        for i, (at, op, args) in enumerate(code):
+            hit = rip.search(args)
+            if i in store_idx or not hit or int(hit.group(1), 16) != slot:
+                continue
+            if op in ("mov", "movq") and re.fullmatch(r"-?0x[0-9a-f]+\(%rip\),%\w+", operands(args)):
+                continue  # a load
+            if op.startswith(("call", "jmp")) and operands(args).startswith("*"):
+                continue  # a call or jump through it
+            if op.startswith(("cmp", "test")):
+                continue
+            raise Unknown(f"rtld's mutex hook at {slot:#x} is used by '{op} {operands(args)}' at "
+                          f"{lib.short}+{at:#x}")
+        cls.slot_alone(lib, slot, f"rtld's mutex hook at {slot:#x}")
+
+    def rtld_values(self, lib, at, reg):
+        """The values reg may hold at the instruction at, by a forward walk
+        of the function that holds it from its start (every path, joined):
+        ("fn", address) for an lea of a function of lib, ("addr", name,
+        version) for `base + st_value` of the symbol a direct call returns
+        when made with the string name in %rsi and the string version in
+        %rcx (base: 0, or a load from offset 0 of a register: the link
+        map's l_addr). None when reg may hold anything else."""
+        start = at if at in lib.functions else lib.containing(at)
+        if start is None:
+            return None
+        code = lib.disassemble(start)
+        index = {ins[0]: k for k, ins in enumerate(code)}
+        if at not in index:
+            return None
+        # Entered only at its start: no jump from elsewhere into its body.
+        inner = {int(t.group(1), 16) for t in (re.match(r"([0-9a-f]+) <", ins[2].strip()) for ins in code
+                                                if ins[1].startswith("j")) if t}
+        if any(start < t < start + lib.size_at[start] and t not in inner for t in lib.branch_targets()):
+            return None
+        TOP = None
+        states = {0: {}}
+        work = [0]
+
+        def join(k, regs):
+            if k >= len(code):
+                return
+            if k not in states:
+                states[k] = dict(regs)
+                work.append(k)
+                return
+            old = states[k]
+            new = {r: old[r] | regs[r] for r in old if r in regs and old[r] is not TOP and regs[r] is not TOP}
+            if new != old:
+                states[k] = new
+                work.append(k)
+
+        seen = 0
+        while work:
+            seen += 1
+            if seen > 20000:
+                return None
+            k = work.pop()
+            regs = dict(states[k])
+            a, op, raw = code[k]
+            args = operands(raw)
+            if a == at:
+                continue  # the store itself: its value is read below
+            if op.startswith(("ret", "iret", "sysret")) or trap(op):
+                continue
+            if op.startswith("j"):
+                tm = re.match(r"([0-9a-f]+) <", raw.strip())
+                if tm and int(tm.group(1), 16) in index:
+                    join(index[int(tm.group(1), 16)], regs)
+                if op not in ("jmp", "jmpq"):
+                    join(k + 1, regs)
+                continue
+            if op.startswith("call"):
+                name, version = regs.get("%rsi"), regs.get("%rcx")
+                direct = re.fullmatch(r"[0-9a-f]+ <[^>]*>", raw.strip())
+                for r in CALLER_SAVED:
+                    regs.pop(r, None)
+                if direct and name and len(name) == 1 and next(iter(name))[0] == "str":
+                    ver = next(iter(version))[1] if version and len(version) == 1 and \
+                        next(iter(version))[0] == "str" else None
+                    regs["%rax"] = frozenset({("sym", next(iter(name))[1], ver)})
+                join(k + 1, regs)
+                continue
+            parts = [x.strip() for x in args.split(",")] if args else []
+            dest = FAMILY.get(parts[-1]) if parts else None
+            m = re.fullmatch(r"-?0x[0-9a-f]+\(%rip\),(%\w+)\s+#\s*([0-9a-f]+)\s*(?:<.*>)?", raw.strip())
+            if op.startswith("lea") and m and FAMILY.get(m.group(1)) == m.group(1):
+                to = int(m.group(2), 16)
+                text = None if to in lib.functions else lib.cstring(to)
+                regs[m.group(1)] = frozenset({("fn", to)} if to in lib.functions else
+                                             ({("str", text)} if text else set())) or TOP
+                if not regs[m.group(1)]:
+                    regs.pop(m.group(1))
+            elif op in ("mov", "movq") and len(parts) == 2 and FAMILY.get(parts[0]) == parts[0] and \
+                    dest == parts[1]:
+                if parts[0] in regs:
+                    regs[dest] = regs[parts[0]]
+                else:
+                    regs.pop(dest, None)
+            elif op.startswith("xor") and len(parts) == 2 and parts[0] == parts[1] and dest is not None:
+                regs[dest] = frozenset({("zero",)})
+            elif op in ("mov", "movq") and len(parts) == 2 and re.fullmatch(r"\(%\w+\)", parts[0]) and \
+                    dest == parts[1]:
+                regs[dest] = frozenset({("base",)})  # l_addr, at offset 0 of the link map
+            elif op in ("add", "addq") and len(parts) == 2 and dest == parts[1] and \
+                    re.fullmatch(r"0x8\((%\w+)\)", parts[0]):
+                sym = regs.get(FAMILY.get(parts[0][4:-1]))
+                base = regs.get(dest)
+                if sym and base and all(t[0] == "sym" for t in sym) and \
+                        all(t[0] in ("base", "zero") for t in base):
+                    regs[dest] = frozenset({("addr", t[1], t[2]) for t in sym})  # base + st_value
+                else:
+                    regs.pop(dest, None)
+            elif op in NO_REGISTER_WRITE or op.startswith(("cmp", "test", "push", "nop", "endbr")):
+                pass
+            elif op.startswith("pop") and dest is not None:
+                regs.pop(dest, None)
+            elif (plain(op) or op.startswith(LAST_ONLY)) and parts:
+                if dest is not None:
+                    regs.pop(dest, None)
+                # else: a write to memory
+            else:
+                regs = {}  # it may write registers it does not name
+            join(k + 1, regs)
+        state = states.get(index[at])
+        if state is None:
+            return None
+        value = state.get(FAMILY.get(reg))
+        return set(value) if value and FAMILY.get(reg) == reg else None
+
     @staticmethod
-    def slot_alone(lib, slot):
+    def slot_alone(lib, slot, what="__rtld_malloc"):
         """Unknown unless the slot's own address is used only by the
         rip-relative instructions that read, call or write it: no lea of
         it, no immediate equal to it, no relocation that writes it or
@@ -742,9 +951,9 @@ class Walker:
         for at, op, args in lib.all_code():
             m = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args)
             if op.startswith("lea") and m and int(m.group(1), 16) == slot:
-                raise Unknown(f"the address of __rtld_malloc is taken at {lib.short}+{at:#x}")
+                raise Unknown(f"the address of {what} is taken at {lib.short}+{at:#x}")
             if any(int(x, 16) == slot for x in re.findall(r"\$(0x[0-9a-f]+)", args)):
-                raise Unknown(f"the address of __rtld_malloc is an immediate at {lib.short}+{at:#x}")
+                raise Unknown(f"the address of {what} is an immediate at {lib.short}+{at:#x}")
         for line in run("readelf", "-W", "-r", lib.path).splitlines():
             f = line.split()
             if len(f) < 3 or not re.fullmatch(r"[0-9a-f]+", f[0]):
@@ -760,10 +969,10 @@ class Walker:
                 value = None
             if int(f[0], 16) == slot or value == slot:
                 raise Unknown(f"a relocation {'writes' if int(f[0], 16) == slot else 'holds the address of'} "
-                              f"__rtld_malloc in {lib.short}")
+                              f"{what} in {lib.short}")
         found = lib.section_bytes(slot)
         if found is not None and any(found[0][found[1]:found[1] + 8]):
-            raise Unknown(f"__rtld_malloc does not start as zero in {lib.short}")
+            raise Unknown(f"{what} does not start as zero in {lib.short}")
 
     @staticmethod
     def stored(lib, code, targets, i):
@@ -1189,6 +1398,13 @@ class Walker:
                 continue
             off, rbp = self.stack_effect(lib, code[i], off, rbp, name)
             self.register_effect(lib, code[i], regs)
+            # A load of one of rtld's mutex hooks: the values rtld stores there.
+            load = re.fullmatch(r"-?0x[0-9a-f]+\(%rip\),(%\w+)\s+#\s*([0-9a-f]+)\s*(?:<.*>)?", code[i][2].strip())
+            if op in ("mov", "movq") and load and FAMILY.get(load.group(1)) == load.group(1) and \
+                    "__tls_get_addr" in lib.exports:
+                mutex = self.rtld_mutex(lib).get(int(load.group(2), 16))
+                if mutex is not None:
+                    regs[load.group(1)] = {("rtldmutex", lib, mutex)}
             for k in nxt:
                 meet(k, (off, rbp, regs), at)
         return best
@@ -1203,7 +1419,7 @@ class Walker:
             if where[0] == "import":
                 lib, addr = self.export(where[1])
                 where = ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
-            if where[0] in ("ifunc", "rtldmalloc"):
+            if where[0] in ("ifunc", "rtldmalloc", "rtldmutex"):
                 return True
             if self.unwinder(where):
                 return self.unwinder(where) != "_Unwind_Resume"
@@ -1502,7 +1718,8 @@ class Walker:
 def keyword(base, left_out):
     """`stack` or `inserted` with `-nonfatal`, `-nohandler`, `-depth`, `-rtldmalloc` (in that order) for what
     was left out or assumed."""
-    return base + "".join("-" + f for f in ("nonfatal", "nohandler", "depth", "rtldmalloc") if f in left_out)
+    return base + "".join("-" + f for f in ("nonfatal", "nohandler", "depth", "rtldmalloc", "rtldmutex")
+                          if f in left_out)
 
 
 def depth_key(libs, routine):

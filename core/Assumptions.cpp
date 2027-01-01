@@ -144,7 +144,10 @@ AssumptionKind assumptionKind(std::string_view a) {
   // SLV-251: what the stack summary data and the frames of a build give.
   if (a.starts_with("stack of ") || a.starts_with("compiler-inserted calls use <= ") ||
       a == "the fatal-error path is not taken" ||
-      a == "__rtld_malloc holds only what rtld stores into it by name: its minimal malloc or libc's malloc" || a.starts_with("the unwinder uses <= ") ||
+      a == "__rtld_malloc holds only what rtld stores into it by name: its minimal malloc or libc's malloc" ||
+      a == "rtld's mutex hooks hold only what rtld stores into them by name: its no-op stub or libc's "
+           "pthread_mutex_lock and pthread_mutex_unlock" ||
+      a.starts_with("the unwinder uses <= ") ||
       (a.starts_with("the call cycle through ") && a.ends_with(" deep")) ||
       a.starts_with("the thread start routine uses <= ") ||
       (a.starts_with("thread stacks of ") && a.ends_with(" bytes")) ||

@@ -211,9 +211,16 @@ stores there (its minimal malloc and libc's malloc): such lines get
 what rtld stores into it by name: its minimal malloc or libc's malloc`.
 The tool checks that nothing else in the loader names the slot's address,
 but a store through a pointer to a neighbouring object is not seen: that
-is part of the assumption. Past it, the same slow path calls
-rtld's mutex lock and unlock through pointers, so these helpers stay
-unknown; give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
+is part of the assumption. The same slow path calls rtld's
+mutex lock and unlock through pointers; the tool follows them to the
+values rtld stores there (its no-op stub, and libc's
+`pthread_mutex_lock` and `pthread_mutex_unlock`, which it looks up by
+name): such lines get `-rtldmutex`, and pork names the assumption
+`rtld's mutex hooks hold only what rtld stores into them by name: its
+no-op stub or libc's pthread_mutex_lock and pthread_mutex_unlock`, with
+the same checks of the slots' address. Past them, on a current glibc,
+the slow path calls `__rtld_realloc` through a pointer, so these helpers
+stay unknown; give those by hand if you have better knowledge. The numbers are those of the libraries read: compute the
 file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.

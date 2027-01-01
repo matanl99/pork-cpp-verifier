@@ -5305,6 +5305,11 @@ count calls through glibc's __rtld_malloc as the larger of the values
 the dynamic loader itself stores there; the verdict then has the
 assumption `assuming __rtld_malloc holds only what rtld stores into it
 by name: its minimal malloc or libc's malloc`. `inserted-...-rtldmalloc` adds the same assumption.
+Likewise `-rtldmutex` (after `-rtldmalloc`): calls through glibc's
+__rtld_mutex_lock and __rtld_mutex_unlock, with the assumption
+`assuming rtld's mutex hooks hold only what rtld stores into them by
+name: its no-op stub or libc's pthread_mutex_lock and
+pthread_mutex_unlock`.
 A later plain line for the same name drops these conditions.
 A function without a definition that may throw is named by a line
 `throws <name>` (a linker name or a qualified name, as for `stack`); its
@@ -5385,7 +5390,18 @@ to a neighbouring object plus a displacement is not seen: the assumption
 names that only rtld's stores write the slot (it lies in the loader's
 RELRO data, which only start-up code can write). Any other call through
 a pointer stays unknown. glibc's fatal-error exits include
-the loader's _dl_fatal_printf.
+the loader's _dl_fatal_printf. A call through glibc's __rtld_mutex_lock
+or __rtld_mutex_unlock (the slots into which rtld stores the address of
+pthread_mutex_lock or pthread_mutex_unlock, looked up by name and
+version), directly or through a register loaded from the slot, counts
+the larger bound of the values rtld stores there: its no-op stub, an lea
+of one of its functions, and that pthread routine of libc (the link
+map's l_addr, or zero, plus the symbol's value, on every path to the
+store); the line gets `-rtldmutex`. Another store into the slot, any
+other rip-relative use of it than a load, a call or jump through it or a
+compare, or a use of its address as for __rtld_malloc makes such a line
+unknown; a store through a pointer to a neighbouring object is again
+named by the assumption.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
 arguments, as unevaluated operands, so they are no calls here. A lambda's

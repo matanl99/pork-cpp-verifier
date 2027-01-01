@@ -128,6 +128,10 @@ struct StackSummary {
   // bounded by the values rtld itself stores there (`-rtldmalloc`).
   std::set<std::string, std::less<>> rtldMalloc{};
   bool insertedRtldMalloc = false;
+  // SLV-251: lines whose walk called through glibc's __rtld_mutex_lock or
+  // __rtld_mutex_unlock, bounded by the values rtld stores there (`-rtldmutex`).
+  std::set<std::string, std::less<>> rtldMutex{};
+  bool insertedRtldMutex = false;
   // SLV-251: `unwind <bytes>`, the stack the unwinder uses from a throw
   // (_Unwind_RaiseException and the personality routines it calls), and
   // `throws <name>`: a function without a body that may throw, whose
@@ -139,6 +143,9 @@ struct StackSummary {
 inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";
 // SLV-251: the assumption of a `-rtldmalloc` line.
 inline constexpr std::string_view kRtldMalloc = "__rtld_malloc holds only what rtld stores into it by name: its minimal malloc or libc's malloc";
+inline constexpr std::string_view kRtldMutex =
+    "rtld's mutex hooks hold only what rtld stores into them by name: its no-op stub or libc's "
+    "pthread_mutex_lock and pthread_mutex_unlock";
 // SLV-251: the qualified name whose use in the program makes `-nohandler`
 // lines unusable.
 inline constexpr std::string_view kSetNewHandler = "std::set_new_handler";

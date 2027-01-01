@@ -638,4 +638,25 @@ TEST(StackUsage, RtldMallocLines) {
   EXPECT_FALSE(pork::addStackSummary(summary, "stack-depth-rtldmalloc x 1\n", "stack.txt"));
   EXPECT_TRUE(pork::addStackSummary(summary, "stack-rtldmalloc-depth x 1\n", "stack.txt"));
   EXPECT_TRUE(pork::addStackSummary(summary, "stack-rtldmallocx x 1\n", "stack.txt"));
+
+  // -rtldmutex, after -rtldmalloc: rtld's mutex hooks.
+  pork::StackSummary mutex;
+  ASSERT_FALSE(pork::addStackSummary(mutex,
+                                     "inserted-rtldmutex 0\n"
+                                     "stack-nonfatal-depth-rtldmalloc-rtldmutex __tls_get_addr 500\n"
+                                     "depth libc.so.6+0xa7b20 1\n",
+                                     "stack.txt"));
+  EXPECT_TRUE(mutex.insertedRtldMutex);
+  EXPECT_TRUE(mutex.rtldMutex.contains("__tls_get_addr"));
+  b = pork::stackBounds(g, frames, {}, mutex, {}, {"top"}, "DIR");
+  // 16 + max(128, 8 + 0, 8 + 500).
+  EXPECT_EQ(b.at("top").bytes, 524U);
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kRtldMutex)));
+  EXPECT_TRUE(b.at("top").assumptions.contains(std::string(pork::kRtldMalloc)));
+  EXPECT_EQ(pork::assumptionKind(pork::kRtldMutex), pork::AssumptionKind::trusted);
+  ASSERT_FALSE(pork::addStackSummary(mutex, "stack __tls_get_addr 500\ninserted 0\n", "stack.txt"));
+  EXPECT_FALSE(mutex.insertedRtldMutex);
+  EXPECT_FALSE(mutex.rtldMutex.contains("__tls_get_addr"));
+  EXPECT_TRUE(pork::addStackSummary(mutex, "stack-rtldmutex-rtldmalloc x 1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(mutex, "inserted-rtldmutexx 1\n", "stack.txt"));
 }

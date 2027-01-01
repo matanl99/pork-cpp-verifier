@@ -1175,6 +1175,128 @@ malloc:
 """
 MALLOC_VERSION = "GLIBC_2.2.5 { global: malloc; local: *; };\n"
 
+# A dynamic loader's mutex hooks (SLV-251): rtld stores its no-op stub
+# into both at start-up, then libc's pthread_mutex_lock and _unlock, which
+# it looks up by name and version (l_addr + st_value, or st_value alone for
+# an absolute symbol). The lock is called through its slot, the unlock
+# through a register loaded from its slot. With BAD, a store of another
+# value; with ALIAS, the lock slot's address taken; with OTHER, a store of
+# a symbol looked up by another name.
+RTLD_MUTEX = r"""
+    .text
+    .globl __tls_get_addr
+    .type __tls_get_addr, @function
+__tls_get_addr:
+    .cfi_startproc
+    push %rbx
+    call *lock_slot(%rip)
+    mov unlock_slot(%rip), %rdx
+    call *%rdx
+    pop %rbx
+    ret
+    .cfi_endproc
+    .size __tls_get_addr, .-__tls_get_addr
+
+    .type stub, @function
+stub:
+    .cfi_startproc
+    ret
+    .cfi_endproc
+    .size stub, .-stub
+
+    .type lookup, @function
+lookup:
+    .cfi_startproc
+    xor %eax, %eax
+    ret
+    .cfi_endproc
+    .size lookup, .-lookup
+
+    .type init_stubs, @function
+init_stubs:
+    .cfi_startproc
+    lea stub(%rip), %rax
+    mov %rax, lock_slot(%rip)
+    mov %rax, unlock_slot(%rip)
+    ret
+    .cfi_endproc
+    .size init_stubs, .-init_stubs
+
+    .type mutex_init, @function
+mutex_init:
+    .cfi_startproc
+    push %rbx
+    mov %rdi, %rbx
+    lea version(%rip), %rcx
+.ifdef OTHER
+    lea name_other(%rip), %rsi
+.else
+    lea name_lock(%rip), %rsi
+.endif
+    call lookup
+    mov %rax, %rdx
+    test %rbx, %rbx
+    je 1f
+    mov (%rbx), %rax
+    jmp 2f
+1:  xor %eax, %eax
+2:  add 0x8(%rdx), %rax
+    mov %rax, lock_slot(%rip)
+    lea version(%rip), %rcx
+    lea name_unlock(%rip), %rsi
+    mov %rbx, %rdi
+    call lookup
+    mov %rax, %rdx
+    mov (%rbx), %rax
+    add 0x8(%rdx), %rax
+    mov %rax, unlock_slot(%rip)
+.ifdef BAD
+    mov %rdi, lock_slot(%rip)
+.endif
+.ifdef ALIAS
+    lea lock_slot(%rip), %rdi
+    mov %rax, (%rdi)
+.endif
+    pop %rbx
+    ret
+    .cfi_endproc
+    .size mutex_init, .-mutex_init
+
+    .section .rodata
+name_lock:
+    .asciz "pthread_mutex_lock"
+name_unlock:
+    .asciz "pthread_mutex_unlock"
+name_other:
+    .asciz "pthread_cond_wait"
+version:
+    .asciz "GLIBC_2.2.5"
+    .bss
+lock_slot:
+    .zero 8
+unlock_slot:
+    .zero 8
+"""
+PTHREAD = r"""
+    .text
+    .globl pthread_mutex_lock
+    .type pthread_mutex_lock, @function
+pthread_mutex_lock:
+    sub $300, %rsp
+    add $300, %rsp
+    ret
+    .size pthread_mutex_lock, .-pthread_mutex_lock
+    .globl pthread_mutex_unlock
+    .type pthread_mutex_unlock, @function
+pthread_mutex_unlock:
+    sub $100, %rsp
+    add $100, %rsp
+    ret
+    .size pthread_mutex_unlock, .-pthread_mutex_unlock
+"""
+PTHREAD_VERSION = "GLIBC_2.2.5 { global: pthread_mutex_lock; pthread_mutex_unlock; local: *; };\n"
+
+
 def main():
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     if cc is None or shutil.which("objdump") is None or shutil.which("readelf") is None:
@@ -1212,6 +1334,18 @@ def main():
             rtld[bad] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "ld.so"),
                                         "--lib", str(tmp / "libm.so"), "--inserted", "__tls_get_addr",
                                         "__tls_get_addr"], capture_output=True, text=True)
+        (tmp / "mx.s").write_text(RTLD_MUTEX)
+        (tmp / "pt.s").write_text(PTHREAD)
+        (tmp / "pt.map").write_text(PTHREAD_VERSION)
+        subprocess.run([cc, "-shared", "-nostdlib", f"-Wl,--version-script={tmp / 'pt.map'}", "-o",
+                        str(tmp / "libpt.so"), str(tmp / "pt.s")], check=True)
+        mutex = {}
+        for bad in (False, "BAD", "ALIAS", "OTHER"):
+            subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "ldm.so")] +
+                           ([f"-Wa,--defsym,{bad}=1"] if bad else []) + [str(tmp / "mx.s")], check=True)
+            mutex[bad] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "ldm.so"),
+                                         "--lib", str(tmp / "libpt.so"), "__tls_get_addr"],
+                                        capture_output=True, text=True)
         (tmp / "v.s").write_text(VERSIONED)
         (tmp / "v.map").write_text(VERSIONS)
         (tmp / "u.s").write_text(USER)
@@ -1318,6 +1452,14 @@ def main():
         if why not in rtld[bad].stderr or \
                 any(l.startswith(("stack", "inserted")) for l in rtld[bad].stdout.splitlines()):
             failures.append(f"__rtld_malloc ({bad}): should be unknown: {rtld[bad].stdout}{rtld[bad].stderr}")
+    # 8 + max(128, 8 + max(128, 300 + 128), 8 + max(128, 100 + 128)).
+    if "stack-rtldmutex __tls_get_addr 444" not in mutex[False].stdout.splitlines():
+        failures.append(f"rtld mutex hooks: {mutex[False].stdout}{mutex[False].stderr}")
+    for bad, why in (("BAD", "the store into rtld's mutex hook at ldm.so+"), ("ALIAS", "is used by 'lea"),
+                     ("OTHER", "indirect call through a slot that is no import")):
+        if why not in mutex[bad].stderr or any(l.startswith("stack") for l in mutex[bad].stdout.splitlines()):
+            failures.append(f"rtld mutex hooks ({bad}): should be unknown ({why}): "
+                            f"{mutex[bad].stdout}{mutex[bad].stderr}")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:
