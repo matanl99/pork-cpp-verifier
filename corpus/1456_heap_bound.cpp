@@ -1,7 +1,7 @@
 // SLV-258, SLV-261: the heap line of Silver verdicts with --heap. A function
 // that allocates nothing (STN-270) has 0 without a proof of its own. The
-// model of SLV-259 does not count std::vector yet, so that bound is
-// unknown and names the operation.
+// model of SLV-259 does not count std::vector::insert yet, so that bound
+// is unknown and names the operation.
 // pork-args: --silver --heap
 // std-trust: builtin
 #include <pork/annotations.hpp>
@@ -18,10 +18,10 @@ int sum(std::span<const int> s) {
 }
 
 // rules: SLV-258, SLV-261
-// expect-heap: heap unknown (std::vector::push_back at
+// expect-heap: heap unknown (std::vector::insert at
 // expect: silver: assuming
 std::size_t grow(std::vector<int>& v) {
-  v.push_back(1);
+  v.insert(v.begin(), 1);
   return v.size();
 }
 

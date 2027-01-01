@@ -6,6 +6,8 @@
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
 #include <clang/AST/ExprCXX.h>
 
+#include <optional>
+
 #include "Translator.hpp"
 
 using namespace clang;
@@ -51,13 +53,46 @@ static unsigned long long pork_heap_elements(unsigned long long count, unsigned 
   }
   return b;
 }
+/* SLV-259: a std::vector's ghost capacity c, read as at least its size
+   (an input's c is any value from its size up). An insertion of n that
+   does not fit requests s + max(s, n) elements, then releases the old c;
+   reserve(n) with n > c requests n, then releases c. */
+static void pork_heap_grow(unsigned long *cap, unsigned long size, unsigned long n, unsigned long long elem)
+{
+  unsigned long c = *cap < size ? size : *cap;
+  unsigned long len;
+  if (n > c - size) {
+    if (__builtin_add_overflow(size, size > n ? size : n, &len)) {
+      pork_heap_overflow = 1;
+      return;
+    }
+    pork_heap_request(pork_heap_elements(len, elem, 0));
+    pork_heap_release(pork_heap_elements(c, elem, 0));
+    c = len;
+  }
+  *cap = c;
+}
+static void pork_heap_reserve(unsigned long *cap, unsigned long size, unsigned long n, unsigned long long elem)
+{
+  unsigned long c = *cap < size ? size : *cap;
+  if (n > c) {
+    pork_heap_request(pork_heap_elements(n, elem, 0));
+    pork_heap_release(pork_heap_elements(c, elem, 0));
+    c = n;
+  }
+  *cap = c;
+}
 #define PORK_HEAP_NEW(n) pork_heap_request(n)
 #define PORK_HEAP_FREE(n) pork_heap_release(n)
 #define PORK_HEAP_ELEMENTS(count, size, cookie) pork_heap_elements((count), (size), (cookie))
+#define PORK_HEAP_GROW(cap, size, n, elem) pork_heap_grow(&(cap), (size), (n), (elem))
+#define PORK_HEAP_RESERVE(cap, size, n, elem) pork_heap_reserve(&(cap), (size), (n), (elem))
 #else
 #define PORK_HEAP_NEW(n) ((void)0)
 #define PORK_HEAP_FREE(n) ((void)0)
 #define PORK_HEAP_ELEMENTS(count, size, cookie) 0ull
+#define PORK_HEAP_GROW(cap, size, n, elem) ((void)0)
+#define PORK_HEAP_RESERVE(cap, size, n, elem) ((void)0)
 #endif
 )";
 
@@ -103,6 +138,62 @@ std::string Translator::heapArrayRelease(const std::string& count, QualType elem
   const bool cookie = rd != nullptr && rd->hasDefinition() && !rd->hasTrivialDestructor();
   return heapRelease("PORK_HEAP_ELEMENTS((unsigned long long)(" + count + "), " + heapBytes(element) + ", " +
                      (cookie ? "PORK_HEAP_COOKIE" : "0ull") + ")");
+}
+
+// The element type of a std::vector whose heap is counted: a scalar other
+// than bool, whose elements allocate nothing (std::vector<bool> keeps words
+// of bits, [vector.bool]).
+static std::optional<QualType> countedVectorElement(const ClassTemplateSpecializationDecl& spec) {
+  if (spec.getQualifiedNameAsString() != "std::vector" || spec.getTemplateArgs().size() == 0 ||
+      spec.getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return std::nullopt;
+  QualType t = spec.getTemplateArgs()[0].getAsType().getCanonicalType();
+  if (!t->isScalarType() || t->isBooleanType()) return std::nullopt;
+  return t;
+}
+
+std::string Translator::heapVectorField(const ClassTemplateSpecializationDecl& spec) {
+  if (!options_.heap || !countedVectorElement(spec)) return "";
+  return "#ifdef PORK_HEAP_BOUND\n  unsigned long pork_heap_cap;\n#endif\n";
+}
+
+// A call on a path to the vector, with arguments without side effects (the
+// counting reads them once more), is counted, and its STN-270 event noted.
+Text Translator::heapVectorCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
+                                const ClassTemplateSpecializationDecl& spec) {
+  if (!options_.heap || spec.getQualifiedNameAsString() != "std::vector") return "";
+  const std::optional<QualType> element = countedVectorElement(spec);
+  const bool grows = member == "push_back" || member == "emplace_back" || member == "reserve";
+  // std::vector<bool> keeps words of bits, and other elements may
+  // allocate themselves: the reason, for the gate (SLV-259).
+  if (!element && grows && out_.heapUncounted.empty() && object != nullptr) {
+    QualType t = object->getType().getNonReferenceType();
+    if (t->isPointerType()) t = t->getPointeeType();
+    const std::string type = t.getUnqualifiedType().getAsString(ctx_.getPrintingPolicy());
+    out_.heapUncounted = type == "std::vector<bool>" ? type + " is not counted yet"
+                                                     : "the elements of " + type + " are not counted yet";
+  }
+  if (!element || object == nullptr || !isPath(object) || object->HasSideEffects(ctx_)) return "";
+  const unsigned nargs = c.getNumArgs() - first;
+  std::string o;
+  if (member == "push_back" || member == "emplace_back") {
+    if (member == "push_back" ? nargs != 1 : nargs > 1) return "";
+    TRY(p, objectExpr(object));
+    o = "PORK_HEAP_GROW(" + p + ".pork_heap_cap, " + p + ".size, 1ul, " + heapBytes(*element) + ")";
+  } else if (member == "reserve" && nargs == 1 && !c.getArg(first)->HasSideEffects(ctx_)) {
+    TRY(p, objectExpr(object));
+    TRY(n, expr(c.getArg(first)));
+    o = "PORK_HEAP_RESERVE(" + p + ".pork_heap_cap, " + p + ".size, (unsigned long)(" + n + "), " +
+        heapBytes(*element) + ")";
+  } else {
+    return "";
+  }
+  heapDecls();
+  const SourceManager& sm = ctx_.getSourceManager();
+  PresumedLoc at = sm.getPresumedLoc(sm.getExpansionLoc(c.getBeginLoc()));
+  if (!at.isValid()) return "";
+  out_.heapCounted.push_back("std::vector::" + member + "@" + at.getFilename() + ":" + std::to_string(at.getLine()));
+  return o;
 }
 
 // SLV-260: the property of a heap query, after the call in the harness.

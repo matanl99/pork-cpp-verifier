@@ -482,6 +482,12 @@ class Translator {
   void heapEntry(const std::string& harness);
   void findUncountedRequests();
   std::set<const Expr*> heapCounted_;
+  // SLV-259: the ghost capacity of a std::vector of scalar elements, as
+  // a field of its struct in a heap query, and the counting of a call of
+  // push_back, emplace_back or reserve on a path to one (empty otherwise).
+  std::string heapVectorField(const ClassTemplateSpecializationDecl& spec);
+  Text heapVectorCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
+                      const ClassTemplateSpecializationDecl& spec);
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);
@@ -764,6 +770,8 @@ class Translator {
                          const ClassTemplateSpecializationDecl& spec);
   Text vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                   const ClassTemplateSpecializationDecl& spec, const std::string* as = nullptr);
+  Text vectorCallModel(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                       const ClassTemplateSpecializationDecl& spec, const std::string* as);
   // SLV-147: std::inplace_vector: its capacity checked before the sequence model.
   Text inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);

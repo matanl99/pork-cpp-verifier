@@ -5486,8 +5486,11 @@ from the allocator, not the allocator's own use, and it covers only the
 allocations SLV-259 lists. The model of SLV-259 counts new, new[] and
 std::make_unique so far, and releases only at the delete of a local
 owner (SLV-242), so a bound can be larger than the least one, never
-smaller. std::vector and std::string are not counted yet (`heap unknown
-(std::vector::push_back at a.cpp:9 (in grow) is not counted yet)`).
+smaller. Of std::vector, push_back, emplace_back and reserve are counted
+so far (their lines in summaries/heap.txt), on a vector of scalars other
+than bool, and the destruction of a vector releases nothing yet. Its other
+operations and std::string are not counted yet (`heap unknown
+(std::vector::resize at a.cpp:9 (in grow) is not counted yet)`).
 
 SLV-258  The heap use of a call
 The heap use of a call of F is the largest value, at any point between

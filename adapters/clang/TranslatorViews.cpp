@@ -691,8 +691,20 @@ static bool inLoopBody(const CallExpr& call, ASTContext& ctx) {
   return false;
 }
 
+// SLV-259: the model's call, after the counting of its heap in a heap
+// query, which reads the size before the call changes it.
 Text Translator::vectorCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
-                const ClassTemplateSpecializationDecl& spec, const std::string* as) {
+                            const ClassTemplateSpecializationDecl& spec, const std::string* as) {
+  TRY(r, vectorCallModel(c, md, object, first, spec, as));
+  const std::string member = as != nullptr ? *as : memberName(md);
+  TRY(counted, heapVectorCall(c, member, object, first, spec));
+  if (counted.empty()) return r;
+  if (member == "emplace_back") return "(*(" + counted + ", &" + r + "))";  // the new element, an lvalue
+  return "(" + counted + ", " + r + ")";
+}
+
+Text Translator::vectorCallModel(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
+                                 const ClassTemplateSpecializationDecl& spec, const std::string* as) {
   if (as == nullptr)
     if (auto cap = inplaceCapacity(spec)) return inplaceCall(c, md, object, first, spec, *cap);
   TRY(name, cType(ctx_.getCanonicalTagType(&spec)));

@@ -2613,11 +2613,22 @@ namespace {
 // SLV-259: why the heap of a call of `root` cannot be counted, from the
 // STN-270 events of root and of everything it calls, or "" when every
 // request is one the translation counts (new and std::make_unique, each
-// checked again by CFunction::heapUncounted). `parts` gets the functions
-// whose bodies the query runs, `assumed` the PORK_NO_ALLOC beliefs.
-std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts, const FunctionFacts& root,
-                     std::vector<const FunctionFacts*>& parts, std::set<std::string>& assumed) {
+// checked again by CFunction::heapUncounted, and the library operations
+// with a line in `summary` that the translation counted at that call,
+// CFunction::heapCounted). `parts` gets the functions whose bodies the
+// query runs, `assumed` the PORK_NO_ALLOC beliefs.
+std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts, const HeapSummary& summary,
+                     const FunctionFacts& root, std::vector<const FunctionFacts*>& parts,
+                     std::set<std::string>& assumed) {
   std::set<std::string> walked;
+  // Each counted call takes one event.
+  auto counted = [&summary](std::multiset<std::string>& left, const AllocEvent& e) {
+    if (!summary.members.contains(e.what)) return false;
+    auto it = left.find(e.what + "@" + e.file + ":" + std::to_string(e.line));
+    if (it == left.end()) return false;
+    left.erase(it);
+    return true;
+  };
   auto nothing = [&](const std::string& usr) {
     auto v = verdicts.find(usr);
     if (v == verdicts.end() || !v->second.allocationAnswered || v->second.allocation) return false;
@@ -2635,14 +2646,20 @@ std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>
       return;
     }
     parts.push_back(&g);
+    std::multiset<std::string> left;
+    if (g.c && *g.c) left.insert((**g.c).heapCounted.begin(), (**g.c).heapCounted.end());
     for (const AllocEvent& e : g.allocEvents) {
       if (!why.empty()) return;
       switch (e.kind) {
         case AllocEvent::Kind::own:
-          if (e.what.starts_with("new ") || e.what == "std::make_unique") break;
-          why = site(e, g) + (e.what.starts_with("std::vector") || e.what.contains("basic_string")
-                                  ? " is not counted yet"
-                                  : " is not modelled");
+          if (e.what.starts_with("new ") || e.what == "std::make_unique" || counted(left, e)) break;
+          // The translation names why a std::vector is not counted.
+          if (e.what.starts_with("std::vector") && g.c && *g.c && !(**g.c).heapUncounted.empty())
+            why = (**g.c).heapUncounted;
+          else
+            why = site(e, g) + (e.what.starts_with("std::vector") || e.what.contains("basic_string")
+                                    ? " is not counted yet"
+                                    : " is not modelled");
           break;
         case AllocEvent::Kind::assumed: assumed.insert("no allocation in " + e.what); break;
         case AllocEvent::Kind::call: {
@@ -2701,7 +2718,7 @@ void heapBounds(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
     }
     std::vector<const FunctionFacts*> walked;
     std::set<std::string> assumed;
-    if (std::string why = heapGate(facts, verdicts, f->second, walked, assumed); !why.empty()) {
+    if (std::string why = heapGate(facts, verdicts, summary, f->second, walked, assumed); !why.empty()) {
       v.heapUnknown = why;
       continue;
     }

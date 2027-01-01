@@ -438,10 +438,10 @@ Text Translator::vectorStruct(const ClassTemplateSpecializationDecl& spec) {
   } else if (modelB) {
     needModelB();
     out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n#ifdef PORK_VECTOR_B\n  " + et +
-                                      " *data;\n#else\n  " + et + " data[" + arrayCap() + "];\n#endif\n};\n");
+                                      " *data;\n#else\n  " + et + " data[" + arrayCap() + "];\n#endif\n" + heapVectorField(spec) + "};\n");
   } else {
     otherBound_ = true;
-    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" + arrayCap() + "];\n};\n");
+    out_.decls.emplace_back(name, name + " {\n  unsigned long size;\n  " + et + " data[" + arrayCap() + "];\n" + heapVectorField(spec) + "};\n");
   }
   const std::string onlyA = modelB ? "  PORK_VB_ONLY_A;\n" : "";
   // Hjälpare för objekt som inte är en väg (t.ex. ett returvärde).

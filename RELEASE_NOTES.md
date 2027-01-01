@@ -23,8 +23,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   allocations are `new`, `new[]` and `std::make_unique` get a bound
   from separate heap queries (SLV-259, SLV-260): `heap <= 24 bytes
   (requested)`, assuming libstdc++ allocation sizes. Only the delete of
-  a local owner counts as a release so far. std::vector and std::string
-  come next.
+  a local owner counts as a release so far. A std::vector of scalars is
+  counted for push_back, emplace_back and reserve, by libstdc++'s growth
+  rule (summaries/heap.txt); its other operations and std::string come
+  next.
 - **Does a function allocate?** (STN-270 to STN-272). With `--allocation`,
   every verdict of Stone or above gets the line `allocates: nothing` or
   names the first allocation, followed into callees

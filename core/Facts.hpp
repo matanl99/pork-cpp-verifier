@@ -521,6 +521,10 @@ struct CFunction {
   // count ("new Cell at line 7 is not counted yet"); empty without --heap.
   std::string heapEntry{};
   std::string heapUncounted{};
+  // The library operations the translation counts, one entry per call,
+  // as "<what>@<file>:<line>" of their STN-270 event
+  // ("std::vector::push_back@a.cpp:9"); the gate takes each event once.
+  std::vector<std::string> heapCounted{};
   std::set<std::size_t> lambdaReach;
   // SLV-52: the ids in `reach` of each lambda instance that only std::visit's
   // dispatch calls, one set per alternative. [variant.visit] instantiates
