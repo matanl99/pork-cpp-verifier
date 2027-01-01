@@ -5299,7 +5299,9 @@ analysis with exit code 2 and a message naming the file and line;
 --stack-summary without --stack-usage stops it the same way.
 tools/stack_summary.py writes such a file from the shared libraries of a
 toolchain: a line only for a function whose bound its walk of the machine
-code can compute, by the same formula with R = 8 and Z = 128, and the
+code can compute, by the same formula with R = 8 and Z = 128 (over the
+paths of each function: the stack taken at each instruction a path
+reaches, with paths that meet at different offsets unknown), and the
 reason on its standard error for every other one; it adds no line it
 cannot compute.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only

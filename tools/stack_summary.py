@@ -5,12 +5,22 @@ For each function asked for, the bound is the stack from its entry until it
 returns, counted as SLV-251 counts a function (without the return address
 of the call into it):
 
-    bound(f) = frame(f) + max(Z, max over calls c of f: R + bound(c),
-                                 max over tail jumps t of f: bound(t))
+    bound(f) = max over the instructions i that a path from f's entry
+               reaches: off(i) + Z, and off(i) + R + bound(c) at a call of
+               c, and off(i) + bound(t) at a jump out to t
 
 with R = 8, the return address a call pushes, and Z = 128, the System V
-red zone. frame(f) is every push and every constant decrease of %rsp in f
-added up, as if they all lay on one path. Calls are followed through the
+red zone. off(i) is the stack f has taken when it reaches i: the walk
+follows f's control flow from its entry (0) and applies each push, pop
+and constant change of %rsp, and %rsp restored from %rbp at the offset
+the function's own `mov %rsp,%rbp` gave %rbp. Paths that meet with
+different offsets make the bound unknown; so does a ret with stack still
+taken (a return to a pushed address). Code no path reaches counts
+nothing. A call of a function that cannot return (no path from its entry
+reaches a ret, or a jump out to one that can) does not continue past the
+call. A cycle of jumps, each taken with %rsp at its function's entry
+value (a helper that pops its frame and jumps back), is a loop, not
+recursion. Calls are followed through the
 libraries read: direct calls, the PLT and the GOT. A function without a
 dynamic symbol (a static function, a cold part) is found by its range in
 the unwind table (.eh_frame). An IFUNC is bounded by the largest bound of
@@ -26,11 +36,20 @@ instructions that write nothing but their last operand: every target
 base + k << s, k = 0..m, shall be an instruction of the function, and is
 treated as a jump inside it.
 
+A function pointer passed as an argument is followed: the walk knows
+which registers hold the address of a function (`lea f(%rip)`, a copy, a
+join of paths) or zero, passes the argument registers into a call or
+jump, and bounds `call *%R` or `jmp *%R` by every function R may hold (a
+zero runs no code). A call forgets the caller-saved registers; an
+instruction that may write a register it does not name forgets them all.
+
 A bound is unknown when the walk reaches an indirect call or jump other
-than through the GOT or such a computed jump, a function it cannot find, recursion (also on a path
+than through the GOT, a register known to hold functions or such a
+computed jump, a function it cannot find, recursion (also on a path
 that only ends the program, such as glibc's fatal error message), an IFUNC resolver that calls or jumps out, a
-write of %rsp other than push, pop, leave and constant adjustments, or a
-push or decrease of %rsp that a backward jump can repeat (a loop). The
+write of %rsp other than push, pop, leave and constant adjustments, a
+push or decrease of %rsp that a backward jump can repeat (a loop), or
+code that runs on past the end of its function. The
 function is then left out of the file and the reason goes to stderr.
 
 The numbers belong to the libraries read, with their build: compute the
@@ -72,10 +91,32 @@ PLAIN = ("mov", "movz", "movs", "movup", "movap", "movdq", "movq", "movd", "movl
 # Data an IFUNC resolver may read without it being an implementation:
 # glibc's CPU feature record.
 RESOLVER_DATA = ("_rtld_global_ro",)
-PREFIXES = ("notrack", "bnd", "lock", "data16", "cs", "ds")
+PREFIXES = ("notrack", "bnd", "addr32", "lock", "data16", "cs", "ds")
 # A repeat prefix stays on the mnemonic (`rep-movsb`): it changes what the
 # instruction writes.
 REPEATS = ("rep", "repz", "repnz", "repe", "repne")
+# 64-bit register of each name (%edx and %dl write %rdx).
+FAMILY = {}
+for _r in "abcd":
+    for _n in (f"%r{_r}x", f"%e{_r}x", f"%{_r}x", f"%{_r}l", f"%{_r}h"):
+        FAMILY[_n] = f"%r{_r}x"
+for _r in ("si", "di", "bp", "sp"):
+    for _n in (f"%r{_r}", f"%e{_r}", f"%{_r}", f"%{_r}l"):
+        FAMILY[_n] = f"%r{_r}"
+for _k in range(8, 16):
+    for _n in (f"%r{_k}", f"%r{_k}d", f"%r{_k}w", f"%r{_k}b"):
+        FAMILY[_n] = f"%r{_k}"
+# Instructions that write their last operand only, besides plain().
+LAST_ONLY = ("cmov", "set", "inc", "dec", "neg", "not", "bsf", "bsr", "tzcnt", "lzcnt", "popcnt", "bswap",
+             "movabs")
+# A register known to be zero (a null function pointer).
+NULL = ("null", None, 0)
+ARGUMENT_REGISTERS = ("%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9")
+CALLER_SAVED = ("%rax", "%rcx", "%rdx", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%r11")
+# Instructions that write no general register.
+NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "testw", "testl", "testq",
+                     "bt", "btl", "btq", "nop", "nopw", "nopl", "endbr64", "endbr32", "ud2", "hlt",
+                     "pause", "lfence", "mfence", "sfence")
 DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6")
 
 
@@ -214,6 +255,7 @@ class Walker:
         self.memo = {}
         self.stack = []  # (key, entered by a jump) of the functions being walked
         self.open_heads = set()  # heads of jump cycles that are still being walked
+        self.returning = {}  # (path, addr, entry) -> whether it can return
 
     def export(self, name):
         """name is "base@version" (an import) or a bare name (its default version)."""
@@ -256,19 +298,18 @@ class Walker:
         # path from there.
         inside = lib.containing(to)
         if inside is not None:
-            return ("fn", lib, inside)
+            return ("fn", lib, inside, to)
         raise Unknown(f"{op} to {label}, which is in no known function, at {lib.short}+{addr:#x}")
 
-    def bound_of(self, where, jump=False):
+    def bound_of(self, where, jump=False, args=None):
+        """args: the argument registers that hold a known set of functions
+        at the call or jump ({"%rdx": {("fn", lib, addr), ...}})."""
         if where[0] == "import":
             lib, addr = self.export(where[1])
-            return self.bound_of(("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr), jump)
+            return self.bound_of(("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr), jump, args)
         if where[0] == "ifunc":
-            return max(self.bound_of(c, jump) for c in self.candidates(where[1], where[2]))
-        return self.bound(where[1], where[2], jump)
-
-    def local_frame(self, lib, addr):
-        return sum(self.growth(lib, ins) for ins in lib.disassemble(addr))
+            return max(self.bound_of(c, jump, args) for c in self.candidates(where[1], where[2]))
+        return self.bound(where[1], where[2], jump, args, where[3] if len(where) > 3 else None)
 
     def candidates(self, lib, resolver):
         found = []
@@ -369,80 +410,300 @@ class Walker:
                               "of the function")
         return targets, code[j][0] if j >= 0 else start
 
-    def bound(self, lib, addr, jump=False):
-        key = (lib.path, addr)
-        if key in self.memo:
-            return self.memo[key]
-        name = lib.name(addr)
-        keys = [k for k, _ in self.stack]
+    def bound(self, lib, addr, jump=False, args=None, entry=None):
+        """The bound of the function at addr, entered at entry (default: its
+        start) with the argument registers args."""
+        entry = addr if entry is None else entry
+        frozen = frozenset((r, frozenset((w[0], w[1].path if w[1] else None, w[2]) for w in ws))
+                           for r, ws in (args or {}).items())
+        key = (lib.path, addr, entry)
+        if (key, frozen) in self.memo:
+            return self.memo[(key, frozen)]
+        name = lib.name(addr) if entry == addr else f"{lib.name(addr)}+{entry - addr:#x}"
+        keys = [k for k, _, _ in self.stack]
         if key in keys:
-            # Hand-written routines jump into each other's code. A cycle of
-            # jumps through functions that take no stack adds nothing: each
-            # member's other exits are counted where it is walked. Anything
-            # else (a call in the cycle, a frame in it) is recursion.
+            # Hand-written routines jump into each other's code, and a
+            # helper may pop its frame and jump back (a tail call). A cycle
+            # of jumps each taken with %rsp at its entry value adds nothing:
+            # each member's other exits are counted where it is walked.
+            # Anything else (a call in the cycle, a jump with a frame still
+            # on the stack) is recursion.
             cycle = self.stack[keys.index(key):]
-            libs = {l.path: l for l in self.libs}
-            if jump and all(j for _, j in cycle[1:]) and \
-                    all(self.local_frame(libs[k[0]], k[1]) == 0 for k, _ in cycle):
+            if jump and all(j for _, j, _ in cycle[1:]) and all(d[0] == 0 for _, _, d in cycle):
                 self.open_heads.add(key)
                 return 0
             raise Unknown(f"{name} is recursive")
         heads_before = set(self.open_heads)
-        self.stack.append((key, jump))
+        departure = [0]  # the offset of the call or jump being followed
+        self.stack.append((key, jump, departure))
         try:
-            code = lib.disassemble(addr)
-            start, end = addr, addr + lib.size_at[addr]
-            frame, growth, below = 0, [], Z
-            frame_pointer = self.frame_pointer(code)
-            # Computed jumps: their targets, and the windows of straight-line
-            # code their index needs, which no jump may enter.
-            computed, windows, entries = {}, [], set()
-            for i, ins in enumerate(code):
-                if ins[1].startswith("j") and re.match(r"\*%\w+$", ins[2]):
-                    targets, first = self.computed_targets(lib, code, i, start, end)
-                    computed[ins[0]] = targets
-                    windows.append((first, ins[0]))
-                    entries.update(targets)
-                elif ins[1].startswith("j"):
-                    m = re.match(r"([0-9a-f]+)\s", ins[2] + " ")
-                    if m and not ins[2].startswith("*"):
-                        entries.add(int(m.group(1), 16))
-            if windows:
-                entries |= lib.branch_targets()
-            for first, last in windows:
-                if any(first < e <= last for e in entries):
-                    raise Unknown(f"{name}: a jump enters the index computation before {lib.short}+{last:#x}")
-            for ins in code:
-                at, op, args = ins
-                restore = self.rbp_restore(ins)
-                if restore is not None and (not frame_pointer or restore > self.local_frame(lib, addr)):
-                    raise Unknown(f"{name}: %rsp restored from %rbp by '{op} {args}' at {lib.short}+{at:#x}, "
-                                  "and %rbp is not this function's frame pointer")
-                grow = self.growth(lib, ins)
-                if grow:
-                    frame += grow
-                    growth.append(at)
-                if op.startswith("call"):
-                    below = max(below, R + self.bound_of(self.target(lib, ins, start, end)))
-                elif at in computed:
-                    if any(t <= at and any(t <= g <= at for g in growth) for t in computed[at]):
-                        raise Unknown(f"{name}: the stack grows in a loop, at {lib.short}+{at:#x}")
-                elif op.startswith("j"):
-                    where = self.target(lib, ins, start, end)
-                    if where is not None:
-                        below = max(below, self.bound_of(where, jump=True))
-                    else:
-                        to = int(args.split()[0], 16)
-                        if to <= at and any(to <= g <= at for g in growth):
-                            raise Unknown(f"{name}: the stack grows in a loop, at {lib.short}+{at:#x}")
-            result = frame + below
+            result = self.walk(lib, addr, entry, name, args or {}, departure)
         finally:
             self.stack.pop()
         self.open_heads.discard(key)
         # A result that leaned on an open cycle is complete only at its head.
         if not (self.open_heads - heads_before):
-            self.memo[key] = result
+            self.memo[(key, frozen)] = result
         return result
+
+    def walk(self, lib, addr, entry, name, args, departure):
+        """bound = max over the instructions reached of off + Z, of
+        off + R + bound(callee) at a call and of off + bound(target) at a
+        jump out, where off is the stack the function has taken at that
+        instruction (abstract interpretation over its control flow)."""
+        code = lib.disassemble(addr)
+        start, end = addr, addr + lib.size_at[addr]
+        index = {ins[0]: i for i, ins in enumerate(code)}
+        if entry not in index:
+            raise Unknown(f"{name}: no instruction starts at the entry")
+        # The state at an instruction: (off, rbp, regs). rbp is the offset
+        # %rbp holds when this function set it from %rsp, else None; regs
+        # maps a register to the set of functions it may hold.
+        states = {index[entry]: (0, None, dict(args))}
+        work = [index[entry]]
+        best = 0
+
+        def meet(i, state, at):
+            if i >= len(code):
+                raise Unknown(f"{name}: runs on past its end, at {lib.short}+{at:#x}")
+            if i not in states:
+                states[i] = state
+                work.append(i)
+                return
+            off, rbp, regs = states[i]
+            if off != state[0]:
+                if code[i][0] <= at and state[0] > off:
+                    raise Unknown(f"{name}: the stack grows in a loop, at {lib.short}+{at:#x}")
+                raise Unknown(f"{name}: paths with different stack offsets meet at {lib.short}+{code[i][0]:#x}")
+            joined = {r: regs[r] | state[2][r] for r in regs if r in state[2]}
+            new = (off, rbp if rbp == state[1] else None, joined)
+            if new != states[i]:
+                states[i] = new
+                work.append(i)
+
+        while work:
+            i = work.pop()
+            off, rbp, regs = states[i]
+            at, op, operands = code[i]
+            best = max(best, off + Z)
+            regs = dict(regs)
+            nxt = [i + 1]
+            if op.startswith("ret"):
+                if off != 0:
+                    raise Unknown(f"{name}: ret with {off} bytes on the stack (a return to a pushed "
+                                  f"address), at {lib.short}+{at:#x}")
+                continue
+            if op.startswith("call") or op.startswith("j"):
+                targets = self.indirect(lib, code[i], regs, name)
+                computed = []
+                if targets == "computed":
+                    # A computed jump inside the function (base + bounded index).
+                    computed, targets, local = self.computed(lib, code, i, start, end, name), [], False
+                elif targets is None:
+                    where = self.target(lib, code[i], start, end)
+                    targets = [where] if where is not None else []
+                    local = where is None
+                else:
+                    local = False
+                passed = {r: ws for r, ws in regs.items() if r in ARGUMENT_REGISTERS}
+                departure[0] = off
+                if op.startswith("call"):
+                    for w in targets:
+                        best = max(best, off + R + self.bound_of(w, False, passed))
+                    for r in CALLER_SAVED:
+                        regs.pop(r, None)
+                    # After a call that cannot return comes other code.
+                    if any(self.can_return(w) for w in targets):
+                        for k in nxt:
+                            meet(k, (off, rbp, regs), at)
+                    continue
+                for w in targets:
+                    best = max(best, off + self.bound_of(w, True, passed))
+                conditional = op not in ("jmp", "jmpq")
+                for to in computed + ([int(operands.split()[0], 16)] if local else []):
+                    if to not in index:
+                        raise Unknown(f"{name}: jump into the middle of an instruction, at {lib.short}+{at:#x}")
+                    meet(index[to], (off, rbp, regs), at)
+                if conditional:
+                    for k in nxt:
+                        meet(k, (off, rbp, regs), at)
+                continue
+            off, rbp = self.stack_effect(lib, code[i], off, rbp, name)
+            self.register_effect(lib, code[i], regs)
+            for k in nxt:
+                meet(k, (off, rbp, regs), at)
+        return best
+
+    def can_return(self, where):
+        """Whether a call of where can return: some path from its entry
+        reaches a ret, a jump out to a function that can return, or
+        something the walk cannot follow. A function being decided, or one
+        whose code cannot be read, counts as able to return; so does every
+        IFUNC implementation. Only the answer "cannot" removes a path."""
+        try:
+            if where[0] == "import":
+                lib, addr = self.export(where[1])
+                where = ("ifunc", lib, addr) if addr in lib.ifuncs else ("fn", lib, addr)
+            if where[0] == "ifunc":
+                return True
+            lib, addr = where[1], where[2]
+            entry = where[3] if len(where) > 3 else addr
+            key = (lib.path, addr, entry)
+            if key in self.returning:
+                return self.returning[key]
+            self.returning[key] = True  # while it is being decided
+            code = lib.disassemble(addr)
+            start, end = addr, addr + lib.size_at[addr]
+            index = {ins[0]: i for i, ins in enumerate(code)}
+            seen, work, result = set(), [index[entry]], False
+            while work and not result:
+                i = work.pop()
+                if i >= len(code):
+                    result = True  # runs on past its end
+                    continue
+                if i in seen:
+                    continue
+                seen.add(i)
+                at, op, operands = code[i]
+                if op.startswith(("ret", "iret", "sysret")) or operands.startswith("*"):
+                    result = True
+                elif op.startswith("call"):
+                    if self.can_return(self.target(lib, code[i], start, end)):
+                        work.append(i + 1)
+                elif op.startswith("j"):
+                    where = self.target(lib, code[i], start, end)
+                    if where is None:
+                        work.append(index[int(operands.split()[0], 16)])
+                    elif self.can_return(where):
+                        result = True
+                    if op not in ("jmp", "jmpq"):
+                        work.append(i + 1)
+                else:
+                    work.append(i + 1)
+            self.returning[key] = result
+            return result
+        except (Unknown, KeyError, ValueError):
+            return True
+
+    def computed(self, lib, code, i, start, end, name):
+        """The targets of the computed jump at code[i] (computed_targets),
+        when no jump enters the straight-line code its index needs."""
+        targets, first = self.computed_targets(lib, code, i, start, end)
+        last = code[i][0]
+        entries = set(lib.branch_targets())
+        for ins in code:
+            if ins[1].startswith("j") and re.match(r"\*%\w+$", ins[2]) and ins[0] != last:
+                try:
+                    entries.update(self.computed_targets(lib, code, code.index(ins), start, end)[0])
+                except Unknown:
+                    pass  # unknown where it is reached; then the walk stops there
+        entries.update(targets)
+        if any(first < e <= last for e in entries):
+            raise Unknown(f"{name}: a jump enters the index computation before {lib.short}+{last:#x}")
+        return targets
+
+    def indirect(self, lib, ins, regs, name):
+        """The targets of `call *%reg` or `jmp *%reg` when reg holds a known
+        set of functions; "computed" for another `jmp *%reg` (computed);
+        None for any other call or jump."""
+        at, op, operands = ins
+        m = re.match(r"\*(%\w+)$", operands)
+        if not m:
+            return None
+        reg = FAMILY.get(m.group(1))
+        if reg not in regs:
+            if op.startswith("j"):
+                return "computed"
+            raise Unknown(f"indirect {op} at {lib.short}+{at:#x}")
+        # A null pointer runs no code: the call or jump faults.
+        return sorted((w for w in regs[reg] if w is not NULL), key=lambda w: (w[1].path, w[2]))
+
+    def stack_effect(self, lib, ins, off, rbp, name):
+        """The offset and frame pointer after an instruction other than a
+        call, jump or ret."""
+        at, op, raw = ins
+        args = operands(raw)
+        if op.startswith("mov") and args == "%rsp,%rbp":
+            return off, off
+        restore = self.rbp_restore(ins)
+        if restore is not None:
+            if rbp is None:
+                raise Unknown(f"{name}: %rsp restored from %rbp by '{op} {args}' at {lib.short}+{at:#x}, "
+                              "and %rbp is not this function's frame pointer")
+            off = rbp + restore
+            if op.startswith("leave"):
+                off, rbp = off - 8, None
+        elif op.startswith("pop"):
+            if args == "%rsp":
+                raise Unknown(f"%rsp written by 'pop %rsp' at {lib.short}+{at:#x}")
+            off -= 8
+            if FAMILY.get(args) == "%rbp":
+                rbp = None
+        else:
+            grow = self.growth(lib, ins)
+            if grow:
+                off += grow
+            elif self.writes(ins, "%rsp"):
+                off -= self.shrink(ins)
+            if self.writes(ins, "%rbp") or (op.startswith("xchg") and "%rbp" in args.split(",")):
+                rbp = None
+        if off < 0:
+            raise Unknown(f"{name}: %rsp above its value at entry, at {lib.short}+{at:#x}")
+        return off, rbp
+
+    @staticmethod
+    def shrink(ins):
+        """The bytes a constant add or lea gives back to the stack."""
+        at, op, args = ins
+        args = operands(args)
+        m = re.match(r"\$(0x[0-9a-f]+|-?\d+),%rsp$", args)
+        if m and op.startswith(("sub", "add")):
+            value = signed(int(m.group(1), 0))
+            return max(value if op.startswith("add") else -value, 0)
+        m = re.match(r"(-?0x[0-9a-f]+)?\(%rsp\),%rsp$", args)
+        if m and op.startswith("lea"):
+            return max(int(m.group(1) or "0", 0), 0)
+        return 0
+
+    @staticmethod
+    def register_effect(lib, ins, regs):
+        """Update which registers hold a known set of functions. Only the
+        forms below keep a register's set; anything else forgets it."""
+        at, op, raw = ins
+        if op in NO_REGISTER_WRITE or op.startswith("push") or op.startswith("prefetch"):
+            return
+        parts = operands(raw)
+        last = parts.rsplit(",", 1)[-1].strip() if parts else ""
+        dest = FAMILY.get(last)
+        if op.startswith("xchg"):
+            for r in parts.split(","):
+                regs.pop(FAMILY.get(r.strip()), None)
+            return
+        # Also writing only the last operand: these forms (imul with two or
+        # three operands; one-operand imul writes %rdx:%rax).
+        last_only = plain(op) or op.startswith(LAST_ONLY) or (op.startswith("imul") and "," in parts)
+        if not parts or not last_only:
+            regs.clear()  # it may write registers it does not name
+            return
+        if dest is None:
+            return  # a store to memory, or a vector register
+        m = re.match(r"-?0x[0-9a-f]+\(%rip\),(%\w+)\s+#\s*([0-9a-f]+)", raw)
+        if op.startswith("lea") and m and FAMILY.get(m.group(1)) == dest:
+            to = int(m.group(2), 16)
+            if to in lib.functions:
+                regs[dest] = {("ifunc", lib, to) if to in lib.ifuncs else ("fn", lib, to)}
+                return
+        # Zero: a null function pointer, which no call or jump runs.
+        src_text = parts.rsplit(",", 1)[0].strip()
+        if (op.startswith("xor") and FAMILY.get(src_text) == dest) or \
+                (op.startswith("mov") and re.fullmatch(r"\$(0x0|0)", src_text)):
+            regs[dest] = {NULL}
+            return
+        src = FAMILY.get(src_text)
+        if op in ("mov", "movq") and src is not None and src in regs and last.startswith("%r"):
+            regs[dest] = set(regs[src])
+            return
+        regs.pop(dest, None)
 
     @staticmethod
     def writes(ins, reg):
@@ -466,20 +727,6 @@ class Walker:
         if op.startswith("lea") and m:
             return -int(m.group(1), 0)
         return None
-
-    def frame_pointer(self, code):
-        """%rbp is set once from %rsp and otherwise only restored by pop or leave."""
-        sets = 0
-        for ins in code:
-            at, op, args = ins
-            args = operands(args)
-            if op.startswith("mov") and args == "%rsp,%rbp":
-                sets += 1
-            elif op.startswith("pop") and args == "%rbp" or op.startswith("leave"):
-                continue
-            elif self.writes(ins, "%rbp") or (op.startswith("pop") and args == "%rbp"):
-                return False
-        return sets == 1
 
     @staticmethod
     def growth(lib, ins):

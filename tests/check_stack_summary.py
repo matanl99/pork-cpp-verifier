@@ -269,6 +269,179 @@ table:
     .quad leaf
     .text
 
+    # A helper that pops its frame and jumps back (a tail call): the cycle
+    # is taken with %rsp at its entry value, a loop and not recursion.
+    fn tc_a
+    push %rbx
+    call leaf@PLT
+    pop %rbx
+    test %rdi, %rdi
+    je 1f
+    jmp tc_b@PLT
+1:  ret
+    end tc_a
+
+    fn tc_b
+    sub $1, %rdi
+    jmp tc_a@PLT
+    end tc_b
+
+    # The same cycle with the frame still on the stack: recursion (and a
+    # loop when the jump is to the function itself).
+    fn td_a
+    push %rbx
+    jmp td_b@PLT
+    end td_a
+
+    fn td_b
+    test %rdi, %rdi
+    je 1f
+    jmp td_a@PLT
+1:  ret
+    end td_b
+
+    fn tc_deep
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    jmp tc_deep@PLT
+1:  pop %rbx
+    ret
+    end tc_deep
+
+    # A function pointer passed as an argument and only jumped through.
+    fn run_cb
+    test %rdi, %rdi
+    je 1f
+    jmp *%rdx
+1:  ret
+    end run_cb
+
+    fn gives_cb
+    sub $24, %rsp
+    lea framed(%rip), %rdx
+    call run_cb@PLT
+    add $24, %rsp
+    ret
+    end gives_cb
+
+    # Two possible callbacks, joined where the paths meet: the larger.
+    fn gives_either
+    lea leaf(%rip), %rdx
+    test %rdi, %rdi
+    je 1f
+    lea framed(%rip), %rdx
+1:  jmp run_cb@PLT
+    end gives_either
+
+    # The callee overwrites the register before the jump.
+    fn clobbers_cb
+    mov %rdi, %rdx
+    jmp *%rdx
+    end clobbers_cb
+
+    fn gives_clobbered
+    lea framed(%rip), %rdx
+    jmp clobbers_cb@PLT
+    end gives_clobbered
+
+    # A call in between: %rdx is the callee's to change.
+    fn cb_after_call
+    lea framed(%rip), %rdx
+    call leaf@PLT
+    call *%rdx
+    ret
+    end cb_after_call
+
+    # Instructions that write only their last operand keep %rdx; a
+    # one-operand imul writes %rdx:%rax.
+    fn cb_kept
+    lea framed(%rip), %rdx
+    imul $0x88, %rdi, %r8
+    cmove %rsi, %rcx
+    call *%rdx
+    ret
+    end cb_kept
+
+    fn cb_imul1
+    lea framed(%rip), %rdx
+    imul %rdi
+    call *%rdx
+    ret
+    end cb_imul1
+
+    # A 32-bit copy is no pointer.
+    fn cb_truncated
+    lea framed(%rip), %rdx
+    mov %edx, %ecx
+    call *%rcx
+    ret
+    end cb_truncated
+
+    # A null callback: the callee never jumps through it on that path.
+    fn gives_null
+    xor %edx, %edx
+    jmp run_cb@PLT
+    end gives_null
+
+    # Code no path reaches takes no stack.
+    fn dead_frame
+    jmp 1f
+    sub $512, %rsp
+    add $512, %rsp
+1:  ret
+    end dead_frame
+
+    # A frame on only one path counts on that path.
+    fn one_path
+    test %rdi, %rdi
+    je 1f
+    sub $64, %rsp
+    add $64, %rsp
+    ret
+1:  push %rbx
+    pop %rbx
+    ret
+    end one_path
+
+    # Paths that meet with different offsets.
+    fn uneven
+    test %rdi, %rdi
+    je 1f
+    push %rbx
+1:  ret
+    end uneven
+
+    # A call that cannot return: the code after it is another path.
+    fn spin
+1:  jmp 1b
+    end spin
+
+    fn noret_call
+    test %rdi, %rdi
+    je 1f
+    push %rbx
+    call spin@PLT
+1:  ret
+    end noret_call
+
+    # Falling through the end runs into the next function's code.
+    fn falls_off
+    sub $8, %rsp
+    add $8, %rsp
+    end falls_off
+
+    fn after_falls
+    ret
+    end after_falls
+
+    # ret to a pushed address is an indirect jump.
+    fn push_ret
+    lea leaf(%rip), %rax
+    push %rax
+    ret
+    end push_ret
+
     .section .note.GNU-stack,"",@progbits
 """
 
@@ -333,6 +506,26 @@ EXPECT = {
     "implicit_write": None,
     "entered": None,
     "outside": None,
+    "tc_a": 8 + 8 + 128,
+    "tc_b": 8 + 8 + 128,
+    "tc_deep": None,
+    "td_a": None,
+    "run_cb": None,
+    "gives_cb": 24 + 8 + (8 + 32 + 8 + 128),
+    "gives_either": 8 + 32 + 8 + 128,
+    "clobbers_cb": None,
+    "gives_clobbered": None,
+    "cb_after_call": None,
+    "cb_truncated": None,
+    "cb_kept": 8 + (8 + 32 + 8 + 128),
+    "cb_imul1": None,
+    "dead_frame": 128,
+    "gives_null": 128,
+    "one_path": 64 + 128,
+    "uneven": None,
+    "push_ret": None,
+    "noret_call": 8 + 8 + 128,
+    "falls_off": None,
 }
 VERSIONED_EXPECT = {"thing": 64 + 128, "calls_thing": 8 + 64 + 128}
 REASONS = {
@@ -350,6 +543,16 @@ REASONS = {
     "implicit_write": "may change at",
     "entered": "enters the index computation",
     "outside": "no instruction of the function",
+    "tc_deep": "grows in a loop",
+    "td_a": "recursive",
+    "run_cb": "indirect jmp",
+    "gives_clobbered": "is set by 'mov %rdi,%rdx'",
+    "cb_after_call": "indirect call",
+    "cb_truncated": "indirect call",
+    "cb_imul1": "indirect call",
+    "uneven": "different stack offsets meet",
+    "push_ret": "a return to a pushed address",
+    "falls_off": "runs on past its end",
 }
 
 

@@ -157,21 +157,27 @@ Pork has none built in,
 so without an `inserted` line every bound is unknown.
 `tools/stack_summary.py` computes such a file from the installed shared
 libraries (x86-64 ELF: by default the compiler's libstdc++, libc, libgcc_s
-and libm; `--lib` to name others): for each function, its pushes and
-constant `%rsp` decreases added up, plus the largest bound of what it calls
-or jumps to, through the PLT and GOT, static functions found by their
+and libm; `--lib` to name others): for each function, the largest of the
+stack it has taken at each instruction a path from its entry reaches,
+plus the red zone there or the bound of what it calls or jumps to, through
+the PLT and GOT, function pointers passed in argument registers
+(`lea f(%rip)`, followed to every function they may hold), static functions found by their
 unwind entries, an IFUNC by the largest of the implementations its resolver
 can return. A name is the default version a program links against
 (`memcpy` is `memcpy@@GLIBC_2.14`); `name@VERSION` names another. A
 function the walk cannot bound (an indirect call or jump, other than a
-jump to `base + (index & m) << s` built in straight-line code, recursion, also
+jump to `base + (index & m) << s` built in straight-line code or through
+a register known to hold functions, recursion, also
 on a path that only ends the program, a dynamic frame, a write of `%rsp`
 it does not know, `%rsp` restored from an `%rbp` that is not the
-function's frame pointer, a stack that grows in a loop, an IFUNC resolver
+function's frame pointer, paths that meet with different stack offsets,
+a stack that grows in a loop, a ret with stack still taken, an IFUNC resolver
 that reads a table or other data than glibc's CPU features) is left out,
-with the reason on stderr, and the exit code is 1. On a current glibc that
+with the reason on stderr, and the exit code is 1. A helper that pops its
+frame and jumps back is a loop, not recursion, and the code after a call
+that cannot return is not that call's path. On a current glibc that
 leaves out malloc, free, `operator new` and `delete` (the fatal-error path
-recurses), the throw and assert helpers (the unwinder and stdio call
+recurses, and two of malloc's internal routines call each other), the throw and assert helpers (the unwinder and stdio call
 through pointers), memcpy and memmove (a computed jump in one variant whose
 index is bounded in another block), and so the `inserted` line; give those by hand if you have
 better knowledge. The numbers are those of the libraries read: compute the
