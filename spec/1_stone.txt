@@ -8312,20 +8312,44 @@ allocate when it reaches, by name and not by path:
 5. a standard library function, member function or constructor that
    STN-271 does not list as allocating nothing;
 6. a trusted function (STN-24) without PORK_NO_ALLOC (STN-272): pork does
-   not see its body.
-Implicit calls count as written ones: passing a std::string by value
-calls its copy constructor, and a conversion calls its constructor. By
-name means that a call counts wherever it is: `push_back` after `reserve`
-may allocate, as for any other input. Deallocation (delete,
-free, a destructor) is not allocation. A function that is not Stone gets
-no answer: its call graph may be incomplete.
+   not see its body;
+7. a function whose body pork does not analyse: one known from a receipt
+   (STN-228) that does not record `allocates nothing` for it, a contract
+   stub, or a function defined in a unit outside the run;
+8. an indirect call whose targets are not all known: a function pointer
+   parameter with targets not known (STN-234), a call through a
+   std::function, or a port with an interface contract
+   (PORK_INTERFACE_CONTRACT) whose implementations are not in the run.
+   An indirect call whose targets Stone knows follows every one of them:
+   each override in the sources of a virtual function, and the unit's
+   targets of a function pointer parameter (STN-223). A callable
+   parameter of a function template is a direct call in each
+   instantiation, of the lambda or function object it is given;
+9. a static or thread_local local variable whose type has a non-trivial
+   destructor: the C++ runtime registers the destructor
+   (__cxa_atexit, __cxa_thread_atexit), which may allocate.
+
+Implicit calls count as written ones and are followed into their bodies:
+passing a std::string by value calls its copy constructor, a conversion
+calls its constructor, the first pass through a static or thread_local
+local calls its constructor, and the end of an object's life calls its
+destructor. The destructor of a program type and a program's own
+operator delete (STN-185) are functions with bodies and are followed
+like any other; only the release of storage itself (operator delete and
+free, the library's deallocation functions) is not allocation. By name
+means that a call counts wherever it is: `push_back` after `reserve` may
+allocate, as for any other input. A function that is not Stone gets no
+answer: its call graph may be incomplete.
 
 The answer is a line of the verdict, not a condition of a level, and it is
 reported only with --allocation: `  allocates: nothing`, or
 `  allocates: std::vector::push_back at file.cpp:12 (in fill)`, naming the
 first allocating call in source order, followed into callees in the order
-the function calls them, with the function it is in. --verdicts-out gives
-`allocates`: `"nothing"`, the same text as the line, or absent without
+the function calls them, with the function it is in. An implicit call is
+named with its signature and marked: `allocates: std::string::string(const
+std::string&) at file.cpp:12 (implicit, in fill)`; so is an item that is
+not a call: `allocates: throw at file.cpp:9 (in parse)`. --verdicts-out
+gives `allocates`: `"nothing"`, the same text as the line, or absent without
 --allocation or for a function below Stone.
 
 STN-271  Standard library functions that allocate nothing
@@ -8333,18 +8357,26 @@ The file summaries/std-alloc.txt shall list the library functions known
 to allocate nothing; every other library function is taken to allocate.
 A line is `class C [section]` (no member, constructor or conversion of
 std::C allocates storage of its own: std::array, std::span,
-std::string_view, std::optional), `member C::m [section]` (every overload of
-member m), `member C::C(n) [section]` (the constructors with n
+std::string_view, std::optional), `member C::m [section]` (every
+overload of member m), `member C::C(n) [section]` (the constructors with n
 parameters: `vector::vector(0)`, the default constructor) or `function f
 [section]` (a free function in std, or a C library function such as
 memcpy, strlen). Each line names the paragraph that says no allocation
 is needed: either it says so, or the operation is specified without
 storage that could grow (`size`, `operator[]`, `swap` of two vectors).
-The operations a library function performs on the program's types
-count as calls of their own: copying a std::optional<std::string> calls
-the string's copy constructor, which allocates, and std::sort calls the
-comparator it is given. A missing line
-makes a call allocate, never the reverse.
+A line covers what the operation does, not its exception: a listed
+function that may throw (Bronze's data for std calls, BRZ-2, does not
+say it does not) allocates the exception object as a throw-expression
+does (STN-270 item 3), so `vector::at`, `optional::value` and
+`string_view::substr` allocate although they are listed, and `size` and
+`operator[]` do not. The deallocation functions (operator delete, free)
+and the destructors of std types are listed.
+The operations a library function performs on the types it is
+instantiated with count as calls of their own: copying a
+std::optional<std::string> calls the string's copy constructor, which
+allocates, destroying a std::vector<T> calls T's destructor, and
+std::sort calls the comparator it is given. A missing line makes a call
+allocate, never the reverse.
 
 STN-272  Required: PORK_NO_ALLOC
 Where a function is marked PORK_NO_ALLOC and STN-270 says it may
@@ -8354,4 +8386,7 @@ PORK_NO_ALLOC but allocates: std::vector::push_back at file.cpp:12 (in
 fill)`. A function below Stone with the mark is such an error too
 (`f is marked PORK_NO_ALLOC but is not Stone`). On a trusted function the
 mark is not checked but believed: callers then count the call as
-allocating nothing, with the assumption `no allocation in f`.
+allocating nothing, with the assumption `no allocation in f`. A receipt
+(STN-228) records `allocates nothing` for each function of the library
+that STN-270 found so, and only those; a receipt written before this
+rule records nothing, so its functions allocate (STN-270 item 7).
