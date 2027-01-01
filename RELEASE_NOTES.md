@@ -14,9 +14,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   or passes it on to another such function, and writes nothing through
   it: `int length(const Packet& p) { return p.len; }` is Stone, and
   Silver proves it. As for methods (STN-179), no assumption is reported.
-  A copy, capture or other use of the whole object, a member function of
-  another class, and a class with a thread or lock type stay rejected,
-  with the reason followed by `STN-267: ...`.
+  A copy, capture or other use of the whole object, and a class with a
+  thread or lock type, stay rejected, with the reason followed by
+  `STN-267: ...`. A member function of another class is outside the rule
+  and keeps its reason as before.
 
 ## 0.22.0
 

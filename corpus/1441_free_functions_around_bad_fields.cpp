@@ -56,7 +56,8 @@ int payload_int(const Packet& p) {
   return p.payload.i;
 }
 
-// A friend may name the private field; it is touched all the same.
+// A friend reads the union field as any other function could; it is
+// touched all the same.
 // rules: STN-267
 // expect: not-stone: STN-267: reads field 'payload'
 int peek(const Packet& p) {
