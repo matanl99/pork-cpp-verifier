@@ -183,7 +183,9 @@ same holds for the prover's checks of integer arithmetic there (overflow,
 division by zero, shift distance): that each operation is defined shall be
 assumed before it. A lambda a contract calls (the predicate of a
 std::all_of) shall be available at the call: pork's checks in it are
-assumed there for a postcondition and checked for a precondition. Float arithmetic in such a postcondition is still
+assumed there for a postcondition and checked for a precondition. A
+value parameter such a lambda captures (by copy or by reference) is its
+value on entry, as everywhere in the postcondition. Float arithmetic in such a postcondition is still
 checked. A function whose contracts lead back to itself (`f` and `g` with
 PORK_POST that call each other, also through the implementations behind a
 dispatching call) shall not be Silver: the proofs show that the recursion

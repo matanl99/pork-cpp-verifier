@@ -1358,6 +1358,10 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, b
   auto savedTries = std::exchange(tries_, {});
   auto savedHandler = std::exchange(handlerDepth_, 0u);
   auto savedCaught = std::exchange(caught_, {});  // a capture of e is not translated
+  // SLV-18: a postcondition names a value parameter by its entry copy
+  // (pork_old_n); in the lambda's own function a capture is a parameter of
+  // its own, which the call passes that copy.
+  auto savedOverrides = std::exchange(overrides_, {});
   pointers_.clear();
   nullables_.clear();
   self_ = Self::none;
@@ -1373,6 +1377,7 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, b
     tries_ = std::move(savedTries);
     handlerDepth_ = savedHandler;
     caught_ = std::move(savedCaught);
+    overrides_ = std::move(savedOverrides);
   };
 
   auto build = [&]() -> Text {
@@ -1446,7 +1451,11 @@ std::string Translator::captureArgs(const LambdaExpr& le, const VarDecl* lambdaV
     const auto* vd = llvm::cast<VarDecl>(cap.getCapturedVar());
     std::string n = varName(*vd);
     std::string a;
-    if (cap.getCaptureKind() == LCK_ByRef)
+    // SLV-18: in a postcondition a value parameter is its entry copy
+    // (pork_old_n) and the result has its own name: the capture takes it.
+    if (auto it = overrides_.find(vd); it != overrides_.end() && lambdaVar == nullptr)
+      a = cap.getCaptureKind() == LCK_ByRef ? "&(" + it->second + ")" : it->second;
+    else if (cap.getCaptureKind() == LCK_ByRef)
       a = pointers_.contains(vd) ? n : "&" + n;
     else if (lambdaVar != nullptr)
       a = varName(*lambdaVar) + "__" + n;
