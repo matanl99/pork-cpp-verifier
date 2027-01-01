@@ -279,6 +279,27 @@ static std::string rootName(const Expr* object) {
   return "";
 }
 
+// A call whose value is not used: an expression statement, alone or as
+// the body of a statement (if (b) s += 'c';), or a for loop's increment.
+// In an expression, a return, a declaration or a condition it is used.
+static bool discardedResult(const Expr& call, ASTContext& ctx) {
+  const Stmt* child = &call;
+  auto parents = ctx.getParents(*child);
+  const Stmt* parent = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
+  if (const auto* cleanups = dyn_cast_or_null<ExprWithCleanups>(parent)) {
+    child = cleanups;
+    auto up = ctx.getParents(*cleanups);
+    parent = up.size() == 1 ? up[0].get<Stmt>() : nullptr;
+  }
+  if (parent == nullptr || isa<Expr, ReturnStmt, DeclStmt>(parent)) return false;
+  if (const auto* s = dyn_cast<IfStmt>(parent)) return s->getCond() != child && s->getInit() != child;
+  if (const auto* s = dyn_cast<WhileStmt>(parent)) return s->getCond() != child;
+  if (const auto* s = dyn_cast<DoStmt>(parent)) return s->getCond() != child;
+  if (const auto* s = dyn_cast<SwitchStmt>(parent)) return s->getCond() != child && s->getInit() != child;
+  if (const auto* s = dyn_cast<ForStmt>(parent)) return s->getCond() != child && s->getInit() != child;
+  return isa<CompoundStmt, LabelStmt, CaseStmt, DefaultStmt, AttributedStmt, CXXForRangeStmt>(parent);
+}
+
 // SLV-259: push_back(ch), append(x) and operator+=(x) of one character,
 // literal or string, and reserve(n), on a string the function builds.
 Text Translator::heapStringCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
@@ -297,15 +318,7 @@ Text Translator::heapStringCall(const CallExpr& c, const std::string& member, co
   // append and += give the string (a reference), which the model may give
   // as a value: counted only when the result is not used, so that the
   // counting, before it, changes no translation the proof needs.
-  if (c.getType()->isReferenceType() || c.isGLValue()) {
-    auto parents = ctx_.getParents(c);
-    const Stmt* parent = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
-    if (const auto* cleanups = dyn_cast_or_null<ExprWithCleanups>(parent)) {
-      auto up = ctx_.getParents(*cleanups);
-      parent = up.size() == 1 ? up[0].get<Stmt>() : nullptr;
-    }
-    if (parent == nullptr || !isa<CompoundStmt>(parent)) return "";
-  }
+  if ((c.getType()->isReferenceType() || c.isGLValue()) && !discardedResult(c, ctx_)) return "";
   const Expr* x = c.getArg(first);
   if (x->HasSideEffects(ctx_)) return "";
   TRY(o, objectExpr(object));
@@ -314,7 +327,7 @@ Text Translator::heapStringCall(const CallExpr& c, const std::string& member, co
     if (!x->getType()->isIntegerType()) return "";
     TRY(n, expr(x));
     length = "(unsigned long)(" + n + ")";
-  } else if (x->IgnoreParenImpCasts()->getType()->isCharType()) {
+  } else if (x->getType()->isCharType()) {  // as converted for the call: push_back(70)
     length = o + ".size + 1ul";
   } else if (const auto* lit = dyn_cast<StringLiteral>(x->IgnoreParenImpCasts()); lit != nullptr && member != "push_back") {
     llvm::StringRef bytes = lit->getBytes().take_until([](char ch) { return ch == '\0'; });

@@ -58,6 +58,41 @@ int joined(const std::string& tail) {
   return static_cast<int>(word.size());
 }
 
+// The character as the call converts it: push_back(70) is push_back('F').
+// 16 > 15 doubles to 30: 31 bytes.
+// rules: SLV-259, SLV-260
+// expect-heap: heap <= 31 bytes (requested, up to 16 elements)
+// expect-heap[esbmc]: heap <= 32 bytes (requested, up to 16 elements)
+// expect: silver: assuming libstdc++ allocation sizes
+int converted_char() {
+  std::string word = "0123456789ABCDE";
+  word.push_back(70);
+  return static_cast<int>(word.size());
+}
+
+// A discarded += as the body of an if without braces.
+// rules: SLV-259, SLV-260
+// expect-heap: heap <= 31 bytes (requested, up to 16 elements)
+// expect-heap[esbmc]: heap <= 32 bytes (requested, up to 16 elements)
+// expect: silver: assuming libstdc++ allocation sizes
+int guarded(bool more) {
+  std::string word = "0123456789ABCDE";
+  if (more) word += 'F';
+  return static_cast<int>(word.size());
+}
+
+// In the else branch, and as a for loop's increment.
+// rules: SLV-259, SLV-260
+// expect-heap: heap <= 31 bytes (requested, up to 16 elements)
+// expect-heap[esbmc]: heap <= 32 bytes (requested, up to 16 elements)
+// expect: silver: assuming libstdc++ allocation sizes
+int branches(bool more) {
+  std::string word = "0123456789ABCD";
+  if (more) word.push_back('x'); else word.append("FG");
+  for (int i = 0; i < 1; word += 'z') ++i;
+  return static_cast<int>(word.size());
+}
+
 // An input string: its capacity is the caller's.
 // rules: SLV-259
 // expect-heap: heap unknown (the capacity of input string 'word' is not known)
