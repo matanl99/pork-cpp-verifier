@@ -7825,7 +7825,7 @@ STN-259  A pork mark stands where a rule reads it  [rejects]
 Each of pork's marks shall stand on a declaration that a rule reads it on:
 PORK_TRUSTED on a function or a field (STN-257), PORK_QUEUE on a class
 (STN-207), PORK_STONE, PORK_EQUIVALENT, PORK_INTERFACE_CONTRACT, PORK_EFFECT
-(STN-258) and PORK_INVARIANT on a function. A lambda is no such function:
+(STN-258), PORK_INVARIANT and PORK_NO_ALLOC (STN-272) on a function. A lambda is no such function:
 its body is analysed as part of the function that writes it. A mark
 anywhere else (a lambda, a variable, a parameter, a class for a function's
 mark, an enumeration, a
@@ -8289,3 +8289,69 @@ Rejected: the unsupported vector types above, an intrinsic not on the
 list, `__builtin_shufflevector` with a lane -1 or a non-constant index (also
 the two-operand form, whose indices are a vector),
 and inline assembly (STN-13, unchanged).
+
+== Allocation ==
+
+Planned (STN-270 to STN-272). Until then no verdict says whether a
+function allocates (docs/coverage.md, "Outside every level").
+
+STN-270  Allocates nothing
+Each function with a verdict of Stone or above shall be told whether it
+or anything it calls, at any depth, may allocate dynamic storage. It may
+allocate when it reaches, by name and not by path:
+1. a new-expression, other than a placement new that only constructs in
+   storage it is given ([expr.new]), or a call of an allocation function
+   (`operator new`, `operator new[]`, [new.delete]);
+2. malloc, calloc, realloc, aligned_alloc or any other C library
+   function that STN-271 does not list as allocating nothing;
+3. a throw-expression: the exception object is allocated in unspecified
+   storage ([except.throw]/4, __cxa_allocate_exception), also when a
+   handler in the function catches it;
+4. a call of a coroutine: its frame is allocated unless the compiler
+   elides it ([dcl.fct.def.coroutine]/9);
+5. a standard library function, member function or constructor that
+   STN-271 does not list as allocating nothing;
+6. a trusted function (STN-24) without PORK_NO_ALLOC (STN-272): pork does
+   not see its body.
+Implicit calls count as written ones: passing a std::string by value
+calls its copy constructor, and a conversion calls its constructor. By
+name means that a call counts wherever it is: `push_back` after `reserve`
+may allocate, as for any other input. Deallocation (delete,
+free, a destructor) is not allocation. A function that is not Stone gets
+no answer: its call graph may be incomplete.
+
+The answer is a line of the verdict, not a condition of a level, and it is
+reported only with --allocation: `  allocates: nothing`, or
+`  allocates: std::vector::push_back at file.cpp:12 (in fill)`, naming the
+first allocating call in source order, followed into callees in the order
+the function calls them, with the function it is in. --verdicts-out gives
+`allocates`: `"nothing"`, the same text as the line, or absent without
+--allocation or for a function below Stone.
+
+STN-271  Standard library functions that allocate nothing
+The file summaries/std-alloc.txt shall list the library functions known
+to allocate nothing; every other library function is taken to allocate.
+A line is `class C [section]` (no member, constructor or conversion of
+std::C allocates storage of its own: std::array, std::span,
+std::string_view, std::optional), `member C::m [section]` (every overload of
+member m), `member C::C(n) [section]` (the constructors with n
+parameters: `vector::vector(0)`, the default constructor) or `function f
+[section]` (a free function in std, or a C library function such as
+memcpy, strlen). Each line names the paragraph that says no allocation
+is needed: either it says so, or the operation is specified without
+storage that could grow (`size`, `operator[]`, `swap` of two vectors).
+The operations a library function performs on the program's types
+count as calls of their own: copying a std::optional<std::string> calls
+the string's copy constructor, which allocates, and std::sort calls the
+comparator it is given. A missing line
+makes a call allocate, never the reverse.
+
+STN-272  Required: PORK_NO_ALLOC
+Where a function is marked PORK_NO_ALLOC and STN-270 says it may
+allocate, pork shall report an error and exit with status 1, as for
+PORK_STONE (STN-45), with --allocation or without it: `f is marked
+PORK_NO_ALLOC but allocates: std::vector::push_back at file.cpp:12 (in
+fill)`. A function below Stone with the mark is such an error too
+(`f is marked PORK_NO_ALLOC but is not Stone`). On a trusted function the
+mark is not checked but believed: callers then count the call as
+allocating nothing, with the assumption `no allocation in f`.
