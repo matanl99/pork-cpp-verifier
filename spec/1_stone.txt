@@ -834,6 +834,8 @@ STN-12  Parameters
 Every parameter shall be a value type, a `const T&` (in) or a `T&` or
 `T&&` (in out, STN-72) to a value type, an object type (STN-50) or an owned
 array (STN-75), a `std::span` (STN-41), or an observing pointer (STN-112).
+A non-member function may also take a `const C&` to a class C that only
+bad fields keep from being an object type, as STN-267 allows.
 The analysis shall reject other pointer parameters.
 
 STN-112  Observing pointer parameters  [allows]
@@ -8119,23 +8121,30 @@ supported yet`).
 
 STN-267  Free functions that read around bad fields  [allows]
 Let C be a class that only bad fields (STN-179) keep from being an object
-type. A parameter of type `const C&` (not volatile) of a function that is
-not a member function of C shall be allowed when all of these hold:
+type. A parameter of type `const C&` (not volatile) of a non-member
+function (at namespace scope, a friend of C included) shall be allowed
+when all of these hold:
 1. The function does not touch a bad field of C through the parameter: no
    access to one, also through a member pointer (`&C::g`), in a lambda or
    from a macro. A private bad field cannot be named outside C and its
    friends, so it is never touched there.
 2. It does not use the object as a whole: the parameter appears only as
    the object of a member access (`p.len`, `p.size()`) or as the argument
-   of a `const C&` parameter of a function in the analysed sources. Its
-   address, a copy or move of it, a reference of another type bound to it,
-   a capture of it, and an argument of any other function (a standard
-   library function, a trusted function, one without a body) count as
-   touching every field.
+   of a `const C&` parameter of a non-member function in the analysed
+   sources. Its address, a copy or move of it, a reference of another
+   type bound to it, a capture of it, and an argument of any other
+   function (a standard library function, a trusted function, one without
+   a body) count as touching every field.
 3. It writes nothing through it, as the loan model summarises the
    function: no write to a part of the object, also through a call, and no
    non-const loan of a part of it returned or stored.
 4. C does not contain a thread or lock type (STN-179 item 4).
+A member function of any class takes such a parameter as before: a
+method of another class (`Reader::length(const Packet&)`), a static
+member function (of C or of another class) and a lambda (its call
+operator is a member of the closure) are not-stone for it, with the
+parameter's reason. A method of C itself is judged by STN-179. Passing
+the parameter to such a function counts as touching every field.
 A member access is checked as any access: a field read must be one the
 rules allow, and a member function called must be Stone (STN-179), so one
 that touches a bad field is not Stone, and neither is the function. A
@@ -8152,8 +8161,8 @@ When an item fails, the reason is the parameter's as before, followed by
 the first item that failed: `parameter 'p' has type const Packet & (field
 'payload' of Packet has type union ...; STN-267: reads field 'payload')`,
 `(...; STN-267: uses 'p' as a whole)`, `(...; STN-267: writes through
-'p')`. Silver translates the function and C as it does a method STN-179
-allows.
+'p')`, `(...; STN-267: Locked contains a thread or lock type)`. Silver
+translates the function and C as it does a method STN-179 allows.
 
 STN-268  Scalar unions
 A union, in C++ or in C (c11, c23), shall be a value type when it
