@@ -147,8 +147,14 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.inserted = bytes;
     } else if (words.size() == 2 && words[0] == "thread" && size(words[1], bytes)) {
       summary.thread = bytes;
+    } else if (words.size() == 2 && words[0] == "async" && size(words[1], bytes)) {
+      summary.async = bytes;
+    } else if (words.size() == 2 && words[0] == "async-caller" && size(words[1], bytes)) {
+      summary.asyncCaller = bytes;
     } else {
-      return StackUsageError{file, number, "not `stack <name> <bytes>`, `inserted <bytes>` or `thread <bytes>`"};
+      return StackUsageError{file, number,
+                             "not `stack <name> <bytes>`, `inserted <bytes>`, `thread <bytes>`, `async <bytes>` or "
+                             "`async-caller <bytes>`"};
     }
   }
   return std::nullopt;
@@ -213,16 +219,18 @@ class Bounds {
       ThreadStack ts{t.file + ":" + std::to_string(t.line), std::nullopt, ""};
       if (in != self) ts.function = in->name;
       StackBound g = t.entry.empty() ? StackBound{std::nullopt, "the thread's function is not known", {}} : root(t.entry);
+      const std::optional<std::uint64_t>& start = t.async ? summary_.async : summary_.thread;
+      const std::string routine = t.async ? "the async task start routine" : "the thread start routine";
       if (!g.bytes) {
         ts.unknown = g.unknown;
-      } else if (!summary_.thread) {
-        ts.unknown = "no bound for the thread start routine";
-      } else if (auto sum = add(g.bytes, *summary_.thread); !sum) {
+      } else if (!start) {
+        ts.unknown = "no bound for " + routine;
+      } else if (auto sum = add(g.bytes, *start); !sum) {
         ts.unknown = "bound too large";
       } else {
         ts.bytes = sum;
         out.assumptions.insert(g.assumptions.begin(), g.assumptions.end());
-        out.assumptions.insert("the thread start routine uses <= " + std::to_string(*summary_.thread));
+        out.assumptions.insert(routine + " uses <= " + std::to_string(*start));
       }
       out.threads.push_back(std::move(ts));
     }
@@ -279,6 +287,12 @@ class Bounds {
   // A call leaving a component: R + the callee's value.
   Value call(const StackCall& c) {
     if (!c.unknown.empty()) return Value{std::nullopt, c.unknown, {}};
+    if (c.asyncCaller) {
+      if (!summary_.asyncCaller) return Value{std::nullopt, "no bound for the library's part of std::async", {}};
+      auto bytes = add(*summary_.asyncCaller, target_.returnAddress);
+      if (!bytes) return Value{std::nullopt, "bound too large", {}};
+      return Value{bytes, "", {"the library's part of std::async uses <= " + std::to_string(*summary_.asyncCaller)}};
+    }
     if (c.usr.empty()) return Value{std::nullopt, "indirect call at " + c.file + ":" + std::to_string(c.line), {}};
     const StackNode& callee = graph_.at(c.usr);
     if (!callee.defined) {

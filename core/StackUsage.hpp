@@ -59,6 +59,10 @@ struct StackCall {
   // SLV-257: a call whose stack is unknown for a reason of its own (std::async
   // or a future's get() or wait(): a deferred task may run there); usr empty.
   std::string unknown{};
+  // SLV-257: on the calling thread, the library's part of a std::async with
+  // the policy std::launch::async, or of the get(), wait() or destruction
+  // of its future: the `async-caller` line of the summary data; usr empty.
+  bool asyncCaller = false;
   auto operator<=>(const StackCall&) const = default;
 };
 // SLV-257: a place that starts a thread: the entry G (usr of the function
@@ -68,6 +72,7 @@ struct StackThread {
   std::string file;
   unsigned line = 0;
   unsigned column = 0;
+  bool async = false;  // std::async(std::launch::async, ...): the `async` line, not `thread`
   auto operator<=>(const StackThread&) const = default;
 };
 struct StackNode {
@@ -89,11 +94,14 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit);
 // function), `inserted <bytes>` for the routines the compiler inserts. A
 // # starts a comment to the end of the line; a line with only spaces or a
 // comment is skipped. SLV-257: `thread <bytes>` for the thread start
-// routine.
+// routine; `async <bytes>` for an async task's start on its thread and
+// `async-caller <bytes>` for the library's part of it on the caller's.
 struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> sizes;
   std::optional<std::uint64_t> inserted;
   std::optional<std::uint64_t> thread{};
+  std::optional<std::uint64_t> async{};
+  std::optional<std::uint64_t> asyncCaller{};
 };
 std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file);
 // summaries/stack.txt, built into the binary.

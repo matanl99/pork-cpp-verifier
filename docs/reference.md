@@ -156,9 +156,14 @@ joined right after, a local std::jthread, `emplace_back` on a vector of
 std::jthread) gets a line `thread at <file>:<line>: stack <= B bytes`
 for the thread's own stack: the entry function's bound plus the start
 routine's use, the summary line `thread <bytes>`. A caller gets the lines
-of every place it reaches, too, as `thread at <file>:<line> (in F)`. A function that reaches
-std::async or a future's get() or wait() has no bound: a deferred task
-may run on its stack.
+of every place it reaches, too, as `thread at <file>:<line> (in F)`.
+`std::async(std::launch::async, f, ...)`, with that policy written out, is
+such a place too, with the summary line `async <bytes>` for the library's
+start routine; on the caller, the call and the get(), wait() and
+destruction of its future (a local used only that way, or the call
+itself) take the line `async-caller <bytes>`. A function that reaches any
+other std::async, or a get() or wait() of another future, has no bound: a
+deferred task may run on its stack.
 
 `--stack-limit=<bytes>` (also `K` or `M`) makes a Silver, Gold or Diamond
 verdict whose bound is over the limit, or unknown, or one of whose threads

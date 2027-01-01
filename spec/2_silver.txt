@@ -5394,7 +5394,7 @@ the bounds nor their assumptions.
 The bound is an upper bound: a function over the limit may never use that
 much, and the finding says only that Pork cannot show it stays within N.
 
-SLV-257  Thread stacks  [test: StackGraph.ThreadPlacesAndDeferredTasks, StackUsage.ThreadBoundsAndUnknowns]
+SLV-257  Thread stacks  [test: StackGraph.ThreadPlacesAndDeferredTasks, StackUsage.ThreadBoundsAndUnknowns, StackGraph.AsyncTasksWithTheAsyncPolicy, StackUsage.AsyncTasksUseTheirOwnLines]
 With --stack-usage, each place in a Silver function that starts
 a thread in a form that already reaches Silver gets a thread bound: a
 local std::thread joined right after (STN-249, SLV-159), a local
@@ -5402,11 +5402,29 @@ std::jthread (STN-206) and the vector of std::jthread filled with
 emplace_back (SLV-159), with the callable STN-190 (a) allows: a function
 named directly or a lambda expression. The entry G is that function or the
 lambda's call operator. One line per place in the source: an emplace_back
-in a loop is one line, for every thread started there. std::async
-(STN-190) starts no thread line; since a deferred task may run on the
-calling stack, at get() or wait(), a bound that reaches std::async or a
-std::future's get() or wait() is unknown (`a deferred task may run on
-this stack`).
+in a loop is one line, for every thread started there.
+std::async (STN-190) with the policy written out as the one enumerator
+std::launch::async, `std::async(std::launch::async, f, args...)`, runs f
+on a new thread and never on the calling stack: it is a thread place with
+the entry f, whose start routine is the line `async <bytes>` of the stack
+summary data (libstdc++ runs more around the task than for std::thread),
+with the assumption `assuming the async task start routine uses <=
+<bytes>`, and unknown without that line (`no bound for the async task
+start routine`). On the calling thread, the library's part of that call,
+and of the get(), wait() and destruction of its future, is the line
+`async-caller <bytes>` (a call of that size, with the assumption `assuming
+the library's part of std::async uses <= <bytes>`; without the line the
+bound is unknown, `no bound for the library's part of std::async`): the
+library's code there has calls that are virtual (SLV-251 (d)). The future
+is the call itself (`std::async(std::launch::async, f).get()`) or a local
+variable of the function initialised with it and used only as the object
+of get(), wait() and valid(), so that nothing gives it another state.
+Every other std::async (the default policy, std::launch::deferred, both
+policies, a policy in a variable) starts no thread line; since a deferred
+task may run on the calling stack, at get() or wait(), a bound that
+reaches such a std::async, or a get() or wait() of any other future (a
+parameter, a member, a future moved from or into, one of a
+std::promise), is unknown (`a deferred task may run on this stack`).
 The thread bound is bound(G) + T, where T is the start routine's use, the
 line `thread <bytes>` of the stack summary data (with the assumption
 `assuming the thread start routine uses <= <bytes>`): unknown without that

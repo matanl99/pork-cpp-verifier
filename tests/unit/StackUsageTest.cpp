@@ -332,3 +332,34 @@ TEST(StackUsage, ThreadBoundsAndUnknowns) {
   EXPECT_EQ(pork::threadPlace(o[5]), "b.cpp:2 (in leaf)");
   EXPECT_EQ(o[5].unknown, "bound too large");
 }
+
+// SLV-257: an async task's place takes the `async` line, not `thread`; the
+// library's part on the calling thread is the `async-caller` line.
+TEST(StackUsage, AsyncTasksUseTheirOwnLines) {
+  pork::StackGraph g;
+  g["leaf"] = body("leaf", "_Z4leafi");
+  g["run"] = body("run", "_Z3runv");
+  pork::StackCall caller{"", "a.cpp", 4, 1};
+  caller.asyncCaller = true;
+  g["run"].calls.push_back(caller);
+  pork::StackThread task{"leaf", "a.cpp", 4, 1};
+  task.async = true;
+  g["run"].threads = {task};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z4leafi\t264\tstatic\na.cpp:2:_Z3runv\t40\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 64\nthread 1024\n", "stack.txt"));
+  auto none = pork::stackBounds(g, frames, {}, summary, {}, {"run"}, "DIR").at("run");
+  EXPECT_EQ(none.unknown, "no bound for the library's part of std::async");
+  ASSERT_EQ(none.threads.size(), 1U);
+  EXPECT_EQ(none.threads[0].unknown, "no bound for the async task start routine");
+
+  ASSERT_FALSE(pork::addStackSummary(summary, "async 2048 # libstdc++\nasync-caller 512\n", "stack.txt"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"run"}, "DIR").at("run");
+  EXPECT_EQ(b.bytes, 40U + 8U + 512U);
+  ASSERT_EQ(b.threads.size(), 1U);
+  EXPECT_EQ(b.threads[0], (pork::ThreadStack{"a.cpp:4", 392U + 2048U, ""}));
+  EXPECT_TRUE(b.assumptions.contains("the async task start routine uses <= 2048"));
+  EXPECT_TRUE(b.assumptions.contains("the library's part of std::async uses <= 512"));
+  EXPECT_FALSE(b.assumptions.contains("the thread start routine uses <= 1024"));
+}

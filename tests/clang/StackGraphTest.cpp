@@ -169,5 +169,81 @@ TEST(StackGraph, ThreadPlacesAndDeferredTasks) {
   EXPECT_EQ(deferred, (std::vector<std::string>(3, "a deferred task may run on this stack")));
 }
 
+// SLV-257: std::async with the policy std::launch::async written out is a
+// thread place (async) and the library's part on this stack; so are the
+// get(), wait() and destruction of its future, as a local used only by
+// them or the call itself. The default policy, launch::deferred, a future
+// moved elsewhere and a parameter stay deferred.
+TEST(StackGraph, AsyncTasksWithTheAsyncPolicy) {
+  constexpr auto source = R"(
+    namespace std {
+    enum class launch { async = 1, deferred = 2 };
+    constexpr launch operator|(launch a, launch b) { return launch(int(a) | int(b)); }
+    struct __basic_future {
+      void wait() {}  // in a base class, as in libstdc++
+      bool valid() const { return true; }
+    };
+    template <class R> struct future : __basic_future {
+      future() {}
+      future(future&&) {}
+      ~future() {}
+      R get() { return R(); }
+    };
+    template <class F> future<int> async(launch, F) { return {}; }
+    template <class F> future<int> async(F) { return {}; }
+    template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+    }
+    int value() { return 1; }
+    int local() {
+      auto f = std::async(std::launch::async, value);
+      if (f.valid()) f.wait();
+      return f.get();
+    }
+    int temporary() { return std::async(std::launch::async, [] { return value(); }).get(); }
+    int deferred() {
+      auto f = std::async(std::launch::deferred, value);
+      return f.get();
+    }
+    int either() {
+      auto f = std::async(std::launch::async | std::launch::deferred, value);
+      return f.get();
+    }
+    int moved() {
+      auto f = std::async(std::launch::async, value);
+      std::future<int> g = std::move(f);
+      return g.get();
+    }
+    int param(std::future<int>& f) { return f.get(); }
+  )";
+  auto ast = clang::tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp");
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  StackGraph g = collectStackGraph(ast->getASTContext());
+  auto of = [&](const std::string& name) -> const StackNode& {
+    for (const auto& [usr, node] : g)
+      if (node.name == name) return node;
+    ADD_FAILURE() << "no node " << name;
+    return g.begin()->second;
+  };
+  auto summary = [&](const std::string& name) {
+    std::vector<std::string> out;
+    for (const StackThread& t : of(name).threads)
+      out.push_back(std::string(t.async ? "async " : "thread ") + (t.entry.empty() ? "<unknown>" : shown(g.at(t.entry).name)));
+    for (const StackCall& c : of(name).calls)
+      if (c.asyncCaller) out.push_back("caller");
+      else if (!c.unknown.empty()) out.push_back("deferred");
+    return out;
+  };
+  // local: the call, valid() is an ordinary call, wait(), get(), the destruction.
+  EXPECT_EQ(summary("local"), (std::vector<std::string>{"async value", "caller", "caller", "caller", "caller"}));
+  // temporary: the call (with the temporary's destruction) and get().
+  EXPECT_EQ(summary("temporary"), (std::vector<std::string>{"async operator()", "caller", "caller"}));
+  EXPECT_EQ(summary("deferred"), (std::vector<std::string>{"deferred", "deferred"}));
+  EXPECT_EQ(summary("either"), (std::vector<std::string>{"deferred", "deferred"}));
+  // moved: the task starts, but f is used by a move, and g is no async call.
+  EXPECT_EQ(summary("moved"), (std::vector<std::string>{"async value", "caller", "deferred"}));
+  EXPECT_EQ(summary("param"), (std::vector<std::string>{"deferred"}));
+}
+
 }  // namespace
 }  // namespace pork

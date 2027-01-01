@@ -1,0 +1,5 @@
+# The routines the compiler inserts and the library parts of an async
+# task, for this case.
+inserted 64
+async 1024
+async-caller 256
