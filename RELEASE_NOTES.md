@@ -7,6 +7,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Allocation
 
+- **`delete` of a local owner allocates nothing** (STN-270). The global
+  operator delete the compiler declares itself counted as a trusted call
+  that may allocate when a trust file named it; it is the library's, unless
+  the unit declares a global operator delete of its own.
 - **A heap line under Silver verdicts** (SLV-258 to SLV-261, first part).
   With `--heap --silver`, each verdict of Silver or above gets
   `heap <= 0 bytes (requested)` when the function allocates nothing, and

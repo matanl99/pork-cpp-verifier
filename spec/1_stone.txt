@@ -8346,7 +8346,11 @@ local calls its constructor, and the end of an object's life calls its
 destructor. The destructor of a program type and a program's own
 operator delete (STN-185) are functions with bodies and are followed
 like any other; only the release of storage itself (operator delete and
-free, the library's deallocation functions) is not allocation. An operand
+free, the library's deallocation functions) is not allocation. The global
+operator delete the compiler declares itself ([basic.stc.dynamic.general])
+is the library's, also when a trust file names it, unless the unit
+declares a global operator delete of its own: that may be a replacement
+defined elsewhere, which the library's other forms call. An operand
 that is not evaluated (sizeof, alignof, noexcept, decltype, a
 requires-expression, the typeid of a type that is not polymorphic; STN-18,
 STN-176) calls nothing: `sizeof(std::string("abc"))` allocates nothing,

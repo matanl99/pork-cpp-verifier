@@ -1,5 +1,6 @@
 #include "Allocation.hpp"
 
+#include <optional>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DynamicRecursiveASTVisitor.h>
@@ -402,6 +403,27 @@ class Collector : public DynamicRecursiveASTVisitor {
   }
 
   // The parameter conditions of a `function` line.
+  bool libraryDeallocation(const FunctionDecl& f) {
+    const OverloadedOperatorKind op = f.getOverloadedOperator();
+    if ((op != OO_Delete && op != OO_Array_Delete) || !f.isReplaceableGlobalAllocationFunction() ||
+        f.getDefinition() != nullptr)
+      return false;
+    // A declaration of the program's own global operator delete, of any
+    // form, may be a replacement defined in another unit, which the
+    // library's other forms call ([new.delete.single]: the sized one calls
+    // the unsized one): then no form is the library's.
+    if (!ownDeallocation_) {
+      ownDeallocation_ = false;
+      for (OverloadedOperatorKind k : {OO_Delete, OO_Array_Delete})
+        for (const NamedDecl* d : ctx_.getTranslationUnitDecl()->lookup(ctx_.DeclarationNames.getCXXOperatorName(k)))
+          if (const auto* fd = dyn_cast<FunctionDecl>(d))
+            for (const FunctionDecl* r : fd->redecls())
+              if (!r->isImplicit() && !library::systemDeclaration(*r)) ownDeallocation_ = true;
+    }
+    return !*ownDeallocation_;
+  }
+  std::optional<bool> ownDeallocation_{};
+
   bool fits(const StdAllocLine& l, const FunctionDecl& f) const {
     if (!l.scalars && l.on.empty()) return true;
     for (const ParmVarDecl* p : f.parameters()) {
@@ -414,6 +436,12 @@ class Collector : public DynamicRecursiveASTVisitor {
   }
 
   void call(const FunctionDecl& f, SourceLocation at, bool implicit, llvm::ArrayRef<const Expr*> args) {
+    // STN-270: the release of storage by the library's global operator
+    // delete is no allocation, also when the compiler declares it itself
+    // ([basic.stc.dynamic.general]: no header, so no system location)
+    // and a trust file names it. A program's own replacement has a body
+    // and is followed (STN-185).
+    if (libraryDeallocation(f)) return;
     if (unsigned id = f.getBuiltinID()) {
       llvm::StringRef n = ctx_.BuiltinInfo.getName(id);
       if (n.contains("alloc") || n.contains("operator_new")) own(n.str(), at, implicit);
