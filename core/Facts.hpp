@@ -82,6 +82,12 @@ struct Callee {
   std::string claim{};        // STN-258: what the trusted function declares (PORK_EFFECT)
 };
 
+// STN-24: the replaceable global allocation and deallocation functions
+// ([new.delete]), every form: not trusted by the built-in list.
+inline bool globalAllocationFunction(const std::string& qn) {
+  return qn == "operator new" || qn == "operator new[]" || qn == "operator delete" || qn == "operator delete[]";
+}
+
 // STN-190: std functions that read or write state shared by every thread
 // (a hidden static buffer, the C locale, the environment, the random state,
 // the program's exit). A task of std::async shall not reach them.

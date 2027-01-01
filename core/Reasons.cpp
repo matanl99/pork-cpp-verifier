@@ -76,7 +76,8 @@ const HelpRule kHelp[] = {
                    "while '[^']*' borrows it and is used later"},
     {"HLP-CTOR-1", "^passes the object under construction or destruction to "},
     {"HLP-REFFIELD-1", "\\(field '[^']*' of [^()]* has type [^()]*&( \\(.*\\))?\\)+$"},
-    {"HLP-OWN-1", "^new-expression outside the initializer of an owning field"},
+    {"HLP-OWN-1", "^new-expression outside the initializer of an owning field|^calls 'operator (new|delete)(\\[\\])?' "
+                  "with no definition in the analysed sources, which is not trusted: use std::make_unique"},
     {"HLP-DEPENDS-1", " depends on .*, which PORK_DEPENDS does not allow"},
     {"HLP-RELIES-1", "^relies on the unproven postcondition of '"},
     {"HLP-LOOPINV-1", "^loop invariant: the postcondition of '[^']*' keeps its precondition"},

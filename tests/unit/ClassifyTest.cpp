@@ -63,6 +63,27 @@ TEST(Classify, CallingUndefinedFunctionIsNotStone) {
                               "(trust it with 'missing' in a trust file)"));
 }
 
+// STN-24: the global allocation and deallocation functions are not in the
+// built-in trust list; the reason names the owner types first.
+TEST(Classify, UntrustedAllocationFunctionNamesOwnerTypes) {
+  for (const std::string op : {"operator new", "operator new[]", "operator delete", "operator delete[]"})
+    EXPECT_EQ(run({fn("a", {op})}).at("usr:a"),
+              Verdict::notStone("calls '" + op +
+                                "' with no definition in the analysed sources, which is not trusted: use "
+                                "std::make_unique, std::vector or another owner type, or name 'operator new' and "
+                                "'operator delete' (or their [] forms) in a trust file (STN-24)"))
+        << op;
+}
+
+// A delete first in callee order gives way to the new that made the object.
+TEST(Classify, UntrustedNewBeforeDelete) {
+  for (const auto& [del, op] : {std::pair<std::string, std::string>{"operator delete", "operator new"},
+                                {"operator delete[]", "operator new[]"}}) {
+    Verdict v = run({fn("a", {del, op})}).at("usr:a");
+    EXPECT_NE(v.reason.find("calls '" + op + "'"), std::string::npos) << v.reason;
+  }
+}
+
 TEST(Classify, NonStoneSpreadsTransitivelyToCallers) {
   auto v = run({fn("a", {"b"}), fn("b", {"c"}), fn("c", {}, "uses global")});
   EXPECT_EQ(v.at("usr:b"), Verdict::notStone("calls non-stone 'c'"));

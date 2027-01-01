@@ -226,6 +226,18 @@ int node_value() {
   return v;
 }
 
+// help: HLP-OWN-1
+// rules: STN-24
+// The built-in trust list leaves operator new and delete out: the reason
+// names the owner types first, then the trust file.
+// expect: not-stone: calls 'operator new' with no definition in the analysed sources, which is not trusted: use std::make_unique, std::vector or another owner type, or name 'operator new' and 'operator delete' (or their [] forms) in a trust file (STN-24) [HLP-OWN-1]
+int cell_value(int x) {
+  int* cell = new int(x);
+  int seen = *cell;
+  delete cell;
+  return seen;
+}
+
 // help: HLP-DEPENDS-1
 // rules: BRZ-6
 // expect: stone: not bronze: the result depends on log_level, which PORK_DEPENDS does not allow [HLP-DEPENDS-1]

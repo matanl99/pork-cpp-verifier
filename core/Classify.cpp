@@ -309,6 +309,15 @@ std::vector<CalleeProblem> problemsOf(const FactsMap& facts, const TrustList& tr
     return {{"calls '" + callee.name + "' with no definition in the analysed sources"
              " (a null argument queries command processor availability, other arguments may execute external commands)",
              ""}};
+  // STN-24: the replaceable global allocation and deallocation functions
+  // stay out of the built-in trust list; the reason names the owner types
+  // first.
+  if (it == v.end() && !covered && globalAllocationFunction(callee.qualifiedName))
+    return {{"calls '" + callee.qualifiedName +
+                 "' with no definition in the analysed sources, which is not trusted: use std::make_unique, "
+                 "std::vector or another owner type, or name 'operator new' and 'operator delete' (or their [] "
+                 "forms) in a trust file (STN-24)",
+             ""}};
   if (it == v.end() && !covered)
     return {{"calls '" + callee.name + "' with no definition in the analysed sources" +
                  (callee.qualifiedName.empty() ? std::string()
@@ -610,6 +619,16 @@ void demote(const FactsMap& facts, const TrustList& trust, const Implementations
       }
       for (const auto& [calleeUsr, callee] : f.callees) {
         std::vector<CalleeProblem> why = problemsOf(facts, trust, impl, hiddenCode, replacements, v, calleeUsr, callee);
+        // STN-24: a delete reached first (callees are in USR order) gives
+        // way to the new of the same function, which made the object.
+        if (!why.empty() && callee.qualifiedName.starts_with("operator delete") &&
+            globalAllocationFunction(callee.qualifiedName))
+          for (const auto& [otherUsr, other] : f.callees)
+            if (other.qualifiedName.starts_with("operator new") && globalAllocationFunction(other.qualifiedName))
+              if (auto first = problemsOf(facts, trust, impl, hiddenCode, replacements, v, otherUsr, other); !first.empty()) {
+                why = std::move(first);
+                break;
+              }
         if (!why.empty()) {
           v[usr] = Verdict::notStone(why.front().text);
           changed = true;

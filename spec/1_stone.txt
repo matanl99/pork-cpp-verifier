@@ -2056,7 +2056,13 @@ named `std::sqrt`; the trust file may also name it `sqrt`. A std::ranges
 algorithm object (a niebloid) is named after the object, `std::ranges::find_if`;
 the trust file may also name its call operator, `std::ranges::__find_if_fn::operator()`.
 A trust-file entry shall not
-apply to a function with a definition in the analysed sources. An annotated
+apply to a function with a definition in the analysed sources. The
+replaceable global allocation and deallocation functions (`operator new`,
+`operator new[]`, `operator delete`, `operator delete[]`, every form) are
+not in the built-in list: the reason for a call of one that no trust file
+names first names the owner types (`use std::make_unique, std::vector or
+another owner type`), then the trust file, and a function that calls both
+an operator new and an operator delete is given the reason of the new. An annotated
 definition shall get the verdict `trusted` and its body shall not be
 analysed.
 

@@ -1049,6 +1049,10 @@ of grouping members by class.
 
   Function entries apply only to functions **without a definition** in the
   analysed sources. A function with a definition is analysed anyway.
+  The built-in list leaves `operator new` and `operator delete` out on
+  purpose: the reason for a raw `new` or `delete` names `std::make_unique`,
+  `std::vector` or another owner type first, and a trust file that names
+  them is a choice to own objects by hand ([HLP-OWN-1](help/HLP-OWN-1.md)).
 - **`PORK_TRUSTED`** on a function of your own (see above).
 - **A receipt** of a library that Pork analysed (see below), instead of
   trusting the library's functions.
