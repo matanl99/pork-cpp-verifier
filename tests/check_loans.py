@@ -71,7 +71,8 @@ def main():
                 skip = False
             elif a in ("--vector-bound", "--stack-limit", "--thread-stack"):
                 skip = True
-            elif a not in PROVING and not a.startswith(("--silver", "--vector-bound", "--stack-limit", "--thread-stack")):
+            elif a not in PROVING and a != "--heap" and not a.startswith(
+                    ("--silver", "--vector-bound", "--stack-limit", "--thread-stack")):
                 extra.append(a)
         std = std_flag(files)
         runs.append((case, files, [pork, "--loans=report", *extra, *trust_file(case), *summaries_file(case),
