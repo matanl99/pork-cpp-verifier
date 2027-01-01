@@ -1,6 +1,8 @@
 // SLV-259, SLV-260: heap queries count new and std::make_unique. The search
 // starts at 0 and takes the peak of each counterexample as the next bound,
-// so each of these gets its least bound. A release is not counted yet
+// so with CBMC each of these gets its least bound. ESBMC's trace gives no
+// peak, so its search doubles b and may stop at a larger bound
+// (expect-heap[esbmc]). A release is not counted yet
 // unless it is the delete of a local owner, which leaves a bound larger
 // than the least, never smaller.
 // pork-args: --silver --heap
@@ -26,6 +28,7 @@ int one(int k) {
 // Two owners live at once: 16 + 4.
 // rules: SLV-259, SLV-260
 // expect-heap: heap <= 20 bytes (requested)
+// expect-heap[esbmc]: heap <= 32 bytes (requested)
 // expect: silver: assuming libstdc++ allocation sizes
 int both(int k) {
   auto p = std::make_unique<Pair>();
@@ -36,6 +39,7 @@ int both(int k) {
 // Up to three requests of 8 bytes, through the recursion.
 // rules: SLV-259, SLV-260
 // expect-heap: heap <= 24 bytes (requested)
+// expect-heap[esbmc]: heap <= 32 bytes (requested)
 // expect: silver: assuming libstdc++ allocation sizes
 int depth(int k) {
   PORK_PRE(k >= 0 && k <= 3);
@@ -48,6 +52,7 @@ int depth(int k) {
 // bounds a std::unique_ptr<T[]>, so the bound says so.
 // rules: SLV-259, SLV-260
 // expect-heap: heap <= 12 bytes (requested, up to 16 elements)
+// expect-heap[esbmc]: heap <= 16 bytes (requested, up to 16 elements)
 // expect: silver: assuming libstdc++ allocation sizes
 int elements(int n) {
   PORK_PRE(n >= 1 && n <= 3);

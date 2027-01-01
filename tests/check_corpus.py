@@ -43,7 +43,7 @@ fel men beskriver det olika:
     // expect-allocates: <substring>     the line `  allocates: ...` under the function on the next line
                                       (--allocation, STN-270); `nothing` is the whole answer
     // expect-heap: <substring>          the line `  heap ...` under the function on the next line
-                                      (--heap, SLV-261)
+                                      (--heap, SLV-261); expect-heap[esbmc]: for that prover instead
     // expect-note: <delsträng>          porks not (en hjälppost, `note: ... [HLP-…]` på stderr) på raden under;
                                       en not som inget expect-note väntar fäller fallet
 
@@ -129,7 +129,7 @@ EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
 EXPECT_STACK = re.compile(r"//\s*expect-stack:\s*(.+?)\s*$")
 EXPECT_THREAD = re.compile(r"//\s*expect-thread:\s*(.+?)\s*$")
 EXPECT_ALLOCATES = re.compile(r"//\s*expect-allocates:\s*(.+?)\s*$")
-EXPECT_HEAP = re.compile(r"//\s*expect-heap:\s*(.+?)\s*$")
+EXPECT_HEAP = re.compile(r"//\s*expect-heap(?:\[(\w+)\])?:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
@@ -194,19 +194,27 @@ def stack_expectations(files):
     return out
 
 
-def heap_expectations(files):
+def heap_expectations(files, prover="cbmc"):
     """(file, line) -> substring of `// expect-heap:` (above the function, as
-    expect-stack): the heap line under the verdict there (SLV-261)."""
+    expect-stack): the heap line under the verdict there (SLV-261).
+    `// expect-heap[esbmc]:` replaces it for that prover: a search whose
+    prover gives no peak in its trace doubles b (SLV-260) and may stop at
+    another bound."""
     out = {}
     for f in files:
-        pending = None
+        pending, chosen = None, None
         for n, line in enumerate(f.read_text().splitlines(), start=1):
             if m := EXPECT_HEAP.search(line):
-                pending = m.group(1)
+                if m.group(1) is None and pending is None:
+                    pending = m.group(2)
+                elif m.group(1) == prover:
+                    chosen = m.group(2)
                 continue
-            if pending is not None and not line.strip().startswith("//"):
-                out[(f.resolve(), n)] = pending
-                pending = None
+            if (pending is not None or chosen is not None) and not line.strip().startswith("//"):
+                want = chosen if chosen is not None else pending
+                if want is not None:
+                    out[(f.resolve(), n)] = want
+                pending, chosen = None, None
     return out
 
 
@@ -627,7 +635,7 @@ def run_case(pork, case, files, extra, prover):
     seen = set()
     want_stack = stack_expectations([*files, *header_files(case)])
     seen_stack = set()
-    want_heap = heap_expectations([*files, *header_files(case)])
+    want_heap = heap_expectations([*files, *header_files(case)], prover)
     seen_heap = set()
     want_threads = {k: list(v) for k, v in thread_expectations([*files, *header_files(case)]).items()}
     last_where = None  # the verdict line above a stack line
